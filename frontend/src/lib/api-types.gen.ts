@@ -469,7 +469,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Move one application. Requires applications.manage. */
+        /** @description Move one application. Requires applications.manage. An API key never moves an application into or out of a stage of category rejected or hired: 422 validation-failed, code gate-required. */
         post: operations["movePipelineApplication"];
         delete?: never;
         options?: never;
@@ -1178,7 +1178,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Move applications in one transaction. Requires applications.manage. */
+        /** @description Move applications in one transaction. Requires applications.manage. An API key never moves an application into or out of a stage of category rejected or hired: 422 validation-failed, code gate-required. One such item refuses the whole request. */
         post: operations["movePipelineApplications"];
         delete?: never;
         options?: never;
@@ -11295,7 +11295,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description The target belongs to a different job or equals the source stage. */
+            /** @description The target belongs to a different job or equals the source stage, or gate-required: an API key named a rejected or hired stage. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -15078,7 +15078,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Invalid or duplicate items, or a target or application from another job. */
+            /** @description Invalid or duplicate items, a target or application from another job, or gate-required: an API key named a rejected or hired stage. */
             422: {
                 headers: {
                     [name: string]: unknown;

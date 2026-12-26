@@ -19798,7 +19798,7 @@
     },
     "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage": {
       "post": {
-        "description": "Move one application. Requires applications.manage.",
+        "description": "Move one application. Requires applications.manage. An API key never moves an application into or out of a stage of category rejected or hired: 422 validation-failed, code gate-required.",
         "operationId": "movePipelineApplication",
         "parameters": [
           {
@@ -19909,7 +19909,7 @@
                 }
               }
             },
-            "description": "The target belongs to a different job or equals the source stage."
+            "description": "The target belongs to a different job or equals the source stage, or gate-required: an API key named a rejected or hired stage."
           },
           "500": {
             "content": {
@@ -24929,7 +24929,7 @@
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications/move-stage": {
       "post": {
-        "description": "Move applications in one transaction. Requires applications.manage.",
+        "description": "Move applications in one transaction. Requires applications.manage. An API key never moves an application into or out of a stage of category rejected or hired: 422 validation-failed, code gate-required. One such item refuses the whole request.",
         "operationId": "movePipelineApplications",
         "parameters": [
           {
@@ -25040,7 +25040,7 @@
                 }
               }
             },
-            "description": "Invalid or duplicate items, or a target or application from another job."
+            "description": "Invalid or duplicate items, a target or application from another job, or gate-required: an API key named a rejected or hired stage."
           },
           "500": {
             "content": {
