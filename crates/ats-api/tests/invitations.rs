@@ -873,3 +873,23 @@ async fn a_malformed_invitation_id_is_not_found() {
         assert_problem(&response, 404, "not-found");
     }
 }
+
+/// The body of a resend is optional, but one that is sent has to be JSON.
+#[tokio::test]
+async fn a_resend_with_a_body_that_is_not_json_is_malformed() {
+    let (app, _) = recording_app().await;
+    let acme = org(&app, "acme").await;
+    let (mut parts, _) = common::session_request(
+        "POST",
+        &format!("/v1/invitations/{}/resend", uuid::Uuid::nil()),
+        Some(&acme.owner_token),
+        None,
+    )
+    .into_parts();
+    parts
+        .headers
+        .insert("content-type", "application/json".parse().unwrap());
+    let request = Request::from_parts(parts, Body::from("{"));
+    let response = common::send(&app.router, request).await;
+    assert_problem(&response, 400, "malformed-request");
+}

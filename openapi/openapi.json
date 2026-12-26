@@ -1426,7 +1426,11 @@
             ]
           },
           "details": {
+            "additionalProperties": {},
             "description": "Typed per action: IDs, purposes, versions, and outcomes only, never personal data.",
+            "propertyNames": {
+              "type": "string"
+            },
             "type": "object"
           },
           "id": {
@@ -12581,7 +12585,11 @@
                 "type": "string"
               },
               "posting_json_ld": {
+                "additionalProperties": {},
                 "description": "The schema.org `JobPosting` of the job. Escape `<`, `>`, `&`, U+2028, and U+2029 as\n`\\u` sequences before writing it into a `script` element. `null` only when the server has\nno public origin configured.",
+                "propertyNames": {
+                  "type": "string"
+                },
                 "type": [
                   "object",
                   "null"
@@ -15052,6 +15060,10 @@
             "type": "boolean"
           },
           "template": {
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            },
             "type": [
               "object",
               "null"
@@ -21265,7 +21277,7 @@
                 }
               }
             },
-            "description": "Validation Failed. Codes: `candidate.identity_required` (no email, phone, tax ID, or LinkedIn profile URL), `full_name.invalid_length`, `full_name.control_characters`, `email.invalid`, `phone.invalid_format`, `phone.country_required`, `phone_country_code.unknown`, `linkedin_url.invalid`, `tax_id.unsupported_kind`, `tax_id.invalid_format`, `tax_id.invalid_checksum`, `tax_id.invalid_value`, `country_code.unknown`, `locale.unsupported`; or a field is missing, unknown, or of the wrong type."
+            "description": "Validation Failed. Codes: `candidate.identity_required` (no email, phone, tax ID, or LinkedIn profile URL), `full_name.invalid_length`, `full_name.control_characters`, `email.invalid`, `phone.invalid_format`, `phone.country_required`, `phone_country_code.unknown`, `linkedin_url.invalid`, `postal_code.invalid`, `tax_id.unsupported_kind`, `tax_id.invalid_format`, `tax_id.invalid_checksum`, `tax_id.invalid_value`, `country_code.unknown`, `locale.unsupported`, `job_preferences.pay_invalid`, `job_preferences.contract_type_not_in_pack`; or a field is missing, unknown, or of the wrong type."
           },
           "500": {
             "content": {
@@ -32051,6 +32063,16 @@
               }
             },
             "description": "The invitation with its new expiry; the email was sent."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed Request: the body is not valid JSON."
           },
           "401": {
             "content": {
