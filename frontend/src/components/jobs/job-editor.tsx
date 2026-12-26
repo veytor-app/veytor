@@ -23,7 +23,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { isApiError } from "@/lib/api-client";
+import { isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
 import { countriesQueryOptions } from "@/lib/business-units";
 import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
 import {
@@ -90,6 +90,13 @@ export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, wo
   // Set when parts of an AI proposal went into the form; cleared by the next save.
   const [aiApplied, setAiApplied] = useState(false);
 
+  // A job without a salary stores no currency, so this choice stays in the form, unsaved.
+  function keepUnsavedCurrency(currency: string) {
+    setSavedAt(null);
+    form.setValue("currency", currency, { shouldDirty: true });
+    form.setError("currency", { type: "manual", message: "jobs.editor.errors.currencyNeedsSalary" });
+  }
+
   const mutation = useMutation({
     mutationFn: async (values: JobFormValues) => {
       const content = updateJobBody(values, baseline, unconfirmed.current);
@@ -112,12 +119,16 @@ export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, wo
     onSuccess: (saved, values) => {
       unconfirmed.current.clear();
       openingsUnconfirmed.current = false;
-      // Without a salary the job body states no currency: keep the one the person chose.
-      const next = jobFormValues(saved, saved.salary ? unitCurrency : values.currency);
+      // Without a salary the job body states no currency: the job keeps the one it had.
+      const next = jobFormValues(saved, saved.salary ? unitCurrency : baseline.currency);
       setBaseline(next);
       form.reset(next);
-      setSavedAt(saved.updated_at);
       setAiApplied(false);
+      if (!saved.salary && values.currency !== next.currency) {
+        keepUnsavedCurrency(values.currency);
+        return;
+      }
+      setSavedAt(saved.updated_at);
     },
     onError: (error) => {
       if (!(error instanceof JobSaveError) || !isApiError(error.cause)) {
@@ -146,6 +157,9 @@ export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, wo
     if (isApiError(cause) && error instanceof JobSaveError && jobFieldErrors(cause, error.step).length > 0) {
       return t("jobs.editor.errors.invalid");
     }
+    if (isWriteOutcomeUnknown(cause)) {
+      return t("jobs.editor.errors.unconfirmed");
+    }
     return t("jobs.editor.errors.failed");
   })();
 
@@ -154,8 +168,12 @@ export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, wo
       if (transitioning || mutation.isPending) return;
       const content = updateJobBody(values, baseline, unconfirmed.current);
       if (Object.keys(content).length === 0 && !openingsBody(values, baseline, openingsUnconfirmed.current)) {
-        // Nothing to send: the form goes back to the values it started from.
         mutation.reset();
+        if (values.currency !== baseline.currency) {
+          keepUnsavedCurrency(values.currency);
+          return;
+        }
+        // Nothing to send: the form goes back to the values it started from.
         form.reset(baseline);
         setSavedAt(job.updated_at);
         return;

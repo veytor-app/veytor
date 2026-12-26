@@ -4,7 +4,7 @@
  * unconfirmed. A lost answer is one the server stored and the browser never got. Runs in every
  * project: `en-US` and `pt-BR`, Light and Dark.
  */
-import type { Page, TestInfo } from "@playwright/test";
+import type { Page, Route, TestInfo } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
 import { type AppDriver, expect, test } from "./support/app-test";
@@ -197,6 +197,29 @@ test("a lost answer to a save is unconfirmed, and the stored access is shown", a
   });
 });
 
+test("a person missing from the new read is reported as gone, and Save is off", async ({ app, page }, testInfo) => {
+  await withMember(app, async ({ member, unitA, openDialog }) => {
+    await openDialog();
+    await page.route(
+      (url) => url.pathname.endsWith("/v1/users"),
+      async (route) => {
+        const response = await route.fetch();
+        const { users } = (await response.json()) as components["schemas"]["UserList"];
+        await route.fulfill({ response, json: { users: users.filter((user) => user.id !== member.id) } });
+      },
+    );
+    await loseNextAnswer(app, `v1/users/${member.id}/memberships`, "PUT");
+    await choose(page, `membership-role-${unitA}`, `membership-option-${unitA}-interviewer`);
+    await page.getByTestId("edit-access-submit").click();
+
+    await expect(page.getByTestId("edit-access-error")).toHaveText(
+      `${app.t("settings.team.editAccess.unconfirmed")} ${app.t("settings.team.editAccess.gone")}`,
+    );
+    await expect(page.getByTestId("edit-access-submit")).toBeDisabled();
+    await screenshot(page, testInfo, "access-person-gone");
+  });
+});
+
 test("offline after a lost answer, a save says that nothing was sent", async ({ app, page }) => {
   await withMember(app, async ({ member, unitA, openDialog }) => {
     const sent = sentWrites(page, member.id);
@@ -232,6 +255,84 @@ test("after a role change, the memberships carry the version of its answer", asy
     await expect(page.getByTestId("edit-access-dialog")).toHaveCount(0);
     expect(sent.map((write) => write.method)).toEqual(["PATCH", "PUT"]);
     expect(sent[1]?.version).toBe(answer.access_version);
+    expect(units(await stored())).toEqual([`${unitA}:interviewer`]);
+  });
+});
+
+/** Fails every read of the users until the returned function is called. */
+async function failUsersReads(app: AppDriver) {
+  const url = apiUrl(app, "v1/users");
+  const fail = async (route: Route) => {
+    if (route.request().method() !== "GET") await route.fallback();
+    else await route.abort();
+  };
+  app.monitor.expectFailedRequest(url);
+  await app.page.route(url, fail);
+  return () => app.page.unroute(url, fail);
+}
+
+for (const outcome of ["a refusal", "a lost answer"] as const) {
+  test(`a failed read after ${outcome} turns Save off until Retry reads the access`, async ({ app, page }) => {
+    await withMember(app, async ({ member, unitA, openDialog, colleagueSets }) => {
+      await openDialog();
+      if (outcome === "a refusal") {
+        await colleagueSets([]);
+        app.monitor.expectErrorResponse({ url: /\/memberships\?expected_access_version=/, status: 409 });
+      } else {
+        await loseNextAnswer(app, `v1/users/${member.id}/memberships`, "PUT");
+      }
+      const restore = await failUsersReads(app);
+      await choose(page, `membership-role-${unitA}`, `membership-option-${unitA}-interviewer`);
+      await page.getByTestId("edit-access-submit").click();
+      await expect(page.getByTestId("edit-access-unread")).toBeVisible();
+      await expect(page.getByTestId("edit-access-submit")).toBeDisabled();
+
+      await restore();
+      await page.getByTestId("edit-access-reload").click();
+      await expect(page.getByTestId("edit-access-unread")).toHaveCount(0);
+      await expect(page.getByTestId("edit-access-submit")).toBeEnabled();
+      await expect(page.getByTestId(`membership-role-${unitA}`)).toHaveText(
+        outcome === "a refusal"
+          ? app.t("settings.team.memberships.noAccess")
+          : app.t("settings.roles.roleNames.interviewer"),
+      );
+    });
+  });
+}
+
+test("after memberships are refused for another reason, a save carries the version of the role change", async ({
+  app,
+  page,
+}) => {
+  await withMember(app, async ({ colleague, member, unitA, openDialog, stored }) => {
+    await colleague.write("patch", `/v1/users/${member.id}`, { org_role: "admin" });
+    const sent = sentWrites(page, member.id);
+    await openDialog();
+
+    const memberships = (url: URL) => url.pathname.endsWith(`/v1/users/${member.id}/memberships`);
+    const refuse = async (route: Route) => {
+      if (route.request().method() !== "PUT") await route.fallback();
+      else {
+        await route.fulfill({
+          status: 403,
+          contentType: "application/problem+json",
+          body: JSON.stringify({ type: "urn:talvoro:problem:forbidden", title: "Forbidden", status: 403 }),
+        });
+      }
+    };
+    app.monitor.expectErrorResponse({ url: /\/memberships\?expected_access_version=/, status: 403 });
+    await page.route(memberships, refuse);
+    await choose(page, "field-org-role", "org-role-option-member");
+    await choose(page, `membership-role-${unitA}`, `membership-option-${unitA}-interviewer`);
+    const patched = page.waitForResponse((response) => response.request().method() === "PATCH");
+    await page.getByTestId("edit-access-submit").click();
+    const answer = (await (await patched).json()) as User;
+    await expect(page.getByTestId("edit-access-error")).toBeVisible();
+
+    await page.unroute(memberships, refuse);
+    await page.getByTestId("edit-access-submit").click();
+    await expect(page.getByTestId("edit-access-dialog")).toHaveCount(0);
+    expect(sent.at(-1)).toMatchObject({ method: "PUT", version: answer.access_version });
     expect(units(await stored())).toEqual([`${unitA}:interviewer`]);
   });
 });
