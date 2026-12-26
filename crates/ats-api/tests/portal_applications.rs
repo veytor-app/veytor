@@ -636,6 +636,24 @@ async fn a_current_replacement_does_not_hide_that_one_was_withheld() {
     assert_withheld(&f.list().await);
 }
 
+/// Nothing was left out for the address when the explanation would not be shown anyway.
+#[tokio::test]
+async fn a_hidden_explanation_under_a_previous_address_is_not_reported_as_withheld() {
+    let f = fixture().await;
+    f.correct_email("ana.new@example.com").await;
+    f.sql("UPDATE jobs SET candidate_explanation_visible = false")
+        .await;
+    assert_not_shown(&f.list().await);
+}
+
+#[tokio::test]
+async fn an_explanation_without_consent_under_a_previous_address_is_not_reported_as_withheld() {
+    let f = fixture().await;
+    f.correct_email("ana.new@example.com").await;
+    f.consent(ConsentAction::Withdrawn).await;
+    assert_not_shown(&f.list().await);
+}
+
 #[tokio::test]
 async fn an_enrolled_phone_reads_the_rows_without_an_evaluation() {
     let f = fixture().await;

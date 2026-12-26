@@ -384,6 +384,30 @@ async fn a_staff_erasure_needs_privacy_manage_and_waits_for_a_legal_hold() {
     );
 }
 
+async fn one_connection_pool(app: &AuthApp) -> sqlx::PgPool {
+    sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_secs(5))
+        .connect_with(app.test_db.connect_options())
+        .await
+        .unwrap()
+}
+
+/// A process of the API that has one database connection and has served nothing yet.
+async fn one_connection_router(app: &AuthApp) -> axum::Router {
+    let state = ats_api::app::AppState::new(
+        one_connection_pool(app).await,
+        ats_core::testing::digest_keys(),
+    )
+    .with_clock(app.clock.clone())
+    .with_auth(ats_api::app::AuthConfig {
+        public_origin: Some(common::ORIGIN.to_owned()),
+        sessions: ats_core::auth::SessionSettings::default(),
+        trusted_proxies: Vec::new(),
+    });
+    ats_api::app::router(state, ats_api::app::LayerConfig::default())
+}
+
 /// A held erasure enqueues the purge inside the request's transaction, so the request needs no
 /// second connection. Each request is the first of its process, when no producer exists yet.
 #[tokio::test]
@@ -410,20 +434,7 @@ async fn a_held_erasure_needs_only_one_database_connection() {
         )
         .await;
         let session = portal_session(&app, &org, id).await;
-        let pool = sqlx::postgres::PgPoolOptions::new()
-            .max_connections(1)
-            .acquire_timeout(std::time::Duration::from_secs(5))
-            .connect_with(app.test_db.connect_options())
-            .await
-            .unwrap();
-        let state = ats_api::app::AppState::new(pool, ats_core::testing::digest_keys())
-            .with_clock(app.clock.clone())
-            .with_auth(ats_api::app::AuthConfig {
-                public_origin: Some(common::ORIGIN.to_owned()),
-                sessions: ats_core::auth::SessionSettings::default(),
-                trusted_proxies: Vec::new(),
-            });
-        let router = ats_api::app::router(state, ats_api::app::LayerConfig::default());
+        let router = one_connection_router(&app).await;
 
         let erased = if by_staff {
             let uri = format!("/v1/business-units/{}/candidates/{id}/erasure", org.unit);
@@ -449,6 +460,112 @@ async fn a_held_erasure_needs_only_one_database_connection() {
         assert_eq!(erased.status, 200, "{name}: {}", erased.text);
         assert_eq!(erased.json()["status"], "scheduled", "{name}");
     }
+}
+
+/// A transaction that reads and writes every organization's rows.
+async fn system_tx(app: &AuthApp) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let mut tx = app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx
+}
+
+/// A candidate whose legal hold and retention ended, with a resume in the object store.
+async fn expired_candidate_with_a_resume(app: &AuthApp, org: &Org, name: &str) -> CandidateId {
+    let id = candidate(
+        app,
+        org,
+        json!({ "full_name": "Old Line", "email": format!("{name}@example.com"), "country_code": "US" }),
+    )
+    .await;
+    let document = uuid::Uuid::new_v4();
+    let organization = org.id.as_uuid();
+    let mut tx = system_tx(app).await;
+    sqlx::query(&format!(
+        "UPDATE candidates SET last_activity_at = '2000-01-01', retention_until = '2001-01-01'
+         WHERE id = '{id}'"
+    ))
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(&format!(
+        "INSERT INTO candidate_documents (id, organization_id, business_unit_id, candidate_id,
+             kind, object_key, content_kind, size_bytes, sha256, channel, review_status,
+             created_at)
+         VALUES ('{document}', '{organization}', '{}', '{id}', 'resume',
+             'orgs/{organization}/resumes/{document}', 'pdf', 1, repeat('a', 64),
+             'staff_upload', 'accepted', '2000-01-01')",
+        org.unit
+    ))
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    id
+}
+
+/// The queued object deletions, and the jobs that will run them.
+async fn queued_deletions(app: &AuthApp) -> (i64, i64) {
+    let mut tx = system_tx(app).await;
+    let objects = sqlx::query_scalar("SELECT count(*) FROM object_deletions")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let jobs = sqlx::query_scalar(
+        "SELECT count(*) FROM underway.task WHERE task_queue_name = 'privacy.delete_objects'",
+    )
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    (objects, jobs)
+}
+
+/// An erasure that runs at once queues the stored objects and their job inside the request's
+/// transaction, so it needs no second connection either.
+#[tokio::test]
+async fn an_erasure_of_a_stored_object_needs_only_one_database_connection() {
+    let app = AuthApp::new().await;
+    let org = org(&app, "erase-object-one-connection").await;
+    for (name, by_staff, queued) in [("portal", false, 1), ("staff", true, 2)] {
+        let id = expired_candidate_with_a_resume(&app, &org, name).await;
+        let session = portal_session(&app, &org, id).await;
+        let router = one_connection_router(&app).await;
+
+        let erased = if by_staff {
+            let uri = format!("/v1/business-units/{}/candidates/{id}/erasure", org.unit);
+            let body = Some(json!({ "confirm": true }));
+            call(&router, "POST", &uri, &org.owner_token, body).await
+        } else {
+            let body = Some(json!({ "confirm": true }));
+            portal_call(&router, "POST", "/v1/portal/erasure", &session, body).await
+        };
+
+        assert_eq!(erased.status, 200, "{name}: {}", erased.text);
+        assert_eq!(erased.json()["status"], "completed", "{name}");
+        assert_eq!(queued_deletions(&app).await, (queued, queued), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn the_retention_sweep_needs_only_one_database_connection() {
+    let app = AuthApp::new().await;
+    let org = org(&app, "sweep-one-connection").await;
+    expired_candidate_with_a_resume(&app, &org, "sweep").await;
+    let erasure = ats_core::privacy::erasure::Erasure::new(
+        one_connection_pool(&app).await,
+        testing::digest_keys(),
+    );
+
+    let report = ats_core::privacy::sweep::sweep_organization(&erasure, org.id, app.clock.now())
+        .await
+        .expect("sweep");
+
+    assert_eq!(report.retention_anonymized, 1, "{report:?}");
+    assert_eq!(report.skipped_candidates, 0, "{report:?}");
+    assert_eq!(queued_deletions(&app).await, (1, 1));
 }
 
 /// Spec §7.6: under a legal hold no AI processing happens. While the candidate's erasure is

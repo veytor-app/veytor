@@ -81,6 +81,64 @@ impl Fixture {
         tx.commit().await.unwrap();
     }
 
+    /// The candidate's export, as staff ask for it.
+    async fn export(&self) -> serde_json::Value {
+        let f = self;
+        let owner: Uuid = f.sql("SELECT id FROM users LIMIT 1").await;
+        let user = UserId::from_uuid(owner);
+        let token = testing::insert_session(&f.pool, f.org, user, f.now).await;
+        let staff = sessions::resolve(&f.pool, &token, f.now)
+            .await
+            .unwrap()
+            .unwrap()
+            .1
+            .unwrap();
+        let mut tx = testing::tenant_tx(&f.pool, f.org).await;
+        let exported = testing::export_document(
+            &mut tx,
+            &f.reference(),
+            &export::Caller {
+                audience: &ExportAudience::Staff(staff.clone()),
+                actor: Actor::User(user),
+                trace_id: None,
+            },
+            export::ExportFor::NewRequest,
+            &registry::ExportContext {
+                white_label_rpo: false,
+                keys: &testing::digest_keys(),
+                store: Some(f.store.as_ref()),
+                clock: f.jobs.clock.as_ref(),
+                share_grant: None,
+            },
+        )
+        .await
+        .expect("export");
+        tx.commit().await.unwrap();
+        exported
+    }
+
+    /// A score of the application's resume under the active grant.
+    async fn evaluate(&self, application: Uuid, parse: Uuid) {
+        let grant = self.grant().await;
+        let digest = "a".repeat(64);
+        let _: Uuid = self
+            .sql(&format!(
+                "INSERT INTO application_fit_evaluations (id, organization_id, business_unit_id,
+                     application_id, application_created_at, candidate_id, job_id,
+                     resume_parse_id, settings, settings_version, criteria_digest,
+                     consent_grant_id, config_digest, overall_skill_sim, recent_skill_sim,
+                     fit_raw, score_halves, score_100, tier, criteria_details, ai_audit_entry_id,
+                     revision, evaluated_at)
+                 SELECT gen_random_uuid(), organization_id, business_unit_id, id, created_at,
+                     candidate_id, job_id, '{parse}', '{{}}', 1, decode('{digest}', 'hex'),
+                     '{grant}', '{digest}', 500, 500, 500, 5, 50, 'medium', '[]',
+                     gen_random_uuid(), 1, created_at
+                 FROM applications WHERE id = '{application}'
+                 RETURNING id"
+            ))
+            .await;
+    }
+
     async fn store(
         &self,
         application: Uuid,
@@ -178,39 +236,7 @@ async fn the_export_holds_an_explanation_only_under_its_grant_and_address() {
     let application = f.application().await;
     f.store_succeeded(application, parse, [1; 32]).await;
 
-    let owner: Uuid = f.sql("SELECT id FROM users LIMIT 1").await;
-    let user = UserId::from_uuid(owner);
-    let token = testing::insert_session(&f.pool, f.org, user, f.now).await;
-    let staff = sessions::resolve(&f.pool, &token, f.now)
-        .await
-        .unwrap()
-        .unwrap()
-        .1
-        .unwrap();
-    let export = async || {
-        let mut tx = testing::tenant_tx(&f.pool, f.org).await;
-        let exported = testing::export_document(
-            &mut tx,
-            &f.reference(),
-            &export::Caller {
-                audience: &ExportAudience::Staff(staff.clone()),
-                actor: Actor::User(user),
-                trace_id: None,
-            },
-            export::ExportFor::NewRequest,
-            &registry::ExportContext {
-                white_label_rpo: false,
-                keys: &testing::digest_keys(),
-                store: Some(f.store.as_ref()),
-                clock: f.jobs.clock.as_ref(),
-                share_grant: None,
-            },
-        )
-        .await
-        .expect("export");
-        tx.commit().await.unwrap();
-        exported
-    };
+    let export = async || f.export().await;
     let held = export().await;
     assert!(
         held["fit_explanations"].to_string().contains(MARKER),
@@ -234,6 +260,36 @@ async fn the_export_holds_an_explanation_only_under_its_grant_and_address() {
     f.consent(ConsentAction::Withdrawn).await;
     let withdrawn = export().await;
     assert!(!withdrawn.to_string().contains(MARKER), "{withdrawn}");
+}
+
+#[tokio::test]
+async fn a_withheld_score_and_explanation_of_one_application_count_once() {
+    let (f, parse) = parsed(Some("ana@acme.test")).await;
+    let application = f.application().await;
+    f.store_succeeded(application, parse, [1; 32]).await;
+    f.evaluate(application, parse).await;
+    let held = f.export().await;
+    for section in ["application_fit_evaluations", "fit_explanations"] {
+        assert_eq!(held[section].as_array().unwrap().len(), 1, "{held}");
+    }
+
+    f.change_email("new@acme.test").await;
+    let corrected = f.export().await;
+
+    let omitted: Vec<_> = corrected["omitted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["section"] == "application_fit_evaluations")
+        .collect();
+    assert_eq!(
+        omitted,
+        [&serde_json::json!({
+            "section": "application_fit_evaluations",
+            "count": 1,
+            "reason": "confirmed_under_previous_address",
+        })]
+    );
 }
 
 #[tokio::test]
