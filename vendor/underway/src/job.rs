@@ -1103,6 +1103,26 @@ where
             .await?)
     }
 
+    /// Like [`enqueue_if_absent_using`](Job::enqueue_if_absent_using) for many jobs in one
+    /// statement, each under its own concurrency key. Returns how many were written.
+    pub async fn enqueue_if_absent_multi_using<'a, E>(
+        &self,
+        executor: E,
+        inputs: &[(I, String)],
+    ) -> Result<u64>
+    where
+        E: PgExecutor<'a>,
+    {
+        let job_inputs = inputs
+            .iter()
+            .map(|(input, key)| Ok((self.first_job_input(input)?, key.clone())))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(self
+            .queue
+            .enqueue_if_absent_multi(executor, self, &job_inputs)
+            .await?)
+    }
+
     /// Enqueue the job after the given delay using a connection from the
     /// queue's pool
     ///

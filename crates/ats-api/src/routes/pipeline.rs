@@ -1,6 +1,6 @@
 //! Authenticated pipeline routes.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde::Deserialize as _;
 use serde::de::IntoDeserializer;
@@ -605,82 +605,116 @@ pub(crate) async fn application_body(
     scope: &BusinessUnitScope,
     application: ApplicationId,
 ) -> Result<PipelineApplication, ApiError> {
+    application_bodies(tx, state, scope, &[application.as_uuid()])
+        .await?
+        .pop()
+        .ok_or(ApiError::NotFound)
+}
+
+/// Each of `applications` as this viewer reads it, in that order. Everything is read in sets, so
+/// the statements do not grow with the applications; every answer that holds an application is
+/// built here, so its masking rules are in one place.
+async fn application_bodies(
+    tx: &mut TenantTx,
+    state: &AppState,
+    scope: &BusinessUnitScope,
+    applications: &[Uuid],
+) -> Result<Vec<PipelineApplication>, ApiError> {
     let unit = scope.business_unit.id;
-    let card = repo::applications::get_card(tx, unit, application.as_uuid())
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    let history = repo::applications::history(
-        tx,
-        unit,
-        JobId::from_uuid(card.job_id),
-        application.as_uuid(),
-    )
-    .await?
-    .into_iter()
-    .map(|transition| {
-        Ok(PipelineTransition {
-            id: transition.id.as_uuid(),
-            from_stage_id: transition.from_stage_id,
-            to_stage_id: transition.to_stage_id,
-            moved_by: decode(transition.moved_by)?,
-            moved_at: timestamp(transition.moved_at)?,
-            bulk_move_id: transition.bulk_move_id,
-        })
-    })
-    .collect::<Result<_, ApiError>>()?;
-    let automation_runs = repo::stage_automation_runs::summaries(tx, unit, application.as_uuid())
-        .await?
-        .into_iter()
-        .map(|run| {
-            Ok(PipelineAutomationRun {
-                id: run.id.as_uuid(),
-                transition_id: run.transition_id,
-                automation_id: run.automation_id,
-                automation_type: decode(Value::String(run.automation_type))?,
-                status: decode(Value::String(run.status))?,
-                outcome_code: run
-                    .outcome_code
-                    .map(|code| decode(Value::String(code)))
-                    .transpose()?,
-                completed_at: run.completed_at.map(timestamp).transpose()?,
-            })
-        })
-        .collect::<Result<_, ApiError>>()?;
+    let mut cards: HashMap<Uuid, repo::applications::Card> =
+        repo::applications::get_cards(tx, unit, applications)
+            .await?
+            .into_iter()
+            .map(|card| (card.id, card))
+            .collect();
+    if applications.iter().any(|id| !cards.contains_key(id)) {
+        return Err(ApiError::NotFound);
+    }
+    let jobs: Vec<Uuid> = cards.values().map(|card| card.job_id).collect();
+    let mut histories = repo::applications::histories(tx, unit, &jobs, applications).await?;
+    let mut automation_runs =
+        repo::stage_automation_runs::summaries_of(tx, unit, applications).await?;
     let masker = PersonMasker {
         masker: state.extensions.pii_masker.as_ref(),
         viewer: scope.ctx.viewer(),
         business_unit: unit,
     };
     let mut masked_fields = Vec::new();
+    let mut documents =
+        resumes::application_documents(tx, &state.digest_keys, unit, applications).await?;
     // Distance says where a candidate lives, so it is masked as their address is, and nothing is
     // read for a caller who may not see it.
-    let distance = if masker.reveals(PiiField::PostalAddress) {
-        distance::of_application(tx, state, scope, &card).await?
+    let mut distances = if masker.reveals(PiiField::PostalAddress) {
+        let cards: Vec<&repo::applications::Card> = cards.values().collect();
+        distance::of_cards(tx, state, scope, &cards, Some(&documents)).await?
     } else {
         masked_fields.push("distance".to_owned());
-        None
+        HashMap::new()
     };
-    let source = repo::applications::source(tx, unit, application.as_uuid())
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    let resume_document_id =
-        resumes::application_documents(tx, &state.digest_keys, unit, &[application.as_uuid()])
-            .await?
-            .remove(&application.as_uuid());
-    let fits = Fits::read(tx, state, unit, &[card.id]).await?;
-    Ok(PipelineApplication {
-        source: decode(Value::String(source))?,
-        resume_document_id,
-        automation_runs,
-        card: {
-            let warned = warned(tx, state, unit, [&card]).await?;
-            card_body(state, scope, card, &warned, &fits)?
-        },
-        history,
-        intake: crate::routes::staff_intake::application_intake(tx, state, scope, application)
-            .await?,
-        distance,
-        masked_fields,
+    let mut sources = repo::applications::sources(tx, unit, applications).await?;
+    let fits = Fits::read(tx, state, unit, applications).await?;
+    let warned = resumes::warned_documents(tx, unit, &documents, state.clock.now()).await?;
+    let mut intakes =
+        crate::routes::staff_intake::application_intakes(tx, state, scope, applications).await?;
+
+    applications
+        .iter()
+        .map(|id| {
+            let card = cards.remove(id).ok_or(ApiError::NotFound)?;
+            let history = histories
+                .remove(id)
+                .unwrap_or_default()
+                .into_iter()
+                .map(history_body)
+                .collect::<Result<_, ApiError>>()?;
+            let automation_runs = automation_runs
+                .remove(id)
+                .unwrap_or_default()
+                .into_iter()
+                .map(automation_run_body)
+                .collect::<Result<_, ApiError>>()?;
+            let source = sources.remove(id).ok_or(ApiError::NotFound)?;
+            Ok(PipelineApplication {
+                source: decode(Value::String(source))?,
+                resume_document_id: documents.remove(id),
+                automation_runs,
+                card: card_body(state, scope, card, &warned, &fits)?,
+                history,
+                intake: intakes.remove(id),
+                distance: distances.remove(id),
+                masked_fields: masked_fields.clone(),
+            })
+        })
+        .collect()
+}
+
+fn history_body(
+    transition: repo::applications::Transition,
+) -> Result<PipelineTransition, ApiError> {
+    Ok(PipelineTransition {
+        id: transition.id.as_uuid(),
+        from_stage_id: transition.from_stage_id,
+        to_stage_id: transition.to_stage_id,
+        moved_by: decode(transition.moved_by)?,
+        moved_at: timestamp(transition.moved_at)?,
+        bulk_move_id: transition.bulk_move_id,
+    })
+}
+
+fn automation_run_body(
+    run: repo::stage_automation_runs::RunSummary,
+) -> Result<PipelineAutomationRun, ApiError> {
+    Ok(PipelineAutomationRun {
+        id: run.id.as_uuid(),
+        transition_id: run.transition_id,
+        automation_id: run.automation_id,
+        automation_type: decode(Value::String(run.automation_type))?,
+        status: decode(Value::String(run.status))?,
+        outcome_code: run
+            .outcome_code
+            .map(|code| decode(Value::String(code)))
+            .transpose()?,
+        completed_at: run.completed_at.map(timestamp).transpose()?,
     })
 }
 
@@ -1317,10 +1351,12 @@ pub async fn move_pipeline_applications(
     let moved = applications::move_stage(&mut tx, unit, input, queue)
         .await
         .map_err(|error| bulk_move_error(error, state.lock_timeout))?;
-    let mut items = Vec::with_capacity(moved.applications.len());
-    for application in moved.applications {
-        items.push(application_body(&mut tx, &state, &scope, application).await?);
-    }
+    let applications: Vec<Uuid> = moved
+        .applications
+        .iter()
+        .map(|application| application.as_uuid())
+        .collect();
+    let items = application_bodies(&mut tx, &state, &scope, &applications).await?;
     let bulk_move_id = moved
         .bulk_move
         .ok_or_else(|| ApiError::internal("bulk move has no ID"))?;

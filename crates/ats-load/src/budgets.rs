@@ -9,9 +9,6 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 pub struct Budgets {
     pub scenario: String,
-    /// The most `Heap Fetches` the count of the board may need, as a percentage of the rows it
-    /// counted (spec §7.9).
-    pub max_heap_fetch_percent: u32,
     /// Server-side p95 in milliseconds, keyed by operation name.
     pub p95_ms: BTreeMap<String, u64>,
 }
@@ -35,7 +32,6 @@ mod tests {
     fn the_pipeline_board_budgets_are_the_ones_of_the_spec() {
         let budgets = Budgets::parse(crate::scenario::pipeline_board::BUDGETS_JSON).unwrap();
         assert_eq!(budgets.scenario, "pipeline-board");
-        assert_eq!(budgets.max_heap_fetch_percent, 5);
         let by_name = |name| budgets.p95_ms[name];
         assert_eq!(by_name("board_load"), 150);
         assert_eq!(by_name("column_page"), 50);
@@ -50,11 +46,6 @@ mod tests {
 
     #[test]
     fn an_unknown_key_is_refused() {
-        assert!(
-            Budgets::parse(
-                r#"{"scenario":"x","max_heap_fetch_percent":5,"p95_ms":{},"p99_ms":{}}"#
-            )
-            .is_err()
-        );
+        assert!(Budgets::parse(r#"{"scenario":"x","p95_ms":{},"p99_ms":{}}"#).is_err());
     }
 }

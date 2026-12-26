@@ -147,12 +147,12 @@ impl AttemptCheck for StillCurrent<'_> {
                 .embedding_support(tx, false)
                 .await
                 .map_err(|_| AttemptRefusal::Refused("superseded"))?;
-            if self
+            let open = self
                 .jobs
                 .unchanged(tx, &self.inputs, &support, self.now)
                 .await
-                .map_err(AttemptRefusal::Unavailable)?
-            {
+                .map_err(AttemptRefusal::Unavailable)?;
+            if open == Some(true) {
                 Ok(())
             } else {
                 Err(AttemptRefusal::Refused("superseded"))
@@ -163,7 +163,10 @@ impl AttemptCheck for StillCurrent<'_> {
 
 impl FitJobs {
     /// Explains the current score of one application. With no current evaluation, no active
-    /// grant, or an explanation of the current inputs, it calls no provider.
+    /// grant, an explanation of the current inputs, or a job that is not open, it calls no
+    /// provider. A refusal before anything is sent either ends the run, for the hourly sweep
+    /// to ask again, or is retried, or is stored as `failed` when another try would end the
+    /// same way.
     pub async fn explain(&self, input: ExplainFitInput) -> Result<(), Retry> {
         let target = Target {
             organization: crate::ids::OrganizationId::from_uuid(input.organization_id),
@@ -207,12 +210,18 @@ impl FitJobs {
                 },
                 sent,
             },
-            // Nothing was sent, and another try would end the same way.
+            // Nothing was sent. Reads show no explanation with no provider, and the budget
+            // does not come back within the retries.
             Err(CandidateCallError::Llm(
-                LlmError::NotConfigured
-                | LlmError::Unsupported { .. }
-                | LlmError::InputTooLarge { .. },
+                LlmError::NotConfigured | LlmError::BudgetExhausted { .. },
             )) => return Ok(()),
+            // Nothing was sent, and another try would end the same way.
+            Err(CandidateCallError::Llm(LlmError::Unsupported { .. })) => {
+                return self.refuse(&inputs, &ticket, "unsupported").await;
+            }
+            Err(CandidateCallError::Llm(LlmError::InputTooLarge { .. })) => {
+                return self.refuse(&inputs, &ticket, "input_too_large").await;
+            }
             Err(_) => return Err(Retry),
         };
         self.finish_explanation(&inputs, &ticket, &end).await
@@ -262,7 +271,8 @@ impl FitJobs {
         else {
             return Ok(None);
         };
-        if job.criteria.is_empty() {
+        // No paid call while the job is not open: the next opening asks again.
+        if !job.open || job.criteria.is_empty() {
             return Ok(None);
         }
         let support = self
@@ -323,14 +333,57 @@ impl FitJobs {
         Ok(Some((inputs, ticket, request)))
     }
 
-    /// Whether the application still has the inputs of the call.
+    /// Stores that the inputs of this call cannot be explained. Nothing was sent.
+    async fn refuse(
+        &self,
+        inputs: &Inputs,
+        ticket: &ConsentTicket,
+        failure_code: &str,
+    ) -> Result<(), Retry> {
+        let target = inputs.target;
+        let mut tx = self.begin(target.organization).await?;
+        let now = self.clock.now();
+        let proof = active_grant(&mut tx, target.unit, inputs.candidate, now).await?;
+        lock_application_and_job(&mut tx, target, inputs.job_id).await?;
+        let support = self
+            .gateway
+            .embedding_support(&mut tx, true)
+            .await
+            .map_err(|_| Retry)?;
+        // What changed since asks for its own explanation.
+        if !proof.is_some_and(|proof| proof.matches(ticket))
+            || self
+                .unchanged(&mut tx, inputs, &support, now)
+                .await?
+                .is_none()
+        {
+            return Ok(());
+        }
+        store_explanation(
+            &mut tx,
+            target.unit,
+            &NewExplanation {
+                application_id: target.application,
+                input_hash: inputs.hash,
+                resume_parse_id: inputs.parse,
+                outcome: ExplanationOutcome::Failed { failure_code },
+            },
+            now,
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// `None` when the application no longer has the inputs of the call, else whether its job
+    /// is open.
     async fn unchanged(
         &self,
         tx: &mut TenantTx,
         inputs: &Inputs,
         support: &EmbeddingSupport,
         now: Timestamp,
-    ) -> Result<bool, DbError> {
+    ) -> Result<Option<bool>, DbError> {
         let eligible = subject(tx, &self.keys, &inputs.target, now)
             .await?
             .and_then(|subject| subject.eligible());
@@ -345,9 +398,11 @@ impl FitJobs {
         let job = read::jobs(tx, inputs.target.unit, &[inputs.job_id])
             .await?
             .remove(&inputs.job_id);
-        Ok(eligible.is_some_and(|(parse, _)| parse == inputs.parse)
-            && job.is_some_and(|job| job.criteria_digest == inputs.criteria_digest)
-            && current.is_some_and(|current| current.input_hash == inputs.hash))
+        let same = eligible.is_some_and(|(parse, _)| parse == inputs.parse)
+            && current.is_some_and(|current| current.input_hash == inputs.hash);
+        Ok(job
+            .filter(|job| same && job.criteria_digest == inputs.criteria_digest)
+            .map(|job| job.open))
     }
 
     /// Ends the run. The call is never made again because this failed.
@@ -437,7 +492,12 @@ impl FitJobs {
             ),
             (End::Superseded { .. }, _) => (Some(superseded()), true),
             (End::Answer(completion), Some(proof)) => match details {
-                Some(details) if self.unchanged(&mut tx, inputs, &support, now).await? => {
+                Some(details)
+                    if self
+                        .unchanged(&mut tx, inputs, &support, now)
+                        .await?
+                        .is_some() =>
+                {
                     self.store_answer(
                         &mut tx,
                         inputs,

@@ -374,11 +374,16 @@ impl Reader<'_> {
             Note::Endnote
         };
         let id = value(reference, "id").unwrap_or_default();
-        match self
+        let known = self
             .notes
-            .iter_mut()
-            .find(|note| note.kind == kind && note.id == id)
+            .iter()
+            .position(|note| note.kind == kind && note.id == id);
+        // Notes of a kind are laid out once: a reference met after that adds nothing.
+        if !hidden && self.notes_read[kind as usize] && known.is_none_or(|at| self.notes[at].hidden)
         {
+            self.unread();
+        }
+        match known.map(|at| &mut self.notes[at]) {
             Some(note) => note.hidden &= hidden,
             None => self.notes.push(Reference {
                 kind,
@@ -401,6 +406,7 @@ impl Reader<'_> {
             .filter(|note| note.kind == kind)
             .map(|note| (note.id.clone(), note.hidden))
             .collect();
+        self.notes_read[kind as usize] = true;
         if references.is_empty() {
             return Ok(());
         }
@@ -436,7 +442,13 @@ impl Reader<'_> {
             let mut flow = Flow::part(section, number, section.top);
             flow.unplaced = true;
             flow.concealed = hidden;
+            let (shapes, layered) = (self.shapes.len(), self.layered);
             self.lay_out(note, &mut flow)?;
+            // A note that is not shown adds no shape.
+            if hidden {
+                self.shapes.truncate(shapes);
+                self.layered = layered;
+            }
         }
         Ok(())
     }

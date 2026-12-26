@@ -16,15 +16,18 @@ use axum::http::header;
 use axum::{Json, response::IntoResponse};
 use jiff::civil::Date;
 use serde::Serialize;
+use tokio::sync::OwnedSemaphorePermit;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::app::AppState;
+use crate::admission::wait_for_permit;
+use crate::app::{ANALYTICS_WAIT, AppState};
 use crate::auth::AuthContext;
 use crate::error::{ApiError, FieldError, ProblemDetails};
 
-/// How long a client waits after a statement passed the analytics ceiling.
-const TIMEOUT_RETRY_AFTER: Duration = Duration::from_secs(5);
+/// How long a client waits after a statement passed the analytics ceiling, or after the
+/// analytics gate refused it.
+const RETRY_AFTER: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AnalyticsPeriod {
@@ -232,6 +235,18 @@ async fn resolve_units(
     Ok(units)
 }
 
+/// A place among the analytics requests that run at once, held until the snapshot is finished.
+/// Take it before the snapshot takes a connection and reads the database time.
+async fn admit(state: &AppState) -> Result<OwnedSemaphorePermit, ApiError> {
+    wait_for_permit(
+        &state.analytics_admission,
+        &state.analytics_waiting,
+        ANALYTICS_WAIT,
+    )
+    .await
+    .map_err(|_| ApiError::lock_timeout(RETRY_AFTER))
+}
+
 fn analytics_error(
     error: AnalyticsError,
     snapshot: &AnalyticsSnapshot,
@@ -246,7 +261,7 @@ fn analytics_error(
                 widget = snapshot.last_widget(),
                 "an analytics statement passed its time limit"
             );
-            ApiError::lock_timeout(TIMEOUT_RETRY_AFTER)
+            ApiError::lock_timeout(RETRY_AFTER)
         }
         AnalyticsError::Database(error) => error.into(),
     }
@@ -281,6 +296,7 @@ pub async fn get_analytics_dashboard(
 ) -> Result<impl IntoResponse, ApiError> {
     let dashboard = Dashboard::parse(&raw_dashboard).ok_or(ApiError::NotFound)?;
     let filters = filters(&state, &ctx, dashboard, &Parameters(query))?;
+    let admission = admit(&state).await?;
     let mut snapshot = ctx
         .analytics_snapshot(state.analytics_statement_timeout, state.lock_timeout)
         .await?;
@@ -296,6 +312,7 @@ pub async fn get_analytics_dashboard(
         .map_err(|error| analytics_error(error, &snapshot, dashboard))?;
     let as_of = snapshot.as_of().to_string();
     snapshot.finish().await?;
+    drop(admission);
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(AnalyticsDashboard {
@@ -417,6 +434,7 @@ pub async fn get_analytics_drilldown(
         .transpose()?;
     let limit = page_limit(parameters.one("limit")?)?;
     let filters = filters(&state, &ctx, dashboard, &parameters)?;
+    let admission = admit(&state).await?;
 
     let mut snapshot = ctx
         .analytics_snapshot(state.analytics_statement_timeout, state.lock_timeout)
@@ -439,6 +457,7 @@ pub async fn get_analytics_drilldown(
         .await
         .map_err(|error| analytics_error(error, &snapshot, dashboard))?;
     snapshot.finish().await?;
+    drop(admission);
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(AnalyticsDrilldown {

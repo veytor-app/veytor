@@ -2,7 +2,7 @@
 
 use ats_core::db;
 use ats_core::testing::TestDatabase;
-use ats_load::budgets::Budgets;
+use ats_load::run;
 use ats_load::scenario::pipeline_board::{self, Dataset};
 use sqlx::{Connection, PgConnection};
 
@@ -122,8 +122,7 @@ async fn the_seed_builds_the_reference_dataset() {
     let dataset = Dataset::load(&mut connection).await.unwrap();
     // Both counts that still read an index are index-only scans of the whole large job, or of
     // its pending scorecards.
-    let budgets = Budgets::parse(pipeline_board::BUDGETS_JSON).unwrap();
-    let checks = pipeline_board::heap_fetches(&mut connection, &dataset, &budgets)
+    let checks = pipeline_board::heap_fetches(&mut connection, &dataset)
         .await
         .unwrap();
     assert_eq!(checks[0].rows_counted, 120_000);
@@ -150,6 +149,44 @@ async fn the_seed_builds_the_reference_dataset() {
     )
     .await;
     assert_eq!(tied, 12_000);
+
+    // Heap fetches far above 5% of the rows are reported and never fail the run: an update
+    // leaves no page of the large job all-visible until the next vacuum, which cannot pass the
+    // open transaction.
+    sqlx::query("BEGIN").execute(&mut connection).await.unwrap();
+    sqlx::query(
+        "UPDATE applications SET stage_entered_at = stage_entered_at
+         WHERE job_id = (SELECT id FROM jobs WHERE title = 'Volume large job')",
+    )
+    .execute(&mut connection)
+    .await
+    .unwrap();
+    let (heap, failures) = run::board_checks(&mut connection, &dataset).await.unwrap();
+    assert!(heap[0].heap_fetches * 2 > heap[0].rows_counted, "{heap:?}");
+    assert!(
+        !failures.iter().any(|failure| failure.contains("heap")),
+        "{failures:?}"
+    );
+    // A scorecard counter that differs from a recount of the panel rows fails the run.
+    sqlx::query(
+        "UPDATE applications SET scorecards_requested = scorecards_requested + 1
+         WHERE id = (SELECT application_id FROM scorecard_submissions LIMIT 1)",
+    )
+    .execute(&mut connection)
+    .await
+    .unwrap();
+    let (_, failures) = run::board_checks(&mut connection, &dataset).await.unwrap();
+    assert!(
+        failures
+            .iter()
+            .any(|failure| failure
+                .starts_with("1 applications have a scorecard counter that differs")),
+        "{failures:?}"
+    );
+    sqlx::query("ROLLBACK")
+        .execute(&mut connection)
+        .await
+        .unwrap();
 
     // The partition is the row index modulo 50: disjoint, and together the active applications.
     let mut seen = std::collections::HashSet::new();

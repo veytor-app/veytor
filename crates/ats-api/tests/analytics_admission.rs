@@ -1,0 +1,212 @@
+//! The analytics gate (ADR 0021 A1): an API process runs at most two dashboards and drill-downs
+//! at once. A further request waits before it takes a pool connection.
+
+mod common;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use ats_api::app::{AppState, AuthConfig, LayerConfig, router};
+use ats_core::auth::OrgRole;
+use ats_core::auth::permissions::BusinessUnitRole;
+use ats_core::testing;
+use axum::Router;
+use common::{AuthApp, TestResponse, call};
+use sqlx::PgPool;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::task::JoinHandle;
+
+/// The requests that run at once, and those that wait, at most.
+const PERMITS: usize = 2;
+const PLACES: usize = 64;
+
+const DASHBOARD: &str = "/v1/analytics/dashboards/executive";
+const DRILLDOWN: &str = "/v1/analytics/drilldown?dashboard=executive&widget=funnel&bar=applied";
+
+struct Gate {
+    router: Router,
+    admission: Arc<Semaphore>,
+    places: Arc<Semaphore>,
+}
+
+impl Gate {
+    fn on(app: &AuthApp, pool: &PgPool) -> Self {
+        let mut state = AppState::new(pool.clone(), testing::digest_keys())
+            .with_clock(app.clock.clone())
+            .with_auth(AuthConfig {
+                public_origin: Some(common::ORIGIN.to_owned()),
+                ..AuthConfig::default()
+            });
+        state.email = app.email.clone();
+        state.background = app.background.clone();
+        let admission = state.analytics_admission();
+        let places = state.analytics_waiting_places();
+        Self {
+            router: router(state, LayerConfig::default()),
+            admission,
+            places,
+        }
+    }
+
+    /// Takes every permit of the gate.
+    fn hold_all(&self) -> OwnedSemaphorePermit {
+        assert_eq!(self.admission.available_permits(), PERMITS);
+        self.admission
+            .clone()
+            .try_acquire_many_owned(PERMITS as u32)
+            .expect("an idle gate")
+    }
+
+    /// Returns when `count` requests wait.
+    async fn until_waiting(&self, count: usize) {
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while self.places.available_permits() != PLACES - count {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{count} requests never waited together"));
+    }
+
+    fn get(&self, session: &str, path: &'static str) -> JoinHandle<TestResponse> {
+        let router = self.router.clone();
+        let session = session.to_owned();
+        tokio::spawn(async move { call(&router, "GET", path, &session, None).await })
+    }
+}
+
+/// The session of the owner of a new organization with one unit.
+async fn owner(app: &AuthApp) -> String {
+    let (org, _) = testing::create_organization(&app.pool, "analytics").await;
+    let user =
+        testing::insert_user(&app.pool, org, "owner@example.com", OrgRole::Owner, None).await;
+    common::session_for(&app.pool, org, user).await
+}
+
+fn assert_busy(response: &TestResponse) {
+    common::team::assert_problem(response, 503, "service-unavailable");
+    assert_eq!(response.headers["retry-after"], "5");
+}
+
+#[tokio::test]
+async fn requests_above_the_permits_all_answer_when_the_permits_come_back() {
+    let app = AuthApp::new().await;
+    let owner = owner(&app).await;
+    let gate = Gate::on(&app, &app.pool);
+
+    let held = gate.hold_all();
+    let requests: Vec<_> = [DASHBOARD, DRILLDOWN, DASHBOARD, DRILLDOWN, DASHBOARD]
+        .into_iter()
+        .map(|path| gate.get(&owner, path))
+        .collect();
+    gate.until_waiting(requests.len()).await;
+    drop(held);
+
+    for request in requests {
+        let response = request.await.unwrap();
+        assert_eq!(response.status, 200, "{}", response.text);
+    }
+    assert_eq!(gate.places.available_permits(), PLACES);
+    assert_eq!(gate.admission.available_permits(), PERMITS);
+}
+
+#[tokio::test]
+async fn a_waiting_request_holds_no_pool_connection_and_is_refused_after_five_seconds() {
+    let app = AuthApp::new().await;
+    let owner = owner(&app).await;
+    let mut settings = app.test_db.settings();
+    settings.max_connections = 1;
+    let pool = ats_core::db::connect(&settings).await.unwrap();
+    let gate = Gate::on(&app, &pool);
+    let _held = gate.hold_all();
+
+    let request = gate.get(&owner, DASHBOARD);
+    gate.until_waiting(1).await;
+    drop(
+        tokio::time::timeout(Duration::from_secs(2), pool.acquire())
+            .await
+            .expect("the only connection is free")
+            .unwrap(),
+    );
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_millis(4_999)).await;
+    assert!(!request.is_finished());
+    tokio::time::advance(Duration::from_millis(2)).await;
+    let response = request.await.unwrap();
+    tokio::time::resume();
+
+    assert_busy(&response);
+    assert_eq!(gate.places.available_permits(), PLACES);
+}
+
+#[tokio::test]
+async fn a_request_above_the_waiting_limit_is_refused_at_once() {
+    let app = AuthApp::new().await;
+    let owner = owner(&app).await;
+    let gate = Gate::on(&app, &app.pool);
+    let _held = gate.hold_all();
+    let _places = gate
+        .places
+        .clone()
+        .try_acquire_many_owned(PLACES as u32)
+        .unwrap();
+
+    for path in [DASHBOARD, DRILLDOWN] {
+        assert_busy(&gate.get(&owner, path).await.unwrap());
+    }
+}
+
+#[tokio::test]
+async fn an_aborted_waiting_request_gives_its_place_back() {
+    let app = AuthApp::new().await;
+    let owner = owner(&app).await;
+    let gate = Gate::on(&app, &app.pool);
+    let _held = gate.hold_all();
+
+    let request = gate.get(&owner, DASHBOARD);
+    gate.until_waiting(1).await;
+    request.abort();
+    assert!(request.await.unwrap_err().is_cancelled());
+    assert_eq!(gate.places.available_permits(), PLACES);
+}
+
+#[tokio::test]
+async fn a_refusal_that_needs_no_database_does_not_wait() {
+    let app = AuthApp::new().await;
+    let (org, unit) = testing::create_organization(&app.pool, "analytics").await;
+    let user =
+        testing::insert_user(&app.pool, org, "member@example.com", OrgRole::Member, None).await;
+    testing::insert_membership(&app.pool, org, user, unit, BusinessUnitRole::Recruiter).await;
+    let member = common::session_for(&app.pool, org, user).await;
+    let gate = Gate::on(&app, &app.pool);
+    let _held = gate.hold_all();
+    let _places = gate
+        .places
+        .clone()
+        .try_acquire_many_owned(PLACES as u32)
+        .unwrap();
+
+    for (session, path, status) in [
+        ("unknown", DASHBOARD, 401),
+        ("unknown", DRILLDOWN, 401),
+        (
+            member.as_str(),
+            "/v1/analytics/dashboards/talent_privacy",
+            403,
+        ),
+        (member.as_str(), "/v1/analytics/dashboards/nothing", 404),
+        (
+            member.as_str(),
+            "/v1/analytics/dashboards/executive?from=yesterday",
+            400,
+        ),
+        (
+            member.as_str(),
+            "/v1/analytics/drilldown?dashboard=executive",
+            400,
+        ),
+    ] {
+        let response = gate.get(session, path).await.unwrap();
+        assert_eq!(response.status, status, "{path}: {}", response.text);
+    }
+}
