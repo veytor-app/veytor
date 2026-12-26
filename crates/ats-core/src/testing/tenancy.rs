@@ -313,6 +313,23 @@ pub async fn force_custom_plan(tx: &mut TenantTx) {
         .expect("plan_cache_mode");
 }
 
+/// The setting `name` as this transaction sees it.
+pub async fn current_setting(tx: &mut TenantTx, name: &str) -> String {
+    sqlx::query_scalar("SELECT current_setting($1, true)")
+        .bind(name)
+        .fetch_one(tx.conn())
+        .await
+        .expect("a setting")
+}
+
+/// Runs a vector operator, which loads `pgvector` and so defines its settings.
+pub async fn cosine_distance(tx: &mut TenantTx) -> f64 {
+    sqlx::query_scalar("SELECT '[1]'::vector <=> '[1]'::vector")
+        .fetch_one(tx.conn())
+        .await
+        .expect("a distance")
+}
+
 /// The guarded `READ COMMITTED` transaction of ADR 0007 §1, for a test that holds a guarded
 /// write open while a second one waits for its locks.
 pub async fn guarded_tenant_tx(

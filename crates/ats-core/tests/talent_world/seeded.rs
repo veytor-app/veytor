@@ -1,17 +1,20 @@
 //! Large pools from a committed seed: set-based copies of one stored profile, with vectors of
-//! 768 dimensions drawn around Gaussian clusters.
+//! one dimension drawn around Gaussian clusters.
 
-use ats_core::ai::ProviderKind;
-use ats_core::ids::BusinessUnitId;
+use std::sync::Arc;
+
+use ats_core::ai::{ManualClock, ProviderKind};
+use ats_core::secret::Secret;
 use ats_core::talent::EmbeddingConfiguration;
+use ats_core::talent::hnsw::{self, IndexExecutor, IndexPolicy};
+use ats_core::testing;
 use uuid::Uuid;
 
-use super::{Profile, World};
+use super::{Profile, World, now};
 
-pub const DIMENSIONS: usize = 768;
 const CLUSTERS: usize = 100;
 /// The spread of a vector around its cluster's centre, per component.
-const SPREAD: f64 = 0.7;
+const SPREAD: f64 = 0.25;
 const BATCH: usize = 1_000;
 const PROFILES: &str = "FROM talent_profiles t CROSS JOIN copies c,
     LATERAL jsonb_populate_record(t, jsonb_build_object('id', c.profile,
@@ -33,17 +36,19 @@ pub fn configuration() -> EmbeddingConfiguration {
 /// SplitMix64, so the pool is the same on every run and no crate is needed.
 pub struct Generator {
     state: u64,
+    pub dimensions: usize,
     centres: Vec<Vec<f64>>,
 }
 
 impl Generator {
-    pub fn new(seed: u64) -> Self {
+    pub fn new(seed: u64, dimensions: usize) -> Self {
         let mut generator = Self {
             state: seed,
+            dimensions,
             centres: Vec::new(),
         };
         generator.centres = (0..CLUSTERS)
-            .map(|_| (0..DIMENSIONS).map(|_| generator.gaussian()).collect())
+            .map(|_| (0..dimensions).map(|_| generator.gaussian()).collect())
             .collect();
         generator
     }
@@ -70,7 +75,7 @@ impl Generator {
     /// One vector near one of the centres.
     pub fn vector(&mut self) -> Vec<f32> {
         let centre = (self.next() % CLUSTERS as u64) as usize;
-        (0..DIMENSIONS)
+        (0..self.dimensions)
             .map(|d| (self.centres[centre][d] + SPREAD * self.gaussian()) as f32)
             .collect()
     }
@@ -82,8 +87,7 @@ pub const WORDS: &str = "engineer";
 impl World {
     /// Stores `count` consented profiles with embeddings in `unit`, which belongs to this
     /// world's organization. Every fifth one has five years of experience, the others one.
-    pub async fn seeded_pool(&self, unit: BusinessUnitId, generator: &mut Generator, count: usize) {
-        assert_eq!(unit, self.unit);
+    pub async fn seeded_pool(&self, generator: &mut Generator, count: usize) {
         let template = self
             .profile(Profile {
                 words: WORDS,
@@ -92,7 +96,7 @@ impl World {
             })
             .await
             .as_uuid();
-        let digest = configuration().digest(DIMENSIONS);
+        let digest = configuration().digest(generator.dimensions);
         // The template stays without an embedding.
         let mut done = 0;
         while done < count {
@@ -100,12 +104,19 @@ impl World {
             let vectors: Vec<String> = (0..size)
                 .map(|_| serde_json::to_string(&generator.vector()).expect("a vector"))
                 .collect();
-            self.copy(template, &vectors, done, &digest).await;
+            self.copy(template, &vectors, done, (generator.dimensions, &digest))
+                .await;
             done += size;
         }
     }
 
-    async fn copy(&self, template: Uuid, vectors: &[String], first: usize, digest: &str) {
+    async fn copy(
+        &self,
+        template: Uuid,
+        vectors: &[String],
+        first: usize,
+        (dimensions, digest): (usize, &str),
+    ) {
         let mut tx = self.raw().await;
         sqlx::query(
             "CREATE TEMP TABLE copies ON COMMIT DROP AS
@@ -182,11 +193,44 @@ impl World {
         )
         .bind(self.org.as_uuid())
         .bind(self.unit.as_uuid())
-        .bind(i32::try_from(DIMENSIONS).expect("a dimension"))
+        .bind(i32::try_from(dimensions).expect("a dimension"))
         .bind(digest)
         .execute(&mut *tx)
         .await
         .expect("the embeddings");
         tx.commit().await.expect("commit");
+    }
+
+    /// Registers this unit's scope, when it holds more than `limit` profiles, and builds its
+    /// index. A build with no parallel worker makes the same graph every run.
+    pub async fn ready_index(&self, limit: u32) {
+        let current = configuration();
+        let mut tx = testing::tenant_tx(&self.pool, self.org).await;
+        let policy = IndexPolicy {
+            exact_scan_limit: limit,
+            ..IndexPolicy::default()
+        };
+        hnsw::maintain(&mut tx, Some(Some(&current)), policy, now())
+            .await
+            .expect("maintain");
+        tx.commit().await.expect("commit");
+        let mut tx = self.raw().await;
+        sqlx::query("DELETE FROM talent_hnsw_indexes WHERE business_unit_id <> $1")
+            .bind(self.unit.as_uuid())
+            .execute(&mut *tx)
+            .await
+            .expect("only this unit");
+        tx.commit().await.expect("commit");
+        let options = (*self.pool.connect_options())
+            .clone()
+            .options([("max_parallel_maintenance_workers", "0")]);
+        IndexExecutor::new(Secret::new(options), Arc::new(ManualClock::new(now())))
+            .run_once()
+            .await
+            .expect("an index build");
+        sqlx::query("ANALYZE")
+            .execute(&self.pool)
+            .await
+            .expect("statistics");
     }
 }
