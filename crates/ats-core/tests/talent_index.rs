@@ -1899,3 +1899,19 @@ async fn a_first_backfill_of_the_sweep_takes_the_place_of_that_days_refreshes() 
     w.purge().await;
     assert_eq!(w.profiles().await, 1);
 }
+
+/// The last batch's refreshes have not run yet, so only the daily repair can count them.
+#[tokio::test]
+async fn the_daily_repair_and_not_the_backfill_registers_a_dedicated_index() {
+    let mut w = world().await;
+    w.jobs.index_policy.exact_scan_limit = 0;
+    w.join_pool().await;
+    w.refresh().await;
+
+    w.finish_backfill().await;
+    assert_eq!(w.count("SELECT count(*) FROM talent_hnsw_indexes").await, 0);
+    w.refresh().await;
+    w.maintain().await;
+
+    assert_eq!(w.count("SELECT count(*) FROM talent_hnsw_indexes").await, 1);
+}

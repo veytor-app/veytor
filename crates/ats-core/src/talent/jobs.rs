@@ -1018,9 +1018,6 @@ impl TalentJobs {
             queue::enqueue(tx.conn(), BACKFILL_QUEUE, &next, delay).await?;
         }
         tx.commit().await?;
-        if !more {
-            self.maintain_indexes(organization).await?;
-        }
         Ok(())
     }
 
