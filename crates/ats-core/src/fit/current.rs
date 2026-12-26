@@ -69,7 +69,9 @@ pub(crate) async fn current_explanation_inputs(
     unit: BusinessUnitId,
     applications: &[Uuid],
 ) -> Result<HashMap<Uuid, CurrentInput>, DbError> {
-    let EmbeddingSupport::Configured(configuration) = support else {
+    let (EmbeddingSupport::Configured(configuration) | EmbeddingSupport::Unusable(configuration)) =
+        support
+    else {
         return Ok(HashMap::new());
     };
     let organization = tx.organization_id().as_uuid();

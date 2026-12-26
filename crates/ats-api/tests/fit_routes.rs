@@ -594,6 +594,22 @@ async fn evaluate_enqueues_one_task_and_a_current_score_costs_no_call() {
 }
 
 #[tokio::test]
+async fn a_request_by_staff_starts_with_fresh_claims() {
+    let f = fixture().await;
+    f.run(&format!(
+        "INSERT INTO ai_fit_call_claims (id, organization_id, business_unit_id, candidate_id,
+             application_id, purpose, input_hash, calls)
+         SELECT gen_random_uuid(), organization_id, business_unit_id, candidate_id, id, p,
+             sha256('inputs'), 5
+         FROM applications, unnest(ARRAY['fit.embed', 'fit.explain']) p WHERE id = '{}'",
+        f.application
+    ))
+    .await;
+    assert_eq!(f.post(f.org.unit, f.application).await.status, 202);
+    assert_eq!(f.count("ai_fit_call_claims").await, 0);
+}
+
+#[tokio::test]
 async fn evaluate_without_a_grant_is_refused_and_enqueues_nothing() {
     let f = fixture().await;
     f.consent(ConsentAction::Withdrawn).await;
