@@ -4,7 +4,7 @@ import { createRouter } from "@tanstack/react-router";
 import { parseSearch, stringifySearch } from "@/lib/attribution";
 import { createQueryClient } from "@/lib/query-client";
 import { watchSessionExpiry, watchSessionIdentity } from "@/lib/session";
-import { dropAddressSearch, signInRedirect } from "@/lib/talent-pool-pending";
+import { signInRedirect } from "@/lib/talent-pool-pending";
 
 import { routeTree } from "./routeTree.gen";
 
@@ -27,7 +27,7 @@ export function getRouter() {
 
   if (typeof window !== "undefined") {
     // Another account signing in from a second tab must not show this tab the first one's data.
-    watchSessionIdentity(queryClient, dropAddressSearch);
+    watchSessionIdentity(queryClient);
     // AC 6: a session that ends while the app is open sends the user to sign-in, once, with the
     // path they were opening as `redirect`.
     watchSessionExpiry(queryClient, (ended) => {

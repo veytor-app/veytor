@@ -26,7 +26,7 @@ import {
   type TalentNote,
   type TalentResult,
 } from "@/lib/talent-pool";
-import { TALENT_POOL_PATH, takePendingFragment } from "@/lib/talent-pool-pending";
+import { searchOwner, takePendingFragment, writeFragment } from "@/lib/talent-pool-pending";
 
 import { HowSearchRanks } from "./how-search-ranks";
 import { LookupResult } from "./lookup-result";
@@ -56,15 +56,6 @@ export function TalentPoolPage() {
   const { unit } = useActiveBusinessUnit();
   // One page per unit: switching units never shows the previous unit's candidates.
   return unit ? <UnitTalentPool key={unit.id} unit={unit} /> : null;
-}
-
-function writeFragment(hash: string) {
-  const { pathname, search } = window.location;
-  // The URL moves before the page unmounts: never write the search onto the page being opened.
-  if (pathname !== TALENT_POOL_PATH) {
-    return;
-  }
-  window.history.replaceState(window.history.state, "", `${pathname}${search}${hash}`);
 }
 
 function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
@@ -108,7 +99,7 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
     setShown(null);
     setPrevious([]);
     setQuery("");
-    writeFragment("");
+    writeFragment("", userId);
   };
 
   /** The structured search: chip edits, pages, and reloads. It never translates. */
@@ -142,7 +133,7 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
           countrySource: current?.countrySource,
         }));
         setPrevious(history);
-        writeFragment(encodeFragment(accepted));
+        writeFragment(encodeFragment(accepted), userId);
       } catch (error) {
         if (!isStale(ticket)) {
           setRefusal({ error, request: state });
@@ -153,7 +144,7 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
         }
       }
     },
-    [begin, isStale, unit.id],
+    [begin, isStale, unit.id, userId],
   );
 
   const translate = async (event: FormEvent) => {
@@ -177,7 +168,7 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
         countrySource: result.findings.find((finding) => finding.source_text)?.source_text,
       });
       setPrevious([]);
-      writeFragment(encodeFragment(state));
+      writeFragment(encodeFragment(state), userId);
     } catch (error) {
       if (!isStale(ticket)) {
         setRefusal({ error, request: { query: text } });
@@ -193,6 +184,17 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
   const restored = useRef(false);
   useEffect(() => {
     const restore = () => {
+      const owner = searchOwner();
+      if (window.location.hash && owner && owner !== userId) {
+        // Without a user the session is ending: the entry stays for its owner.
+        if (!userId) {
+          return;
+        }
+        writeFragment("", userId);
+      } else if (window.location.hash && userId) {
+        // Owned from now on, also when the search is refused.
+        writeFragment(window.location.hash, userId);
+      }
       // The kept fragment is taken only without one in the URL: as the session ends, the page can
       // remount before sign-in opens, and must leave it for later.
       // Without a user the session is ending: the kept search waits for the next sign-in.

@@ -114,10 +114,9 @@ export function subscribeIdentityEpoch(listener: () => void): () => void {
  * the new user. When the session query's answer moves from a signed-in identity to another one or
  * to signed out, this resets every user-scoped query (their data is gone at once, and the active ones load again
  * for the new user), clears the mutation cache, and advances the identity epoch so open dialogs
- * close. `onReplaced` runs only when another account takes over, not when the session just ends.
- * Returns the unsubscribe function.
+ * close. Returns the unsubscribe function.
  */
-export function watchSessionIdentity(queryClient: QueryClient, onReplaced?: () => void): () => void {
+export function watchSessionIdentity(queryClient: QueryClient): () => void {
   let current = identityOf(queryClient.getQueryData<Session>(SESSION_QUERY_KEY));
   return queryClient.getQueryCache().subscribe((event) => {
     if (event.query.queryKey[0] !== SESSION_QUERY_KEY[0]) {
@@ -143,8 +142,6 @@ export function watchSessionIdentity(queryClient: QueryClient, onReplaced?: () =
       queryClient.removeQueries({ predicate: userScoped });
     } else {
       void queryClient.resetQueries({ predicate: userScoped });
-      // Before the listeners: the pages they remount must not see what this drops.
-      onReplaced?.();
     }
     for (const listener of [...identityListeners]) {
       listener();

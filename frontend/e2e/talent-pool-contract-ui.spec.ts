@@ -354,6 +354,70 @@ scenario("drops the search when another account signs in from a second tab", asy
   expect(posts(requests, "search")).toHaveLength(0);
 });
 
+/** Signs out from the user menu, which opens sign-in as a new history entry over the search. */
+async function signOutOverSearch(page: Page) {
+  await search(page, "senior payments engineers");
+  await expect(page.getByTestId("talent-chip-location")).toBeVisible();
+  await page.route("**/v1/auth/sessions/current", (route) => route.fulfill({ status: 204 }));
+  await page.route("**/v1/me", (route) =>
+    route.fulfill({
+      status: 401,
+      contentType: "application/problem+json",
+      json: { type: "urn:talvoro:problem:unauthorized", title: "unauthorized", status: 401 },
+    }),
+  );
+  await page.getByTestId("user-menu").click();
+  await page.getByTestId("sign-out").click();
+  await expect(page).toHaveURL(/\/auth\/sign-in/);
+}
+
+const otherMe: Me = {
+  ...me,
+  user: { id: ids.businessUnit, org_role: "member", display_name: "Other Recruiter", email: "o@example.test" },
+};
+
+scenario("does not run a signed-out user's search when the next user goes back", async ({ page, appLocale }) => {
+  await open(page, appLocale);
+  await signOutOverSearch(page);
+  await signInAs(page, otherMe);
+  await expect(page.getByTestId("user-menu")).toBeVisible();
+  const requests = record(page);
+  await page.goBack();
+  // The sign-in page is between the two app pages.
+  if (/\/auth\/sign-in/.test(page.url())) {
+    await page.goBack();
+  }
+
+  await expect(page.getByTestId("page-talent-pool")).toBeVisible();
+  await expect.poll(() => new URL(page.url()).hash).toBe("");
+  await expect(page.getByTestId("talent-interpretation")).toHaveCount(0);
+  expect(posts(requests, "search")).toHaveLength(0);
+});
+
+scenario("keeps the owner of a search that is reached by Back while signed out", async ({ page, appLocale }) => {
+  await open(page, appLocale);
+  await signOutOverSearch(page);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/auth\/sign-in\?redirect=%2Ftalent-pool$/);
+  const requests = record(page);
+  await signInAs(page, otherMe);
+
+  await expect(page.getByTestId("page-talent-pool")).toBeVisible();
+  await expect(page.getByTestId("talent-interpretation")).toHaveCount(0);
+  expect(posts(requests, "search")).toHaveLength(0);
+});
+
+scenario("restores the search when the same user goes back after signing out", async ({ page, appLocale }) => {
+  await open(page, appLocale);
+  await signOutOverSearch(page);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/auth\/sign-in/);
+  await signInAs(page, me);
+
+  await expect(page.getByTestId("talent-chip-location")).toBeVisible();
+  expect(fragment(page)).toContain("payments experience");
+});
+
 scenario("leaves focus where the user moved it while a chip removal was in flight", async ({ page, appLocale }) => {
   await open(page, appLocale);
   await search(page, "senior payments engineers");
