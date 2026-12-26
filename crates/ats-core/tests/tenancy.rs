@@ -160,6 +160,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "pipeline_events",
             "pipeline_stage_count_entries",
             "pipeline_stages",
+            "portal_email_intents",
             "portal_links",
             "portal_sessions",
             "privacy_consents",
