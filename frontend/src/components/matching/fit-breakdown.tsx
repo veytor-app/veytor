@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
 import { refreshActive } from "@/lib/background-reads";
 import { evaluateFit, FIT_POLL_MS, type FitEvaluation, fitKey, fitQuery, WEIGHT_KEYS } from "@/lib/matching-fit";
-import { onlineWrites } from "@/lib/not-sent";
+import { assertOnline } from "@/lib/not-sent";
 import { pipelineKey } from "@/lib/pipeline/api";
 
 import { FitBadge, MicroBar } from "./fit-badge";
@@ -68,14 +68,23 @@ export function FitBreakdown({
     setRequestedFrom(evaluationOf(cited) ?? null);
     return client.invalidateQueries({ queryKey: pipelineKey(unit) });
   };
-  const [send] = useState(() => onlineWrites(isWriteOutcomeUnknown));
+  // A request whose answer was lost stays unconfirmed through a later offline attempt, until a result arrives.
+  const lost = useRef<unknown>(undefined);
   const evaluate = useMutation({
-    mutationFn: () => send(() => evaluateFit(unit, applicationId)),
-    onSuccess: awaitResult,
+    mutationFn: async () => {
+      assertOnline(lost.current);
+      return evaluateFit(unit, applicationId);
+    },
+    onSuccess: () => {
+      lost.current = undefined;
+      return awaitResult();
+    },
     // A lost answer may follow a queued evaluation (ADR 0022 §4), so its result is awaited too.
     // Not returned: the message must show while the drawer reads, not after.
     onError: (error) => {
-      if (isWriteOutcomeUnknown(error)) void awaitResult();
+      if (!isWriteOutcomeUnknown(error)) return;
+      lost.current = error;
+      void awaitResult();
     },
   });
   const unconfirmed = isWriteOutcomeUnknown(evaluate.error);
@@ -83,6 +92,7 @@ export function FitBreakdown({
   useEffect(() => {
     if (requestedFrom === null || evaluation === undefined || evaluation === requestedFrom) return;
     setRequestedFrom(null);
+    lost.current = undefined;
     if (unconfirmed) resetEvaluate();
   }, [requestedFrom, evaluation, unconfirmed, resetEvaluate]);
 

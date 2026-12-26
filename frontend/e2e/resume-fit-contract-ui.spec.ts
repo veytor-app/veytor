@@ -318,7 +318,7 @@ scenario("gives the button back when a new scoring changes nothing", async ({ pa
 
 const evaluateUrl = (url: URL) => url.pathname.endsWith(`/applications/${ids.application}/fit/evaluate`);
 
-scenario("awaits the result of a new scoring whose answer was lost", async ({ page, appLocale }, testInfo) => {
+scenario("awaits the result of a new scoring whose answer was lost", async ({ page, appLocale, context }, testInfo) => {
   let done = false;
   await openBoard(page, failed, () => (done ? scored : pendingCard));
   if (appLocale !== "en-US") await chooseLocale(page, appLocale);
@@ -339,6 +339,11 @@ scenario("awaits the result of a new scoring whose answer was lost", async ({ pa
   await expect(page.getByTestId(`pipeline-fit-${ids.application}`)).toHaveAttribute("data-status", "scored");
   await expect(alert).toHaveCount(0);
   await expect(button).toBeEnabled();
+
+  // The result settled that request, so a later offline one speaks only for itself.
+  await context.setOffline(true);
+  await button.click();
+  await expect(alert).toHaveText(translate(appLocale, "jobs.matching.breakdown.evaluateFailed"));
 });
 
 scenario("ends the wait when a new scoring repeats the result", async ({ page }) => {
