@@ -46,14 +46,19 @@ export function useOlderEvaluations(sessionReference: string, cursor: string | n
   /** Reads the next page. */
   const load = async () => {
     setAskedFrom(query.data?.pages.length ?? 0);
-    const { isError, error } = await query.fetchNextPage({ cancelRefetch: false });
-    if (!isError) return;
+    await query.fetchNextPage({ cancelRefetch: false });
+  };
+
+  // Read from the query, not from `load`'s answer: the read that runs again after a failed sign-out
+  // has no caller.
+  const { error } = query;
+  useEffect(() => {
     if (isSignedOutOfPortal(error)) {
       leavePortal("session-ended");
     } else if (error instanceof PortalSessionReplaced || (isApiError(error) && error.status === 403)) {
       leavePortal("session-changed");
     }
-  };
+  }, [error, leavePortal]);
 
   return {
     items,

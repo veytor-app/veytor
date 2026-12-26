@@ -107,10 +107,10 @@ export function MatchSettingsPanel({
       const unknown = isCandidateWriteOutcomeUnknown(error) || (isApiError(error) && error.status === 408);
       const refused = isApiError(error) && error.type === MATCH_SETTINGS_CHANGED;
       // Offline after a lost answer, the same error is thrown again and nothing left: the earlier send stays.
-      // A `409` keeps it too: the version may have moved by that very save, which the next read shows.
-      if (error !== lost?.error && (unknown || !refused))
-        setLost(unknown ? { sent: [...(lost?.sent ?? []), sent], error } : null);
-      if (unknown || refused) await client.refetchQueries({ queryKey: matchSettingsKey(unit, job), exact: true });
+      // A refusal keeps it too: it says nothing about the earlier save, which only a read can settle.
+      if (unknown && error !== lost?.error) setLost({ sent: [...(lost?.sent ?? []), sent], error });
+      if (unknown || refused || lost)
+        await client.refetchQueries({ queryKey: matchSettingsKey(unit, job), exact: true });
     },
   });
 
@@ -161,7 +161,7 @@ export function MatchSettingsPanel({
   const conflict = isApiError(save.error) && save.error.type === MATCH_SETTINGS_CHANGED;
   const failure = isNotSent(save.error)
     ? "errors.notSent"
-    : lost
+    : lost && (conflict || save.error === lost.error)
       ? "jobs.matching.settings.saveUnconfirmed"
       : "jobs.matching.settings.saveFailed";
   const decimal = new Intl.NumberFormat(i18n.language, { minimumFractionDigits: 2 });
