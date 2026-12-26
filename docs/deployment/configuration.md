@@ -373,7 +373,7 @@ person's name is not detected: if someone types one, it is sent.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `TALENT_REPAIR_BATCH` | `2000` | The most profiles one daily repair of an organization refreshes, and the most it purges. |
+| `TALENT_REPAIR_BATCH` | `2000` | The most profiles one daily repair of an organization refreshes, and the most it purges. A change of embedding configuration refreshes the pool at this daily rate (100,000 profiles take 50 days at the default), so raise it first to finish sooner. |
 | `TALENT_SEARCH_CURSOR_KEY` | required | Seals the page cursors of the talent search. Set the same value on every API instance. |
 | `TALENT_SEARCH_CURSOR_KEY_PREVIOUS` | unset | During a rotation, the old key: it opens cursors and never seals one. Remove it after one hour. |
 | `TALENT_SEARCH_STATEMENT_TIMEOUT_MS` | `5000` | The longest one search statement may run before the search answers `503`. |

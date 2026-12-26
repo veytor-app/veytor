@@ -39,33 +39,41 @@ async fn holder() -> (AuthApp, Org, World, CandidateId) {
         start_time(),
     );
     let candidate = world.profile(Profile::default()).await;
-    let digest = LookupQuery::parse(
-        CPF,
-        CountryCode::parse("BR").expect("a country"),
-        acme.id,
-        &testing::digest_keys(),
-    )
-    .tax_id_digests[0];
     let mut tx = world.raw().await;
     sqlx::query("UPDATE business_units SET country_code = 'BR' WHERE id = $1")
         .bind(acme.unit.as_uuid())
         .execute(&mut *tx)
         .await
         .expect("a Brazilian unit");
+    tx.commit().await.expect("commit");
+    give_keys(&world, candidate, "cpf", CPF).await;
+    (app, acme, world, candidate)
+}
+
+/// Gives a candidate every identity key, with `tax_id` of `kind`.
+async fn give_keys(world: &World, candidate: CandidateId, kind: &str, tax_id: &str) {
+    let digests = LookupQuery::parse(
+        tax_id,
+        CountryCode::parse("BR").expect("a country"),
+        world.org,
+        &testing::digest_keys(),
+    )
+    .tax_id_digests;
+    let mut tx = world.raw().await;
     sqlx::query(
-        "UPDATE candidates SET email = $2, phone = $3, phone_digest = sha256('x'), linkedin_url = $4, tax_id_kind = 'cpf',
-             tax_id_digest = $5 WHERE id = $1",
+        "UPDATE candidates SET email = $2, phone = $3, phone_digest = sha256('x'),
+             linkedin_url = $4, tax_id_kind = $5, tax_id_digest = $6 WHERE id = $1",
     )
     .bind(candidate.as_uuid())
     .bind(EMAIL)
     .bind(PHONE)
     .bind(LINKEDIN)
-    .bind(digest.as_bytes())
+    .bind(kind)
+    .bind(digests[0].as_bytes())
     .execute(&mut *tx)
     .await
     .expect("the keys");
     tx.commit().await.expect("commit");
-    (app, acme, world, candidate)
 }
 
 async fn lookup_on(router: &Router, acme: &Org, token: &str, key: &str) -> TestResponse {
@@ -302,4 +310,83 @@ async fn lookups_and_searches_share_sixty_a_minute() {
 
     assert_problem(&response, 429, "rate-limited");
     assert!(response.headers.contains_key("retry-after"));
+}
+
+#[tokio::test]
+async fn a_key_reaches_only_the_holder_of_the_unit_in_the_path() {
+    let (app, acme, world, first) = holder().await;
+    let unit = testing::create_business_unit(&app.pool, acme.id, "Acme Two").await;
+    let there = World::attach(app.pool.clone(), acme.id, unit, acme.owner, start_time());
+    let second = there.profile(Profile::default()).await;
+    give_keys(&there, second, "cpf", CPF).await;
+    let in_second = |key: &'static str| {
+        let uri = format!("/v1/business-units/{}/talent-pool/lookup", unit.as_uuid());
+        let (app, token) = (&app, &acme.owner_token);
+        async move {
+            let response = call(
+                &app.router,
+                "POST",
+                &uri,
+                token,
+                Some(json!({ "key": key })),
+            )
+            .await;
+            assert_eq!(response.status, 200, "{}", response.text);
+            response.json()
+        }
+    };
+    // The same keys, a pool candidate in each unit. The phone is typed in full international
+    // form, so the second unit's country does not matter.
+    for key in [EMAIL, PHONE, LINKEDIN, CPF] {
+        for (body, holder) in [
+            (lookup(&app, &acme, key).await, first),
+            (in_second(key).await, second),
+        ] {
+            let items = body["items"].as_array().expect("items");
+            assert_eq!(items.len(), 1, "{key}: {body}");
+            assert_eq!(items[0]["candidate"]["id"], holder.to_string(), "{key}");
+        }
+    }
+
+    // Held in the other unit alone, a key answers as one that no one holds.
+    let mut unheld = Vec::new();
+    for key in ["nobody@example.test", "+5511912345678"] {
+        unheld.push(lookup(&app, &acme, key).await);
+    }
+    let mut tx = world.raw().await;
+    sqlx::query(
+        "UPDATE candidates SET email = 'other@example.test', phone = NULL, phone_digest = NULL,
+             linkedin_url = NULL, tax_id_kind = NULL, tax_id_digest = NULL WHERE id = $1",
+    )
+    .bind(first.as_uuid())
+    .execute(&mut *tx)
+    .await
+    .expect("other keys in the first unit");
+    tx.commit().await.expect("commit");
+    assert_eq!(lookup(&app, &acme, EMAIL).await, unheld[0]);
+    assert_eq!(lookup(&app, &acme, PHONE).await, unheld[1]);
+    for key in [LINKEDIN, CPF] {
+        assert_eq!(lookup(&app, &acme, key).await["items"], json!([]), "{key}");
+    }
+}
+
+#[tokio::test]
+async fn a_tax_id_of_another_country_finds_its_holder() {
+    const SSN: &str = "536-90-4399";
+    let (app, acme, world, candidate) = holder().await;
+    let mut tx = world.raw().await;
+    sqlx::query("UPDATE candidates SET country_code = 'US' WHERE id = $1")
+        .bind(candidate.as_uuid())
+        .execute(&mut *tx)
+        .await
+        .expect("a resident of the United States");
+    tx.commit().await.expect("commit");
+    give_keys(&world, candidate, "ssn", SSN).await;
+
+    let body = lookup(&app, &acme, SSN).await;
+
+    let items = body["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1, "{body}");
+    assert_eq!(items[0]["key"], "tax_id");
+    assert_eq!(items[0]["candidate"]["id"], candidate.to_string());
 }
