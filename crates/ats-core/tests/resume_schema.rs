@@ -64,6 +64,12 @@ INSERT INTO fit_explanations (id, organization_id, business_unit_id, candidate_i
 SELECT gen_random_uuid(), org, unit, candidate, job, application, sha256('input'), parse,
     'pending', now() FROM p";
 
+const CALL_CLAIM: &str = "
+INSERT INTO ai_fit_call_claims (id, organization_id, business_unit_id, candidate_id,
+    application_id, purpose, input_hash, calls)
+SELECT gen_random_uuid(), org, unit, candidate, application, 'fit.embed', sha256('input'), 1
+FROM p";
+
 const RECEIPT: &str = "
 INSERT INTO inbound_email_receipts (id, organization_id, business_unit_id, message_digest, job_id,
     candidate_created, candidate_id, document_ids, created_by, created_at)
@@ -81,7 +87,7 @@ INSERT INTO job_rescore_recovery_attempts (organization_id, business_unit_id, jo
 SELECT org, unit, job, 0, 2, application, sha256('evidence'), 1 FROM p";
 
 /// In an order that satisfies the foreign keys.
-const ROWS: [(&str, &str); 11] = [
+const ROWS: [(&str, &str); 12] = [
     ("candidate_documents", DOCUMENT),
     ("resume_parses", PARSE),
     ("candidate_skill_embeddings", SKILL_EMBEDDING),
@@ -91,6 +97,7 @@ const ROWS: [(&str, &str); 11] = [
     ("inbound_email_receipts", RECEIPT),
     ("job_rescore_runs", RESCORE_RUN),
     ("job_rescore_recovery_attempts", RECOVERY_ATTEMPT),
+    ("ai_fit_call_claims", CALL_CLAIM),
     (
         "applications",
         "UPDATE applications SET resume_document_id = p.document FROM p WHERE id = p.application",
@@ -450,6 +457,7 @@ async fn an_export_or_erasure_fails_closed_while_nothing_handles_a_parsing_recor
                      'candidate_skill_embeddings'::regclass,
                      'application_fit_evaluations'::regclass,
                      'fit_explanations'::regclass,
+                     'ai_fit_call_claims'::regclass,
                      'job_rescore_recovery_attempts'::regclass,
                      'application_ranking_states'::regclass,
                      'inbound_email_receipts'::regclass)
@@ -556,6 +564,7 @@ async fn erasure_releases_a_selected_resume_document_and_deletes_the_parsing_rec
         "candidate_skill_embeddings",
         "application_fit_evaluations",
         "fit_explanations",
+        "ai_fit_call_claims",
         "inbound_email_receipts",
     ] {
         let left: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
