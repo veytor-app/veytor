@@ -9,6 +9,7 @@ use ats_core::auth::link_token::LinkToken;
 use ats_core::candidates::identity::{DigestKeys, ProofKind};
 use ats_core::candidates::{CandidateDraft, ValidationContext, validate};
 use ats_core::country_packs::CountryCode;
+use ats_core::country_packs::CountryPackRegistry;
 use ats_core::country_packs::privacy::{NoticeKind, NoticeLocale, Purpose};
 use ats_core::db;
 use ats_core::email::{
@@ -320,6 +321,7 @@ impl Fixture {
             resumes: &self.resumes,
             clock: &self.clock,
             trace_id: None,
+            privacy_profile: CountryPackRegistry::privacy_profile,
         }
     }
 

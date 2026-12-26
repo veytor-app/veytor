@@ -709,7 +709,7 @@ async fn extend_accepted_session(state: &AppState, session: &SessionPrincipal) {
     .await
     {
         tracing::warn!(
-            error = ?crate::safe_cause::SafeCause::of(&err),
+            error = ?crate::safe_cause::of(&err),
             "the session's activity was not recorded"
         );
     }
@@ -776,7 +776,7 @@ impl AuthContext {
             // already accepted, and the use is recorded by the next due request.
             if let Err(err) = api_keys::record_use(&state.pool, &key, state.clock.now()).await {
                 tracing::warn!(
-                    error = ?crate::safe_cause::SafeCause::of(&err),
+                    error = ?crate::safe_cause::of(&err),
                     organization_id = %key.organization_id(),
                     api_key_id = %key.api_key_id,
                     "the key's use was not recorded"
@@ -869,7 +869,7 @@ impl DeferredSession {
             Credential::ApiKey(key) => {
                 if let Err(err) = api_keys::record_use(&state.pool, key, state.clock.now()).await {
                     tracing::warn!(
-                        error = ?crate::safe_cause::SafeCause::of(&err),
+                        error = ?crate::safe_cause::of(&err),
                         organization_id = %key.organization_id(),
                         api_key_id = %key.api_key_id,
                         "the key's use was not recorded"

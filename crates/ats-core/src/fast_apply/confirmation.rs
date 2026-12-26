@@ -19,8 +19,10 @@ use crate::ids::ReferralLinkId;
 
 pub mod phone;
 use crate::candidates::{self, ValidCandidate};
+use crate::country_packs::CountryCode;
+#[cfg(doc)]
+use crate::country_packs::CountryPackRegistry;
 use crate::country_packs::privacy::{NoticeKind, NoticeLocale, PrivacyProfile, Purpose};
-use crate::country_packs::{CountryCode, CountryPackRegistry};
 use crate::db::DbError;
 use crate::fast_apply::codes::CONFIRMABLE_FOR;
 use crate::fast_apply::session::EmailProof;
@@ -356,6 +358,9 @@ pub struct Confirming<'a> {
     pub resumes: &'a dyn ResumeQueue,
     pub clock: &'a dyn Clock,
     pub trace_id: Option<TraceId>,
+    /// The privacy profile of a country, which says how long a talent-pool grant lasts.
+    /// Production passes [`CountryPackRegistry::privacy_profile`].
+    pub privacy_profile: fn(CountryCode) -> PrivacyProfile,
 }
 
 impl Confirming<'_> {
@@ -791,8 +796,7 @@ impl Confirming<'_> {
         let country = CountryCode::parse(&controller.country_code)
             .ok_or_else(|| DbError::Query("invalid business-unit country".into()))?;
         let profile = candidates::effective_profile(country, None);
-        let validity_months =
-            talent_pool_months(country, residence, CountryPackRegistry::privacy_profile);
+        let validity_months = talent_pool_months(country, residence, self.privacy_profile);
         let mut granted = Vec::new();
         for pending in &submission.pending {
             let current = profile
@@ -1090,6 +1094,7 @@ fn talent_pool_months(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::country_packs::CountryPackRegistry;
 
     /// Every pack holds 24 months today, so Brazil's is shortened here.
     fn shorter_in_brazil(country: CountryCode) -> PrivacyProfile {

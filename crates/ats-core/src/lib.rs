@@ -33,6 +33,7 @@ pub mod queue;
 pub mod referrals;
 pub mod repo;
 pub mod resumes;
+pub mod safe_cause;
 pub mod scorecards;
 pub mod secret;
 pub mod secrets;
