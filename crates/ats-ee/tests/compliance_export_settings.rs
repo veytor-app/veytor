@@ -41,6 +41,7 @@ fn startup_log(variables: &[(&str, &str)]) -> String {
     let writer = captured.clone();
     let subscriber = tracing_subscriber::fmt()
         .with_ansi(false)
+        .without_time()
         .with_writer(move || writer.clone())
         .finish();
     tracing::subscriber::with_default(subscriber, || extensions.log_startup_warnings());
