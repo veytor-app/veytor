@@ -404,12 +404,17 @@ function ProposalRow({
           onClick={() =>
             ask({
               testId: "mcp-decision-dialog",
-              title: t(`settings.mcp.decisions.dialog.${decision}.title`, { name }),
-              description: t(`settings.mcp.decisions.dialog.${decision}.description`, { name }),
+              // A job can have a new title since the row read it, so only the dialog's own read names it.
+              title: known
+                ? t(`settings.mcp.decisions.dialog.${decision}.jobTitle`)
+                : t(`settings.mcp.decisions.dialog.${decision}.title`, { name }),
+              description: known
+                ? t(`settings.mcp.decisions.dialog.${decision}.jobDescription`)
+                : t(`settings.mcp.decisions.dialog.${decision}.description`, { name }),
               ...(known
                 ? {
                     body: {
-                      label: t("settings.mcp.decisions.jobContent", { name }),
+                      label: t("settings.mcp.decisions.jobContent"),
                       content: (setReady) => <JobReview proposal={proposal} onReady={setReady} />,
                     },
                   }
@@ -463,7 +468,16 @@ function JobReview({ proposal, onReady }: { proposal: GateProposal; onReady: (re
         </div>
       ) : null}
       {read ? (
-        <JobDetails job={read} />
+        <>
+          <h3
+            className="font-heading text-base font-semibold break-words"
+            data-testid="mcp-decision-dialog-job-title"
+            {...USER_CONTENT}
+          >
+            {read.title}
+          </h3>
+          <JobDetails job={read} />
+        </>
       ) : job.isError && !job.isFetching ? (
         <QueryError
           error={job.error}

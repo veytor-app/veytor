@@ -353,7 +353,15 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
       await expect(notReady.getByRole("listitem")).toContainText(app.t("jobs.editor.fields.description"));
       await expect(page.getByTestId("mcp-decision-dialog-error")).toHaveCount(0);
       await page.screenshot({ path: testInfo.outputPath("decision-not-ready.png") });
+      // On a very short screen the dialog scrolls, and both answers stay reachable.
+      await page.setViewportSize({ width: 390, height: 320 });
+      for (const button of ["mcp-decision-dialog-confirm", "mcp-decision-dialog-cancel"]) {
+        await page.getByTestId(button).scrollIntoViewIfNeeded();
+        await expect(page.getByTestId(button)).toBeInViewport({ ratio: 1 });
+      }
+      await page.screenshot({ path: testInfo.outputPath("decision-not-ready-short.png") });
       await page.getByTestId("mcp-decision-dialog-cancel").click();
+      await page.setViewportSize({ width: 1440, height: 900 });
     });
 
     await test.step("a job that cannot be read cannot be confirmed until a retry reads it", async () => {
@@ -365,9 +373,39 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
       const failed = dialog.getByTestId("mcp-decision-dialog-job-error");
       await expect(failed).toContainText(app.t("settings.mcp.decisions.jobFailed"));
       await expect(dialog.getByTestId("mcp-decision-dialog-confirm")).toBeDisabled();
+      // Nothing names the job by a title this dialog has not read.
+      await expect(dialog.getByTestId("mcp-decision-dialog-job-title")).toHaveCount(0);
+      await expect(dialog).not.toContainText(confirmed.title);
       await failed.getByRole("button", { name: app.t("settings.mcp.retry") }).click();
       await expect(dialog.getByTestId("job-details-description-text")).toBeVisible();
       await expect(dialog.getByTestId("mcp-decision-dialog-confirm")).toBeEnabled();
+      await dialog.getByTestId("mcp-decision-dialog-cancel").click();
+      await expect(dialog).toHaveCount(0);
+    });
+
+    await test.step("the dialog names the job as its own read returns it", async () => {
+      const renamed = `Renamed role ${randomUUID().slice(0, 8)}`;
+      await page.route(
+        confirmed.url,
+        async (route) => {
+          const response = await route.fetch();
+          await route.fulfill({ response, json: { ...(await response.json()), title: renamed } });
+        },
+        { times: 1 },
+      );
+      const dialog = page.getByTestId("mcp-decision-dialog");
+      const heading = dialog.getByTestId("mcp-decision-dialog-job-title");
+      await row(confirmed.title).getByTestId("mcp-decision-confirm").click();
+      await expect(heading).toHaveText(renamed);
+      await expect(dialog).not.toContainText(confirmed.title);
+      await expect(dialog.getByTestId("mcp-decision-dialog-body")).toHaveAccessibleName(
+        app.t("settings.mcp.decisions.jobContent"),
+      );
+      await dialog.getByTestId("mcp-decision-dialog-cancel").click();
+      await expect(dialog).toHaveCount(0);
+      // Open it once more, so the page holds the real title again.
+      await row(renamed).getByTestId("mcp-decision-confirm").click();
+      await expect(heading).toHaveText(confirmed.title);
       await dialog.getByTestId("mcp-decision-dialog-cancel").click();
       await expect(dialog).toHaveCount(0);
     });
@@ -376,9 +414,9 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
       await row(confirmed.title).getByTestId("mcp-decision-confirm").focus();
       await page.keyboard.press("Enter");
       const dialog = page.getByTestId("mcp-decision-dialog");
-      await expect(dialog).toContainText(
-        app.t("settings.mcp.decisions.dialog.approve.description", { name: confirmed.title }),
-      );
+      await expect(dialog).toContainText(app.t("settings.mcp.decisions.dialog.approve.jobTitle"));
+      await expect(dialog).toContainText(app.t("settings.mcp.decisions.dialog.approve.jobDescription"));
+      await expect(dialog.getByTestId("mcp-decision-dialog-job-title")).toHaveText(confirmed.title);
       // The person reads the job's content, not only its title, before confirming.
       const content = dialog.getByTestId("mcp-decision-dialog-body");
       await expect(content.getByTestId("job-details-description-text")).toHaveText(

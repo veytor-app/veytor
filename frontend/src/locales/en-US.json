@@ -2602,7 +2602,7 @@
         "dismiss": "Dismiss message",
         "gate": "Gate",
         "jobFailed": "The job could not be loaded, so this proposal cannot be confirmed yet.",
-        "jobContent": "Content of the job “{{name}}”",
+        "jobContent": "Content of the job",
         "gates": {
           "job_approval": "Job approval"
         },
@@ -2625,11 +2625,15 @@
           "approve": {
             "title": "Approve “{{name}}”?",
             "description": "You approve the job “{{name}}” as yourself. This decision is real.",
+            "jobTitle": "Approve this job?",
+            "jobDescription": "You approve this job as yourself. This decision is real.",
             "confirm": "Approve job"
           },
           "reject": {
             "title": "Reject “{{name}}”?",
             "description": "You reject the job “{{name}}” as yourself. This decision is real.",
+            "jobTitle": "Reject this job?",
+            "jobDescription": "You reject this job as yourself. This decision is real.",
             "confirm": "Reject job"
           }
         },

@@ -16,6 +16,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
 import { isNotSent, onlineWrites } from "@/lib/not-sent";
+import { cn } from "@/lib/utils";
 
 import { ErrorText } from "./shared";
 
@@ -23,8 +24,10 @@ export type ConfirmRequest = {
   testId: string;
   title: string;
   description: ReactNode;
-  /** What the person is deciding on, read before they confirm; it scrolls when it is long. */
-  /** Confirm stays unavailable until the content reports that it is ready. */
+  /**
+   * What the person is deciding on, read before they confirm; it scrolls when it is long.
+   * Confirm stays unavailable until the content reports that it is ready.
+   */
   body?: { label: string; content: (setReady: (ready: boolean) => void) => ReactNode };
   confirm: string;
   destructive?: boolean;
@@ -60,7 +63,7 @@ function Content({ request, onClose }: { request: ConfirmRequest; onClose: () =>
   return (
     <AlertDialogContent
       data-testid={request.testId}
-      className={request.body ? "data-[size=default]:sm:max-w-3xl" : undefined}
+      className={cn("max-h-[calc(100dvh-2rem)] overflow-y-auto", request.body && "data-[size=default]:sm:max-w-3xl")}
     >
       <AlertDialogHeader>
         <AlertDialogTitle>{request.title}</AlertDialogTitle>
@@ -72,7 +75,7 @@ function Content({ request, onClose }: { request: ConfirmRequest; onClose: () =>
           tabIndex={0}
           aria-label={request.body.label}
           data-testid={`${request.testId}-body`}
-          className="focus-visible:ring-ring max-h-[50vh] min-w-0 overflow-y-auto rounded-md border p-3 text-left outline-hidden focus-visible:ring-2"
+          className="focus-visible:ring-ring max-h-[50vh] min-h-24 min-w-0 overflow-y-auto rounded-md border p-3 text-left outline-hidden focus-visible:ring-2"
         >
           {request.body.content(setReady)}
         </section>
