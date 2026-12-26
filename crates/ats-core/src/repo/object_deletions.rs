@@ -217,10 +217,12 @@ fn pending_rows(rows: Vec<(Uuid, String, i32)>) -> Result<Vec<PendingDeletion>, 
 }
 
 /// Every object the erasure request `request_id` still has to delete and that is due on the
-/// database clock, oldest first.
+/// database clock, oldest first. A row whose last attempt failed is left out until its next
+/// attempt is due ([`record_failure`]).
 pub async fn pending(tx: &mut TenantTx, request_id: Uuid) -> Result<Vec<PendingDeletion>, DbError> {
     const PENDING: &str = "SELECT id, object_key, attempts FROM object_deletions
 WHERE /*tenant*/organization_id = $1 AND erasure_request_id = $2 AND due_at <= now()
+  AND (next_attempt_at IS NULL OR next_attempt_at <= now())
 ORDER BY due_at, created_at, id";
     let rows: Vec<(Uuid, String, i32)> = sqlx::query_as(&tenant_sql(PENDING))
         .bind(tx.organization_id().as_uuid())
@@ -271,15 +273,16 @@ LIMIT $3";
 /// Which reader claims a row, and so which rows it may claim.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Claimant<'a> {
-    /// The due runner: a row due on this clock whose next attempt, if any, is due too ([`due`]).
+    /// The due runner: a row due on this clock ([`due`]).
     DueRun(&'a DueClock),
     /// An erasure's job: a row due on the database clock ([`pending`]).
     ErasureJob,
 }
 
 /// Claims the object and re-reads its intent under a row lock. Returns `None` when the intent
-/// is gone or ineligible, or another transaction holds either lock. The caller deletes the
-/// object while it holds both locks, then settles the deadline or records failure.
+/// is gone or ineligible (not due, or waiting for its next attempt, on the claimant's clock), or
+/// another transaction holds either lock. The caller deletes the object while it holds both
+/// locks, then settles the deadline or records failure.
 pub(crate) async fn claim(
     tx: &mut TenantTx,
     id: Uuid,
@@ -305,18 +308,17 @@ WHERE /*tenant*/organization_id = $1 AND id = $2";
     const CLAIM: &str = "SELECT id, object_key, attempts FROM object_deletions
 WHERE /*tenant*/organization_id = $1 AND id = $2
   AND due_at <= COALESCE(to_timestamp($3::float8 / 1000000), now())
-  AND (NOT $4 OR next_attempt_at IS NULL
+  AND (next_attempt_at IS NULL
        OR next_attempt_at <= COALESCE(to_timestamp($3::float8 / 1000000), now()))
 FOR UPDATE SKIP LOCKED";
-    let (clock, waits_for_retry) = match claimant {
-        Claimant::DueRun(clock) => (clock.bind(), true),
-        Claimant::ErasureJob => (None, false),
+    let clock = match claimant {
+        Claimant::DueRun(clock) => clock.bind(),
+        Claimant::ErasureJob => None,
     };
     let rows: Vec<(Uuid, String, i32)> = sqlx::query_as(&tenant_sql(CLAIM))
         .bind(organization)
         .bind(id)
         .bind(clock)
-        .bind(waits_for_retry)
         .fetch_all(tx.conn())
         .await?;
     Ok(pending_rows(rows)?.pop())
