@@ -16,9 +16,7 @@ use crate::country_packs::{CountryCode, NoticeLocale, Purpose};
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId, ConsentId, UserId};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, ReceivedVia, Subject, TraceId};
-use crate::privacy::notice_minimums::{
-    effective_min_notice_version, effective_min_notice_versions,
-};
+use crate::privacy::notice_minimums::{country_min_notice_versions, effective_min_notice_version};
 use crate::repo;
 use crate::repo::candidates::Candidate;
 use crate::tenancy::TenantTx;
@@ -245,7 +243,7 @@ pub async fn summaries(
         latest.insert((row.candidate_id, row.purpose), row);
     }
     // The minimums of the unit's country, as the guard reads them (ADR 0012 section 5).
-    let minimums = effective_min_notice_versions(tx, unit_country).await?;
+    let minimums = country_min_notice_versions(tx, unit_country).await?;
     Ok(candidates
         .iter()
         .map(|candidate| {

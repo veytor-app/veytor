@@ -18,7 +18,7 @@ use crate::portal::{PortalPrincipal, ProofGrade, portal_path};
 use crate::privacy::ai_audit::{self, AiEvaluationSummary, EvaluationCursor, EvaluationPage};
 use crate::privacy::audit::ReceivedVia;
 use crate::privacy::consents::ConsentState;
-use crate::privacy::notice_minimums::effective_min_notice_versions;
+use crate::privacy::notice_minimums::country_min_notice_versions;
 use crate::privacy::registry::{CandidateRef, CurrentKeys};
 use crate::privacy::requests::{RequestKind, RequestStatus};
 use crate::repo;
@@ -70,7 +70,7 @@ impl PortalContext {
             DbError::Query("a business unit holds an unknown country code".into())
         })?;
         let profile = effective_profile(unit_country, candidate.country);
-        let min_versions = effective_min_notice_versions(tx, unit_country).await?;
+        let min_versions = country_min_notice_versions(tx, unit_country).await?;
         Ok(Some(Self {
             organization,
             unit,

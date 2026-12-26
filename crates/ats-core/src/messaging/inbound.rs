@@ -26,7 +26,7 @@ use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use crate::privacy::consents::{
     ConsentAction, ConsentRecord, ConsentSource, ConsentState, NoticeIdentity, next_occurred_at,
 };
-use crate::privacy::notice_minimums::effective_min_notice_versions;
+use crate::privacy::notice_minimums::country_min_notice_versions;
 use crate::queue::{
     MessageDeliveryInput, MessageDeliveryQueue, ScreeningTurnInput, ScreeningTurnQueue,
 };
@@ -872,7 +872,7 @@ async fn grant(
         .await?
         .ok_or_else(|| invalid("business unit"))?;
     let country = CountryCode::parse(&unit.country_code).ok_or_else(|| invalid("country"))?;
-    let minimums = effective_min_notice_versions(tx, country).await?;
+    let minimums = country_min_notice_versions(tx, country).await?;
     for purpose in [Purpose::AiScoring, Purpose::InterviewRecording] {
         let latest = repo::privacy_consents::latest(tx, held.unit, held.candidate, purpose).await?;
         let minimum = minimums.get(&purpose).copied().unwrap_or(1);
