@@ -1383,7 +1383,7 @@ pub async fn update_job(
         (status = 401, description = "Unauthenticated: no session or API key, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Job State Conflict: the job is not a draft. `detail` names its status.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Job State Conflict: the job is not a draft, and `detail` names its status; or an offer, withdrawn or declined ones included, names an opening the body leaves out, which therefore cannot be removed.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed. Codes: `openings.count` (fewer than 1 or more than 100), `openings.filled_removed`, `opening.unknown_id`, `opening.duplicate_id`, `opening.target_start_date_invalid`; or a field is unknown or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -1416,7 +1416,7 @@ pub async fn replace_job_openings(
     let now = state.clock.now();
     // An offer keeps the row of the opening it named (offers spec §5.1).
     if ats_core::offers::references_openings(&mut tx, unit, &plan.remove).await? {
-        return Err(ApiError::OfferHoldsOpening);
+        return Err(ApiError::OfferNamesOpening);
     }
     repo::jobs::remove_openings(&mut tx, unit, id, &plan.remove).await?;
     for (opening, target_start_date) in plan.keep {

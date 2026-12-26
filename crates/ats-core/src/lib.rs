@@ -20,6 +20,7 @@ pub mod gate_proposals;
 pub mod geo;
 pub mod identity;
 pub mod ids;
+pub mod ip;
 pub mod jobs;
 pub mod llm_credentials;
 pub mod messaging;

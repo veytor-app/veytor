@@ -58,6 +58,7 @@ use tower_http::catch_panic::CatchPanicLayer;
 
 use crate::background::BackgroundTasks;
 use crate::error::{self, ApiError};
+use crate::fair_admission::FairGate;
 use crate::health::ReadinessConfig;
 use crate::live::LiveHub;
 use crate::request_id::{self, RequestId};
@@ -445,6 +446,9 @@ const ANALYTICS_PERMITS: usize = 2;
 /// The most analytics requests that wait for a permit at once, in one API process.
 const ANALYTICS_WAITING_PLACES: usize = 64;
 
+/// The most of those places that the requests of one organization take.
+const ANALYTICS_PLACES_PER_ORGANIZATION: usize = 32;
+
 /// The longest an analytics request waits for a permit.
 pub(crate) const ANALYTICS_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -472,10 +476,8 @@ pub struct AppState {
     /// How long that work waits for `link_work_admission` before it gives up.
     pub(crate) link_work_wait: std::time::Duration,
     pub(crate) compliance_export_admission: Arc<Semaphore>,
-    /// The dashboards and drill-downs that run at once.
-    pub(crate) analytics_admission: Arc<Semaphore>,
-    /// The places of the requests that wait for `analytics_admission`.
-    pub(crate) analytics_waiting: Arc<Semaphore>,
+    /// The dashboards and drill-downs that run at once, shared fairly between organizations.
+    pub(crate) analytics_gate: Arc<FairGate<OrganizationId>>,
     /// Public resume uploads (ADR 0014 A5).
     pub(crate) upload_admission: Arc<Admission>,
     pub(crate) inbound_email: Arc<InboundEmailSettings>,
@@ -589,8 +591,11 @@ impl AppState {
             link_work_admission: Arc::new(Semaphore::new(link_work)),
             link_work_wait: DEFAULT_LINK_WORK_WAIT,
             // Keep export transactions and temporary downloads bounded per API process.
-            analytics_admission: Arc::new(Semaphore::new(ANALYTICS_PERMITS)),
-            analytics_waiting: Arc::new(Semaphore::new(ANALYTICS_WAITING_PLACES)),
+            analytics_gate: Arc::new(FairGate::new(
+                ANALYTICS_PERMITS,
+                ANALYTICS_WAITING_PLACES,
+                ANALYTICS_PLACES_PER_ORGANIZATION,
+            )),
             compliance_export_admission: Arc::new(Semaphore::new(
                 (pool.options().get_max_connections() as usize / 2).clamp(1, 2),
             )),
@@ -836,12 +841,12 @@ impl AppState {
 
     /// The capacity of the analytics gate.
     pub fn analytics_admission(&self) -> Arc<Semaphore> {
-        self.analytics_admission.clone()
+        self.analytics_gate.permits()
     }
 
     /// The free places for requests that wait for the analytics gate.
     pub fn analytics_waiting_places(&self) -> Arc<Semaphore> {
-        self.analytics_waiting.clone()
+        self.analytics_gate.places()
     }
 
     /// The capacity of the public portal gate.

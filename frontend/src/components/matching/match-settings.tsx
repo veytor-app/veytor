@@ -72,8 +72,8 @@ export function MatchSettingsPanel({
   /** The settings the open edit started from, or was last shown to have moved to. */
   const base = useRef<JobMatchSettings | null>(null);
   const [movedOn, setMovedOn] = useState(false);
-  /** A save whose answer was lost, until a read shows that it was stored. */
-  const [lost, setLost] = useState<{ sent: MatchSettings; error: unknown } | null>(null);
+  /** The saves whose answers were lost, until a read shows which one was stored, if any. */
+  const [lost, setLost] = useState<{ sent: MatchSettings[]; error: unknown } | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const clearEdit = () => {
     base.current = null;
@@ -103,11 +103,14 @@ export function MatchSettingsPanel({
       clearEdit();
     },
     onError: async (error, sent) => {
-      const unknown = isCandidateWriteOutcomeUnknown(error);
+      // A `408` can follow a save that was stored, as in the visibility save.
+      const unknown = isCandidateWriteOutcomeUnknown(error) || (isApiError(error) && error.status === 408);
+      const refused = isApiError(error) && error.type === MATCH_SETTINGS_CHANGED;
       // Offline after a lost answer, the same error is thrown again and nothing left: the earlier send stays.
-      if (error !== lost?.error) setLost(unknown ? { sent, error } : null);
-      if (unknown || (isApiError(error) && error.type === MATCH_SETTINGS_CHANGED))
-        await client.refetchQueries({ queryKey: matchSettingsKey(unit, job), exact: true });
+      // A `409` keeps it too: the version may have moved by that very save, which the next read shows.
+      if (error !== lost?.error && (unknown || !refused))
+        setLost(unknown ? { sent: [...(lost?.sent ?? []), sent], error } : null);
+      if (unknown || refused) await client.refetchQueries({ queryKey: matchSettingsKey(unit, job), exact: true });
     },
   });
 
@@ -124,16 +127,19 @@ export function MatchSettingsPanel({
       return;
     }
     if (confirmed) setConfirmed(false);
-    if (lost && sameScoring(stored, lost.sent)) {
+    // With more than one lost save, only a newer version can show which one was stored.
+    const stuck = lost && lost.sent.length > 1 && base.current?.version === stored.version;
+    if (!stuck && lost?.sent.some((sent) => sameScoring(stored, sent))) {
       base.current = stored;
       save.reset();
       setLost(null);
       setMovedOn(false);
+      // The stored save re-scored the ranking, also when a newer edit is open.
+      onSaved();
+      void client.invalidateQueries({ queryKey: pipelineKey(unit) });
       if (sameScoring(stored, current)) {
         clearEdit();
         setConfirmed(true);
-        onSaved();
-        void client.invalidateQueries({ queryKey: pipelineKey(unit) });
       }
       return;
     }
@@ -141,6 +147,8 @@ export function MatchSettingsPanel({
     base.current = stored;
     if (!from || from.version === stored.version) return;
     setMovedOn(true);
+    // The stored values are not the lost ones, so that save says nothing about them any more.
+    if (lost) setLost(null);
     // A field put back to what the edit started from was not edited: it takes the stored value.
     if (recency !== null && Number(recency) === from.recency_window_months) setRecency(null);
     if (level === from.seniority_level) onLevel(undefined);

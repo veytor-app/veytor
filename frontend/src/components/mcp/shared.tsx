@@ -12,9 +12,12 @@ export function Section({
   title,
   description,
   actions,
+  tabIndex,
   children,
 }: {
   id?: string;
+  /** `-1` lets the section take focus from a control that left it. */
+  tabIndex?: -1;
   testId: string;
   title: string;
   description?: string;
@@ -27,7 +30,8 @@ export function Section({
       id={id}
       data-testid={testId}
       aria-labelledby={headingId}
-      className="flex flex-col gap-4 border-t pt-6 first-of-type:border-t-0 first-of-type:pt-0"
+      tabIndex={tabIndex}
+      className="focus-visible:ring-ring flex flex-col gap-4 border-t pt-6 outline-none first-of-type:border-t-0 first-of-type:pt-0 focus-visible:ring-2"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">

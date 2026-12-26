@@ -223,7 +223,7 @@ test("an admin receives signed webhook events and reads the delivery log", async
     await app.expectGlobalCriteria("nav.settingsMcp", {
       apiRequests: app.monitor
         .apiRequests()
-        .filter((url) => /\/(v1\/(webhook-endpoints|me\/mcp-keys|mcp-keys)|mcp)\b/.test(url)),
+        .filter((url) => /\/(v1\/(webhook-endpoints|me\/mcp-keys|me\/gate-proposals|mcp-keys)|mcp)\b/.test(url)),
     });
 
     await test.step("a write with no answer can be closed, and the list is read again", async () => {

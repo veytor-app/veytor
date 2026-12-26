@@ -1,5 +1,5 @@
 //! The dashboard and drill-down operations (analytics spec §7.2 and §7.9, §9 S1): permissions
-//! and units, the period, the response, masking, paging, and the statement ceiling. The numbers
+//! and units, the period, the response, masking, paging. The numbers
 //! are compared with the reference fold in `ats-core`.
 
 mod common;

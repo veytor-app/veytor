@@ -37,8 +37,9 @@ use crate::candidates::identity::DigestKeys;
 /// test uses it, so the stored digests and the checks agree.
 pub const TEST_IDENTITY_DIGEST_KEY: &str = "dGFsdm9yby10ZXN0LWlkZW50aXR5LWRpZ2VzdC1rZXk=";
 
-/// The base64url cursor key of the test suites (ADR 0009 §5): 32 bytes of `0x11`.
+/// The base64url offer link key of the test suites (offers spec §7.6): 32 bytes of `0x22`.
 pub const TEST_OFFER_LINK_KEY: &str = "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI";
+/// The base64url cursor key of the test suites (ADR 0009 §5): 32 bytes of `0x11`.
 pub const TEST_PIPELINE_CURSOR_KEY: &str = "ERERERERERERERERERERERERERERERERERERERERERE";
 /// The talent search cursor key of the test suites: 32 bytes of `0x33`.
 pub const TEST_TALENT_SEARCH_CURSOR_KEY: &str = "MzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzM";

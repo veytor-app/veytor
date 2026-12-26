@@ -15,8 +15,6 @@ use crate::ids::{BusinessUnitId, CandidateId, JobId, StageAutomationRunId, Stage
 use crate::repo::{micros, tenant_sql};
 use crate::tenancy::{SystemTx, TenantTx};
 
-/// Snapshot each automation of each transition while the stage is locked. Each recipient gets its
-/// own run.
 /// Ends the candidate emails of `transitions` that must never reach the mailbox: the offer was
 /// signed through a shared link (offers spec §7.8).
 pub(crate) async fn skip_shared(
@@ -45,6 +43,8 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND transition_id
     Ok(())
 }
 
+/// Snapshot each automation of each transition while the stage is locked. Each recipient gets its
+/// own run.
 pub(crate) async fn insert(
     tx: &mut TenantTx,
     unit: BusinessUnitId,

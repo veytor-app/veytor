@@ -122,9 +122,10 @@ async fn the_seed_builds_the_reference_dataset() {
     let dataset = Dataset::load(&mut connection).await.unwrap();
     // Both counts that still read an index are index-only scans of the whole large job, or of
     // its pending scorecards.
-    let checks = pipeline_board::heap_fetches(&mut connection, &dataset)
+    let (checks, lost) = pipeline_board::heap_fetches(&mut connection, &dataset)
         .await
         .unwrap();
+    assert!(lost.is_empty(), "{lost:?}");
     assert_eq!(checks[0].rows_counted, 120_000);
     assert!(checks[1].rows_counted > 0 && checks[1].rows_counted < 12_000);
     let per_stage = |stage: usize| {
@@ -181,6 +182,26 @@ async fn the_seed_builds_the_reference_dataset() {
             .iter()
             .any(|failure| failure
                 .starts_with("1 applications have a scorecard counter that differs")),
+        "{failures:?}"
+    );
+    sqlx::query("ROLLBACK")
+        .execute(&mut connection)
+        .await
+        .unwrap();
+
+    // A count that is no longer an index-only scan fails the run, which still has its report.
+    sqlx::query("BEGIN").execute(&mut connection).await.unwrap();
+    sqlx::query("DROP INDEX applications_board_requested_idx")
+        .execute(&mut connection)
+        .await
+        .unwrap();
+    let (heap, failures) = run::board_checks(&mut connection, &dataset).await.unwrap();
+    assert_eq!(heap.len(), 1, "the other count is still reported");
+    assert!(
+        failures.contains(
+            &"the count of the board is not an index-only scan of applications_board_requested_idx"
+                .to_owned()
+        ),
         "{failures:?}"
     );
     sqlx::query("ROLLBACK")

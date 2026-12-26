@@ -257,7 +257,8 @@ stay pending and the sweep logs a configuration warning.
 provider on a private or loopback address, for development, end-to-end tests, and self-hosted
 internal identity providers. Without it, every URL the API fetches for SSO (discovery, JWKS,
 token, and UserInfo) must be `https` and must not resolve to a loopback, private, link-local,
-shared, or unspecified address; a host given as an IP literal goes through the same check, and
+shared, unspecified, multicast, or other special-purpose or reserved address (AS112 and 6to4
+included); a host given as an IP literal goes through the same check, and
 `http` is accepted for loopback hosts only.
 
 Set it to `true` only when the issuer is such a provider: with it on, a configured issuer can make
@@ -306,7 +307,7 @@ decides what an endpoint can reach. An unreadable value stops the process at sta
 | Variable | Default | Meaning |
 | :--- | :--- | :--- |
 | `WEBHOOK_ALLOW_HTTP` | `false` | `true` also accepts `http` endpoint URLs. |
-| `WEBHOOK_ALLOWED_CIDRS` | empty | Comma-separated blocks of non-public addresses that endpoints may use, such as intranet services. |
+| `WEBHOOK_ALLOWED_CIDRS` | empty | Comma-separated blocks of non-public addresses that endpoints may use, such as intranet services. A 6to4 (`2002::/16`) or AS112 (`192.31.196.0/24`, `192.175.48.0/24`) target must be listed here. |
 | `WEBHOOK_DENIED_CIDRS` | empty | Comma-separated blocks that are always refused, even when public. It wins over the allowed list. |
 
 Veytor also refuses an endpoint on the host and port of `PUBLIC_ORIGIN`. It cannot know every

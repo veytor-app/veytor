@@ -15720,7 +15720,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Job State Conflict: the job is not a draft. `detail` names its status. */
+            /** @description Job State Conflict: the job is not a draft, and `detail` names its status; or an offer, withdrawn or declined ones included, names an opening the body leaves out, which therefore cannot be removed. */
             409: {
                 headers: {
                     [name: string]: unknown;
