@@ -21,7 +21,7 @@ required-features = ["bin"]
 ats-core = { path = "../ats-core", version = "0.1.0" }
 axum = { workspace = true }
 # Already in the tree through ats-core: message IDs, webhook signatures, media digests.
-base64 = "0.22"
+base64 = "0.23"
 hex = "0.4"
 ring = "0.17"
 jiff = "0.1"
