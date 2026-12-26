@@ -41,7 +41,7 @@ async fn storage_requires_encryption_and_keeps_the_secret_only_for_the_same_iden
     assert_eq!(saved.updated_by, owner);
     assert_eq!(saved.updated_at, now);
     assert_eq!(
-        saved.client_secret(&keys, org).unwrap().expose(),
+        saved.client_secret(&keys, org).unwrap().expose().as_slice(),
         b"provider client secret"
     );
     assert!(!format!("{saved:?}").contains("provider client secret"));

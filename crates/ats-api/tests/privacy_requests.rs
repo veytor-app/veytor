@@ -710,3 +710,77 @@ fn privacy_requests_and_exports_never_cross_tenants() {
         })
         .unwrap();
 }
+
+#[tokio::test]
+async fn the_audit_rows_of_a_recorded_request_keep_the_date_entered() {
+    let app = AuthApp::new().await;
+    let org = org(&app, "recorded-date").await;
+    let mut ids = Vec::new();
+    for (email, phone) in [
+        ("plain@example.com", "+14155550100"),
+        ("checked@example.com", "+14155550101"),
+    ] {
+        let created = create_candidate(
+            &app,
+            &org.owner_token,
+            org.unit,
+            json!({ "full_name": "Ana Example", "email": email, "phone": phone, "country_code": "BR" }),
+        )
+        .await;
+        assert_eq!(created.status, 201, "{}", created.text);
+        ids.push(created.json());
+    }
+    // A day earlier, so the date entered differs from the day the row is written.
+    let mut tx = app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE candidates SET created_at = created_at - interval '1 day'")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let entered =
+        (app.clock.now() - jiff::SignedDuration::from_hours(24)).to_string()[..10].to_owned();
+
+    for (candidate, phone_checked) in ids.iter().zip([false, true]) {
+        let id = candidate["id"].as_str().unwrap();
+        let mut body = json!({ "kind": "export", "received_via": "letter",
+            "received_on": entered, "identity_checked": true, "phone_checked": phone_checked });
+        if phone_checked {
+            body["phone_revision"] = candidate["phone_revision"].clone();
+        }
+        let recorded = call(
+            &app.router,
+            "POST",
+            &format!(
+                "/v1/business-units/{}/candidates/{id}/privacy-requests",
+                org.unit
+            ),
+            &org.owner_token,
+            Some(body),
+        )
+        .await;
+        assert_eq!(recorded.status, 201, "{}", recorded.text);
+    }
+
+    let mut tx = app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    for (action, rows) in [
+        ("privacy_request.created", 2),
+        ("candidate.phone_enrolled", 1),
+    ] {
+        let dates: Vec<String> = sqlx::query_scalar(
+            "SELECT COALESCE(details->>'received_on', '') FROM audit_logs WHERE action = $1",
+        )
+        .bind(action)
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap();
+        assert_eq!(dates, vec![entered.clone(); rows], "{action}");
+    }
+}
