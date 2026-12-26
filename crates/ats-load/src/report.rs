@@ -73,14 +73,16 @@ pub struct HeapFetches {
     pub heap_fetches: u64,
 }
 
-/// The re-score children the workers finished after the paced saves. Reported, not judged.
+/// The re-score children of one save the workers finished once its fan-out was over, on a queue
+/// that held no others. Reported, not judged.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct SettleRate {
-    pub finished: i64,
-    pub secs: f64,
-    pub per_second: f64,
-    pub pending_before: i64,
-    pub pending_after: i64,
+    /// Children finished per second, one figure for each window of one minute.
+    pub rates: Vec<f64>,
+    /// The same over all windows together.
+    pub mean: f64,
+    pub pending_start: i64,
+    pub pending_end: i64,
 }
 
 /// Where the numbers were measured: a latency means nothing without its machine.
@@ -113,7 +115,7 @@ pub struct Report {
     pub elapsed_secs: f64,
     pub results: Vec<OperationResult>,
     pub heap_fetches: Vec<HeapFetches>,
-    /// `match-ranking` only, and not of a run that holds the tasks or skips the save.
+    /// `match-ranking` only, and not of a run of one operation or whose fan-out did not finish.
     pub settle_rate: Option<SettleRate>,
     pub cpu: Vec<CpuTime>,
     pub slowest_statement: Option<SlowestStatement>,
@@ -312,11 +314,16 @@ impl Report {
             );
         }
         if let Some(rate) = &self.settle_rate {
+            let minutes: Vec<String> = rate.rates.iter().map(|r| format!("{r:.1}")).collect();
             let _ = writeln!(
                 out,
-                "\nRe-score children after the paced saves: {} finished in {:.0} s ({:.1}/s), \
-                 {} pending before, {} after (reported only).",
-                rate.finished, rate.secs, rate.per_second, rate.pending_before, rate.pending_after
+                "\nRe-score children after one save: {:.1}/s on average over {} minutes \
+                 ({} by minute), {} pending at the start, {} at the end (reported only).",
+                rate.mean,
+                rate.rates.len(),
+                minutes.join(", "),
+                rate.pending_start,
+                rate.pending_end
             );
         }
         out.push_str(&crate::paced::markdown(&self.paced));
@@ -507,11 +514,10 @@ mod tests {
                 heap_fetches: 95_109,
             }],
             settle_rate: Some(SettleRate {
-                finished: 6_600,
-                secs: 120.0,
-                per_second: 55.0,
-                pending_before: 9_000,
-                pending_after: 2_400,
+                rates: vec![51.0, 52.0, 55.0, 56.0, 57.0],
+                mean: 54.2,
+                pending_start: 119_000,
+                pending_end: 102_740,
             }),
             cpu: Vec::new(),
             slowest_statement: None,
@@ -527,11 +533,12 @@ mod tests {
              counted (reported only)."
         ));
         assert!(report.markdown().contains(
-            "Re-score children after the paced saves: 6600 finished in 120 s (55.0/s), \
-             9000 pending before, 2400 after (reported only)."
+            "Re-score children after one save: 54.2/s on average over 5 minutes \
+             (51.0, 52.0, 55.0, 56.0, 57.0 by minute), 119000 pending at the start, 102740 at \
+             the end (reported only)."
         ));
         let json = serde_json::to_value(&report).unwrap();
-        assert_eq!(json["settle_rate"]["per_second"], 55.0);
+        assert_eq!(json["settle_rate"]["mean"], 54.2);
         assert_eq!(json["heap_fetches"][0]["heap_fetches"], 95_109);
         assert_eq!(json["heap_fetches"][0]["rows_counted"], 120_000);
         assert_eq!(json["passed"], true);

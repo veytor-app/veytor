@@ -343,6 +343,16 @@ pub const SWITCH_STEPS: [(&str, &str); 108] = [
 pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     (
         "post",
+        "/v1/me/gate-proposals/{proposal_id}/confirm",
+        "A proposal belongs to its own user; tests/gate_proposals.rs takes another organization's.",
+    ),
+    (
+        "delete",
+        "/v1/me/gate-proposals/{proposal_id}",
+        "A proposal belongs to its own user; tests/gate_proposals.rs takes another organization's.",
+    ),
+    (
+        "post",
         "/v1/business-units/{business_unit_id}/applications/{application_id}/fit/evaluate",
         "Needs an AI-scoring consent the pass's candidate does not hold: the operations pass covers foreign IDs, fit_routes its write.",
     ),

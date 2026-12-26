@@ -23,6 +23,7 @@ use crate::auth::permissions::{OrgPermission, Permissions};
 use crate::auth::sessions::SessionPrincipal;
 use crate::auth::{OrgRole, UserStatus};
 use crate::db::DbError;
+use crate::gate_proposals;
 use crate::ids::{ApiKeyId, OrganizationId, UserId};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::repo;
@@ -309,6 +310,7 @@ pub async fn revoke_own(
         .filter(|key| key.user_id == user_id)
         .ok_or(McpKeyError::NotFound)?;
     if repo::mcp_keys::revoke(&mut tx, id, now).await? {
+        gate_proposals::cancel_for_key(&mut tx, id, now).await?;
         audit_revocation(&mut tx, target.user_id, id, user_id, trace_id, now).await?;
     }
     tx.commit().await?;
@@ -336,6 +338,7 @@ pub async fn revoke_any(
     let now = api_keys::recheck_caller(&mut tx, caller, guard.clock).await?;
     let target = target.ok_or(McpKeyError::NotFound)?;
     if repo::mcp_keys::revoke(&mut tx, id, now).await? {
+        gate_proposals::cancel_for_key(&mut tx, id, now).await?;
         audit_revocation(&mut tx, target.user_id, id, caller.user_id(), trace_id, now).await?;
     }
     tx.commit().await?;

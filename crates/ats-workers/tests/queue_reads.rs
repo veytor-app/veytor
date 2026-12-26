@@ -169,3 +169,22 @@ async fn migrating_an_existing_database_creates_the_queue_index() {
             .unwrap();
     assert!(exists);
 }
+
+#[tokio::test]
+async fn migrating_an_existing_database_creates_the_unstarted_child_index() {
+    let (_database, pool) = migrated().await;
+    sqlx::query("DROP INDEX underway.veytor_task_unstarted_idx")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    db::migrate(&pool).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+
+    let exists: bool =
+        sqlx::query_scalar("SELECT to_regclass('underway.veytor_task_unstarted_idx') IS NOT NULL")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(exists);
+}

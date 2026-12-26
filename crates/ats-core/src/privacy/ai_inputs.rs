@@ -117,6 +117,22 @@ pub async fn resume_text(
     })
 }
 
+/// The sanitized profile text of the candidate's latest parse ([`crate::talent::sanitize`]), as
+/// the input of its talent pool embedding. The caller read that parse in `proof`'s transaction.
+pub(crate) fn talent_profile(
+    tx: &mut TenantTx,
+    proof: &ConsentProof,
+    text: &str,
+) -> Result<CandidateAiInput, ConsentError> {
+    proof.check(tx)?;
+    Ok(CandidateAiInput {
+        organization_id: proof.organization_id(),
+        candidate_id: proof.candidate_id(),
+        label: Label::new("untrusted_candidate_data").expect("a valid label"),
+        text: text.to_owned(),
+    })
+}
+
 /// The visible text of one of the candidate's parses with a `[page N]` line before each page, for
 /// an explanation. The text of an OCR parse is AI output, so it is read only under the proof's
 /// grant (resume parsing spec §4): any other is `NotFound`.

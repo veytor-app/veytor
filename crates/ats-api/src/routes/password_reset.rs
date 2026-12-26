@@ -18,6 +18,7 @@ use ats_core::auth::throttle::{AttemptKeys, LoginThrottle};
 use ats_core::auth::validate;
 use ats_core::country_packs::NoticeLocale;
 use ats_core::db::DbError;
+use ats_core::gate_proposals;
 use ats_core::privacy::audit::{Actor, TraceId};
 use ats_core::repo;
 use ats_core::secret::Secret;
@@ -451,6 +452,10 @@ pub async fn change_password(
     )
     .await
     .map_err(|error| database_error(error, lock_timeout))?;
+    // Proposal rows come after session rows in the lock order (ADR 0020 B1).
+    gate_proposals::cancel_for_user_keys(&mut tx, session.user_id(), state.clock.now())
+        .await
+        .map_err(|error| database_error(error, lock_timeout))?;
     tx.commit()
         .await
         .map_err(|error| database_error(error, lock_timeout))?;

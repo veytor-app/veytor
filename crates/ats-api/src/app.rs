@@ -117,6 +117,9 @@ pub struct ApiConfig {
     /// `POSTAL_CODES_PATH`: a postal code file in the GeoNames format, loaded once at startup
     /// (ADR 0016 A8). `None` when unset: every distance is then unknown.
     pub postal_codes_path: Option<PathBuf>,
+    /// `TALENT_REPAIR_BATCH`: the profiles one daily talent pool repair of an organization
+    /// refreshes, and the ones it purges (ADR 0012 section 1). Default 2,000.
+    pub talent_repair_batch: u32,
     /// `INBOUND_EMAIL_AUTHSERV_ID` and `INBOUND_EMAIL_NEW_CANDIDATES_PER_HOUR`.
     pub inbound_email: InboundEmailSettings,
     /// Sign-in, sessions, and the CSRF check.
@@ -274,6 +277,19 @@ impl ApiConfig {
             screening: ScreeningConfig::from_lookup(&lookup)?,
             whatsapp: crate::screening::whatsapp(&lookup)?,
             postal_codes_path: lookup_var(&lookup, "POSTAL_CODES_PATH").map(PathBuf::from),
+            talent_repair_batch: {
+                let batch: u32 = parse_var(
+                    &lookup,
+                    "TALENT_REPAIR_BATCH",
+                    ats_core::talent::jobs::DEFAULT_REPAIR_BATCH,
+                )?;
+                if batch == 0 {
+                    return Err(ConfigError::Invalid {
+                        name: "TALENT_REPAIR_BATCH",
+                    });
+                }
+                batch
+            },
             inbound_email: InboundEmailSettings {
                 authserv_id: lookup_var(&lookup, "INBOUND_EMAIL_AUTHSERV_ID"),
                 new_candidates_per_hour: parse_var(
@@ -1141,6 +1157,7 @@ pub struct PreparedApi {
     state: AppState,
     layers: LayerConfig,
     retention_sweep_schedule: String,
+    talent: ats_workers::talent_jobs::TalentSettings,
 }
 
 impl PreparedApi {
@@ -1282,7 +1299,26 @@ impl PreparedApi {
                 return Err(err);
             }
         }
+        let talent = ats_workers::talent_jobs::TalentSettings {
+            ai: state
+                .llm_gateway
+                .clone()
+                .map(|gateway| ats_core::talent::jobs::TalentAi {
+                    gateway,
+                    credentials: Arc::new(
+                        ats_core::llm_credentials::DbCredentialResolver::new(
+                            state.pool.clone(),
+                            config.secrets.clone(),
+                        )
+                        .with_fallback(config.llm_credentials_fallback, config.llm.clone()),
+                    ),
+                }),
+            geocoder: state.geocoder.clone(),
+            lock_timeout: state.lock_timeout,
+            repair_batch: config.talent_repair_batch,
+        };
         Ok(Self {
+            talent,
             state,
             layers: config.layers,
             retention_sweep_schedule: config.retention_sweep_schedule.clone(),
@@ -1328,6 +1364,7 @@ impl PreparedApi {
         };
         let settings = WorkerSettings {
             resumes,
+            talent: self.talent.clone(),
             digest_keys: self.state.digest_keys.clone(),
             clock: self.state.clock.clone(),
             storage: self.state.storage.as_ref().map(ConfiguredStore::store),

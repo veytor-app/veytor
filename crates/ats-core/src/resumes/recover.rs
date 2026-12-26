@@ -3,7 +3,10 @@
 //! `pending` parse with no unfinished job gets a new one. It calls no provider, and a run that
 //! finds nothing changes nothing.
 
+use std::time::Duration;
+
 use sqlx::Row;
+use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
 use crate::db::DbError;
@@ -17,6 +20,9 @@ use super::job::{ResumeJobs, Retry, active_grant};
 
 /// The most candidates one task of a recovery run visits.
 const BATCH: i64 = 100;
+
+/// The reads of one batch before the run goes on without its organization.
+const BATCH_TRIES: u32 = 5;
 
 /// The candidates that hold AI-derived data bound to a grant, a `pending` parse, or a resume
 /// without a parse.
@@ -83,7 +89,8 @@ impl ResumeJobs {
     }
 
     /// [`Self::recover`] with batches of `limit` candidates. A candidate that fails is left for
-    /// the next day's run, so it never holds back the others.
+    /// the next day's run, so it never holds back the others, and so is an organization whose
+    /// batch cannot be read.
     pub async fn recover_batch(
         &self,
         input: RecoverResumesInput,
@@ -96,14 +103,20 @@ impl ResumeJobs {
                 None => return Ok(None),
             },
         };
-        let mut tx = self.begin(organization).await?;
-        let rows = sqlx::query(&tenant_sql(CANDIDATES))
-            .bind(organization.as_uuid())
-            .bind(input.after_candidate_id)
-            .bind(limit)
-            .fetch_all(tx.conn())
-            .await?;
-        tx.commit().await?;
+        let rows = match self
+            .read_batch(organization, input.after_candidate_id, limit)
+            .await
+        {
+            Ok(rows) => rows,
+            Err(error) => {
+                tracing::error!(
+                    organization_id = %organization.as_uuid(),
+                    %error,
+                    "resume recovery could not read an organization's batch"
+                );
+                return self.next_organization(organization).await;
+            }
+        };
         let (mut purges, mut parses, mut requeued, mut failed) = (0_u64, 0, 0, 0_u64);
         let mut last = None;
         for row in &rows {
@@ -135,6 +148,53 @@ impl ResumeJobs {
                 after_candidate_id: last,
             }));
         }
+        self.next_organization(organization).await
+    }
+
+    /// [`Self::batch`], read again after a short wait, so that a passing database failure does
+    /// not leave the organization until the next day's run.
+    async fn read_batch(
+        &self,
+        organization: OrganizationId,
+        after: Option<Uuid>,
+        limit: i64,
+    ) -> Result<Vec<PgRow>, DbError> {
+        let mut tries = 1;
+        loop {
+            match self.batch(organization, after, limit).await {
+                Err(_) if tries < BATCH_TRIES => {
+                    let jitter = u64::from(Uuid::new_v4().as_bytes()[0]);
+                    tokio::time::sleep(Duration::from_millis(100 * u64::from(tries) + jitter))
+                        .await;
+                    tries += 1;
+                }
+                read => return read,
+            }
+        }
+    }
+
+    async fn batch(
+        &self,
+        organization: OrganizationId,
+        after: Option<Uuid>,
+        limit: i64,
+    ) -> Result<Vec<PgRow>, DbError> {
+        let mut tx = self.begin(organization).await?;
+        let rows = sqlx::query(&tenant_sql(CANDIDATES))
+            .bind(organization.as_uuid())
+            .bind(after)
+            .bind(limit)
+            .fetch_all(tx.conn())
+            .await?;
+        tx.commit().await?;
+        Ok(rows)
+    }
+
+    /// Where the run continues after an organization.
+    async fn next_organization(
+        &self,
+        organization: OrganizationId,
+    ) -> Result<Option<RecoverResumesInput>, Retry> {
         Ok(self
             .organization_after(Some(organization.as_uuid()))
             .await?
