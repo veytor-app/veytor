@@ -2465,8 +2465,13 @@ settle.
 
 `application_ranking_states` holds, per application, the facts the ranked list of a job reads
 (ADR 0016 A11). Database triggers keep it, and it holds only copies of data stored elsewhere.
-Compute it again after a data-only restore (which loads rows with triggers off or in any order),
-after an identity digest key is retired, or when a comparison finds a difference.
+Compute it again after a data-only restore, after an identity digest key is retired, or when a
+comparison finds a difference.
+
+A data-only restore must load with triggers off (`pg_restore --data-only --disable-triggers` as a
+superuser, or `SET session_replication_role = replica` in the session that loads). With triggers
+on, they write `application_ranking_states` rows while the other tables load, and these collide
+with the restored ones.
 
 Run this as the database owner, in one transaction:
 
