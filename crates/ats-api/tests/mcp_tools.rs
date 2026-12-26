@@ -290,7 +290,7 @@ async fn a_move_answers_the_rest_application_and_the_rest_errors() {
 }
 
 #[tokio::test]
-async fn no_key_and_no_playground_call_moves_into_a_rejected_or_hired_stage() {
+async fn no_key_and_no_playground_call_moves_into_or_out_of_a_rejected_or_hired_stage() {
     let app = AuthApp::new().await;
     let acme = org(&app, "acme-gated").await;
     for (number, category) in ["rejected", "hired"].into_iter().enumerate() {
@@ -333,6 +333,35 @@ async fn no_key_and_no_playground_call_moves_into_a_rejected_or_hired_stage() {
         let uri = acme.path(&format!("/applications/{id}/move-stage"));
         let body = json!({
             "from_stage_id": applied, "to_stage_id": target, "expected_revision": revision,
+        });
+        let response = call(&app.router, "POST", &uri, &acme.session, Some(body)).await;
+        assert_eq!(response.status, 200, "{category} {}", response.text);
+
+        // Moving the application back out would undo that person's decision.
+        let before = acme.card(&app, id).await;
+        let arguments = acme.movement(id, target, applied, &before["revision"]);
+        let body = message(
+            "tools/call",
+            json!({ "name": MOVE, "arguments": arguments }),
+        );
+        let session = with_session(&app, &acme.session, &body).await.json();
+        for result in [
+            tool(&app, &acme.key, MOVE, arguments.clone()).await,
+            session["result"].clone(),
+        ] {
+            let problem = &result["structuredContent"];
+            assert_eq!(problem["status"], 422, "{category} {result}");
+            assert_eq!(
+                problem["errors"][0]["pointer"], "/from_stage_id",
+                "{result}"
+            );
+            assert_eq!(problem["errors"][0]["code"], "gate-required", "{result}");
+        }
+        assert_eq!(acme.card(&app, id).await, before);
+
+        let body = json!({
+            "from_stage_id": target, "to_stage_id": applied,
+            "expected_revision": before["revision"],
         });
         let response = call(&app.router, "POST", &uri, &acme.session, Some(body)).await;
         assert_eq!(response.status, 200, "{category} {}", response.text);

@@ -163,8 +163,11 @@ pub fn catalog() -> Value {
             },
             {
                 "name": MOVE_APPLICATION_STAGE,
-                "description": "Move an application to another stage of its job. A stage that \
-                                rejects or hires is refused: a person does that in Veytor.",
+                "description": "Move an application to another stage of its job. The move runs \
+                                the automations of the destination stage, which can email the \
+                                candidate without another confirmation. A move into or out of a \
+                                rejecting or hiring stage is refused: a person does that in \
+                                Veytor.",
                 "inputSchema": move_stage_schema(),
                 "annotations": { "readOnlyHint": false, "destructiveHint": false },
             },
