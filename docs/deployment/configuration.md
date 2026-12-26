@@ -16,6 +16,7 @@ Before you install or update, read the [v1 release notes](../releases/v1.md).
 | `IDENTITY_DIGEST_KEY` | 32 random bytes in standard base64, with padding | [Identity digest key](#identity-digest-key) |
 | `PIPELINE_CURSOR_KEY` | 32 random bytes in base64url, without padding | [Pipeline cursor key](#pipeline-cursor-key) |
 | `OFFER_LINK_KEY` | 32 random bytes in base64url, without padding | [Offer link key](#offer-link-key) |
+| `TALENT_SEARCH_CURSOR_KEY` | 32 random bytes in base64url, without padding | [Talent pool](#talent-pool) |
 
 `PUBLIC_ORIGIN` does not stop the startup when it is unset, but a deployment needs it: set it to
 the origin that serves the app and the API, such as `https://ats.example.com`. Without it, the API
@@ -367,6 +368,15 @@ profile has an embedding only when an LLM provider with embeddings is configured
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `TALENT_REPAIR_BATCH` | `2000` | The most profiles one daily repair of an organization refreshes, and the most it purges. |
+| `TALENT_SEARCH_CURSOR_KEY` | required | Seals the page cursors of the talent search. Set the same value on every API instance. |
+| `TALENT_SEARCH_CURSOR_KEY_PREVIOUS` | unset | During a rotation, the old key: it opens cursors and never seals one. Remove it after one hour. |
+| `TALENT_SEARCH_STATEMENT_TIMEOUT_MS` | `5000` | The longest one search statement may run before the search answers `503`. |
+| `TALENT_AI_AUDIT_ENTRIES_PER_MINUTE_PER_ORG` | `6000` | The AI audit entries the searches of one organization may reserve in a minute, from 200 to 1000000. A search reserves its page size; over the budget it answers `429`. |
+
+Generate the cursor key with the command of the [pipeline cursor key](#pipeline-cursor-key), and do
+not reuse that key.
+
+**Upgrading:** `TALENT_SEARCH_CURSOR_KEY` is new and required. Set it before you start this version.
 
 ## Inbound email
 

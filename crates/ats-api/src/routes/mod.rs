@@ -53,6 +53,7 @@ pub mod screening_webhooks;
 pub mod sso;
 pub mod staff_intake;
 pub mod submission_erasure;
+pub mod talent_pool;
 pub mod team;
 pub mod users;
 pub mod webhooks;

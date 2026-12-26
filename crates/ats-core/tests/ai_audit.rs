@@ -1261,6 +1261,39 @@ async fn only_a_version_2_score_may_lack_a_usage_record() {
     }
 }
 
+/// The accepted row differs from the refused one in its version alone.
+#[tokio::test]
+async fn a_talent_search_row_may_lack_a_usage_record_only_in_version_2() {
+    let w = world().await;
+    w.consent(w.candidate, ConsentAction::Granted).await;
+    append_stored_score(&w).await;
+    for (version, accepted) in [(2, true), (1, false)] {
+        let mut tx = scoped(&w.pool, w.org).await;
+        let columns: String = sqlx::query_scalar(
+            "SELECT string_agg(column_name, ', ' ORDER BY ordinal_position)
+             FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name = 'ai_scoring_audit_logs'",
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        let copy = format!(
+            "CREATE TEMP TABLE copy ON COMMIT DROP AS SELECT * FROM ai_scoring_audit_logs LIMIT 1;
+             UPDATE copy SET id = gen_random_uuid(), chain_seq = 2, feature = 'talent.search',
+                 usage_record_id = NULL, chain_version = {version};
+             INSERT INTO ai_scoring_audit_logs ({columns}) SELECT {columns} FROM copy"
+        );
+        let inserted = sqlx::raw_sql(&copy).execute(&mut *tx).await;
+        match inserted {
+            Ok(_) => assert!(accepted, "version {version} was accepted"),
+            Err(error) => assert!(
+                !accepted && error.to_string().contains("usage_record_check"),
+                "version {version}: {error}"
+            ),
+        }
+    }
+}
+
 #[tokio::test]
 async fn the_input_digest_compares_inputs_only_while_the_salt_exists() {
     let w = world().await;
