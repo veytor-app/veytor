@@ -244,16 +244,20 @@ pub async fn put_screening_questions(
     request_id: Option<Extension<RequestId>>,
     scope: DeferredBusinessUnitScope,
     Path((_, raw_id)): Path<(String, String)>,
-    ApiJson(request): ApiJson<PutScreeningQuestions>,
+    request: Result<ApiJson<PutScreeningQuestions>, ApiError>,
 ) -> Result<Json<ScreeningQuestionSetBody>, ApiError> {
-    let result = save_screening_questions(
-        &state,
-        request_id,
-        &scope.deferred.0,
-        scope.business_unit.id,
-        &raw_id,
-        request,
-    )
+    let result = async {
+        let ApiJson(request) = request?;
+        save_screening_questions(
+            &state,
+            request_id,
+            &scope.deferred.0,
+            scope.business_unit.id,
+            &raw_id,
+            request,
+        )
+        .await
+    }
     .await;
     if credential_accepted(&result) || matches!(result, Err(ApiError::JobStateConflict { .. })) {
         scope.deferred.record_accepted(&state).await;
