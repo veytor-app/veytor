@@ -141,6 +141,43 @@ async fn an_unusable_key_makes_a_full_evaluation_end_without_a_call_or_a_claim()
     assert_eq!(f.number(CLAIMS).await, claims);
 }
 
+/// Stored vectors of two dimensions cannot make one score. With no key to embed them again,
+/// deleting them would leave nothing to score from.
+#[tokio::test]
+async fn an_unusable_key_keeps_vectors_of_two_dimensions() {
+    let (f, children) = saved_with_an_unusable_key("fake-embed").await;
+    let other = EmbeddingConfiguration::of(&rescore_races::provider("fake-embed"))
+        .expect("a configuration")
+        .digest(8);
+    execute(
+        &f.app.pool,
+        &format!(
+            "UPDATE candidate_skill_embeddings SET dimensions = 8, config_digest = '{other}',
+                 embedding = array_fill(0.5, ARRAY[8])::vector"
+        ),
+    )
+    .await;
+    let skills = testing::snapshot(&f.app.pool, "candidate_skill_embeddings").await;
+    let criteria = testing::snapshot(&f.app.pool, "job_criterion_embeddings").await;
+    let requests = f.fake.embed_requests().len();
+    let claims = f.number(CLAIMS).await;
+
+    run(&f, &children).await;
+
+    assert_eq!(f.number(AT_NEW_SETTINGS).await, 0);
+    assert_eq!(
+        testing::snapshot(&f.app.pool, "candidate_skill_embeddings").await,
+        skills
+    );
+    assert_eq!(
+        testing::snapshot(&f.app.pool, "job_criterion_embeddings").await,
+        criteria
+    );
+    assert!(f.queue.take_evaluations().is_empty());
+    assert_eq!(f.fake.embed_requests().len(), requests);
+    assert_eq!(f.number(CLAIMS).await, claims);
+}
+
 /// Holds one read of the embedding configuration until it is released, and may fail it then.
 #[derive(Clone)]
 struct Stall {

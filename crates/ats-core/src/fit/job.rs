@@ -993,8 +993,11 @@ impl FitJobs {
                     }
                     // Outside the savepoint: the next run finds no vector of the old space and
                     // embeds everything in one, so it cannot end here again.
+                    // Under an unusable key nothing would embed them again, so they stay.
                     Stored::StaleCache(current) => {
-                        drop_vectors(&mut tx, call, current.as_deref()).await?;
+                        if hand_off {
+                            drop_vectors(&mut tx, call, current.as_deref()).await?;
+                        }
                         self.discard(&mut tx, call, end, None, now).await?;
                         if hand_off {
                             self.ask_again(&mut tx, target).await?;
