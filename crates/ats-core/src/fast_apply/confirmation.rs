@@ -43,6 +43,7 @@ use crate::privacy::consents::{
 use crate::queue::ResumeQueue;
 use crate::repo;
 use crate::repo::candidates::{Candidate, CreatedBy, WriteError};
+use crate::repo::jobs::Job;
 use crate::repo::phone_state;
 use crate::repo::{from_micros, micros, record_query, tenant_sql};
 use crate::resumes::hooks::Hooks;
@@ -84,6 +85,10 @@ pub enum ConfirmError {
     /// The job closed before the proof. This submission is deleted.
     #[error("the job does not accept applications")]
     JobState(JobStatus),
+    /// The job is open, but its unit was archived before the proof. This submission is deleted,
+    /// as for a job that closed.
+    #[error("the job does not accept applications")]
+    UnitArchived,
     #[error(transparent)]
     Db(#[from] DbError),
 }
@@ -465,11 +470,11 @@ impl Confirming<'_> {
         if submission.created_at <= oldest {
             return Err(ConfirmError::NotFound.into());
         }
-        if !accepts_applications(&job) {
+        if let Some(refusal) = refusal(&mut tx, unit, &job).await? {
             tx.rollback().await?;
             self.drop_for_closed_job(&proven, id, submission.job)
                 .await?;
-            return Err(ConfirmError::JobState(job.status).into());
+            return Err(refusal.into());
         }
 
         let found = Found {
@@ -917,6 +922,19 @@ impl Confirming<'_> {
         }
         tx.commit().await
     }
+}
+
+/// Why the job takes no application, if it takes none. Read after the job's row is shared.
+async fn refusal(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    job: &Job,
+) -> Result<Option<ConfirmError>, DbError> {
+    if !accepts_applications(job) {
+        return Ok(Some(ConfirmError::JobState(job.status)));
+    }
+    let archived = repo::business_units::is_archived(tx, unit).await?;
+    Ok(archived.then_some(ConfirmError::UnitArchived))
 }
 
 /// Writes the document of a confirmation, over the object of an identical file the candidate

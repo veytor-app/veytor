@@ -2153,13 +2153,13 @@
       },
       "archiveDialog": {
         "title": "Arquivar {{name}}?",
-        "description": "Unidades arquivadas saem do seletor de unidades de negócio e não aceitam novos membros. Os dados delas são mantidos.",
+        "description": "Unidades arquivadas saem do seletor de unidades de negócio e não aceitam novos membros. A página de carreiras e as vagas abertas delas saem do ar, e ninguém mais pode se candidatar. Os dados delas são mantidos.",
         "confirm": "Arquivar",
         "cancel": "Cancelar"
       },
       "unarchiveDialog": {
         "title": "Desarquivar {{name}}?",
-        "description": "A unidade volta ao seletor de unidades de negócio e pode receber novos membros.",
+        "description": "A unidade volta ao seletor de unidades de negócio e pode receber novos membros. As vagas abertas e a página de carreiras publicada dela voltam a ser públicas.",
         "confirm": "Desarquivar",
         "cancel": "Cancelar"
       }

@@ -2153,13 +2153,13 @@
       },
       "archiveDialog": {
         "title": "Archive {{name}}?",
-        "description": "Archived units leave the business unit switcher and accept no new members. Their data is kept.",
+        "description": "Archived units leave the business unit switcher and accept no new members. Their career page and open jobs go offline, and people can no longer apply. Their data is kept.",
         "confirm": "Archive",
         "cancel": "Cancel"
       },
       "unarchiveDialog": {
         "title": "Unarchive {{name}}?",
-        "description": "The unit returns to the business unit switcher and can take new members again.",
+        "description": "The unit returns to the business unit switcher and can take new members again. Its open jobs and published career page are public again.",
         "confirm": "Unarchive",
         "cancel": "Cancel"
       }

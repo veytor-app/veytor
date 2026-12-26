@@ -218,11 +218,11 @@ impl Confirming<'_> {
                 return Ok(ByCode::Invalid);
             }
         };
-        if !accepts_applications(&job) {
+        if let Some(refusal) = refusal(&mut tx, unit, &job).await? {
             tx.rollback().await?;
             self.drop_for_closed_job(&proven, id, submission.job)
                 .await?;
-            return Err(ConfirmError::JobState(job.status).into());
+            return Err(refusal.into());
         }
         proven.method = Method::PhoneCode {
             challenge,

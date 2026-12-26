@@ -2,7 +2,8 @@
 //! [`PublicReadTx`]: a read-only transaction scoped to one organization, which no other
 //! repository function accepts.
 //!
-//! The SQL of every read has `status = 'open'` in its `WHERE` clause and selects only the
+//! The SQL of every job read has `status = 'open'` and a unit that is not archived in its
+//! `WHERE` clause, and selects only the
 //! columns of the public shapes (never `SELECT *`): nothing is filtered in Rust after loading,
 //! and the weights, scorecard, approvals, openings, and user IDs are never read. Only the
 //! application form reads the knockout questions. The business unit is joined only for its public display name.
@@ -45,6 +46,7 @@ FROM jobs j
 JOIN business_units b ON b.organization_id = j.organization_id AND b.id = j.business_unit_id
 JOIN organizations o ON o.id = j.organization_id
 WHERE /*tenant*/j.organization_id = $1 AND j.status = 'open'
+  AND b.archived_at IS NULL
   AND ($2::bigint IS NULL
        OR (j.opened_at, j.id) < (to_timestamp($2::float8 / 1000000), $3::uuid))
   AND ($5::text IS NULL OR b.career_site_slug = $5)
@@ -62,6 +64,7 @@ FROM jobs j
 JOIN business_units b ON b.organization_id = j.organization_id AND b.id = j.business_unit_id
 JOIN organizations o ON o.id = j.organization_id
 WHERE /*tenant*/j.organization_id = $1 AND j.status = 'open'
+  AND b.archived_at IS NULL
   AND ($2::text IS NULL OR b.career_site_slug = $2)
 ORDER BY j.opened_at DESC, j.id DESC
 LIMIT $3"
@@ -71,7 +74,10 @@ const ORGANIZATION_WITH_OPEN_JOBS: &str = "
 SELECT o.name
 FROM organizations o
 WHERE o.id = $1 AND EXISTS (
-    SELECT 1 FROM jobs j WHERE /*tenant*/j.organization_id = $1 AND j.status = 'open'
+    SELECT 1 FROM jobs j
+    JOIN business_units u ON u.organization_id = j.organization_id AND u.id = j.business_unit_id
+    WHERE /*tenant*/j.organization_id = $1
+      AND j.status = 'open' AND u.archived_at IS NULL
 )";
 
 const GET_OPEN: &str = concat!(
@@ -94,7 +100,8 @@ const GET_OPEN: &str = concat!(
 FROM jobs j
 JOIN business_units b ON b.organization_id = j.organization_id AND b.id = j.business_unit_id
 JOIN organizations o ON o.id = j.organization_id
-WHERE /*tenant*/j.organization_id = $1 AND j.status = 'open' AND j.id = $2"
+WHERE /*tenant*/j.organization_id = $1 AND j.status = 'open'
+  AND b.archived_at IS NULL AND j.id = $2"
 );
 
 // The organization's name, when `$2` is the slug of one of its published sites, with the
@@ -109,7 +116,7 @@ SELECT o.name,
                AND j.status = 'open' AND j.department IS NOT NULL ORDER BY 1) AS departments
 FROM business_units b
 JOIN organizations o ON o.id = b.organization_id
-WHERE /*tenant*/b.organization_id = $1 AND b.career_site_slug = $2
+WHERE /*tenant*/b.organization_id = $1 AND b.career_site_slug = $2 AND b.archived_at IS NULL
   AND EXISTS (
       SELECT 1 FROM career_site_revisions r
       WHERE r.organization_id = b.organization_id AND r.business_unit_id = b.id
@@ -153,7 +160,8 @@ SELECT j.business_unit_id, j.title, j.language, j.location_country_code,
 FROM jobs j
 JOIN business_units b ON b.organization_id = j.organization_id AND b.id = j.business_unit_id
 JOIN organizations o ON o.id = j.organization_id
-WHERE /*tenant*/j.organization_id = $1 AND j.status = 'open' AND j.id = $2";
+WHERE /*tenant*/j.organization_id = $1 AND j.status = 'open'
+  AND b.archived_at IS NULL AND j.id = $2";
 
 /// The row behind an application form.
 pub struct FormRow {
