@@ -150,14 +150,17 @@ impl Normalizer {
                 object
                     .iter()
                     .map(|(key, v)| {
-                        let value =
-                            if matches!(key.as_str(), "tag" | "recipient_tag") && v.is_string() {
-                                Value::String("<recipient-tag>".to_owned())
-                            } else if key == "access_version" && v.is_string() {
-                                Value::String("<access-version>".to_owned())
-                            } else {
-                                self.value(v)
-                            };
+                        let value = if key == "recipient_tag" && v.is_string() {
+                            Value::String("<recipient-tag>".to_owned())
+                        } else if key == "recipient" && v["tag"].is_string() {
+                            let mut recipient = v.clone();
+                            recipient["tag"] = Value::String("<recipient-tag>".to_owned());
+                            self.value(&recipient)
+                        } else if key == "access_version" && v.is_string() {
+                            Value::String("<access-version>".to_owned())
+                        } else {
+                            self.value(v)
+                        };
                         (self.text(key), value)
                     })
                     .collect(),
@@ -241,6 +244,26 @@ mod tests {
         assert_eq!(
             normalizer.body(&body),
             serde_json::json!([{ "access_version": "<access-version>" }, { "access_version": null }])
+        );
+    }
+
+    #[test]
+    fn a_tag_is_replaced_only_inside_a_recipient() {
+        let mut normalizer = Normalizer::new();
+        let body = json!({
+            "recipient": { "tag": "mac", "has_email": true },
+            "recipient_tag": "mac",
+            "tag": "kept",
+            "items": [{ "tag": "kept" }],
+        });
+        assert_eq!(
+            normalizer.body(&body),
+            json!({
+                "recipient": { "tag": "<recipient-tag>", "has_email": true },
+                "recipient_tag": "<recipient-tag>",
+                "tag": "kept",
+                "items": [{ "tag": "kept" }],
+            })
         );
     }
 
