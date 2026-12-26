@@ -68,6 +68,7 @@ pub struct Extensions {
 impl Extensions {
     /// Logs the startup warnings of the composed edition extensions.
     pub fn log_startup_warnings(&self) {
+        self.compliance_exporter.log_startup_warnings();
         if let Some(provider) = &self.sso_provider {
             provider.log_startup_warnings();
         }
