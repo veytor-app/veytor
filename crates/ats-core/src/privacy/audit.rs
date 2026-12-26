@@ -15,11 +15,12 @@ use uuid::Uuid;
 
 use crate::country_packs::Purpose;
 use crate::extensions::compliance::Pack;
+use crate::gate_proposals::{Decision, Gate};
 use crate::ids::{
     AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, CareerSiteRevisionId,
     ChannelAccountId, ConsentId, JobApprovalId, JobId, JobOfferId, JobOpeningId, LinkShareGrantId,
-    OfferEmailId, OrganizationId, PortalLinkId, PortalSessionId, StageAutomationRunId, UserId,
-    WebhookDeliveryId, WebhookEndpointId,
+    McpGateProposalId, OfferEmailId, OrganizationId, PortalLinkId, PortalSessionId,
+    StageAutomationRunId, UserId, WebhookDeliveryId, WebhookEndpointId,
 };
 use crate::jobs::JobStatus;
 use crate::privacy::requests::{IdentityConfirmedVia, RequestKind};
@@ -188,6 +189,8 @@ pub enum AuditAction {
     McpKeyCreated,
     /// An MCP key was revoked: by its user, an administrator, or an account recovery.
     McpKeyRevoked,
+    /// `/mcp` recorded a gate decision for a person to confirm.
+    McpGateProposalCreated,
     CareerSiteRevisionCreated,
     CareerSitePublished,
     CareerSiteAiGenerated,
@@ -200,7 +203,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 105] = [
+    pub const ALL: [Self; 106] = [
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
@@ -300,6 +303,7 @@ impl AuditAction {
         Self::CandidateDocumentReviewed,
         Self::McpKeyCreated,
         Self::McpKeyRevoked,
+        Self::McpGateProposalCreated,
         Self::WebhookEndpointCreated,
         Self::WebhookEndpointUpdated,
         Self::WebhookEndpointDeleted,
@@ -410,6 +414,7 @@ impl AuditAction {
             Self::CandidateDocumentReviewed => "candidate_document.reviewed",
             Self::McpKeyCreated => "mcp_key.created",
             Self::McpKeyRevoked => "mcp_key.revoked",
+            Self::McpGateProposalCreated => "mcp_gate_proposal.created",
             Self::WebhookEndpointCreated => "webhook_endpoint.created",
             Self::WebhookEndpointUpdated => "webhook_endpoint.updated",
             Self::WebhookEndpointDeleted => "webhook_endpoint.deleted",
@@ -570,6 +575,24 @@ impl LinkReason {
             Self::PrivacyNotice => "privacy_notice",
         }
     }
+}
+
+/// The proposal of `/mcp` whose confirmation closed a gate. The actor of the gate's row is the
+/// person whose session confirmed it; the key only carried the proposal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProposalConfirmation {
+    pub proposal_id: McpGateProposalId,
+    pub via_api_key_id: Option<ApiKeyId>,
+}
+
+fn confirmed(mut details: Value, confirmation: Option<ProposalConfirmation>) -> Value {
+    if let Some(confirmation) = confirmation {
+        details["confirmed_proposal_id"] = json!(confirmation.proposal_id.as_uuid());
+        if let Some(key) = confirmation.via_api_key_id {
+            details["via_api_key_id"] = json!(key.as_uuid());
+        }
+    }
+    details
 }
 
 /// A field of a candidate record, named in `candidate.updated` without its value.
@@ -933,10 +956,13 @@ pub enum AuditEvent {
         rules_version: String,
         warning_rule_ids: Vec<String>,
         self_approved: bool,
+        /// Set when a proposal of `/mcp` was confirmed (MCP spec §6.3a).
+        confirmation: Option<ProposalConfirmation>,
     },
     /// A submission was rejected. The comment is staff free text and never appears.
     JobRejected {
         approval_id: JobApprovalId,
+        confirmation: Option<ProposalConfirmation>,
     },
     /// An open job went back to draft.
     JobUnpublished,
@@ -1302,6 +1328,15 @@ pub enum AuditEvent {
         api_key_id: ApiKeyId,
         revoked_by: Option<UserId>,
     },
+    /// `/mcp` recorded a gate decision for a person to confirm. Never the comment.
+    McpGateProposalCreated {
+        proposal_id: McpGateProposalId,
+        gate: Gate,
+        subject_id: Uuid,
+        decision: Decision,
+        /// The MCP key that carried it; `None` for a playground session call.
+        via_api_key_id: Option<ApiKeyId>,
+    },
     WebhookEndpointCreated,
     /// The names of the changed fields, never a value.
     WebhookEndpointUpdated {
@@ -1445,6 +1480,7 @@ impl AuditEvent {
             Self::CandidateDocumentReviewed { .. } => AuditAction::CandidateDocumentReviewed,
             Self::McpKeyCreated { .. } => AuditAction::McpKeyCreated,
             Self::McpKeyRevoked { .. } => AuditAction::McpKeyRevoked,
+            Self::McpGateProposalCreated { .. } => AuditAction::McpGateProposalCreated,
         }
     }
 
@@ -1672,8 +1708,29 @@ impl AuditEvent {
                 "rules_version": rules_version,
                 "warning_rule_ids": warning_rule_ids,
             }),
-            Self::JobWithdrawn { approval_id } | Self::JobRejected { approval_id } => {
-                json!({ "approval_id": approval_id })
+            Self::JobWithdrawn { approval_id } => json!({ "approval_id": approval_id }),
+            Self::JobRejected {
+                approval_id,
+                confirmation,
+            } => confirmed(json!({ "approval_id": approval_id }), *confirmation),
+            Self::McpGateProposalCreated {
+                proposal_id,
+                gate,
+                subject_id,
+                decision,
+                via_api_key_id,
+            } => {
+                let mut details = json!({
+                    "proposal_id": proposal_id.as_uuid(),
+                    "gate": gate.as_str(),
+                    "subject_id": subject_id,
+                    "decision": decision.as_str(),
+                });
+                match via_api_key_id {
+                    Some(key) => details["via_api_key_id"] = json!(key.as_uuid()),
+                    None => details["via"] = json!("mcp"),
+                }
+                details
             }
             Self::JobApproved {
                 approval_id,
@@ -1681,13 +1738,17 @@ impl AuditEvent {
                 rules_version,
                 warning_rule_ids,
                 self_approved,
-            } => json!({
-                "approval_id": approval_id,
-                "headcount": headcount,
-                "rules_version": rules_version,
-                "warning_rule_ids": warning_rule_ids,
-                "self_approved": self_approved,
-            }),
+                confirmation,
+            } => confirmed(
+                json!({
+                    "approval_id": approval_id,
+                    "headcount": headcount,
+                    "rules_version": rules_version,
+                    "warning_rule_ids": warning_rule_ids,
+                    "self_approved": self_approved,
+                }),
+                *confirmation,
+            ),
             Self::JobClosed {
                 previous_status,
                 cancelled_openings,

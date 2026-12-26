@@ -458,6 +458,7 @@ async fn close_and_intake_order_on_the_same_job_lock() {
             by: CreatedBy::User(world.user),
             trace_id: None,
             now: later(),
+            confirmed: None,
         };
         let intake = Intake {
             job,

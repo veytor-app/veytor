@@ -146,6 +146,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "key_notice_outcomes",
             "link_share_grants",
             "llm_credentials",
+            "mcp_gate_proposals",
             "messaging_channel_accounts",
             "messaging_messages",
             "messaging_sessions",

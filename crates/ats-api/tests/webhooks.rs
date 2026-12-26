@@ -117,6 +117,7 @@ impl World {
             by: CreatedBy::ApiKey(ApiKeyId::new()),
             trace_id: None,
             now: Clock::now(self.app.clock.as_ref()),
+            confirmed: None,
         }
     }
 
