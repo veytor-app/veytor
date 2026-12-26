@@ -2538,11 +2538,19 @@ async fn switch(
                     .into_iter()
                     .filter(|row| row["action"] == "talent_pool.searched")
                     .collect();
-            assert_eq!(searched.len(), 1, "{what}");
-            assert_eq!(searched[0]["organization_id"], own_id.as_str(), "{what}");
-            assert_eq!(searched[0]["subject"]["id"], unit.as_str(), "{what}");
-            assert_eq!(searched[0]["details"]["total"], 0, "{what}");
-            assert_eq!(searched[0]["details"]["candidate_ids"], json!([]), "{what}");
+            // The structured search runs first in the pass, so natural search adds a second row.
+            let expected = if path.ends_with("/natural-search") {
+                2
+            } else {
+                1
+            };
+            assert_eq!(searched.len(), expected, "{what}");
+            for row in &searched {
+                assert_eq!(row["organization_id"], own_id.as_str(), "{what}");
+                assert_eq!(row["subject"]["id"], unit.as_str(), "{what}");
+                assert_eq!(row["details"]["total"], 0, "{what}");
+                assert_eq!(row["details"]["candidate_ids"], json!([]), "{what}");
+            }
             // A query embedding the search cached for this unit is the caller's too.
             for organization in stored_organizations(
                 &app.pool,
