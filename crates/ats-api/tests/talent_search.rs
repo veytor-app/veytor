@@ -178,12 +178,25 @@ async fn a_country_without_a_place_is_warned_about() {
 
 #[tokio::test]
 async fn a_postal_code_without_a_radius_searches_the_country_alone() {
-    let (app, acme) = pool_of(1).await;
+    let (app, acme) = pool_of(0).await;
+    World::attach(
+        app.pool.clone(),
+        acme.id,
+        acme.unit,
+        acme.owner,
+        start_time(),
+    )
+    .profile(Profile {
+        country: Some("US"),
+        ..Profile::default()
+    })
+    .await;
     let router = app.router_with_masker(Arc::new(CommunityMasker));
     let located =
         |location: Value| json!({ "semantic_text": "", "filter": { "location": location } });
     let alone = search_on(&router, &acme, located(json!({ "country_code": "US" }))).await;
     assert_eq!(alone.status, 200, "{}", alone.text);
+    assert_eq!(alone.json()["total"], 1, "{}", alone.text);
     let known = placed_body()["filter"]["location"]["postal_code"].clone();
 
     for postal_code in [known, json!("00000")] {
