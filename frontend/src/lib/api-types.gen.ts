@@ -8611,7 +8611,8 @@ export interface components {
             excerpt?: string;
             /**
              * @description Absent for the findings that follow no single law, such as
-             *     `talent_search.experience_cap`.
+             *     `talent_search.experience_cap` and `talent_search.protected_term`, a single word for sex
+             *     or age that the search did not rank by.
              */
             legal_reference?: string;
             /** @description Such as `/semantic_text` or `/filter/skills/0/name`. */

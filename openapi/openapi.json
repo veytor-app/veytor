@@ -15193,7 +15193,7 @@
             "type": "string"
           },
           "legal_reference": {
-            "description": "Absent for the findings that follow no single law, such as\n`talent_search.experience_cap`.",
+            "description": "Absent for the findings that follow no single law, such as\n`talent_search.experience_cap` and `talent_search.protected_term`, a single word for sex\nor age that the search did not rank by.",
             "type": "string"
           },
           "pointer": {

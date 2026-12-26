@@ -1,0 +1,38 @@
+# Words for sex or age that a talent search does not rank by (talent pool search spec §7.2).
+# `keep` is a phrase in which its words stay. English and Portuguese together.
+sex	male
+sex	female
+sex	man
+sex	men
+sex	woman
+sex	women
+sex	homem
+sex	homens
+sex	mulher
+sex	mulheres
+sex	masculino
+sex	masculina
+sex	masculinos
+sex	masculinas
+sex	feminino
+sex	feminina
+sex	femininos
+sex	femininas
+age	young
+age	youthful
+age	elderly
+age	jovem
+age	jovens
+age	idoso
+age	idosa
+age	idosos
+age	idosas
+keep	women's health
+keep	men's health
+keep	women's fashion
+keep	men's fashion
+keep	saúde da mulher
+keep	saúde do homem
+keep	moda feminina
+keep	moda masculina
+keep	jovem aprendiz
