@@ -387,7 +387,7 @@ impl CandidateDataProvider for Requests {
         tx: &'a mut TenantTx,
         reference: &'a CandidateRef,
         _audience: &'a ExportAudience,
-        _current: &'a CurrentKeys,
+        current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(async move {
             let filter = repo::privacy_requests::Filter {
@@ -395,10 +395,13 @@ impl CandidateDataProvider for Requests {
                 candidate: Some(reference.candidate_id),
                 ..Default::default()
             };
+            let withheld =
+                crate::resumes::privacy::withheld_requests(tx, reference, current).await?;
             // The answer itself stays on the candidate-authenticated request endpoint.
             let requests: Vec<_> = repo::privacy_requests::list(tx, filter, reference.at)
                 .await?
                 .into_iter()
+                .filter(|request| !withheld.contains(&request.id))
                 .map(|request| {
                     json!({
                         "id": request.id,
@@ -416,7 +419,13 @@ impl CandidateDataProvider for Requests {
                     })
                 })
                 .collect();
-            Ok(Map::from_iter([("requests".into(), json!(requests))]))
+            let mut section = Map::from_iter([("requests".into(), json!(requests))]);
+            if !withheld.is_empty() {
+                let omitted =
+                    crate::resumes::privacy::omission("privacy_requests", withheld.len() as u64);
+                section.insert("omitted".into(), json!([omitted]));
+            }
+            Ok(section)
         })
     }
 

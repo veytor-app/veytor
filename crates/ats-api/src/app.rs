@@ -416,6 +416,16 @@ const DEFAULT_PORTAL_WAIT: std::time::Duration = std::time::Duration::from_secs(
 /// The most portal requests that wait for the public portal gate at once, in one API process.
 const PORTAL_WAITING_PLACES: usize = 64;
 
+/// The dashboards and drill-downs that run at once, in one API process (ADR 0021 A1): readers
+/// must not take every CPU of the database from the board.
+const ANALYTICS_PERMITS: usize = 2;
+
+/// The most analytics requests that wait for a permit at once, in one API process.
+const ANALYTICS_WAITING_PLACES: usize = 64;
+
+/// The longest an analytics request waits for a permit.
+pub(crate) const ANALYTICS_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// The permits of the public portal gate and of the link work, for a pool of `max_connections`.
 /// Together they are at most half of a pool of 4 or more; a smaller pool gets one of each.
 fn portal_capacity(max_connections: u32) -> (usize, usize) {
@@ -440,6 +450,10 @@ pub struct AppState {
     /// How long that work waits for `link_work_admission` before it gives up.
     pub(crate) link_work_wait: std::time::Duration,
     pub(crate) compliance_export_admission: Arc<Semaphore>,
+    /// The dashboards and drill-downs that run at once.
+    pub(crate) analytics_admission: Arc<Semaphore>,
+    /// The places of the requests that wait for `analytics_admission`.
+    pub(crate) analytics_waiting: Arc<Semaphore>,
     /// Public resume uploads (ADR 0014 A5).
     pub(crate) upload_admission: Arc<Admission>,
     pub(crate) inbound_email: Arc<InboundEmailSettings>,
@@ -549,6 +563,8 @@ impl AppState {
             link_work_admission: Arc::new(Semaphore::new(link_work)),
             link_work_wait: DEFAULT_LINK_WORK_WAIT,
             // Keep export transactions and temporary downloads bounded per API process.
+            analytics_admission: Arc::new(Semaphore::new(ANALYTICS_PERMITS)),
+            analytics_waiting: Arc::new(Semaphore::new(ANALYTICS_WAITING_PLACES)),
             compliance_export_admission: Arc::new(Semaphore::new(
                 (pool.options().get_max_connections() as usize / 2).clamp(1, 2),
             )),
@@ -788,6 +804,16 @@ impl AppState {
     pub fn with_erasure_limits(mut self, limits: Limits) -> Self {
         self.erasure_admission = Arc::new(Admission::new(limits));
         self
+    }
+
+    /// The capacity of the analytics gate.
+    pub fn analytics_admission(&self) -> Arc<Semaphore> {
+        self.analytics_admission.clone()
+    }
+
+    /// The free places for requests that wait for the analytics gate.
+    pub fn analytics_waiting_places(&self) -> Arc<Semaphore> {
+        self.analytics_waiting.clone()
     }
 
     /// The capacity of the public portal gate.

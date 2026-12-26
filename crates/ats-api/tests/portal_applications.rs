@@ -330,6 +330,28 @@ impl Fixture {
         token.cookie_value().to_owned()
     }
 
+    /// Files a human review on the entry and returns the request's ID.
+    async fn file_review(&self, cookie: &str) -> Value {
+        let mut request = portal_request(
+            "POST",
+            "/v1/portal/requests",
+            Some(cookie),
+            Some(&json!({
+                "kind": "human_review",
+                "message": "Please look again.",
+                "ai_audit_entry_id": self.entry,
+            })),
+            &next_peer(),
+        );
+        request.headers_mut().insert(
+            "idempotency-key",
+            Uuid::new_v4().to_string().parse().unwrap(),
+        );
+        let filed = send(&self.router, request).await;
+        assert_eq!(filed.status, 201, "{}", filed.text);
+        filed.json()["id"].clone()
+    }
+
     async fn read(&self, cookie: &str) -> TestResponse {
         portal_call(&self.router, "GET", URI, cookie, None).await
     }
@@ -486,29 +508,32 @@ async fn an_email_link_session_reads_the_explanation_in_plain_language() {
 async fn the_candidates_review_request_is_shown_with_its_status() {
     let f = fixture().await;
     let cookie = f.link().await;
-    let filed = send(&f.router, {
-        let mut request = portal_request(
-            "POST",
-            "/v1/portal/requests",
-            Some(&cookie),
-            Some(&json!({
-                "kind": "human_review",
-                "message": "Please look again.",
-                "ai_audit_entry_id": f.entry,
-            })),
-            &next_peer(),
-        );
-        request.headers_mut().insert(
-            "idempotency-key",
-            Uuid::new_v4().to_string().parse().unwrap(),
-        );
-        request
-    })
-    .await;
-    assert_eq!(filed.status, 201, "{}", filed.text);
+    let filed = f.file_review(&cookie).await;
     let review = &f.list().await["items"][0]["evaluation"]["human_review"];
-    assert_eq!(review["request_id"], filed.json()["id"]);
+    assert_eq!(review["request_id"], filed);
     assert_eq!(review["status"], "open");
+}
+
+/// A staff upload is under no address, so its explanation stays. The request on it is bound to
+/// the key of the session that filed it.
+#[tokio::test]
+async fn a_review_request_filed_under_a_previous_address_is_not_shown() {
+    let f = fixture().await;
+    f.sql("UPDATE candidate_documents SET channel = 'staff_upload', sender_key_digest = NULL")
+        .await;
+    let cookie = f.link().await;
+    let filed = f.file_review(&cookie).await;
+
+    f.correct_email("ana.new@example.com").await;
+    let list = f.list().await;
+    let evaluation = &list["items"][0]["evaluation"];
+    assert!(evaluation.is_object(), "{list}");
+    assert_eq!(evaluation["human_review"], Value::Null, "{list}");
+    assert_eq!(list["status"], "complete", "{list}");
+
+    f.correct_email(EMAIL).await;
+    let review = &f.list().await["items"][0]["evaluation"]["human_review"];
+    assert_eq!(review["request_id"], filed);
 }
 
 #[tokio::test]
@@ -693,4 +718,46 @@ async fn a_session_of_another_organization_reads_none_of_these_applications() {
     let response = f.read(token.cookie_value()).await;
     assert_eq!(response.status, 200, "{}", response.text);
     assert_eq!(response.json()["items"], json!([]));
+}
+
+/// The job's setting alone shows and hides the stored explanation: it changes nothing stored.
+#[tokio::test]
+async fn the_visibility_setting_hides_and_shows_the_stored_explanation() {
+    let f = fixture().await;
+    let explanations = testing::snapshot(&f.app.pool, "fit_explanations").await;
+    assert!(!explanations.is_empty());
+    let settings = format!(
+        "/v1/business-units/{}/jobs/{}/match-settings",
+        f.org.unit, f.job
+    );
+    let cookie = f.link().await;
+    let mut body = common::call(&f.router, "GET", &settings, &f.org.owner_token, None)
+        .await
+        .json();
+    let body = body.as_object_mut().expect("the settings");
+    body.remove("similarity");
+    body.remove("seniority_levels");
+    body.remove("version");
+
+    for visible in [true, false, true] {
+        body.insert("candidate_explanation_visible".to_owned(), json!(visible));
+        let saved = common::call(
+            &f.router,
+            "PUT",
+            &settings,
+            &f.org.owner_token,
+            Some(Value::Object(body.clone())),
+        )
+        .await;
+        assert_eq!(saved.status, 200, "{}", saved.text);
+        let list = f.read(&cookie).await;
+        assert_eq!(list.status, 200, "{}", list.text);
+        let evaluation = &list.json()["items"][0]["evaluation"];
+        assert_eq!(!evaluation.is_null(), visible, "{}", list.text);
+    }
+
+    assert_eq!(
+        testing::snapshot(&f.app.pool, "fit_explanations").await,
+        explanations
+    );
 }

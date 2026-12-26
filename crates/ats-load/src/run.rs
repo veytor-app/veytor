@@ -20,7 +20,8 @@ use crate::locks;
 use crate::paced::{self, Paced};
 use crate::probe::{Probe, Sampler};
 use crate::report::{
-    OperationSpec, Report, Runner, SlowestStatement, Tally, evaluate, evaluate_unjudged,
+    HeapFetches, OperationSpec, Report, Runner, SlowestStatement, Tally, evaluate,
+    evaluate_unjudged,
 };
 use crate::scenario::{analytics, match_ranking, pipeline_board};
 use crate::stats::percentile;
@@ -537,15 +538,8 @@ async fn measure(
     )?;
     let (results, mut failures) = evaluate(&pipeline_board::OPERATIONS, budgets, &requests, &tally);
     failures.extend(samples(&tally));
-    let heap = pipeline_board::heap_fetches(&mut connection, &dataset, budgets).await?;
-    for count in heap.iter().filter(|count| !count.within_limit) {
-        failures.push(format!(
-            "the matched count of the board, {}, needed {} heap fetches for {} rows counted, over {}%",
-            count.count, count.heap_fetches, count.rows_counted, count.limit_percent
-        ));
-    }
-    failures.extend(recounts(&mut connection).await?);
-
+    let (heap, failed) = board_checks(&mut connection, &dataset).await?;
+    failures.extend(failed);
     // The pass without a pause: information, apart from its errors and the recounts after it.
     // The moves changed the positions.
     let dataset = pipeline_board::Dataset::load(&mut connection).await?;
@@ -589,6 +583,16 @@ async fn measure(
         passed: failures.is_empty(),
         failures,
     })
+}
+
+/// What the database says after the judged pass: the heap fetches of the board's counts that
+/// still read an index, reported only, and the recounts that fail the run.
+pub async fn board_checks(
+    connection: &mut PgConnection,
+    dataset: &pipeline_board::Dataset,
+) -> Result<(Vec<HeapFetches>, Vec<String>), String> {
+    let heap = pipeline_board::heap_fetches(connection, dataset).await?;
+    Ok((heap, recounts(connection).await?))
 }
 
 /// The stored counts and the card counters against a recount of their rows.

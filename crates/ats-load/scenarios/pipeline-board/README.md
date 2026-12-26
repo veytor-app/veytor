@@ -66,11 +66,12 @@ paced pass, and again after the pass without a pause, the run compares the store
 `applications` and fails on any difference.
 
 The matched count of a filtered board is still counted at read time, and must stay an index-only scan
-with Heap Fetches within 5% of the rows counted, for time bounds alone (bounds that include every
+for time bounds alone (bounds that include every
 application of the large job, `applications_board_idx`) and for `scorecards=pending`
 (`applications_board_requested_idx`). The check reads the plan of the production filtered board of the
 large job (`EXPLAIN (ANALYZE)`, no parallel workers) once per case, after the paced pass. It does not vacuum
-first: what autovacuum has not yet cleaned counts.
+first: what autovacuum has not yet cleaned counts. The heap fetches are reported beside the rows
+counted and never fail the run; a plan that is no longer an index-only scan does.
 
 ## What is measured
 

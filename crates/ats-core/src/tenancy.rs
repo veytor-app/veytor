@@ -246,7 +246,7 @@ impl TenantTx {
     /// [`DbError::BudgetExceeded`].
     pub async fn limit_statements(&mut self, limit: Duration) -> Result<(), DbError> {
         sqlx::query("SELECT set_config('statement_timeout', $1, true)")
-            .bind(limit.as_millis().to_string())
+            .bind(lock_timeout_setting(limit))
             .execute(&mut *self.tx.conn)
             .await?;
         Ok(())
@@ -270,7 +270,8 @@ impl TenantTx {
     }
 }
 
-/// `lock_timeout` in whole milliseconds, at least one: PostgreSQL reads `0` as "no timeout".
+/// `lock_timeout` or `statement_timeout` in whole milliseconds, at least one: PostgreSQL reads
+/// `0` as "no timeout".
 fn lock_timeout_setting(timeout: Duration) -> String {
     format!("{}ms", timeout.as_millis().max(1))
 }
@@ -448,5 +449,27 @@ mod tests {
         assert_eq!(lock_timeout_setting(Duration::from_secs(2)), "2000ms");
         assert_eq!(lock_timeout_setting(Duration::from_micros(10)), "1ms");
         assert_eq!(lock_timeout_setting(Duration::ZERO), "1ms");
+    }
+
+    #[tokio::test]
+    async fn a_statement_limit_below_a_millisecond_still_limits() {
+        let db = crate::testing::TestDatabase::create().await;
+        let pool = sqlx::PgPool::connect_with(db.connect_options())
+            .await
+            .unwrap();
+        for limit in [Duration::ZERO, Duration::from_nanos(1)] {
+            let scope = TenantScope::new(OrganizationId::new());
+            let mut tx = TenantTx::begin(&pool, &scope).await.unwrap();
+            tx.limit_statements(limit).await.unwrap();
+            // Takes far longer than a millisecond on any host.
+            let cancelled = sqlx::query("SELECT count(*) FROM generate_series(1, 20000000)")
+                .execute(tx.conn())
+                .await
+                .map_err(DbError::from);
+            assert!(
+                matches!(cancelled, Err(DbError::BudgetExceeded)),
+                "{limit:?}"
+            );
+        }
     }
 }

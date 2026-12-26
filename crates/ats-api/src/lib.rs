@@ -1,5 +1,6 @@
 //! Veytor HTTP API.
 
+mod admission;
 pub mod app;
 pub mod auth;
 pub mod background;

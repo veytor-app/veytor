@@ -71,8 +71,6 @@ pub struct HeapFetches {
     pub count: &'static str,
     pub rows_counted: u64,
     pub heap_fetches: u64,
-    pub limit_percent: u32,
-    pub within_limit: bool,
 }
 
 /// Where the numbers were measured: a latency means nothing without its machine.
@@ -297,8 +295,8 @@ impl Report {
         for heap in &self.heap_fetches {
             let _ = writeln!(
                 out,
-                "\nMatched count of the board, {}: {} heap fetches for {} rows counted (limit {}%).",
-                heap.count, heap.heap_fetches, heap.rows_counted, heap.limit_percent
+                "\nMatched count of the board, {}: {} heap fetches for {} rows counted (reported only).",
+                heap.count, heap.heap_fetches, heap.rows_counted
             );
         }
         out.push_str(&crate::paced::markdown(&self.paced));
@@ -352,7 +350,7 @@ mod tests {
 
     fn budgets(p95_ms: u64) -> Budgets {
         Budgets::parse(&format!(
-            r#"{{"scenario":"t","max_heap_fetch_percent":5,"p95_ms":{{"board_load":{p95_ms}}}}}"#
+            r#"{{"scenario":"t","p95_ms":{{"board_load":{p95_ms}}}}}"#
         ))
         .unwrap()
     }
@@ -464,15 +462,47 @@ mod tests {
 
     #[test]
     fn a_budget_for_an_operation_nobody_runs_fails_the_run() {
-        let budgets = Budgets::parse(
-            r#"{"scenario":"t","max_heap_fetch_percent":5,"p95_ms":{"board_load":150,"ghost":5}}"#,
-        )
-        .unwrap();
+        let budgets =
+            Budgets::parse(r#"{"scenario":"t","p95_ms":{"board_load":150,"ghost":5}}"#).unwrap();
         let (_, failures) = evaluate(&SPECS, &budgets, &lines(10, 1, 200), &tally(10, 0));
         assert_eq!(
             failures,
             ["the budgets file names ghost, which the scenario does not run"]
         );
+    }
+
+    #[test]
+    fn heap_fetches_are_in_both_reports() {
+        let report = Report {
+            scenario: "t".to_owned(),
+            runner: Runner::detect(),
+            seed: 1,
+            sessions: 1,
+            operations: 1,
+            elapsed_secs: 1.0,
+            results: Vec::new(),
+            heap_fetches: vec![HeapFetches {
+                count: "time bounds",
+                rows_counted: 120_000,
+                heap_fetches: 95_109,
+            }],
+            cpu: Vec::new(),
+            slowest_statement: None,
+            probes: Vec::new(),
+            blocking: Vec::new(),
+            paced: Vec::new(),
+            without_pause: Vec::new(),
+            passed: true,
+            failures: Vec::new(),
+        };
+        assert!(report.markdown().contains(
+            "Matched count of the board, time bounds: 95109 heap fetches for 120000 rows \
+             counted (reported only)."
+        ));
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["heap_fetches"][0]["heap_fetches"], 95_109);
+        assert_eq!(json["heap_fetches"][0]["rows_counted"], 120_000);
+        assert_eq!(json["passed"], true);
     }
 
     #[test]

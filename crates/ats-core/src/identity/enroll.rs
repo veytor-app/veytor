@@ -7,6 +7,7 @@
 //! requested before it can never grant (the grant gate compares the two).
 
 use jiff::Timestamp;
+use jiff::civil::Date;
 
 use crate::candidates::identity::DigestKeys;
 use crate::db::DbError;
@@ -42,6 +43,7 @@ pub async fn enroll_phone(
     candidate: &Candidate,
     seen_revision: i32,
     received_via: ReceivedVia,
+    received_on: Option<Date>,
     actor: Actor,
     trace_id: Option<TraceId>,
     now: Timestamp,
@@ -77,7 +79,10 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
             business_unit_id: Some(unit),
             actor,
             subject: Subject::Candidate(candidate.id),
-            event: AuditEvent::CandidatePhoneEnrolled { received_via },
+            event: AuditEvent::CandidatePhoneEnrolled {
+                received_via,
+                received_on,
+            },
             trace_id,
             occurred_at: now,
         },

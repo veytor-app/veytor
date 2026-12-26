@@ -14,8 +14,9 @@ use std::time::Duration;
 
 use ats_api::app::{AppState, LayerConfig};
 use ats_core::ai::{
-    EmbedStep, EndpointSource, FakeProvider, GatewaySettings, InMemoryUsageStore, LlmError,
-    LlmGateway, ProviderConfig, ProviderKind, StaticCredentialResolver,
+    Clock, CredentialResolver, EmbedStep, EndpointSource, FakeProvider, GatewaySettings,
+    InMemoryUsageStore, LlmError, LlmGateway, ProviderConfig, ProviderKind,
+    StaticCredentialResolver,
 };
 use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::BusinessUnitRole;
@@ -23,6 +24,7 @@ use ats_core::calibration::configuration::{reconcile_embedding_digests, rescore_
 use ats_core::calibration::recovery::{reconcile_rescore_runs, recover};
 use ats_core::calibration::rescore::enqueue_fanout;
 use ats_core::country_packs::Purpose;
+use ats_core::db::DbError;
 use ats_core::fit::job::FitJobs;
 use ats_core::ids::{BusinessUnitId, OrganizationId, UserId};
 use ats_core::privacy::consents::ConsentAction;
@@ -34,6 +36,7 @@ use ats_core::testing;
 use ats_core::testing::ai_feature::append_consent;
 use ats_core::testing::pipeline::insert_application;
 use ats_core::testing::resumes::RecordingResumeQueue;
+use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -216,6 +219,32 @@ async fn a_ranking_past_its_statement_limit_is_retryable_and_frees_its_connectio
     blocker.rollback().await.unwrap();
     let ranked = call(&router, "GET", &ranking, &org.owner, None).await;
     assert_eq!(ranked.status, 200, "{}", ranked.text);
+    assert!(!ranked.text.contains("candidate_explanation_visible"));
+}
+
+/// A statement cancelled while the ranking reads the embedding configuration.
+struct CancelledRead;
+
+impl CredentialResolver for CancelledRead {
+    fn resolve(&self, _: Uuid) -> BoxFuture<'_, Result<Option<ProviderConfig>, LlmError>> {
+        Box::pin(async { Err(LlmError::Storage(DbError::BudgetExceeded)) })
+    }
+}
+
+#[tokio::test]
+async fn a_cancelled_read_of_the_embedding_configuration_is_retryable() {
+    let org = Org::new("ms-i").await;
+    let gateway = LlmGateway::new(
+        GatewaySettings::default(),
+        Arc::new(CancelledRead),
+        Arc::new(InMemoryUsageStore::new()),
+        org.app.clock.clone() as Arc<dyn Clock>,
+    );
+    let router = org.app.router_with_gateway(gateway);
+    let ranking = format!("/v1/business-units/{}/jobs/{}/ranking", org.unit, org.job);
+    let refused = call(&router, "GET", &ranking, &org.owner, None).await;
+    assert_eq!(refused.status, 503, "{}", refused.text);
+    assert_eq!(refused.headers["retry-after"], "5");
 }
 
 #[tokio::test]
@@ -662,6 +691,66 @@ async fn a_fan_out_goes_on_after_its_last_batch_and_stops_for_a_newer_save() {
     assert!(f.queue.take_rescored_applications().is_empty());
     let untouched = "SELECT count(*) FROM job_rescore_runs WHERE cursor IS NULL";
     assert_eq!(f.number(untouched).await, 1);
+}
+
+/// A batch holds the job gate, so its children go in with one statement, and a child whose key
+/// is live is skipped without stopping the others.
+#[tokio::test]
+async fn a_batch_of_children_is_one_insert_that_skips_the_live_keys() {
+    let mut f = Scored::new().await;
+    copy_evaluated(&f.app.pool, 498).await;
+    f.jobs.queue = Arc::new(
+        ats_workers::resume_jobs::ResumeQueues::build(f.app.pool.clone())
+            .await
+            .expect("the queues"),
+    );
+    f.call(
+        "PUT",
+        "match-settings",
+        Some(settings(50, 50, 0, Value::Null)),
+    )
+    .await;
+    let task = f.rescores().await[0];
+    execute(
+        &f.app.pool,
+        &format!(
+            "INSERT INTO underway.task (id, task_queue_name, input, timeout, heartbeat, ttl,
+                 delay, retry_policy, concurrency_key, priority)
+             SELECT gen_random_uuid(), 'fit.rescore_application', input, timeout, heartbeat,
+                    ttl, delay, retry_policy, (SELECT min(id::text) FROM applications)
+                    || ':{}:0', priority
+             FROM underway.task WHERE task_queue_name = 'fit.rescore_job'",
+            task.match_settings_version
+        ),
+    )
+    .await;
+    sqlx::raw_sql(
+        "CREATE TABLE task_inserts (rows bigint NOT NULL);
+         CREATE FUNCTION count_task_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN INSERT INTO task_inserts SELECT count(*) FROM added; RETURN NULL; END $$;
+         CREATE TRIGGER count_task_insert AFTER INSERT ON underway.task
+         REFERENCING NEW TABLE AS added
+         FOR EACH STATEMENT EXECUTE FUNCTION count_task_insert();",
+    )
+    .execute(&f.app.pool)
+    .await
+    .unwrap();
+
+    enqueue_fanout(&f.jobs, task).await.expect("the fan-out");
+
+    assert_eq!(f.number("SELECT count(*) FROM task_inserts").await, 1);
+    assert_eq!(
+        f.number("SELECT sum(rows)::bigint FROM task_inserts").await,
+        499
+    );
+    let children = "SELECT count(DISTINCT concurrency_key) FROM underway.task
+        WHERE task_queue_name = 'fit.rescore_application'";
+    assert_eq!(f.number(children).await, 500);
+    let runs = "SELECT count(DISTINCT input->>'job_id') FROM underway.task
+        WHERE task_queue_name = 'fit.rescore_application'
+          AND concurrency_key <> (SELECT min(id::text) FROM applications) || ':' ||
+              (SELECT match_settings_version FROM jobs LIMIT 1) || ':0'";
+    assert_eq!(f.number(runs).await, 499);
 }
 
 /// A saved job whose fan-out ran and whose children were all lost.
@@ -1116,7 +1205,6 @@ async fn a_change_of_candidate_visibility_alone_scores_nothing_again() {
     let version = "SELECT match_settings_version::bigint FROM jobs WHERE status = 'open'";
     let before = f.number(version).await;
     let evaluations = testing::snapshot(&f.app.pool, "application_fit_evaluations").await;
-    let explanations = testing::snapshot(&f.app.pool, "fit_explanations").await;
     let ai_audits = testing::snapshot(&f.app.pool, "ai_scoring_audit_logs").await;
 
     let mut body = f.call("GET", "match-settings", None).await;
@@ -1138,10 +1226,6 @@ async fn a_change_of_candidate_visibility_alone_scores_nothing_again() {
     assert_eq!(
         testing::snapshot(&f.app.pool, "application_fit_evaluations").await,
         evaluations
-    );
-    assert_eq!(
-        testing::snapshot(&f.app.pool, "fit_explanations").await,
-        explanations
     );
     assert_eq!(
         testing::snapshot(&f.app.pool, "ai_scoring_audit_logs").await,

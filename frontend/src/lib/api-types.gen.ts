@@ -5786,7 +5786,7 @@ export interface components {
             reason: string;
             /**
              * @description `application_submissions`, `candidate_documents`, `resume_parses`,
-             *     `application_fit_evaluations` or `ai_audit_entries`.
+             *     `application_fit_evaluations`, `ai_audit_entries` or `privacy_requests`.
              */
             section: string;
         };
@@ -22963,7 +22963,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description The evaluation does not belong to this candidate. */
+            /** @description The evaluation does not belong to this candidate, or the request a replay names was filed under an email or phone the candidate no longer holds. */
             404: {
                 headers: {
                     [name: string]: unknown;

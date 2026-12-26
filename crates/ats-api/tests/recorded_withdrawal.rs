@@ -12,6 +12,7 @@ use ats_core::testing::ai_feature::append_consent;
 use ats_core::testing::resumes::queued_purges;
 use common::team::{Org, assert_problem, org};
 use common::{AuthApp, TestResponse, call};
+use jiff::SignedDuration;
 use serde_json::{Value, json};
 
 struct Fixture {
@@ -212,4 +213,36 @@ async fn an_unknown_purpose_is_not_found() {
     )
     .await;
     assert_problem(&response, 404, "not-found");
+}
+
+#[tokio::test]
+async fn the_audit_row_of_a_staff_withdrawal_keeps_the_date_entered() {
+    let f = fixture().await;
+    // A day earlier, so the date entered differs from the day the row is written.
+    let mut tx = f.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE candidates SET created_at = created_at - interval '1 day'")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let entered = (f.app.clock.now() - SignedDuration::from_hours(24)).to_string()[..10].to_owned();
+    let mut body = Fixture::body(true);
+    body["received_on"] = json!(entered);
+    let done = f.withdraw(body).await;
+    assert_eq!(done.status, 200, "{}", done.text);
+    let mut tx = f.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let details: Value =
+        sqlx::query_scalar("SELECT details FROM audit_logs WHERE action = 'consent.withdrawn'")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(details["received_on"], entered.as_str(), "{details}");
 }

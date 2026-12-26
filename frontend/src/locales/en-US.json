@@ -702,7 +702,8 @@
       "cancel": "Cancel",
       "submit": "Create draft",
       "creating": "Creating",
-      "failed": "The job could not be created. Try again."
+      "failed": "The job could not be created. Try again.",
+      "unconfirmed": "We could not confirm that the job was created. It may already exist: check the job list before you try again."
     },
     "details": {
       "notSet": "Not set",
@@ -1005,7 +1006,8 @@
         "signOutFailed": "You could not be signed out. Try again.",
         "opening": "Opening your link",
         "openFailed": "The link could not be opened. Try again.",
-        "theOrganization": "the organization"
+        "theOrganization": "the organization",
+        "unconfirmed": "We could not confirm your application. It may already be sent. Try again in a few minutes."
       },
       "documents": {
         "title": "Documents",
@@ -1190,6 +1192,8 @@
         "save": "Save",
         "reset": "Reset",
         "saved": "Saved. Scores are updating.",
+        "movedOn": "These settings were changed while you were editing. Your edits are kept. Saved now:",
+        "saveUnconfirmed": "The save could not be confirmed. Your edits are kept.",
         "saveFailed": "The settings could not be saved."
       },
       "help": {
@@ -1205,7 +1209,7 @@
         "label": "Show candidates the criteria of their evaluation",
         "help": "For this job. It is saved as soon as you change it.",
         "confirmTitle": "Show candidates the criteria?",
-        "confirmWhat": "Candidates see the criteria of their evaluation, with each statement and the quotes from their resume, and they can ask for a human review. They never see a score, tier, weight or rank.",
+        "confirmWhat": "Candidates see the criteria of their evaluation, with each statement, whether it counts for or against them, and the quotes from their resume, and they can ask for a human review. They never see a score, tier, weight or rank.",
         "confirmWhen": "They see this after signing in by an email link, while their consent to AI scoring is active.",
         "cancel": "Cancel",
         "confirm": "Show the criteria",
@@ -1266,7 +1270,8 @@
         "phone": "This phone belongs to another candidate.",
         "linkedin_url": "This LinkedIn profile belongs to another candidate.",
         "tax_id": "This tax ID belongs to another candidate."
-      }
+      },
+      "unconfirmed": "We could not confirm that the candidate was added. Check the candidate list before you try again."
     },
     "detail": {
       "pageTitle": "Candidate",
@@ -1623,7 +1628,10 @@
       "anonymized": "An anonymized candidate cannot be added to a job.",
       "placeholder": "Use only the placeholders listed in the editor.",
       "recipient": "One or more recipients no longer have access to this application's candidate data.",
-      "validation": "Check the values and try again."
+      "validation": "Check the values and try again.",
+      "moveUnconfirmed": "We could not confirm the move. Check where the cards are before you try again.",
+      "erasedInSelection": "Nothing was moved: a selected candidate was erased. Check the selection and move again.",
+      "erasedMove": "Nothing was moved: this candidate's data was erased."
     },
     "intake": {
       "addCandidate": "Add candidate",
@@ -1767,7 +1775,8 @@
         "notPanelist": "You are not on the panel for this stage.",
         "alreadyReadable": "This person can already read the submitted scorecards of this stage, so they cannot join its panel.",
         "noTemplate": "Add a scorecard template to this stage first.",
-        "userWithoutAccess": "Choose only people who can give interview feedback in this business unit."
+        "userWithoutAccess": "Choose only people who can give interview feedback in this business unit.",
+        "unconfirmed": "We could not confirm your scorecard. Check whether it is submitted before you try again."
       },
       "template": {
         "open": "Scorecard",
@@ -1894,7 +1903,11 @@
         "archivedNote": "This person also has roles in archived business units. Saving a change to their role or business units removes those roles.",
         "save": "Save",
         "saving": "Saving…",
-        "cancel": "Cancel"
+        "cancel": "Cancel",
+        "changed": "Someone else changed this person's access in the meantime, so your change was not applied in full.",
+        "unconfirmed": "We could not confirm that the change was saved.",
+        "unread": "The access stored now could not be loaded.",
+        "shown": "The access stored now is shown: check it before you save again."
       },
       "deactivateDialog": {
         "title": "Deactivate {{name}}?",
@@ -1921,7 +1934,9 @@
         "deactivateConflict": "You cannot deactivate your own account or the last active owner.",
         "enterpriseFeature": "Client reviewer is an Enterprise Edition role and cannot be given here.",
         "forbidden": "Your role does not allow this change.",
-        "gone": "This was changed or removed in the meantime. Reload the page and try again."
+        "gone": "This was changed or removed in the meantime. Reload the page and try again.",
+        "inviteUnconfirmed": "We could not confirm that the invitation was sent. Check the list before you try again.",
+        "inviteUnconfirmedRetry": "Your earlier attempt may have worked. Check the list before you try again."
       }
     },
     "roles": {
@@ -2126,7 +2141,9 @@
         "nameTaken": "Another active business unit already uses this name.",
         "updateConflict": "Another active unit already uses this name, or this unit still has client reviewers.",
         "lastActive": "You cannot archive the last active business unit.",
-        "failed": "The change could not be saved. Try again."
+        "failed": "The change could not be saved. Try again.",
+        "unconfirmed": "We could not confirm that the change was saved. Check the list before you try again.",
+        "unconfirmedRetry": "Your earlier attempt may have created this unit. Check the list before you try again."
       },
       "archiveDialog": {
         "title": "Archive {{name}}?",
@@ -2283,6 +2300,14 @@
         "failed": "This did not work. Try again in a moment.",
         "forbidden": "Your role does not allow this change.",
         "encryptionNotConfigured": "This server cannot store API keys yet: its administrator must set up secret encryption first. Nothing was saved."
+      },
+      "notice": {
+        "changed": "The configuration was changed meanwhile, so nothing was saved. The fields you did not change now show what is stored. Check them, then save again.",
+        "changedUnread": "The configuration was changed meanwhile, so nothing was saved. It could not be read again: try to save once more.",
+        "unconfirmed": "We could not confirm that the configuration was saved. The form now shows what is stored.",
+        "unconfirmedUnread": "We could not confirm that the configuration was saved, and could not read what is stored now. Reload the page to check it.",
+        "keyCleared": "The API key you typed was cleared, so that it is not sent to an endpoint you did not enter it for. Enter it again if it is still needed.",
+        "keyUnchecked": "A stored key cannot be checked. If you entered a new one, enter it again and save."
       }
     },
     "privacy": {
@@ -2368,6 +2393,14 @@
         "failed": "This did not work. Try again in a moment.",
         "forbidden": "Only an owner can change single sign-on.",
         "encryptionNotConfigured": "This server cannot store secrets yet: its administrator must set up secret encryption first. Nothing was saved."
+      },
+      "notice": {
+        "changed": "The configuration was changed meanwhile, so nothing was saved. The fields you did not change now show what is stored. Check them, then save again.",
+        "changedUnread": "The configuration was changed meanwhile, so nothing was saved. It could not be read again: try to save once more.",
+        "unconfirmed": "We could not confirm that the configuration was saved. The form now shows what is stored.",
+        "unconfirmedUnread": "We could not confirm that the configuration was saved, and could not read what is stored now. Reload the page to check it.",
+        "secretCleared": "The client secret you typed was cleared, so that it is not sent to a provider you did not enter it for. Enter it again if it is still needed.",
+        "secretUnchecked": "A stored secret cannot be checked. If you entered a new one, enter it again and save."
       }
     },
     "license": {
@@ -2727,7 +2760,10 @@
       "submit": "Set password",
       "submitting": "Setting password…",
       "failed": "The password could not be set right now. Try again in a moment.",
-      "backToSignIn": "Back to sign in"
+      "backToSignIn": "Back to sign in",
+      "unconfirmed": "We could not confirm that your password was set. It may already be set: try to sign in first.",
+      "unconfirmedTitle": "Your password may already be set",
+      "unconfirmedDescription": "If you cannot sign in, ask for a new reset link."
     },
     "acceptInvitation": {
       "title": "Join your team",
@@ -2741,7 +2777,10 @@
       "submit": "Create account",
       "submitting": "Creating account…",
       "emailTaken": "This organization already has an account with this email. Sign in instead.",
-      "failed": "Your account could not be created right now. Try again in a moment."
+      "failed": "Your account could not be created right now. Try again in a moment.",
+      "unconfirmed": "We could not confirm that your account was created. It may already exist: try to sign in first.",
+      "unconfirmedTitle": "Your account may already exist",
+      "unconfirmedDescription": "If you cannot sign in, ask an owner or admin of your organization for a new invitation."
     },
     "invalidLink": {
       "invitationTitle": "This invitation link does not work",
@@ -3190,7 +3229,8 @@
         "withdrawn": "Withdrawn",
         "expired": "Expired",
         "none": "Not granted"
-      }
+      },
+      "unconfirmed": "We could not confirm your decision. It may already be saved. Check the status shown here before you choose again."
     },
     "purposes": {
       "ai_scoring": {

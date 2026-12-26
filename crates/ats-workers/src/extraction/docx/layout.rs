@@ -234,8 +234,8 @@ pub(super) struct Piece {
     pub(super) hidden: bool,
     /// How it is painted is not read, so contrast is not judged.
     pub(super) unread: bool,
-    /// It is moved off its line, by a distance the line estimate does not apply.
-    pub(super) moved: bool,
+    /// How far `w:position` raises it off its line, in twips; negative lowers it.
+    pub(super) raise: f64,
     /// `None` is the automatic colour.
     pub(super) paint: Option<Paint>,
     /// The highlight or shading it is drawn on.
@@ -256,10 +256,22 @@ impl Piece {
             unplaced: false,
             hidden: false,
             unread: false,
-            moved: false,
+            raise: 0.0,
             paint: None,
             shade: None,
             fill: Backing::None,
+        }
+    }
+}
+
+impl Piece {
+    /// The line box, extended by the distance the run is moved off it. Where in it the run
+    /// is drawn is not certain, so only what holds all of it covers the run.
+    pub(super) fn reach(&self) -> Rect {
+        Rect {
+            y0: self.line.y0 - self.raise.max(0.0),
+            y1: self.line.y1 - self.raise.min(0.0),
+            ..self.line
         }
     }
 }

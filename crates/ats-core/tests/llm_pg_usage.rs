@@ -587,6 +587,8 @@ async fn no_migration_adds_another_vector_column_or_stores_provider_keys() {
         // ADR 0010 section 6: the keyed digest of the email or phone a portal credential proved.
         "portal_links.proof_key_digest",
         "portal_sessions.proof_key_digest",
+        // The same digest, of the session that filed a review or dispute request.
+        "privacy_requests.proof_key_digest",
         "password_reset_windows.key_hash",
         "sessions.token_hash",
         // ATS-001 S11a: the domain-separated hash of an OIDC sign-in cookie, which finds a

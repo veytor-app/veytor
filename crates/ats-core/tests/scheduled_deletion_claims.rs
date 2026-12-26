@@ -143,6 +143,10 @@ struct Hold {
 struct HoldingStore {
     inner: Arc<dyn ObjectStore>,
     hold: Mutex<Option<Hold>>,
+    /// Set to make every deletion fail, after it read the database time through this pool.
+    failing: Mutex<Option<PgPool>>,
+    /// The database time of the last failed deletion, in microseconds.
+    failed_at: Mutex<Option<i64>>,
 }
 
 impl HoldingStore {
@@ -155,6 +159,8 @@ impl HoldingStore {
                 Arc::new(ManualClock::new(minutes(0))),
             )),
             hold: Mutex::new(None),
+            failing: Mutex::new(None),
+            failed_at: Mutex::new(None),
         })
     }
 
@@ -218,6 +224,17 @@ impl ObjectStore for HoldingStore {
                 held.entered.send(()).unwrap();
                 held.release.await.unwrap();
             }
+            let failing = self.failing.lock().unwrap().clone();
+            if let Some(pool) = failing {
+                let read: i64 = sqlx::query_scalar(
+                    "SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint",
+                )
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+                *self.failed_at.lock().unwrap() = Some(read);
+                return Err(StorageError::NotFound);
+            }
             self.inner.delete_permanently(key).await
         })
     }
@@ -233,6 +250,46 @@ async fn put(store: &HoldingStore, key: &ObjectKey, text: &str) {
         .put(key, &pdf_with(text), ContentKind::Pdf)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn a_failed_deletion_waits_its_full_delay_after_the_storage_call() {
+    let (_db, pool) = migrated().await;
+    let (org, _) = testing::create_organization(&pool, "slow-failure").await;
+    let root = tempfile::tempdir().unwrap();
+    let store = HoldingStore::new(root.path());
+    let object = key(org);
+    schedule(&pool, org, intent(&object, Due::AtOnce, None), 0).await;
+    *store.failing.lock().unwrap() = Some(pool.clone());
+
+    let input = DeleteDueObjects {
+        organization_id: org.as_uuid(),
+    };
+    assert!(
+        jobs::delete_due_objects(&pool, Some(store.as_ref()), &DueClock::Database, input)
+            .await
+            .is_err()
+    );
+
+    let failed_at = store.failed_at.lock().unwrap().expect("a deletion ran");
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let next: i64 = sqlx::query_scalar(
+        "SELECT (extract(epoch FROM next_attempt_at) * 1000000)::bigint
+         FROM object_deletions WHERE organization_id = $1",
+    )
+    .bind(org.as_uuid())
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    let delay = object_deletions::FIRST_RETRY_DELAY.as_micros() as i64;
+    assert!(
+        next >= failed_at + delay,
+        "next attempt {next} is under {delay} us after the failure at {failed_at}"
+    );
 }
 
 #[tokio::test]

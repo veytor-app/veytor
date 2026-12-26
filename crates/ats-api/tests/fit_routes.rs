@@ -13,6 +13,7 @@ use ats_core::ai::{
     Clock, EmbedStep, EndpointSource, FakeProvider, FakeStep, GatewaySettings, InMemoryUsageStore,
     LlmGateway, ProviderConfig, ProviderKind, StaticCredentialResolver,
 };
+use ats_core::candidates::identity::ProofKind;
 use ats_core::country_packs::Purpose;
 use ats_core::extensions::Extensions;
 use ats_core::extensions::pii::{FieldView, PiiField, PiiMasker, Viewer};
@@ -29,6 +30,7 @@ use axum::Router;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use common::portal::{insert_portal_session, portal_call};
 use common::team::{Org, org};
 use common::{AuthApp, TestResponse, call};
 
@@ -379,6 +381,8 @@ async fn a_current_evaluation_answers_every_member() {
         explanation["items"][0]["citation"]["quote"],
         "Led the Rust services team."
     );
+    let answered = f.get().await.to_string();
+    assert!(!answered.contains("candidate_explanation_visible"));
 }
 
 #[tokio::test]
@@ -865,4 +869,70 @@ async fn a_grant_and_the_end_of_another_purpose_write_no_event() {
     assert_eq!(f.portal_decision(Purpose::AiScoring, "grant").await, 200);
     assert_eq!(f.count("privacy_consents").await, ledger + 1);
     assert_eq!(f.all_changed().await, 0);
+}
+
+/// The entries of the score and of the explanation name their parse in the erasable payload
+/// only, so both leave the candidate's reads with the document's address.
+#[tokio::test]
+async fn score_and_explanation_entries_of_a_previous_address_are_not_read_by_the_candidate() {
+    let f = fixture().await;
+    f.evaluate().await;
+    f.explain().await;
+    let entries = "ai_scoring_audit_logs WHERE feature IN ('fit.score', 'fit.explain')";
+    assert_eq!(f.count(entries).await, 2);
+    let digest = hex::encode(
+        testing::digest_keys()
+            .proof_key_digest(f.org.id, ProofKind::Email, "ana@example.com")
+            .to_array(),
+    );
+    f.run(&format!(
+        "UPDATE candidate_documents SET channel = 'inbound_email',
+             sender_key_digest = decode('{digest}', 'hex')"
+    ))
+    .await;
+
+    let (_files, exporter) = common::router_with_stored_files(&f.app).await;
+
+    let features = async || {
+        let (_, token) = insert_portal_session(
+            &f.app.pool,
+            f.org.id,
+            f.org.unit,
+            CandidateId::from_uuid(f.candidate),
+            "session@ats.veytor.test",
+            f.app.clock.now(),
+        )
+        .await;
+        let session = token.cookie_value();
+        let me = portal_call(&f.app.router, "GET", "/v1/portal/me", session, None).await;
+        assert_eq!(me.status, 200, "{}", me.text);
+        let export = portal_call(&exporter, "GET", "/v1/portal/export", session, None).await;
+        assert_eq!(export.status, 200, "{}", export.text);
+        [me.json(), export.json()].map(|body| {
+            let mut features: Vec<String> = body["ai_evaluations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry| entry["feature"].as_str().unwrap().to_owned())
+                .collect();
+            features.sort();
+            features
+        })
+    };
+    let both = vec!["fit.explain".to_owned(), "fit.score".to_owned()];
+    assert_eq!(features().await, [both.clone(), both]);
+
+    let corrected = call(
+        &f.router,
+        "PATCH",
+        &format!(
+            "/v1/business-units/{}/candidates/{}",
+            f.org.unit, f.candidate
+        ),
+        &f.org.owner_token,
+        Some(json!({ "email": "new@example.com" })),
+    )
+    .await;
+    assert_eq!(corrected.status, 200, "{}", corrected.text);
+    assert_eq!(features().await, [Vec::<String>::new(), Vec::new()]);
 }

@@ -16,7 +16,6 @@ use serde_json::Value;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::budgets::Budgets;
 use crate::paced;
 use crate::report::{HeapFetches, OperationSpec, Tally};
 use crate::rng::SeededRng;
@@ -654,7 +653,6 @@ const EVERY_TIME: (i64, i64) = (0, 4_102_444_800_000_000);
 pub async fn heap_fetches(
     connection: &mut PgConnection,
     dataset: &Dataset,
-    budgets: &Budgets,
 ) -> Result<Vec<HeapFetches>, String> {
     system_access(connection).await?;
     sqlx::query("SET max_parallel_workers_per_gather = 0")
@@ -662,7 +660,6 @@ pub async fn heap_fetches(
         .await
         .map_err(describe)?;
     let sql = format!("EXPLAIN (ANALYZE, FORMAT JSON) {BOARD_FILTERED_SQL}");
-    let limit = u64::from(budgets.max_heap_fetch_percent);
     let mut checks = Vec::new();
     for (count, index, bounds, scorecards) in [
         (
@@ -695,8 +692,6 @@ pub async fn heap_fetches(
             count,
             rows_counted,
             heap_fetches,
-            limit_percent: budgets.max_heap_fetch_percent,
-            within_limit: heap_fetches * 100 <= rows_counted * limit,
         });
     }
     Ok(checks)

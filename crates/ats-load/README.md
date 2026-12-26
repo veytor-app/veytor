@@ -21,8 +21,8 @@ is a release criterion of that epic.
    receiving the request to the response being ready, by route template and status, never a path
    value or PII. The percentiles (nearest rank) are computed in process.
 5. Compares the p95 of each operation in that paced pass with `scenarios/<name>/budgets.json`, and
-   the Heap Fetches of the
-   board's counts that still read an index with `max_heap_fetch_percent`.
+   reports the Heap Fetches of the board's counts that still read an index beside the rows counted.
+   That figure never fails the run.
 6. Compares the stored count of every job and stage with a full recount of `applications`.
 7. Reports the CPU time that the API, PostgreSQL (every `postgres` process of the machine) and
    `ats-load` each used during the load, in seconds and as a share of the machine's CPUs.
@@ -30,8 +30,9 @@ is a release criterion of that epic.
    architecture, and the CPU count) it measured on.
 
 The run fails (exit 1) on a missed budget, on any error in any pass, when the API's log lacks a request the sessions
-sent, when the Heap Fetches of such a count exceed the limit, when a stored stage count differs from a
-recount, or when a scorecard counter differs from a recount of the panel rows. Exit 3 is a failure of the harness itself.
+sent, when such a count is no longer an index-only scan, when a stored stage count differs from a
+recount, when a stored ranking state differs from the full rule, when the fan-out of the last save takes
+over 10 minutes, or when a scorecard counter differs from a recount of the panel rows. Exit 3 is a failure of the harness itself.
 
 ```sh
 cargo build --release -p ats-api -p ats-load

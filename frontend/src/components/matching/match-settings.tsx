@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
@@ -8,16 +8,20 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { isApiError } from "@/lib/api-client";
+import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
 import { WEIGHT_TOTAL } from "@/lib/jobs/weights";
 import {
   hasActiveComponent,
   type JobMatchSettings,
+  MATCH_SETTINGS_CHANGED,
   type MatchSettings,
   type MatchWeights,
   matchSettingsKey,
   matchSettingsScope,
   normalizeMatchWeights,
   RECENCY_WINDOW,
+  sameScoring,
   saveMatchSettings,
   weightsTotal,
 } from "@/lib/match-ranking";
@@ -35,6 +39,9 @@ export function MatchSettingsPanel({
   stored,
   draft,
   onDraft,
+  level,
+  onLevel,
+  onSaved,
   canManage,
 }: {
   unit: string;
@@ -43,12 +50,15 @@ export function MatchSettingsPanel({
   /** The edited weights, or `null` while they are the stored ones. */
   draft: MatchWeights | null;
   onDraft: (weights: MatchWeights | null) => void;
+  /** The chosen seniority level, or `undefined` while it is the stored one. */
+  level: MatchSettings["seniority_level"] | undefined;
+  onLevel: (level: MatchSettings["seniority_level"] | undefined) => void;
+  onSaved: () => void;
   canManage: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const client = useQueryClient();
   const [recency, setRecency] = useState<string | null>(null);
-  const [level, setLevel] = useState<MatchSettings["seniority_level"] | undefined>(undefined);
   const weights = draft ?? stored.weights;
   const total = weightsTotal(weights);
   const window = Number(recency ?? stored.recency_window_months);
@@ -58,25 +68,94 @@ export function MatchSettingsPanel({
   // The preview reads the saved level, so a level chosen here shows in the order only once saved.
   const previewBlocked = active && draft !== null && !hasActiveComponent(weights, stored.seniority_level);
   const changed = draft !== null || recency !== null || level !== undefined;
+  const current: MatchSettings = { weights, recency_window_months: window, seniority_level: seniority };
+  /** The settings the open edit started from, or was last shown to have moved to. */
+  const base = useRef<JobMatchSettings | null>(null);
+  const [movedOn, setMovedOn] = useState(false);
+  /** A save whose answer was lost, until a read shows that it was stored. */
+  const [lost, setLost] = useState<{ sent: MatchSettings; error: unknown } | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
+  const clearEdit = () => {
+    base.current = null;
+    onDraft(null);
+    setRecency(null);
+    onLevel(undefined);
+    setMovedOn(false);
+    setLost(null);
+  };
   const save = useMutation({
     // Offline, a save fails and says so, instead of waiting and being sent later.
     networkMode: "always",
     scope: matchSettingsScope(job),
     mutationFn: (body: MatchSettings) => {
-      assertOnline();
-      return saveMatchSettings(unit, job, body);
+      assertOnline(lost?.error);
+      // Never a version the person was not shown: a newer one reaches `base` only with the notice.
+      return saveMatchSettings(unit, job, { ...body, expected_version: base.current?.version ?? stored.version });
     },
+    onMutate: () => setConfirmed(false),
     onSuccess: async (saved) => {
       client.setQueryData<JobMatchSettings>(matchSettingsKey(unit, job), (previous) =>
         previous ? { ...previous, ...saved } : previous,
       );
+      onSaved();
       // The ranking and the board's cards follow the re-score.
       await client.invalidateQueries({ queryKey: pipelineKey(unit) });
-      onDraft(null);
-      setRecency(null);
-      setLevel(undefined);
+      clearEdit();
+    },
+    onError: async (error, sent) => {
+      const unknown = isCandidateWriteOutcomeUnknown(error);
+      // Offline after a lost answer, the same error is thrown again and nothing left: the earlier send stays.
+      if (error !== lost?.error) setLost(unknown ? { sent, error } : null);
+      if (unknown || (isApiError(error) && error.type === MATCH_SETTINGS_CHANGED))
+        await client.refetchQueries({ queryKey: matchSettingsKey(unit, job), exact: true });
     },
   });
+
+  // Before the paint, so that the notice, the merged values and the version to send change at once.
+  // A pending save waits: its own write must not read as somebody else's.
+  useLayoutEffect(() => {
+    if (save.isPending) return;
+    if (!changed) {
+      base.current = null;
+      if (movedOn) setMovedOn(false);
+      if (lost) setLost(null);
+      // The failure was about the edit that is gone.
+      if (save.isError) save.reset();
+      return;
+    }
+    if (confirmed) setConfirmed(false);
+    if (lost && sameScoring(stored, lost.sent)) {
+      base.current = stored;
+      save.reset();
+      setLost(null);
+      setMovedOn(false);
+      if (sameScoring(stored, current)) {
+        clearEdit();
+        setConfirmed(true);
+        onSaved();
+        void client.invalidateQueries({ queryKey: pipelineKey(unit) });
+      }
+      return;
+    }
+    const from = base.current;
+    base.current = stored;
+    if (!from || from.version === stored.version) return;
+    setMovedOn(true);
+    // A field put back to what the edit started from was not edited: it takes the stored value.
+    if (recency !== null && Number(recency) === from.recency_window_months) setRecency(null);
+    if (level === from.seniority_level) onLevel(undefined);
+    if (draft) {
+      const merged = { ...draft };
+      for (const key of WEIGHT_KEYS) if (draft[key] === from.weights[key]) merged[key] = stored.weights[key];
+      if (WEIGHT_KEYS.some((key) => merged[key] !== draft[key])) onDraft(merged);
+    }
+  });
+  const conflict = isApiError(save.error) && save.error.type === MATCH_SETTINGS_CHANGED;
+  const failure = isNotSent(save.error)
+    ? "errors.notSent"
+    : lost
+      ? "jobs.matching.settings.saveUnconfirmed"
+      : "jobs.matching.settings.saveFailed";
   const decimal = new Intl.NumberFormat(i18n.language, { minimumFractionDigits: 2 });
 
   return (
@@ -177,7 +256,7 @@ export function MatchSettingsPanel({
           value={seniority ?? NO_LEVEL}
           disabled={!canManage || save.isPending}
           onValueChange={(value) =>
-            setLevel(stored.seniority_levels.find((entry) => entry.level === value)?.level ?? null)
+            onLevel(stored.seniority_levels.find((entry) => entry.level === value)?.level ?? null)
           }
         >
           <SelectTrigger id="match-seniority" className="w-full" data-testid="match-seniority">
@@ -195,12 +274,35 @@ export function MatchSettingsPanel({
           </SelectContent>
         </Select>
       </div>
-      {save.isError ? (
+      {changed && movedOn ? (
+        <div role="alert" className="bg-muted rounded-md border p-3 text-sm" data-testid="match-settings-moved">
+          <p>{t("jobs.matching.settings.movedOn")}</p>
+          <dl className="mt-2 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 text-xs">
+            {WEIGHT_KEYS.map((key) => (
+              <Fragment key={key}>
+                <dt>{t(`jobs.matching.components.${key}`)}</dt>
+                <dd className="text-right font-mono tabular-nums" data-testid={`match-moved-${key}`}>
+                  {stored.weights[key]}
+                </dd>
+              </Fragment>
+            ))}
+            <dt>{t("jobs.matching.settings.recency")}</dt>
+            <dd className="text-right font-mono tabular-nums" data-testid="match-moved-recency">
+              {stored.recency_window_months}
+            </dd>
+            <dt>{t("jobs.matching.settings.seniority")}</dt>
+            <dd className="text-right" data-testid="match-moved-seniority">
+              {t(`jobs.matching.levels.${stored.seniority_level ?? NO_LEVEL}`)}
+            </dd>
+          </dl>
+        </div>
+      ) : null}
+      {save.isError && !(conflict && movedOn) ? (
         <p role="alert" className="text-destructive text-sm" data-testid="match-settings-error">
-          {t(isNotSent(save.error) ? "errors.notSent" : "jobs.matching.settings.saveFailed")}
+          {t(failure)}
         </p>
       ) : null}
-      {save.isSuccess && !changed ? (
+      {(save.isSuccess || confirmed) && !changed ? (
         <p role="status" className="text-muted-foreground text-sm" data-testid="match-settings-saved">
           {t("jobs.matching.settings.saved")}
         </p>
@@ -210,7 +312,7 @@ export function MatchSettingsPanel({
           <Button
             size="sm"
             disabled={!changed || !active || total !== WEIGHT_TOTAL || !windowValid || save.isPending}
-            onClick={() => save.mutate({ weights, recency_window_months: window, seniority_level: seniority })}
+            onClick={() => save.mutate(current)}
             data-testid="match-settings-save"
           >
             {t("jobs.matching.settings.save")}
@@ -219,11 +321,7 @@ export function MatchSettingsPanel({
             size="sm"
             variant="ghost"
             disabled={!changed || save.isPending}
-            onClick={() => {
-              onDraft(null);
-              setRecency(null);
-              setLevel(undefined);
-            }}
+            onClick={clearEdit}
             data-testid="match-settings-reset"
           >
             {t("jobs.matching.settings.reset")}

@@ -605,6 +605,54 @@ impl<T: Task> Queue<T> {
         Ok(written == 1)
     }
 
+    /// Like [`enqueue_if_absent`](Queue::enqueue_if_absent) for many tasks in one statement,
+    /// each under its own key. Returns how many were written.
+    pub async fn enqueue_if_absent_multi<'a, E>(
+        &self,
+        executor: E,
+        task: &T,
+        inputs: &[(T::Input, String)],
+    ) -> Result<u64>
+    where
+        E: PgExecutor<'a>,
+    {
+        let mut ids = Vec::with_capacity(inputs.len());
+        let mut values = Vec::with_capacity(inputs.len());
+        let mut keys = Vec::with_capacity(inputs.len());
+        for (input, key) in inputs {
+            ids.push(*TaskId::new());
+            values.push(serde_json::to_value(input)?);
+            keys.push(key.as_str());
+        }
+        let written = sqlx::query(
+            r#"
+            insert into underway.task (
+              id, task_queue_name, input, timeout, heartbeat, ttl, delay, retry_policy,
+              concurrency_key, priority
+            )
+            select t.id, $1, t.input, $2, $3, $4, $5, $6, t.concurrency_key, $7
+            from unnest($8::uuid[], $9::jsonb[], $10::text[]) as t(id, input, concurrency_key)
+            on conflict (task_queue_name, concurrency_key)
+              where concurrency_key is not null and state in ('pending', 'in_progress')
+              do nothing
+            "#,
+        )
+        .bind(&self.name)
+        .bind(StdDuration::try_from(task.timeout())?)
+        .bind(StdDuration::try_from(task.heartbeat())?)
+        .bind(StdDuration::try_from(task.ttl())?)
+        .bind(StdDuration::try_from(task.delay())?)
+        .bind(task.retry_policy())
+        .bind(task.priority())
+        .bind(ids)
+        .bind(values)
+        .bind(keys)
+        .execute(executor)
+        .await?
+        .rows_affected();
+        Ok(written)
+    }
+
     /// Enqueues tasks in chunks (max 5000 per batch) within a single
     /// transaction.
     ///

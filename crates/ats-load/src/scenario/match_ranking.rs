@@ -218,11 +218,8 @@ pub async fn fan_out_finished(
     connection: &mut PgConnection,
     job: Uuid,
 ) -> Result<Duration, String> {
-    let started = Instant::now();
-    let mut ticks = tokio::time::interval(Duration::from_secs(1));
-    while started.elapsed() < FAN_OUT_LIMIT {
-        ticks.tick().await;
-        let done: bool = sqlx::query_scalar(
+    until_done(async || {
+        sqlx::query_scalar(
             "SELECT coalesce(bool_or(r.completed_at IS NOT NULL), false)
              FROM job_rescore_runs r JOIN jobs j ON j.organization_id = r.organization_id
                AND j.id = r.job_id AND j.match_settings_version = r.match_settings_version
@@ -231,15 +228,31 @@ pub async fn fan_out_finished(
         .bind(job)
         .fetch_one(&mut *connection)
         .await
-        .map_err(|error| format!("cannot read the re-score run: {error}"))?;
-        if done {
+        .map_err(|error| format!("cannot read the re-score run: {error}"))
+    })
+    .await
+}
+
+/// Asks `done` every second, for at most [`FAN_OUT_LIMIT`].
+async fn until_done(
+    mut done: impl AsyncFnMut() -> Result<bool, String>,
+) -> Result<Duration, String> {
+    let started = tokio::time::Instant::now();
+    let mut ticks = tokio::time::interval(Duration::from_secs(1));
+    while started.elapsed() < FAN_OUT_LIMIT {
+        ticks.tick().await;
+        if done().await? {
             return Ok(started.elapsed());
         }
     }
-    Err(format!(
+    Err(fan_out_overdue())
+}
+
+fn fan_out_overdue() -> String {
+    format!(
         "the fan-out of the last save did not finish in {} seconds",
         FAN_OUT_LIMIT.as_secs()
-    ))
+    )
 }
 
 /// What the sessions need to know of the seeded rows.
@@ -360,19 +373,24 @@ pub async fn check_states(
         .await
         .map_err(|error| error.to_string())?;
         tx.commit().await.map_err(|error| error.to_string())?;
-        if scores_expected && compared.scored == 0 {
-            failures.push(format!("job {job} has no scored row to compare"));
-        }
-        let different = compared.different;
-        if !different.is_empty() {
-            failures.push(format!(
-                "{} stored ranking states of job {job} differ from the full rule, the first {}",
-                different.len(),
-                different[0]
-            ));
-        }
+        failures.extend(state_failures(job, &compared, scores_expected));
     }
     Ok(failures)
+}
+
+/// Why the run fails on the comparison of one job's stored ranking states with the full rule.
+fn state_failures(job: Uuid, compared: &ranking::Comparison, scores_expected: bool) -> Vec<String> {
+    let mut failures = Vec::new();
+    if scores_expected && compared.scored == 0 {
+        failures.push(format!("job {job} has no scored row to compare"));
+    }
+    if let Some(first) = compared.different.first() {
+        failures.push(format!(
+            "{} stored ranking states of job {job} differ from the full rule, the first {first}",
+            compared.different.len()
+        ));
+    }
+    failures
 }
 
 impl Dataset {
@@ -567,6 +585,37 @@ mod tests {
         let written = cursor(734, 1_796_000_000_123_456, Uuid::from_u128(7));
         let read = ats_core::fit::ranking::RankCursor::decode(&written).expect("a cursor");
         assert_eq!(read.encode(), written);
+    }
+
+    #[test]
+    fn a_stored_ranking_state_that_differs_from_the_full_rule_fails_the_run() {
+        let job = Uuid::from_u128(1);
+        let mut compared = ranking::Comparison {
+            different: Vec::new(),
+            scored: 3,
+        };
+        assert!(state_failures(job, &compared, true).is_empty());
+        compared.different = vec![Uuid::from_u128(7), Uuid::from_u128(8)];
+        assert_eq!(
+            state_failures(job, &compared, true),
+            [format!(
+                "2 stored ranking states of job {job} differ from the full rule, the first {}",
+                Uuid::from_u128(7)
+            )]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_fan_out_over_ten_minutes_fails_the_run() {
+        let started = tokio::time::Instant::now();
+        assert_eq!(
+            until_done(async || Ok(false)).await,
+            Err("the fan-out of the last save did not finish in 600 seconds".to_owned())
+        );
+        assert_eq!(started.elapsed(), Duration::from_secs(600));
+        let started = tokio::time::Instant::now();
+        let took = until_done(async || Ok(started.elapsed() >= Duration::from_secs(599))).await;
+        assert_eq!(took, Ok(Duration::from_secs(599)));
     }
 
     #[test]

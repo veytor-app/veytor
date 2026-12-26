@@ -251,7 +251,7 @@ pub struct ExportAnswer {
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
 pub struct ExportOmission {
     /// `application_submissions`, `candidate_documents`, `resume_parses`,
-    /// `application_fit_evaluations` or `ai_audit_entries`.
+    /// `application_fit_evaluations`, `ai_audit_entries` or `privacy_requests`.
     pub section: String,
     pub count: u64,
     /// `confirmed_under_previous_address`.
