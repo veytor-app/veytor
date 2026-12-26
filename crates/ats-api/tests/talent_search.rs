@@ -809,18 +809,173 @@ async fn a_word_for_sex_or_age_does_not_search() {
         alone.json()["errors"][0]["code"],
         "talent_search.query_blocked"
     );
+}
 
-    // A chip stays a filter: the words leave the ranked text only.
-    let chip = search(
-        &app,
-        &acme,
+/// Three candidates of the pool who list Rust, "female", "female nurse" and "women's health"
+/// only where `nurse` says so.
+async fn pool_with_skills() -> (AuthApp, Org) {
+    let (app, acme) = pool_of(0).await;
+    let world = World::attach(
+        app.pool.clone(),
+        acme.id,
+        acme.unit,
+        acme.owner,
+        start_time(),
+    );
+    for (months, nurse) in [(24, false), (36, false), (48, true)] {
+        let (skill_keys, parsed): (&[&str], _) = if nurse {
+            (
+                &["rust", "female", "female nurse", "women's health"],
+                r#"{"version":1,"positions":[],"languages":[],"skills":[{"name":"Rust"},
+                    {"name":"female"},{"name":"female nurse"},{"name":"women's health"}]}"#,
+            )
+        } else {
+            (
+                &["rust"],
+                r#"{"version":1,"positions":[],"languages":[],"skills":[{"name":"Rust"}]}"#,
+            )
+        };
+        world
+            .profile(Profile {
+                words: "rust engineer",
+                months,
+                skill_keys,
+                parsed,
+                ..Profile::default()
+            })
+            .await;
+    }
+    (app, acme)
+}
+
+fn chips(semantic_text: &str, names: &[&str]) -> Value {
+    let skills: Vec<Value> = names.iter().map(|name| json!({ "name": name })).collect();
+    json!({ "semantic_text": semantic_text, "filter": { "skills": skills } })
+}
+
+/// The pointer and excerpt of each finding of a word for sex or age.
+fn protected(findings: &Value) -> Vec<(String, String)> {
+    findings
+        .as_array()
+        .expect("findings")
+        .iter()
+        .filter(|finding| finding["code"] == "talent_search.protected_term")
+        .map(|finding| {
+            let text = |name: &str| finding[name].as_str().expect("text").to_owned();
+            (text("pointer"), text("excerpt"))
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_chip_of_only_words_for_sex_or_age_does_not_filter() {
+    let (app, acme) = pool_with_skills().await;
+    let ask = async |body: Value| {
+        let response = search(&app, &acme, &acme.owner_token, body).await;
+        assert_eq!(response.status, 200, "{}", response.text);
+        response.json()
+    };
+    let without = ask(chips("engineer", &["Rust"])).await;
+    assert_eq!(without["total"], 3);
+
+    for chip in ["female", "mulheres", "young female"] {
+        let with = ask(chips("engineer", &[chip, "Rust"])).await;
+
+        assert_eq!(with["total"], without["total"], "{chip}");
+        assert_eq!(with["items"], without["items"], "{chip}");
+        let found = protected(&with["findings"]);
+        assert!(!found.is_empty(), "{chip}");
+        assert!(
+            found
+                .iter()
+                .all(|(pointer, _)| pointer == "/filter/skills/0/name"),
+            "{found:?}"
+        );
+    }
+
+    let second = ask(chips("", &["Rust", "female"])).await;
+    assert_eq!(second["total"], 3);
+    assert_eq!(
+        protected(&second["findings"]),
+        [("/filter/skills/1/name".to_owned(), "female".to_owned())]
+    );
+
+    for kept in ["female nurse", "women's health"] {
+        let filtered = ask(chips("engineer", &[kept])).await;
+        assert_eq!(filtered["total"], 1, "{kept}");
+    }
+
+    let logs = call(
+        &app.router,
+        "GET",
+        "/v1/ai-audit-logs?limit=100",
         &acme.owner_token,
-        json!({ "semantic_text": "", "filter": { "skills": [{ "name": "female" }] } }),
+        None,
     )
     .await;
+    assert_eq!(logs.status, 200, "{}", logs.text);
+    assert!(!logs.text.contains("\"female\""), "{}", logs.text);
+}
 
-    assert_eq!(chip.status, 200, "{}", chip.text);
-    assert_eq!(chip.json()["total"], 0);
+#[tokio::test]
+async fn a_search_of_only_such_chips_is_refused_and_writes_nothing() {
+    let (app, acme) = pool_of(1).await;
+    let before = written(&app).await;
+
+    for (text, names, pointers) in [
+        ("", &["female"][..], &["/filter/skills/0/name"][..]),
+        (
+            "mulheres, 2019",
+            &["female", "young male"][..],
+            &[
+                "/semantic_text",
+                "/filter/skills/0/name",
+                "/filter/skills/1/name",
+                "/filter/skills/1/name",
+            ][..],
+        ),
+    ] {
+        let response = search(&app, &acme, &acme.owner_token, chips(text, names)).await;
+
+        assert_eq!(response.status, 422, "{}", response.text);
+        let body = response.json();
+        let errors = body["errors"].as_array().expect("errors");
+        let found: Vec<&str> = errors
+            .iter()
+            .map(|error| {
+                assert_eq!(error["code"], "talent_search.query_blocked");
+                assert_eq!(error["rule_id"], "talent_search.protected_term");
+                assert!(error["start"].is_u64() && error["end"].is_u64(), "{error}");
+                error["pointer"].as_str().expect("a pointer")
+            })
+            .collect();
+        assert_eq!(found, pointers, "{}", response.text);
+    }
+
+    // A refusal on a chip after a dropped one keeps the submitted index.
+    let refused = chips("engineer", &["female", "male candidates only"]);
+    let response = search(&app, &acme, &acme.owner_token, refused).await;
+    assert_eq!(response.status, 422, "{}", response.text);
+    assert_eq!(
+        response.json()["errors"][0]["pointer"],
+        "/filter/skills/1/name"
+    );
+    assert_eq!(written(&app).await, before);
+}
+
+#[tokio::test]
+async fn the_next_page_of_a_search_with_a_dropped_chip_opens() {
+    let (app, acme) = pool_of(2).await;
+    let mut body = chips("engineer", &["female"]);
+    body["limit"] = json!(1);
+    let first = search(&app, &acme, &acme.owner_token, body.clone()).await;
+    assert_eq!(first.status, 200, "{}", first.text);
+    body["cursor"] = first.json()["next_cursor"].clone();
+
+    let next = search(&app, &acme, &acme.owner_token, body).await;
+
+    assert_eq!(next.status, 200, "{}", next.text);
+    assert_eq!(next.json()["items"][0]["rank"], 2, "{}", next.text);
 }
 
 /// Two candidates of the pool, `stated` given `pay` through the API, and the IDs a search with a

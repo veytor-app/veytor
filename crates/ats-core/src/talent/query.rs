@@ -8,7 +8,9 @@ use crate::jobs::JobLanguage;
 use crate::jobs::guardrail::{Finding, JobGuardrail};
 
 use super::identity_runs::{IdentityRun, identity_runs};
-use super::protected::{ProtectedTerm, protected_terms, without_protected_terms};
+use super::protected::{
+    ProtectedTerm, only_protected_terms, protected_terms, without_protected_terms,
+};
 use super::skills::skill_key;
 use super::text::{canonical_text, number_runs, without};
 
@@ -34,7 +36,8 @@ pub struct ScreenedQuery {
     pub embed_text: Option<String>,
     /// The words of the full-text branch; `None` has no such branch.
     pub text_query: Option<String>,
-    /// One per chip. The empty key, which no profile holds, stands for a chip without one.
+    /// One per chip that is not only words for sex or age. The empty key, which no profile
+    /// holds, stands for a chip without one.
     pub chip_keys: Vec<String>,
     /// The `warn` findings, to return with the results.
     pub warnings: Vec<Finding>,
@@ -146,6 +149,7 @@ pub fn screen(
         text_query: (!words.is_empty()).then_some(words),
         chip_keys: chips
             .iter()
+            .filter(|chip| !only_protected_terms(chip))
             .map(|chip| skill_key(chip).unwrap_or_default())
             .collect(),
         warnings: findings,
@@ -244,12 +248,15 @@ mod tests {
     }
 
     #[test]
-    fn a_word_for_sex_or_age_is_not_ranked_by_and_its_chip_still_filters() {
-        let query = accepted("java male", &["female"]);
+    fn a_word_for_sex_or_age_is_neither_ranked_nor_filtered_by() {
+        let query = accepted("java male", &["female", "female nurse", "women's health"]);
 
         assert_eq!(query.embed_text.as_deref(), Some("java"));
-        assert_eq!(query.text_query.as_deref(), Some("java"));
-        assert_eq!(query.chip_keys, ["female"]);
+        assert_eq!(
+            query.text_query.as_deref(),
+            Some("java nurse women's health")
+        );
+        assert_eq!(query.chip_keys, ["female nurse", "women's health"]);
         let places: Vec<(&str, usize, usize)> = query
             .protected
             .iter()
@@ -257,7 +264,11 @@ mod tests {
             .collect();
         assert_eq!(
             places,
-            [("/semantic_text", 5, 9), ("/filter/skills/0/name", 0, 6)]
+            [
+                ("/semantic_text", 5, 9),
+                ("/filter/skills/0/name", 0, 6),
+                ("/filter/skills/1/name", 0, 6)
+            ]
         );
     }
 
