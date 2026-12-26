@@ -24,7 +24,8 @@ export type ConfirmRequest = {
   title: string;
   description: ReactNode;
   /** What the person is deciding on, read before they confirm; it scrolls when it is long. */
-  body?: { label: string; content: ReactNode };
+  /** Confirm stays unavailable until the content reports that it is ready. */
+  body?: { label: string; content: (setReady: (ready: boolean) => void) => ReactNode };
   confirm: string;
   destructive?: boolean;
   run: () => Promise<unknown>;
@@ -46,6 +47,7 @@ function Content({ request, onClose }: { request: ConfirmRequest; onClose: () =>
   const { t } = useTranslation();
   // An action whose outcome is unknown keeps its message through a later offline attempt.
   const [write] = useState(() => onlineWrites(isCandidateWriteOutcomeUnknown));
+  const [ready, setReady] = useState(request.body === undefined);
   const mutation = useMutation({
     mutationFn: () => write(request.run),
     onSuccess: onClose,
@@ -72,7 +74,7 @@ function Content({ request, onClose }: { request: ConfirmRequest; onClose: () =>
           data-testid={`${request.testId}-body`}
           className="focus-visible:ring-ring max-h-[50vh] min-w-0 overflow-y-auto rounded-md border p-3 text-left outline-hidden focus-visible:ring-2"
         >
-          {request.body.content}
+          {request.body.content(setReady)}
         </section>
       ) : null}
       {detail}
@@ -85,7 +87,7 @@ function Content({ request, onClose }: { request: ConfirmRequest; onClose: () =>
         <AlertDialogCancel data-testid={`${request.testId}-cancel`}>{t("settings.mcp.cancel")}</AlertDialogCancel>
         <Button
           variant={request.destructive ? "destructive" : "default"}
-          disabled={mutation.isPending}
+          disabled={mutation.isPending || !ready}
           onClick={() => mutation.mutate()}
           data-testid={`${request.testId}-confirm`}
         >

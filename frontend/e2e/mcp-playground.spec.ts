@@ -356,6 +356,22 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
       await page.getByTestId("mcp-decision-dialog-cancel").click();
     });
 
+    await test.step("a job that cannot be read cannot be confirmed until a retry reads it", async () => {
+      app.monitor.expectErrorResponse({ url: confirmed.url, status: 422 });
+      await page.route(confirmed.url, (route) => route.fulfill({ status: 422, json: { status: 422 } }), { times: 1 });
+      // The row holds the job already: the dialog reads it again.
+      await row(confirmed.title).getByTestId("mcp-decision-confirm").click();
+      const dialog = page.getByTestId("mcp-decision-dialog");
+      const failed = dialog.getByTestId("mcp-decision-dialog-job-error");
+      await expect(failed).toContainText(app.t("settings.mcp.decisions.jobFailed"));
+      await expect(dialog.getByTestId("mcp-decision-dialog-confirm")).toBeDisabled();
+      await failed.getByRole("button", { name: app.t("settings.mcp.retry") }).click();
+      await expect(dialog.getByTestId("job-details-description-text")).toBeVisible();
+      await expect(dialog.getByTestId("mcp-decision-dialog-confirm")).toBeEnabled();
+      await dialog.getByTestId("mcp-decision-dialog-cancel").click();
+      await expect(dialog).toHaveCount(0);
+    });
+
     await test.step("confirm asks first, then approves the job", async () => {
       await row(confirmed.title).getByTestId("mcp-decision-confirm").focus();
       await page.keyboard.press("Enter");
@@ -369,6 +385,8 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
         "Build reliable software for the recruiting team.",
       );
       await expect(content.getByTestId("job-details-criterion-0-name")).toHaveText("Software development");
+      await expect(content.getByTestId("job-details-salary")).toBeVisible();
+      await expect(content.getByTestId("mcp-decision-dialog-comment")).toHaveText(comment);
       await page.screenshot({ path: testInfo.outputPath("decision-dialog.png") });
       for (const width of [1024, 768, 390]) {
         await page.setViewportSize({ width, height: 900 });
@@ -384,6 +402,13 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
       await expect(rows).toHaveCount(1);
       await expect(row(withdrawn.title)).toBeFocused();
       expect(await status(confirmed.url)).toBe("open");
+    });
+
+    await test.step("the row links to the job's page", async () => {
+      await row(withdrawn.title).getByTestId("mcp-decision-job-link").click();
+      await expect(page.getByTestId("job-heading")).toHaveText(withdrawn.title);
+      await app.open("/settings/mcp-and-webhooks");
+      await expect(row(withdrawn.title)).toBeVisible();
     });
 
     await test.step("a stale proposal says so after it leaves the list", async () => {

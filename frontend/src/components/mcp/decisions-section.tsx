@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { type QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 
 import { Check, Info, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -10,6 +11,7 @@ import { JobNotReady } from "@/components/jobs/job-not-ready";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useActiveBusinessUnit } from "@/lib/active-business-unit";
 import { isApiError } from "@/lib/api-client";
 import { refreshActive } from "@/lib/background-reads";
 import {
@@ -262,6 +264,9 @@ function ProposalRow({
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const known = isKnownGate(proposal.gate);
+  // The job page reads from the active unit, so the link selects the proposal's unit.
+  const { units, select } = useActiveBusinessUnit();
+  const linked = known && units.some((unit) => unit.id === proposal.business_unit_id);
   const subject = useQuery({ ...GATE_SUBJECTS.job_approval(proposal), enabled: known });
   const name = subject.data ?? proposal.subject_id;
   // Nobody confirms what they could not read.
@@ -359,6 +364,18 @@ function ProposalRow({
             {proposal.comment}
           </p>
         ) : null}
+        {linked ? (
+          <Link
+            to="/jobs/$jobId"
+            params={{ jobId: proposal.subject_id }}
+            className="focus-visible:ring-ring self-start rounded-md text-sm underline underline-offset-4 outline-none focus-visible:ring-2"
+            data-testid="mcp-decision-job-link"
+            aria-label={t("settings.mcp.decisions.viewJobLabel", { name })}
+            onClick={() => select(proposal.business_unit_id)}
+          >
+            {t("settings.mcp.decisions.viewJob")}
+          </Link>
+        ) : null}
         {unread && subject.isError ? (
           <div className="flex flex-wrap items-center gap-2">
             <ErrorText testId="mcp-decision-job-error">{t("settings.mcp.decisions.jobFailed")}</ErrorText>
@@ -393,7 +410,7 @@ function ProposalRow({
                 ? {
                     body: {
                       label: t("settings.mcp.decisions.jobContent", { name }),
-                      content: <JobReview proposal={proposal} />,
+                      content: (setReady) => <JobReview proposal={proposal} onReady={setReady} />,
                     },
                   }
                 : {}),
@@ -417,8 +434,47 @@ function ProposalRow({
   );
 }
 
-/** The job a proposal decides, as its own page shows it: the list sends only its ID. */
-function JobReview({ proposal }: { proposal: GateProposal }) {
-  const job = useQuery(jobQueryOptions(proposal.business_unit_id, proposal.subject_id));
-  return job.data ? <JobDetails job={job.data} /> : null;
+/**
+ * What the person decides on: the proposal's comment and the job, as its own page shows it. The job
+ * is read again each time, and nothing can be confirmed until that read succeeds.
+ */
+function JobReview({ proposal, onReady }: { proposal: GateProposal; onReady: (ready: boolean) => void }) {
+  const { t } = useTranslation();
+  const job = useQuery({
+    ...jobQueryOptions(proposal.business_unit_id, proposal.subject_id),
+    refetchOnMount: "always",
+  });
+  const read = job.isFetchedAfterMount && !job.isError ? job.data : undefined;
+  const ready = read !== undefined;
+  useEffect(() => onReady(ready), [ready, onReady]);
+
+  return (
+    <div className="flex flex-col gap-4">
+      {proposal.comment ? (
+        <div className="flex flex-col gap-1">
+          <span className="text-muted-foreground text-xs">{t("settings.mcp.decisions.comment")}</span>
+          <p
+            className="text-sm break-words whitespace-pre-wrap"
+            data-testid="mcp-decision-dialog-comment"
+            {...USER_CONTENT}
+          >
+            {proposal.comment}
+          </p>
+        </div>
+      ) : null}
+      {read ? (
+        <JobDetails job={read} />
+      ) : job.isError && !job.isFetching ? (
+        <QueryError
+          error={job.error}
+          testId="mcp-decision-dialog-job-error"
+          message={t("settings.mcp.decisions.jobFailed")}
+          retryLabel={t("settings.mcp.retry")}
+          onRetry={() => void job.refetch()}
+        />
+      ) : (
+        <QueryLoading testId="mcp-decision-dialog-job-loading" label={t("settings.mcp.loading")} />
+      )}
+    </div>
+  );
 }

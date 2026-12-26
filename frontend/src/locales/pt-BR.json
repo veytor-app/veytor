@@ -2651,7 +2651,10 @@
           "selfApproval": "{{proposal}} não foi confirmada: você não pode aprovar uma vaga que você enviou. Nada foi decidido.",
           "forbidden": "{{proposal}} não pode ser decidida por você: você não tem permissão. Nada foi decidido.",
           "gone": "{{proposal}} não existe mais. Nada foi decidido."
-        }
+        },
+        "comment": "Comentário",
+        "viewJob": "Ver vaga",
+        "viewJobLabel": "Ver a vaga {{name}}"
       }
     },
     "webhooks": {

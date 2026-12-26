@@ -2651,7 +2651,10 @@
           "selfApproval": "{{proposal}} was not confirmed: you cannot approve a job that you submitted. Nothing was decided.",
           "forbidden": "{{proposal}} is not yours to decide: you do not have permission. Nothing was decided.",
           "gone": "{{proposal}} no longer exists. Nothing was decided."
-        }
+        },
+        "comment": "Comment",
+        "viewJob": "View job",
+        "viewJobLabel": "View the job {{name}}"
       }
     },
     "webhooks": {
