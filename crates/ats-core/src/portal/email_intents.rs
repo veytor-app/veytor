@@ -193,7 +193,7 @@ pub async fn deliver_confirmation(
     request: Uuid,
     now: Timestamp,
 ) -> Result<(), DbError> {
-    let mut tx = TenantTx::begin(pool, &TenantScope::new(organization)).await?;
+    let mut tx = TenantTx::begin_read_committed(pool, &TenantScope::new(organization)).await?;
     let row = sqlx::query(&tenant_sql(FIND))
         .bind(organization.as_uuid())
         .bind(request)
@@ -205,6 +205,8 @@ pub async fn deliver_confirmation(
     };
     let unit = BusinessUnitId::from_uuid(row.try_get("business_unit_id")?);
     let candidate = CandidateId::from_uuid(row.try_get("candidate_id")?);
+    // A timeout rolls back and leaves the intent for the next sweep.
+    super::bound_candidate_lock_wait(tx.conn(), pool).await?;
     // The candidate before the intent, the order erasure takes them in.
     let candidate = repo::candidates::get_for_update(&mut tx, unit, candidate).await?;
     if take(&mut tx, REQUEST_CONFIRMATION, request)
@@ -281,27 +283,43 @@ async fn due(
 }
 
 /// Records as unknown every link whose sender is gone, and sends the confirmations nothing has
-/// sent. Without `confirmations` (no email configured) those stay.
+/// sent. Without `confirmations` (no email configured) those stay. An intent that fails stays
+/// and does not stop the others; the first failure is returned at the end.
 pub async fn sweep(
     pool: &PgPool,
     confirmations: Option<&Confirmations<'_>>,
     now: Timestamp,
 ) -> Result<(), DbError> {
     let before = |age| now.checked_sub(age).unwrap_or(Timestamp::MIN);
+    let mut failed = None;
     for (organization, id) in due(pool, SIGN_IN_LINK, before(LINK_SEND_UNKNOWN_AFTER)).await? {
         let link = PortalLinkId::from_uuid(id);
         let event = AuditEvent::PortalLinkSendUnknown {
             link_id: link,
             reason: LinkReason::SignIn,
         };
-        settle_link(pool, organization, link, Some(event), now, None).await?;
+        if let Err(error) = settle_link(pool, organization, link, Some(event), now, None).await {
+            tracing::warn!(
+                organization_id = %organization,
+                link_id = %id,
+                "settling a portal link intent failed"
+            );
+            failed.get_or_insert(error);
+        }
     }
     if let Some(with) = confirmations {
         for (organization, request) in
             due(pool, REQUEST_CONFIRMATION, before(CONFIRMATION_DUE_AFTER)).await?
         {
-            deliver_confirmation(pool, with, organization, request, now).await?;
+            if let Err(error) = deliver_confirmation(pool, with, organization, request, now).await {
+                tracing::warn!(
+                    organization_id = %organization,
+                    request_id = %request,
+                    "delivering a portal confirmation failed"
+                );
+                failed.get_or_insert(error);
+            }
         }
     }
-    Ok(())
+    failed.map_or(Ok(()), Err)
 }

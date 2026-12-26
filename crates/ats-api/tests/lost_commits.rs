@@ -4,11 +4,13 @@
 mod common;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use ats_core::email::{EmailError, RecordingEmailSender};
 use ats_core::ids::CandidateId;
 use ats_core::portal::email_intents::{self, Confirmations};
-use ats_core::testing;
+use ats_core::tenancy::TenantTx;
+use ats_core::{repo, testing};
 use common::portal::{
     create_candidate, insert_portal_session, portal_call, portal_request, request_link,
 };
@@ -29,11 +31,29 @@ async fn portal() -> Portal {
     let sender = Arc::new(RecordingEmailSender::new());
     let app = AuthApp::with_email(sender.clone()).await;
     let acme = org(&app, "acme").await;
+    let (candidate, cookie) =
+        signed_in_candidate(&app, &acme, "Ana Souza", "ana@example.com").await;
+    Portal {
+        app,
+        sender,
+        acme,
+        candidate,
+        cookie,
+    }
+}
+
+/// A new candidate of `acme` and the cookie of their portal session.
+async fn signed_in_candidate(
+    app: &AuthApp,
+    acme: &Org,
+    name: &str,
+    email: &str,
+) -> (CandidateId, String) {
     let created = create_candidate(
-        &app,
+        app,
         &acme.owner_token,
         acme.unit,
-        json!({ "full_name": "Ana Souza", "email": "ana@example.com" }),
+        json!({ "full_name": name, "email": email }),
     )
     .await;
     assert_eq!(created.status, 201, "{}", created.text);
@@ -45,17 +65,11 @@ async fn portal() -> Portal {
         acme.id,
         acme.unit,
         candidate,
-        "evidence-lost-commits@ats.veytor.test",
+        &format!("evidence-{id}@ats.veytor.test"),
         common::start_time(),
     )
     .await;
-    Portal {
-        app,
-        sender,
-        acme,
-        candidate,
-        cookie: token.cookie_value().to_owned(),
-    }
+    (candidate, token.cookie_value().to_owned())
 }
 
 impl Portal {
@@ -227,4 +241,100 @@ async fn a_sent_record_with_a_lost_acknowledgment_is_written_once() {
 
     assert!(fault.spent());
     assert_eq!(p.link_rows().await, [before[0] + 1, before[1]]);
+}
+
+impl Portal {
+    async fn owed_request(&self) -> uuid::Uuid {
+        let rows = testing::snapshot(&self.app.pool, "portal_email_intents").await;
+        assert_eq!(rows.len(), 1);
+        let row: Value = serde_json::from_str(&rows[0]).unwrap();
+        row["id"].as_str().unwrap().parse().unwrap()
+    }
+
+    /// Holds the candidate's row lock until the returned transaction ends.
+    async fn lock_candidate(&self) -> TenantTx {
+        let mut tx = testing::tenant_tx(&self.app.pool, self.acme.id).await;
+        repo::candidates::get_for_update(&mut tx, self.acme.unit, self.candidate)
+            .await
+            .unwrap()
+            .unwrap();
+        tx
+    }
+
+    async fn owed(&self) -> usize {
+        self.rows("portal_email_intents", "request_confirmation")
+            .await
+    }
+}
+
+#[tokio::test]
+async fn a_confirmation_gives_up_on_a_locked_candidate_and_stays_owed() {
+    let p = portal().await;
+    let before = p.sender.sent().len();
+    p.lose_a_review_request().await;
+    let request = p.owed_request().await;
+    let holder = p.lock_candidate().await;
+
+    let keys = testing::digest_keys();
+    let with = Confirmations {
+        keys: &keys,
+        sender: p.sender.as_ref(),
+        public_origin: common::ORIGIN,
+    };
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(30),
+        email_intents::deliver_confirmation(
+            &p.app.pool,
+            &with,
+            p.acme.id,
+            request,
+            common::start_time(),
+        ),
+    )
+    .await
+    .expect("the confirmation waited for the lock without a bound");
+
+    assert!(outcome.is_err());
+    assert_eq!(p.sender.sent().len(), before);
+    assert_eq!(p.owed().await, 1);
+    holder.commit().await.unwrap();
+    p.sweep(SignedDuration::from_mins(2)).await;
+    assert_eq!(p.sender.sent().len(), before + 1);
+}
+
+#[tokio::test]
+async fn an_intent_that_fails_does_not_hold_back_the_ones_after_it() {
+    let mut p = portal().await;
+    let (other, other_cookie) =
+        signed_in_candidate(&p.app, &p.acme, "Bia Lima", "bia@example.com").await;
+    let before = p.sender.sent().len();
+    p.lose_a_review_request().await;
+    let holder = p.lock_candidate().await;
+    p.app.clock.advance(Duration::from_secs(1));
+    (p.candidate, p.cookie) = (other, other_cookie);
+    p.lose_a_review_request().await;
+
+    let keys = testing::digest_keys();
+    let with = Confirmations {
+        keys: &keys,
+        sender: p.sender.as_ref(),
+        public_origin: common::ORIGIN,
+    };
+    let later = common::start_time()
+        .checked_add(SignedDuration::from_mins(5))
+        .unwrap();
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(30),
+        email_intents::sweep(&p.app.pool, Some(&with), later),
+    )
+    .await
+    .expect("the sweep waited for the lock without a bound");
+
+    assert!(
+        outcome.is_err(),
+        "the failed intent is reported for a retry"
+    );
+    assert_eq!(p.sender.sent().len(), before + 1);
+    assert_eq!(p.owed().await, 0);
+    holder.commit().await.unwrap();
 }
