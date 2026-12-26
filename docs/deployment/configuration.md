@@ -368,8 +368,8 @@ profile has an embedding only when an LLM provider with embeddings is configured
 
 **What a search sends to the LLM provider.** When a provider with embeddings is configured, the
 text of a search is sent to it. A text with an email address, a phone number, a LinkedIn profile
-URL or a tax ID is refused first, and every other number is removed. A person's name is not
-detected: if someone types one, it is sent.
+URL or a tax ID is refused first, and every other number of two or more digits is removed. A
+person's name is not detected: if someone types one, it is sent.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
