@@ -107,6 +107,9 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO talvoro_a
 -- The append-only tables: SELECT and INSERT only.
 REVOKE UPDATE, DELETE, TRUNCATE ON privacy_consents, audit_logs, ai_scoring_audit_logs, stage_transitions FROM talvoro_api;
 GRANT SELECT, INSERT ON privacy_consents, audit_logs, ai_scoring_audit_logs, stage_transitions TO talvoro_api;
+
+-- The consent notice minimums: the API raises and inserts them, and never deletes one.
+REVOKE DELETE, TRUNCATE ON consent_notice_minimums FROM talvoro_api;
 ```
 
 ### Job queue grants (tenant-schema-only layout only)

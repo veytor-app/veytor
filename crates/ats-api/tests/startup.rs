@@ -637,3 +637,20 @@ fn a_missing_or_short_offer_link_key_stops_the_start() {
         }
     }
 }
+
+/// The consent predicate reads the minimums from the table (ADR 0012 section 5): the API
+/// installs its Country Pack's before it serves.
+#[tokio::test]
+async fn the_api_installs_the_consent_notice_minimums() {
+    let test_db = TestDatabase::create().await;
+    PreparedApi::prepare(&config_for(&test_db, true))
+        .await
+        .expect("prepare");
+    let pool = db::connect(&test_db.settings()).await.expect("connect");
+    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM consent_notice_minimums")
+        .fetch_one(&pool)
+        .await
+        .expect("read the minimums");
+    let pack = ats_core::privacy::notice_minimums::country_pack_minimums().len();
+    assert_eq!(usize::try_from(stored).unwrap(), pack);
+}

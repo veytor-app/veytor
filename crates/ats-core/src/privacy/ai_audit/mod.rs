@@ -863,6 +863,10 @@ pub struct EvaluationCursor {
     pub id: Uuid,
 }
 
+/// The first instant a PostgreSQL `timestamptz` holds (4714-11-24 BC), in microseconds from
+/// the Unix epoch. Its last one is after the last one of [`Timestamp`].
+const EARLIEST_STORABLE_MICROS: i64 = -210_866_803_200_000_000;
+
 impl EvaluationCursor {
     /// URL-safe Base64 of the position.
     pub fn encode(self) -> String {
@@ -883,6 +887,9 @@ impl EvaluationCursor {
             .split_once(':')?;
         let occurred_at_micros = micros.parse().ok()?;
         Timestamp::from_microsecond(occurred_at_micros).ok()?;
+        if occurred_at_micros < EARLIEST_STORABLE_MICROS {
+            return None;
+        }
         Some(Self {
             occurred_at_micros,
             id: Uuid::parse_str(id).ok()?,
@@ -941,6 +948,17 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+
+    proptest! {
+        #[test]
+        fn a_cursor_decodes_exactly_when_postgresql_holds_its_time(
+            micros in Timestamp::MIN.as_microsecond()..=Timestamp::MAX.as_microsecond(),
+        ) {
+            let cursor = EvaluationCursor { occurred_at_micros: micros, id: Uuid::nil() };
+            let held = micros >= -210_866_803_200_000_000;
+            prop_assert_eq!(EvaluationCursor::decode(&cursor.encode()), held.then_some(cursor));
+        }
+    }
 
     #[test]
     fn weights_round_trip_and_read_leniently() {
