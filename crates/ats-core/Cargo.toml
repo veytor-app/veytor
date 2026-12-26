@@ -25,7 +25,7 @@ chacha20poly1305 = { version = "0.10", default-features = false, features = ["al
 # Already in the tree through Underway; the LLM gateway uses it for UTC windows and timestamps.
 jiff = "0.1"
 # Default features off: no HTTP or file resolution of remote `$ref`s, so no HTTP client.
-jsonschema = { version = "0.20", default-features = false }
+jsonschema = { version = "0.66", default-features = false }
 # RFC 2047 encoded words and base64 body wrapping for the messages the SMTP sender composes.
 email-encoding = "0.4"
 # Object storage: lowercase hex of SHA-256 digests and SigV4 signatures. Already in the tree

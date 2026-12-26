@@ -46,7 +46,7 @@ base64 = "0.22"
 http-body = "1"
 http-body-util = { workspace = true }
 # Compiles each tool's `inputSchema`. Already in the tree through ats-core.
-jsonschema = { version = "0.20", default-features = false }
+jsonschema = { version = "0.66", default-features = false }
 proptest = { workspace = true }
 serde = { workspace = true }
 sha2 = "0.10"
