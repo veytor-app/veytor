@@ -346,6 +346,42 @@ scenario("awaits the result of a new scoring whose answer was lost", async ({ pa
   await expect(alert).toHaveText(translate(appLocale, "jobs.matching.breakdown.evaluateFailed"));
 });
 
+scenario("frees the button when the result is shown before the answer is lost", async ({ page }) => {
+  await page.clock.install();
+  let done = false;
+  await openBoard(page, failed, () => (done ? scored : pendingCard));
+  let loseAnswer = () => {};
+  const held = new Promise<void>((resolve) => {
+    loseAnswer = resolve;
+  });
+  await page.route(evaluateUrl, async (route) => {
+    await held;
+    await route.abort("connectionreset");
+  });
+  await followFit(page, () => (done ? evaluation : failed));
+  await page.getByTestId(`application-open-${ids.application}`).click();
+  const button = page.getByTestId("application-fit-evaluate");
+  await button.click();
+  await expect(button).toBeDisabled();
+
+  // The fixture ends the event stream, so the board polls and reads the fit while the request is open.
+  done = true;
+  await expect
+    .poll(
+      async () => {
+        await page.clock.runFor(3_000);
+        return page.getByTestId("application-fit-score").getAttribute("data-status");
+      },
+      { timeout: 45_000 },
+    )
+    .toBe("scored");
+  const lost = page.waitForEvent("requestfailed", (request) => evaluateUrl(new URL(request.url())));
+  loseAnswer();
+  await lost;
+  await expect(button).toBeEnabled();
+  await expect(page.getByTestId("application-fit-evaluate-error")).toHaveCount(0);
+});
+
 scenario("ends the wait when a new scoring repeats the result", async ({ page }) => {
   await page.addInitScript(quietStream);
   await openBoard(page);
