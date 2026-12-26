@@ -273,14 +273,6 @@ ORDER BY id
 FOR UPDATE"
 );
 
-const GET_MANY: &str = concat!(
-    "SELECT ",
-    columns!(),
-    "
-FROM candidates
-WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = ANY($3)"
-);
-
 const GET_FOR_SHARE: &str = concat!(
     "SELECT ",
     columns!(),
@@ -506,22 +498,6 @@ pub async fn get_many_for_update(
 ) -> Result<Vec<Candidate>, DbError> {
     let organization_id = tx.organization_id();
     let rows = sqlx::query(&tenant_sql(GET_MANY_FOR_UPDATE))
-        .bind(organization_id.as_uuid())
-        .bind(unit.as_uuid())
-        .bind(ids)
-        .fetch_all(tx.conn())
-        .await?;
-    rows.into_iter().map(read).collect()
-}
-
-/// Reads the rows in one statement, taking no lock. A missing ID has no row.
-pub async fn get_many(
-    tx: &mut TenantTx,
-    unit: BusinessUnitId,
-    ids: &[Uuid],
-) -> Result<Vec<Candidate>, DbError> {
-    let organization_id = tx.organization_id();
-    let rows = sqlx::query(&tenant_sql(GET_MANY))
         .bind(organization_id.as_uuid())
         .bind(unit.as_uuid())
         .bind(ids)
