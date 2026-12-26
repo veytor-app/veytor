@@ -2,7 +2,7 @@ import { InfiniteQueryObserver, onlineManager, QueryClient, QueryObserver } from
 
 import { describe, expect, it, vi } from "vitest";
 
-import { ApiError, apiClient } from "@/lib/api-client";
+import { ApiError, apiClient, INVALID_RESPONSE_TYPE } from "@/lib/api-client";
 import ptBR from "@/locales/pt-BR.json";
 
 import {
@@ -166,6 +166,26 @@ describe("an action without a response", () => {
   it("says for a send, resend or share that the outcome is not known", () => {
     expect(offerErrorKey(unanswered, { unanswered: true })).toBe("offers.errors.outcomeUnknown");
     expect(offerErrorKey(unanswered)).toBe("offers.errors.generic");
+  });
+
+  it.each([
+    ["a timeout", "about:blank", 408],
+    ["an unreadable answer", INVALID_RESPONSE_TYPE, 200],
+    ["an untyped server error", "about:blank", 500],
+    ["an untyped unavailable server", "about:blank", 503],
+  ])("says the same after %s, only for those actions", (_, type, status) => {
+    const error = new ApiError({ type, title: "Unknown", status });
+    expect(offerErrorKey(error, { unanswered: true })).toBe("offers.errors.outcomeUnknown");
+    expect(offerErrorKey(error)).toBe(status === 503 ? "offers.errors.busy" : "offers.errors.generic");
+  });
+
+  it("still calls a refusal that stored nothing a busy server, with its wait", () => {
+    const busy = new ApiError(
+      { type: "urn:talvoro:problem:service-unavailable", title: "Busy", status: 503 },
+      { retryAfterSeconds: 5 },
+    );
+    expect(offerErrorKey(busy, { unanswered: true })).toBe("offers.errors.busy");
+    expect(offerErrorWait(busy)).toEqual({ count: 5 });
   });
 });
 
