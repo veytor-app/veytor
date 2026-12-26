@@ -230,7 +230,7 @@ pub async fn request_password_reset(
     request_body = PasswordResetConfirmation,
     responses(
         (status = 204, description = "The password is set and every session of the user has ended."),
-        (status = 400, description = "Invalid Token: the link is unknown, expired, used, or replaced by a newer one.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 400, description = "Invalid Token: the link is unknown, expired, used, or replaced by a newer one; it ended when another link confirmed a reset or the signed-in user changed the password; or its user is deactivated.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin. Nothing changes and the link still works.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed. Codes: `new_password.too_short`, `new_password.too_long`, `new_password.equals_email`; or a field is missing, unknown, or of the wrong type. The link still works.", body = ProblemDetails, content_type = "application/problem+json"),
     ),

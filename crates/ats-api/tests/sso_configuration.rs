@@ -1287,6 +1287,14 @@ async fn a_save_of_a_configuration_the_owner_has_not_seen_is_refused() {
     assert_eq!(removed.status, 204);
     assert_stale(&put(&owner, configuration(Some("third"), Some(&seen))).await);
     assert!(rows().await.is_empty());
+
+    // The saves and refusals above are logged, and no line names a version of the configuration.
+    let output = logs().contents();
+    assert!(output.contains("sso.configuration.saved"), "{output}");
+    for version in [&v1, &v2, &seen] {
+        let version = version.as_str().unwrap();
+        assert!(!output.contains(version), "a version appeared in the logs");
+    }
     pool.close().await;
 }
 

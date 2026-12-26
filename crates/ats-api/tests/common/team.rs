@@ -308,16 +308,31 @@ pub struct CommitFault {
     accept: tokio::task::JoinHandle<()>,
 }
 
-/// `url` with its host replaced by the proxy's loopback address and its query dropped.
-fn through_url(url: &str, port: u16) -> String {
-    let without_query = url.split_once('?').map_or(url, |(base, _)| base);
-    let (scheme, rest) = without_query.split_once("://").expect("a postgres:// URL");
+/// `url` with its host replaced by the proxy's loopback address. The query string is kept, except
+/// the parameters that name a server, which would lead past the proxy.
+pub fn through_url(url: &str, port: u16) -> String {
+    let (base, query) = url.split_once('?').unwrap_or((url, ""));
+    let (scheme, rest) = base.split_once("://").expect("a postgres:// URL");
     let (userinfo, rest) = rest
         .rsplit_once('@')
         .map_or(("", rest), |(user, rest)| (user, rest));
     let database = rest.split_once('/').map_or("", |(_, database)| database);
     let at = if userinfo.is_empty() { "" } else { "@" };
-    format!("{scheme}://{userinfo}{at}127.0.0.1:{port}/{database}")
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|parameter| {
+            let name = parameter
+                .split_once('=')
+                .map_or(*parameter, |(name, _)| name);
+            !matches!(name, "" | "host" | "hostaddr" | "port")
+        })
+        .collect();
+    let query = if kept.is_empty() {
+        String::new()
+    } else {
+        format!("?{}", kept.join("&"))
+    };
+    format!("{scheme}://{userinfo}{at}127.0.0.1:{port}/{database}{query}")
 }
 
 /// Where the proxy connects: the database the test environment uses.
@@ -397,7 +412,7 @@ impl CommitFault {
             }
         });
         // The proxy reads the protocol, so the connection through it is not encrypted. The URL
-        // keeps the credentials and the database; only the host, the port and the query change.
+        // keeps the credentials, the database and the query; only the server changes.
         let through: sqlx::postgres::PgConnectOptions = through_url(&app.test_db.url(), proxy_port)
             .parse::<sqlx::postgres::PgConnectOptions>()
             .expect("a URL for the proxy")

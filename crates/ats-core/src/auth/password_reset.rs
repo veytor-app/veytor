@@ -261,7 +261,8 @@ pub async fn prepare(
 /// Why a confirmation failed. Carries IDs only, safe to log.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfirmError {
-    /// The token is unknown, expired, used, or replaced, or its user is deactivated.
+    /// The token is unknown, expired, used, or replaced by a newer one; it ended when another link
+    /// confirmed a reset or the signed-in user changed the password; or its user is deactivated.
     #[error("the password reset token is not valid")]
     InvalidToken,
     /// The new password breaks the password rules. Nothing changed and the token still works.

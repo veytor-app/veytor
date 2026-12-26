@@ -3626,9 +3626,10 @@ async fn a_creation_decides_on_committed_rows_when_the_database_defaults_to_repe
 /// so a test counts the writes of a request.
 async fn log_updates(fx: &Fx, table: &str) {
     sqlx::raw_sql(&format!(
-        "CREATE TABLE IF NOT EXISTS update_log (table_name text NOT NULL, row_id text NOT NULL);
+        "CREATE TABLE IF NOT EXISTS update_log 
+             (table_name text NOT NULL, organization_id uuid NOT NULL, row_id text NOT NULL);
          CREATE FUNCTION log_{table}_updates() RETURNS trigger LANGUAGE plpgsql AS $$
-         BEGIN INSERT INTO update_log VALUES (TG_TABLE_NAME, NEW.id::text); RETURN NEW; END $$;
+         BEGIN INSERT INTO update_log VALUES (TG_TABLE_NAME, NEW.organization_id, NEW.id::text); RETURN NEW; END $$;
          CREATE TRIGGER log_{table}_updates AFTER UPDATE ON {table}
          FOR EACH ROW EXECUTE FUNCTION log_{table}_updates();"
     ))
@@ -3637,14 +3638,18 @@ async fn log_updates(fx: &Fx, table: &str) {
     .unwrap();
 }
 
-/// How many updates of the row `id` of `table` [`log_updates`] has seen.
+/// How many updates of the row `id` of `table` in `fx`'s organization [`log_updates`] has seen.
 async fn updates_of(fx: &Fx, table: &str, id: &str) -> i64 {
-    sqlx::query_scalar("SELECT count(*) FROM update_log WHERE table_name = $1 AND row_id = $2")
-        .bind(table)
-        .bind(id)
-        .fetch_one(&fx.app.pool)
-        .await
-        .unwrap()
+    sqlx::query_scalar(
+        "SELECT count(*) FROM update_log
+         WHERE table_name = $1 AND organization_id = $2 AND row_id = $3",
+    )
+    .bind(table)
+    .bind(fx.org.id.as_uuid())
+    .bind(id)
+    .fetch_one(&fx.app.pool)
+    .await
+    .unwrap()
 }
 
 #[tokio::test]

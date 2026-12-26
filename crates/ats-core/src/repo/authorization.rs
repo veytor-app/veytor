@@ -29,7 +29,7 @@ fn authorization_key(user_id: UserId) -> i64 {
 /// commits. Every writer that revokes or reduces the user's authorization
 /// (sign-out, session revocation, deactivation, removal, a role change,
 /// password change, password reset confirmation) takes it as its first lock,
-/// before any organization or user row lock.
+/// before any organization or user row lock. A password reset request takes it too.
 pub async fn lock_user(tx: &mut TenantTx, user_id: UserId) -> Result<(), DbError> {
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(authorization_key(user_id))
