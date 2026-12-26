@@ -1112,6 +1112,7 @@
         "loadFailed": "Não foi possível carregar a aderência.",
         "evaluate": "Avaliar novamente",
         "evaluateFailed": "Não foi possível iniciar a avaliação.",
+        "evaluateUnconfirmed": "Não foi possível confirmar o pedido de avaliação. Se ele chegou, o novo resultado aparece aqui.",
         "requested": "Pontuação solicitada. Isso pode levar um instante.",
         "consentRequired": "O candidato não consentiu com a avaliação por IA.",
         "weight": "peso {{weight}}",
@@ -2647,7 +2648,7 @@
         "unknownGate": "Esta versão do app não consegue mostrar esta decisão, por isso ela não pode ser confirmada aqui. Você pode cancelar a proposta.",
         "notReady": "Esta vaga ainda não pode ser aprovada. Complete estes itens na vaga:",
         "refusals": {
-          "stale": "{{proposal}} está desatualizada: a vaga ou a chave que a propôs mudou. Nada foi decidido.",
+          "stale": "{{proposal}} está desatualizada: foi cancelada, ou a vaga ou a chave que a propôs mudou. Nada foi decidido.",
           "expired": "{{proposal}} expirou. Nada foi decidido.",
           "used": "{{proposal}} já foi usada. Verifique a situação da vaga.",
           "changed": "{{proposal}} não pôde ser confirmada porque a vaga mudou. Verifique a vaga.",

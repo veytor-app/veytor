@@ -315,3 +315,78 @@ scenario("gives the button back when a new scoring changes nothing", async ({ pa
     )
     .toBe(true);
 });
+
+const evaluateUrl = (url: URL) => url.pathname.endsWith(`/applications/${ids.application}/fit/evaluate`);
+
+scenario("awaits the result of a new scoring whose answer was lost", async ({ page, appLocale }, testInfo) => {
+  let done = false;
+  await openBoard(page, failed, () => (done ? scored : pendingCard));
+  if (appLocale !== "en-US") await chooseLocale(page, appLocale);
+  // The request reaches the server, which queues the evaluation, and its answer is dropped.
+  await page.route(evaluateUrl, (route) => route.abort("connectionreset"));
+  await followFit(page, () => (done ? evaluation : failed));
+  await page.getByTestId(`application-open-${ids.application}`).click();
+  const button = page.getByTestId("application-fit-evaluate");
+  await button.click();
+  const alert = page.getByTestId("application-fit-evaluate-error");
+  await expect(alert).toHaveText(translate(appLocale, "jobs.matching.breakdown.evaluateUnconfirmed"));
+  await expect(page.getByTestId("application-fit-requested")).toHaveCount(0);
+  await expect(button).toBeDisabled();
+  await page.screenshot({ path: testInfo.outputPath("fit-unconfirmed.png"), animations: "disabled" });
+
+  done = true;
+  await expect(page.getByTestId("application-fit-score")).toHaveAttribute("data-status", "scored", { timeout: 15_000 });
+  await expect(page.getByTestId(`pipeline-fit-${ids.application}`)).toHaveAttribute("data-status", "scored");
+  await expect(alert).toHaveCount(0);
+  await expect(button).toBeEnabled();
+});
+
+scenario("ends the wait when a new scoring repeats the result", async ({ page }) => {
+  await page.addInitScript(quietStream);
+  await openBoard(page);
+  await page.route(evaluateUrl, (route) => route.fulfill({ status: 202, json: {} }));
+  let done = false;
+  await followFit(page, () => (done ? { ...evaluation, evaluated_at: "2027-01-02T03:04:05Z" } : evaluation));
+  let boardReads = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.endsWith("/pipeline")) boardReads += 1;
+  });
+  await page.getByTestId(`application-open-${ids.application}`).click();
+  await expect(page.getByTestId("application-fit-score")).toBeVisible();
+  const reread = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/pipeline"));
+  await page.getByTestId("application-fit-evaluate").click();
+  await reread;
+  await expect(page.getByTestId("application-fit-requested")).toBeVisible();
+  const before = boardReads;
+
+  done = true;
+  await expect(page.getByTestId("application-fit-requested")).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.getByTestId("application-fit-evaluate")).toBeEnabled();
+  expect(boardReads).toBe(before);
+});
+
+scenario("says why a new scoring was not requested", async ({ page, appLocale, context }) => {
+  await openBoard(page);
+  if (appLocale !== "en-US") await chooseLocale(page, appLocale);
+  let sent = 0;
+  await page.route(evaluateUrl, (route) => {
+    sent += 1;
+    const [status, type] = sent === 1 ? [403, "forbidden"] : [409, "consent-required"];
+    return route.fulfill({
+      status,
+      contentType: "application/problem+json",
+      json: { type: `urn:talvoro:problem:${type}`, title: type, status },
+    });
+  });
+  await page.getByTestId(`application-open-${ids.application}`).click();
+  const button = page.getByTestId("application-fit-evaluate");
+  const alert = page.getByTestId("application-fit-evaluate-error");
+  await button.click();
+  await expect(alert).toHaveText(translate(appLocale, "jobs.matching.breakdown.evaluateFailed"));
+  await button.click();
+  await expect(alert).toHaveText(translate(appLocale, "jobs.matching.breakdown.consentRequired"));
+  await context.setOffline(true);
+  await button.click();
+  await expect(alert).toHaveText(translate(appLocale, "jobs.matching.breakdown.evaluateFailed"));
+  expect(sent).toBe(2);
+});

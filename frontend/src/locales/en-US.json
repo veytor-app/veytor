@@ -1112,6 +1112,7 @@
         "loadFailed": "The match fit could not be loaded.",
         "evaluate": "Score again",
         "evaluateFailed": "Scoring could not be started.",
+        "evaluateUnconfirmed": "The scoring request could not be confirmed. If it arrived, the new result appears here.",
         "requested": "Scoring requested. This can take a moment.",
         "consentRequired": "The candidate has not consented to AI scoring.",
         "weight": "weight {{weight}}",
@@ -2647,7 +2648,7 @@
         "unknownGate": "This version of the app cannot show this decision, so it cannot be confirmed here. You can cancel the proposal.",
         "notReady": "This job cannot be approved yet. Complete these items on the job:",
         "refusals": {
-          "stale": "{{proposal}} is out of date: the job or the key that proposed it changed. Nothing was decided.",
+          "stale": "{{proposal}} is out of date: it was cancelled, or the job or the key that proposed it changed. Nothing was decided.",
           "expired": "{{proposal}} expired. Nothing was decided.",
           "used": "{{proposal}} was already used. Check the job to see its state.",
           "changed": "{{proposal}} could not be confirmed because the job changed. Check the job.",
