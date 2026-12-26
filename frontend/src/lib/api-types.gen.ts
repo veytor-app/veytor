@@ -4480,6 +4480,7 @@ export interface components {
             full_name?: string | null;
             /** Format: uuid */
             id: string;
+            job_preferences: null | components["schemas"]["JobPreferences"];
             /**
              * Format: date-time
              * @description Set at creation and by every change to the record by staff.
@@ -4495,8 +4496,8 @@ export interface components {
             /**
              * @description The fields masked for the caller, written as `null`. Always empty in the Community
              *     Edition; in the Enterprise Edition a `client_reviewer` of an external-client unit gets
-             *     `email`, `phone`, `tax_id` and `linkedin_url` here and a `full_name` shortened to the
-             *     given name and the last name's initial.
+             *     `email`, `phone`, `tax_id`, `linkedin_url`, `postal_code` and `job_preferences` here and a
+             *     `full_name` shortened to the given name and the last name's initial.
              */
             masked_fields: string[];
             /**
@@ -5208,6 +5209,8 @@ export interface components {
             email?: string | null;
             /** @description 1 to 200 characters after trimming. */
             full_name: string;
+            /** @description Contract type IDs come from the pack of `country_code`, else of the unit's country. */
+            job_preferences?: components["schemas"]["JobPreferences"];
             /**
              * @description A LinkedIn profile URL, such as `https://www.linkedin.com/in/name`. Stored in its
              *     canonical form and unique in the business unit among candidates who are not anonymized.
@@ -9281,6 +9284,11 @@ export interface components {
             /** @description `null` removes the email. */
             email?: string | null;
             full_name?: string;
+            /**
+             * @description Replaces both preferences; a `null` `desired_pay` clears the pay. A missing member keeps
+             *     what is on file.
+             */
+            job_preferences?: components["schemas"]["JobPreferences"];
             /** @description `null` removes the profile URL. */
             linkedin_url?: string | null;
             locale?: components["schemas"]["CandidateLocale"];
