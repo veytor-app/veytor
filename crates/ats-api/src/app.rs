@@ -834,6 +834,11 @@ impl AppState {
         self
     }
 
+    /// The admission of uploads.
+    pub fn upload_admission(&self) -> Arc<Admission> {
+        self.upload_admission.clone()
+    }
+
     pub fn with_erasure_limits(mut self, limits: Limits) -> Self {
         self.erasure_admission = Arc::new(Admission::new(limits));
         self

@@ -976,3 +976,22 @@ async fn a_sweep_without_skipped_candidates_completes_at_its_first_attempt() {
     assert!(world.anonymized(world.expired).await);
     world.assert_both_notices_sent_once();
 }
+
+/// The consent predicate reads the minimums from the table (ADR 0012 section 5): the workers
+/// install their Country Pack's before they serve.
+#[tokio::test]
+async fn the_workers_install_the_consent_notice_minimums() {
+    let test_db = TestDatabase::create().await;
+    let pool = db::connect(&test_db.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    let workers = Workers::start_with(pool.clone(), WorkerSettings::new(testing::digest_keys()))
+        .await
+        .unwrap();
+    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM consent_notice_minimums")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    workers.shutdown().await.unwrap();
+    let pack = ats_core::privacy::notice_minimums::country_pack_minimums().len();
+    assert_eq!(usize::try_from(stored).unwrap(), pack);
+}

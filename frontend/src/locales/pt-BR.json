@@ -2643,7 +2643,7 @@
         "confirmFailed": "A decisão não foi tomada. Tente novamente.",
         "cancelFailed": "A proposta não foi cancelada. Tente novamente.",
         "left": "{{proposal}} não aguarda mais a sua confirmação. Confira a vaga para ver a situação dela.",
-        "cancelled": "A proposta para “{{name}}” não está mais aguardando uma decisão.",
+        "noLongerWaiting": "A proposta para “{{name}}” não está mais aguardando uma decisão.",
         "unknownGate": "Esta versão do app não consegue mostrar esta decisão, por isso ela não pode ser confirmada aqui. Você pode cancelar a proposta.",
         "notReady": "Esta vaga ainda não pode ser aprovada. Complete estes itens na vaga:",
         "refusals": {
@@ -2708,6 +2708,7 @@
         "confirm": "Trocar segredo"
       },
       "delete": {
+        "dismiss": "Dispensar mensagem",
         "title": "Excluir este endpoint?",
         "description": "O registro de entregas é excluído, e as entregas pendentes não serão enviadas.",
         "confirm": "Excluir"

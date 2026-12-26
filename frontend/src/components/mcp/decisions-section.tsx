@@ -326,7 +326,8 @@ function ProposalRow({
   };
 
   const cancel = useMutation({
-    mutationFn: () => send(() => cancelGateProposal(proposal.id), t("settings.mcp.decisions.cancelled", { name })),
+    mutationFn: () =>
+      send(() => cancelGateProposal(proposal.id), t("settings.mcp.decisions.noLongerWaiting", { name })),
     onError: (error) =>
       notify(proposal.id, t(isNotSent(error) ? "errors.notSent" : "settings.mcp.decisions.cancelFailed")),
     networkMode: "always",

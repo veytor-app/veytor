@@ -525,6 +525,13 @@ fn org_permissions_where(held: impl Fn(&MatrixRow) -> bool) -> BTreeSet<OrgPermi
 impl Permissions {
     /// A user with `org_role` and, for a `member`, their memberships. Owners and admins have no
     /// memberships; any passed for them are ignored.
+    ///
+    /// The memberships are taken as given: no license is consulted, so a stored
+    /// `client_reviewer` membership counts here although a request treats it as inert without
+    /// `white_label_rpo` ([`Self::for_licensed_user`], ADR 0003 §5, A4). A caller that passes
+    /// stored rows must therefore let that membership give nothing: either every permission it
+    /// grants on is one the `client_reviewer` row does not hold, or it is reached only by a
+    /// request whose authentication has already refused the unit.
     pub fn for_user(
         org_role: OrgRole,
         memberships: &BTreeMap<BusinessUnitId, BusinessUnitRole>,

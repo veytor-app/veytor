@@ -674,6 +674,12 @@ impl LlmGateway {
         self.credentials.embedding_support(tx, lock).await
     }
 
+    /// The calls an organization may start in one UTC minute (`LLM_RATE_PER_MINUTE`), which
+    /// background work paces itself by.
+    pub fn rate_per_minute(&self) -> u32 {
+        self.settings.rate_per_minute
+    }
+
     /// Embeds each input. Sanitization, the rate limit, the budget, credentials, and usage
     /// records apply exactly as for [`Self::complete`].
     pub async fn embed(

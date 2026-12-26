@@ -12,10 +12,11 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
 
-use crate::country_packs::{CountryCode, CountryPackRegistry, NoticeLocale, Purpose};
+use crate::country_packs::{CountryCode, NoticeLocale, Purpose};
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId, ConsentId, UserId};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, ReceivedVia, Subject, TraceId};
+use crate::privacy::notice_minimums::{country_min_notice_versions, effective_min_notice_version};
 use crate::repo;
 use crate::repo::candidates::Candidate;
 use crate::tenancy::TenantTx;
@@ -241,8 +242,8 @@ pub async fn summaries(
     for row in repo::privacy_consents::latest_per_purpose(tx, unit, &ids).await? {
         latest.insert((row.candidate_id, row.purpose), row);
     }
-    // The minimum notice versions come from the unit's pack (spec §6.3).
-    let minimums = CountryPackRegistry::privacy_profile(unit_country).min_valid_notice_version;
+    // The minimums of the unit's country, as the guard reads them (ADR 0012 section 5).
+    let minimums = country_min_notice_versions(tx, unit_country).await?;
     Ok(candidates
         .iter()
         .map(|candidate| {
@@ -281,16 +282,7 @@ pub async fn withdraw_recorded(
     now: Timestamp,
     trace_id: Option<TraceId>,
 ) -> Result<ConsentState, DbError> {
-    let unit_row = repo::business_units::get(tx, unit)
-        .await?
-        .ok_or_else(|| DbError::Query("the business unit of a candidate is gone".into()))?;
-    let country = CountryCode::parse(&unit_row.country_code)
-        .ok_or_else(|| DbError::Query("a business unit holds an unknown country code".into()))?;
-    let min_version = CountryPackRegistry::privacy_profile(country)
-        .min_valid_notice_version
-        .get(&purpose)
-        .copied()
-        .unwrap_or(1);
+    let min_version = effective_min_notice_version(tx, unit, purpose).await?;
     let latest = repo::privacy_consents::latest(tx, unit, candidate_id, purpose).await?;
     let state = ConsentState::of(latest.as_ref(), now, min_version, false);
     let Some(grant) = latest.filter(|_| state.is_active()) else {

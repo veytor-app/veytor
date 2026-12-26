@@ -1,6 +1,7 @@
 //! Application and transition storage, scoped to a tenant and business unit.
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use jiff::Timestamp;
@@ -9,7 +10,7 @@ use uuid::Uuid;
 
 use crate::db::DbError;
 use crate::ids::ReferralLinkId;
-use crate::ids::{BusinessUnitId, CandidateId, JobId, PipelineStageId, StageTransitionId};
+use crate::ids::{BusinessUnitId, CandidateId, JobId, StageTransitionId};
 use crate::repo::{micros, record_query, tenant_sql};
 use crate::tenancy::TenantTx;
 
@@ -661,24 +662,26 @@ SELECT EXISTS (SELECT 1 FROM pipeline_stages
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
   AND category = 'rejected')";
 
-const STAGE_IS_DECIDED: &str = "
-SELECT EXISTS (SELECT 1 FROM pipeline_stages
-WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
-  AND category IN ('rejected', 'hired'))";
+const DECISION_STAGES: &str = "
+SELECT id FROM pipeline_stages
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = ANY($3)
+  AND category IN ('rejected', 'hired')";
 
-/// Whether entering `stage` decides about a candidate: its category is `rejected` or `hired`,
-/// whatever its name. `false` for a stage the unit does not have.
-pub async fn is_decision_stage(
+/// Those of `stages` that decide about a candidate: their category is `rejected` or `hired`,
+/// whatever their name. A stage the unit does not have is not one. A stage's category never
+/// changes, so this read takes no lock.
+pub async fn decision_stages(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
-    stage: PipelineStageId,
-) -> Result<bool, DbError> {
-    Ok(sqlx::query_scalar(&tenant_sql(STAGE_IS_DECIDED))
+    stages: &[Uuid],
+) -> Result<HashSet<Uuid>, DbError> {
+    let decided: Vec<Uuid> = sqlx::query_scalar(&tenant_sql(DECISION_STAGES))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
-        .bind(stage.as_uuid())
-        .fetch_one(tx.conn())
-        .await?)
+        .bind(stages)
+        .fetch_all(tx.conn())
+        .await?;
+    Ok(decided.into_iter().collect())
 }
 
 /// A stage's category never changes, so this read takes no lock.

@@ -2,6 +2,8 @@
 //! summary and warnings (resume matching spec §§5.1a, 7.1; slice S1 items 5, 6, 8, 9, 10).
 
 mod common;
+#[path = "common/staff_admission.rs"]
+mod staff_admission;
 #[path = "common/fast_apply.rs"]
 mod support;
 
@@ -21,7 +23,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use common::{ORIGIN, PEER, TestResponse, call, from_peer, send};
-use support::{BOUNDARY, Fixture, PDF, assert_field, fixture, open_job};
+use support::{BOUNDARY, Fixture, PDF, assert_field, fixture, fixture_built, open_job};
 
 /// Hides contact details, so the viewer does not open documents.
 #[derive(Debug)]
@@ -785,4 +787,19 @@ async fn two_concurrent_requests_to_parse_again_insert_one_parse() {
         "2"
     );
     assert_eq!(f.scalar(REQUESTS).await, "1");
+}
+
+#[tokio::test]
+async fn a_staff_upload_takes_its_turn_behind_public_applications() {
+    let mut admission = None;
+    let f = fixture_built(ats_core::extensions::Extensions::community(), |state| {
+        admission = Some(state.upload_admission());
+        state
+    })
+    .await;
+    let ana = f.person("ana@example.com").await;
+    let uri = format!("{}/documents", ana.base);
+    let request = || multipart(&uri, Who::Session(&f.owner), "cv.pdf", PDF, None);
+
+    staff_admission::assert_takes_its_turn(&f, &admission.unwrap(), request, 201).await;
 }

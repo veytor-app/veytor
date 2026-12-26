@@ -151,17 +151,19 @@ macro_rules! retention_eligibility {
 
 /// Locks up to `limit` candidates of the transaction's organization that `step` has work for at
 /// `now`, in ID order, skipping rows another transaction holds (ADR 0004 §1, §7). Selected by
-/// state, so a candidate whose work is done no longer matches. `excluded` lists candidates the
-/// caller skips for this run.
+/// state, so a candidate whose work is done no longer matches. `after` is the last candidate of
+/// the caller's previous selection, so finished ones are not read again; `None` starts from the
+/// first. `excluded` lists candidates the caller skips for this run.
 pub(crate) async fn lock_sweep_batch(
     tx: &mut TenantTx,
     step: SweepStep,
     now: Timestamp,
     limit: i64,
+    after: Option<CandidateId>,
     excluded: &[CandidateId],
 ) -> Result<Vec<(BusinessUnitId, CandidateId)>, DbError> {
     const EXPIRED_GRANTS: &str = "SELECT c.business_unit_id, c.id FROM candidates c
-WHERE /*tenant*/c.organization_id = $1 AND c.id <> ALL($4)
+WHERE /*tenant*/c.organization_id = $1 AND c.id > $5 AND c.id <> ALL($4)
   AND EXISTS (
     SELECT 1 FROM privacy_consents g
     WHERE g.organization_id = c.organization_id AND g.candidate_id = c.id
@@ -174,7 +176,7 @@ ORDER BY c.id
 LIMIT $3
 FOR UPDATE OF c SKIP LOCKED";
     const SCHEDULED_ERASURES: &str = "SELECT c.business_unit_id, c.id FROM candidates c
-WHERE /*tenant*/c.organization_id = $1 AND c.id <> ALL($4)
+WHERE /*tenant*/c.organization_id = $1 AND c.id > $5 AND c.id <> ALL($4)
   AND EXISTS (
     SELECT 1 FROM privacy_requests r
     WHERE r.organization_id = c.organization_id AND r.candidate_id = c.id
@@ -185,7 +187,7 @@ LIMIT $3
 FOR UPDATE OF c SKIP LOCKED";
     const RETENTION_ENDED: &str = concat!(
         "SELECT c.business_unit_id, c.id FROM candidates c
-WHERE /*tenant*/c.organization_id = $1 AND c.id <> ALL($4)",
+WHERE /*tenant*/c.organization_id = $1 AND c.id > $5 AND c.id <> ALL($4)",
         retention_eligibility!(),
         "
 ORDER BY c.id
@@ -202,6 +204,8 @@ FOR UPDATE OF c SKIP LOCKED"
         .bind(micros(now))
         .bind(limit)
         .bind(excluded.iter().map(|id| id.as_uuid()).collect::<Vec<_>>())
+        // No candidate has the nil ID, so it is before every one of them.
+        .bind(after.map_or(uuid::Uuid::nil(), |id| id.as_uuid()))
         .fetch_all(tx.conn())
         .await?;
     Ok(rows

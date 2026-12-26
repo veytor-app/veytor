@@ -7,11 +7,14 @@ import ptBR from "@/locales/pt-BR.json";
 
 import {
   applicationOffersQuery,
+  createOffer,
   membersQuery,
   myApprovalsQuery,
   type Offer,
+  type OfferFields,
   runOfferAction,
   unitOffersQuery,
+  updateOffer,
 } from "./api";
 import { offerErrorKey, offerErrorWait } from "./errors";
 import { type OfferForm, offerBody, offerPatch } from "./form";
@@ -123,18 +126,13 @@ describe("offerErrorKey", () => {
   it("names the wait after a rate limit or a busy server", () => {
     const refusal = (status: number, retryAfterSeconds?: number) =>
       new ApiError(
-        { type: "about:blank", title: "Refused", status },
+        { type: status === 503 ? "urn:talvoro:problem:service-unavailable" : "about:blank", title: "Refused", status },
         retryAfterSeconds === undefined ? undefined : { retryAfterSeconds },
       );
     expect(offerErrorKey(refusal(429))).toBe("offers.errors.rateLimited");
     expect(offerErrorKey(refusal(503))).toBe("offers.errors.busy");
     expect(offerErrorWait(refusal(503, 5))).toEqual({ count: 5 });
     expect(offerErrorWait(refusal(429))).toEqual({ count: 60 });
-  });
-
-  it("does not call a lost commit a busy server", () => {
-    const lost = new ApiError({ type: "urn:talvoro:problem:outcome-unknown", title: "Unknown", status: 503 });
-    expect(offerErrorKey(lost)).toBe("offers.errors.outcomeUnknown");
   });
 
   const conflict = new ApiError({ type: "urn:talvoro:problem:offer-state-conflict", title: "Conflict", status: 409 });
@@ -160,50 +158,59 @@ describe("letter preview", () => {
   });
 });
 
-describe("an action without a response", () => {
-  const unanswered = new ApiError({ type: "about:blank", title: "Network request failed", status: 0 });
+describe("a failed offer write", () => {
+  const offer = { id: "offer", revision: 1 } as Offer;
+  const writes: [string, () => Promise<unknown>][] = [
+    ["create", () => createOffer("unit", "application", "opening")],
+    ["save", () => updateOffer("unit", "offer", {} as OfferFields)],
+    ...(["submit", "recall", "reopen", "withdraw", "send", "resend", "share"] as const).map(
+      (action): [string, () => Promise<unknown>] => [action, () => runOfferAction("unit", offer, { action })],
+    ),
+    ["approve", () => runOfferAction("unit", offer, { action: "approve", recipientTag: "tag" })],
+    ["reject", () => runOfferAction("unit", offer, { action: "reject", comment: "No" })],
+  ];
+  const problem = "urn:talvoro:problem:";
+  const outcomes = [
+    ["a lost answer", "about:blank", 0, "outcomeUnknown"],
+    ["a timeout", "about:blank", 408, "outcomeUnknown"],
+    ["an unreadable answer", INVALID_RESPONSE_TYPE, 200, "outcomeUnknown"],
+    ["a server error", "about:blank", 500, "outcomeUnknown"],
+    ["an untyped unavailable server", "about:blank", 503, "outcomeUnknown"],
+    ["a lost commit", `${problem}outcome-unknown`, 503, "outcomeUnknown"],
+    ["a busy server", `${problem}service-unavailable`, 503, "busy"],
+    ["a rate limit", "about:blank", 429, "rateLimited"],
+    ["a refusal", `${problem}validation-failed`, 422, "validation"],
+  ] as const;
 
-  it("says for a send, resend or share that the outcome is not known", () => {
-    expect(offerErrorKey(unanswered, { unanswered: true })).toBe("offers.errors.outcomeUnknown");
-    expect(offerErrorKey(unanswered)).toBe("offers.errors.generic");
-  });
-
-  it.each([
-    ["a timeout", "about:blank", 408],
-    ["an unreadable answer", INVALID_RESPONSE_TYPE, 200],
-    ["an untyped server error", "about:blank", 500],
-    ["an untyped unavailable server", "about:blank", 503],
-  ])("says the same after %s, only for those actions", (_, type, status) => {
-    const error = new ApiError({ type, title: "Unknown", status });
-    expect(offerErrorKey(error, { unanswered: true })).toBe("offers.errors.outcomeUnknown");
-    expect(offerErrorKey(error)).toBe(status === 503 ? "offers.errors.busy" : "offers.errors.generic");
-  });
-
-  it("still calls a refusal that stored nothing a busy server, with its wait", () => {
-    const busy = new ApiError(
-      { type: "urn:talvoro:problem:service-unavailable", title: "Busy", status: 503 },
-      { retryAfterSeconds: 5 },
+  async function failureOf(write: () => Promise<unknown>, rejection: ApiError) {
+    const spies = (["POST", "PATCH"] as const).map((method) =>
+      vi.spyOn(apiClient, method).mockRejectedValue(rejection),
     );
-    expect(offerErrorKey(busy, { unanswered: true })).toBe("offers.errors.busy");
-    expect(offerErrorWait(busy)).toEqual({ count: 5 });
+    try {
+      const error = await write().catch((e: unknown) => e);
+      return { key: offerErrorKey(error), sent: spies.reduce((sum, spy) => sum + spy.mock.calls.length, 0) };
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  }
+
+  describe.each(writes)("%s", (_name, write) => {
+    it.each(outcomes)("names %s", async (_outcome, type, status, key) => {
+      const rejection = new ApiError({ type, title: "Failed", status });
+      expect(await failureOf(write, rejection)).toEqual({ key: `offers.errors.${key}`, sent: 1 });
+    });
+
+    it("sends nothing offline and never calls the outcome unknown", async () => {
+      onlineManager.setOnline(false);
+      try {
+        const rejection = new ApiError({ type: "about:blank", title: "Failed", status: 0 });
+        expect(await failureOf(write, rejection)).toEqual({ key: "offers.errors.generic", sent: 0 });
+      } finally {
+        onlineManager.setOnline(true);
+      }
+    });
   });
 });
-
-it.each(["send", "resend", "share"] as const)(
-  "sends no %s while offline and never calls its outcome unknown",
-  async (action) => {
-    const post = vi.spyOn(apiClient, "POST").mockResolvedValue({} as never);
-    onlineManager.setOnline(false);
-    try {
-      const error = await runOfferAction("unit", { id: "offer", revision: 1 } as Offer, { action }).catch((e) => e);
-      expect(offerErrorKey(error, { unanswered: true })).toBe("offers.errors.generic");
-      expect(post).not.toHaveBeenCalled();
-    } finally {
-      onlineManager.setOnline(true);
-      post.mockRestore();
-    }
-  },
-);
 
 describe("the offer reads", () => {
   it.each([

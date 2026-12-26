@@ -36,7 +36,7 @@ const BINDING: &str = "\
 SELECT origin, export_session_id FROM privacy_requests
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
 
-/// The first origin a request gets stays; the session follows the latest attempt.
+/// The first origin a request gets stays; the caller decides when the session changes.
 const BIND: &str = "\
 UPDATE privacy_requests SET origin = coalesce(origin, $4), export_session_id = $5
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";

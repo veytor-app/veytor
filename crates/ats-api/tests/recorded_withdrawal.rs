@@ -5,8 +5,10 @@
 mod common;
 
 use ats_core::ai::Clock;
-use ats_core::country_packs::Purpose;
+use ats_core::country_packs::{CountryCode, Purpose};
 use ats_core::privacy::consents::ConsentAction;
+use ats_core::privacy::guard::require_active_consent;
+use ats_core::privacy::notice_minimums::install_notice_minimums;
 use ats_core::testing;
 use ats_core::testing::ai_feature::append_consent;
 use ats_core::testing::resumes::queued_purges;
@@ -245,4 +247,84 @@ async fn the_audit_row_of_a_staff_withdrawal_keeps_the_date_entered() {
             .await
             .unwrap();
     assert_eq!(details["received_on"], entered.as_str(), "{details}");
+}
+
+/// While an old and a new version run together, the table holds a minimum above this process's
+/// pack: the staff summary, the recorded withdrawal, and the portal read it as the guard does.
+#[tokio::test]
+async fn a_minimum_above_the_packs_is_read_as_the_guard_reads_it() {
+    let f = fixture().await;
+    let raised: Vec<_> = CountryCode::all()
+        .map(|country| (country, Purpose::AiScoring, 1000))
+        .collect();
+    install_notice_minimums(&f.app.pool, &raised).await.unwrap();
+    let candidate =
+        ats_core::ids::CandidateId::from_uuid(uuid::Uuid::parse_str(&f.candidate).unwrap());
+
+    let mut tx = testing::tenant_tx(&f.app.pool, f.org.id).await;
+    let guard = require_active_consent(
+        &mut tx,
+        f.org.unit,
+        candidate,
+        Purpose::AiScoring,
+        f.app.clock.now(),
+    )
+    .await;
+    assert!(guard.is_err(), "the guard refuses the grant");
+    drop(tx);
+
+    let staff = call(
+        &f.app.router,
+        "GET",
+        &format!(
+            "/v1/business-units/{}/candidates/{}",
+            f.org.unit, f.candidate
+        ),
+        &f.org.owner_token,
+        None,
+    )
+    .await;
+    assert_eq!(staff.json()["consents"]["ai_scoring"]["status"], "expired");
+
+    let (_, token) = common::portal::insert_portal_session(
+        &f.app.pool,
+        f.org.id,
+        f.org.unit,
+        candidate,
+        "evidence@ats.veytor.test",
+        f.app.clock.now(),
+    )
+    .await;
+    let me = common::portal::portal_call(
+        &f.app.router,
+        "GET",
+        "/v1/portal/me",
+        token.cookie_value(),
+        None,
+    )
+    .await;
+    assert_eq!(me.status, 200, "{}", me.text);
+    assert_eq!(me.json()["consents"]["ai_scoring"]["status"], "expired");
+
+    // The portal's own decision reads it too: there is no active grant to withdraw.
+    let notice = &me.json()["notices"]["ai_scoring"];
+    let decided = common::portal::portal_call(
+        &f.app.router,
+        "PUT",
+        "/v1/portal/consents/ai_scoring",
+        token.cookie_value(),
+        Some(json!({
+            "action": "withdraw",
+            "notice_version": notice["version"],
+            "notice_sha256": notice["sha256"],
+        })),
+    )
+    .await;
+    assert_eq!(decided.status, 200, "{}", decided.text);
+    assert_eq!(decided.json()["status"], "expired");
+
+    let done = f.withdraw(Fixture::body(true)).await;
+    assert_eq!(done.status, 200, "{}", done.text);
+    assert_eq!(done.json()["status"], "expired");
+    assert!(f.rows("withdrawn").await.is_empty());
 }

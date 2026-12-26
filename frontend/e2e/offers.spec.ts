@@ -226,8 +226,18 @@ test("an offer needs the approver's decision on the revision they read", async (
       await page.getByTestId("offer-editor-save").click();
       await expect(page.getByTestId("offer-editor")).toHaveCount(0);
 
+      const submit = new URL(`v1/business-units/${unit}/offers/${offer}/submit`, app.monitor.apiBase).toString();
+      await page.route(submit, async (route) => {
+        // The submit is stored and its response never arrives.
+        expect((await route.fetch()).status()).toBe(200);
+        await route.abort("connectionreset");
+      });
+      app.monitor.expectFailedRequest(submit);
       await page.getByTestId("offer-submit").click();
+      await expect(page.getByTestId("offer-action-error")).toHaveText(app.t("offers.errors.outcomeUnknown"));
       await expect(status(page)).toHaveAttribute("data-status", "pending_approver");
+      await page.screenshot({ path: testInfo.outputPath("submit-answer-lost.png") });
+      await page.unroute(submit);
       await expect(page.getByTestId("offer-approve")).toHaveCount(0);
       await expect(page.getByTestId("offer-send")).toHaveCount(0);
       await animationsFinished(page);

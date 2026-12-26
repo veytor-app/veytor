@@ -1,17 +1,15 @@
 //! Export and review requests (consent and privacy spec §7.5).
 
 use ats_core::auth::permissions::{OrgPermission, UnitPermission};
-use ats_core::email::OutboundEmail;
 use ats_core::ids::{AiAuditEntryId, BusinessUnitId, OrganizationId};
 use ats_core::portal::PortalAccess;
 use ats_core::portal::email_intents;
-use ats_core::portal::emails::{self, ReviewNotification};
+use ats_core::portal::emails::ReviewNotification;
 use ats_core::portal::overview;
 use ats_core::privacy::audit::{Actor, AuditEvent, TraceId};
 use ats_core::privacy::requests::{
     self, Intake, PrivacyRequest, RequestKind, RequestStatus, RequestedBy, Resolution,
 };
-use ats_core::repo::candidates::Candidate;
 use ats_core::repo::{self, privacy_requests as store};
 use ats_core::tenancy::TenantTx;
 use axum::extract::rejection::QueryRejection;
@@ -297,50 +295,10 @@ pub(crate) fn no_store(body: impl Serialize) -> impl IntoResponse {
     ([(CACHE_CONTROL, "private, no-store")], Json(body))
 }
 
-async fn prepare_notification(
-    tx: &mut TenantTx,
-    state: &AppState,
-    candidate: &Candidate,
-    kind: ReviewNotification,
-    id: Uuid,
-) -> Result<Option<OutboundEmail>, ApiError> {
-    let (Some(_), Some(origin), Some(to)) =
-        (&state.email, &state.auth.public_origin, &candidate.email)
-    else {
-        return Ok(None);
-    };
-    // The portal hides a withheld request, so the address the candidate holds now is told
-    // nothing about it.
-    if overview::withheld_from(tx, &state.digest_keys, candidate, id, state.clock.now()).await? {
-        return Ok(None);
-    }
-    let organization = repo::organizations::current(tx)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    Ok(Some(
-        emails::review_notification(kind, id, to, candidate.locale, origin, &organization.slug)
-            .map_err(ApiError::internal)?,
-    ))
-}
-
-fn notify(state: &AppState, id: Uuid, notification: Option<OutboundEmail>) {
-    if let (Some(sender), Some(email)) = (state.email.clone(), notification) {
-        state.background.spawn(async move {
-            if let Err(error) = sender.send(email).await {
-                tracing::warn!(
-                    request_id = %id,
-                    outcome = error.kind(),
-                    "privacy request email failed"
-                );
-            }
-        });
-    }
-}
-
-/// Sends the confirmation the request is still owed, after the response. The intent committed
-/// with the request, so a replay after a lost acknowledgment sends what the first attempt could
-/// not, and the request is confirmed once.
-fn confirm(state: &AppState, organization: OrganizationId, id: Uuid) {
+/// Sends the email the request is still owed, after the response. The intent committed with the
+/// change, so what a lost acknowledgment keeps from being sent here the sweep sends, and a
+/// replay or the sweep never sends it twice.
+fn send_owed(state: &AppState, organization: OrganizationId, id: Uuid, kind: ReviewNotification) {
     let (Some(sender), Some(origin)) = (state.email.clone(), state.auth.public_origin.clone())
     else {
         return;
@@ -356,10 +314,15 @@ fn confirm(state: &AppState, organization: OrganizationId, id: Uuid) {
             sender: sender.as_ref(),
             public_origin: &origin,
         };
-        if email_intents::deliver_confirmation(&pool, &with, organization, id, now)
-            .await
-            .is_err()
-        {
+        let sent = match kind {
+            ReviewNotification::Received => {
+                email_intents::deliver_confirmation(&pool, &with, organization, id, now).await
+            }
+            ReviewNotification::Resolved => {
+                email_intents::deliver_resolution(&pool, &with, organization, id, now).await
+            }
+        };
+        if sent.is_err() {
             tracing::warn!(
                 request_id = %id,
                 outcome = "database_error",
@@ -471,7 +434,12 @@ pub async fn create_portal_request(
             return Err(ApiError::NotFound);
         }
         tx.commit().await.map_err(ApiError::commit_failed)?;
-        confirm(&state, ctx.principal.organization_id(), stored.id);
+        send_owed(
+            &state,
+            ctx.principal.organization_id(),
+            stored.id,
+            ReviewNotification::Received,
+        );
         return Ok((StatusCode::OK, no_store(portal_body(stored, now, phone))).into_response());
     }
     if waits {
@@ -575,7 +543,12 @@ pub async fn create_portal_request(
         email_intents::expect_confirmation(&mut tx, id, unit, candidate_id, now).await?;
     }
     tx.commit().await.map_err(ApiError::commit_failed)?;
-    confirm(&state, ctx.principal.organization_id(), id);
+    send_owed(
+        &state,
+        ctx.principal.organization_id(),
+        id,
+        ReviewNotification::Received,
+    );
     Ok((
         StatusCode::CREATED,
         no_store(portal_body(request, now, phone)),
@@ -729,6 +702,7 @@ pub async fn list_requests(
         (status = 409, description = "The request is not an open review or dispute.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 410, description = "The candidate's personal data has been erased.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "The response is invalid.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable. For `service-unavailable` nothing was done; retry. For `outcome-unknown` the connection was lost while saving: the request may be resolved. Read it before resolving it again; a stored resolution still sends its email.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn resolve_request(
@@ -784,15 +758,16 @@ pub async fn resolve_request(
             now,
         )
         .await?;
-    let email = prepare_notification(
-        &mut tx,
+    email_intents::forget_confirmation(&mut tx, id).await?;
+    if state.email.is_some() && candidate.email.is_some() {
+        email_intents::expect_resolution(&mut tx, id, unit, candidate.id, now).await?;
+    }
+    tx.commit().await.map_err(ApiError::commit_failed)?;
+    send_owed(
         &state,
-        &candidate,
-        ReviewNotification::Resolved,
+        scope.ctx.organization_id,
         id,
-    )
-    .await?;
-    tx.commit().await?;
-    notify(&state, id, email);
+        ReviewNotification::Resolved,
+    );
     Ok(no_store(RequestEntry::new(request, now)))
 }

@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use sqlx::{PgPool, Row};
@@ -50,6 +51,23 @@ LIMIT 1
 FOR UPDATE SKIP LOCKED";
 
 const RETIRE: &str = "DELETE FROM upload_orphans WHERE id = $1";
+
+/// How long a request that waits for its upload permit waits.
+pub const UPLOAD_WAIT: Duration = Duration::from_secs(5);
+
+/// The public applications that can wait for a permit on one replica. Each holds its file in
+/// memory.
+pub const WAITING_PLACES: usize = 8;
+
+/// The waiting places of public applications one organization can take.
+pub const WAITING_PLACES_PER_ORGANIZATION: usize = 4;
+
+/// The staff resume uploads and inbound email that can wait for a permit on one replica. Their
+/// places are their own, so public applications never take them.
+pub const STAFF_WAITING_PLACES: usize = 4;
+
+/// The waiting places of staff resume uploads and inbound email one organization can take.
+pub const STAFF_WAITING_PLACES_PER_ORGANIZATION: usize = 2;
 
 /// The limits of one kind of admitted work, on one replica.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,12 +130,21 @@ impl AdmissionSettings {
     }
 }
 
-/// Permits under a shared limit and a cap per organization. Nothing waits for one.
+/// Permits under a shared limit and a cap per organization.
 #[derive(Debug)]
 pub struct Admission {
     total: Arc<Semaphore>,
+    places: Semaphore,
+    staff_places: Semaphore,
     per_organization: usize,
-    organizations: Mutex<HashMap<OrganizationId, Arc<Semaphore>>>,
+    organizations: Mutex<HashMap<OrganizationId, Arc<Organization>>>,
+}
+
+#[derive(Debug)]
+struct Organization {
+    cap: Arc<Semaphore>,
+    places: Semaphore,
+    staff_places: Semaphore,
 }
 
 /// Held for as long as the admitted work runs; dropping it releases both places.
@@ -131,26 +158,97 @@ impl Admission {
     pub fn new(limits: Limits) -> Self {
         Self {
             total: Arc::new(Semaphore::new(limits.total)),
+            places: Semaphore::new(WAITING_PLACES),
+            staff_places: Semaphore::new(STAFF_WAITING_PLACES),
             per_organization: limits.per_organization,
             organizations: Mutex::new(HashMap::new()),
         }
     }
 
-    /// A permit, or `None` when the organization's cap or the shared limit is full.
+    /// A permit at once, or `None` when the organization's cap or the shared limit is full.
     pub fn try_acquire(&self, organization: OrganizationId) -> Option<Permit> {
-        let cap = Arc::clone(
-            self.organizations
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .entry(organization)
-                .or_insert_with(|| Arc::new(Semaphore::new(self.per_organization))),
-        );
-        let own = cap.try_acquire_owned().ok()?;
+        let own = Arc::clone(&self.organization(organization).cap)
+            .try_acquire_owned()
+            .ok()?;
         let total = Arc::clone(&self.total).try_acquire_owned().ok()?;
         Some(Permit {
             _organization: own,
             _total: total,
         })
+    }
+
+    /// The permit of a public application: at once, or after at most `wait` in a waiting
+    /// place. `None` when no waiting place is free or the wait ends. Dropping the future gives
+    /// the place back.
+    ///
+    /// A request first waits for its organization's cap and only then for the shared limit.
+    /// So an organization at its cap is never in the way of another, and each organization
+    /// has at most its cap in the line for the shared limit.
+    pub async fn acquire(&self, organization: OrganizationId, wait: Duration) -> Option<Permit> {
+        if let Some(permit) = self.try_acquire(organization) {
+            return Some(permit);
+        }
+        let organization = self.organization(organization);
+        let _own_place = organization.places.try_acquire().ok()?;
+        let _place = self.places.try_acquire().ok()?;
+        self.wait_in_line(&organization, wait).await
+    }
+
+    /// As [`Self::acquire`], for a staff resume upload or an inbound email, which wait in places
+    /// of their own. The line for the permit is the same one.
+    pub async fn acquire_staff(
+        &self,
+        organization: OrganizationId,
+        wait: Duration,
+    ) -> Option<Permit> {
+        if let Some(permit) = self.try_acquire(organization) {
+            return Some(permit);
+        }
+        let organization = self.organization(organization);
+        let _own_place = organization.staff_places.try_acquire().ok()?;
+        let _place = self.staff_places.try_acquire().ok()?;
+        self.wait_in_line(&organization, wait).await
+    }
+
+    /// The permit, first come, first served: the organization's cap, then the shared limit.
+    async fn wait_in_line(&self, organization: &Organization, wait: Duration) -> Option<Permit> {
+        tokio::time::timeout(wait, async {
+            let own = Arc::clone(&organization.cap).acquire_owned().await.ok()?;
+            let total = Arc::clone(&self.total).acquire_owned().await.ok()?;
+            Some(Permit {
+                _organization: own,
+                _total: total,
+            })
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    /// How many public applications wait for a permit.
+    pub fn waiting(&self) -> usize {
+        WAITING_PLACES - self.places.available_permits()
+    }
+
+    /// How many staff resume uploads and inbound email wait for a permit.
+    pub fn waiting_staff(&self) -> usize {
+        STAFF_WAITING_PLACES - self.staff_places.available_permits()
+    }
+
+    fn organization(&self, id: OrganizationId) -> Arc<Organization> {
+        Arc::clone(
+            self.organizations
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(id)
+                .or_insert_with(|| {
+                    Arc::new(Organization {
+                        cap: Arc::new(Semaphore::new(self.per_organization)),
+                        places: Semaphore::new(WAITING_PLACES_PER_ORGANIZATION),
+                        staff_places: Semaphore::new(STAFF_WAITING_PLACES_PER_ORGANIZATION),
+                    })
+                }),
+        )
     }
 }
 
