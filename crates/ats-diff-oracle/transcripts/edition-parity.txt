@@ -2693,6 +2693,11 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   },
 <   "screenings": [],
 <   "status": "complete",
+<   "talent_pool": {
+<     "desired_contract_types": [],
+<     "desired_pay": null,
+<     "in_talent_pool": false
+<   },
 <   "version": 1
 < }
 
@@ -2787,6 +2792,11 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   },
 <   "screenings": [],
 <   "status": "complete",
+<   "talent_pool": {
+<     "desired_contract_types": [],
+<     "desired_pay": null,
+<     "in_talent_pool": false
+<   },
 <   "version": 1
 < }
 
