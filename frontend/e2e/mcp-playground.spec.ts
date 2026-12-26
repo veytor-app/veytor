@@ -595,6 +595,20 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
       await expect(notices).toHaveText(unconfirmed);
     });
 
+    await test.step("a gate this version does not know cannot be confirmed, and says why", async () => {
+      await page.unrouteAll({ behavior: "wait" });
+      const unknown = { ...proposal(Date.now() + 86_400_000), gate: "offer_release" };
+      await page.route(listed, (route) => route.fulfill({ json: { items: [unknown], next_cursor: null } }));
+      await page.reload();
+      const note = rows.first().getByTestId("mcp-decision-unknown-gate");
+      await expect(note).toHaveText(app.t("settings.mcp.decisions.unknownGate"));
+      const confirm = rows.first().getByTestId("mcp-decision-confirm");
+      await expect(confirm).toBeDisabled();
+      await expect(confirm).toHaveAccessibleDescription(app.t("settings.mcp.decisions.unknownGate"));
+      await expect(rows.first().getByTestId("mcp-decision-cancel")).toBeEnabled();
+      await section.screenshot({ path: testInfo.outputPath("decisions-unknown-gate.png") });
+    });
+
     await test.step("a list that cannot be read offers to retry", async () => {
       await page.unrouteAll({ behavior: "wait" });
       const url = new URL("v1/me/gate-proposals", app.monitor.apiBase).toString();

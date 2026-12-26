@@ -116,7 +116,7 @@ export function isCreateOutcomeUnknown(error: unknown): error is ApiKeyCreateOut
 }
 
 /**
- * Whether the server refused the write for certain: a 4xx, or a 503 that carries `Retry-After`
+ * Whether the server refused the write for certain: a 4xx other than `408`, or a 503 that carries `Retry-After`
  * (the documented lock timeout before anything commits; the header survives a cut body). Any
  * other 5xx may follow a commit whose acknowledgment was lost, so it is not a rejection.
  */
@@ -124,7 +124,7 @@ function isKnownRejection(error: unknown): boolean {
   if (!isApiError(error)) {
     return false;
   }
-  if (error.status >= 400 && error.status < 500) {
+  if (error.status >= 400 && error.status < 500 && error.status !== 408) {
     return true;
   }
   return error.status === 503 && error.retryAfterSeconds !== undefined;
@@ -169,7 +169,7 @@ export async function createApiKey(
     if (
       controller.signal.aborted ||
       isUnusableSuccess(error) ||
-      (isApiError(error) && (error.type === NETWORK_ERROR_TYPE || error.status >= 500))
+      (isApiError(error) && (error.type === NETWORK_ERROR_TYPE || error.status === 408 || error.status >= 500))
     ) {
       void queryClient.invalidateQueries({ queryKey: API_KEYS_QUERY_KEY }).catch(() => undefined);
       throw new ApiKeyCreateOutcomeUnknownError("API key create outcome unknown", { cause: error });

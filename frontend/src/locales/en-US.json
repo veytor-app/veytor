@@ -2624,15 +2624,11 @@
         "cancelLabel": "Cancel the proposal for {{name}}",
         "dialog": {
           "approve": {
-            "title": "Approve “{{name}}”?",
-            "description": "You approve the job “{{name}}” as yourself. This decision is real.",
             "jobTitle": "Approve this job?",
             "jobDescription": "You approve this job as yourself. This decision is real.",
             "confirm": "Approve job"
           },
           "reject": {
-            "title": "Reject “{{name}}”?",
-            "description": "You reject the job “{{name}}” as yourself. This decision is real.",
             "jobTitle": "Reject this job?",
             "jobDescription": "You reject this job as yourself. This decision is real.",
             "confirm": "Reject job"
@@ -2646,7 +2642,8 @@
         "confirmFailed": "The decision was not made. Try again.",
         "cancelFailed": "The proposal was not cancelled. Try again.",
         "left": "{{proposal}} is no longer waiting for your confirmation. Check the job to see its state.",
-        "cancelled": "The proposal for “{{name}}” was cancelled.",
+        "cancelled": "The proposal for “{{name}}” is no longer waiting for a decision.",
+        "unknownGate": "This version of the app cannot show this decision, so it cannot be confirmed here. You can cancel the proposal.",
         "notReady": "This job cannot be approved yet. Complete these items on the job:",
         "refusals": {
           "stale": "{{proposal}} is out of date: the job or the key that proposed it changed. Nothing was decided.",

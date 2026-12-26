@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { type QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -269,8 +269,10 @@ function ProposalRow({
   const linked = known && units.some((unit) => unit.id === proposal.business_unit_id);
   const subject = useQuery({ ...GATE_SUBJECTS.job_approval(proposal), enabled: known });
   const name = subject.data ?? proposal.subject_id;
-  // Nobody confirms what they could not read.
-  const unread = known && subject.data === undefined;
+  // Nobody confirms what they could not read: a job that is not read yet, or a gate this version
+  // does not know.
+  const unread = !known || subject.data === undefined;
+  const unknownGateNote = useId();
   const decision = proposal.decision === "reject" ? "reject" : "approve";
   const expires = new Intl.DateTimeFormat(i18n.language, { dateStyle: "short", timeStyle: "short" });
 
@@ -376,7 +378,12 @@ function ProposalRow({
             {t("settings.mcp.decisions.viewJob")}
           </Link>
         ) : null}
-        {unread && subject.isError ? (
+        {known ? null : (
+          <p id={unknownGateNote} className="text-sm" data-testid="mcp-decision-unknown-gate">
+            {t("settings.mcp.decisions.unknownGate")}
+          </p>
+        )}
+        {known && unread && subject.isError ? (
           <div className="flex flex-wrap items-center gap-2">
             <ErrorText testId="mcp-decision-job-error">{t("settings.mcp.decisions.jobFailed")}</ErrorText>
             <Button variant="outline" size="sm" onClick={() => void subject.refetch()}>
@@ -401,24 +408,17 @@ function ProposalRow({
           disabled={busy || unread}
           data-testid="mcp-decision-confirm"
           aria-label={t("settings.mcp.decisions.confirmLabel", { name })}
+          aria-describedby={known ? undefined : unknownGateNote}
           onClick={() =>
             ask({
               testId: "mcp-decision-dialog",
               // A job can have a new title since the row read it, so only the dialog's own read names it.
-              title: known
-                ? t(`settings.mcp.decisions.dialog.${decision}.jobTitle`)
-                : t(`settings.mcp.decisions.dialog.${decision}.title`, { name }),
-              description: known
-                ? t(`settings.mcp.decisions.dialog.${decision}.jobDescription`)
-                : t(`settings.mcp.decisions.dialog.${decision}.description`, { name }),
-              ...(known
-                ? {
-                    body: {
-                      label: t("settings.mcp.decisions.jobContent"),
-                      content: (setReady) => <JobReview proposal={proposal} onReady={setReady} />,
-                    },
-                  }
-                : {}),
+              title: t(`settings.mcp.decisions.dialog.${decision}.jobTitle`),
+              description: t(`settings.mcp.decisions.dialog.${decision}.jobDescription`),
+              body: {
+                label: t("settings.mcp.decisions.jobContent"),
+                content: (setReady) => <JobReview proposal={proposal} onReady={setReady} />,
+              },
               confirm: t(`settings.mcp.decisions.dialog.${decision}.confirm`),
               destructive: decision === "reject",
               run: () => confirming.mutateAsync(),
