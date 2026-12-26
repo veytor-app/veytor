@@ -12,16 +12,12 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chacha20poly1305::{
-    KeyInit, XChaCha20Poly1305, XNonce,
-    aead::{Aead, Payload},
-};
 use jiff::Timestamp;
-use ring::rand::{SecureRandom, SystemRandom};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::config::{ConfigError, env_lookup, lookup_var};
+use crate::cursor::{KEY_BYTES, Sealer};
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, JobId, OrganizationId};
 use crate::tenancy::{SystemTx, TenantTx};
@@ -579,13 +575,11 @@ fn interval(duration: Duration) -> String {
     format!("{} seconds", duration.as_secs())
 }
 
-/// The sealed, opaque cursor of ADR 0009 §5.
+/// The sealed, opaque cursor of ADR 0009 §5, sealed by [`Sealer`].
 ///
-/// XChaCha20-Poly1305 uses a fresh random 192-bit nonce per seal.
 /// Associated data binds each cursor to its organization and job.
 pub struct CursorKeys {
-    keys: Vec<XChaCha20Poly1305>,
-    random: SystemRandom,
+    sealer: Sealer,
 }
 
 /// The required setting that holds the cursor key.
@@ -593,7 +587,6 @@ pub const CURSOR_KEY_VARIABLE: &str = "PIPELINE_CURSOR_KEY";
 /// The key that only opens, during a rotation.
 pub const PREVIOUS_CURSOR_KEY_VARIABLE: &str = "PIPELINE_CURSOR_PREVIOUS_KEY";
 
-const NONCE_LEN: usize = 24;
 const CURSOR_FORMAT: u8 = 2;
 
 impl CursorKeys {
@@ -614,31 +607,26 @@ impl CursorKeys {
     /// Parses base64url (no padding) 32-byte keys. The error never contains a
     /// value.
     pub fn parse(current: &str, previous: Option<&str>) -> Result<Self, ConfigError> {
-        let mut keys = Vec::new();
-        for (raw, name) in [
-            (Some(current), CURSOR_KEY_VARIABLE),
-            (previous, PREVIOUS_CURSOR_KEY_VARIABLE),
-        ] {
-            let Some(raw) = raw else { continue };
-            let bytes = URL_SAFE_NO_PAD
+        let decode = |raw: &str, name| {
+            URL_SAFE_NO_PAD
                 .decode(raw.trim())
-                .map_err(|_| ConfigError::Invalid { name })?;
-            let key = XChaCha20Poly1305::new_from_slice(&bytes)
-                .map_err(|_| ConfigError::Invalid { name })?;
-            keys.push(key);
-        }
+                .ok()
+                .and_then(|bytes| <[u8; KEY_BYTES]>::try_from(bytes).ok())
+                .ok_or(ConfigError::Invalid { name })
+        };
+        let current = decode(current, CURSOR_KEY_VARIABLE)?;
+        let previous = previous
+            .map(|raw| decode(raw, PREVIOUS_CURSOR_KEY_VARIABLE))
+            .transpose()?;
         Ok(Self {
-            keys,
-            random: SystemRandom::new(),
+            sealer: Sealer::new(&current, previous.as_ref()),
         })
     }
 
     /// A fixed key for tests. Never use outside tests.
     pub fn for_tests(fill: u8) -> Self {
-        let key = XChaCha20Poly1305::new(&[fill; 32].into());
         Self {
-            keys: vec![key],
-            random: SystemRandom::new(),
+            sealer: Sealer::new(&[fill; KEY_BYTES], None),
         }
     }
 
@@ -655,91 +643,38 @@ impl CursorKeys {
         let mut plaintext = [0u8; 16];
         plaintext[..8].copy_from_slice(&position.tx_id.to_be_bytes());
         plaintext[8..].copy_from_slice(&position.id.to_be_bytes());
-        let mut nonce = [0u8; NONCE_LEN];
-        self.random
-            .fill(&mut nonce)
-            .expect("secure randomness required for cursor sealing");
-        let sealed = self.keys[0]
-            .encrypt(
-                XNonce::from_slice(&nonce),
-                Payload {
-                    msg: &plaintext,
-                    aad: &Self::aad(organization, job),
-                },
-            )
-            .expect("a 16-byte plaintext fits the tag limit");
-        let mut wire = Vec::with_capacity(NONCE_LEN + sealed.len());
-        wire.extend_from_slice(&nonce);
-        wire.extend_from_slice(&sealed);
-        URL_SAFE_NO_PAD.encode(wire)
+        self.seal_opaque(&Self::aad(organization, job), &plaintext)
     }
 
     /// Seals `plaintext` for another surface's cursor, bound to `context`, which names that
     /// surface and its scope and so never equals a board's.
     pub fn seal_opaque(&self, context: &[u8], plaintext: &[u8]) -> String {
-        let mut nonce = [0u8; NONCE_LEN];
-        self.random
-            .fill(&mut nonce)
-            .expect("secure randomness required for cursor sealing");
-        let sealed = self.keys[0]
-            .encrypt(
-                XNonce::from_slice(&nonce),
-                Payload {
-                    msg: plaintext,
-                    aad: context,
-                },
-            )
-            .expect("a cursor fits the tag limit");
-        let mut wire = Vec::with_capacity(NONCE_LEN + sealed.len());
-        wire.extend_from_slice(&nonce);
-        wire.extend_from_slice(&sealed);
-        URL_SAFE_NO_PAD.encode(wire)
+        self.sealer
+            .seal(plaintext, context)
+            .expect("secure randomness required for cursor sealing")
     }
 
     /// Opens a value [`Self::seal_opaque`] sealed for exactly `context`.
     pub fn open_opaque(&self, context: &[u8], cursor: &str) -> Option<Vec<u8>> {
-        let wire = URL_SAFE_NO_PAD.decode(cursor).ok()?;
-        let (nonce, sealed) = wire.split_at_checked(NONCE_LEN)?;
-        self.keys.iter().find_map(|key| {
-            key.decrypt(
-                XNonce::from_slice(nonce),
-                Payload {
-                    msg: sealed,
-                    aad: context,
-                },
-            )
-            .ok()
-        })
+        self.sealer.open(cursor, context)
     }
 
     /// Opens a cursor for exactly this board. `None` for a value of another
     /// board, an altered or malformed one, or one sealed with an unknown key.
     pub fn open(&self, organization: OrganizationId, job: JobId, cursor: &str) -> Option<Position> {
-        let wire = URL_SAFE_NO_PAD.decode(cursor).ok()?;
-        if wire.len() != NONCE_LEN + 16 + 16 {
-            return None;
-        }
-        let (nonce, sealed) = wire.split_at(NONCE_LEN);
-        let aad = Self::aad(organization, job);
-        for key in &self.keys {
-            if let Ok(plaintext) = key.decrypt(
-                XNonce::from_slice(nonce),
-                Payload {
-                    msg: sealed,
-                    aad: &aad,
-                },
-            ) {
-                let tx_id = i64::from_be_bytes(plaintext[..8].try_into().ok()?);
-                let id = i64::from_be_bytes(plaintext[8..].try_into().ok()?);
-                return Some(Position { tx_id, id });
-            }
-        }
-        None
+        let plaintext = self.open_opaque(&Self::aad(organization, job), cursor)?;
+        let plaintext: [u8; 16] = plaintext.try_into().ok()?;
+        let tx_id = i64::from_be_bytes(plaintext[..8].try_into().ok()?);
+        let id = i64::from_be_bytes(plaintext[8..].try_into().ok()?);
+        Some(Position { tx_id, id })
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use chacha20poly1305::aead::{Aead, Payload};
+    use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
+
     use super::*;
 
     fn org() -> OrganizationId {
@@ -814,6 +749,16 @@ mod tests {
         let fresh = rotated.seal(org(), job(), Position { tx_id: 3, id: 4 });
         assert_eq!(old.open(org(), job(), &fresh), None);
         assert!(rotated.open(org(), job(), &fresh).is_some());
+    }
+
+    #[test]
+    fn a_board_cursor_sealed_by_an_earlier_release_still_opens() {
+        const SEALED: &str =
+            "HwdooDwE3NH4CUdc65s_nBGan6wYAiDSKWOHyfHFH1UKbHv8wDs8vX8H0S0NqGqzQ8at377bL3g";
+        assert_eq!(
+            CursorKeys::for_tests(0x42).open(org(), job(), SEALED),
+            Some(Position { tx_id: 42, id: 9 })
+        );
     }
 
     #[test]

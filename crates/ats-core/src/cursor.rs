@@ -1,14 +1,18 @@
-//! Sealed, opaque page cursors (ADR 0012 section 3): an AEAD ciphertext with a random nonce, in
+//! Sealed, opaque page cursors (ADR 0012 section 3): an XChaCha20-Poly1305 ciphertext with a
+//! random 192-bit nonce, in
 //! base64url, bound to what the caller passes as associated data. A value that does not open
 //! says nothing about why.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use ring::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
+use chacha20poly1305::aead::{Aead as _, Payload};
+use chacha20poly1305::{KeyInit as _, XChaCha20Poly1305, XNonce};
 use ring::rand::{SecureRandom as _, SystemRandom};
 
 /// The length of a sealing key.
 pub const KEY_BYTES: usize = 32;
+
+const NONCE_LEN: usize = 24;
 
 /// The system's random source or the cipher failed. Holds nothing of the plaintext.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -18,8 +22,8 @@ pub struct SealFailed;
 /// Seals with the current key; opens with it and, during a rotation, with the previous one.
 #[derive(Clone)]
 pub struct Sealer {
-    current: LessSafeKey,
-    previous: Option<LessSafeKey>,
+    current: XChaCha20Poly1305,
+    previous: Option<XChaCha20Poly1305>,
 }
 
 impl std::fmt::Debug for Sealer {
@@ -28,10 +32,8 @@ impl std::fmt::Debug for Sealer {
     }
 }
 
-fn key(bytes: &[u8; KEY_BYTES]) -> LessSafeKey {
-    let unbound = UnboundKey::new(&CHACHA20_POLY1305, bytes)
-        .expect("the key has the length of the algorithm");
-    LessSafeKey::new(unbound)
+fn key(bytes: &[u8; KEY_BYTES]) -> XChaCha20Poly1305 {
+    XChaCha20Poly1305::new(bytes.into())
 }
 
 impl Sealer {
@@ -47,12 +49,14 @@ impl Sealer {
         SystemRandom::new()
             .fill(&mut nonce)
             .map_err(|_| SealFailed)?;
-        let mut sealed = plaintext.to_vec();
-        self.current
-            .seal_in_place_append_tag(
-                Nonce::assume_unique_for_key(nonce),
-                Aad::from(associated),
-                &mut sealed,
+        let mut sealed = self
+            .current
+            .encrypt(
+                XNonce::from_slice(&nonce),
+                Payload {
+                    msg: plaintext,
+                    aad: associated,
+                },
             )
             .map_err(|_| SealFailed)?;
         let mut out = nonce.to_vec();
@@ -68,12 +72,14 @@ impl Sealer {
         std::iter::once(&self.current)
             .chain(&self.previous)
             .find_map(|key| {
-                let mut sealed = sealed.to_vec();
-                let nonce = Nonce::try_assume_unique_for_key(nonce).ok()?;
-                let plaintext = key
-                    .open_in_place(nonce, Aad::from(associated), &mut sealed)
-                    .ok()?;
-                Some(plaintext.to_vec())
+                key.decrypt(
+                    XNonce::from_slice(nonce),
+                    Payload {
+                        msg: sealed,
+                        aad: associated,
+                    },
+                )
+                .ok()
             })
     }
 }

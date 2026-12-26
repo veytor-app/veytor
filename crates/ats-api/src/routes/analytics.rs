@@ -443,6 +443,9 @@ pub async fn get_analytics_drilldown(
         .transpose()?;
     let limit = page_limit(parameters.one("limit")?)?;
     let filters = filters(&state, &ctx, dashboard, &parameters)?;
+    // Refused here, a request that the fixed sets cannot answer never waits at the gate.
+    analytics::check_drilldown(dashboard, &widget, &bar, measure, filters.job)
+        .map_err(|_| ApiError::MalformedRequest)?;
     let admission = admit(&state, ctx.organization_id, filters.dashboard).await?;
 
     let mut snapshot = ctx
