@@ -3,8 +3,9 @@
 //! Security events (spec §4) are logged at `info` with the event name, IDs, outcome, and
 //! `trace_id`; never an email, a slug, a password, or a token.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use ats_core::auth::mcp_keys;
 use ats_core::auth::permissions::OrgPermission;
 use ats_core::auth::sign_in::{SignInAttempt, SignInError, SignInService};
 use ats_core::extensions::Edition;
@@ -409,6 +410,15 @@ pub(crate) async fn load_me(ctx: &AuthContext) -> Result<Me, ApiError> {
     let sees_archived = permissions.has(OrgPermission::BusinessUnitsManage);
     let units =
         repo::business_units::list(&mut tx, &ctx.visible_business_units(), sees_archived).await?;
+    let mut organization_grants: BTreeSet<OrgPermission> = permissions.organization().collect();
+    // The key routes leave out archived units, so this one answer is theirs.
+    if let Some(user) = &user {
+        if mcp_keys::may_manage_own(&mut tx, user.id, user.org_role).await? {
+            organization_grants.insert(OrgPermission::McpKeysManageOwn);
+        } else {
+            organization_grants.remove(&OrgPermission::McpKeysManageOwn);
+        }
+    }
     tx.commit().await?;
 
     let unit_grants = units
@@ -458,8 +468,8 @@ pub(crate) async fn load_me(ctx: &AuthContext) -> Result<Me, ApiError> {
             })
             .collect(),
         permissions: MePermissions {
-            organization: permissions
-                .organization()
+            organization: organization_grants
+                .into_iter()
                 .map(|p| p.as_str().to_owned())
                 .collect(),
             business_units: unit_grants,

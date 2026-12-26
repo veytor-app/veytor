@@ -943,6 +943,49 @@ async fn an_edit_of_a_disabled_endpoint_keeps_its_test_delivery() {
     assert_eq!(world.deliveries(&endpoint).await[0]["status"], "succeeded");
 }
 
+#[tokio::test]
+async fn a_disabled_endpoint_refuses_a_redelivery_and_writes_nothing() {
+    let world = World::new().await;
+    let endpoint = world.endpoint(URL).await;
+    world.submit_job().await;
+    let delivery = world.deliveries(&endpoint).await[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    world.attempt(&delivery).await;
+    let disable = json!({ "enabled": false });
+    world.ok("PATCH", &path(&endpoint), Some(disable)).await;
+
+    let redeliver = |id: &str| format!("{}/deliveries/{id}/redeliver", path(&endpoint));
+    let written = async || {
+        (
+            world.deliveries(&endpoint).await.len(),
+            world.queued().await,
+            world.rows("SELECT id::text FROM audit_logs").await.len(),
+        )
+    };
+    let before = written().await;
+    let refused = world.call("POST", &redeliver(&delivery), None).await;
+    assert_eq!(refused.status, 409, "{}", refused.text);
+    assert_eq!(refused.json()["code"], "webhooks.endpoint_disabled");
+    assert_eq!(written().await, before);
+
+    // A test delivery is still sent again (ADR 0020).
+    let sent = world
+        .ok("POST", &format!("{}/test", path(&endpoint)), None)
+        .await;
+    let test = sent["delivery_id"].as_str().unwrap();
+    world.attempt(test).await;
+    let again = world.ok("POST", &redeliver(test), None).await;
+    world.attempt(again["delivery_id"].as_str().unwrap()).await;
+    assert_eq!(world.transport.sent().len(), 3);
+
+    // Enabled again, the refused delivery can be sent.
+    let enable = json!({ "enabled": true });
+    world.ok("PATCH", &path(&endpoint), Some(enable)).await;
+    world.ok("POST", &redeliver(&delivery), None).await;
+}
+
 /// Every page of the delivery log for `query`, following the cursor.
 async fn pages(world: &World, endpoint: &Value, query: &str) -> Vec<Vec<Value>> {
     let mut pages = Vec::new();
