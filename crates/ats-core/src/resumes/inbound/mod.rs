@@ -327,7 +327,7 @@ pub async fn receive(
         .bind(&delivery.message.email)
         .fetch_optional(tx.conn())
         .await?;
-    // The candidate's row before the job's (ADR 0008 §3).
+    // The candidate's row, or the unit's for a new candidate, before the job's (ADR 0008 §3).
     let existing = match holder {
         Some(id) => {
             let candidate = repo::candidates::get_for_update(tx, unit, CandidateId::from_uuid(id))
@@ -341,12 +341,17 @@ pub async fn receive(
         }
         None => None,
     };
+    let retention = match existing {
+        Some(_) => None,
+        None => repo::business_units::retention_for_share(tx, unit).await?,
+    };
     check_job(tx, delivery).await?;
     let (candidate, notice) = match existing {
         Some(candidate) => (candidate.id, None),
         None => {
+            let retention = retention.ok_or(IntakeError::NotFound)?;
             check_rate(tx, unit, intake.per_hour, now).await?;
-            create_candidate(tx, intake, delivery, now).await?
+            create_candidate(tx, intake, delivery, retention, now).await?
         }
     };
     let created = holder.is_none();
@@ -438,12 +443,10 @@ async fn create_candidate(
     tx: &mut TenantTx,
     intake: &Intake<'_>,
     delivery: &Delivery<'_>,
+    (unit_country, unit_days): (String, Option<u32>),
     now: Timestamp,
 ) -> Result<(CandidateId, Option<Uuid>), IntakeError> {
     let unit = delivery.unit;
-    let (unit_country, unit_days) = repo::business_units::retention_for_share(tx, unit)
-        .await?
-        .ok_or(IntakeError::NotFound)?;
     let unit_country = CountryCode::parse(&unit_country)
         .ok_or_else(|| DbError::Query("invalid business-unit country".into()))?;
     let profile = candidates::effective_profile(unit_country, None);

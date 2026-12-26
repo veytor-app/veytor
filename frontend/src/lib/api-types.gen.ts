@@ -2482,6 +2482,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/gate-proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List your gate decision proposals.
+         * @description Needs a signed-in person. Proposals are deleted 30 days after they stop being pending.
+         */
+        get: operations["listMyGateProposals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/gate-proposals/{proposal_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Cancel a gate decision proposal.
+         * @description Needs the proposing person's own session. A proposal that is no longer pending stays as it is.
+         */
+        delete: operations["cancelGateProposal"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/gate-proposals/{proposal_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm a gate decision proposal.
+         * @description Needs the proposing person's own session and, in the job's unit, `jobs.approve` now. Makes the
+         *     proposed decision as that person, once, if the submission it was made for is still pending and
+         *     the key that proposed it is still live.
+         */
+        post: operations["confirmGateProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/mcp-keys": {
         parameters: {
             query?: never;
@@ -4552,6 +4614,7 @@ export interface components {
             screenings: components["schemas"]["ExportScreening"][];
             /** @description `complete`, or `partial` when `omitted` or `offers_status` says that something was left out. */
             status: string;
+            talent_pool: components["schemas"]["ExportTalentPool"];
             /** Format: int32 */
             version: number;
         };
@@ -5890,6 +5953,13 @@ export interface components {
             linkedin_url?: string | null;
             phone?: string | null;
         };
+        /** @description The candidate's job preferences, and whether they are in the talent pool. */
+        ExportTalentPool: {
+            desired_contract_types: string[];
+            desired_pay: null | components["schemas"]["DesiredPay"];
+            /** @description Both consents that the pool needs are active. */
+            in_talent_pool: boolean;
+        };
         ExportTaxId: {
             /** @description The kind of the country pack, such as `cpf`. */
             kind: string;
@@ -6063,6 +6133,36 @@ export interface components {
              * @description Present in a job funnel.
              */
             stage_id?: string | null;
+        };
+        /** @description A gate decision proposal of the signed-in person. */
+        GateProposalBody: {
+            /** Format: uuid */
+            business_unit_id: string;
+            /** @description Untrusted text: render it as plain text. */
+            comment?: string | null;
+            /** @description `approve` or `reject`. */
+            decision: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** @description `job_approval`. */
+            gate: string;
+            /** Format: uuid */
+            id: string;
+            /** @description `pending`, `confirmed`, `superseded`, `expired`, or `cancelled`. */
+            status: string;
+            /**
+             * Format: uuid
+             * @description The job, for `job_approval`.
+             */
+            subject_id: string;
+            /** @description `tlv_<key_id>` of the MCP key that proposed it; `null` for a playground call. */
+            via_key_prefix?: string | null;
+        };
+        GateProposalList: {
+            /** @description Newest first. */
+            items: components["schemas"]["GateProposalBody"][];
+            /** @description Pass it as `cursor` for the next page; `null` on the last page. */
+            next_cursor?: string | null;
         };
         GenerateCareerSiteRevision: {
             language: components["schemas"]["JobLanguageName"];
@@ -20590,6 +20690,219 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listMyGateProposals: {
+        parameters: {
+            query?: {
+                /** @description `pending` (default), `confirmed`, `superseded`, `expired`, or `cancelled`. */
+                status?: string;
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of your proposals. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GateProposalList"];
+                };
+            };
+            /** @description Malformed request: unknown status or cursor. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated: no session, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: an API key. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    cancelGateProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The proposal's ID. */
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The proposal is not pending. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated: no session, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: an API key; or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: you have no such proposal. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    confirmGateProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The proposal's ID. */
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job after the decision, as the approve or reject route answers. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobBody"];
+                };
+            };
+            /** @description Unauthenticated: no session, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: an API key, or you lack `jobs.approve` in the unit; or `self-approval-not-allowed`; or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: you have no such proposal. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict with `code` `proposal-stale`, `proposal-expired`, or `proposal-used`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job Not Ready, or Validation Failed, as the approve and reject routes answer. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

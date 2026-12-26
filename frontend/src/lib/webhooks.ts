@@ -121,14 +121,28 @@ export async function updateWebhookEndpoint(
 }
 
 export async function deleteWebhookEndpoint(queryClient: QueryClient, id: string, client: ApiClient = apiClient) {
-  await client.DELETE("/v1/webhook-endpoints/{endpoint_id}", { params: { path: { endpoint_id: id } } });
   // Only the list: an open delivery log of this endpoint would answer 404 if it were read again.
-  await queryClient.invalidateQueries({ queryKey: [...WEBHOOKS_QUERY_KEY, "list"] }).catch(() => undefined);
+  const refreshList = () =>
+    queryClient.invalidateQueries({ queryKey: [...WEBHOOKS_QUERY_KEY, "list"] }).catch(() => undefined);
+  try {
+    await client.DELETE("/v1/webhook-endpoints/{endpoint_id}", { params: { path: { endpoint_id: id } } });
+  } catch (error) {
+    // An unanswered delete may still have been stored. Not awaited: the failure shows at once.
+    void refreshList();
+    throw error;
+  }
+  await refreshList();
   queryClient.removeQueries({ queryKey: [...WEBHOOKS_QUERY_KEY, "deliveries", id] });
 }
 
 export async function sendWebhookTest(queryClient: QueryClient, id: string, client: ApiClient = apiClient) {
-  await client.POST("/v1/webhook-endpoints/{endpoint_id}/test", { params: { path: { endpoint_id: id } } });
+  try {
+    await client.POST("/v1/webhook-endpoints/{endpoint_id}/test", { params: { path: { endpoint_id: id } } });
+  } catch (error) {
+    // An unanswered test may still have been queued.
+    void refresh(queryClient);
+    throw error;
+  }
   await refresh(queryClient);
 }
 
@@ -138,8 +152,14 @@ export async function redeliverWebhook(
   deliveryId: string,
   client: ApiClient = apiClient,
 ) {
-  await client.POST("/v1/webhook-endpoints/{endpoint_id}/deliveries/{delivery_id}/redeliver", {
-    params: { path: { endpoint_id: endpointId, delivery_id: deliveryId } },
-  });
+  try {
+    await client.POST("/v1/webhook-endpoints/{endpoint_id}/deliveries/{delivery_id}/redeliver", {
+      params: { path: { endpoint_id: endpointId, delivery_id: deliveryId } },
+    });
+  } catch (error) {
+    // An unanswered redelivery may still have been queued.
+    void refresh(queryClient);
+    throw error;
+  }
   await refresh(queryClient);
 }

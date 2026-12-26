@@ -3,9 +3,9 @@
  * business unit and live under its path; React Query keeps them per unit, and every write refreshes
  * the unit's list and the job.
  */
-import { type QueryClient, queryOptions } from "@tanstack/react-query";
+import { onlineManager, type QueryClient, queryOptions } from "@tanstack/react-query";
 
-import { type ApiClient, type ApiError, apiClient } from "../api-client";
+import { type ApiClient, type ApiError, apiClient, isWriteOutcomeUnknown } from "../api-client";
 import type { components } from "../api-types.gen";
 import { backgroundHeaders, liveReads } from "../background-reads";
 import { VALIDATION_FAILED_TYPE } from "../business-units";
@@ -138,6 +138,12 @@ export async function saveJob(
         body: content,
       });
     } catch (error) {
+      // An unanswered save may still have been stored: a reopened editor must not start from the cache.
+      if (isWriteOutcomeUnknown(error)) {
+        const read = sameIdentity(() => invalidateJob(queryClient, businessUnitId, jobId));
+        // Offline, the read waits for the reconnect. The error must not wait with it.
+        if (onlineManager.isOnline()) await read;
+      }
       throw new JobSaveError("content", error);
     }
   }
@@ -149,18 +155,21 @@ export async function saveJob(
       });
     } catch (error) {
       // The content was saved: the editor shows it, with the openings' errors.
-      await sameIdentity(() =>
-        Promise.all([
-          queryClient.invalidateQueries({ queryKey: jobQueryOptions(businessUnitId, jobId).queryKey }),
-          queryClient.invalidateQueries({ queryKey: [...JOBS_QUERY_KEY, businessUnitId, "list"] }),
-        ]),
-      );
+      const read = sameIdentity(() => invalidateJob(queryClient, businessUnitId, jobId));
+      if (onlineManager.isOnline()) await read;
       throw new JobSaveError("openings", error);
     }
   }
   if (!job) throw new Error("A save needs changed content or openings");
   await refreshJob(queryClient, businessUnitId, job, sameIdentity);
   return job;
+}
+
+function invalidateJob(queryClient: QueryClient, businessUnitId: string, jobId: string) {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: jobQueryOptions(businessUnitId, jobId).queryKey }),
+    queryClient.invalidateQueries({ queryKey: [...JOBS_QUERY_KEY, businessUnitId, "list"] }),
+  ]);
 }
 
 /** Which request of a save failed, and its error. */

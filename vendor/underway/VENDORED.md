@@ -39,13 +39,15 @@ These annotations preserve the existing lifetime inference. The crate is exclude
 
 `Queue::enqueue_if_absent_multi` and `Job::enqueue_if_absent_multi_using` do the same for many tasks in one statement, each under its own key and job ID. The upstream `enqueue_multi` writes one key for all rows. `crates/ats-workers/tests/batch_enqueue.rs` covers it.
 
+`Queue::enqueue_unless_unstarted_multi` and `Job::enqueue_unless_unstarted_multi_using` are that batch, and they also skip a task while a task of the queue that was never started (`pending`, `last_attempt_at` null) has the same key up to the first `:` (ADR 0011 section 5). The lookup needs our index `veytor_task_unstarted_idx` (`crates/ats-core/src/db.rs`). `crates/ats-api/tests/job_match_settings/rescore_absorb.rs` covers it.
+
 ## Why
 
 `runtime-tokio-rustls` turns on SQLx's `tls-rustls-ring`, which uses the bundled `webpki-roots` certificate store. Cargo features only add up, so our crates cannot turn it off. With both that store and our `tls-rustls-ring-native-roots` on, SQLx trusts the bundled store as well as the operating system's roots. Veytor trusts only the operating system's roots, so TLS must come only from the SQLx features in the root `Cargo.toml`. This change also keeps `webpki-roots` (`CDLA-Permissive-2.0`) out of the dependency tree.
 
 ## Removal
 
-Migrate the privacy workers to an equivalent per-task ID first, and check that the release stops the heartbeat on every exit, pauses after errors, ends on a closed pool, and can enqueue without failing while a pending or running task holds the concurrency key (the use of `enqueue_if_absent` and, in one statement, `enqueue_if_absent_multi`). Delete this directory and the `[patch.crates-io]` entry when an Underway release lets the caller choose the SQLx TLS backend (for example, by not turning on a TLS feature itself). Check with `cargo tree -i webpki-roots --all-features`, which must find nothing.
+Migrate the privacy workers to an equivalent per-task ID first, and check that the release stops the heartbeat on every exit, pauses after errors, ends on a closed pool, and can enqueue without failing while a pending or running task holds the concurrency key (the use of `enqueue_if_absent` and, in one statement, `enqueue_if_absent_multi` and `enqueue_unless_unstarted_multi`). Delete this directory and the `[patch.crates-io]` entry when an Underway release lets the caller choose the SQLx TLS backend (for example, by not turning on a TLS feature itself). Check with `cargo tree -i webpki-roots --all-features`, which must find nothing.
 
 ## Updating
 

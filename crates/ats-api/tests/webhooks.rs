@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use ats_api::app::{AppState, AuthConfig, LayerConfig};
-use ats_core::ai::Clock;
+use ats_core::ai::{Clock, ManualClock};
 use ats_core::auth::{OrgRole, SessionSettings};
 use ats_core::ids::{ApiKeyId, BusinessUnitId, JobId, OrganizationId};
 use ats_core::jobs::workflow;
@@ -117,6 +117,7 @@ impl World {
             by: CreatedBy::ApiKey(ApiKeyId::new()),
             trace_id: None,
             now: Clock::now(self.app.clock.as_ref()),
+            confirmed: None,
         }
     }
 
@@ -838,5 +839,186 @@ async fn rotation_signs_the_next_attempt_and_the_sweep_drops_month_old_events() 
             .rows("SELECT status FROM webhook_deliveries")
             .await
             .is_empty()
+    );
+}
+
+/// The delay of the newest queued attempt, in milliseconds.
+async fn last_delay(world: &World) -> i64 {
+    sqlx::query_scalar(
+        "SELECT (extract(epoch FROM delay) * 1000)::bigint FROM underway.task
+         WHERE task_queue_name = 'webhooks.dispatch' ORDER BY created_at DESC LIMIT 1",
+    )
+    .fetch_one(&world.app.pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_task_that_comes_before_its_delivery_is_due_is_queued_again_for_the_rest() {
+    let world = World::new().await;
+    let (endpoint, delivery) = world.test_delivery().await;
+    world.transport.status(503);
+    world.attempt(&delivery).await;
+    // Due 60 seconds after the attempt; the listing takes one of them.
+    assert_eq!(world.deliveries(&endpoint).await[0]["status"], "pending");
+    world
+        .app
+        .clock
+        .advance(Duration::from_secs(59) - Duration::from_micros(1500));
+    let queued = world.queued().await;
+
+    world.attempt(&delivery).await;
+    assert_eq!(world.transport.sent().len(), 1);
+    assert_eq!(world.queued().await, queued + 1);
+    // Rounded up, so that the task does not come early again.
+    assert_eq!(last_delay(&world).await, 2);
+
+    world.app.clock.advance(Duration::from_micros(1500));
+    world.attempt(&delivery).await;
+    assert_eq!(world.transport.sent().len(), 2);
+    assert_eq!(world.queued().await, queued + 1);
+    let row = &world.deliveries(&endpoint).await[0];
+    assert_eq!(row["status"], "succeeded");
+    assert_eq!(row["attempts"], 2);
+}
+
+#[tokio::test]
+async fn an_early_task_queues_nothing_under_a_live_claim_or_after_the_end() {
+    let world = World::new().await;
+    let (_, delivery) = world.test_delivery().await;
+    let dispatcher = world.dispatcher().await;
+    // A worker whose clock is behind finds the delivery not due yet.
+    let mut behind = dispatcher.clone();
+    behind.clock = Arc::new(ManualClock::new(
+        Clock::now(world.app.clock.as_ref()) - jiff::SignedDuration::from_secs(60),
+    ));
+    let (second, input, pool) = (
+        behind.clone(),
+        world.input(&delivery),
+        world.app.pool.clone(),
+    );
+    let queued = world.queued().await;
+    world.transport.before_admission(move || {
+        let (second, pool) = (second.clone(), pool.clone());
+        async move {
+            second.attempt(input).await.unwrap();
+            let now_queued: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM underway.task WHERE task_queue_name = 'webhooks.dispatch'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(now_queued, queued);
+        }
+    });
+    dispatcher.attempt(world.input(&delivery)).await.unwrap();
+    assert_eq!(world.transport.sent().len(), 1);
+
+    behind.attempt(world.input(&delivery)).await.unwrap();
+    assert_eq!(world.queued().await, queued);
+    assert_eq!(world.transport.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn an_edit_of_a_disabled_endpoint_keeps_its_test_delivery() {
+    let world = World::new().await;
+    let endpoint = world.endpoint(URL).await;
+    let disable = json!({ "enabled": false });
+    world.ok("PATCH", &path(&endpoint), Some(disable)).await;
+    let sent = world
+        .ok("POST", &format!("{}/test", path(&endpoint)), None)
+        .await;
+
+    // It stays disabled, whether the change says so or not.
+    for change in [
+        json!({ "description": "Staging." }),
+        json!({ "enabled": false, "url": "https://new.example.com/" }),
+    ] {
+        world.ok("PATCH", &path(&endpoint), Some(change)).await;
+    }
+
+    assert_eq!(world.deliveries(&endpoint).await[0]["status"], "pending");
+    world.attempt(sent["delivery_id"].as_str().unwrap()).await;
+    assert_eq!(world.transport.sent().len(), 1);
+    assert_eq!(world.deliveries(&endpoint).await[0]["status"], "succeeded");
+}
+
+/// Every page of the delivery log for `query`, following the cursor.
+async fn pages(world: &World, endpoint: &Value, query: &str) -> Vec<Vec<Value>> {
+    let mut pages = Vec::new();
+    let mut cursor = String::new();
+    loop {
+        let uri = format!("{}/deliveries?{query}{cursor}", path(endpoint));
+        let page = world.ok("GET", &uri, None).await;
+        pages.push(page["items"].as_array().unwrap().clone());
+        let Some(next) = page["next_cursor"].as_str() else {
+            return pages;
+        };
+        cursor = format!("&cursor={next}");
+        assert!(pages.len() < 10, "the cursor does not end");
+    }
+}
+
+#[tokio::test]
+async fn the_delivery_log_pages_newest_first_and_keeps_its_status_filter() {
+    let world = World::new().await;
+    let endpoint = world.endpoint(URL).await;
+    let test = format!("{}/test", path(&endpoint));
+    let mut cancelled = Vec::new();
+    // Sent without advancing the clock, so that pages also break between equal times.
+    for n in 0..60 {
+        if n % 20 == 0 {
+            world.app.clock.advance(Duration::from_secs(1));
+        }
+        let response = call(&world.router, "POST", &test, &world.owner, None).await;
+        assert!(response.status.is_success(), "{n}: {}", response.text);
+        cancelled.push(response.json()["delivery_id"].as_str().unwrap().to_owned());
+    }
+    for enabled in [false, true] {
+        let change = json!({ "enabled": enabled });
+        world.ok("PATCH", &path(&endpoint), Some(change)).await;
+    }
+    let mut pending = Vec::new();
+    for _ in 0..10 {
+        let sent = world.ok("POST", &test, None).await;
+        pending.push(sent["delivery_id"].as_str().unwrap().to_owned());
+    }
+    // The order of the table itself; the response carries no creation time.
+    let newest_first = world
+        .rows("SELECT id::text FROM webhook_deliveries ORDER BY created_at DESC, id DESC")
+        .await;
+    assert_eq!(newest_first.len(), 70);
+    let cancelled_rows: Vec<String> = newest_first
+        .iter()
+        .filter(|id| cancelled.contains(id))
+        .cloned()
+        .collect();
+    assert_eq!(cancelled_rows.len(), 60);
+    // The pending ones were sent last.
+    assert!(newest_first[..10].iter().all(|id| pending.contains(id)));
+
+    for (query, expected, sizes) in [
+        ("", &newest_first, [50, 20]),
+        ("status=cancelled", &cancelled_rows, [50, 10]),
+    ] {
+        let pages = pages(&world, &endpoint, query).await;
+        assert_eq!(
+            pages.iter().map(Vec::len).collect::<Vec<_>>(),
+            sizes,
+            "{query}"
+        );
+        let listed: Vec<String> = pages
+            .concat()
+            .iter()
+            .map(|row| row["id"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(&listed, expected, "{query}");
+    }
+    assert_eq!(
+        pages(&world, &endpoint, "status=pending")
+            .await
+            .concat()
+            .len(),
+        10
     );
 }

@@ -1348,6 +1348,7 @@ impl Race {
             by: CreatedBy::User(world.owner.id),
             trace_id: None,
             now: common::start_time(),
+            confirmed: None,
         };
         let result = match transition {
             Transition::Fill => workflow::openings::fill(tx, &ctx, job, opening).await,

@@ -120,6 +120,7 @@ One row per parse of one candidate document. A re-parse inserts a new row.
 | `failure_code` | text, nullable | Set on `failed` (§6.1). |
 | `attempt` | integer | Starts at 0. `parse_resume_job` increments it when it claims the parse, and the purge increments it when it resets the parse (§7.11). The fence of every write a worker makes to the parse (§6.1 step 6). |
 | `provider_claims` | integer | Claims of the parse that may have reached the provider, at most 5. Counted before the call and given back when the call sent nothing, except that a call refused by the rate limit or the token budget keeps its claim; a photo uses one claim for each of its two runs (§6.1 step 4); the purge and a grant change reset it. A parse with none left ends `failed` with `provider_error` and sends nothing more. Extraction or storage outages and waiting for consent use none. |
+| `call_lease_until` | timestamptz, nullable | Set, 20 minutes ahead on the database clock, in the transaction that counts a claim, and cleared by that run when its call has returned. While it is in the future no job claims the parse: the job is retried, so two jobs of one parse never call a provider at once. The purge and a grant change leave it, because the call is still in flight. A run that is cancelled or crashes leaves it to expire. |
 | `received_on` | date | The day the document was received (its `created_at`, UTC). The reference date of every recency computation. |
 | `created_at`, `completed_at` | timestamptz | |
 

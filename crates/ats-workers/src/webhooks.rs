@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use ats_core::ai::Clock;
 use ats_core::db::DbError;
+use ats_core::gate_proposals;
 use ats_core::secrets::SecretKeys;
 use ats_core::webhooks::dispatch::{self, Dispatcher};
 use ats_core::webhooks::settings::WebhookSettings;
@@ -144,6 +145,12 @@ pub(crate) async fn add(
                 dispatch::purge(&pool, clock.as_ref()).await.map_err(|_| {
                     underway::task::Error::Retryable("webhook cleanup needs a retry".into())
                 })?;
+                // Gate decision proposals age out on the same schedule (MCP spec §5.5).
+                gate_proposals::purge(&pool, clock.as_ref())
+                    .await
+                    .map_err(|_| {
+                        underway::task::Error::Retryable("proposal cleanup needs a retry".into())
+                    })?;
                 To::done()
             }
         })

@@ -18,6 +18,7 @@ pub mod staff;
 
 use serde::{Deserialize, Serialize};
 
+use crate::ai::gateway::CONTROL_CHARACTER;
 use crate::fast_apply::stored_names;
 
 /// The gateway purpose of the call that reads a profile from a resume's text.
@@ -126,7 +127,7 @@ pub struct AuthenticityWarning {
 fn printable<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
     let text = String::deserialize(deserializer)?;
     if text.chars().any(char::is_control) {
-        return Err(serde::de::Error::custom("a text holds a control character"));
+        return Err(serde::de::Error::custom(CONTROL_CHARACTER));
     }
     Ok(text)
 }
