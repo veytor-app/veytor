@@ -1,5 +1,8 @@
--- The talent search statement, exact form (ADR 0012 section 3). One row per result of the page
--- and its lookahead, or one row with no candidate, always with the branch sizes and the total.
+-- The talent search statement (ADR 0012 section 3), a template. Its semantic branch is the only
+-- part that differs between the exact form and the indexed form of each dimension.
+--
+-- One row per result of the page and its
+-- lookahead, or one row with no candidate, always with the branch sizes and the total.
 --
 -- $1 organization, $2 unit, $3 now, $4 chip keys, $5 minimum years, $6 maximum years,
 -- $7 country, $8 latitude, $9 longitude, $10 radius in km, $11 pay ceiling, $12 currency,
@@ -33,19 +36,7 @@ WITH eligible AS NOT MATERIALIZED (
       AND (cardinality($14::text[]) = 0 OR cardinality(c.desired_contract_types) = 0
            OR c.desired_contract_types && $14)
 ),
-sem AS (
-    SELECT candidate_id, row_number() OVER (ORDER BY distance, candidate_id) AS rnk
-    FROM (
-        SELECT el.candidate_id, e.embedding <=> $16::text::vector AS distance
-        FROM eligible el
-        JOIN talent_profile_embeddings e ON e.talent_profile_id = el.profile_id
-        WHERE /*tenant*/e.organization_id = $1 AND e.business_unit_id = $2
-          AND e.config_digest = $17 AND e.dimensions = $18 AND $16::text IS NOT NULL
-        ORDER BY distance, el.candidate_id
-        LIMIT $25
-    ) nearest
-),
-txt AS (
+{semantic}txt AS (
     SELECT candidate_id, row_number() OVER (ORDER BY score DESC, candidate_id) AS rnk
     FROM (
         SELECT candidate_id,

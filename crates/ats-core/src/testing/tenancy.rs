@@ -304,6 +304,15 @@ pub async fn tenant_tx(pool: &PgPool, organization_id: OrganizationId) -> Tenant
         .expect("begin")
 }
 
+/// The planner setting of a search page (ADR 0012 section 3), for a test that runs the ranked
+/// statement without a page.
+pub async fn force_custom_plan(tx: &mut TenantTx) {
+    sqlx::query("SELECT set_config('plan_cache_mode', 'force_custom_plan', true)")
+        .execute(tx.conn())
+        .await
+        .expect("plan_cache_mode");
+}
+
 /// The guarded `READ COMMITTED` transaction of ADR 0007 §1, for a test that holds a guarded
 /// write open while a second one waits for its locks.
 pub async fn guarded_tenant_tx(
