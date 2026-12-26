@@ -195,7 +195,8 @@ async fn no_scoring_transaction_asks_to_hold_the_gate_alone() {
 }
 
 /// The deadlocks the database broke. A scoring job retries the transaction it lost, so only this
-/// count shows one. A backend reports it at the latest when it ends, so this ends the pool first.
+/// count shows one. A backend reports it at the latest when it ends, so this first ends every other
+/// one, also one that the closed pool left idle.
 async fn deadlocks(f: &Scored) -> i64 {
     f.app.pool.close().await;
     let mut settings = f.app.test_db.settings();
@@ -204,8 +205,9 @@ async fn deadlocks(f: &Scored) -> i64 {
     let mut own = pool.acquire().await.expect("a connection");
     tokio::time::timeout(Duration::from_secs(30), async {
         while sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
-                 AND backend_type = 'client backend' AND pid <> pg_backend_pid())",
+            "SELECT count(pg_terminate_backend(pid)) > 0 FROM pg_stat_activity
+             WHERE datname = current_database() AND backend_type = 'client backend'
+                 AND pid <> pg_backend_pid()",
         )
         .fetch_one(&mut *own)
         .await
