@@ -7,13 +7,15 @@
 //!   transaction, so repeating it writes nothing. An intent that outlives
 //!   [`LINK_SEND_UNKNOWN_AFTER`] is one whose outcome nobody knows: the sweep writes
 //!   `portal.link_send_unknown`.
-//! - A request confirmation: [`deliver_confirmation`] claims the intent before it sends, so the
-//!   request is confirmed at most once.
+//! - A request's confirmation or resolution email: [`deliver_confirmation`] and
+//!   [`deliver_resolution`] claim the intent before they send, so each leaves at most once.
+//!   Resolving a request drops the confirmation it still owes.
 
 use jiff::{SignedDuration, Timestamp};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
+use crate::ai::clock::Clock;
 use crate::candidates::identity::DigestKeys;
 use crate::db::DbError;
 use crate::email::EmailSender;
@@ -26,13 +28,18 @@ use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
 /// Well beyond any provider timeout: an intent this old belongs to a sender that is gone.
 pub const LINK_SEND_UNKNOWN_AFTER: SignedDuration = SignedDuration::from_hours(1);
-/// How long a confirmation waits for the request that stored it before the sweep sends it.
-pub const CONFIRMATION_DUE_AFTER: SignedDuration = SignedDuration::from_mins(1);
-/// The most intents of one kind one sweep settles.
+/// How long a request's email waits for the call that owes it before the sweep sends it.
+pub const REVIEW_EMAIL_DUE_AFTER: SignedDuration = SignedDuration::from_mins(1);
+/// How long after its start a sweep run of the worker still starts a send. It is shorter than
+/// the provider's timeout, so a slow provider normally costs the every-minute job one run.
+pub const SWEEP_SENDS_FOR: SignedDuration = SignedDuration::from_secs(20);
+/// The most sign-in links one sweep settles, and the most request emails of both kinds
+/// together.
 const SWEEP_BATCH: i64 = 500;
 
 const SIGN_IN_LINK: &str = "sign_in_link";
 const REQUEST_CONFIRMATION: &str = "request_confirmation";
+const REQUEST_RESOLUTION: &str = "request_resolution";
 
 const INSERT: &str = "INSERT INTO portal_email_intents
     (id, organization_id, business_unit_id, candidate_id, kind, created_at)
@@ -48,8 +55,8 @@ WHERE /*tenant*/organization_id = $1 AND id = $2 AND kind = $3";
 const DELETE_OF_CANDIDATE: &str = "DELETE FROM portal_email_intents
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3";
 
-const DUE: &str = "SELECT organization_id, id FROM portal_email_intents
-WHERE kind = $1 AND created_at <= to_timestamp($2::float8 / 1000000)
+const DUE: &str = "SELECT organization_id, id, kind FROM portal_email_intents
+WHERE kind = ANY($1) AND created_at <= to_timestamp($2::float8 / 1000000)
 ORDER BY created_at
 LIMIT $3";
 
@@ -94,6 +101,25 @@ pub async fn expect_confirmation(
     now: Timestamp,
 ) -> Result<(), DbError> {
     insert(tx, REQUEST_CONFIRMATION, request, unit, candidate, now).await
+}
+
+/// In the transaction that resolves a request: its confirmation is no longer owed, so
+/// "received" never follows "resolved".
+pub async fn forget_confirmation(tx: &mut TenantTx, request: Uuid) -> Result<(), DbError> {
+    take(tx, REQUEST_CONFIRMATION, request).await?;
+    Ok(())
+}
+
+/// Records that a resolved request is owed its email, in the transaction that resolves it and
+/// after [`forget_confirmation`]: a request has one intent at a time.
+pub async fn expect_resolution(
+    tx: &mut TenantTx,
+    request: Uuid,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    insert(tx, REQUEST_RESOLUTION, request, unit, candidate, now).await
 }
 
 /// Deletes the intent and returns whose it was; `None` when it is settled already.
@@ -176,7 +202,7 @@ pub async fn drop_link_send(
     Ok(())
 }
 
-/// What a confirmation is sent with.
+/// What a request's email is sent with.
 pub struct Confirmations<'a> {
     pub keys: &'a DigestKeys,
     pub sender: &'a dyn EmailSender,
@@ -193,11 +219,39 @@ pub async fn deliver_confirmation(
     request: Uuid,
     now: Timestamp,
 ) -> Result<(), DbError> {
+    let kind = ReviewNotification::Received;
+    deliver(pool, with, kind, organization, request, now).await
+}
+
+/// Sends the email a resolved request is still owed, under the rules of [`deliver_confirmation`].
+pub async fn deliver_resolution(
+    pool: &PgPool,
+    with: &Confirmations<'_>,
+    organization: OrganizationId,
+    request: Uuid,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    let kind = ReviewNotification::Resolved;
+    deliver(pool, with, kind, organization, request, now).await
+}
+
+async fn deliver(
+    pool: &PgPool,
+    with: &Confirmations<'_>,
+    notification: ReviewNotification,
+    organization: OrganizationId,
+    request: Uuid,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    let kind = match notification {
+        ReviewNotification::Received => REQUEST_CONFIRMATION,
+        ReviewNotification::Resolved => REQUEST_RESOLUTION,
+    };
     let mut tx = TenantTx::begin_read_committed(pool, &TenantScope::new(organization)).await?;
     let row = sqlx::query(&tenant_sql(FIND))
         .bind(organization.as_uuid())
         .bind(request)
-        .bind(REQUEST_CONFIRMATION)
+        .bind(kind)
         .fetch_optional(tx.conn())
         .await?;
     let Some(row) = row else {
@@ -209,10 +263,7 @@ pub async fn deliver_confirmation(
     super::bound_candidate_lock_wait(tx.conn(), pool).await?;
     // The candidate before the intent, the order erasure takes them in.
     let candidate = repo::candidates::get_for_update(&mut tx, unit, candidate).await?;
-    if take(&mut tx, REQUEST_CONFIRMATION, request)
-        .await?
-        .is_none()
-    {
+    if take(&mut tx, kind, request).await?.is_none() {
         return Ok(());
     }
     let mut message = None;
@@ -222,7 +273,7 @@ pub async fn deliver_confirmation(
         && let Some(organization) = repo::organizations::current(&mut tx).await?
     {
         message = emails::review_notification(
-            ReviewNotification::Received,
+            notification,
             request,
             to,
             candidate.locale,
@@ -258,15 +309,15 @@ pub(crate) async fn forget_candidate(
     Ok(())
 }
 
-/// System scope: the intents of `kind` created at or before `before`, oldest first.
+/// System scope: the intents of `kinds` created at or before `before`, oldest first.
 async fn due(
     pool: &PgPool,
-    kind: &str,
+    kinds: &[&str],
     before: Timestamp,
-) -> Result<Vec<(OrganizationId, Uuid)>, DbError> {
+) -> Result<Vec<(OrganizationId, Uuid, String)>, DbError> {
     let mut tx = SystemTx::begin(pool).await?;
     let rows = sqlx::query(DUE)
-        .bind(kind)
+        .bind(kinds)
         .bind(micros(before))
         .bind(SWEEP_BATCH)
         .fetch_all(tx.conn())
@@ -277,22 +328,28 @@ async fn due(
             Ok((
                 OrganizationId::from_uuid(row.try_get("organization_id")?),
                 row.try_get("id")?,
+                row.try_get("kind")?,
             ))
         })
         .collect()
 }
 
-/// Records as unknown every link whose sender is gone, and sends the confirmations nothing has
-/// sent. Without `confirmations` (no email configured) those stay. An intent that fails stays
-/// and does not stop the others; the first failure is returned at the end.
+/// Records as unknown every link whose sender is gone, and sends the request emails nothing has
+/// sent. Without `confirmations` (no email configured) those stay. No send starts once
+/// `sends_for` has passed on `clock`: the rest stay unclaimed for the next run. An intent that
+/// fails stays and does not stop the others; the first failure is returned at the end.
 pub async fn sweep(
     pool: &PgPool,
     confirmations: Option<&Confirmations<'_>>,
-    now: Timestamp,
+    clock: &dyn Clock,
+    sends_for: SignedDuration,
 ) -> Result<(), DbError> {
+    let now = clock.now();
+    let last_start = now.checked_add(sends_for).unwrap_or(Timestamp::MAX);
     let before = |age| now.checked_sub(age).unwrap_or(Timestamp::MIN);
     let mut failed = None;
-    for (organization, id) in due(pool, SIGN_IN_LINK, before(LINK_SEND_UNKNOWN_AFTER)).await? {
+    let links = due(pool, &[SIGN_IN_LINK], before(LINK_SEND_UNKNOWN_AFTER)).await?;
+    for (organization, id, _) in links {
         let link = PortalLinkId::from_uuid(id);
         let event = AuditEvent::PortalLinkSendUnknown {
             link_id: link,
@@ -308,14 +365,25 @@ pub async fn sweep(
         }
     }
     if let Some(with) = confirmations {
-        for (organization, request) in
-            due(pool, REQUEST_CONFIRMATION, before(CONFIRMATION_DUE_AFTER)).await?
+        let kinds = [REQUEST_CONFIRMATION, REQUEST_RESOLUTION];
+        for (organization, request, kind) in
+            due(pool, &kinds, before(REVIEW_EMAIL_DUE_AFTER)).await?
         {
-            if let Err(error) = deliver_confirmation(pool, with, organization, request, now).await {
+            let now = clock.now();
+            if now >= last_start {
+                break;
+            }
+            let notification = if kind == REQUEST_RESOLUTION {
+                ReviewNotification::Resolved
+            } else {
+                ReviewNotification::Received
+            };
+            if let Err(error) = deliver(pool, with, notification, organization, request, now).await
+            {
                 tracing::warn!(
                     organization_id = %organization,
                     request_id = %request,
-                    "delivering a portal confirmation failed"
+                    "delivering a portal request email failed"
                 );
                 failed.get_or_insert(error);
             }

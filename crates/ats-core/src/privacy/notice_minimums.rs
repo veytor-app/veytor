@@ -3,11 +3,13 @@
 //! The minimum notice version a grant must carry is a property of a country and a purpose. It
 //! lives in the `consent_notice_minimums` reference table: each process upserts its Country
 //! Pack's values at startup, with `GREATEST`, so a minimum only ever rises.
-//! [`effective_min_notice_version`] is the one Rust definition: the greater of the table's value
+//! [`effective_min_notice_versions`] is the one Rust definition: the greater of the table's value
 //! for the unit's country and this process's pack. It equals the SQL predicate
 //! `talvoro_consent_active`
 //! (migration `20261228000100_consent_notice_minimums.sql`), which reads the table alone
 //! because every process writes its pack before it serves.
+
+use std::collections::BTreeMap;
 
 use sqlx::PgPool;
 
@@ -80,12 +82,37 @@ pub async fn install_country_pack_minimums(pool: &PgPool) -> Result<(), DbError>
 }
 
 const STORED: &str = "\
-SELECT purpose, min_version FROM consent_notice_minimums
-WHERE country_code = $1 AND purpose = ANY($2)";
+SELECT purpose, min_version FROM consent_notice_minimums WHERE country_code = $1";
 
-/// The minimum notice version in force for `purpose` in `unit`: the greater of the value stored
-/// for the unit's country and the value of this process's Country Pack for it (ADR 0012
-/// section 5). A unit of another organization is not found, so only the pack counts.
+/// The minimum notice version in force for each purpose in `country`: the greater of the stored
+/// value and the value of this process's Country Pack (ADR 0012 section 5). One query.
+pub async fn country_min_notice_versions(
+    tx: &mut TenantTx,
+    country: CountryCode,
+) -> Result<BTreeMap<Purpose, u32>, DbError> {
+    let stored: Vec<(String, i32)> = sqlx::query_as(STORED)
+        .bind(country.as_str())
+        .fetch_all(tx.conn())
+        .await?;
+    Ok(Purpose::ALL
+        .into_iter()
+        .map(|purpose| {
+            let stored = stored
+                .iter()
+                .find(|(name, _)| name == purpose.as_str())
+                .and_then(|(_, version)| u32::try_from(*version).ok())
+                .unwrap_or(0);
+            (
+                purpose,
+                pack_min_notice_version(country, purpose).max(stored),
+            )
+        })
+        .collect())
+}
+
+/// The minimum notice version in force for `purpose` in `unit`, from
+/// [`country_min_notice_versions`] for the unit's country. A unit of another organization is
+/// not found, so the answer is 1, the lowest version a notice can have.
 pub async fn effective_min_notice_version(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
@@ -105,21 +132,9 @@ pub async fn effective_min_notice_versions(
     };
     let country = CountryCode::parse(&unit_row.country_code)
         .ok_or_else(|| DbError::Query("a business unit holds an unknown country code".into()))?;
-    let names: Vec<&str> = purposes.iter().map(|purpose| purpose.as_str()).collect();
-    let stored: Vec<(String, i32)> = sqlx::query_as(STORED)
-        .bind(country.as_str())
-        .bind(&names)
-        .fetch_all(tx.conn())
-        .await?;
+    let minimums = country_min_notice_versions(tx, country).await?;
     Ok(purposes
         .iter()
-        .map(|purpose| {
-            let stored = stored
-                .iter()
-                .find(|(name, _)| name == purpose.as_str())
-                .and_then(|(_, version)| u32::try_from(*version).ok())
-                .unwrap_or(0);
-            pack_min_notice_version(country, *purpose).max(stored)
-        })
+        .map(|purpose| minimums.get(purpose).copied().unwrap_or(1))
         .collect())
 }
