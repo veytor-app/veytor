@@ -20,11 +20,18 @@ export type JobLabels = {
    * for a type the bundles do not name yet.
    */
   contractType: (pack: string, id: string, apiLabel?: string, locale?: string) => string;
+  /**
+   * The name of a contract type that the pack at hand does not have, from whichever pack names it,
+   * or else its ID.
+   */
+  otherPackContractType: (id: string) => string;
   /** The job's pay with `Intl`, such as "R$ 8.000,00 – R$ 12.000,00 per month", or `null`. */
   salary: (
     salary: Pick<NonNullable<Job["salary"]>, "currency" | "period" | "min_cents" | "max_cents"> | null | undefined,
   ) => string | null;
 };
+
+const CONTRACT_TYPE_PACKS = ["us", "eu", "br", "generic"] as const;
 
 export function useJobLabels(locale?: JobLanguage): JobLabels {
   const { t, i18n } = useTranslation(undefined, { lng: locale });
@@ -37,6 +44,12 @@ export function useJobLabels(locale?: JobLanguage): JobLabels {
     contractType: (pack, id, apiLabel, locale) => {
       const key = `jobs.contractTypes.${pack}.${id}`;
       return isTranslationKey(i18n, key) ? i18n.getFixedT(locale ?? i18n.language)(key) : (apiLabel ?? id);
+    },
+    otherPackContractType: (id) => {
+      const key = CONTRACT_TYPE_PACKS.map((pack) => `jobs.contractTypes.${pack}.${id}`).find((candidate) =>
+        isTranslationKey(i18n, candidate),
+      );
+      return key ? i18n.getFixedT(locale ?? i18n.language)(key) : id;
     },
     salary: (salary) => {
       if (!salary) {

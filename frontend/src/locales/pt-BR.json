@@ -3191,6 +3191,7 @@
       "currency": "Moeda",
       "period": "Por",
       "contractTypes": "Tipos de contrato preferidos",
+      "otherCountry": "outro país",
       "save": "Salvar preferências",
       "saved": "Preferências salvas.",
       "invalid": "Informe um valor e um código de moeda válidos.",

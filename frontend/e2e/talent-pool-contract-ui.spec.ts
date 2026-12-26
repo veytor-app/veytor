@@ -210,11 +210,13 @@ async function serveCandidate(page: Page, preferences: Schema["CandidateBody"]["
     job_preferences: preferences,
   };
   const path = `**/v1/business-units/${ids.businessUnit}`;
-  await page.route(`${path}/candidates/${ids.candidate}`, (route) =>
-    route.fulfill({
-      json: route.request().method() === "PATCH" ? { ...candidate, ...route.request().postDataJSON() } : candidate,
-    }),
-  );
+  let stored = candidate;
+  await page.route(`${path}/candidates/${ids.candidate}`, (route) => {
+    if (route.request().method() === "PATCH") {
+      stored = { ...stored, ...route.request().postDataJSON() };
+    }
+    return route.fulfill({ json: stored });
+  });
   await page.route(`${path}/candidates/${ids.candidate}/resume-parses`, (route) =>
     route.fulfill({ json: { items: [], latest_parse_id: null } }),
   );
@@ -265,6 +267,37 @@ scenario("sends both job preferences for one change and clears the pay", async (
 
   await page.getByTestId("job-preferences-pay").fill("");
   expect(await savedBody(page)).toEqual({ job_preferences: { desired_pay: null, contract_types: [] } });
+});
+
+scenario("lists the stored contract types of another country so they can be removed", async ({ page, appLocale }) => {
+  // `clt` belongs to the Brazil pack, which names it; no pack names `seasonal`.
+  await serveCandidate(page, { desired_pay: null, contract_types: ["full_time", "clt", "seasonal"] });
+  await open(page, appLocale, `/candidates/${ids.candidate}`);
+
+  const brazilian = page.getByTestId("job-preferences-contract-clt");
+  const unnamed = page.getByTestId("job-preferences-contract-seasonal");
+  const other = translate(appLocale, "talentPool.preferences.otherCountry");
+  await expect(brazilian).toBeChecked();
+  await expect(unnamed).toBeChecked();
+  await expect(page.getByTestId("job-preferences").getByText(`(${other})`)).toHaveCount(2);
+  await expect(page.getByTestId("job-preferences")).toContainText(
+    `${translate(appLocale, "jobs.contractTypes.br.clt")} (${other})`,
+  );
+  await expect(page.getByTestId("job-preferences")).toContainText(`seasonal (${other})`);
+
+  await page.getByTestId("job-preferences-pay").fill("170000");
+  expect((await savedBody(page)).job_preferences.contract_types).toEqual(["full_time", "clt", "seasonal"]);
+
+  await brazilian.click();
+  await expect(brazilian).not.toBeChecked();
+  await brazilian.click();
+  await expect(brazilian).toBeChecked();
+  await brazilian.click();
+  await unnamed.click();
+  await expect(unnamed).toBeVisible();
+  expect((await savedBody(page)).job_preferences.contract_types).toEqual(["full_time"]);
+  await expect(brazilian).toHaveCount(0);
+  await expect(unnamed).toHaveCount(0);
 });
 
 scenario("shows empty job preference fields when nothing is on file", async ({ page, appLocale }) => {

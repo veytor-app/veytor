@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, type ReactNode, useState } from "react";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -136,6 +136,23 @@ function JobPreferencesForm({
   };
 
   const disabled = !editable || status === "saving";
+  // A change of country leaves types of the old pack stored. They are listed from the saved value,
+  // so one that is unchecked stays in sight until the save.
+  const packTypes = profile.data?.contract_types;
+  const otherTypes = packTypes ? value.contract_types.filter((id) => !packTypes.some((type) => type.id === id)) : [];
+  const contractType = (id: string, label: ReactNode) => (
+    <Label key={id} className="font-normal">
+      <Checkbox
+        checked={types.includes(id)}
+        disabled={disabled}
+        onCheckedChange={(checked) =>
+          setTypes(checked === true ? [...types, id] : types.filter((other) => other !== id))
+        }
+        data-testid={`job-preferences-contract-${id}`}
+      />
+      {label}
+    </Label>
+  );
   return (
     <form
       onSubmit={(event) => void submit(event)}
@@ -185,19 +202,18 @@ function JobPreferencesForm({
       </div>
       <fieldset className="flex flex-wrap gap-x-4 gap-y-2">
         <legend className="mb-2 text-sm font-medium">{t("talentPool.preferences.contractTypes")}</legend>
-        {profile.data?.contract_types.map((type) => (
-          <Label key={type.id} className="font-normal">
-            <Checkbox
-              checked={types.includes(type.id)}
-              disabled={disabled}
-              onCheckedChange={(checked) =>
-                setTypes(checked === true ? [...types, type.id] : types.filter((id) => id !== type.id))
-              }
-              data-testid={`job-preferences-contract-${type.id}`}
-            />
-            {labels.contractType(profile.data.pack, type.id, type.label)}
-          </Label>
-        ))}
+        {profile.data?.contract_types.map((type) =>
+          contractType(type.id, labels.contractType(profile.data.pack, type.id, type.label)),
+        )}
+        {otherTypes.map((id) =>
+          contractType(
+            id,
+            <span>
+              {labels.otherPackContractType(id)}{" "}
+              <span className="text-muted-foreground">({t("talentPool.preferences.otherCountry")})</span>
+            </span>,
+          ),
+        )}
       </fieldset>
       {editable ? (
         <div className="flex flex-wrap items-center gap-3">

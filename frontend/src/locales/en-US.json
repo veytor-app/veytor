@@ -3191,6 +3191,7 @@
       "currency": "Currency",
       "period": "Per",
       "contractTypes": "Preferred contract types",
+      "otherCountry": "another country",
       "save": "Save preferences",
       "saved": "Preferences saved.",
       "invalid": "Enter a valid amount and currency code.",
