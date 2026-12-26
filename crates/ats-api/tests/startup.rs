@@ -697,6 +697,7 @@ fn api_config_with(
             "IDENTITY_DIGEST_KEY" => ats_core::testing::TEST_IDENTITY_DIGEST_KEY,
             "PIPELINE_CURSOR_KEY" => ats_core::testing::TEST_PIPELINE_CURSOR_KEY,
             "OFFER_LINK_KEY" => ats_core::testing::TEST_OFFER_LINK_KEY,
+            "TALENT_SEARCH_CURSOR_KEY" => ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY,
             "DATABASE_URL" => &url,
             _ => extra.iter().find(|(key, _)| *key == name)?.1,
         };
