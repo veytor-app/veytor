@@ -24,4 +24,8 @@ describe("the proposals that left the list", () => {
   it("does not count a proposal that a newer one moved to a page that is not loaded", () => {
     expect(leftProposals(rows("a", "b"), rows("new", "a"), true)).toEqual([]);
   });
+
+  it("counts the last shown proposal that left when an older one moved in from the next page", () => {
+    expect(leftProposals(rows("a", "b"), rows("a", "older"), true)).toEqual(rows("b"));
+  });
 });
