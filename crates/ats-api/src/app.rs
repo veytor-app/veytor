@@ -1,6 +1,7 @@
 //! Configuration, router, and startup.
 
 use ats_core::geo::{PostalGeocoder, TsvPostalGeocoder};
+use ats_core::talent::settings::SearchSettings;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -120,6 +121,10 @@ pub struct ApiConfig {
     /// `TALENT_REPAIR_BATCH`: the profiles one daily talent pool repair of an organization
     /// refreshes, and the ones it purges (ADR 0012 section 1). Default 2,000.
     pub talent_repair_batch: u32,
+    /// `TALENT_SEARCH_CURSOR_KEY`, `TALENT_SEARCH_CURSOR_KEY_PREVIOUS`,
+    /// `TALENT_SEARCH_STATEMENT_TIMEOUT_MS` and `TALENT_AI_AUDIT_ENTRIES_PER_MINUTE_PER_ORG`
+    /// (ADR 0012 section 10). The cursor key is required.
+    pub talent_search: SearchSettings,
     /// Sign-in, sessions, and the CSRF check.
     pub auth: AuthConfig,
     /// `DATABASE_ALLOW_RLS_BYPASS` (`true` or `false`), default `false`. When `true`, the API
@@ -268,6 +273,7 @@ impl ApiConfig {
                 }
                 batch
             },
+            talent_search: SearchSettings::from_lookup(&lookup)?,
             email: EmailSettings::from_lookup(&lookup)?,
             email_send_deadline: {
                 let secs: u64 = parse_var(
@@ -464,6 +470,10 @@ pub struct AppState {
     pub account_validators: ats_core::messaging::accounts::AccountValidators,
     /// The live pipeline hub of this instance (spec §7.10, ADR 0009).
     pub live: Arc<LiveHub>,
+    /// The talent search. A state built from no configuration has a cursor key of its own.
+    pub talent_search: SearchSettings,
+    /// What embeds the text of a search; `None` searches without the semantic branch.
+    pub talent_ai: Option<ats_core::talent::jobs::TalentAi>,
 }
 
 impl std::fmt::Debug for AppState {
@@ -523,6 +533,8 @@ impl AppState {
             webhooks: Arc::new(WebhookSettings::default()),
             secrets: None,
             screening_hash_key: None,
+            talent_search: SearchSettings::ephemeral(),
+            talent_ai: None,
             screening: None,
             screening_queues: Arc::new(OnceCell::new()),
             offer_emails: Arc::new(OnceCell::new()),
@@ -1159,6 +1171,8 @@ impl PreparedApi {
             lock_timeout: state.lock_timeout,
             repair_batch: config.talent_repair_batch,
         };
+        state.talent_search = config.talent_search.clone();
+        state.talent_ai.clone_from(&talent.ai);
         Ok(Self {
             talent,
             state,
@@ -1299,6 +1313,7 @@ fn served_fake() -> FakeProvider {
     architect::register_fixtures(&fake);
     ats_core::career_site::generate::register_fixtures(&fake);
     ats_core::resumes::fixtures::register_fixtures(&fake);
+    ats_core::ai::fake::talent_search::register_fixtures(&fake);
     fake
 }
 

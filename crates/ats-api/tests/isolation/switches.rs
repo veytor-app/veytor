@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 107] = [
+pub const SWITCH_STEPS: [(&str, &str); 109] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -77,6 +77,14 @@ pub const SWITCH_STEPS: [(&str, &str); 107] = [
     (
         "post",
         "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/export",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/talent-pool/search",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/talent-pool/natural-search",
     ),
     (
         "post",
@@ -1162,6 +1170,14 @@ async fn switch(
             Some(json!({ "name": format!("Switched unit {n} {}", caller.index) })),
             200,
         ),
+        ("post", "/v1/business-units/{business_unit_id}/talent-pool/search") => (
+            Auth::Staff,
+            Some(json!({ "semantic_text": "engineer", "filter": {} })),
+            200,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/talent-pool/natural-search") => {
+            (Auth::Staff, Some(json!({ "query": "engineer" })), 200)
+        }
         ("post", "/v1/business-units/{business_unit_id}/archive")
         | ("post", "/v1/business-units/{business_unit_id}/unarchive")
         | ("post", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/export")
@@ -2411,6 +2427,17 @@ async fn switch(
     // deletion or revocation, the new message and its stored token, or the ended session no
     // longer authenticating. A step that only returned the right status fails here.
     match (method, path) {
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/talent-pool/search"
+            | "/v1/business-units/{business_unit_id}/talent-pool/natural-search",
+        ) => {
+            let logged = rows_where(&app.pool, "audit_logs", "organization_id", &own_id)
+                .await
+                .iter()
+                .any(|row| row["action"] == "talent_pool.searched");
+            assert!(logged, "{what}");
+        }
         (
             "put",
             "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/scorecard-template",

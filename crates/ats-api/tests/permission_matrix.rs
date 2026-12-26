@@ -175,6 +175,18 @@ fn requirement(
             "/v1/business-units",
             Some(json!({ "name": "{n}", "country_code": "US" })),
         ),
+        ("post", "/v1/business-units/{business_unit_id}/talent-pool/search") => (
+            Unit(UnitPermission::CandidatesPiiRead),
+            "POST",
+            "/v1/business-units/{u}/talent-pool/search",
+            Some(json!({ "semantic_text": "engineer", "filter": {} })),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/talent-pool/natural-search") => (
+            Unit(UnitPermission::CandidatesPiiRead),
+            "POST",
+            "/v1/business-units/{u}/talent-pool/natural-search",
+            Some(json!({ "query": "engineer" })),
+        ),
         ("get", "/v1/business-units/{business_unit_id}") => (
             Unit(UnitPermission::BusinessUnitRead),
             "GET",
@@ -1754,6 +1766,11 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                         // A resolution updates an existing request. Other unit-scoped
                         // POSTs create a resource.
                         let expected = match (verb, path.as_str()) {
+                            (
+                                "POST",
+                                "/v1/business-units/{business_unit_id}/talent-pool/search"
+                                | "/v1/business-units/{business_unit_id}/talent-pool/natural-search",
+                            ) => 200,
                             (
                                 "POST",
                                 "/v1/business-units/{business_unit_id}/privacy-requests/{id}/resolve",

@@ -655,7 +655,7 @@ impl CandidateDataProvider for AiAudit {
         &'a self,
         tx: &'a mut TenantTx,
         reference: &'a CandidateRef,
-        _audience: &'a ExportAudience,
+        audience: &'a ExportAudience,
         current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(async move {
@@ -675,6 +675,11 @@ impl CandidateDataProvider for AiAudit {
                 kept
             })
             .map(|(row, outcome)| {
+                let stored = Weights::from_stored(&row.weights);
+                let weights = match audience {
+                    ExportAudience::Candidate(_) => stored.candidate_view(),
+                    ExportAudience::Staff(_) => stored,
+                };
                 let mut evaluation = json!({
                     "id": row.id,
                     "purpose": row.purpose,
@@ -683,7 +688,7 @@ impl CandidateDataProvider for AiAudit {
                     "provider": row.provider,
                     "model": row.model,
                     "prompt_version": row.prompt_version,
-                    "weights": Weights::from_stored(&row.weights),
+                    "weights": weights,
                     "occurred_at": repo::from_micros(row.occurred_at_micros).to_string(),
                 });
                 if let Some(outcome) = outcome {

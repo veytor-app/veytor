@@ -418,6 +418,7 @@ fn audit_entry(entry: AiAuditEntry) -> ComplianceAiAuditEntry {
         provider: entry.provider,
         model: entry.model,
         prompt_version: entry.prompt_version,
+        talent_search: entry.weights.talent_search.map(Into::into),
         weights: entry
             .weights
             .criteria
