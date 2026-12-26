@@ -23,6 +23,7 @@ use rsa::signature::{SignatureEncoding, Signer};
 use rsa::traits::PublicKeyParts;
 use serde_json::json;
 use sha2::Sha256;
+use tokio::sync::{Notify, Semaphore};
 
 const CLIENT_ID: &str = "test-client";
 const CLIENT_SECRET: &str = "test-secret";
@@ -136,6 +137,11 @@ struct FakeOptions {
     userinfo_email: Option<String>,
     userinfo_email_verified: Option<bool>,
     userinfo_sub: Option<String>,
+    /// The key ID of the one key the key endpoint publishes.
+    published_kid: String,
+    jwks_fails: bool,
+    /// The key endpoint answers only once this has a permit.
+    jwks_gate: Option<Arc<Semaphore>>,
     /// The client credentials the token endpoint accepts.
     client_id: String,
     client_secret: String,
@@ -157,6 +163,9 @@ impl Default for FakeOptions {
             userinfo_email: None,
             userinfo_email_verified: None,
             userinfo_sub: None,
+            published_kid: "test-key".to_owned(),
+            jwks_fails: false,
+            jwks_gate: None,
             client_id: CLIENT_ID.to_owned(),
             client_secret: CLIENT_SECRET.to_owned(),
         }
@@ -179,6 +188,8 @@ struct FakeState {
     expected_nonce: Mutex<Option<String>>,
     last_code_verifier: Mutex<Option<String>>,
     counts: Counts,
+    /// Signalled by every request to the key endpoint.
+    jwks_arrived: Notify,
 }
 
 struct FakeIdentityProvider {
@@ -198,6 +209,7 @@ impl FakeIdentityProvider {
             expected_nonce: Mutex::new(None),
             last_code_verifier: Mutex::new(None),
             counts: Counts::default(),
+            jwks_arrived: Notify::new(),
         });
         let router = Router::new()
             .route("/.well-known/openid-configuration", get(discovery))
@@ -276,13 +288,21 @@ async fn discovery(State(state): State<Arc<FakeState>>) -> Response {
 
 async fn jwks(State(state): State<Arc<FakeState>>) -> Response {
     state.counts.jwks.fetch_add(1, Ordering::SeqCst);
+    state.jwks_arrived.notify_one();
+    let options = state.options.lock().unwrap().clone();
+    if let Some(gate) = options.jwks_gate {
+        gate.acquire().await.unwrap().forget();
+    }
+    if options.jwks_fails {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
     let key = &state.key;
     axum::Json(json!({
         "keys": [{
             "kty": "RSA",
             "use": "sig",
             "alg": "RS256",
-            "kid": "test-key",
+            "kid": options.published_kid,
             "n": base64(&key.n().to_bytes_be()),
             "e": base64(&key.e().to_bytes_be()),
         }]
@@ -903,6 +923,112 @@ async fn an_unknown_key_id_refreshes_the_key_set_at_most_once_a_minute() {
         TestFlow::new(&fake).exchange(&provider, now()).await,
         ExchangeError::IdTokenInvalid,
     );
+    assert_eq!(fake.count("jwks"), 2);
+}
+
+#[tokio::test]
+async fn a_failing_key_endpoint_is_asked_at_most_once_a_minute() {
+    let fake = FakeIdentityProvider::start(now()).await;
+    let provider = private_provider();
+    assert!(
+        TestFlow::new(&fake)
+            .exchange(&provider, now())
+            .await
+            .is_ok()
+    );
+    fake.modify(|options| {
+        options.id_token.kid = "unknown-key".to_owned();
+        options.jwks_fails = true;
+    });
+
+    for seconds in [0, 1, 59] {
+        let at = now() + std::time::Duration::from_secs(seconds);
+        rejected(
+            TestFlow::new(&fake).exchange(&provider, at).await,
+            ExchangeError::IdTokenInvalid,
+        );
+    }
+    assert_eq!(fake.count("jwks"), 2);
+
+    let next_minute = now() + std::time::Duration::from_secs(60);
+    rejected(
+        TestFlow::new(&fake).exchange(&provider, next_minute).await,
+        ExchangeError::IdTokenInvalid,
+    );
+    assert_eq!(fake.count("jwks"), 3);
+}
+
+/// A provider with the old key set cached, whose identity provider has since rotated its key
+/// and holds every further key request until the returned gate gets a permit.
+async fn rotated_behind_a_gate() -> (FakeIdentityProvider, OidcProvider, Arc<Semaphore>) {
+    let fake = FakeIdentityProvider::start(now()).await;
+    let provider = private_provider();
+    assert!(
+        TestFlow::new(&fake)
+            .exchange(&provider, now())
+            .await
+            .is_ok()
+    );
+    // Consumes the signal of that first key request.
+    fake.state.jwks_arrived.notified().await;
+    let gate = Arc::new(Semaphore::new(0));
+    fake.modify(|options| {
+        options.id_token.kid = "new-key".to_owned();
+        options.published_kid = "new-key".to_owned();
+        options.jwks_gate = Some(gate.clone());
+    });
+    (fake, provider, gate)
+}
+
+/// Sequential round trips to the fake provider, so that a sign-in started before them has had
+/// the time to reach its own wait.
+async fn round_trips(fake: &FakeIdentityProvider) {
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    for _ in 0..50 {
+        http.get(format!("{}/.well-known/openid-configuration", fake.base))
+            .send()
+            .await
+            .unwrap();
+    }
+}
+
+/// The browser flow whose nonce the fake provider expects is the last one made, so two flows
+/// at once must share one cookie.
+#[tokio::test]
+async fn a_sign_in_during_a_key_refresh_waits_for_its_result() {
+    let (fake, provider, gate) = rotated_behind_a_gate().await;
+    let flow = TestFlow::new(&fake);
+    let first = flow.exchange(&provider, now());
+    let second = async {
+        fake.state.jwks_arrived.notified().await;
+        flow.exchange(&provider, now()).await
+    };
+    let release = async {
+        while fake.count("token") < 3 {
+            tokio::task::yield_now().await;
+        }
+        round_trips(&fake).await;
+        gate.add_permits(10);
+    };
+
+    let (first, second, ()) = tokio::join!(first, second, release);
+
+    assert!(first.is_ok());
+    assert!(second.is_ok());
+    assert_eq!(fake.count("jwks"), 2);
+}
+
+#[tokio::test]
+async fn an_abandoned_sign_in_does_not_abandon_the_key_refresh() {
+    let (fake, provider, gate) = rotated_behind_a_gate().await;
+    let flow = TestFlow::new(&fake);
+    tokio::select! {
+        _ = flow.exchange(&provider, now()) => panic!("the key request is still held"),
+        () = fake.state.jwks_arrived.notified() => {}
+    }
+    gate.add_permits(10);
+
+    assert!(flow.exchange(&provider, now()).await.is_ok());
     assert_eq!(fake.count("jwks"), 2);
 }
 
