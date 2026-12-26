@@ -8,9 +8,7 @@ use crate::jobs::JobLanguage;
 use crate::jobs::guardrail::{Finding, JobGuardrail};
 
 use super::identity_runs::{IdentityRun, identity_runs};
-use super::protected::{
-    ProtectedTerm, blank_protected_terms, protected_terms, without_protected_terms,
-};
+use super::protected::{ProtectedTerm, blank_protected_terms, without_protected_terms};
 use super::skills::skill_key;
 use super::text::{blank, canonical_text, number_runs, without};
 
@@ -61,14 +59,40 @@ fn reduced(text: &str) -> String {
 }
 
 /// [`reduced`] with every removed character left as a space, so that a place in it is a place in
-/// the canonical text: the same words, at their UTF-16 offsets.
-fn blanked(canonical: &str) -> String {
-    until_stable(canonical.to_owned(), |text| {
-        blank_protected_terms(&blank(text, &number_runs(text, true)))
-    })
+/// the canonical text: the same words, at their UTF-16 offsets. With it, the words for sex or age
+/// that were taken out, at those offsets and in order.
+fn blanked(canonical: &str) -> (String, Vec<ProtectedTerm>) {
+    let mut taken = Vec::new();
+    let used = until_stable(canonical.to_owned(), |text| {
+        let (text, found) = blank_protected_terms(&blank(text, &number_runs(text, true)));
+        taken.extend(found);
+        text
+    });
+    taken.sort_by_key(|term| term.start);
+    (used, taken)
 }
 
-fn until_stable(mut text: String, step: impl Fn(&str) -> String) -> String {
+/// The words for sex or age that are left out of `text` when it is used (spec §7.2), each at its
+/// place in `text`. They are what the reduction takes out, so none goes without a finding.
+pub fn left_out_terms(text: &str) -> Vec<ProtectedTerm> {
+    let (_, mut taken) = blanked(&canonical_text(text));
+    if !taken.is_empty() {
+        let places = Places::of(text);
+        for term in &mut taken {
+            (term.start, term.end) = places.submitted(term.start, term.end);
+            term.excerpt = utf16_slice(text, term.start, term.end);
+        }
+    }
+    taken
+}
+
+/// Whether nothing of `text` is left to use once its words for sex or age are out: a skill chip
+/// of this kind is dropped. A text of numbers only holds no such word.
+pub fn only_protected_terms(text: &str) -> bool {
+    reduced(text).is_empty() && !left_out_terms(text).is_empty()
+}
+
+fn until_stable(mut text: String, mut step: impl FnMut(&str) -> String) -> String {
     loop {
         let next = step(&text);
         if next == text {
@@ -101,7 +125,7 @@ fn check(text: &str, country: CountryCode, pointer: &str) -> Vec<Finding> {
     if joined != text {
         found.extend(read(&joined));
     }
-    let used = blanked(&canonical_text(text));
+    let (used, _) = blanked(&canonical_text(text));
     if used != text {
         let mut of_used = read(&used);
         if !of_used.is_empty() {
@@ -255,7 +279,7 @@ pub fn screen(
     let protected = fields
         .iter()
         .flat_map(|(pointer, text)| {
-            protected_terms(text)
+            left_out_terms(text)
                 .into_iter()
                 .map(|term| term.in_field(pointer))
         })
@@ -285,6 +309,7 @@ mod tests {
 
     use super::*;
     use crate::candidates::identity::KeyKind;
+    use crate::jobs::guardrail::matcher::words;
 
     fn br() -> CountryCode {
         CountryCode::parse("BR").unwrap()
@@ -558,6 +583,111 @@ mod tests {
                         .find(|f| f.severity == Severity::Block);
                     prop_assert!(blocked.is_none(), "{text:?} {chip:?} {used:?}");
                 }
+            }
+        }
+    }
+
+    /// Characters the canonical text drops, though the word matcher reads the first three as
+    /// white space.
+    const HIDDEN: [char; 6] = ['\u{B}', '\u{C}', '\u{85}', '\u{1}', '\u{200B}', '\u{FFF9}'];
+
+    #[test]
+    fn a_word_left_out_is_reported_whatever_hides_in_it() {
+        for c in HIDDEN {
+            let word = format!("ma{c}le");
+            let text = format!("\u{1F600} {word} nurse");
+            let query = accepted(&text, &[&word]);
+
+            let embed = query.embed_text.unwrap_or_default();
+            let embed: Vec<&str> = embed.split_whitespace().collect();
+            assert_eq!(embed, ["\u{1F600}", "nurse"], "{c:?}");
+            let found: Vec<_> = query
+                .protected
+                .iter()
+                .map(|t| (t.pointer.as_str(), t.start, t.end, t.excerpt.as_str()))
+                .collect();
+            assert_eq!(
+                found,
+                [
+                    ("/semantic_text", 3, 8, word.as_str()),
+                    ("/filter/skills/0/name", 0, 5, word.as_str()),
+                ],
+                "{c:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn two_words_joined_by_a_dropped_character_are_neither_left_out_nor_reported() {
+        let query = accepted("male\u{6DD}engineer", &[]);
+
+        assert_eq!(query.embed_text.as_deref(), Some("maleengineer"));
+        assert!(query.protected.is_empty());
+    }
+
+    #[test]
+    fn a_chip_is_dropped_when_only_words_for_sex_or_age_leave_it_empty() {
+        for chip in ["male", "ma\u{B}le", "male 12", "young, female"] {
+            assert!(only_protected_terms(chip), "{chip:?}");
+        }
+        for chip in [
+            "4321",
+            "",
+            "female nurse",
+            "women's health",
+            "male\u{6DD}nurse",
+        ] {
+            assert!(!only_protected_terms(chip), "{chip:?}");
+        }
+    }
+
+    fn words_and_hidden_text() -> impl Strategy<Value = String> {
+        let piece = prop_oneof![
+            4 => prop::sample::select(vec![
+                "male", "ma", "le", "female", "young", "jovem", "aprendiz", "women's", "health",
+                "nurse", "1", "12", " ", " ", " ", ",", "-", "+", "\u{1F600}", "e\u{301}",
+                "\u{FF4D}ale",
+            ]),
+            2 => prop::sample::select(vec![
+                "\u{1}", "\u{B}", "\u{C}", "\u{85}", "\u{AD}", "\u{200B}", "\u{6DD}",
+                "\u{FFF9}", "\n",
+            ]),
+        ];
+        prop::collection::vec(piece, 0..14).prop_map(|pieces| pieces.concat())
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: 2048,
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_finding_is_given_exactly_when_a_word_is_taken_out(text in words_and_hidden_text()) {
+            let canonical = canonical_text(&text);
+            let numberless = without(&canonical, &number_runs(&canonical, true));
+            let found = left_out_terms(&text);
+            let all_words = |text: &str| words(text).into_iter().map(|w| w.text).collect::<Vec<_>>();
+            let not_numbers = |mut list: Vec<String>| {
+                list.retain(|w| !w.chars().any(char::is_numeric));
+                list
+            };
+            // Every word of the canonical text that is no number is either used or reported.
+            let used = all_words(&blanked(&canonical).0);
+            prop_assert_eq!(
+                not_numbers(used.clone()).len() + found.len(),
+                not_numbers(all_words(&numberless)).len(),
+                "{:?}",
+                &text
+            );
+            let reduced = reduced(&text);
+            if !reduced.is_empty() {
+                prop_assert_eq!(all_words(&reduced), used, "{:?}", &text);
+            }
+            for term in found {
+                prop_assert_eq!(&term.excerpt, &utf16_slice(&text, term.start, term.end));
+                prop_assert!(!term.excerpt.is_empty(), "{:?}", &text);
             }
         }
     }

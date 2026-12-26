@@ -914,6 +914,17 @@ async fn a_word_for_sex_or_age_does_not_search() {
         "talent_search.query_blocked"
     );
 
+    for text in ["ma\u{B}le", "male 12"] {
+        let body = json!({ "semantic_text": text, "filter": {} });
+        let response = search(&app, &acme, &acme.owner_token, body).await;
+
+        assert_eq!(response.status, 422, "{text:?}: {}", response.text);
+        assert_eq!(
+            response.json()["errors"][0]["rule_id"],
+            "talent_search.protected_term"
+        );
+    }
+
     // A chip stays a filter: the words leave the ranked text only.
     let chip = search(
         &app,

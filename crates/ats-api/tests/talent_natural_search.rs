@@ -509,3 +509,50 @@ async fn a_query_of_only_such_words_is_blocked() {
     assert!(setup.embedded().is_empty());
     assert_eq!(setup.audit_rows().await, 0);
 }
+
+#[tokio::test]
+async fn a_word_with_a_hidden_character_in_the_query_is_reported_and_its_chip_dropped() {
+    let setup = setup(1).await;
+    let query = "ma\u{B}le rust";
+    // The provider receives the canonical query, so it answers with the word as it shows.
+    setup.script(answer(
+        "male rust",
+        json!({ "skills": [{ "name": "male" }, { "name": "male 12" }, { "name": "rust" }] }),
+    ));
+
+    let body = setup.answered(query).await;
+
+    assert_eq!(
+        body["interpretation"]["filter"]["skills"],
+        json!([{ "name": "rust" }])
+    );
+    let findings = body["result"]["findings"].as_array().expect("findings");
+    for (pointer, excerpt) in [("/query", "ma\u{B}le"), ("/semantic_text", "male")] {
+        let finding = findings
+            .iter()
+            .find(|f| f["code"] == "talent_search.protected_term" && f["pointer"] == pointer)
+            .unwrap_or_else(|| panic!("no finding on {pointer}: {body}"));
+        assert_eq!(finding["excerpt"], excerpt);
+    }
+    assert_eq!(setup.embedded(), ["rust"]);
+}
+
+#[tokio::test]
+async fn a_query_of_only_a_disguised_or_numbered_word_is_blocked() {
+    let setup = setup(1).await;
+
+    // The provider receives the canonical query, so it answers with the word as it shows.
+    for (query, chip, end) in [("ma\u{B}le", "male", 5), ("male 12", "male 12", 4)] {
+        setup.script(answer("", json!({ "skills": [{ "name": chip }] })));
+
+        let response = setup.ask(query).await;
+
+        assert_eq!(error_codes(&response), ["talent_search.query_blocked"]);
+        let error = response.json()["errors"][0].clone();
+        assert_eq!(error["pointer"], "/query", "{query:?}");
+        assert_eq!(error["rule_id"], "talent_search.protected_term");
+        assert_eq!((&error["start"], &error["end"]), (&json!(0), &json!(end)));
+    }
+    assert!(setup.embedded().is_empty());
+    assert_eq!(setup.audit_rows().await, 0);
+}

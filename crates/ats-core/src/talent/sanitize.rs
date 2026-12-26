@@ -195,6 +195,21 @@ fn in_segment(path: &str) -> Option<usize> {
     None
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The characters the URL scan of this thread has visited.
+    static VISITED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts, in tests only, what a scan of a path, a query or a handle visits.
+#[cfg(test)]
+fn visit(part: &str) {
+    VISITED.with(|visited| visited.set(visited.get() + part.chars().count()));
+}
+
+#[cfg(not(test))]
+fn visit(_: &str) {}
+
 /// Many hosts can share one path and one query, so each end is found once and the work stays
 /// linear in the length of the text.
 pub(super) fn linkedin_urls(text: &str) -> Vec<Contact> {
@@ -218,11 +233,16 @@ pub(super) fn linkedin_urls(text: &str) -> Vec<Contact> {
                 + leading_len(&text[path_from..], |c| {
                     in_handle(c) || matches!(c, '/' | '.')
                 });
+            visit(&text[path_from..path_end]);
             let read = |end: usize| {
                 let url_end = text[..end]
                     .trim_end_matches(|c: char| !c.is_alphanumeric() && c != '/')
                     .len();
                 let rest = &text[path_end..url_end.max(path_end)];
+                // The punctuation trimmed, then what is left read once for each search.
+                visit(&text[url_end..end]);
+                visit(rest);
+                visit(rest);
                 UrlTail {
                     end,
                     url_end,
@@ -238,10 +258,13 @@ pub(super) fn linkedin_urls(text: &str) -> Vec<Contact> {
                         + leading_len(&text[path_end..], |c| {
                             !c.is_whitespace() && !",;|<>()\"'".contains(c)
                         });
+                    visit(&text[path_end..end]);
                     query = read(end);
                 }
                 query
             };
+            // The trailing slashes trimmed off the path.
+            visit(&text[path_from..path_end]);
             path = PathRun {
                 end: path_end,
                 head_end: text[..tail.url_end.min(path_end)]
@@ -257,6 +280,7 @@ pub(super) fn linkedin_urls(text: &str) -> Vec<Contact> {
             Some(section) if section.is_none_or(|section| section >= path_from) => section,
             _ => {
                 let section = in_segment(&text[path_from..path.end]).map(|i| path_from + i);
+                visit(&text[path_from..section.unwrap_or(path.end)]);
                 path.in_segment = Some(section);
                 section
             }
@@ -270,6 +294,11 @@ pub(super) fn linkedin_urls(text: &str) -> Vec<Contact> {
         let head = &text[from..path.head_end.max(from)];
         let has_scheme = text[from..at].contains("://");
         let after = |last: Option<usize>| last.is_some_and(|last| last >= path.end);
+        #[cfg(test)]
+        text[path_from..path.head_end.max(path_from)]
+            .split('/')
+            .take(4)
+            .for_each(visit);
         let canonical = if after(path.tail.last_control)
             || (!has_scheme && after(path.tail.last_scheme))
             || text[path_from..path.head_end.max(path_from)]
@@ -278,10 +307,13 @@ pub(super) fn linkedin_urls(text: &str) -> Vec<Contact> {
                 .is_some()
         {
             None
-        } else if has_scheme {
-            normalize_linkedin_url(head).ok()
         } else {
-            normalize_linkedin_url(&format!("https://{head}")).ok()
+            visit(head);
+            if has_scheme {
+                normalize_linkedin_url(head).ok()
+            } else {
+                normalize_linkedin_url(&format!("https://{head}")).ok()
+            }
         };
         // A profile URL goes with its handle even when it does not normalize.
         if handle.is_none() && canonical.is_none() {
@@ -291,6 +323,7 @@ pub(super) fn linkedin_urls(text: &str) -> Vec<Contact> {
         let written = handle
             .filter(|_| path.handle_added != section)
             .map(|rest| &rest[..leading_len(rest, in_handle)]);
+        visit(written.unwrap_or_default());
         if written.is_some() {
             path.handle_added = section;
         }
@@ -521,6 +554,7 @@ mod tests {
                     !c.is_whitespace() && !",;|<>()\"'".contains(c)
                 });
             }
+            visit(&text[path_from..end]);
             let url = text[from..end].trim_end_matches(|c: char| !c.is_alphanumeric() && c != '/');
             let written = text[path_from..end]
                 .split(['?', '#'])
@@ -625,10 +659,11 @@ mod tests {
             ("linkedin.com/in/x?", "linkedin.com/&linkedin.com/?"),
         ] {
             let text = format!("{start}{}", repeated.repeat(200_000 / repeated.len()));
-            let began = std::time::Instant::now();
+            VISITED.set(0);
             linkedin_urls(&text);
-            let took = began.elapsed();
-            assert!(took.as_secs() < 10, "{repeated}: {took:?}");
+            let visited = VISITED.get();
+            let chars = text.chars().count();
+            assert!(visited <= 8 * chars, "{repeated}: {visited} of {chars}");
         }
     }
 

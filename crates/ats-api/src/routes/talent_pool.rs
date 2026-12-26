@@ -22,10 +22,8 @@ use ats_core::talent::page::{
     Contact, Hit, LocationFilter, Page, PageRequest, PayFilter, SearchError, SearchFilter,
     SemanticUse, TalentSearch, take_natural_search,
 };
-use ats_core::talent::protected::{
-    PROTECTED_TERM, ProtectedTerm, protected_terms, without_protected_terms,
-};
-use ats_core::talent::query::{Refusal, screen_plain_words};
+use ats_core::talent::protected::{PROTECTED_TERM, ProtectedTerm};
+use ats_core::talent::query::{Refusal, left_out_terms, only_protected_terms, screen_plain_words};
 use ats_core::talent::query_embedding::QueryEmbeddings;
 
 use crate::app::AppState;
@@ -225,14 +223,14 @@ pub async fn search_talent_pool_in_plain_words(
     let held = Arc::new(HeldQuery::new(canonical));
     let mut interpretation = translate(&state, &scope, country, gateway, held, &request_id).await?;
     // Found in the words as typed, so the recruiter is told also of one the model left out.
-    let typed: Vec<ProtectedTerm> = protected_terms(&request.query)
+    let typed: Vec<ProtectedTerm> = left_out_terms(&request.query)
         .into_iter()
         .map(|term| term.in_field("/query"))
         .collect();
     // A chip of only such words is dropped (spec §7.3 step 4).
     interpretation
         .skills
-        .retain(|name| !without_protected_terms(name).is_empty());
+        .retain(|name| !only_protected_terms(name));
 
     let structured = TalentSearchRequest {
         semantic_text: interpretation.semantic_text.clone(),
@@ -241,8 +239,7 @@ pub async fn search_talent_pool_in_plain_words(
         limit: request.limit,
     };
     let filter = normalized(&structured, country, scope.business_unit.distance_unit)?;
-    if !typed.is_empty() && without_protected_terms(&request.query).is_empty() && filter.is_empty()
-    {
+    if only_protected_terms(&request.query) && filter.is_empty() {
         return Err(refusal(SearchError::OnlyProtectedTerms(typed), &state));
     }
     let page = service(&state)

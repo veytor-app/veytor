@@ -106,13 +106,11 @@ pub fn without_protected_terms(text: &str) -> String {
     }
 }
 
-/// `text` with those words left as spaces, its offsets kept.
-pub(super) fn blank_protected_terms(text: &str) -> String {
-    let ranges: Vec<Range<usize>> = protected_terms(text)
-        .into_iter()
-        .map(|term| term.bytes)
-        .collect();
-    super::text::blank(text, &ranges)
+/// `text` with those words left as spaces, its offsets kept, and the words taken out.
+pub(super) fn blank_protected_terms(text: &str) -> (String, Vec<ProtectedTerm>) {
+    let found = protected_terms(text);
+    let ranges: Vec<Range<usize>> = found.iter().map(|term| term.bytes.clone()).collect();
+    (super::text::blank(text, &ranges), found)
 }
 
 #[cfg(test)]
