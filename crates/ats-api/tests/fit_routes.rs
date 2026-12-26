@@ -821,13 +821,15 @@ async fn the_end_of_the_scoring_consent_tells_every_open_board() {
         let (job, application) = f.second_application().await;
         f.evaluate().await;
         assert!(f.card_fit().await["score"].is_string(), "{end:?}");
-        assert_eq!(f.all_changed().await, 0);
+        // The first score of the card told the boards of its job.
+        assert_eq!(f.changed(f.job, f.application).await, 1, "{end:?}");
+        assert_eq!(f.all_changed().await, 1, "{end:?}");
 
         assert!(f.end(end, Purpose::AiScoring).await, "{end:?}");
 
-        assert_eq!(f.changed(f.job, f.application).await, 1, "{end:?}");
+        assert_eq!(f.changed(f.job, f.application).await, 2, "{end:?}");
         assert_eq!(f.changed(job, application).await, 1, "{end:?}");
-        assert_eq!(f.all_changed().await, 2, "{end:?}");
+        assert_eq!(f.all_changed().await, 3, "{end:?}");
         assert!(f.card_fit().await["score"].is_null(), "{end:?}");
         if matches!(end, End::HeldErasure) {
             assert_eq!(f.queued_purges().await, 1);

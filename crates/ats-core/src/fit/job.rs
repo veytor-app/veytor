@@ -32,6 +32,7 @@ use crate::candidates::identity::DigestKeys;
 use crate::country_packs::Purpose;
 use crate::db::DbError;
 use crate::ids::{AiAuditEntryId, BusinessUnitId, CandidateId, ConsentId, JobId, OrganizationId};
+use crate::pipeline::events::{self, EventKind, NewEvent};
 use crate::privacy::ai_audit::{
     self, NewScoreEntry, ScoreComponents, ScoreEmbeddings, WeightedCriterion, Weights,
 };
@@ -1220,6 +1221,17 @@ impl FitJobs {
         };
         if !write(tx, call, &job, grant, &digest, &score, record).await? {
             return Ok(Stored::Superseded);
+        }
+        // Only the first score of a card reaches the open boards (spec §7.10): a later one would
+        // send one event per application of a large job. A first one is always an insert.
+        if plan.stored.is_none() {
+            events::record(
+                tx,
+                target.unit,
+                JobId::from_uuid(plan.job_id),
+                NewEvent::new(EventKind::CandidatesChanged).applications([target.application]),
+            )
+            .await?;
         }
         self.audit(tx, record, call, proof, embeddings, &score)
             .await?;

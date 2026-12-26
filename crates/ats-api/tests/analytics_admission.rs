@@ -306,6 +306,37 @@ async fn a_refusal_that_needs_no_database_does_not_wait() {
             "/v1/analytics/drilldown?dashboard=executive",
             400,
         ),
+        // An unknown widget, then a bar or a measure that does not fit its widget.
+        (
+            member.as_str(),
+            "/v1/analytics/drilldown?dashboard=executive&widget=nothing&bar=applied",
+            400,
+        ),
+        (
+            member.as_str(),
+            "/v1/analytics/drilldown?dashboard=executive&widget=funnel&bar=nothing",
+            400,
+        ),
+        (
+            member.as_str(),
+            "/v1/analytics/drilldown?dashboard=executive&widget=funnel&bar=hired&measure=moved_on",
+            400,
+        ),
+        (
+            member.as_str(),
+            "/v1/analytics/drilldown?dashboard=executive&widget=funnel&bar=applied&measure=hires",
+            400,
+        ),
+        (
+            member.as_str(),
+            "/v1/analytics/drilldown?dashboard=sourcing&widget=sources&bar=nothing&measure=hires",
+            400,
+        ),
+        (
+            member.as_str(),
+            "/v1/analytics/drilldown?dashboard=jobs_funnel&widget=jobs&bar=nothing&measure=hires",
+            400,
+        ),
     ] {
         let response = gate.get(session, path).await.unwrap();
         assert_eq!(response.status, status, "{path}: {}", response.text);

@@ -38,6 +38,8 @@ use sqlx::PgPool;
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+#[path = "fit_evaluation/board_events.rs"]
+mod board_events;
 #[path = "fit_evaluation/claims.rs"]
 mod claims;
 
