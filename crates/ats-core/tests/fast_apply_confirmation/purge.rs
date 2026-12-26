@@ -330,29 +330,37 @@ async fn failures_in_two_batches_do_not_keep_the_others() {
 /// the next run after one attempt, and the other organizations go on.
 #[tokio::test]
 async fn a_lost_connection_or_a_lock_timeout_stops_only_that_organization() {
-    for fault in [
-        "PERFORM pg_terminate_backend(pg_backend_pid());",
-        "RAISE EXCEPTION USING ERRCODE = 'lock_not_available';",
-    ] {
+    const TERMINATE: &str = "PERFORM pg_terminate_backend(pg_backend_pid());";
+    const LOCK: &str = "RAISE EXCEPTION USING ERRCODE = 'lock_not_available';";
+    const DELETE: (&str, &str) = ("DELETE ON application_submissions", "OLD");
+    // The purge queues the deletion of each upload, which can fail the same way.
+    const QUEUE: (&str, &str) = ("INSERT ON object_deletions", "NEW");
+    for (fault, (event, row)) in [(TERMINATE, DELETE), (LOCK, DELETE), (LOCK, QUEUE)] {
         let fixture = fixture().await;
         let neighbor = fixture.neighbor().await;
-        expired_submissions(&fixture, 3).await;
-        neighbor.submit("Other Person", 'b').await;
-        neighbor.clock.advance(HOUR * 49);
+        // The purge takes organizations in ID order: fail the first one.
+        let (failing, other) = if fixture.org.as_uuid() < neighbor.org.as_uuid() {
+            (&fixture, &neighbor)
+        } else {
+            (&neighbor, &fixture)
+        };
+        expired_submissions(failing, 3).await;
+        other.submit("Other Person", 'b').await;
+        other.clock.advance(HOUR * 49);
         // A sequence keeps its value when the transaction rolls back.
         fixture.run("CREATE SEQUENCE test_attempts").await;
         fixture
             .run(&format!(
                 "CREATE FUNCTION test_fault() RETURNS trigger LANGUAGE plpgsql AS $$
-                 BEGIN PERFORM nextval('test_attempts'); {fault} RETURN OLD; END $$"
+                 BEGIN PERFORM nextval('test_attempts'); {fault} RETURN {row}; END $$"
             ))
             .await;
         fixture
             .run(&format!(
-                "CREATE TRIGGER test_fault BEFORE DELETE ON application_submissions
-                 FOR EACH ROW WHEN (OLD.organization_id = '{}')
+                "CREATE TRIGGER test_fault BEFORE {event}
+                 FOR EACH ROW WHEN ({row}.organization_id = '{}')
                  EXECUTE FUNCTION test_fault()",
-                fixture.org.as_uuid()
+                failing.org.as_uuid()
             ))
             .await;
 
@@ -432,6 +440,30 @@ async fn a_failed_submission_logs_the_purge_whose_row_it_is_and_the_sqlstate() {
         assert!(line.contains(&part), "{part}: {line}");
     }
     // The text of the database's error, which the trigger raises.
+    assert!(!log.contains("refused by the test"), "{log}");
+
+    // The same when the queued deletion of its upload is what fails.
+    repair(&fixture, "application_submissions").await;
+    fixture
+        .run(
+            "CREATE TRIGGER test_refuse BEFORE INSERT ON object_deletions
+             FOR EACH ROW EXECUTE FUNCTION test_refuse()",
+        )
+        .await;
+    record_warnings();
+
+    assert!(
+        purge::expired(&fixture.pool, fixture.clock_now())
+            .await
+            .is_err()
+    );
+
+    let log = warnings();
+    let line = log
+        .lines()
+        .find(|line| line.contains(&format!("submission_id={}", ids[0])))
+        .unwrap_or_else(|| panic!("{log}"));
+    assert!(line.contains("sqlstate=\"P0001\""), "{line}");
     assert!(!log.contains("refused by the test"), "{log}");
 }
 
