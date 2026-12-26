@@ -103,8 +103,9 @@ pub async fn expect_confirmation(
     insert(tx, REQUEST_CONFIRMATION, request, unit, candidate, now).await
 }
 
-/// In the transaction that resolves a request: its confirmation is no longer owed, so
-/// "received" never follows "resolved".
+/// In the transaction that resolves a request: its confirmation is no longer owed, so no
+/// confirmation send starts after the resolution. One that is already being sent can still
+/// arrive after "resolved".
 pub async fn forget_confirmation(tx: &mut TenantTx, request: Uuid) -> Result<(), DbError> {
     take(tx, REQUEST_CONFIRMATION, request).await?;
     Ok(())

@@ -124,7 +124,11 @@ ORDER BY lower(display_name), id"
 
 const RECORD_SIGN_IN: &str = "\
 UPDATE users
-SET last_sign_in_at = GREATEST(last_sign_in_at, to_timestamp($3::float8 / 1000000)),
+SET last_sign_in_at = CASE
+        WHEN last_sign_in_at > to_timestamp($3::float8 / 1000000) + interval '5 minutes'
+        THEN to_timestamp($3::float8 / 1000000)
+        ELSE GREATEST(last_sign_in_at, to_timestamp($3::float8 / 1000000))
+    END,
     password_hash = COALESCE($4, password_hash)
 WHERE /*tenant*/organization_id = $1 AND id = $2";
 
@@ -233,6 +237,10 @@ pub async fn list(tx: &mut TenantTx, status: Option<UserStatus>) -> Result<Vec<U
 
 /// Records a successful sign-in at `at` and, when `new_password_hash` is set, replaces the
 /// stored hash (a rehash with the current parameters). Returns whether the user was found.
+///
+/// The later of the stored time and `at` is kept, so that sign-ins that finish in reverse order
+/// keep the later one. A stored time more than 5 minutes after `at` is replaced: a server whose
+/// clock ran ahead stored it.
 pub async fn record_sign_in(
     tx: &mut TenantTx,
     id: UserId,

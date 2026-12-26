@@ -78,6 +78,18 @@ pub async fn search_talent_pool(
     ApiJson(request): ApiJson<TalentSearchRequest>,
 ) -> Result<Json<TalentSearchResult>, ApiError> {
     scope.ctx.require_user_session()?;
+    let found = search_unit(&state, &scope, request, trace_id(&request_id)).await?;
+    Ok(Json(found))
+}
+
+/// The search of one unit as `scope`'s caller, for the route and `ats_search_talent_pool`. The
+/// caller has already made sure that the principal is a user.
+pub(crate) async fn search_unit(
+    state: &AppState,
+    scope: &BusinessUnitScope,
+    request: TalentSearchRequest,
+    request_id: &str,
+) -> Result<TalentSearchResult, ApiError> {
     let unit = scope.business_unit.id;
     scope
         .ctx
@@ -109,12 +121,12 @@ pub async fn search_talent_pool(
             filter: &filter,
             cursor: request.cursor.as_deref(),
             limit: request.limit.unwrap_or(DEFAULT_LIMIT),
-            request_id: trace_id(&request_id).to_owned(),
-            trace_id: TraceId::parse(trace_id(&request_id)),
+            request_id: request_id.to_owned(),
+            trace_id: TraceId::parse(request_id),
         })
         .await
-        .map_err(|error| refusal(error, &state))?;
-    Ok(Json(result(&scope, &state, &filter, page)))
+        .map_err(|error| refusal(error, state))?;
+    Ok(result(scope, state, &filter, page))
 }
 
 /// The filter in the form the statement, the cursor and the audit digest read.

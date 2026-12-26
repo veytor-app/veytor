@@ -7,8 +7,9 @@ use std::time::Duration;
 use ats_core::ai::{BoxFuture, Clock, ManualClock, SystemClock};
 use ats_core::db;
 use ats_core::fast_apply::upload::{
-    self, Admission, AdmissionConfigError, AdmissionSettings, Limits, Permit, UPLOAD_WAIT, Upload,
-    UploadError, WAITING_PLACES, WAITING_PLACES_PER_ORGANIZATION,
+    self, Admission, AdmissionConfigError, AdmissionSettings, Limits, Permit, STAFF_WAITING_PLACES,
+    STAFF_WAITING_PLACES_PER_ORGANIZATION, UPLOAD_WAIT, Upload, UploadError, WAITING_PLACES,
+    WAITING_PLACES_PER_ORGANIZATION,
 };
 use ats_core::ids::{BusinessUnitId, OrganizationId};
 use ats_core::secret::Secret;
@@ -399,4 +400,77 @@ fn startup_refuses_a_configuration_that_could_starve_the_pool() {
     let mut greedy = settings();
     greedy.upload.per_organization = 2;
     assert_eq!(greedy.validate(7), Err(AdmissionConfigError::CapTooHigh));
+}
+
+/// Sends a staff upload that has to wait, and returns once it holds a waiting place.
+async fn queued_staff(
+    admission: &Arc<Admission>,
+    organization: OrganizationId,
+) -> JoinHandle<Option<Permit>> {
+    let before = admission.waiting_staff();
+    let shared = admission.clone();
+    let request =
+        tokio::spawn(async move { shared.acquire_staff(organization, UPLOAD_WAIT).await });
+    while admission.waiting_staff() == before {
+        assert!(!request.is_finished(), "the request did not wait");
+        tokio::task::yield_now().await;
+    }
+    request
+}
+
+#[tokio::test(start_paused = true)]
+async fn public_applications_leave_staff_their_own_places_in_one_line() {
+    let admission = one_each(3);
+    let organization = OrganizationId::new();
+    let held = admission.try_acquire(organization).unwrap();
+    let mut public = Vec::new();
+    for _ in 0..WAITING_PLACES_PER_ORGANIZATION {
+        public.push(queued(&admission, organization).await);
+    }
+    let staff = queued_staff(&admission, organization).await;
+    let started = Instant::now();
+
+    // An organization under its cap is not delayed by this queue.
+    let other = admission
+        .acquire_staff(OrganizationId::new(), UPLOAD_WAIT)
+        .await;
+    assert!(other.is_some());
+    // First come, first served: the staff upload is behind the applications before it.
+    drop(held);
+    for application in public {
+        let permit = application.await.unwrap();
+        assert!(permit.is_some());
+        assert!(!staff.is_finished(), "the staff upload overtook the line");
+    }
+    assert!(staff.await.unwrap().is_some());
+    assert_eq!(started.elapsed(), Duration::ZERO);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_staff_upload_over_its_places_is_refused_at_once_and_a_wait_ends() {
+    let admission = one_each(3);
+    let organizations: Vec<_> = (0..3).map(|_| OrganizationId::new()).collect();
+    let _held: Vec<_> = organizations
+        .iter()
+        .map(|&organization| admission.try_acquire(organization).unwrap())
+        .collect();
+    let started = Instant::now();
+    let mut waiting = Vec::new();
+    for _ in 0..STAFF_WAITING_PLACES_PER_ORGANIZATION {
+        waiting.push(queued_staff(&admission, organizations[0]).await);
+    }
+    let own = admission.acquire_staff(organizations[0], UPLOAD_WAIT).await;
+    for _ in 0..STAFF_WAITING_PLACES_PER_ORGANIZATION {
+        waiting.push(queued_staff(&admission, organizations[1]).await);
+    }
+    assert_eq!(admission.waiting_staff(), STAFF_WAITING_PLACES);
+    let shared = admission.acquire_staff(organizations[2], UPLOAD_WAIT).await;
+
+    assert!(own.is_none() && shared.is_none());
+    assert_eq!(started.elapsed(), Duration::ZERO);
+    for request in waiting {
+        assert!(request.await.unwrap().is_none());
+    }
+    assert_eq!(started.elapsed(), UPLOAD_WAIT);
+    assert_eq!(admission.waiting_staff(), 0);
 }
