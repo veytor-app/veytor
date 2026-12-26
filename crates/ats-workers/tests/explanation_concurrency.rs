@@ -159,6 +159,7 @@ async fn scored(
         organization_id: org_id,
         business_unit_id: unit_id,
         application_id: application,
+        in_bulk: false,
     })
     .await
     .expect("the evaluation");
