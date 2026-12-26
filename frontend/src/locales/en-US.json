@@ -3621,6 +3621,10 @@
       "forbidden": "Your role does not allow this search.",
       "failed": "The search could not be completed. Try again."
     },
+    "otherUnit": {
+      "named": "This search belongs to the business unit {{name}}. Switch to that unit to run it.",
+      "unnamed": "This search belongs to another business unit. Switch to that unit to run it."
+    },
     "membership": {
       "title": "Talent pool",
       "in": "In the talent pool",
