@@ -193,7 +193,9 @@ pub trait ResumeQueue: Send + Sync {
     ) -> EnqueuedIfAbsent<'a>;
 
     /// The children of one batch of a fan-out, each with its key, in one statement: the batch
-    /// holds the job gate. A live task with the same key absorbs its child.
+    /// holds the job gate. A live task with the same key absorbs its child, and so does a child of
+    /// the same application that was never started, whatever its versions: the key's first part
+    /// is the application.
     fn rescore_applications<'a>(
         &'a self,
         connection: &'a mut PgConnection,

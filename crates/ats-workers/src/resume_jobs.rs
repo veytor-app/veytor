@@ -455,7 +455,7 @@ impl ResumeQueue for ResumeQueues {
     ) -> Enqueued<'a> {
         Box::pin(async move {
             self.rescore_application
-                .enqueue_if_absent_multi_using(connection, children)
+                .enqueue_unless_unstarted_multi_using(connection, children)
                 .await
                 .map_err(queue_error)?;
             Ok(())
