@@ -250,6 +250,43 @@ async fn a_key_creation_that_ends_before_the_password_comparison_keeps_earlier_f
     assert_eq!(owner_sign_in(&app, "acme-early-throttle").await, 429);
 }
 
+/// Once the password matched, the account's earlier failures are forgotten, whether the key is
+/// then created or refused.
+#[tokio::test]
+async fn a_correct_password_on_key_creation_clears_earlier_failures() {
+    let app = AuthApp::new().await;
+    for (slug, keys_before, status) in [("acme-cleared-refused", 5, 409), ("acme-cleared", 0, 201)]
+    {
+        let acme = org(&app, slug).await;
+        for _ in 0..keys_before {
+            new_key(&app, &acme.session).await;
+        }
+        let fail = async || {
+            for _ in 1..ATTEMPTS {
+                let body = json!({
+                    "name": "guessed",
+                    "expires_at": in_days(&app, 30),
+                    "current_password": "not this one at all",
+                });
+                let refused = call(
+                    &app.router,
+                    "POST",
+                    "/v1/me/mcp-keys",
+                    &acme.session,
+                    Some(body),
+                )
+                .await;
+                assert_eq!(refused.status, 401, "{slug}: {}", refused.text);
+            }
+        };
+        fail().await;
+        let matched = create_key(&app, &acme.session, "matched").await;
+        assert_eq!(matched.status, status, "{slug}: {}", matched.text);
+        fail().await;
+        assert_eq!(owner_sign_in(&app, slug).await, 200, "{slug}");
+    }
+}
+
 #[tokio::test]
 async fn a_wrong_password_on_key_creation_is_a_failed_sign_in() {
     let app = AuthApp::new().await;

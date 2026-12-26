@@ -3,8 +3,9 @@
 //! The minimum notice version a grant must carry is a property of a country and a purpose. It
 //! lives in the `consent_notice_minimums` reference table: each process upserts its Country
 //! Pack's values at startup, with `GREATEST`, so a minimum only ever rises.
-//! [`effective_min_notice_versions`] is the one Rust definition: the greater of the table's value
-//! for the unit's country and this process's pack. It equals the SQL predicate
+//! [`country_min_notice_versions`] is the one Rust definition: the greater of the table's value
+//! for a country and this process's pack. [`effective_min_notice_versions`] applies it to a
+//! unit's country. It equals the SQL predicate
 //! `talvoro_consent_active`
 //! (migration `20261228000100_consent_notice_minimums.sql`), which reads the table alone
 //! because every process writes its pack before it serves.
