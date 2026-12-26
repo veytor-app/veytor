@@ -368,7 +368,7 @@ The portal is public, at `/privacy/{organization_slug}`, outside the app shell. 
 | :--- | :--- | :--- | :--- |
 | `GET /v1/portal/capabilities` | `?organization_slug` | `200 { phone_sign_in, phone_form }` | `422` |
 | `POST /v1/portal/links` | `{ organization_slug, email }` | `202`, always the same body | `403 csrf-rejected`, `422`, `429 rate-limited` (per IP) |
-| `POST /v1/portal/codes` (I3) | `{ organization_slug, phone, phone_country_code?, locale? }` | `202 { challenge_token }`, always the same shape | `403 csrf-rejected`, `422`, `429 rate-limited` (per IP) |
+| `POST /v1/portal/codes` (I3) | `{ organization_slug, phone, phone_country_code?, locale? }` | `202 { challenge_token }`, always the same shape | `403 csrf-rejected`, `422` |
 | `POST /v1/portal/codes/verify` (I3) | `{ challenge_token, code }` | `200 PortalMe` with `Set-Cookie: __Host-talvoro_portal` (one candidate holds the number), or `200 { units: [ { business_unit_name, selection_token } ] }` and no cookie (several units) | `403 csrf-rejected`, `422 code.invalid` |
 | `POST /v1/portal/codes/select` (I3) | `{ selection_token }` | `200 PortalMe`, `Set-Cookie: __Host-talvoro_portal` | `400 invalid-token`, `403 csrf-rejected` |
 | `POST /v1/portal/codes/recover` (I3) | `{ handle, code }` | `200 PortalMe`, `Set-Cookie: __Host-talvoro_portal` (always one candidate, never a unit list) | `403 csrf-rejected`, `422 code.invalid`, `429 rate-limited` (per IP) |
@@ -966,7 +966,7 @@ ADR 0004 (`docs/adr/0004-consent-erasure-and-ai-audit.md`, merged on `main` on 2
 | A4 | Append-only enforcement. | Row and `TRUNCATE` triggers on all three tables, `SELECT` and `INSERT` only for a separate API role, a startup warning, and a schema test. Stated limit: a table owner can disable triggers; the AI audit chain detects that, the ledger and the compliance trail are not chained in this epic (§4). | S3, S5 |
 | A5 | Candidate portal authentication. | `portal_links` and `portal_sessions`, named system-scope functions for link candidates, a single-statement single-use redeem, and session lookup; `PortalContext` reads only `__Host-talvoro_portal` and refuses Bearer; `ats-core` mints the tenant scope (§5.7, §7.3). | S3 |
 | A6 | Atomic erasure. | A `CandidateDataProvider` registry checked by a schema test (only `privacy_consents` exempt); one transaction with the providers' erase, the withdrawals, the `object_deletions` outbox, and the `privacy.delete_objects` job enqueued in it; IDs-only payloads (§7.6). | S6, S7 |
-| A7 | The retention sweeper. | One `privacy.sweep_organization` job per organization with due work; batches of 100 with `FOR UPDATE SKIP LOCKED` selected by state, each committed on its own; the same erasure function as a request; re-enqueues stale outbox rows (§7.8). | S7 |
+| A7 | The retention sweeper. | One `privacy.sweep_organization` job per organization with due work; rows selected by state with `FOR UPDATE SKIP LOCKED`, at most 100 candidates per transaction for grant expiry and exactly one per erasure, each committed on its own; the same erasure function as a request; re-enqueues stale outbox rows (§7.8). | S7 |
 | A8 | The compliance export seam. | A `ComplianceExporter` trait in `Extensions`; the route and its permission in `ats-api`; data from public `ats-core` `privacy::reports::*`; the Enterprise side only assembles the document (§7.9). | S10 |
 
 ### 11.2a Answered by ADR 0010 (revision 7)
