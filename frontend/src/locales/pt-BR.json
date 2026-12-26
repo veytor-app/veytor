@@ -1431,7 +1431,8 @@
         "unsupported": "Envie um arquivo PDF, DOCX, JPEG ou PNG.",
         "tooLarge": "O arquivo é maior que 10 MB.",
         "anonymized": "Este candidato foi anonimizado, então nenhum arquivo pode ser adicionado.",
-        "unknownOutcome": "Não sabemos se o currículo foi enviado. Confira o currículo aqui antes de enviá-lo novamente."
+        "unknownOutcome": "Não sabemos se o currículo foi enviado. Confira o currículo aqui antes de enviá-lo novamente.",
+        "keptChoice": "O arquivo foi enviado. O currículo escolhido para esta candidatura continua sendo o que está em uso."
       },
       "status": {
         "pending": "Em análise",
@@ -3226,7 +3227,10 @@
       "send": "Receber código por SMS",
       "error": "Não foi possível entrar. Confira os dados e tente novamente.",
       "description": "Use o telefone informado na candidatura. Se ele estiver cadastrado, você receberá um código de seis dígitos.",
-      "unavailable": "O acesso por telefone está indisponível."
+      "unavailable": "O acesso por telefone está indisponível.",
+      "unconfirmed": "Não foi possível confirmar o acesso. O código pode já ter sido usado, então peça um novo.",
+      "recoveryUnconfirmed": "Não foi possível confirmar o acesso. O código de recuperação pode já ter sido usado, então talvez você precise de um novo.",
+      "again": "Pedir um novo código"
     },
     "request": {
       "title": "Sua privacidade",
@@ -3297,7 +3301,8 @@
         "expired": "Expirado",
         "none": "Não concedido"
       },
-      "unconfirmed": "Não foi possível confirmar sua decisão. Ela pode já ter sido salva. Confira o status exibido aqui antes de escolher novamente."
+      "unconfirmed": "Não foi possível confirmar sua decisão. Ela pode já ter sido salva ou ainda estar a caminho. Você pode enviá-la de novo.",
+      "statusUnconfirmed": "Não confirmado"
     },
     "purposes": {
       "ai_scoring": {
@@ -3668,6 +3673,12 @@
     "replaced": "Esta oferta não é mais a atual. Feche esta janela para ver a oferta atual.",
     "revision": "Revisão {{revision}}",
     "revised": "Esta oferta tem uma nova revisão. Feche esta janela e leia a revisão antes de continuar.",
+    "approveRevised": {
+      "message": "Esta oferta mudou enquanto estava aberta. Agora está na revisão {{revision}}. Leia os termos acima antes de aprovar.",
+      "acknowledge": "Li a revisão {{revision}}",
+      "otherOfferMessage": "Esta não é a oferta que você estava lendo: outra a substituiu. Leia os termos acima antes de aprovar.",
+      "otherOfferAcknowledge": "Li esta oferta"
+    },
     "days_one": "{{count}} dia",
     "days_other": "{{count}} dias",
     "history": "Decisões anteriores",

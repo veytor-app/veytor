@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -14,10 +14,12 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { hasUnitPermission, useMe } from "@/lib/access";
 import { isApiError } from "@/lib/api-client";
 import { readInBackground, refreshActive } from "@/lib/background-reads";
+import { candidateDocumentsQueryOptions } from "@/lib/fast-apply";
 import { applicationOffersQuery } from "@/lib/offers/api";
 import { applicationQuery, pipelineKey, stagesQuery } from "@/lib/pipeline/api";
 import { scorecardsQuery } from "@/lib/pipeline/scorecards";
 import { shouldRetryQuery } from "@/lib/query-client";
+import { resumeParsesQuery } from "@/lib/resume-matching";
 
 import { ApplicationIntakeSection } from "./application-intake";
 import { ApplicationScorecardsSection } from "./application-scorecards";
@@ -162,6 +164,17 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
   const gone = [application.error, stages.error].some((error) => error && !shouldRetryQuery(0, error));
   const kept = application.data ? current : recovering ? remembered : undefined;
   const candidate = gone || !hasUnitPermission(me, unit, "candidates.read") ? undefined : kept;
+  // A candidate merge gives the open application another candidate: the app's reads, not the
+  // user's. A layout effect runs before the section subscribes, so its queries join these reads.
+  const read = useRef(candidate);
+  useLayoutEffect(() => {
+    if (!candidate) return;
+    if (read.current && read.current !== candidate) {
+      readInBackground(client, resumeParsesQuery(unit, candidate));
+      readInBackground(client, candidateDocumentsQueryOptions(unit, candidate));
+    }
+    read.current = candidate;
+  }, [client, unit, candidate]);
   const loading = application.isPending || (valid && stages.isPending);
   const failed = application.isError ? application : stages.isError ? stages : undefined;
   const ready = !loading && !failed && valid ? application.data : undefined;
@@ -241,6 +254,7 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
             candidateId={candidate}
             applicationId={id}
             resumeDocumentId={application.data?.resume_document_id}
+            resumeReadAt={application.dataUpdatedAt}
             canSelect={hasUnitPermission(me, unit, "applications.manage")}
             canManage={hasUnitPermission(me, unit, "candidates.manage")}
             reloading={application.isPending}
