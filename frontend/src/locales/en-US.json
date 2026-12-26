@@ -2752,6 +2752,7 @@
         "limit": "An organization can have 10 endpoints. Delete one to add another.",
         "gone": "This item no longer exists. Reload the page.",
         "stillPending": "This delivery is still pending.",
+        "disabled": "This endpoint is disabled. Enable it to send this delivery again.",
         "failed": "The request failed. Check the list before you try again.",
         "unconfirmed": "We could not confirm that this was done. Check the list before you try again."
       },

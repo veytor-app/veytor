@@ -38746,7 +38746,7 @@
                 }
               }
             },
-            "description": "Conflict: the original is still pending."
+            "description": "Conflict: the original is still pending, or the endpoint is disabled and the delivery is not a test (`code` `webhooks.endpoint_disabled`)."
           },
           "500": {
             "content": {

@@ -2752,6 +2752,7 @@
         "limit": "Uma organização pode ter 10 endpoints. Exclua um para adicionar outro.",
         "gone": "Este item não existe mais. Recarregue a página.",
         "stillPending": "Esta entrega ainda está pendente.",
+        "disabled": "Este endpoint está desativado. Ative-o para enviar esta entrega novamente.",
         "failed": "A solicitação falhou. Confira a lista antes de tentar novamente.",
         "unconfirmed": "Não foi possível confirmar se a ação foi concluída. Confira a lista antes de tentar novamente."
       },
