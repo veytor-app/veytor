@@ -566,7 +566,9 @@ async fn record(
             return Ok(Outcome::Failed);
         }
     };
-    let erased = row.outcome_code.as_deref() == Some("candidate_erased");
+    // An erasure leaves the claim's token, which marks a send not yet audited.
+    let erased = row.outcome_code.as_deref() == Some("candidate_erased")
+        && row.claim_token == Some(claimed.token);
     if !owned && !erased {
         return Ok(Outcome::Nothing);
     }
@@ -578,6 +580,9 @@ async fn record(
     };
     audit(tx, &held, event, now).await?;
     if !owned {
+        // Clears the token with the audit row, so that a repeated write adds no second one.
+        let (status, reason) = ("skipped", Some("candidate_erased"));
+        sessions::set_delivery(tx, held.unit, message, status, reason, None).await?;
         return Ok(Outcome::Sent);
     }
     // Email has no account: its message IDs are hashed under the nil account.
