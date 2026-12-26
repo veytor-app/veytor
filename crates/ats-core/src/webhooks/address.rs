@@ -4,6 +4,8 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::str::FromStr;
 
+use crate::ip::is_non_public_ip;
+
 /// An address block such as `10.0.0.0/8` or `fc00::/7`. A bare address is its own block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cidr {
@@ -78,54 +80,8 @@ fn embedded_ipv4(address: Ipv6Addr) -> Option<Ipv4Addr> {
     }
 }
 
-fn v4_in(address: Ipv4Addr, network: [u8; 4], prefix: u8) -> bool {
-    Cidr {
-        network: IpAddr::V4(network.into()),
-        prefix,
-    }
-    .contains(IpAddr::V4(address))
-}
-
-/// Loopback, unspecified, private, shared, link-local, multicast, broadcast, documentation, and
-/// reserved ranges.
-fn blocked_v4(address: Ipv4Addr) -> bool {
-    [
-        ([0, 0, 0, 0], 8),
-        ([10, 0, 0, 0], 8),
-        ([100, 64, 0, 0], 10),
-        ([127, 0, 0, 0], 8),
-        ([169, 254, 0, 0], 16),
-        ([172, 16, 0, 0], 12),
-        ([192, 0, 0, 0], 24),
-        ([192, 0, 2, 0], 24),
-        ([192, 88, 99, 0], 24),
-        ([192, 168, 0, 0], 16),
-        ([198, 18, 0, 0], 15),
-        ([198, 51, 100, 0], 24),
-        ([203, 0, 113, 0], 24),
-        ([224, 0, 0, 0], 4),
-        ([240, 0, 0, 0], 4),
-    ]
-    .into_iter()
-    .any(|(network, prefix)| v4_in(address, network, prefix))
-}
-
-fn blocked_v6(address: Ipv6Addr) -> bool {
-    if let Some(inner) = embedded_ipv4(address) {
-        return blocked_v4(inner);
-    }
-    let s = address.segments();
-    // Everything outside global unicast (`2000::/3`) is loopback, unspecified, unique local,
-    // link-local, multicast, or reserved.
-    (s[0] & 0xe000) != 0x2000
-        // Teredo, benchmarking, ORCHID, and the other IETF protocol assignments (2001::/23).
-        || (s[0] == 0x2001 && s[1] < 0x0200)
-        // Documentation.
-        || (s[0] == 0x2001 && s[1] == 0x0db8)
-        || (s[0] == 0x3fff && s[1] < 0x1000)
-}
-
-/// Whether a webhook may connect to `address`. A block of the policy covers an IPv6 address that
+/// Whether a webhook may connect to `address`: the shared classifier ([`is_non_public_ip`]) under
+/// the operator's policy. A block of the policy covers an IPv6 address that
 /// carries an IPv4 address when it covers either form.
 pub fn is_allowed(address: IpAddr, policy: &AddressPolicy) -> bool {
     let inner = match address {
@@ -143,8 +99,5 @@ pub fn is_allowed(address: IpAddr, policy: &AddressPolicy) -> bool {
     if covered(&policy.allowed) {
         return true;
     }
-    match address {
-        IpAddr::V4(v4) => !blocked_v4(v4),
-        IpAddr::V6(v6) => !blocked_v6(v6),
-    }
+    !is_non_public_ip(address)
 }

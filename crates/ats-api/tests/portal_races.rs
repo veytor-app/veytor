@@ -487,13 +487,19 @@ async fn the_sent_audit_row_is_written_even_when_link_work_capacity_is_full() {
 
     // The email goes out while the capacity is full; its audit row waits for a permit.
     let permits = capacity.available_permits() as u32;
-    let held = capacity.acquire_many_owned(permits).await.unwrap();
+    let mut held = capacity.clone().acquire_many_owned(permits).await.unwrap();
     let before = sender.inner.sent().len();
     sender.gate.add_permits(1);
     while sender.inner.sent().len() == before {
         tokio::task::yield_now().await;
     }
-    assert_eq!(link_sent_rows(&app, emailed).await, 0);
+    // A released permit goes straight to a queued waiter, so one is left to take only when the
+    // audit row is not waiting for it.
+    drop(held.split(1));
+    assert!(
+        capacity.try_acquire().is_err(),
+        "the audit row waits for a permit"
+    );
     drop(held);
     app.background.idle().await;
     assert_eq!(
@@ -576,13 +582,8 @@ async fn link_requests_for_a_locked_candidate_do_not_change_other_public_answers
     let mut holder = hold_candidate(&app, &acme, id).await;
     let pid = testing::backend_pid(&mut holder).await;
     // As many as the two permits that one shared gate of this pool has.
-    let body = json!({ "organization_slug": "acme", "email": email });
     for _ in 0..2 {
-        let accepted = common::send(
-            &router,
-            portal_request("POST", "/v1/portal/links", None, Some(&body), common::PEER),
-        )
-        .await;
+        let accepted = request_link_on(&router, &email).await;
         assert_eq!(accepted.status, 202, "{}", accepted.text);
     }
     testing::until_someone_waits_on(&app.pool, pid).await;

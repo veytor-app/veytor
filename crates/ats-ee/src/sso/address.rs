@@ -8,7 +8,7 @@
 
 use std::net::{IpAddr, SocketAddr};
 
-use ats_core::ai::adapters::is_non_public_ip;
+use ats_core::ip::is_non_public_ip;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 
 /// Whether a URL's scheme is allowed: `https` always; `http` only for a loopback host, and only

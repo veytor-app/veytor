@@ -217,6 +217,7 @@ dependencies = [
  "unicode-properties",
  "utoipa",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

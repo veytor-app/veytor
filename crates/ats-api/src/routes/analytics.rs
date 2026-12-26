@@ -10,7 +10,7 @@ use ats_core::analytics::{
 use ats_core::auth::permissions::{AuthError, OrgPermission, UnitPermission};
 use ats_core::db::DbError;
 use ats_core::extensions::pii::PiiField;
-use ats_core::ids::{BusinessUnitId, JobId};
+use ats_core::ids::{BusinessUnitId, JobId, OrganizationId};
 use axum::extract::{Path, Query, State};
 use axum::http::header;
 use axum::{Json, response::IntoResponse};
@@ -20,7 +20,6 @@ use tokio::sync::OwnedSemaphorePermit;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::admission::wait_for_permit;
 use crate::app::{ANALYTICS_WAIT, AppState};
 use crate::auth::AuthContext;
 use crate::error::{ApiError, FieldError, ProblemDetails};
@@ -237,14 +236,24 @@ async fn resolve_units(
 
 /// A place among the analytics requests that run at once, held until the snapshot is finished.
 /// Take it before the snapshot takes a connection and reads the database time.
-async fn admit(state: &AppState) -> Result<OwnedSemaphorePermit, ApiError> {
-    wait_for_permit(
-        &state.analytics_admission,
-        &state.analytics_waiting,
-        ANALYTICS_WAIT,
-    )
-    .await
-    .map_err(|_| ApiError::lock_timeout(RETRY_AFTER))
+/// The organizations take turns, and each refusal is logged so that they can be counted.
+async fn admit(
+    state: &AppState,
+    organization: OrganizationId,
+    dashboard: Dashboard,
+) -> Result<OwnedSemaphorePermit, ApiError> {
+    state
+        .analytics_gate
+        .enter(organization, ANALYTICS_WAIT)
+        .await
+        .map_err(|refusal| {
+            tracing::warn!(
+                reason = refusal.as_str(),
+                dashboard = dashboard.as_str(),
+                "an analytics request was refused at the gate"
+            );
+            ApiError::lock_timeout(RETRY_AFTER)
+        })
 }
 
 fn analytics_error(
@@ -296,7 +305,7 @@ pub async fn get_analytics_dashboard(
 ) -> Result<impl IntoResponse, ApiError> {
     let dashboard = Dashboard::parse(&raw_dashboard).ok_or(ApiError::NotFound)?;
     let filters = filters(&state, &ctx, dashboard, &Parameters(query))?;
-    let admission = admit(&state).await?;
+    let admission = admit(&state, ctx.organization_id, filters.dashboard).await?;
     let mut snapshot = ctx
         .analytics_snapshot(state.analytics_statement_timeout, state.lock_timeout)
         .await?;
@@ -434,7 +443,7 @@ pub async fn get_analytics_drilldown(
         .transpose()?;
     let limit = page_limit(parameters.one("limit")?)?;
     let filters = filters(&state, &ctx, dashboard, &parameters)?;
-    let admission = admit(&state).await?;
+    let admission = admit(&state, ctx.organization_id, filters.dashboard).await?;
 
     let mut snapshot = ctx
         .analytics_snapshot(state.analytics_statement_timeout, state.lock_timeout)
