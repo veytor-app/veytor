@@ -10,11 +10,12 @@
 
 use std::collections::BTreeMap;
 
-use ats_core::auth::access_version::{access_version, is_well_formed};
+use ats_core::auth::access_version::access_version;
 use ats_core::auth::mcp_keys;
 use ats_core::auth::permissions::{BusinessUnitRole, OrgPermission};
 use ats_core::auth::team::{self, Standing};
 use ats_core::auth::{OrgRole, UserStatus, validate};
+use ats_core::config_version;
 use ats_core::extensions::license::EnterpriseModule;
 use ats_core::gate_proposals;
 use ats_core::ids::{BusinessUnitId, UserId};
@@ -158,7 +159,7 @@ impl std::fmt::Debug for UpdateUser {
 /// An `expected_access_version` that no read can have given is `422`, before any lock.
 fn check_version_form(expected: Option<&str>) -> Result<(), ApiError> {
     match expected {
-        Some(value) if !is_well_formed(value) => {
+        Some(value) if !config_version::is_well_formed(value) => {
             Err(ApiError::Validation(vec![FieldError::with_code(
                 "/expected_access_version",
                 "expected_access_version.invalid_format",

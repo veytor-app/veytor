@@ -72,6 +72,21 @@ mod tests {
     }
 
     #[test]
+    fn only_64_lower_case_hex_characters_are_well_formed() {
+        assert!(is_well_formed(&"0a".repeat(32)));
+        for bad in [
+            String::new(),
+            "a".repeat(63),
+            "a".repeat(65),
+            "A".repeat(64),
+            "g".repeat(64),
+            "é".repeat(32),
+        ] {
+            assert!(!is_well_formed(&bad), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn only_a_caller_that_names_another_state_is_stale() {
         assert!(!is_stale(None, Some("a")));
         assert!(!is_stale(Some(None), None));
