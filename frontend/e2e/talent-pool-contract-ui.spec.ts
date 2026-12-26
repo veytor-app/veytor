@@ -1,12 +1,13 @@
 // The talent pool search page against the committed contract fixtures, for what no live API can
 // force. `talent-pool-search.spec.ts` proves the journey against the real handlers.
-import { expect, type Page, type Request, test } from "@playwright/test";
+import { expect, type Page, type Request, type Route, test } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
 import type { AppOptions } from "./support/app-test";
 import { translate } from "./support/locale-bundles";
 import {
   talentPoolFixtureIds as ids,
+  naturalSearchFixture,
   talentKeyInQueryFixture,
   talentLookupFixture,
   talentSearchFixture,
@@ -645,4 +646,44 @@ scenario("hides the job preferences that are masked for the caller", async ({ pa
 
   await expect(page.getByTestId("candidate-talent-pool-status")).toBeVisible();
   await expect(page.getByTestId("job-preferences")).toHaveCount(0);
+});
+
+scenario("removes the earlier rows only when a search or a next page is refused", async ({ page, appLocale }) => {
+  await open(page, appLocale);
+  let refusal: "403" | "422" | "lost" | null = null;
+  const answer = (route: Route, json: object) => {
+    if (refusal === "lost") return route.abort("connectionreset");
+    if (!refusal) return route.fulfill({ json });
+    return route.fulfill({
+      status: Number(refusal),
+      contentType: "application/problem+json",
+      json: { type: "urn:talvoro:problem:refused", title: "refused", status: Number(refusal) },
+    });
+  };
+  const paged = { ...talentSearchFixture, next_cursor: "page-2" };
+  await page.route("**/talent-pool/natural-search", (route) =>
+    answer(route, { ...naturalSearchFixture, result: paged }),
+  );
+  await page.route("**/talent-pool/search", (route) => answer(route, paged));
+  const rows = page.getByTestId(/^talent-row-/);
+  const settled = page.getByTestId("talent-submit");
+
+  for (const status of ["422", "lost", "403"] as const) {
+    for (const again of [() => search(page, "payments"), () => page.getByTestId("talent-next").click()]) {
+      refusal = null;
+      await search(page, "engineers");
+      await expect(rows).toHaveCount(2);
+      refusal = status;
+      const ended = Promise.race([
+        page.waitForEvent("requestfinished", (request) => request.url().includes("search")),
+        page.waitForEvent("requestfailed", (request) => request.url().includes("search")),
+      ]);
+      await again();
+      await ended;
+      await expect(settled).toBeEnabled();
+      await expect(page.getByRole("alert")).toBeVisible();
+      await expect(rows).toHaveCount(status === "403" ? 0 : 2);
+      await expect(page.getByTestId("talent-chip-skill-0")).toHaveCount(status === "403" ? 0 : 1);
+    }
+  }
 });

@@ -91,6 +91,15 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
     return latest.current;
   }, []);
 
+  /** A 403 says this viewer may no longer search, so the earlier rows, with names and emails, go. */
+  const refuse = useCallback((refused: Refusal) => {
+    if (isApiError(refused.error) && refused.error.status === 403) {
+      setShown(null);
+      setPrevious([]);
+    }
+    setRefusal(refused);
+  }, []);
+
   const clear = () => {
     latest.current += 1;
     setPending(null);
@@ -136,7 +145,7 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
         writeFragment(encodeFragment(accepted), userId);
       } catch (error) {
         if (!isStale(ticket)) {
-          setRefusal({ error, request: state });
+          refuse({ error, request: state });
         }
       } finally {
         if (!isStale(ticket)) {
@@ -144,7 +153,7 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
         }
       }
     },
-    [begin, isStale, unit.id, userId],
+    [begin, isStale, refuse, unit.id, userId],
   );
 
   const translate = async (event: FormEvent) => {
@@ -171,7 +180,7 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
       writeFragment(encodeFragment(state), userId);
     } catch (error) {
       if (!isStale(ticket)) {
-        setRefusal({ error, request: { query: text } });
+        refuse({ error, request: { query: text } });
       }
     } finally {
       if (!isStale(ticket)) {
