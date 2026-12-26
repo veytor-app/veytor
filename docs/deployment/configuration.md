@@ -81,6 +81,27 @@ missing or invalid value below stops the startup.
 With storage on, `VEYTOR_DB_MAX_CONNECTIONS` (default 10) must be at least the upload limit plus
 the erasure limit plus the reserved connections (7 with their defaults), or the API does not start.
 
+#### Admission limits
+
+Each API process limits how many public uploads and submission erasures run at once. With more
+than one process, an organization can reach its cap on each of them.
+
+| Variable | Default | Value |
+| :--- | :--- | :--- |
+| `VEYTOR_UPLOAD_LIMIT` | `3` | Uploads that run at once, across all organizations. |
+| `VEYTOR_UPLOAD_LIMIT_PER_ORGANIZATION` | `1` | Uploads that one organization runs at once. |
+| `VEYTOR_ERASURE_LIMIT` | `3` | Submission erasures that run at once, across all organizations. |
+| `VEYTOR_ERASURE_LIMIT_PER_ORGANIZATION` | `1` | Submission erasures that one organization runs at once. |
+| `VEYTOR_DB_RESERVED_CONNECTIONS` | `1` | Database connections that uploads and erasures never use. |
+
+With storage on, the API does not start unless every value is positive, each limit is at least twice its
+per-organization cap plus one, and `VEYTOR_DB_MAX_CONNECTIONS` is at least the upload limit plus the
+erasure limit plus the reserved connections.
+
+A public application that finds no free upload permit waits up to 5 seconds for one. At most 8
+wait in a process, 4 of them for one organization. Past that, the answer is a retryable `503`.
+Staff resume uploads, inbound email and submission erasures answer `503` without a wait.
+
 ### Email
 
 `EMAIL_BACKEND` is `smtp` or `resend`.
