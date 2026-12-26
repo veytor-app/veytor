@@ -49,7 +49,7 @@ pub struct AuditLogEntry {
     pub action: String,
     pub subject: AuditSubject,
     /// Typed per action: IDs, purposes, versions, and outcomes only, never personal data.
-    #[schema(value_type = Object)]
+    #[schema(value_type = std::collections::BTreeMap<String, serde_json::Value>)]
     pub details: serde_json::Value,
     /// The request ID of the request that caused it, when Veytor generated it.
     pub trace_id: Option<String>,

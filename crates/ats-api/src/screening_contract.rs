@@ -155,7 +155,7 @@ pub struct ScreeningTimelineEntry {
     pub content_kind: String,
     /// Null for candidate text the caller may not see, and when `recipient_unverified`.
     pub body: Option<String>,
-    #[schema(value_type = Option<Object>)]
+    #[schema(value_type = Option<std::collections::BTreeMap<String, serde_json::Value>>)]
     pub template: Option<Value>,
     pub delivery_status: Option<String>,
     pub outcome_code: Option<String>,

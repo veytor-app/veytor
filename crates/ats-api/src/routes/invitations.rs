@@ -730,6 +730,7 @@ pub async fn list_invitations(
     request_body = Option<ResendInvitation>,
     responses(
         (status = 200, description = "The invitation with its new expiry; the email was sent.", body = InvitationBody),
+        (status = 400, description = "Malformed Request: the body is not valid JSON.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, description = "Unauthenticated: no session or API key, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner invitation; an API key on a pending `owner` or `admin` invitation; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no pending invitation with this ID in the caller's organization.", body = ProblemDetails, content_type = "application/problem+json"),
