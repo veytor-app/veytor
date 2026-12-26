@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -39,6 +39,13 @@ function UnitJobPage({ unit, jobId }: { unit: MeBusinessUnit; jobId: string }) {
   const me = useMe();
   const job = useQuery(jobQueryOptions(unit.id, jobId));
   const queryClient = useQueryClient();
+  // A save whose answer was lost marks the cached job, which may not be what the server holds. The
+  // page then waits for a new read, so the editor never starts from it.
+  const [outdatedAt] = useState(() => {
+    const state = queryClient.getQueryState(jobQueryOptions(unit.id, jobId).queryKey);
+    return state?.isInvalidated ? state.dataUpdatedAt : null;
+  });
+  const outdated = job.dataUpdatedAt === outdatedAt;
   const mutation = useMutation({
     mutationFn: (transition: JobTransition) => transitionJob(queryClient, unit.id, jobId, transition),
   });
@@ -49,11 +56,18 @@ function UnitJobPage({ unit, jobId }: { unit: MeBusinessUnit; jobId: string }) {
     if (pendingWithoutId) void refetchJob();
   }, [pendingWithoutId, refetchJob]);
 
-  if (job.isPending) {
+  if (job.isPending || (outdated && !job.isError)) {
     return (
       <div data-testid="page-job">
         <BackLink />
-        <QueryLoading testId="job-loading" label={t("jobs.editor.loading")} />
+        {job.fetchStatus === "paused" ? (
+          // Offline, the read waits for the connection: a skeleton alone would not say why.
+          <p role="status" data-testid="job-offline" className="bg-card rounded-md border p-4 text-sm">
+            {t("jobs.editor.offline")}
+          </p>
+        ) : (
+          <QueryLoading testId="job-loading" label={t("jobs.editor.loading")} />
+        )}
       </div>
     );
   }
@@ -63,7 +77,7 @@ function UnitJobPage({ unit, jobId }: { unit: MeBusinessUnit; jobId: string }) {
   // A failed read of a job already shown keeps the editor and what was typed in it; only a refused
   // read replaces it.
   const refused = isApiError(job.error) && [401, 403].includes(job.error.status);
-  if (!job.data || refused) {
+  if (!job.data || refused || outdated) {
     return (
       <div data-testid="page-job">
         <BackLink />

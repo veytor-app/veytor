@@ -3,7 +3,7 @@
  * business unit and live under its path; React Query keeps them per unit, and every write refreshes
  * the unit's list and the job.
  */
-import { onlineManager, type QueryClient, queryOptions } from "@tanstack/react-query";
+import { type QueryClient, queryOptions } from "@tanstack/react-query";
 
 import { type ApiClient, type ApiError, apiClient, isWriteOutcomeUnknown } from "../api-client";
 import type { components } from "../api-types.gen";
@@ -95,7 +95,10 @@ export async function refreshJob(
   job: Job,
   sameIdentity: ReturnType<typeof bindToIdentity>,
 ): Promise<void> {
-  sameIdentity(() => queryClient.setQueryData(jobQueryOptions(businessUnitId, job.id).queryKey, job));
+  const { queryKey } = jobQueryOptions(businessUnitId, job.id);
+  // A read still running, as after a lost answer, is older than this job and must not replace it.
+  await sameIdentity(() => queryClient.cancelQueries({ queryKey }));
+  sameIdentity(() => queryClient.setQueryData(queryKey, job));
   await sameIdentity(() => queryClient.invalidateQueries({ queryKey: [...JOBS_QUERY_KEY, businessUnitId, "list"] }));
 }
 
@@ -140,9 +143,7 @@ export async function saveJob(
     } catch (error) {
       // An unanswered save may still have been stored: a reopened editor must not start from the cache.
       if (isWriteOutcomeUnknown(error)) {
-        const read = sameIdentity(() => invalidateJob(queryClient, businessUnitId, jobId));
-        // Offline, the read waits for the reconnect. The error must not wait with it.
-        if (onlineManager.isOnline()) await read;
+        sameIdentity(() => invalidateJob(queryClient, businessUnitId, jobId));
       }
       throw new JobSaveError("content", error);
     }
@@ -155,8 +156,7 @@ export async function saveJob(
       });
     } catch (error) {
       // The content was saved: the editor shows it, with the openings' errors.
-      const read = sameIdentity(() => invalidateJob(queryClient, businessUnitId, jobId));
-      if (onlineManager.isOnline()) await read;
+      sameIdentity(() => invalidateJob(queryClient, businessUnitId, jobId));
       throw new JobSaveError("openings", error);
     }
   }
@@ -165,11 +165,15 @@ export async function saveJob(
   return job;
 }
 
-function invalidateJob(queryClient: QueryClient, businessUnitId: string, jobId: string) {
-  return Promise.all([
+/**
+ * Marks the job and the unit's lists to be read again. Not awaited: the save's error shows at once,
+ * and the job page shows a marked job only after a new read of it.
+ */
+function invalidateJob(queryClient: QueryClient, businessUnitId: string, jobId: string): void {
+  void Promise.all([
     queryClient.invalidateQueries({ queryKey: jobQueryOptions(businessUnitId, jobId).queryKey }),
     queryClient.invalidateQueries({ queryKey: [...JOBS_QUERY_KEY, businessUnitId, "list"] }),
-  ]);
+  ]).catch(() => undefined);
 }
 
 /** Which request of a save failed, and its error. */

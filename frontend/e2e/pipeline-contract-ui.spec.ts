@@ -2,7 +2,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
 import type { AppOptions } from "./support/app-test";
-import { batchIntersections } from "./support/batched-intersections";
+import { batchIntersections, heldIntersections } from "./support/batched-intersections";
 import { chooseLocale } from "./support/locale";
 import { translate } from "./support/locale-bundles";
 import { actOffline } from "./support/offline";
@@ -240,6 +240,7 @@ scenario("loads the next page when one report says the column end left the view 
   const column = page.getByTestId(`pipeline-column-${ids.applied}`);
   await expect(column.getByTestId(/^pipeline-card-/).first()).toBeVisible();
   const scroll = page.getByTestId(`pipeline-scroll-${ids.applied}`);
+  await expect.poll(() => page.evaluate(heldIntersections)).toBeGreaterThan(0);
   await scroll.evaluate((node) => {
     node.scrollTop = node.scrollHeight;
   });
