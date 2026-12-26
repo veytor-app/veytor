@@ -9,6 +9,7 @@ use ats_core::auth::OrgRole;
 use ats_core::auth::password::PasswordHasher;
 use ats_core::auth::permissions::BusinessUnitRole;
 use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId, UserId};
+use ats_core::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use ats_core::testing;
 use ats_core::testing::pipeline::PipelineApplicationFixture;
 use proptest::prelude::*;
@@ -183,6 +184,61 @@ async fn the_dossier_is_what_rest_reads_and_leaves_one_audit_row() {
         json!({ "sections": ["candidate", "applications"] })
     );
     assert_eq!(rows[0]["actor"], acme.actor());
+}
+
+#[tokio::test]
+async fn the_dossier_reads_the_candidate_and_the_applications_in_one_snapshot() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme-snapshot").await;
+    let fixture = acme.application(&app, "ada@example.com").await;
+    let candidate = fixture.candidate_id.as_uuid();
+    let before = acme
+        .get(&app, &format!("/candidates/{candidate}/applications"))
+        .await;
+    // Stops the tool between its two reads: only the second one reads `applications`.
+    let mut holder = testing::tenant_tx(&app.pool, acme.id).await;
+    testing::execute_plain(
+        &mut holder,
+        "LOCK TABLE applications IN ACCESS EXCLUSIVE MODE",
+    )
+    .await;
+    let pid = testing::backend_pid(&mut holder).await;
+
+    let pool = app.pool.clone();
+    let entry = NewAuditEntry {
+        business_unit_id: Some(acme.unit),
+        actor: Actor::System,
+        subject: Subject::Candidate(fixture.candidate_id),
+        event: AuditEvent::CandidateDossierRead {
+            sections: Vec::new(),
+        },
+        trace_id: None,
+        occurred_at: ats_core::ai::Clock::now(app.clock.as_ref()),
+    };
+    let change = async move {
+        testing::until_waiters_on(&pool, pid, 1).await;
+        testing::execute_plain(
+            &mut holder,
+            "UPDATE applications SET revision = revision + 1",
+        )
+        .await;
+        // Neither another append nor a change of the unit the row points at fails the tool's.
+        testing::execute_plain(&mut holder, "UPDATE business_units SET name = 'Renamed'").await;
+        ats_core::repo::audit_logs::append(&mut holder, &entry)
+            .await
+            .unwrap();
+        holder.commit().await.unwrap();
+    };
+    let arguments = acme.dossier(fixture.candidate_id);
+    let (result, ()) = tokio::join!(tool(&app, &acme.key, DOSSIER, arguments), change);
+
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(result["structuredContent"]["applications"], before);
+    let after = acme
+        .get(&app, &format!("/candidates/{candidate}/applications"))
+        .await;
+    assert_ne!(after, before, "the change committed");
+    assert_eq!(audit_rows(&app, "candidate.dossier_read").await.len(), 2);
 }
 
 /// A masker like the Enterprise one for an external-client reviewer: only the name is visible.

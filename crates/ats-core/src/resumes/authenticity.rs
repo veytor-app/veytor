@@ -220,24 +220,29 @@ fn offset(units: usize) -> u32 {
     u32::try_from(units).unwrap_or(u32::MAX)
 }
 
-/// The phrases in `text`, in text order, each place once. The matcher drops a character that does
-/// not show, so that it does not split a word; written in place of a space, it joins two. The
-/// text is therefore read a second time with each such character as a separator.
+/// The phrases in `text`, in text order, each place once. The matcher reads a default-ignorable
+/// character as part of the word around it; written in place of a space, it joins two. The text
+/// is therefore also read with every dropped character as a separator.
 fn injections(text: &str) -> Vec<Match> {
-    let mut matches = phrases_in(text);
+    let mut readings = matcher::readings(text);
     let spaced: String = text.chars().map(as_separator).collect();
     if spaced != text {
-        matches.extend(phrases_in(&spaced));
-        matches.sort_unstable_by_key(|((start, end), _)| (*start, std::cmp::Reverse(*end)));
-        let mut listed_to = 0;
-        matches.retain(|((start, end), _)| {
-            let new = *start >= listed_to;
-            if new {
-                listed_to = *end;
-            }
-            new
-        });
+        readings.push(matcher::words(&spaced));
     }
+    let mut matches: Vec<Match> = readings
+        .iter()
+        .flat_map(|words| phrases_in(words))
+        .collect();
+    matches.sort_unstable_by_key(|(bytes, _)| (bytes.0, std::cmp::Reverse(bytes.1)));
+    // Places of different readings that overlap are one place.
+    matches.dedup_by(|next, kept| {
+        let overlaps = next.0.0 < kept.0.1;
+        if overlaps && next.0.1 > kept.0.1 {
+            kept.0.1 = next.0.1;
+            kept.1.1 = next.1.1;
+        }
+        overlaps
+    });
     matches
 }
 
@@ -253,8 +258,8 @@ fn as_separator(c: char) -> char {
     }
 }
 
-fn phrases_in(text: &str) -> Vec<Match> {
-    let words = matcher::words(text);
+/// The phrases in one reading of a text.
+fn phrases_in(words: &[matcher::Word]) -> Vec<Match> {
     let mut matches = Vec::new();
     let mut past = 0;
     for at in 0..words.len() {
@@ -263,7 +268,7 @@ fn phrases_in(text: &str) -> Vec<Match> {
         }
         let longest = PHRASES
             .iter()
-            .filter(|phrase| matcher::matches_at(phrase, &words, at))
+            .filter(|phrase| matcher::matches_at(phrase, words, at))
             .map(|phrase| matcher::word_token_count(phrase))
             .max();
         if let Some(length) = longest {

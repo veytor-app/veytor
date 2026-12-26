@@ -310,6 +310,15 @@ impl AuthContext {
         Ok(TenantTx::begin_repeatable_read(&self.pool, self.credential.scope()).await?)
     }
 
+    /// [`Self::tenant_write_snapshot`] with the bounded lock waits of [`Self::guarded_tx`].
+    pub(crate) async fn guarded_snapshot_tx(
+        &self,
+        lock_timeout: std::time::Duration,
+    ) -> Result<TenantTx, ApiError> {
+        let scope = self.credential.scope();
+        Ok(TenantTx::begin_guarded_snapshot(&self.pool, scope, lock_timeout).await?)
+    }
+
     /// The read-only snapshot of one analytics request (ADR 0021 A1).
     pub(crate) async fn analytics_snapshot(
         &self,

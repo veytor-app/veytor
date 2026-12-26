@@ -518,7 +518,7 @@ A daily Underway job, `privacy.retention_sweep` (cron `RETENTION_SWEEP_SCHEDULE`
 3. anonymizes every non-anonymized candidate whose `retention_until` has passed (`retention.anonymized`), through the same erasure function as a request;
 4. re-enqueues `privacy.delete_objects` for the organization when its `object_deletions` rows are older than one day.
 
-Each step works in batches of at most 100 rows, each its own transaction, selected by state with `FOR UPDATE SKIP LOCKED`, until a batch comes back empty. So it is idempotent (running it twice changes nothing the second time), safe against a concurrent portal erasure or a second sweeper run (one anonymization, one receipt), resumes after a crash without skipping or repeating work, takes `now` from the injectable clock, and never polls (REL-03). One organization's failure is retried on its own and never blocks another.
+Steps 1 to 3 select candidates by state with `FOR UPDATE SKIP LOCKED`, in ID order, each selection after the last candidate of the one before, and a step ends only when a pass from the first candidate finds nothing. Each batch is its own transaction: step 1 expires the grants of at most 100 candidates in one, and steps 2 and 3 erase exactly one candidate in each (ADR 0014 A11). A candidate whose erasure fails stays due for the next run. So it is idempotent (running it twice changes nothing the second time), safe against a concurrent portal erasure or a second sweeper run (one anonymization, one receipt), resumes after a crash without skipping or repeating work, takes `now` from the injectable clock, and never polls (REL-03). One organization's failure is retried on its own and never blocks another.
 
 ### 7.9 Compliance export packs (EE, S10)
 

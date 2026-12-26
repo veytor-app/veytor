@@ -4348,7 +4348,9 @@ export interface components {
             /** Format: uuid */
             business_unit_id?: string | null;
             /** @description Typed per action: IDs, purposes, versions, and outcomes only, never personal data. */
-            details: Record<string, never>;
+            details: {
+                [key: string]: unknown;
+            };
             /** Format: uuid */
             id: string;
             /** Format: date-time */
@@ -7979,7 +7981,9 @@ export interface components {
              *     `\u` sequences before writing it into a `script` element. `null` only when the server has
              *     no public origin configured.
              */
-            posting_json_ld: Record<string, never> | null;
+            posting_json_ld: {
+                [key: string]: unknown;
+            } | null;
             requirements: components["schemas"]["PublicRequirementBody"][];
         };
         /** @description A page of an organization's open jobs. */
@@ -8783,7 +8787,9 @@ export interface components {
             question_id?: string | null;
             role: string;
             sender_unverified: boolean;
-            template?: Record<string, never> | null;
+            template?: {
+                [key: string]: unknown;
+            } | null;
             transcript?: string | null;
             transcript_status?: string | null;
             /** Format: int32 */
@@ -12310,7 +12316,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed. Codes: `candidate.identity_required` (no email, phone, tax ID, or LinkedIn profile URL), `full_name.invalid_length`, `full_name.control_characters`, `email.invalid`, `phone.invalid_format`, `phone.country_required`, `phone_country_code.unknown`, `linkedin_url.invalid`, `tax_id.unsupported_kind`, `tax_id.invalid_format`, `tax_id.invalid_checksum`, `tax_id.invalid_value`, `country_code.unknown`, `locale.unsupported`, `job_preferences.pay_invalid`, `job_preferences.contract_type_not_in_pack`; or a field is missing, unknown, or of the wrong type. `updateCandidate` also answers `job_preferences.contract_types_too_many`. */
+            /** @description Validation Failed. Codes: `candidate.identity_required` (no email, phone, tax ID, or LinkedIn profile URL), `full_name.invalid_length`, `full_name.control_characters`, `email.invalid`, `phone.invalid_format`, `phone.country_required`, `phone_country_code.unknown`, `linkedin_url.invalid`, `postal_code.invalid`, `tax_id.unsupported_kind`, `tax_id.invalid_format`, `tax_id.invalid_checksum`, `tax_id.invalid_value`, `country_code.unknown`, `locale.unsupported`, `job_preferences.pay_invalid`, `job_preferences.contract_type_not_in_pack`; or a field is missing, unknown, or of the wrong type. `updateCandidate` also answers `job_preferences.contract_types_too_many`. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20305,6 +20311,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InvitationBody"];
+                };
+            };
+            /** @description Malformed Request: the body is not valid JSON. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
             /** @description Unauthenticated: no session or API key, or it expired or ended. */

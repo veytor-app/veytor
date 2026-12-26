@@ -442,8 +442,9 @@ async fn get_candidate_dossier(
     let args: GetDossier = read(arguments)?;
     let id = CandidateId::from_uuid(args.candidate_id);
     let unit = scope.business_unit.id;
-    // The parts and the row that records their handover commit together.
-    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    // The parts are of one moment, and commit with the row that records their handover. The row
+    // is a plain insert, so no concurrent commit can fail this transaction's serialization.
+    let mut tx = scope.ctx.guarded_snapshot_tx(state.lock_timeout).await?;
     let candidate = candidates::read(&mut tx, state, &scope, id).await?;
     let mut sections = vec!["candidate"];
     let applications = if scope
@@ -591,7 +592,21 @@ async fn list_open_jobs(
 
 #[cfg(test)]
 mod tests {
+    use ats_core::pipeline::events::CursorKeys;
+
     use super::*;
+
+    #[test]
+    fn a_job_list_cursor_sealed_by_an_earlier_release_still_opens() {
+        const SEALED: &str = "vsp9driOx4NCWdg85DSd-uAlC4JiJzkI13-E_qI91JRjBUmaL-I62NMfiVGk4OKHuAgoLF5kDnUX1f26iHu-TA";
+        let mut context = CURSOR_CONTEXT.to_vec();
+        context.extend_from_slice(Uuid::from_u128(1).as_bytes());
+        context.extend_from_slice(Uuid::nil().as_bytes());
+        let mut position = 1_700_000_000_000_000_i64.to_be_bytes().to_vec();
+        position.extend_from_slice(Uuid::from_u128(2).as_bytes());
+        let keys = CursorKeys::for_tests(0x42);
+        assert_eq!(keys.open_opaque(&context, SEALED), Some(position));
+    }
 
     /// Whether the catalog's schema of `tool` and its deserialization both say `valid`.
     fn check(tool: &str, arguments: &Value, valid: bool) -> Result<(), String> {

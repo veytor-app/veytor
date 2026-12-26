@@ -142,7 +142,20 @@ const jobs: Schema["PublicJobBody"][] = [
     opened_at: "2025-12-31T00:00:00Z",
     description: "Build hiring software with the engineering team.",
     requirements: [],
-    posting_json_ld: null,
+    posting_json_ld: {
+      "@context": "https://schema.org/",
+      "@type": "JobPosting",
+      title: "Software Engineer",
+      description: "<p>Build hiring software with the engineering team.</p>",
+      datePosted: "2025-12-31T00:00:00Z",
+      hiringOrganization: { "@type": "Organization", name: displayName },
+      identifier: { "@type": "PropertyValue", name: displayName, value: id(21) },
+      directApply: true,
+      jobLocation: {
+        "@type": "Place",
+        address: { "@type": "PostalAddress", addressCountry: "US", addressLocality: "Denver" },
+      },
+    },
   },
 ];
 

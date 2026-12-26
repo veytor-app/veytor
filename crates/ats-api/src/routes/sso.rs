@@ -28,6 +28,7 @@ use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
 use crate::routes::patch::{check_expected_version, present};
+use crate::routes::team::credential_accepted;
 
 /// An organization's OIDC provider configuration without its client secret.
 #[derive(Debug, Serialize, ToSchema)]
@@ -110,6 +111,19 @@ fn owner_provider<'a>(
     }
     caller.require(OrgPermission::SsoManage)?;
     Ok(provider)
+}
+
+/// Records the session's activity, or the key's use, for a success and for a refusal that came
+/// after the credential was accepted (spec §7.1 step 4), once the handler's locks have ended
+/// (ADR 0007 §1). The Community build's `403 enterprise-feature` writes nothing (§11).
+async fn record_activity<T>(
+    state: &AppState,
+    caller: &DeferredSession,
+    result: &Result<T, ApiError>,
+) {
+    if credential_accepted(result) && !matches!(result, Err(ApiError::EnterpriseFeature)) {
+        caller.record_accepted(state).await;
+    }
 }
 
 fn is_stale(expected: &Option<Option<String>>, stored: Option<&sso::StoredConfiguration>) -> bool {
@@ -214,12 +228,17 @@ pub async fn get_configuration(
     State(state): State<AppState>,
     caller: DeferredSession,
 ) -> Result<Json<SsoConfiguration>, ApiError> {
-    owner_provider(&state, &caller.0)?;
-    let redirect_uri = callback_uri(&state)?;
-    let mut tx = caller.0.tenant_tx().await?;
+    let result = read(&state, &caller.0).await;
+    record_activity(&state, &caller, &result).await;
+    result
+}
+
+async fn read(state: &AppState, caller: &AuthContext) -> Result<Json<SsoConfiguration>, ApiError> {
+    owner_provider(state, caller)?;
+    let redirect_uri = callback_uri(state)?;
+    let mut tx = caller.tenant_tx().await?;
     let saved = sso::get(&mut tx).await?;
     tx.commit().await?;
-    caller.record_accepted(&state).await;
     Ok(Json(configuration_body(
         saved.ok_or(ApiError::NotFound)?,
         redirect_uri,
@@ -253,15 +272,26 @@ pub async fn put_configuration(
     caller: DeferredSession,
     request: Request,
 ) -> Result<Json<SsoConfiguration>, ApiError> {
-    let provider = owner_provider(&state, &caller.0)?;
-    let ApiJson(input) = ApiJson::<PutSsoConfiguration>::from_request(request, &state).await?;
-    let user_id = caller.0.user_id().ok_or(ApiError::Forbidden)?;
-    let redirect_uri = callback_uri(&state)?;
+    let result = save(&state, &caller.0, request, trace_id(&request_id)).await;
+    record_activity(&state, &caller, &result).await;
+    result
+}
+
+async fn save(
+    state: &AppState,
+    caller: &AuthContext,
+    request: Request,
+    trace_id: &str,
+) -> Result<Json<SsoConfiguration>, ApiError> {
+    let provider = owner_provider(state, caller)?;
+    let ApiJson(input) = ApiJson::<PutSsoConfiguration>::from_request(request, state).await?;
+    let user_id = caller.user_id().ok_or(ApiError::Forbidden)?;
+    let redirect_uri = callback_uri(state)?;
 
     check_expected_version(&input.expected_version)?;
     let expected = input.expected_version;
 
-    let mut tx = caller.0.tenant_tx().await?;
+    let mut tx = caller.tenant_tx().await?;
     let stored = sso::get(&mut tx).await?;
     tx.commit().await?;
     let validated = OidcConfiguration {
@@ -281,13 +311,9 @@ pub async fn put_configuration(
     if is_stale(&expected, stored.as_ref()) {
         return match (stored, validated) {
             (Some(stored), Ok(input)) if stored.is_unchanged_by(&input) => {
-                caller.record_accepted(&state).await;
                 Ok(Json(configuration_body(stored, redirect_uri)))
             }
-            _ => {
-                caller.record_accepted(&state).await;
-                Err(ApiError::SsoConfigurationChanged)
-            }
+            _ => Err(ApiError::SsoConfigurationChanged),
         };
     }
     let input = validated.map_err(invalid_configuration)?;
@@ -296,16 +322,14 @@ pub async fn put_configuration(
         .await
         .map_err(invalid_discovery)?;
 
-    let mut tx = caller.0.guarded_tx(state.lock_timeout).await?;
+    let mut tx = caller.guarded_tx(state.lock_timeout).await?;
     // Serializes the saves and the removal of one organization, so the compared row holds.
     repo::organizations::lock(&mut tx).await?;
-    let now = check_owner_under_lock(&mut tx, &state, &caller.0).await?;
+    let now = check_owner_under_lock(&mut tx, state, caller).await?;
     let stored = sso::get(&mut tx).await?;
     if is_stale(&expected, stored.as_ref()) {
-        // Nothing was written. The locks end here: the activity is recorded outside them
-        // (ADR 0007 §1).
+        // Nothing was written.
         tx.commit().await?;
-        caller.record_accepted(&state).await;
         return match stored {
             Some(stored) if stored.is_unchanged_by(&input) => {
                 Ok(Json(configuration_body(stored, redirect_uri)))
@@ -317,13 +341,12 @@ pub async fn put_configuration(
         .await
         .map_err(save_error)?;
     tx.commit().await?;
-    caller.record_accepted(&state).await;
     tracing::info!(
         event = "sso.configuration.saved",
         outcome = "success",
-        organization_id = %caller.0.organization_id,
+        organization_id = %caller.organization_id,
         user_id = %user_id,
-        trace_id = trace_id(&request_id),
+        trace_id = trace_id,
         "security event"
     );
     Ok(Json(configuration_body(saved, redirect_uri)))
@@ -347,20 +370,29 @@ pub async fn delete_configuration(
     request_id: Option<Extension<RequestId>>,
     caller: DeferredSession,
 ) -> Result<StatusCode, ApiError> {
-    owner_provider(&state, &caller.0)?;
-    let user_id = caller.0.user_id().ok_or(ApiError::Forbidden)?;
-    let mut tx = caller.0.guarded_tx(state.lock_timeout).await?;
+    let result = remove(&state, &caller.0, trace_id(&request_id)).await;
+    record_activity(&state, &caller, &result).await;
+    result
+}
+
+async fn remove(
+    state: &AppState,
+    caller: &AuthContext,
+    trace_id: &str,
+) -> Result<StatusCode, ApiError> {
+    owner_provider(state, caller)?;
+    let user_id = caller.user_id().ok_or(ApiError::Forbidden)?;
+    let mut tx = caller.guarded_tx(state.lock_timeout).await?;
     repo::organizations::lock(&mut tx).await?;
-    check_owner_under_lock(&mut tx, &state, &caller.0).await?;
+    check_owner_under_lock(&mut tx, state, caller).await?;
     sso::delete(&mut tx).await?;
     tx.commit().await?;
-    caller.record_accepted(&state).await;
     tracing::info!(
         event = "sso.configuration.deleted",
         outcome = "success",
-        organization_id = %caller.0.organization_id,
+        organization_id = %caller.organization_id,
         user_id = %user_id,
-        trace_id = trace_id(&request_id),
+        trace_id = trace_id,
         "security event"
     );
     Ok(StatusCode::NO_CONTENT)

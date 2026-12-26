@@ -8,7 +8,8 @@
 //!
 //! Discovery documents and key sets are cached per issuer for an hour on the API's injectable
 //! clock. An ID token whose key is not in the cached set triggers one refresh, at most once per
-//! minute per issuer.
+//! minute per issuer, whether or not it succeeds; a sign-in that arrives while it runs waits for
+//! its result.
 
 pub mod address;
 
@@ -33,6 +34,7 @@ use openidconnect::{
     ClientId, IssuerUrl, Nonce, NonceVerifier, OAuth2TokenResponse, TokenResponse,
 };
 use reqwest::Url;
+use tokio::sync::watch;
 
 /// The largest body the API reads from any identity-provider call (spec §9.2.5).
 const MAX_BODY_BYTES: usize = 1024 * 1024;
@@ -91,7 +93,15 @@ struct CachedIssuer {
     fetched_at: Timestamp,
     jwks: Option<CoreJsonWebKeySet>,
     jwks_fetched_at: Option<Timestamp>,
-    unknown_kid_refresh_at: Option<Timestamp>,
+    unknown_kid_refresh: Option<KeyRefresh>,
+}
+
+/// The latest key-set refresh for an unknown key ID, running or finished.
+#[derive(Clone)]
+struct KeyRefresh {
+    started_at: Timestamp,
+    /// `None` while the request runs, then the fetched set, or `Some(None)` when it failed.
+    result: watch::Receiver<Option<Option<CoreJsonWebKeySet>>>,
 }
 
 /// Why a URL may not be fetched.
@@ -111,10 +121,12 @@ enum FetchError {
 }
 
 /// The OIDC provider of the Enterprise build, using `openidconnect` with the API's own client.
+/// A clone shares the client and the cache.
+#[derive(Clone)]
 pub struct OidcProvider {
     settings: SsoSettings,
     http: reqwest::Client,
-    cache: Mutex<HashMap<String, CachedIssuer>>,
+    cache: Arc<Mutex<HashMap<String, CachedIssuer>>>,
 }
 
 impl fmt::Debug for OidcProvider {
@@ -147,7 +159,7 @@ impl OidcProvider {
         Ok(Self {
             settings,
             http,
-            cache: Mutex::new(HashMap::new()),
+            cache: Arc::default(),
         })
     }
 
@@ -175,7 +187,7 @@ impl OidcProvider {
                 fetched_at: now,
                 jwks: None,
                 jwks_fetched_at: None,
-                unknown_kid_refresh_at: None,
+                unknown_kid_refresh: None,
             });
         entry.metadata = metadata;
         entry.fetched_at = now;
@@ -374,34 +386,42 @@ impl OidcProvider {
         Ok(jwks)
     }
 
-    /// One key-set refresh after an unknown key ID, at most once per minute per issuer.
+    /// The key set after an unknown key ID. At most one request per minute per issuer is made;
+    /// every other caller within that minute gets its result.
     async fn refresh_after_unknown_kid(
         &self,
         issuer: &str,
         metadata: &CoreProviderMetadata,
         now: Timestamp,
     ) -> Option<CoreJsonWebKeySet> {
-        {
-            let cache = self.lock_cache();
-            let entry = cache.get(issuer)?;
-            if entry
-                .unknown_kid_refresh_at
-                .is_some_and(|at| !elapsed(at, now, KEY_REFRESH_SECONDS))
-            {
-                return None;
-            }
-        }
-        let jwks = self
-            .fetch_jwks(issuer, metadata.jwks_uri().url(), now)
-            .await
-            .ok()?;
-        {
+        let mut result = {
             let mut cache = self.lock_cache();
-            if let Some(entry) = cache.get_mut(issuer) {
-                entry.unknown_kid_refresh_at = Some(now);
+            let entry = cache.get_mut(issuer)?;
+            match &entry.unknown_kid_refresh {
+                Some(refresh) if !elapsed(refresh.started_at, now, KEY_REFRESH_SECONDS) => {
+                    refresh.result.clone()
+                }
+                _ => {
+                    let (sender, result) = watch::channel(None);
+                    entry.unknown_kid_refresh = Some(KeyRefresh {
+                        started_at: now,
+                        result: result.clone(),
+                    });
+                    // A task of its own: the attempt is already counted, so it must finish for
+                    // the others even when the sign-in that started it is abandoned.
+                    let provider = self.clone();
+                    let issuer = issuer.to_owned();
+                    let url = metadata.jwks_uri().url().clone();
+                    tokio::spawn(async move {
+                        let jwks = provider.fetch_jwks(&issuer, &url, now).await.ok();
+                        // Nobody left to tell is not an error.
+                        let _ = sender.send(Some(jwks));
+                    });
+                    result
+                }
             }
-        }
-        Some(jwks)
+        };
+        result.wait_for(Option::is_some).await.ok()?.clone()?
     }
 
     async fn exchange_flow(

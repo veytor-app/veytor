@@ -6,6 +6,7 @@
 pub mod address;
 pub mod dispatch;
 pub mod endpoints;
+pub mod places;
 pub mod settings;
 pub mod signing;
 pub mod transport;

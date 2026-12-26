@@ -142,6 +142,7 @@ async fn batch(jobs: &FitJobs, input: &RescoreJobInput) -> Result<bool, Retry> {
         organization_id: input.organization_id,
         business_unit_id: input.business_unit_id,
         application_id: application,
+        in_bulk: true,
     };
     if settings_run {
         let children: Vec<_> = cohort
