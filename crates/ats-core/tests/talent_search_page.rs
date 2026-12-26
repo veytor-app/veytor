@@ -17,6 +17,7 @@ use ats_core::privacy::guard::{require_active_consent, require_active_consents_m
 use ats_core::talent::page::{
     LocationFilter, Page, PageRequest, SearchError, SearchFilter, SemanticUse, TalentSearch,
 };
+use ats_core::talent::query::screen;
 use ats_core::talent::query_embedding::QueryEmbeddings;
 use ats_core::talent::settings::SearchSettings;
 use serde_json::Value;
@@ -566,5 +567,50 @@ async fn the_batch_guard_decides_as_the_single_one() {
             });
             assert_eq!(batch, (single.len() == 2).then_some(single));
         }
+    }
+}
+
+/// The two documents of a pair are equally long, so only a matched word could set them apart
+/// (the rank divides by the length of the document).
+#[tokio::test]
+async fn a_stated_sex_adds_nothing_to_the_text_score() {
+    let w = world().await;
+    for (stated, unstated, query) in [
+        ("java developer male", "java developer remote", "java male"),
+        (
+            "java developer sexo masculino",
+            "java developer open source",
+            "java sexo masculino",
+        ),
+    ] {
+        let Ok(screened) = screen(query, &[], CountryCode::parse("BR").expect("a country")) else {
+            panic!("refused: {query}");
+        };
+        let mut scores = Vec::new();
+        for words in [stated, unstated] {
+            let candidate = w
+                .profile(Profile {
+                    words,
+                    ..Profile::default()
+                })
+                .await;
+            let mut tx = w.raw().await;
+            let score: f32 = sqlx::query_scalar(
+                "SELECT ts_rank_cd('{0.1,0.2,0.4,1.0}'::real[], search_document,
+                        talvoro_or_tsquery(text_config::regconfig, $1), 33)
+                 FROM talent_profiles WHERE candidate_id = $2",
+            )
+            .bind(screened.text_query.as_deref())
+            .bind(candidate.as_uuid())
+            .fetch_one(&mut *tx)
+            .await
+            .expect("a score");
+            scores.push(score);
+        }
+        assert_eq!(
+            scores[0].to_bits(),
+            scores[1].to_bits(),
+            "{query}: {scores:?}"
+        );
     }
 }
