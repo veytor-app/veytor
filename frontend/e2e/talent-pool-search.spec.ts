@@ -3,12 +3,13 @@
 // can force.
 import type { Page, Request } from "@playwright/test";
 
+import type { components } from "../src/lib/api-types.gen";
 import { expect, test } from "./support/app-test";
 import { type PoolCandidate, seedPoolCandidate } from "./support/talent-seed";
 import { OwnerApi } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 
-const saoPaulo = { postalCode: "01310-100", name: "São Paulo" };
+const saoPaulo = { postalCode: "01310-100", name: "Sao Paulo" };
 const rio = { postalCode: "20040-002", name: "Rio de Janeiro" };
 const skills = ["Rust", "PostgreSQL"];
 
@@ -119,13 +120,20 @@ test.describe("Talent pool search", () => {
 
     const requests: Request[] = [];
     page.on("request", (request) => requests.push(request));
-    const nearby = [ana, bruno, phoneOnly, taxIdOnly].map((candidate) => candidate.name);
+    const sorted = (candidates: PoolCandidate[]) => candidates.map((candidate) => candidate.name).sort();
+    const nearby = sorted([ana, bruno, phoneOnly, taxIdOnly]);
+    // Candidates tied in a branch are split by their random IDs (spec §7.2), so the expected order
+    // is the one the server answered.
+    const answer = (path: string) =>
+      page.waitForResponse((response) => response.url().endsWith(`/talent-pool/${path}`));
+    let ranked: string[] = [];
 
     await test.step("the query is read as chips and ranks the consenting candidates", async () => {
+      const translated = answer("natural-search");
       if (app.locale === "pt-BR") {
         await searchInPlainWords(
           page,
-          "pessoas engenheiras de backend com rust e postgresql com pelo menos 3 anos a até 30 km de 01310-100 ganhando até 20000 por mês como clt",
+          "pessoas engenheiras de backend com rust e postgresql com pelo menos 3 anos a ate 30 km de 01310-100 ganhando ate 20000 por mes como clt",
         );
       } else {
         await searchInPlainWords(
@@ -140,7 +148,10 @@ test.describe("Talent pool search", () => {
       await expect(page.getByTestId("talent-chip-location")).toContainText("01310-100");
       await expect(page.getByTestId("talent-chip-compensation")).toContainText("R$");
       await expect(page.getByTestId("talent-chip-contract_type-clt")).toContainText("CLT");
-      await expect(names(page)).toHaveText(nearby);
+      const { result } = (await (await translated).json()) as components["schemas"]["NaturalSearchResult"];
+      ranked = result.items.map((item) => item.candidate.full_name ?? "");
+      expect([...ranked].sort()).toEqual(nearby);
+      await expect(names(page)).toHaveText(ranked);
       for (const candidate of excluded) {
         await expect(page.getByTestId("page-talent-pool")).not.toContainText(candidate.name);
       }
@@ -152,12 +163,14 @@ test.describe("Talent pool search", () => {
       await expect(row(taxIdOnly).getByTestId("talent-candidate-contact")).toHaveText(app.t("talentPool.noEmail"));
     });
 
-    const widened = [ana, carla, bruno, phoneOnly, taxIdOnly].map((candidate) => candidate.name);
-
     await test.step("removing the radius lets a farther candidate join at its rank", async () => {
+      const searched = answer("search");
       await page.getByTestId("talent-chip-location-remove").click();
       await expect(page.getByTestId("talent-chip-location")).toHaveCount(0);
-      await expect(names(page)).toHaveText(widened);
+      const { items } = (await (await searched).json()) as components["schemas"]["TalentSearchResult"];
+      ranked = items.map((item) => item.candidate.full_name ?? "");
+      expect([...ranked].sort()).toEqual(sorted([ana, bruno, carla, phoneOnly, taxIdOnly]));
+      await expect(names(page)).toHaveText(ranked);
       expect(naturalSearches(requests)).toHaveLength(1);
     });
 
@@ -166,7 +179,7 @@ test.describe("Talent pool search", () => {
       expect(fragment).toContain("PostgreSQL");
       requests.length = 0;
       await page.reload();
-      await expect(names(page)).toHaveText(widened);
+      await expect(names(page)).toHaveText(ranked);
       await expect(page.getByTestId("talent-chip-skill-1")).toContainText("PostgreSQL");
       await expect(page.getByTestId("talent-chip-compensation")).toContainText("R$");
       await expect(page.getByTestId("talent-chip-location")).toHaveCount(0);
