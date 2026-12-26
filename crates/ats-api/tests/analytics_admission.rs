@@ -217,12 +217,17 @@ async fn one_organization_cannot_take_every_waiting_place() {
     assert_busy(&gate.get(&busy, DASHBOARD).await.unwrap());
     requests.push(gate.get(&quiet, DASHBOARD));
     gate.until_waiting(PLACES_PER_ORGANIZATION + 1).await;
+    // Only the quiet request runs: thirty-two dashboards could outlast the wait each began.
+    let quiet = requests.pop().unwrap();
+    for request in requests {
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+    }
+    gate.until_waiting(1).await;
     drop(held);
 
-    for request in requests {
-        let response = request.await.unwrap();
-        assert_eq!(response.status, 200, "{}", response.text);
-    }
+    let response = quiet.await.unwrap();
+    assert_eq!(response.status, 200, "{}", response.text);
     assert_eq!(gate.places.available_permits(), PLACES);
     assert_eq!(gate.admission.available_permits(), PERMITS);
 }
