@@ -731,11 +731,19 @@ impl Held {
 #[tokio::test]
 async fn a_second_application_waits_for_the_first_without_a_connection() {
     let held = held().await;
+    // The lock holder and the first application use one connection each. One more stays free,
+    // so a second application that kept it while it waits would starve the unrelated request.
+    let pool = &held.f.app.pool;
+    let mut taken = Vec::new();
+    for _ in 3..pool.options().get_max_connections() {
+        taken.push(pool.acquire().await.unwrap());
+    }
     let second = held.second().await;
 
-    assert!(!second.is_finished(), "the second application did not wait");
     let ceiling = "/v1/privacy/confirmation-emails";
     assert_eq!(held.f.staff("GET", ceiling, None).await.status, 200);
+    assert!(!second.is_finished(), "the second application did not wait");
+    drop(taken);
     held.holder.commit().await.unwrap();
 
     assert_eq!(held.first.await.unwrap().status, 202);
