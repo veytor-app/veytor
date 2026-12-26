@@ -592,6 +592,39 @@ scenario("knows its own save after a refusal that follows a lost answer", async 
   expect(await storedSettings(fixture)).toMatchObject({ recency_window_months: 36 });
 });
 
+for (const status of [403, 422, 429]) {
+  scenario(`keeps a lost save through a ${status} refusal until a read settles it`, async ({ page, appLocale }) => {
+    const fixture = await openMatches(page, appLocale);
+    let saves = 0;
+    let readable = true;
+    await page.route(isSettings, async (route) => {
+      const request = route.request();
+      if (request.method() !== "PUT") return readable ? route.fallback() : route.abort();
+      if (++saves > 1) {
+        readable = true;
+        return route.fulfill({ status, json: {} });
+      }
+      // The save is stored, its answer is lost, and so is every read until the next save.
+      await fixture(new Request(settingsUrl, { method: "PUT", body: request.postData() }));
+      readable = false;
+      return route.abort();
+    });
+    const save = page.getByTestId("match-settings-save");
+    await page.getByTestId("match-recency").fill("24");
+    await save.click();
+    // A save stays pending while the read after it is retried.
+    await expect(save).toBeEnabled({ timeout: 30_000 });
+    await page.getByTestId("match-recency").fill("36");
+    await save.click();
+
+    await expect.poll(() => saves).toBe(2);
+    await expect(page.getByTestId("match-settings-error")).toHaveCount(0, { timeout: 30_000 });
+    await expect(page.getByTestId("match-settings-moved")).toHaveCount(0);
+    await expect(page.getByTestId("match-recency")).toHaveValue("36");
+    await expect(save).toBeEnabled();
+  });
+}
+
 scenario("takes a save answered with a timeout as unconfirmed", async ({ page, appLocale }) => {
   await openMatches(page, appLocale);
   await page.route(isSettings, (route) =>
