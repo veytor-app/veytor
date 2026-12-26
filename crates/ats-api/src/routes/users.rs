@@ -344,9 +344,13 @@ pub async fn update_user(
     request_id: Option<Extension<RequestId>>,
     caller: DeferredSession,
     Path(raw_id): Path<String>,
-    ApiJson(request): ApiJson<UpdateUser>,
+    request: Result<ApiJson<UpdateUser>, ApiError>,
 ) -> Result<Json<UserBody>, ApiError> {
-    let result = change_user(&state, &caller.0, &raw_id, request, trace_id(&request_id)).await;
+    let result = async {
+        let ApiJson(request) = request?;
+        change_user(&state, &caller.0, &raw_id, request, trace_id(&request_id)).await
+    }
+    .await;
     if credential_accepted(&result) {
         caller.record_accepted(&state).await;
     }
@@ -487,16 +491,20 @@ pub async fn replace_user_memberships(
     caller: DeferredSession,
     Path(raw_id): Path<String>,
     Query(query): Query<ReplaceMembershipsQuery>,
-    ApiJson(request): ApiJson<Vec<MembershipBody>>,
+    request: Result<ApiJson<Vec<MembershipBody>>, ApiError>,
 ) -> Result<Json<UserBody>, ApiError> {
-    let result = replace_memberships(
-        &state,
-        &caller.0,
-        &raw_id,
-        query.expected_access_version.as_deref(),
-        request,
-        trace_id(&request_id),
-    )
+    let result = async {
+        let ApiJson(request) = request?;
+        replace_memberships(
+            &state,
+            &caller.0,
+            &raw_id,
+            query.expected_access_version.as_deref(),
+            request,
+            trace_id(&request_id),
+        )
+        .await
+    }
     .await;
     if credential_accepted(&result) {
         caller.record_accepted(&state).await;

@@ -458,9 +458,13 @@ pub async fn create_messaging_account(
     State(state): State<AppState>,
     request_id: Option<Extension<RequestId>>,
     deferred: DeferredSession,
-    ApiJson(request): ApiJson<CreateMessagingAccount>,
+    request: Result<ApiJson<CreateMessagingAccount>, ApiError>,
 ) -> Result<Response, ApiError> {
-    let result = create_account(&state, request_id, &deferred.0, request).await;
+    let result = async {
+        let ApiJson(request) = request?;
+        create_account(&state, request_id, &deferred.0, request).await
+    }
+    .await;
     if credential_accepted(&result) {
         deferred.record_accepted(&state).await;
     }
@@ -635,9 +639,13 @@ pub async fn update_messaging_account(
     request_id: Option<Extension<RequestId>>,
     deferred: DeferredSession,
     Path(raw_id): Path<String>,
-    ApiJson(request): ApiJson<UpdateMessagingAccount>,
+    request: Result<ApiJson<UpdateMessagingAccount>, ApiError>,
 ) -> Result<Json<MessagingAccount>, ApiError> {
-    let result = update_account(&state, request_id, &deferred.0, &raw_id, request).await;
+    let result = async {
+        let ApiJson(request) = request?;
+        update_account(&state, request_id, &deferred.0, &raw_id, request).await
+    }
+    .await;
     if credential_accepted(&result) {
         deferred.record_accepted(&state).await;
     }

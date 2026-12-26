@@ -276,8 +276,12 @@ pub async fn end_guarded<T>(
 
 /// Whether the request's credential was accepted by the time `result` was produced, so its use
 /// (or its session's activity) is recorded: a refusal that comes after the credential check
-/// still counts, a `401`, a lock timeout, and a failure of the server or of the email provider
-/// do not (ADR 0007 §1).
+/// still counts, a refused body included, a `401`, a lock timeout, and a failure of the server
+/// or of the email provider do not (ADR 0007 §1).
+///
+/// A handler that records from its result therefore takes its body as
+/// `Result<ApiJson<T>, ApiError>` and opens it inside that result: as a plain `ApiJson<T>`
+/// argument, a refusal would end the request before anything is recorded.
 pub fn credential_accepted<T>(result: &Result<T, ApiError>) -> bool {
     match result {
         Ok(_) => true,
@@ -289,6 +293,9 @@ pub fn credential_accepted<T>(result: &Result<T, ApiError>) -> bool {
                 | ApiError::UserAccessChanged
                 | ApiError::Validation(_)
                 | ApiError::EnterpriseFeature
+                | ApiError::MalformedRequest
+                | ApiError::PayloadTooLarge
+                | ApiError::UnsupportedMediaType
         ),
     }
 }

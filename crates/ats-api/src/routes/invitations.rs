@@ -675,9 +675,13 @@ pub async fn create_invitation(
     State(state): State<AppState>,
     request_id: Option<Extension<RequestId>>,
     caller: DeferredSession,
-    ApiJson(request): ApiJson<CreateInvitation>,
+    request: Result<ApiJson<CreateInvitation>, ApiError>,
 ) -> Result<(StatusCode, Json<InvitationBody>), ApiError> {
-    let result = create(&state, &caller.0, request, trace_id(&request_id)).await;
+    let result = async {
+        let ApiJson(request) = request?;
+        create(&state, &caller.0, request, trace_id(&request_id)).await
+    }
+    .await;
     // Recorded only after the final credential check passed: a `401` there records nothing.
     if credential_accepted(&result) {
         caller.record_accepted(&state).await;
@@ -744,12 +748,15 @@ pub async fn resend_invitation(
     request_id: Option<Extension<RequestId>>,
     caller: DeferredSession,
     Path(raw_id): Path<String>,
-    request: Option<ApiJson<ResendInvitation>>,
+    request: Result<Option<ApiJson<ResendInvitation>>, ApiError>,
 ) -> Result<Json<InvitationBody>, ApiError> {
-    let locale = request
-        .and_then(|ApiJson(request)| request.locale)
-        .unwrap_or(NoticeLocale::EnUs);
-    let result = resend(&state, &caller.0, &raw_id, locale, trace_id(&request_id)).await;
+    let result = async {
+        let locale = request?
+            .and_then(|ApiJson(request)| request.locale)
+            .unwrap_or(NoticeLocale::EnUs);
+        resend(&state, &caller.0, &raw_id, locale, trace_id(&request_id)).await
+    }
+    .await;
     if credential_accepted(&result) {
         caller.record_accepted(&state).await;
     }
