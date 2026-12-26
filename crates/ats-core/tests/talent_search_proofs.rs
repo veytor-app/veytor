@@ -518,3 +518,83 @@ fn a_search_reads_and_writes_only_its_own_organization() {
         })
         .expect("no cross-tenant access");
 }
+
+/// Stores the vector of a cached query as the embedding of every profile of every unit, so that
+/// the semantic branch of a search has each of them within reach.
+async fn embed_profiles_as_the_cached_query(w: &World) {
+    let mut tx = w.raw().await;
+    let stored = sqlx::query(
+        "INSERT INTO talent_profile_embeddings (organization_id, business_unit_id,
+             candidate_id, talent_profile_id, text_digest, model, dimensions, config_digest,
+             embedding, ai_scoring_grant_id, talent_pool_grant_id)
+         SELECT p.organization_id, p.business_unit_id, p.candidate_id, p.id, sha256('x'),
+             q.model, q.dimensions, q.config_digest, q.embedding, p.ai_scoring_grant_id,
+             p.talent_pool_grant_id
+         FROM talent_profiles p
+         CROSS JOIN (SELECT model, dimensions, config_digest, embedding
+                     FROM talent_query_embeddings LIMIT 1) q",
+    )
+    .execute(&mut *tx)
+    .await
+    .expect("the embeddings");
+    assert_eq!(stored.rows_affected(), 2);
+    tx.commit().await.expect("commit");
+}
+
+/// The candidates that the AI audit rows of one unit name.
+async fn recorded(w: &World, unit: BusinessUnitId) -> Vec<Uuid> {
+    let mut tx = w.raw().await;
+    sqlx::query_scalar(
+        "SELECT DISTINCT candidate_id FROM ai_scoring_audit_logs WHERE business_unit_id = $1",
+    )
+    .bind(unit.as_uuid())
+    .fetch_all(&mut *tx)
+    .await
+    .expect("the entries")
+}
+
+#[tokio::test]
+async fn a_search_reaches_only_the_candidates_of_its_own_unit() {
+    let w = world().await;
+    let second_unit = testing::create_business_unit(&w.pool, w.org, "Acme Two").await;
+    let second = World::attach(w.pool.clone(), w.org, second_unit, w.owner, w.at);
+    let profile = || Profile {
+        words: "rust engineer",
+        skill_keys: &["rust"],
+        ..Profile::default()
+    };
+    let own = [
+        (w.unit, w.profile(profile()).await),
+        (second_unit, second.profile(profile()).await),
+    ];
+    let fake = Arc::new(FakeProvider::new());
+    let service = search(&w, &fake);
+    // No profile has these words, and none has a vector yet: this only caches the query.
+    let cached = run(&w, &service, ask(&w, "gardener"))
+        .await
+        .expect("a page");
+    assert_eq!(cached.total, 0);
+    embed_profiles_as_the_cached_query(&w).await;
+
+    let chips = SearchFilter {
+        skills: vec!["rust".to_owned()],
+        ..SearchFilter::default()
+    };
+    for (branch, text, filter) in [
+        // Only the vectors can match these words.
+        ("semantic", "gardener", SearchFilter::default()),
+        ("text", "rust engineer", SearchFilter::default()),
+        ("filters only", "", chips),
+    ] {
+        for (unit, candidate) in own {
+            let mut asked = ask(&w, text);
+            asked.unit = unit;
+            asked.filter = filter.clone();
+            let page = run(&w, &service, asked).await.expect("a page");
+
+            assert_eq!(shown(&page), [candidate], "{branch}");
+            assert_eq!(page.total, 1, "{branch}");
+            assert_eq!(recorded(&w, unit).await, [candidate.as_uuid()], "{branch}");
+        }
+    }
+}
