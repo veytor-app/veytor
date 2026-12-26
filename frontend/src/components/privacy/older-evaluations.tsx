@@ -41,6 +41,7 @@ export function useOlderEvaluations(sessionReference: string, cursor: string | n
   /** Reads the next page. Answers with its evaluations, or `undefined` when it failed. */
   const load = async () => {
     setLoaded(0);
+    const before = query.data?.pages.length ?? 0;
     const result = await query.fetchNextPage({ cancelRefetch: false });
     if (result.isError) {
       const { error } = result;
@@ -51,7 +52,9 @@ export function useOlderEvaluations(sessionReference: string, cursor: string | n
       }
       return undefined;
     }
-    const page = result.data?.pages.at(-1);
+    // A cancelled read (a sign-out) answers with the pages of before: nothing new to announce.
+    const pages = result.data?.pages ?? [];
+    const page = pages.length > before ? pages.at(-1) : undefined;
     if (page) setLoaded(page.items.length);
     return page?.items;
   };

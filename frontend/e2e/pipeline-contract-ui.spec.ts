@@ -2,6 +2,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
 import type { AppOptions } from "./support/app-test";
+import { batchIntersections } from "./support/batched-intersections";
 import { chooseLocale } from "./support/locale";
 import { translate } from "./support/locale-bundles";
 import { actOffline } from "./support/offline";
@@ -231,6 +232,18 @@ scenario("pages through 2,000 applications while bounding the mounted cards", as
   const screening = page.getByTestId(`pipeline-column-${ids.screening}`);
   await mouseDrag(page, lastCard.getByTestId(/^drag-/), screening);
   await expect(screening.getByText("Candidate 2000", { exact: true })).toBeVisible();
+});
+
+scenario("loads the next page when one report says the column end left the view and came back", async ({ page }) => {
+  await page.addInitScript(batchIntersections);
+  await openFixture(page, pipelineFixture(100));
+  const column = page.getByTestId(`pipeline-column-${ids.applied}`);
+  await expect(column.getByTestId(/^pipeline-card-/).first()).toBeVisible();
+  const scroll = page.getByTestId(`pipeline-scroll-${ids.applied}`);
+  await scroll.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  await expect.poll(() => scroll.evaluate((node) => node.scrollHeight)).toBeGreaterThanOrEqual(100 * CARD_HEIGHT);
 });
 
 scenario("preserves the server placement when the refresh after a stale bulk move fails", async ({ page, context }) => {
