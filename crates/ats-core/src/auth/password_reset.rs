@@ -32,6 +32,7 @@ use crate::auth::password::PasswordHasher;
 use crate::auth::throttle::ip_key;
 use crate::auth::validate::{self, Invalid, normalize_email, normalize_slug};
 use crate::db::DbError;
+use crate::gate_proposals;
 use crate::ids::{OrganizationId, UserId};
 use crate::privacy::audit::Actor;
 use crate::repo;
@@ -331,6 +332,8 @@ pub async fn confirm(
     // Revoke after the hash write, in the same transaction: a sign-in that
     // committed its session while this waited on the user row sees it here.
     let sessions_ended = repo::sessions::revoke_for_user(&mut tx, user_id, None, now).await?;
+    // Proposal rows come after session rows in the lock order (ADR 0020 B1).
+    gate_proposals::cancel_for_user_keys(&mut tx, user_id, now).await?;
     tx.commit().await?;
     Ok(Confirmed {
         organization_id,

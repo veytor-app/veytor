@@ -526,6 +526,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Here because this is a required check that has Node.js.
+      - name: Test the external pull request workflow script
+        run: node --test .github/scripts/close-external-prs.test.cjs
       - name: Detect the frontend
         id: frontend
         run: echo "present=$([ -f frontend/package.json ] && echo true || echo false)" >> "$GITHUB_OUTPUT"

@@ -672,7 +672,11 @@ async fn the_transport_answers_its_own_errors() {
         .collect();
     assert_eq!(
         names,
-        [json!("ats_list_open_jobs"), json!("ats_create_job_draft")]
+        [
+            json!("ats_list_open_jobs"),
+            json!("ats_create_job_draft"),
+            json!("ats_submit_human_gate_decision"),
+        ]
     );
 
     for (method, params, code, pointer) in [
