@@ -2445,6 +2445,14 @@ async fn switch(
             may_be_gone = true;
             stored = Some(("sessions", "user_id", caller.owner.to_string()));
         }
+        ("post", "/v1/business-units/{business_unit_id}/talent-pool/search") => {
+            // The pass's candidate holds no talent-pool consent, so the unit's pool is empty:
+            // anyone listed or counted would be someone the caller's search may not reach.
+            assert_eq!(json["total"], 0, "{what}");
+            assert_eq!(json["items"], json!([]), "{what}");
+            assert_eq!(json["next_cursor"], Value::Null, "{what}");
+            stored = Some(("audit_logs", "business_unit_id", caller.unit()));
+        }
         _ => unreachable!(),
     }
     let mut others: BTreeSet<String> = tenants
@@ -2473,11 +2481,29 @@ async fn switch(
     // longer authenticating. A step that only returned the right status fails here.
     match (method, path) {
         ("post", "/v1/business-units/{business_unit_id}/talent-pool/search") => {
-            let logged = rows_where(&app.pool, "audit_logs", "organization_id", &own_id)
-                .await
-                .iter()
-                .any(|row| row["action"] == "talent_pool.searched");
-            assert!(logged, "{what}");
+            let unit = caller.unit();
+            let searched: Vec<Value> =
+                rows_where(&app.pool, "audit_logs", "business_unit_id", &unit)
+                    .await
+                    .into_iter()
+                    .filter(|row| row["action"] == "talent_pool.searched")
+                    .collect();
+            assert_eq!(searched.len(), 1, "{what}");
+            assert_eq!(searched[0]["organization_id"], own_id.as_str(), "{what}");
+            assert_eq!(searched[0]["subject"]["id"], unit.as_str(), "{what}");
+            assert_eq!(searched[0]["details"]["total"], 0, "{what}");
+            assert_eq!(searched[0]["details"]["candidate_ids"], json!([]), "{what}");
+            // A query embedding the search cached for this unit is the caller's too.
+            for organization in stored_organizations(
+                &app.pool,
+                "talent_query_embeddings",
+                "business_unit_id",
+                &unit,
+            )
+            .await
+            {
+                assert_eq!(organization, own_id, "{what}");
+            }
         }
         (
             "put",
