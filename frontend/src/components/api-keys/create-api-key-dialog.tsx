@@ -30,6 +30,7 @@ import {
   MAX_NAME_CHARS,
 } from "@/lib/api-keys";
 import { isTranslationKey } from "@/lib/i18n";
+import { assertOnline, isNotSent } from "@/lib/not-sent";
 import { FALLBACK_FIELD_ERROR_KEY, fieldErrorKey, serverFieldErrors } from "@/lib/server-errors";
 import { getIdentityEpoch, subscribeIdentityEpoch } from "@/lib/session";
 
@@ -132,14 +133,16 @@ function CreateApiKeyForm({
     // The key is handed to this component's state inside the mutation function and the mutation
     // resolves with nothing, so the full key never enters the mutation cache; `gcTime: 0` also
     // drops the (key-free) mutation entry as soon as this form unmounts.
-    mutationFn: (values: ApiKeyFormValues) =>
-      createApiKey(queryClient, createApiKeyBody(values), (key) => {
+    mutationFn: async (values: ApiKeyFormValues) => {
+      assertOnline();
+      return createApiKey(queryClient, createApiKeyBody(values), (key) => {
         if (getIdentityEpoch() !== openedFor.current) {
           return;
         }
         setCreatedKey(key);
         onDismissalLockedChange(true);
-      }),
+      });
+    },
     gcTime: 0,
     onError: (error) => {
       onDismissalLockedChange(false);
@@ -191,6 +194,9 @@ function CreateApiKeyForm({
       serverFieldErrors(mutation.error, API_KEY_FIELDS, API_KEY_FIELD_ALIASES).length > 0
     ) {
       return null;
+    }
+    if (isNotSent(mutation.error)) {
+      return t("errors.notSent");
     }
     const { key, seconds } = apiKeyGeneralError(mutation.error, "create");
     return t(key, { seconds: seconds ?? 0 });

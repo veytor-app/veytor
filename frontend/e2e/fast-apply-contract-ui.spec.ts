@@ -15,6 +15,7 @@ import {
 } from "./support/fast-apply";
 import { chooseLocale } from "./support/locale";
 import { translate } from "./support/locale-bundles";
+import { actOffline } from "./support/offline";
 import { installPipelineFixture, pipelineFixtureIds as pipeline, pipelineFixture } from "./support/pipeline";
 
 const scenario = test.extend<AppOptions>({
@@ -168,6 +169,23 @@ scenario("shows the new consent state in the portal after a confirmation", async
   await page.goto(`/privacy/${ids.organizationSlug}`);
   const card = page.getByTestId("consent-card-ai_scoring");
   await expect(card).toHaveAttribute("data-status", "none");
+  const confirmSubmission = () => page.getByTestId(`submission-confirm-${ids.submission}`).click();
+  await actOffline(
+    page,
+    confirmSubmission,
+    page.getByTestId("submission-error"),
+    translate(appLocale, "errors.notSent"),
+  );
+  // A confirmation whose answer is lost stays unconfirmed through a later offline attempt.
+  await page.route(
+    ({ pathname }) => pathname.endsWith(`/application-submissions/${ids.submission}/confirmation`),
+    (route) => route.abort("connectionreset"),
+    { times: 1 },
+  );
+  const unconfirmed = translate(appLocale, "jobs.fastApply.toConfirm.unconfirmed");
+  await confirmSubmission();
+  await expect(page.getByTestId("submission-error")).toHaveText(unconfirmed);
+  await actOffline(page, confirmSubmission, page.getByTestId("submission-error"), unconfirmed);
   await page.getByTestId(`submission-confirm-${ids.submission}`).click();
   await expect(page.getByTestId("confirmation-consent-granted")).toBeVisible();
   await expect(card).toHaveAttribute("data-status", "active");
@@ -324,6 +342,41 @@ scenario("says that the outcome is unknown when no answer arrives", async ({ pag
     translate(appLocale, "jobs.fastApply.errors.unknownOutcome"),
   );
   await page.screenshot({ path: testInfo.outputPath("apply-unknown-outcome.png"), fullPage: true });
+});
+
+scenario(
+  "says that nothing was sent when it starts offline, and sends nothing on reconnect",
+  async ({ page, appLocale }, testInfo) => {
+    await openForm(page, appLocale);
+    await fill(page);
+    await page.getByTestId("apply-email").fill("candidate@example.test");
+    let sent = 0;
+    page.on("request", (request) => {
+      if (request.url().endsWith("/applications") && request.method() === "POST") sent += 1;
+    });
+    await page.context().setOffline(true);
+    await page.getByTestId("apply-submit").click();
+    await expect(page.getByTestId("apply-error")).toHaveText(translate(appLocale, "jobs.fastApply.errors.offline"));
+    await page.screenshot({ path: testInfo.outputPath("apply-offline.png"), fullPage: true });
+    await page.context().setOffline(false);
+    // The form and the chosen file stay, so one more press sends the one application.
+    await page.getByTestId("apply-submit").click();
+    await expect(page.getByTestId("apply-reference")).toHaveText("0123-ABCD");
+    expect(sent).toBe(1);
+  },
+);
+
+scenario("keeps a lost submission unknown through an offline attempt", async ({ page, appLocale }) => {
+  await openForm(page, appLocale);
+  await fill(page);
+  await page.getByTestId("apply-email").fill("candidate@example.test");
+  await page.route("**/applications", (route) => route.abort("connectionreset"), { times: 1 });
+  const submit = () => page.getByTestId("apply-submit").click();
+  const error = page.getByTestId("apply-error");
+  const unknown = translate(appLocale, "jobs.fastApply.errors.unknownOutcome");
+  await submit();
+  await expect(error).toHaveText(unknown);
+  await actOffline(page, submit, error, unknown);
 });
 
 for (const written of ["2024", "true", "1e5", "12345678901234567890"]) {
@@ -486,9 +539,13 @@ scenario.describe("for staff", () => {
       };
       return Response.json({ ...(await response.json()), intake });
     });
-    await page.route("**/candidates/*/documents", async (route) =>
-      route.fulfill({ json: await staff(fastApplyStaffPaths.documents) }),
-    );
+    // The first list is older than the submission: the drawer reads it again by itself.
+    let documentReads = 0;
+    await page.route("**/candidates/*/documents", async (route) => {
+      const list: components["schemas"]["CandidateDocumentList"] = await staff(fastApplyStaffPaths.documents);
+      documentReads += 1;
+      return route.fulfill({ json: documentReads === 1 ? { ...list, items: [] } : list });
+    });
     await page.goto(`/jobs/${pipeline.job}/pipeline`);
     await expect(page.getByTestId("pipeline-board")).toBeVisible();
     if (appLocale !== "en-US") {

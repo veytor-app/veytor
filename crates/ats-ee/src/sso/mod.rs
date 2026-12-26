@@ -295,7 +295,7 @@ impl OidcProvider {
             Ok(found) => {
                 let public = found
                     .into_iter()
-                    .any(|address| !ats_core::ai::adapters::is_non_public_ip(address.ip()));
+                    .any(|address| !ats_core::ip::is_non_public_ip(address.ip()));
                 if public {
                     Ok(())
                 } else {

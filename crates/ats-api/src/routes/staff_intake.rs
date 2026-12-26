@@ -1,16 +1,17 @@
 //! What staff read about Fast Apply (career-site-and-fast-apply §§5.12, 7.6, 7.9). Every PII
 //! member passes through the build's PII masker.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use ats_core::auth::permissions::{OrgPermission, UnitPermission};
-use ats_core::candidates::identity::{Digest, KeyKind};
+use ats_core::candidates::identity::Digest;
 use ats_core::extensions::pii::PiiField;
 use ats_core::fast_apply::staff;
-use ats_core::ids::{ApplicationId, CandidateDocumentId, CandidateId, JobId};
+use ats_core::ids::{CandidateDocumentId, CandidateId, JobId};
 use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, Subject, TraceId};
 use ats_core::repo;
-use ats_core::repo::candidates::KeySet;
+use ats_core::repo::candidates::{HolderKeys, KeyHolder};
 use ats_core::resumes::staff as resumes;
 use ats_core::tenancy::TenantTx;
 use axum::extract::{Path, State};
@@ -28,9 +29,10 @@ use crate::fast_apply_contract::{
     ApplicationDuplicateHint, ApplicationIntake, ApplicationIntakeSubmission, ApplicationReferral,
     ApplicationReferrer, CandidateDocumentDownload, CandidateDocumentItem, CandidateDocumentList,
     ConfirmationEmailUsage, IntakeKnockout, IntakeSubmittedContact, JobIntakeDrop, JobIntakeDrops,
-    UpdateConfirmationEmails,
+    RequestedJobReference, UpdateConfirmationEmails,
 };
 use crate::request_id::RequestId;
+use crate::resume_matching_contract::SenderAuthentication;
 use crate::routes::auth::trace_id;
 use crate::routes::files::StorageNotConfigured;
 use crate::routes::masking::PersonMasker;
@@ -225,10 +227,19 @@ async fn candidate(
     Ok(candidate)
 }
 
+/// Whether the caller may read the job a mailed-in document asks for.
+pub(crate) fn reads_jobs(scope: &BusinessUnitScope) -> bool {
+    scope
+        .ctx
+        .require_in(scope.business_unit.id, UnitPermission::JobsRead)
+        .is_ok()
+}
+
 /// A document as the viewer sees it. `can_download` answers as the download route does.
 pub(crate) fn document_item(
     document: resumes::Document,
     named: bool,
+    reads_jobs: bool,
 ) -> Result<CandidateDocumentItem, ApiError> {
     Ok(CandidateDocumentItem {
         id: document.id.as_uuid(),
@@ -245,9 +256,19 @@ pub(crate) fn document_item(
         sender_authentication: document
             .sender_authentication
             .as_deref()
-            .map(json_column)
-            .transpose()?,
+            .map(json_column::<SenderAuthentication>)
+            .transpose()?
+            .map(|sender| SenderAuthentication {
+                header_from_domain: sender.header_from_domain.filter(|_| named),
+                ..sender
+            }),
         posted_by: document.posted_by.as_deref().map(json_column).transpose()?,
+        requested_job: document.requested_job.filter(|_| reads_jobs).map(|job| {
+            RequestedJobReference {
+                id: job.id,
+                title: job.title,
+            }
+        }),
         created_at: document.created_at.to_string(),
     })
 }
@@ -278,7 +299,7 @@ pub async fn list_candidate_documents(
     let named = sees_documents(&masker(&state, &scope));
     let items = documents
         .into_iter()
-        .map(|document| document_item(document, named))
+        .map(|document| document_item(document, named, reads_jobs(&scope)))
         .collect::<Result<_, ApiError>>()?;
     Ok(no_store(CandidateDocumentList { items }))
 }
@@ -373,49 +394,33 @@ fn mismatch_field(name: &str) -> Option<PiiField> {
     })
 }
 
-/// The other candidates of the unit who hold a key of the submission other than its contact key,
-/// each listed only with the keys this viewer sees.
-async fn duplicate_hints(
-    tx: &mut TenantTx,
-    scope: &BusinessUnitScope,
+/// The keys of `submission` this viewer sees, other than its contact key, by which another
+/// candidate of the unit is hinted at.
+fn hint_keys<'a>(
     masker: &PersonMasker<'_>,
     owner: CandidateId,
     submission: &staff::Submission,
-    contact: &IntakeSubmittedContact,
-) -> Result<Vec<ApplicationDuplicateHint>, ApiError> {
-    let unit = scope.business_unit.id;
-    if scope
-        .ctx
-        .require_in(unit, UnitPermission::CandidatesRead)
-        .is_err()
-    {
-        return Ok(Vec::new());
-    }
-    let digests: Vec<Digest> = submission
-        .tax_id
-        .as_ref()
-        .filter(|_| unmasked(masker, PiiField::PersonalTaxId))
-        .and_then(|(_, digest)| Digest::from_bytes(digest))
-        .into_iter()
-        .collect();
-    let keys = KeySet {
-        email: None,
+    contact: &'a IntakeSubmittedContact,
+) -> HolderKeys<'a> {
+    HolderKeys {
+        except: owner,
         phone: contact
             .phone
             .as_deref()
             .filter(|_| submission.contact_key_kind == "email"),
-        tax_id_digests: &digests,
+        tax_id_digest: submission
+            .tax_id
+            .as_ref()
+            .filter(|_| unmasked(masker, PiiField::PersonalTaxId))
+            .and_then(|(_, digest)| Digest::from_bytes(digest)),
         linkedin_url: contact.linkedin_url.as_deref(),
-    };
-    let holders = repo::candidates::conflicts(tx, unit, Some(owner), keys).await?;
+    }
+}
+
+/// The holders of one submission's keys, each candidate once, with all the keys it holds.
+fn hints(holders: Vec<KeyHolder>) -> Result<Vec<ApplicationDuplicateHint>, ApiError> {
     let mut hints: Vec<ApplicationDuplicateHint> = Vec::new();
     for holder in holders {
-        if !matches!(
-            holder.key,
-            KeyKind::Phone | KeyKind::TaxId | KeyKind::LinkedinUrl
-        ) {
-            continue;
-        }
         let key = decode(json!(holder.key.as_str()))?;
         let candidate_id = holder.candidate_id.as_uuid();
         match hints
@@ -432,81 +437,148 @@ async fn duplicate_hints(
     Ok(hints)
 }
 
-/// The intake of an application for this viewer, or `None` for one without submissions.
-pub(crate) async fn application_intake(
+/// The submitted contact as this viewer sees it.
+fn submitted_contact(
+    masker: &PersonMasker<'_>,
+    submission: &staff::Submission,
+) -> Result<IntakeSubmittedContact, ApiError> {
+    let show = |field, value: Option<String>| value.filter(|_| unmasked(masker, field));
+    let stored: ats_core::fast_apply::SubmittedContact =
+        json_column(&submission.submitted_contact)?;
+    Ok(IntakeSubmittedContact {
+        full_name: masker
+            .field(
+                PiiField::FullName,
+                "full_name",
+                &stored.full_name,
+                &mut Vec::new(),
+            )
+            .unwrap_or_default(),
+        email: show(PiiField::Email, stored.email),
+        // The country is the phone's.
+        country_code: show(PiiField::Phone, stored.country_code),
+        phone: show(PiiField::Phone, stored.phone),
+        linkedin_url: show(PiiField::ProfileUrl, stored.linkedin_url),
+    })
+}
+
+/// The intake of each of `applications` that has submissions, for this viewer, read in sets.
+pub(crate) async fn application_intakes(
     tx: &mut TenantTx,
     state: &AppState,
     scope: &BusinessUnitScope,
-    application: ApplicationId,
-) -> Result<Option<ApplicationIntake>, ApiError> {
-    let Some(intake) = staff::application_intake(tx, scope.business_unit.id, application).await?
-    else {
-        return Ok(None);
-    };
+    applications: &[Uuid],
+) -> Result<HashMap<Uuid, ApplicationIntake>, ApiError> {
+    let unit = scope.business_unit.id;
+    let intakes: Vec<_> = staff::application_intakes(tx, unit, applications)
+        .await?
+        .into_iter()
+        .collect();
     let masker = masker(state, scope);
-    let show = |field, value: Option<String>| value.filter(|_| unmasked(&masker, field));
-    let mut submissions = Vec::new();
-    for submission in &intake.submissions {
-        let stored: ats_core::fast_apply::SubmittedContact =
-            json_column(&submission.submitted_contact)?;
-        let contact = IntakeSubmittedContact {
-            full_name: masker
-                .field(
-                    PiiField::FullName,
-                    "full_name",
-                    &stored.full_name,
-                    &mut Vec::new(),
-                )
-                .unwrap_or_default(),
-            email: show(PiiField::Email, stored.email),
-            // The country is the phone's.
-            country_code: show(PiiField::Phone, stored.country_code),
-            phone: show(PiiField::Phone, stored.phone),
-            linkedin_url: show(PiiField::ProfileUrl, stored.linkedin_url),
-        };
-        let hints = duplicate_hints(
-            tx,
-            scope,
-            &masker,
-            intake.candidate_id,
-            submission,
-            &contact,
-        )
-        .await?;
-        let mismatch = submission
-            .identity_mismatch
-            .iter()
-            .filter(|name| mismatch_field(name).is_some_and(|field| unmasked(&masker, field)))
-            .map(|name| decode(json!(name)))
-            .collect::<Result<_, _>>()?;
-        submissions.push(ApplicationIntakeSubmission {
-            id: submission.id,
-            kind: decode(json!(submission.kind))?,
-            created_at: submission.created_at.to_string(),
-            confirmed_at: submission.confirmed_at.to_string(),
-            confirmed_via: decode(json!(submission.confirmed_via))?,
-            document_id: submission.document_id,
-            knockout: IntakeKnockout {
-                flagged: submission.knockout_flagged,
-                answers: json_column(&submission.knockout_answers)?,
-            },
-            privacy_notice: json_column(&submission.privacy_notice)?,
-            submitted_contact: contact,
-            identity_mismatch: mismatch,
-            duplicate_hints: hints,
-            form_revision: submission.form_revision.clone(),
-        });
+    // In the order of the submissions of `intakes`, as the hints and the answer below read them.
+    let mut contacts = Vec::new();
+    for (_, intake) in &intakes {
+        for submission in &intake.submissions {
+            contacts.push(submitted_contact(&masker, submission)?);
+        }
     }
-    Ok(Some(ApplicationIntake {
-        source: decode(json!(intake.source))?,
-        source_detail: intake.source_detail,
-        referral: intake.referrer.map(|referrer| ApplicationReferral {
-            referrer: ApplicationReferrer {
-                id: referrer.id.as_uuid(),
-                display_name: referrer.display_name,
-            },
-        }),
-        knockout_flagged: intake.knockout_flagged,
-        submissions,
-    }))
+    let holders = if scope
+        .ctx
+        .require_in(unit, UnitPermission::CandidatesRead)
+        .is_ok()
+    {
+        let submissions = intakes.iter().flat_map(|(_, intake)| {
+            intake
+                .submissions
+                .iter()
+                .map(|submission| (intake.candidate_id, submission))
+        });
+        let keys: Vec<_> = submissions
+            .zip(&contacts)
+            .map(|((owner, submission), contact)| hint_keys(&masker, owner, submission, contact))
+            .collect();
+        repo::candidates::conflicts_of(tx, unit, &keys).await?
+    } else {
+        Vec::new()
+    };
+    let mut holders = holders.into_iter();
+    let mut contacts = contacts.into_iter();
+
+    let mut answers = HashMap::with_capacity(intakes.len());
+    for (application, intake) in intakes {
+        let mut submissions = Vec::new();
+        for (submission, contact) in intake.submissions.iter().zip(contacts.by_ref()) {
+            let mismatch = submission
+                .identity_mismatch
+                .iter()
+                .filter(|name| mismatch_field(name).is_some_and(|field| unmasked(&masker, field)))
+                .map(|name| decode(json!(name)))
+                .collect::<Result<_, _>>()?;
+            submissions.push(ApplicationIntakeSubmission {
+                id: submission.id,
+                kind: decode(json!(submission.kind))?,
+                created_at: submission.created_at.to_string(),
+                confirmed_at: submission.confirmed_at.to_string(),
+                confirmed_via: decode(json!(submission.confirmed_via))?,
+                document_id: submission.document_id,
+                knockout: IntakeKnockout {
+                    flagged: submission.knockout_flagged,
+                    answers: json_column(&submission.knockout_answers)?,
+                },
+                privacy_notice: json_column(&submission.privacy_notice)?,
+                submitted_contact: contact,
+                identity_mismatch: mismatch,
+                duplicate_hints: hints(holders.next().unwrap_or_default())?,
+                form_revision: submission.form_revision.clone(),
+            });
+        }
+        let answer = ApplicationIntake {
+            source: decode(json!(intake.source))?,
+            source_detail: intake.source_detail,
+            referral: intake.referrer.map(|referrer| ApplicationReferral {
+                referrer: ApplicationReferrer {
+                    id: referrer.id.as_uuid(),
+                    display_name: referrer.display_name,
+                },
+            }),
+            knockout_flagged: intake.knockout_flagged,
+            submissions,
+        };
+        answers.insert(application, answer);
+    }
+    Ok(answers)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ats_core::fast_apply::{DocumentContentKind, DocumentKind};
+    use ats_core::ids::CandidateDocumentId;
+    use ats_core::resumes::{DocumentChannel, ReviewStatus};
+
+    #[test]
+    fn the_requested_job_needs_the_permission_to_read_jobs() {
+        let document = || resumes::Document {
+            id: CandidateDocumentId::from_uuid(Uuid::nil()),
+            kind: DocumentKind::Resume,
+            content_kind: DocumentContentKind::Pdf,
+            size_bytes: 1,
+            file_name: None,
+            application_id: None,
+            submission_id: None,
+            channel: DocumentChannel::InboundEmail,
+            review_status: ReviewStatus::PendingReview,
+            sender_authentication: None,
+            posted_by: None,
+            requested_job: Some(resumes::RequestedJob {
+                id: Uuid::nil(),
+                title: "Engineer".into(),
+            }),
+            created_at: jiff::Timestamp::UNIX_EPOCH,
+        };
+        let readable = document_item(document(), true, true).unwrap();
+        assert!(readable.requested_job.is_some());
+        let unreadable = document_item(document(), true, false).unwrap();
+        assert!(unreadable.requested_job.is_none());
+    }
 }

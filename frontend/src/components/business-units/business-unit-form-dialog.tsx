@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useRef, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -16,6 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { isApiError } from "@/lib/api-client";
 import {
+  BUSINESS_UNITS_QUERY_KEY,
   type BusinessUnit,
   CONFLICT_TYPE,
   type Country,
@@ -26,7 +27,10 @@ import {
   type UpdateBusinessUnit,
   updateBusinessUnit,
 } from "@/lib/business-units";
+import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
 import { isTranslationKey } from "@/lib/i18n";
+import { isNotSent, onlineWrites } from "@/lib/not-sent";
+import { SESSION_QUERY_KEY } from "@/lib/session";
 
 import {
   type BusinessUnitFormInput,
@@ -102,26 +106,51 @@ function BusinessUnitForm({ unit, onDone }: { unit: BusinessUnit | null; onDone:
     ? t(taxIdKindKey)
     : t("settings.businessUnits.taxIdKinds.tax_id");
 
-  const mutation = useMutation({
-    mutationFn: (values: BusinessUnitFormValues) => {
-      const taxId = taxIdKind && values.tax_id !== "" ? values.tax_id : null;
-      if (!unit) {
-        return createBusinessUnit(queryClient, { ...values, tax_id: taxId });
+  const [write] = useState(() => onlineWrites(isCandidateWriteOutcomeUnknown));
+  // The name of a create whose answer was lost: a `409` for it is most likely that unit.
+  const unconfirmedName = useRef<string | null>(null);
+  const retried = (name: string) => !editing && unconfirmedName.current === name.toLowerCase();
+
+  // Members of an edit whose answer was lost: the server may hold them, so they go again.
+  const unconfirmedMembers = useRef(new Set<keyof UpdateBusinessUnit>());
+
+  const save = async (values: BusinessUnitFormValues) => {
+    const taxId = taxIdKind && values.tax_id !== "" ? values.tax_id : null;
+    if (!unit) {
+      return createBusinessUnit(queryClient, { ...values, tax_id: taxId });
+    }
+    // Only what changed, so an untouched tax ID is not sent again.
+    const send = (name: keyof UpdateBusinessUnit & keyof BusinessUnitFormValues) =>
+      dirtyFields[name] || unconfirmedMembers.current.has(name);
+    const changes: UpdateBusinessUnit = {
+      ...(send("name") ? { name: values.name } : {}),
+      ...(send("country_code") ? { country_code: values.country_code } : {}),
+      ...(send("tax_id") || dirtyFields.country_code ? { tax_id: taxId } : {}),
+      ...(send("currency_code") ? { currency_code: values.currency_code } : {}),
+      ...(send("distance_unit") ? { distance_unit: values.distance_unit } : {}),
+      ...(send("is_external_client") ? { is_external_client: values.is_external_client } : {}),
+    };
+    try {
+      return await updateBusinessUnit(queryClient, unit.id, changes);
+    } catch (error) {
+      if (isCandidateWriteOutcomeUnknown(error)) {
+        for (const name of Object.keys(changes)) unconfirmedMembers.current.add(name as keyof UpdateBusinessUnit);
       }
-      // Only what changed, so an untouched tax ID is not sent again.
-      const changes: UpdateBusinessUnit = {
-        ...(dirtyFields.name ? { name: values.name } : {}),
-        ...(dirtyFields.country_code ? { country_code: values.country_code } : {}),
-        ...(dirtyFields.tax_id || dirtyFields.country_code ? { tax_id: taxId } : {}),
-        ...(dirtyFields.currency_code ? { currency_code: values.currency_code } : {}),
-        ...(dirtyFields.distance_unit ? { distance_unit: values.distance_unit } : {}),
-        ...(dirtyFields.is_external_client ? { is_external_client: values.is_external_client } : {}),
-      };
-      return updateBusinessUnit(queryClient, unit.id, changes);
-    },
+      throw error;
+    }
+  };
+
+  const mutation = useMutation({
+    mutationFn: (values: BusinessUnitFormValues) => write(() => save(values)),
     onSuccess: onDone,
-    onError: (error) => {
-      if (!isApiError(error)) {
+    onError: (error, values) => {
+      if (isCandidateWriteOutcomeUnknown(error)) {
+        if (!editing) unconfirmedName.current = values.name.toLowerCase();
+        void queryClient.invalidateQueries({ queryKey: BUSINESS_UNITS_QUERY_KEY });
+        void queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
+        return;
+      }
+      if (!isApiError(error) || (error.type === CONFLICT_TYPE && retried(values.name))) {
         return;
       }
       const fieldErrors = serverFieldErrors(error);
@@ -146,6 +175,15 @@ function BusinessUnitForm({ unit, onDone }: { unit: BusinessUnit | null; onDone:
       return null;
     }
     const error = mutation.error;
+    if (isNotSent(error)) {
+      return t("errors.notSent");
+    }
+    if (isCandidateWriteOutcomeUnknown(error)) {
+      return t("settings.businessUnits.errors.unconfirmed");
+    }
+    if (isApiError(error) && error.type === CONFLICT_TYPE && retried(mutation.variables.name)) {
+      return t("settings.businessUnits.errors.unconfirmedRetry");
+    }
     if (isApiError(error) && serverFieldErrors(error).length > 0) {
       return null;
     }

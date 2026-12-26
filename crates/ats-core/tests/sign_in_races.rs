@@ -19,6 +19,7 @@
 
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use ats_core::auth::bootstrap::{BootstrapInput, Bootstrapped, bootstrap};
 use ats_core::auth::password::{Argon2Passwords, HashingFailed, PasswordHasher, Verification};
@@ -36,6 +37,7 @@ const SLUG: &str = "acme";
 const EMAIL: &str = "owner@example.com";
 const PASSWORD: &str = "correct horse battery staple";
 const NEW_PASSWORD: &str = "a brand new password";
+const LOCK_TIMEOUT: Duration = Duration::from_secs(30);
 
 fn now() -> Timestamp {
     "2026-11-30T10:00:00Z".parse().unwrap()
@@ -281,7 +283,7 @@ fn assert_reset_hash_kept(stored: Option<String>) {
 async fn a_reset_committed_while_the_sign_in_verifies_refuses_the_sign_in() {
     let test_db = TestDatabase::create().await;
     let (pool, created) = setup(&test_db).await;
-    let link = password_reset::prepare(&pool, SLUG, EMAIL, now())
+    let link = password_reset::prepare(&pool, SLUG, EMAIL, now(), LOCK_TIMEOUT)
         .await
         .unwrap()
         .expect("an active owner gets a link");
@@ -307,7 +309,7 @@ async fn a_reset_in_flight_makes_the_sign_in_wait_on_the_user_row_and_then_refus
     let (pool, created) = setup(&test_db).await;
     let earlier =
         testing::insert_session(&pool, created.organization_id, created.owner_id, now()).await;
-    let link = password_reset::prepare(&pool, SLUG, EMAIL, now())
+    let link = password_reset::prepare(&pool, SLUG, EMAIL, now(), LOCK_TIMEOUT)
         .await
         .unwrap()
         .expect("an active owner gets a link");
@@ -602,7 +604,7 @@ async fn pause_session_inserts(pool: &PgPool) -> (Transaction<'static, Postgres>
 async fn a_sign_in_past_the_user_lock_is_revoked_by_a_reset_confirmation() {
     let test_db = TestDatabase::create().await;
     let (pool, created) = setup(&test_db).await;
-    let link = password_reset::prepare(&pool, SLUG, EMAIL, now())
+    let link = password_reset::prepare(&pool, SLUG, EMAIL, now(), LOCK_TIMEOUT)
         .await
         .unwrap()
         .expect("an active owner gets a link");
@@ -802,4 +804,90 @@ async fn a_deactivation_waits_for_a_sign_in_past_the_user_lock_and_then_ends_its
         "its row stays, revoked"
     );
     pool.close().await;
+}
+
+const RESET_INSERT_PAUSE_KEY: i64 = 7_346_912;
+
+/// Holds every insert of a reset token on an advisory lock that the returned transaction owns,
+/// so a request stops between deleting the earlier links and committing its own.
+async fn pause_reset_token_inserts(pool: &PgPool) -> (Transaction<'static, Postgres>, i32) {
+    sqlx::raw_sql(&format!(
+        "CREATE FUNCTION pause_reset_token_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             PERFORM pg_advisory_xact_lock({RESET_INSERT_PAUSE_KEY});
+             RETURN NEW;
+         END
+         $$",
+    ))
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER pause_reset_token_insert BEFORE INSERT ON password_reset_tokens \
+         FOR EACH ROW EXECUTE FUNCTION pause_reset_token_insert()",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let mut holder = system_tx(pool).await;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(RESET_INSERT_PAUSE_KEY)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *holder)
+        .await
+        .unwrap();
+    (holder, pid)
+}
+
+fn request_link(pool: &PgPool) -> JoinHandle<password_reset::ResetLink> {
+    let pool = pool.clone();
+    tokio::spawn(async move {
+        password_reset::prepare(&pool, SLUG, EMAIL, now(), LOCK_TIMEOUT)
+            .await
+            .expect("prepare the link")
+            .expect("a link for the owner")
+    })
+}
+
+/// Two overlapping reset requests leave one link, the one of the request that committed last.
+#[tokio::test]
+async fn overlapping_reset_requests_leave_only_the_newest_link() {
+    let test_db = TestDatabase::create().await;
+    let (pool, created) = setup(&test_db).await;
+    let (holder, holder_pid) = pause_reset_token_inserts(&pool).await;
+
+    let first = request_link(&pool);
+    testing::until_waiters_on(&pool, holder_pid, 1).await;
+    let second = request_link(&pool);
+    testing::until_waiters_on(&pool, holder_pid, 2).await;
+    holder.commit().await.unwrap();
+
+    let first = first.await.unwrap();
+    let second = second.await.unwrap();
+    let mut tx = system_tx(&pool).await;
+    let unused: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM password_reset_tokens WHERE user_id = $1 AND used_at IS NULL",
+    )
+    .bind(created.owner_id.as_uuid())
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(unused, 1);
+    let older = password_reset::confirm(
+        &pool,
+        Arc::new(Argon2Passwords::new()),
+        &first.token,
+        Secret::new(NEW_PASSWORD.to_owned()),
+        now(),
+    )
+    .await;
+    assert!(
+        matches!(older, Err(password_reset::ConfirmError::InvalidToken)),
+        "{older:?}"
+    );
+    confirm_reset(&pool, &second.token).await;
 }

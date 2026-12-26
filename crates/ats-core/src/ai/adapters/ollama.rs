@@ -11,7 +11,7 @@ use crate::ai::BoxFuture;
 use crate::ai::LlmError;
 use crate::ai::adapters::openai::reported_model;
 use crate::ai::adapters::{
-    ErrorHint, ProviderHttp, Reply, base_url, status_error, usage_at, vector,
+    ErrorHint, ProviderHttp, Reply, base_url, refuse_image, status_error, usage_at, vector,
 };
 use crate::ai::credentials::ProviderConfig;
 use crate::ai::provider::{
@@ -77,6 +77,7 @@ impl LlmProvider for OllamaProvider {
         request: &'a ProviderRequest,
     ) -> BoxFuture<'a, Result<ProviderResponse, ProviderError>> {
         Box::pin(async move {
+            refuse_image(request)?;
             let url = format!("{}/api/chat", base_url(config, DEFAULT_BASE_URL));
             let reply = self
                 .http

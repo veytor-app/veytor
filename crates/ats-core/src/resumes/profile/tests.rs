@@ -169,3 +169,34 @@ proptest! {
         prop_assert!(normalize(once.clone(), received()) == once);
     }
 }
+
+#[test]
+fn a_control_character_is_refused_on_reading_and_no_such_pattern_is_sent() {
+    let sent = schema().to_string();
+    assert!(!sent.contains("Cc}"), "{sent}");
+    let whole = serde_json::json!({
+        "version": 1,
+        "location": { "country_code": "US", "postal_code": "1", "city": "Austin" },
+        "positions": [{ "title": "Engineer", "employer": "Acme", "start": "2020-01" }],
+        "skills": [{ "name": "Rust" }],
+        "languages": [{ "language": "English", "level": "C1" }],
+    });
+    assert!(serde_json::from_value::<ParsedProfile>(whole.clone()).is_ok());
+    for member in [
+        "/location/country_code",
+        "/location/postal_code",
+        "/location/city",
+        "/positions/0/title",
+        "/positions/0/employer",
+        "/skills/0/name",
+        "/languages/0/language",
+        "/languages/0/level",
+    ] {
+        let mut answer = whole.clone();
+        *answer.pointer_mut(member).unwrap() = serde_json::json!("a\u{0}b");
+        assert!(
+            serde_json::from_value::<ParsedProfile>(answer).is_err(),
+            "{member}"
+        );
+    }
+}

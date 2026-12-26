@@ -331,7 +331,7 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Knockout flag**: the mark on an application with a disqualifying knockout answer in one of its submissions; it never moves or rejects the application.
 - **Partial export**: an export that leaves out submissions confirmed under a previous address (an email or phone the candidate no longer holds), and the AI-derived data of documents that came under such an address by Fast Apply or inbound email (parsed profile, evaluation, explanation, AI audit entries, and human review requests on those entries), and says how many and why, with none of their content.
 - **Form revision**: a keyed digest of a job's knockout questions, wording and polarity included, that a submission must match so no answer is recorded against a question that changed.
-- **Application source**: how an application arrived: `staff`, `career_site`, `job_board`, or `referral`.
+- **Application source**: how an application arrived: `staff`, `career_site`, `job_board`, `referral`, or `email`.
 - **Job feed**: the XML list of an organization's open jobs that job boards read.
 - **`JobPosting` JSON-LD**: the structured data on a public job page that search engines read.
 - **Referral link**: an employee's personal link to an open job that attributes applications to them.

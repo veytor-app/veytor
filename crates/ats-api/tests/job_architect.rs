@@ -602,6 +602,9 @@ async fn org_from_env(env: &'static [(&'static str, &'static str)]) -> Org {
         if name == "PIPELINE_CURSOR_KEY" {
             return Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned());
         }
+        if name == "TALENT_SEARCH_CURSOR_KEY" {
+            return Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned());
+        }
         env.iter()
             .find(|(key, _)| *key == name)
             .map(|(_, value)| (*value).to_owned())

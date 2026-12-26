@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 109] = [
+pub const SWITCH_STEPS: [(&str, &str); 111] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -81,6 +81,10 @@ pub const SWITCH_STEPS: [(&str, &str); 109] = [
     (
         "post",
         "/v1/business-units/{business_unit_id}/talent-pool/search",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/talent-pool/lookup",
     ),
     (
         "post",
@@ -106,6 +110,10 @@ pub const SWITCH_STEPS: [(&str, &str); 109] = [
     (
         "put",
         "/v1/business-units/{business_unit_id}/jobs/{job_id}/screening-questions",
+    ),
+    (
+        "put",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings",
     ),
     (
         "post",
@@ -347,6 +355,31 @@ pub const SWITCH_STEPS: [(&str, &str); 109] = [
 pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     (
         "post",
+        "/v1/me/gate-proposals/{proposal_id}/confirm",
+        "A proposal belongs to its own user; tests/gate_proposals.rs takes another organization's.",
+    ),
+    (
+        "delete",
+        "/v1/me/gate-proposals/{proposal_id}",
+        "A proposal belongs to its own user; tests/gate_proposals.rs takes another organization's.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/fit/evaluate",
+        "Needs an AI-scoring consent the pass's candidate does not hold: the operations pass covers foreign IDs, fit_routes its write.",
+    ),
+    (
+        "post",
+        "/v1/offers/current/accept",
+        "Public, scoped by the offer link alone: the offers tests cover its tenant rows.",
+    ),
+    (
+        "post",
+        "/v1/offers/current/decline",
+        "Public, scoped by the offer link alone: the offers tests cover its tenant rows.",
+    ),
+    (
+        "post",
         "/v1/portal/application-confirmations",
         "Public, scoped by the link alone: the operations pass covers it, fast_apply_apply its writes.",
     ),
@@ -454,6 +487,16 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
         "post",
         "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses",
         "Needs a stored, eligible document: the operations pass covers foreign IDs, resumes its write and another organization.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/inbound-email",
+        "Takes a raw message and object storage: the operations pass covers foreign IDs as the unit, inbound_email a foreign job and its writes.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/review",
+        "Needs a document waiting for review: the operations pass covers foreign IDs, inbound_email its writes.",
     ),
     (
         "post",
@@ -1170,6 +1213,11 @@ async fn switch(
             Some(json!({ "name": format!("Switched unit {n} {}", caller.index) })),
             200,
         ),
+        ("post", "/v1/business-units/{business_unit_id}/talent-pool/lookup") => (
+            Auth::Staff,
+            Some(json!({ "key": "nobody@example.test" })),
+            200,
+        ),
         ("post", "/v1/business-units/{business_unit_id}/talent-pool/search") => (
             Auth::Staff,
             Some(json!({ "semantic_text": "engineer", "filter": {} })),
@@ -1416,6 +1464,14 @@ async fn switch(
                 "text": format!("Switch question {n} {}?", caller.index),
                 "criteria": [{ "text": "Gives a reason" }],
             }] })),
+            200,
+        ),
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings") => (
+            Auth::Staff,
+            Some(json!({
+                "weights": { "overall_skill": 50, "recent_skill": 30, "seniority": 20 },
+                "recency_window_months": 24, "seniority_level": null,
+            })),
             200,
         ),
         ("post", "/v1/messaging/accounts") => (
@@ -2214,6 +2270,11 @@ async fn switch(
                 .insert(json["id"].as_str().expect("a set ID").to_owned());
             stored = Some(("screening_question_sets", "job_id", job));
         }
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings") => {
+            let job = Caller::id(&caller.job, "job");
+            assert_eq!(json["recency_window_months"], 24, "{what}");
+            stored = Some(("jobs", "id", job));
+        }
         ("post", "/v1/messaging/accounts") => {
             let id = json["id"].as_str().expect("an account ID").to_owned();
             assert_eq!(json["status"], "active", "{what}");
@@ -2400,6 +2461,27 @@ async fn switch(
             may_be_gone = true;
             stored = Some(("sessions", "user_id", caller.owner.to_string()));
         }
+        ("post", "/v1/business-units/{business_unit_id}/talent-pool/search") => {
+            // The pass's candidate holds no talent-pool consent, so the unit's pool is empty:
+            // anyone listed or counted would be someone the caller's search may not reach.
+            assert_eq!(json["total"], 0, "{what}");
+            assert_eq!(json["items"], json!([]), "{what}");
+            assert_eq!(json["next_cursor"], Value::Null, "{what}");
+            stored = Some(("audit_logs", "business_unit_id", caller.unit()));
+        }
+        ("post", "/v1/business-units/{business_unit_id}/talent-pool/lookup") => {
+            // Nobody holds the key, and the unit's pool is empty.
+            assert_eq!(json["key_kinds"], json!(["email"]), "{what}");
+            assert_eq!(json["items"], json!([]), "{what}");
+            stored = Some(("audit_logs", "business_unit_id", caller.unit()));
+        }
+        ("post", "/v1/business-units/{business_unit_id}/talent-pool/natural-search") => {
+            // As for the structured search: the unit's pool is empty.
+            assert_eq!(json["result"]["total"], 0, "{what}");
+            assert_eq!(json["result"]["items"], json!([]), "{what}");
+            assert_eq!(json["result"]["next_cursor"], Value::Null, "{what}");
+            stored = Some(("audit_logs", "business_unit_id", caller.unit()));
+        }
         _ => unreachable!(),
     }
     let mut others: BTreeSet<String> = tenants
@@ -2427,16 +2509,59 @@ async fn switch(
     // deletion or revocation, the new message and its stored token, or the ended session no
     // longer authenticating. A step that only returned the right status fails here.
     match (method, path) {
+        ("post", "/v1/business-units/{business_unit_id}/talent-pool/lookup") => {
+            let unit = caller.unit();
+            let looked_up: Vec<Value> =
+                rows_where(&app.pool, "audit_logs", "business_unit_id", &unit)
+                    .await
+                    .into_iter()
+                    .filter(|row| row["action"] == "talent_pool.key_looked_up")
+                    .collect();
+            assert_eq!(looked_up.len(), 1, "{what}");
+            assert_eq!(looked_up[0]["organization_id"], own_id.as_str(), "{what}");
+            assert_eq!(looked_up[0]["subject"]["id"], unit.as_str(), "{what}");
+            assert_eq!(
+                looked_up[0]["details"]["candidate_ids"],
+                json!([]),
+                "{what}"
+            );
+        }
         (
             "post",
             "/v1/business-units/{business_unit_id}/talent-pool/search"
             | "/v1/business-units/{business_unit_id}/talent-pool/natural-search",
         ) => {
-            let logged = rows_where(&app.pool, "audit_logs", "organization_id", &own_id)
-                .await
-                .iter()
-                .any(|row| row["action"] == "talent_pool.searched");
-            assert!(logged, "{what}");
+            let unit = caller.unit();
+            let searched: Vec<Value> =
+                rows_where(&app.pool, "audit_logs", "business_unit_id", &unit)
+                    .await
+                    .into_iter()
+                    .filter(|row| row["action"] == "talent_pool.searched")
+                    .collect();
+            // The structured search runs first in the pass, so natural search adds a second row.
+            let expected = if path.ends_with("/natural-search") {
+                2
+            } else {
+                1
+            };
+            assert_eq!(searched.len(), expected, "{what}");
+            for row in &searched {
+                assert_eq!(row["organization_id"], own_id.as_str(), "{what}");
+                assert_eq!(row["subject"]["id"], unit.as_str(), "{what}");
+                assert_eq!(row["details"]["total"], 0, "{what}");
+                assert_eq!(row["details"]["candidate_ids"], json!([]), "{what}");
+            }
+            // A query embedding the search cached for this unit is the caller's too.
+            for organization in stored_organizations(
+                &app.pool,
+                "talent_query_embeddings",
+                "business_unit_id",
+                &unit,
+            )
+            .await
+            {
+                assert_eq!(organization, own_id, "{what}");
+            }
         }
         (
             "put",
@@ -2633,7 +2758,8 @@ async fn switch(
                 );
             }
             // A fresh switch candidate has no consents or evaluations yet, no files, and the
-            // one request this export itself recorded, completed.
+            // one request this export itself recorded: `open` in the document, which is built
+            // before the download ends, and `completed` in the database afterwards.
             assert!(
                 json["consents"]
                     .as_array()
@@ -2659,7 +2785,16 @@ async fn switch(
                 "exactly the export's own request: {what}"
             );
             assert_eq!(requests[0]["kind"], "export", "{what}");
-            assert_eq!(requests[0]["status"], "completed", "{what}");
+            assert_eq!(requests[0]["status"], "open", "{what}");
+            let stored = one_row(
+                &app.pool,
+                "privacy_requests",
+                "candidate_id",
+                &candidate,
+                &what,
+            )
+            .await;
+            assert_eq!(stored["status"], "completed", "{what}");
         }
         ("patch", "/v1/business-units/{business_unit_id}/jobs/{job_id}") => {
             let row = one_row(

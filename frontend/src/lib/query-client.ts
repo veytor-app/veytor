@@ -25,12 +25,16 @@ export function shouldRetryQuery(failureCount: number, error: unknown): boolean 
 /**
  * The app's React Query client (spec section 8 rule 5). React Query is the only server-state
  * store. Mutations are never retried: repeating a write is not always safe.
+ *
+ * Mutations also run while the browser is offline, so an action fails at once with its normal
+ * error. React Query's default would pause it and send it on reconnect, perhaps after the person
+ * has left the page. Queries keep the default.
  */
 export function createQueryClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {
       queries: { staleTime: QUERY_STALE_TIME_MS, retry: shouldRetryQuery },
-      mutations: { retry: false },
+      mutations: { retry: false, networkMode: "always" },
     },
   });
 }

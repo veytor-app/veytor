@@ -43,7 +43,6 @@ async fn every_table_with_candidate_data_is_claimed_by_one_provider() {
 async fn applications_export_includes_only_the_candidates_stage_history_and_survives_erasure() {
     use ats_core::ids::UserId;
     use ats_core::privacy::registry::{self, CandidateRef};
-    use ats_core::privacy::requests::RequestedBy;
     use ats_core::privacy::{ExportAudience, audit::Actor};
     use ats_core::testing::{self, pipeline::insert_application};
     use serde_json::json;
@@ -142,18 +141,21 @@ async fn applications_export_includes_only_the_candidates_stage_history_and_surv
         .unwrap()
         .unwrap();
     let audience = ExportAudience::Candidate(principal);
-    let exported = registry::export(
+    let exported = testing::export_document(
         &mut tx,
         &reference,
-        &audience,
-        RequestedBy::Candidate,
-        Actor::Candidate(reference.candidate_id),
-        ats_core::privacy::registry::ExportFor::NewRequest,
-        None,
+        &ats_core::privacy::export::Caller {
+            audience: &audience,
+            actor: Actor::Candidate(reference.candidate_id),
+            trace_id: None,
+        },
+        ats_core::privacy::export::ExportFor::NewRequest,
         &registry::ExportContext {
             keys: &ats_core::testing::digest_keys(),
             store: None,
             clock: &clock,
+            white_label_rpo: false,
+            share_grant: None,
         },
     )
     .await
@@ -226,7 +228,7 @@ async fn providers_clear_personal_data_and_keep_the_counted_records() {
     use ats_core::ai::{FakeProvider, ManualClock};
     use ats_core::auth::OrgRole;
     use ats_core::country_packs::Purpose;
-    use ats_core::portal::sessions;
+    use ats_core::portal::{email_intents, sessions};
     use ats_core::privacy::audit::Actor;
     use ats_core::privacy::consents::ConsentAction;
     use ats_core::privacy::registry::CandidateRef;
@@ -310,6 +312,9 @@ async fn providers_clear_personal_data_and_keep_the_counted_records() {
         .await
         .unwrap()
         .unwrap();
+    email_intents::expect_confirmation(&mut tx, request_id, unit, id, at)
+        .await
+        .unwrap();
     for provider in PROVIDERS {
         assert!(
             provider
@@ -320,6 +325,11 @@ async fn providers_clear_personal_data_and_keep_the_counted_records() {
         );
     }
     tx.commit().await.unwrap();
+    assert!(
+        testing::snapshot(&pool, "portal_email_intents")
+            .await
+            .is_empty()
+    );
 
     let mut tx = testing::tenant_tx(&pool, org).await;
     let candidate = repo::candidates::get(&mut tx, unit, id)
@@ -338,7 +348,7 @@ async fn providers_clear_personal_data_and_keep_the_counted_records() {
     assert_eq!(request.ai_audit_entry_id, Some(entry));
     assert!(request.message.is_none() && request.response.is_none());
     assert_eq!(
-        repo::ai_audit::for_candidate(&mut tx, unit, id)
+        repo::ai_audit::for_candidate(&mut tx, unit, id, None, 100)
             .await
             .unwrap()
             .len(),

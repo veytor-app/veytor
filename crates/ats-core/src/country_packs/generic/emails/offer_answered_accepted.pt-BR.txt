@@ -1,0 +1,5 @@
+Uma proposta foi aceita
+---
+{candidate_name} aceitou a proposta para a vaga de {job_title}:
+
+{link}

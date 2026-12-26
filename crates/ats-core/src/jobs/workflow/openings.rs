@@ -92,6 +92,18 @@ pub async fn reopen(
     change(tx, ctx, job, opening, Operation::Reopen).await
 }
 
+/// Takes the job and opening locks of a change ahead of it, for a caller that reads its clock
+/// after its last lock.
+pub(crate) async fn lock(
+    tx: &mut TenantTx,
+    unit: crate::ids::BusinessUnitId,
+    id: JobId,
+) -> Result<(), WorkflowError> {
+    lock_job(tx, unit, id).await?;
+    repository::lock_openings(tx, unit, id).await?;
+    Ok(())
+}
+
 async fn change(
     tx: &mut TenantTx,
     ctx: &Context,

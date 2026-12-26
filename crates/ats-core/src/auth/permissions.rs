@@ -89,6 +89,8 @@ pub enum UnitPermission {
     /// key: generation spends the unit's budget and publishing is a person's decision
     /// (career site spec §7.1).
     CareerSiteManage,
+    /// Reads the recruiting dashboards of the unit (analytics spec §7.1).
+    AnalyticsRead,
     /// Create and list the caller's own referral links. Never an API key: a referral link
     /// belongs to a person (career site spec §7.1).
     ReferralsCreate,
@@ -155,7 +157,7 @@ impl OrgPermission {
 }
 
 impl UnitPermission {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::BusinessUnitRead,
         Self::JobsRead,
         Self::JobsManage,
@@ -173,6 +175,7 @@ impl UnitPermission {
         Self::ScreeningRead,
         Self::ScreeningManage,
         Self::CareerSiteManage,
+        Self::AnalyticsRead,
         Self::ReferralsCreate,
     ];
 
@@ -195,6 +198,7 @@ impl UnitPermission {
             Self::ScreeningRead => "screening.read",
             Self::ScreeningManage => "screening.manage",
             Self::CareerSiteManage => "career_site.manage",
+            Self::AnalyticsRead => "analytics.read",
             Self::ReferralsCreate => "referrals.create",
         }
     }
@@ -357,7 +361,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 34] = [
+pub const MATRIX: [MatrixRow; 35] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -433,6 +437,7 @@ pub const MATRIX: [MatrixRow; 34] = [
     unit(UnitPermission::ScreeningRead, &[Recruiter, HiringManager]),
     unit(UnitPermission::ScreeningManage, &[]),
     unit(UnitPermission::CareerSiteManage, &[Recruiter]),
+    unit(UnitPermission::AnalyticsRead, &[Recruiter, HiringManager]),
     unit(
         UnitPermission::ReferralsCreate,
         &[Recruiter, HiringManager, Interviewer],
@@ -520,6 +525,13 @@ fn org_permissions_where(held: impl Fn(&MatrixRow) -> bool) -> BTreeSet<OrgPermi
 impl Permissions {
     /// A user with `org_role` and, for a `member`, their memberships. Owners and admins have no
     /// memberships; any passed for them are ignored.
+    ///
+    /// The memberships are taken as given: no license is consulted, so a stored
+    /// `client_reviewer` membership counts here although a request treats it as inert without
+    /// `white_label_rpo` ([`Self::for_licensed_user`], ADR 0003 §5, A4). A caller that passes
+    /// stored rows must therefore let that membership give nothing: either every permission it
+    /// grants on is one the `client_reviewer` row does not hold, or it is reached only by a
+    /// request whose authentication has already refused the unit.
     pub fn for_user(
         org_role: OrgRole,
         memberships: &BTreeMap<BusinessUnitId, BusinessUnitRole>,
@@ -605,6 +617,15 @@ impl Permissions {
     /// unit were not there (spec enterprise-license §6.5).
     pub fn is_inert_in(&self, business_unit: BusinessUnitId) -> bool {
         self.inert.contains(&business_unit)
+    }
+
+    /// No permission at all: the inbound relay key (resume matching spec §7.4).
+    pub fn none() -> Self {
+        Self {
+            organization: BTreeSet::new(),
+            units: UnitGrants::PerUnit(BTreeMap::new()),
+            inert: BTreeSet::new(),
+        }
     }
 
     /// An API key with `grant`.

@@ -120,6 +120,16 @@ pub async fn resolve_memberships(
 }
 
 impl ResolvedMemberships {
+    /// Whether the requested set is exactly `held`. The list names no unit twice
+    /// ([`check_membership_list`]).
+    pub fn requests(&self, held: &BTreeMap<BusinessUnitId, BusinessUnitRole>) -> bool {
+        self.items.len() == held.len()
+            && self
+                .items
+                .iter()
+                .all(|(unit, role)| held.get(&unit.id) == Some(role))
+    }
+
     /// Step 3: every role being granted must be one the license grants (spec §6.5, see
     /// [`BusinessUnitRole::grantable_in`]). A pair of `held`, the memberships already stored, is
     /// not a new grant. A role refused only because of its unit is left to step 4.
@@ -236,6 +246,34 @@ pub fn database_error(error: DbError, lock_timeout: std::time::Duration) -> ApiE
     }
 }
 
+/// Ends a guarded write's transaction with its `outcome`: commits a success and rolls back a
+/// refusal. Both are awaited, so no lock of the write outlives it. A dropped transaction only
+/// queues its `ROLLBACK`, and the key's use, recorded after the answer is decided, skips a
+/// row that is still locked. A failed rollback is logged and the refusal stands.
+pub async fn end_guarded<T>(
+    tx: TenantTx,
+    outcome: Result<T, ApiError>,
+    lock_timeout: std::time::Duration,
+) -> Result<T, ApiError> {
+    match outcome {
+        Ok(value) => {
+            tx.commit()
+                .await
+                .map_err(|error| database_error(error, lock_timeout))?;
+            Ok(value)
+        }
+        Err(refusal) => {
+            if let Err(error) = tx.rollback().await {
+                tracing::warn!(
+                    error = ?crate::safe_cause::SafeCause::of(&error),
+                    "a refused write's transaction was not rolled back"
+                );
+            }
+            Err(refusal)
+        }
+    }
+}
+
 /// Whether the request's credential was accepted by the time `result` was produced, so its use
 /// (or its session's activity) is recorded: a refusal that comes after the credential check
 /// still counts, a `401`, a lock timeout, and a failure of the server or of the email provider
@@ -248,6 +286,7 @@ pub fn credential_accepted<T>(result: &Result<T, ApiError>) -> bool {
             ApiError::Forbidden
                 | ApiError::NotFound
                 | ApiError::Conflict { .. }
+                | ApiError::UserAccessChanged
                 | ApiError::Validation(_)
                 | ApiError::EnterpriseFeature
         ),

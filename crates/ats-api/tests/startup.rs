@@ -137,7 +137,17 @@ async fn serving_runs_the_job_workers_and_stops_them_on_shutdown() {
     assert_eq!(
         queues,
         vec![
+            ats_core::queue::EVALUATE_FIT_QUEUE.to_owned(),
+            ats_core::queue::EXPLAIN_FIT_QUEUE.to_owned(),
+            "fit.reconcile_embedding_digests".to_owned(),
+            "fit.reconcile_rescore_runs".to_owned(),
+            ats_core::queue::RECOVER_RESCORE_QUEUE.to_owned(),
+            ats_core::queue::REEVALUATE_FIT_QUEUE.to_owned(),
+            ats_core::queue::RESCORE_APPLICATION_QUEUE.to_owned(),
+            ats_core::queue::RESCORE_JOB_QUEUE.to_owned(),
+            ats_core::queue::RESCORE_ORGANIZATION_QUEUE.to_owned(),
             ats_workers::PURGE_RATE_WINDOWS_JOB.to_owned(),
+            ats_workers::RECORD_ADDRESSES_JOB.to_owned(),
             ats_workers::PIPELINE_COUNTS_FOLD_JOB.to_owned(),
             ats_workers::PIPELINE_EVENTS_SWEEP_JOB.to_owned(),
             ats_core::queue::STAGE_ENTRY_QUEUE.to_owned(),
@@ -146,8 +156,10 @@ async fn serving_runs_the_job_workers_and_stops_them_on_shutdown() {
             ats_core::privacy::jobs::RECOVER_KEY_NOTICES_JOB.to_owned(),
             ats_core::privacy::jobs::RETENTION_SWEEP_JOB.to_owned(),
             ats_core::privacy::jobs::SWEEP_ORGANIZATION_JOB.to_owned(),
+            "queue.upkeep".to_owned(),
             ats_core::queue::PARSE_RESUME_QUEUE.to_owned(),
             ats_core::queue::PURGE_AI_DERIVED_QUEUE.to_owned(),
+            ats_core::queue::RECOVER_RESUMES_QUEUE.to_owned(),
             ats_core::privacy::jobs::DELETE_DUE_OBJECTS_JOB.to_owned(),
             ats_core::privacy::jobs::ENQUEUE_DUE_DELETIONS_JOB.to_owned(),
             ats_workers::NOOP_JOB.to_owned(),
@@ -651,4 +663,21 @@ fn a_missing_or_short_offer_link_key_stops_the_start() {
             assert!(!format!("{error:?}").contains(value));
         }
     }
+}
+
+/// The consent predicate reads the minimums from the table (ADR 0012 section 5): the API
+/// installs its Country Pack's before it serves.
+#[tokio::test]
+async fn the_api_installs_the_consent_notice_minimums() {
+    let test_db = TestDatabase::create().await;
+    PreparedApi::prepare(&config_for(&test_db, true))
+        .await
+        .expect("prepare");
+    let pool = db::connect(&test_db.settings()).await.expect("connect");
+    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM consent_notice_minimums")
+        .fetch_one(&pool)
+        .await
+        .expect("read the minimums");
+    let pack = ats_core::privacy::notice_minimums::country_pack_minimums().len();
+    assert_eq!(usize::try_from(stored).unwrap(), pack);
 }

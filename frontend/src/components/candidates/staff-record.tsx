@@ -17,6 +17,7 @@ import {
   isCandidateWriteOutcomeUnknown,
   PRIVACY_REQUESTS_QUERY_KEY,
 } from "@/lib/candidates";
+import { assertOnline, isNotSent } from "@/lib/not-sent";
 import { CONSENT_PURPOSES } from "@/lib/portal";
 import { recordedRequestBody, withdrawalBody } from "@/lib/recorded-request";
 import { bindToIdentity } from "@/lib/session";
@@ -36,6 +37,7 @@ export function StaffRecord({ candidate, writing }: { candidate: Candidate; writ
     mutationFn: async ({ seen, action, data }: Snapshot & { data: FormData }) => {
       const sameIdentity = bindToIdentity();
       const path = { business_unit_id: seen.business_unit_id, candidate_id: seen.id };
+      assertOnline();
       try {
         if (action === "request") {
           const body = recordedRequestBody(data, seen);
@@ -199,7 +201,15 @@ export function StaffRecord({ candidate, writing }: { candidate: Candidate; writ
                 </Label>
               )}
               {mutation.isError && (
-                <p role="alert">{t(unknown ? "candidates.writeOutcomeUnknown" : "privacy.staffRecord.failed")}</p>
+                <p role="alert" data-testid="staff-record-error">
+                  {t(
+                    unknown
+                      ? "candidates.writeOutcomeUnknown"
+                      : isNotSent(mutation.error)
+                        ? "errors.notSent"
+                        : "privacy.staffRecord.failed",
+                  )}
+                </p>
               )}
               <Button type="submit" disabled={disabled} data-testid="staff-record-submit">
                 {t(`privacy.staffRecord.${snapshot.action}`)}

@@ -56,6 +56,8 @@ pub enum EndpointError {
     EncryptionNotConfigured,
     #[error("the delivery is still pending")]
     StillPending,
+    #[error("the webhook endpoint is disabled")]
+    Disabled,
     #[error(transparent)]
     Encrypt(#[from] EncryptError),
     #[error(transparent)]
@@ -269,7 +271,8 @@ pub async fn update(
         enabled,
     };
     let row = repository::update_endpoint(tx, id, fields, ctx.by, ctx.now).await?;
-    if !enabled {
+    // Only the change to disabled: a disabled endpoint can hold a pending test delivery.
+    if current.enabled && !enabled {
         repository::cancel_pending(tx, id).await?;
     }
     audit(
@@ -341,7 +344,8 @@ pub async fn send_test(
     Ok(delivery)
 }
 
-/// A new delivery of the same event, with the same body.
+/// A new delivery of the same event, with the same body. A disabled endpoint takes only a
+/// test event again, as [`send_test`] does: any other delivery would be cancelled.
 pub async fn redeliver(
     tx: &mut TenantTx,
     ctx: &Context,
@@ -349,11 +353,14 @@ pub async fn redeliver(
     id: WebhookEndpointId,
     original: WebhookDeliveryId,
 ) -> Result<WebhookDeliveryId, EndpointError> {
-    locked(tx, id).await?;
+    let endpoint = locked(tx, id).await?;
     let delivery = repository::get_delivery(tx, original)
         .await?
         .filter(|delivery| delivery.endpoint_id == id.as_uuid())
         .ok_or(EndpointError::NotFound)?;
+    if !endpoint.enabled && delivery.event_type != TEST_EVENT {
+        return Err(EndpointError::Disabled);
+    }
     if delivery.status == "pending" {
         return Err(EndpointError::StillPending);
     }

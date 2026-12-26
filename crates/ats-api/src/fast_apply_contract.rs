@@ -73,6 +73,7 @@ pub enum ApplicationSource {
     CareerSite,
     JobBoard,
     Referral,
+    Email,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
@@ -470,6 +471,13 @@ pub struct ApplicationIntake {
 }
 
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
+pub struct RequestedJobReference {
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    pub title: String,
+}
+
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
 pub struct CandidateDocumentItem {
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
@@ -495,6 +503,10 @@ pub struct CandidateDocumentItem {
     /// Set for an inbound email document only.
     #[schema(required = true)]
     pub posted_by: Option<PostingPrincipal>,
+    /// The job a mailed-in document's message asked for. Null without one, and for a caller
+    /// without `jobs.read` in the business unit.
+    #[schema(required = true)]
+    pub requested_job: Option<RequestedJobReference>,
     #[schema(format = DateTime)]
     pub created_at: String,
 }

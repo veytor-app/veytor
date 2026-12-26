@@ -15,11 +15,12 @@ use uuid::Uuid;
 use crate::db::DbError;
 use crate::ids::BusinessUnitId;
 use crate::privacy::ai_audit::AiAuditEntry;
-use crate::repo::ai_audit::read_row;
+use crate::repo::ai_audit::{criterion_names, read_row};
 use crate::repo::{from_micros, micros, tenant_sql};
 use crate::tenancy::TenantTx;
 
-/// The privacy requests created in the period, oldest first.
+/// The privacy requests created in the period, oldest first. A portal download that has not
+/// finished is not one the organization has to act on, so neither report counts it.
 const REQUEST_REGISTER: &str = "\
 SELECT id, business_unit_id, candidate_id, kind, status, resolution, requested_by,
        ai_audit_entry_id,
@@ -31,6 +32,7 @@ WHERE /*tenant*/organization_id = $1
   AND ($2::uuid IS NULL OR business_unit_id = $2)
   AND created_at >= to_timestamp($3::float8 / 1000000)
   AND created_at < to_timestamp($4::float8 / 1000000)
+  AND (status <> 'open' OR origin IS DISTINCT FROM 'portal_export')
 ORDER BY privacy_requests.created_at, id";
 
 /// How the requests created in the period met their deadline, per kind. A request is on time
@@ -54,6 +56,7 @@ WHERE /*tenant*/organization_id = $1
   AND ($2::uuid IS NULL OR business_unit_id = $2)
   AND created_at >= to_timestamp($3::float8 / 1000000)
   AND created_at < to_timestamp($4::float8 / 1000000)
+  AND (status <> 'open' OR origin IS DISTINCT FROM 'portal_export')
 GROUP BY kind
 ORDER BY kind";
 
@@ -98,20 +101,25 @@ ORDER BY action";
 
 /// The AI audit log entries of the period in chain order, with whether each still has its
 /// payload.
-const AI_LOG: &str = "\
+const AI_LOG: &str = concat!(
+    "\
 SELECT l.id, l.organization_id, l.business_unit_id, l.candidate_id, l.purpose, l.consent_id,
        l.feature, l.llm_purpose, l.provider, l.model, l.prompt_version, l.weights,
        l.input_digest, l.payload_digest, l.usage_record_id, l.request_id,
        (extract(epoch FROM l.occurred_at) * 1000000)::bigint AS occurred_at_micros,
        l.chain_version, l.chain_seq, l.prev_hash, l.row_hash,
        EXISTS (SELECT 1 FROM ai_audit_payloads p
-               WHERE p.organization_id = l.organization_id AND p.entry_id = l.id) AS has_payload
+               WHERE p.organization_id = l.organization_id AND p.entry_id = l.id) AS has_payload,
+       ",
+    criterion_names!(),
+    "
 FROM ai_scoring_audit_logs l
 WHERE /*tenant*/l.organization_id = $1
   AND ($2::uuid IS NULL OR l.business_unit_id = $2)
   AND l.occurred_at >= to_timestamp($3::float8 / 1000000)
   AND l.occurred_at < to_timestamp($4::float8 / 1000000)
-ORDER BY l.chain_seq";
+ORDER BY l.chain_seq"
+);
 
 /// The features, providers, and models the period's entries used.
 const AI_INVENTORY: &str = "\
@@ -444,6 +452,8 @@ pub fn ai_log(window: Window) -> ReportRows<AiAuditEntry> {
         Ok(AiAuditEntry::from_row(
             read_row(row)?,
             row.try_get("has_payload")?,
+            row.try_get::<Option<String>, _>("criterion_names")?
+                .as_deref(),
         ))
     })
 }

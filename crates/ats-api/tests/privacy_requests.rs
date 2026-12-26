@@ -324,7 +324,7 @@ async fn both_exports_include_every_section_and_record_a_completed_request() {
     let path = format!("/v1/business-units/{}/candidates/{id}/export", org.unit);
     let staff = call(&app.router, "POST", &path, &org.owner_token, None).await;
     assert_eq!(staff.status, 200, "{}", staff.text);
-    for response in [portal, staff] {
+    for (response, lists_itself) in [(portal, false), (staff, true)] {
         let exported = response.json();
         assert_eq!(exported["format"], "talvoro.candidate-export");
         assert_eq!(exported["version"], 1);
@@ -354,10 +354,13 @@ async fn both_exports_include_every_section_and_record_a_completed_request() {
                 .iter()
                 .any(|request| request["id"] == review.json()["id"])
         );
-        assert!(
+        // The document is sent before its own request completes. A staff export lists it as
+        // open; the candidate's own unfinished download is not listed.
+        assert_eq!(
             requests
                 .iter()
-                .any(|request| request["kind"] == "export" && request["status"] == "completed")
+                .any(|request| request["kind"] == "export" && request["status"] == "open"),
+            lists_itself
         );
         assert_eq!(exported["files"], json!([]));
         assert!(!response.text.contains("other-candidate@example.com"));
@@ -494,8 +497,22 @@ async fn a_request_read_rechecks_the_session_after_authentication() {
         Err(ApiError::Unauthenticated)
     ));
 
+    // The request was filed under the previous address, so the new one does not read it.
     let fresh_cookie = portal_session(&app, &org, id).await;
-    let visible = portal_call(&app.router, "GET", &path, &fresh_cookie, None).await;
+    let withheld = portal_call(&app.router, "GET", &path, &fresh_cookie, None).await;
+    assert_problem(&withheld, 404, "not-found");
+
+    let restored = call(
+        &app.router,
+        "PATCH",
+        &format!("/v1/business-units/{}/candidates/{id}", org.unit),
+        &org.owner_token,
+        Some(json!({ "email": "previous@example.com" })),
+    )
+    .await;
+    assert_eq!(restored.status, 200, "{}", restored.text);
+    let cookie = portal_session(&app, &org, id).await;
+    let visible = portal_call(&app.router, "GET", &path, &cookie, None).await;
     assert_eq!(visible.status, 200, "{}", visible.text);
 }
 
@@ -556,7 +573,12 @@ async fn the_portal_export_refuses_cross_site_requests_and_writes_nothing() {
         assert_eq!(response.status, 200, "{headers:?}: {}", response.text);
     }
     let exports = testing::snapshot(&app.pool, "privacy_requests").await;
-    assert_eq!(exports.len(), requests.len() + 5);
+    // One session, one request: the later downloads deliver it again.
+    assert_eq!(exports.len(), requests.len() + 1);
+    let trail = testing::snapshot(&app.pool, "audit_logs").await;
+    let written = |action| trail.iter().filter(|row| row.contains(action)).count();
+    assert_eq!(written("export.generated"), 1);
+    assert_eq!(written("export.redelivered"), 4);
 }
 
 /// These cases use real foreign request and evaluation IDs, including when the caller substitutes
@@ -687,4 +709,78 @@ fn privacy_requests_and_exports_never_cross_tenants() {
             Ok(())
         })
         .unwrap();
+}
+
+#[tokio::test]
+async fn the_audit_rows_of_a_recorded_request_keep_the_date_entered() {
+    let app = AuthApp::new().await;
+    let org = org(&app, "recorded-date").await;
+    let mut ids = Vec::new();
+    for (email, phone) in [
+        ("plain@example.com", "+14155550100"),
+        ("checked@example.com", "+14155550101"),
+    ] {
+        let created = create_candidate(
+            &app,
+            &org.owner_token,
+            org.unit,
+            json!({ "full_name": "Ana Example", "email": email, "phone": phone, "country_code": "BR" }),
+        )
+        .await;
+        assert_eq!(created.status, 201, "{}", created.text);
+        ids.push(created.json());
+    }
+    // A day earlier, so the date entered differs from the day the row is written.
+    let mut tx = app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE candidates SET created_at = created_at - interval '1 day'")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let entered =
+        (app.clock.now() - jiff::SignedDuration::from_hours(24)).to_string()[..10].to_owned();
+
+    for (candidate, phone_checked) in ids.iter().zip([false, true]) {
+        let id = candidate["id"].as_str().unwrap();
+        let mut body = json!({ "kind": "export", "received_via": "letter",
+            "received_on": entered, "identity_checked": true, "phone_checked": phone_checked });
+        if phone_checked {
+            body["phone_revision"] = candidate["phone_revision"].clone();
+        }
+        let recorded = call(
+            &app.router,
+            "POST",
+            &format!(
+                "/v1/business-units/{}/candidates/{id}/privacy-requests",
+                org.unit
+            ),
+            &org.owner_token,
+            Some(body),
+        )
+        .await;
+        assert_eq!(recorded.status, 201, "{}", recorded.text);
+    }
+
+    let mut tx = app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    for (action, rows) in [
+        ("privacy_request.created", 2),
+        ("candidate.phone_enrolled", 1),
+    ] {
+        let dates: Vec<String> = sqlx::query_scalar(
+            "SELECT COALESCE(details->>'received_on', '') FROM audit_logs WHERE action = $1",
+        )
+        .bind(action)
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap();
+        assert_eq!(dates, vec![entered.clone(); rows], "{action}");
+    }
 }

@@ -55,13 +55,22 @@ export function PortalRow({ label, testId, children }: { label: string; testId: 
 }
 
 /** The link back to the portal home, at the top of every portal sub-page. */
-export function PortalBackLink({ organizationSlug, testId }: { organizationSlug: string; testId: string }) {
+export function PortalBackLink({
+  organizationSlug,
+  testId,
+  onClick,
+}: {
+  organizationSlug: string;
+  testId: string;
+  onClick?: () => void;
+}) {
   const { t } = useTranslation();
   return (
     <Link
       to="/privacy/$organizationSlug"
       params={{ organizationSlug }}
       data-testid={testId}
+      onClick={onClick}
       className="text-foreground focus-visible:ring-ring/50 inline-flex w-fit items-center gap-1.5 rounded-sm text-sm font-medium underline-offset-4 outline-hidden hover:underline focus-visible:ring-[3px]"
     >
       <ArrowLeft size={16} strokeWidth={1.75} aria-hidden="true" />

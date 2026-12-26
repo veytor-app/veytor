@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
+use ats_core::ai::ImageFailure;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
@@ -88,6 +89,22 @@ impl Launcher {
     /// gives nothing: partial output is discarded. The child is killed when the time limit
     /// passes and when this future is dropped.
     pub async fn run(&self, input: &[u8]) -> Result<Vec<u8>, ChildError> {
+        self.run_bounded(input, MAX_OUTPUT_BYTES).await
+    }
+
+    /// Runs one child whose `handle` is [`answer`](super::answer) for an image format, and
+    /// returns the re-encoded image.
+    pub async fn sanitize_image(
+        &self,
+        image: &[u8],
+    ) -> Result<Result<Vec<u8>, ImageFailure>, ChildError> {
+        let output = self
+            .run_bounded(image, super::image::MAX_ANSWER_BYTES)
+            .await?;
+        super::image::read_answer(output).ok_or(ChildError::InvalidAnswer)
+    }
+
+    async fn run_bounded(&self, input: &[u8], max_output: usize) -> Result<Vec<u8>, ChildError> {
         if input.len() > MAX_INPUT_BYTES {
             return Err(ChildError::InputTooLarge);
         }
@@ -114,7 +131,7 @@ impl Launcher {
             let read = async move {
                 let mut output = Vec::new();
                 let read = stdout
-                    .take(MAX_OUTPUT_BYTES as u64 + 1)
+                    .take(max_output as u64 + 1)
                     .read_to_end(&mut output)
                     .await;
                 // Dropping the pipe here ends a child that writes past the bound.
@@ -131,7 +148,7 @@ impl Launcher {
         };
         let output = output.map_err(ChildError::Start)?;
         let status = status.map_err(ChildError::Start)?;
-        if output.len() > MAX_OUTPUT_BYTES {
+        if output.len() > max_output {
             return Err(ChildError::OutputTooLarge);
         }
         match status.code() {

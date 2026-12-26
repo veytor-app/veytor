@@ -16,6 +16,7 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use super::audit_budget;
+use super::protected::ProtectedTerm;
 use super::query::{self, KeyInQuery, Refusal, ScreenedQuery};
 use super::query_embedding::{QueryEmbedding, QueryEmbeddings, QueryRequest};
 use super::search::{
@@ -76,7 +77,7 @@ pub struct PayFilter {
 }
 
 impl SearchFilter {
-    fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.skills.is_empty()
             && self.min_years.is_none()
             && self.max_years.is_none()
@@ -111,6 +112,8 @@ pub enum SearchError {
     IdentityKey(Vec<KeyInQuery>),
     #[error("the query holds a blocked phrase")]
     Blocked(Vec<Finding>),
+    #[error("the query holds only words for sex or age")]
+    OnlyProtectedTerms(Vec<ProtectedTerm>),
     #[error("the search has neither text nor a filter")]
     EmptyQuery,
     #[error("the postal code is not known")]
@@ -161,6 +164,18 @@ pub struct Contact {
     pub phone: Option<String>,
     pub linkedin_url: Option<String>,
     pub country_code: Option<String>,
+}
+
+impl Contact {
+    pub(super) fn of(candidate: &Candidate) -> Self {
+        Self {
+            full_name: candidate.full_name.clone(),
+            email: candidate.email.clone(),
+            phone: candidate.phone.clone(),
+            linkedin_url: candidate.linkedin_url.clone(),
+            country_code: candidate.country.map(|c| c.as_str().to_owned()),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -287,6 +302,8 @@ pub struct Page {
     pub semantic: SemanticUse,
     /// The guardrail's `warn` findings.
     pub warnings: Vec<Finding>,
+    /// The words for sex or age the search did not rank by.
+    pub protected: Vec<ProtectedTerm>,
     pub total: u32,
     pub hits: Vec<Hit>,
     pub next_cursor: Option<String>,
@@ -405,6 +422,12 @@ impl TalentSearch {
             })?;
         if request.semantic_text.trim().is_empty() && request.filter.is_empty() {
             return Err(SearchError::EmptyQuery);
+        }
+        if !screened.protected.is_empty()
+            && screened.text_query.is_none()
+            && request.filter.is_empty()
+        {
+            return Err(SearchError::OnlyProtectedTerms(screened.protected));
         }
         let centre = self.centre(request.filter)?;
 
@@ -607,6 +630,7 @@ impl TalentSearch {
         Ok(Some(Page {
             semantic,
             warnings: prepared.screened.warnings.clone(),
+            protected: prepared.screened.protected.clone(),
             total: ranked.total,
             hits,
             next_cursor,
@@ -622,19 +646,37 @@ async fn guard(
     rows: &[RankedCandidate],
     now: Timestamp,
 ) -> Result<Option<HashMap<CandidateId, ConsentProof>>, SearchError> {
-    let ids: Vec<CandidateId> = rows.iter().map(|row| row.key.candidate_id).collect();
-    let purposes = [Purpose::TalentPool, Purpose::AiScoring];
-    let mut active = require_active_consents_many(tx, unit, &ids, &purposes, now).await?;
-    Ok(rows
+    let built: Vec<(CandidateId, [Uuid; 2])> = rows
         .iter()
         .map(|row| {
-            let candidate = row.key.candidate_id;
-            let proofs = active.remove(&candidate)?;
             let grants = [row.talent_pool_grant_id, row.ai_scoring_grant_id];
-            if !proofs.iter().map(|p| p.consent_id().as_uuid()).eq(grants) {
+            (row.key.candidate_id, grants)
+        })
+        .collect();
+    let in_pool = in_pool(tx, unit, &built, now).await?;
+    Ok((in_pool.len() == built.len()).then_some(in_pool))
+}
+
+/// Which of the profiles are in the talent pool at `now`: both purposes active under the grants
+/// the profile was built with (`[talent_pool, ai_scoring]`). It locks each candidate's row and
+/// answers the proof of `ai_scoring` of those in it.
+pub(super) async fn in_pool(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    profiles: &[(CandidateId, [Uuid; 2])],
+    now: Timestamp,
+) -> Result<HashMap<CandidateId, ConsentProof>, DbError> {
+    let ids: Vec<CandidateId> = profiles.iter().map(|(candidate, _)| *candidate).collect();
+    let purposes = [Purpose::TalentPool, Purpose::AiScoring];
+    let mut active = require_active_consents_many(tx, unit, &ids, &purposes, now).await?;
+    Ok(profiles
+        .iter()
+        .filter_map(|(candidate, grants)| {
+            let proofs = active.remove(candidate)?;
+            if !proofs.iter().map(|p| p.consent_id().as_uuid()).eq(*grants) {
                 return None;
             }
-            Some((candidate, proofs.into_iter().next_back()?))
+            Some((*candidate, proofs.into_iter().next_back()?))
         })
         .collect())
 }
@@ -748,13 +790,7 @@ fn hit(
             pay_stated: stored.try_get("pay_stated")?,
             contract_type_stated: stored.try_get("contract_type_stated")?,
         },
-        contact: Contact {
-            full_name: candidate.full_name,
-            email: candidate.email,
-            phone: candidate.phone,
-            linkedin_url: candidate.linkedin_url,
-            country_code: candidate.country.map(|c| c.as_str().to_owned()),
-        },
+        contact: Contact::of(&candidate),
     })
 }
 

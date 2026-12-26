@@ -5,11 +5,14 @@ mod screening_support;
 use std::time::Duration;
 
 use ats_core::country_packs::messaging::MessageKind;
-use ats_core::country_packs::{CountryCode, CountryPackRegistry, NoticeLocale};
+use ats_core::country_packs::{CountryCode, CountryPackRegistry, NoticeLocale, Purpose};
+use ats_core::ids::{BusinessUnitId, CandidateId};
 use ats_core::messaging::ChannelKind;
 use ats_core::messaging::inbound::{Account, Content, InboundEvent, Received, Services, receive};
+use ats_core::privacy::consents::ConsentAction;
 use ats_core::resumes::hooks::Hooks;
 use ats_core::secret::Secret;
+use ats_core::testing::ai_feature::append_consent;
 use ats_core::testing::resumes::RecordingResumeQueue;
 use ats_core::testing::{self, tenant_tx};
 use jiff::Timestamp;
@@ -301,7 +304,8 @@ async fn a_text_session_takes_the_choice_and_then_answers() {
     let turns = conversation.turns.enqueued.lock().unwrap().clone();
     assert_eq!(turns.len(), 1);
     assert_eq!(turns[0].turn, 2);
-    assert_eq!(conversation.delivery.enqueued.lock().unwrap().len(), 3);
+    // The opening and the acknowledgement: the delivery of the latter enqueues the question.
+    assert_eq!(conversation.delivery.enqueued.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -359,6 +363,55 @@ async fn a_bound_one_from_an_enrolled_number_grants_with_our_message_as_evidence
     );
     // The grant runs the resume hooks: parses that waited, and what an older grant stored.
     assert_eq!(conversation.resumes.take_purges().len(), 1);
+}
+
+/// ADR 0012 section 5: while two versions run together, the stored minimum can be above the
+/// pack's, and the guard refuses a grant below it.
+#[tokio::test]
+async fn a_bound_one_renews_a_grant_below_the_stored_minimum() {
+    let conversation = Conversation::start(ChannelKind::Whatsapp, true).await;
+    conversation.sent(CLAIMED).await;
+    let fixture = &conversation.fixture;
+    let unit = BusinessUnitId::from_uuid(
+        fixture
+            .uuid("SELECT business_unit_id FROM messaging_sessions")
+            .await,
+    );
+    let candidate = CandidateId::from_uuid(
+        fixture
+            .uuid("SELECT candidate_id FROM messaging_sessions")
+            .await,
+    );
+    for purpose in [Purpose::AiScoring, Purpose::InterviewRecording] {
+        append_consent(
+            &fixture.pool,
+            fixture.org,
+            unit,
+            candidate,
+            purpose,
+            ConsentAction::Granted,
+            1,
+            None,
+            at("2026-01-01T00:00:00Z"),
+        )
+        .await;
+    }
+    fixture
+        .run(
+            "INSERT INTO consent_notice_minimums (country_code, purpose, min_version)
+             VALUES ('BR', 'ai_scoring', 2), ('BR', 'interview_recording', 2)
+             ON CONFLICT (country_code, purpose) DO UPDATE SET min_version = 2",
+        )
+        .await;
+    fixture
+        .run("UPDATE business_units SET country_code = 'BR'")
+        .await;
+
+    conversation
+        .receive("choice", "1", "2026-02-01T09:02:00Z", Some("opening-1"))
+        .await;
+
+    assert_eq!(conversation.count(LEDGER).await, 4);
 }
 
 #[tokio::test]
@@ -518,17 +571,28 @@ async fn a_lapsed_enrollment_grants_nothing() {
 #[tokio::test]
 async fn a_shared_number_grants_nothing() {
     // Another candidate of the organization, in another unit, holds the number.
+    // The copy names its columns: PostgreSQL refuses a value for a generated one.
     refused_grant(
-        "WITH other AS (
+        "DO $$
+         DECLARE other uuid; columns text;
+         BEGIN
              INSERT INTO business_units
              SELECT (jsonb_populate_record(u, jsonb_build_object('id', gen_random_uuid(),
                  'name', 'Second'))).*
              FROM business_units u
-             RETURNING id)
-         INSERT INTO candidates
-         SELECT (jsonb_populate_record(c, jsonb_build_object('id', gen_random_uuid(),
-             'business_unit_id', other.id))).*
-         FROM candidates c, other",
+             RETURNING id INTO STRICT other;
+             SELECT string_agg(quote_ident(column_name), ', ' ORDER BY ordinal_position)
+             INTO columns
+             FROM information_schema.columns
+             WHERE table_schema = 'public' AND table_name = 'candidates'
+                 AND is_generated = 'NEVER';
+             EXECUTE format(
+                 'INSERT INTO candidates (%1$s) SELECT %1$s FROM (
+                      SELECT (jsonb_populate_record(c, jsonb_build_object(
+                          ''id'', gen_random_uuid(), ''business_unit_id'', $1))).*
+                      FROM candidates c) AS copy',
+                 columns) USING other;
+         END $$",
     )
     .await;
 }

@@ -1,6 +1,7 @@
 import type { Candidate } from "../src/lib/candidates";
 import { expect, test } from "./support/app-test";
 import { animationsFinished, expectLocalizedStrings, findContrastFailures } from "./support/audits";
+import { actOffline } from "./support/offline";
 import { OwnerApi, signInAs } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 
@@ -63,6 +64,15 @@ test("staff create candidates without email, resolve key conflicts, and record a
   expect(writes).toHaveLength(0);
   await page.getByTestId("field-candidate-phone").fill("202-555-0123");
   await page.getByTestId("field-candidate-phone-country").fill("US");
+  // Started offline, nothing is sent. A lost answer then stays unconfirmed through an offline try.
+  const createError = page.getByTestId("candidate-create-error");
+  const add = () => submit.click();
+  await actOffline(page, add, createError, app.t("errors.notSent"));
+  app.monitor.expectFailedRequest(createUrl);
+  await page.route(createUrl, (route) => route.abort("connectionclosed"), { times: 1 });
+  await add();
+  await expect(createError).toHaveText(app.t("candidates.create.unconfirmed"));
+  await actOffline(page, add, createError, app.t("candidates.create.unconfirmed"));
   await submit.click();
   const phoneId = await createdId();
   await expect(page.getByTestId("candidate-phone")).toHaveText(phone);
@@ -163,6 +173,9 @@ test("staff create candidates without email, resolve key conflicts, and record a
   await page.getByTestId("candidate-notice-record").click();
   await page.getByTestId("field-candidate-notice-method").click();
   await page.getByTestId("candidate-notice-method-in_person").click();
+  const recordNotice = () => page.getByTestId("candidate-notice-submit").click();
+  await actOffline(page, recordNotice, page.getByTestId("candidate-notice-error"), app.t("errors.notSent"));
+  await expect(page.getByTestId("candidate-notice-submit")).toBeEnabled();
   await page.getByTestId("candidate-notice-submit").click();
   await expect(page.getByTestId("candidate-notice-status")).toHaveText(app.t("candidates.notice.statuses.recorded"));
   await expect(page.getByTestId("candidate-notice-method")).toHaveText(app.t("candidates.notice.methods.in_person"));
@@ -205,6 +218,9 @@ test("staff create candidates without email, resolve key conflicts, and record a
   const emailInput = page.getByTestId("field-candidate-email");
   await emailInput.fill(`identity-${suffix}@example.com`);
   const editUrl = `${createUrl}/${phoneId}`;
+  const saveEdit = () => page.getByTestId("candidate-edit-submit").click();
+  await actOffline(page, saveEdit, page.getByTestId("candidate-edit-error"), app.t("errors.notSent"));
+  await expect(page.getByTestId("candidate-edit-submit")).toBeEnabled();
   // The write commits, but its response is lost. The form must prevent blind resubmission
   // and the page must show the authoritative record after closing it.
   await page.route(editUrl, async (route) => {

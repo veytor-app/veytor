@@ -9,10 +9,9 @@ use ats_core::fast_apply::upload;
 use ats_core::storage::ObjectStore;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
-use underway::job::JobHandle;
 use underway::{Job, To};
 
-use crate::WorkerError;
+use crate::{WorkerError, supervisor::Supervisor};
 
 /// Queue name of the job that sends the queued confirmation emails.
 pub const CONFIRMATION_EMAIL_JOB: &str = "fast_apply.confirmation_email";
@@ -25,10 +24,11 @@ const UPLOAD_SWEEP_SCHEDULE: &str = "0 */5 * * * *[UTC]";
 #[derive(Clone, Copy, Serialize, Deserialize)]
 struct Tick {}
 
-pub(crate) async fn start_confirmation_email(
+pub(crate) async fn add_confirmation_email(
+    supervisor: &mut Supervisor,
     pool: PgPool,
     mail: ConfirmationMail,
-) -> Result<JobHandle, WorkerError> {
+) -> Result<(), WorkerError> {
     let mail = mail.with_pool(pool.clone());
     let job = Job::builder()
         .step(move |_, Tick {}| {
@@ -48,14 +48,16 @@ pub(crate) async fn start_confirmation_email(
         .parse()
         .map_err(|_| WorkerError::Schedule)?;
     job.schedule(&schedule, &Tick {}).await?;
-    Ok(job.start())
+    supervisor.add(CONFIRMATION_EMAIL_JOB, &job);
+    Ok(())
 }
 
-pub(crate) async fn start_upload_sweep(
+pub(crate) async fn add_upload_sweep(
+    supervisor: &mut Supervisor,
     pool: PgPool,
     store: Arc<dyn ObjectStore>,
     clock: Arc<dyn Clock>,
-) -> Result<JobHandle, WorkerError> {
+) -> Result<(), WorkerError> {
     let worker_pool = pool.clone();
     let job = Job::builder()
         .step(move |_, Tick {}| {
@@ -79,5 +81,6 @@ pub(crate) async fn start_upload_sweep(
         .parse()
         .map_err(|_| WorkerError::Schedule)?;
     job.schedule(&schedule, &Tick {}).await?;
-    Ok(job.start())
+    supervisor.add(UPLOAD_SWEEP_JOB, &job);
+    Ok(())
 }

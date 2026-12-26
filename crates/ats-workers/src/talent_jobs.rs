@@ -14,12 +14,11 @@ use ats_core::talent::queue::{
 };
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
-use underway::job::JobHandle;
 use underway::task::RetryPolicy;
 use underway::{Job, To, ZonedSchedule};
 
 use crate::WorkerError;
-use crate::resume_jobs::CappedWorker;
+use crate::supervisor::Supervisor;
 
 /// Queue name of the daily sweep that enqueues one repair per organization.
 pub const SWEEP_JOB: &str = "talent.maintenance_sweep";
@@ -164,15 +163,11 @@ impl TalentWorkers {
         }
     }
 
-    pub(crate) fn start(&self) -> ([CappedWorker; 4], JobHandle) {
-        (
-            [
-                CappedWorker::start(self.refresh.worker(), REFRESH_CONCURRENCY),
-                CappedWorker::start(self.purge.worker(), HOUSEKEEPING_CONCURRENCY),
-                CappedWorker::start(self.backfill.worker(), HOUSEKEEPING_CONCURRENCY),
-                CappedWorker::start(self.maintain.worker(), HOUSEKEEPING_CONCURRENCY),
-            ],
-            self.sweep.start(),
-        )
+    pub(crate) fn supervise(&self, supervisor: &mut Supervisor) {
+        supervisor.add_capped(REFRESH_QUEUE, &self.refresh, REFRESH_CONCURRENCY);
+        supervisor.add_capped(PURGE_QUEUE, &self.purge, HOUSEKEEPING_CONCURRENCY);
+        supervisor.add_capped(BACKFILL_QUEUE, &self.backfill, HOUSEKEEPING_CONCURRENCY);
+        supervisor.add_capped(MAINTAIN_QUEUE, &self.maintain, HOUSEKEEPING_CONCURRENCY);
+        supervisor.add(SWEEP_JOB, &self.sweep);
     }
 }

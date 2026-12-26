@@ -519,35 +519,36 @@ impl<T: Task + Sync> Worker<T> {
     pub async fn run_every(&self, period: Span) -> Result {
         let mut polling_interval = tokio::time::interval(period.try_into()?);
 
-        // Set up a listener for shutdown notifications
-        let mut shutdown_listener = PgListener::connect_with(&self.queue.pool).await?;
-        let chan = shutdown_channel();
-        shutdown_listener.listen(chan).await?;
-
-        // Set up a listener for task change notifications
-        let mut task_change_listener = PgListener::connect_with(&self.queue.pool).await?;
-        task_change_listener.listen("task_change").await?;
+        // One connection listens for both shutdown and task change notifications, and
+        // they are told apart by channel.
+        let mut listener = PgListener::connect_with(&self.queue.pool).await?;
+        let shutdown_chan = shutdown_channel();
+        listener.listen_all([shutdown_chan, "task_change"]).await?;
 
         let concurrency_limit = Arc::new(Semaphore::new(self.concurrency_limit));
         let mut processing_tasks = JoinSet::new();
-        let mut shutdown_backoff = ErrorBackoff::new();
-        let mut task_change_backoff = ErrorBackoff::new();
+        let mut listener_backoff = ErrorBackoff::new();
 
         loop {
             tokio::select! {
-                notify_shutdown = shutdown_listener.recv() => {
-                    match notify_shutdown {
-                        Ok(_) => {
-                            shutdown_backoff.reset();
-                            self.shutdown_token.cancel();
-                        },
+                // Listen for shutdown and new pending tasks.
+                notification = listener.recv() => {
+                    match notification {
+                        Ok(notification) => {
+                            listener_backoff.reset();
+                            if notification.channel() == shutdown_chan {
+                                self.shutdown_token.cancel();
+                            } else {
+                                self.handle_task_change(notification, concurrency_limit.clone(), &mut processing_tasks).await?
+                            }
+                        }
 
                         Err(err) => {
-                            tracing::error!(%err, "Postgres shutdown notification error");
+                            tracing::error!(%err, "Postgres notification error");
                             if self.queue.pool.is_closed() {
                                 return self.stop_on_closed_pool(&mut processing_tasks).await;
                             }
-                            shutdown_backoff.pause(&self.shutdown_token).await;
+                            listener_backoff.pause(&self.shutdown_token).await;
                         }
                     }
                 }
@@ -555,25 +556,6 @@ impl<T: Task + Sync> Worker<T> {
                 _ = self.shutdown_token.cancelled() => {
                     self.handle_shutdown(&mut processing_tasks).await?;
                     break
-                }
-
-                // Listen for new pending tasks.
-                notify_task_change = task_change_listener.recv() => {
-                    match notify_task_change {
-                        Ok(task_change) => {
-                            task_change_backoff.reset();
-                            self.handle_task_change(task_change, concurrency_limit.clone(), &mut processing_tasks).await?
-                        }
-
-                        Err(err) => {
-                            tracing::error!(%err, "Postgres task change notification error");
-                            if self.queue.pool.is_closed() {
-                                return self.stop_on_closed_pool(&mut processing_tasks).await;
-                            }
-                            task_change_backoff.pause(&self.shutdown_token).await;
-                        }
-                    };
-
                 }
 
                 // Pending task polling fallback.

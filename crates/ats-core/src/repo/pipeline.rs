@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, JobId};
 use crate::jobs::JobStatus;
-use crate::repo::{micros, record_query, tenant_sql};
+use crate::repo::{job_gate, micros, record_query, tenant_sql};
 use crate::tenancy::TenantTx;
 
 #[derive(sqlx::FromRow, serde::Deserialize)]
@@ -125,6 +125,7 @@ pub(crate) async fn lock_job_for_stage_write(
     unit: BusinessUnitId,
     job: JobId,
 ) -> Result<Option<JobStatus>, DbError> {
+    job_gate::lock(tx.conn(), job).await?;
     let status: Option<String> = sqlx::query_scalar(&tenant_sql(JOB_FOR_STAGE_WRITE))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())

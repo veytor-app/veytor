@@ -121,7 +121,7 @@ pub async fn enroll_candidate_phone(
     }
     let now = state.clock.now();
     let utc = jiff::tz::TimeZone::UTC;
-    request
+    let received_on = request
         .received_on
         .parse::<jiff::civil::Date>()
         .ok()
@@ -141,6 +141,7 @@ pub async fn enroll_candidate_phone(
         &candidate,
         request.phone_revision,
         via,
+        Some(received_on),
         scope.ctx.actor(),
         TraceId::parse(trace_id(&request_id)),
         now,

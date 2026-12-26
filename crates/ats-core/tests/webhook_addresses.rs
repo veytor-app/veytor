@@ -120,6 +120,30 @@ fn public_addresses_are_accepted() {
     }
 }
 
+/// AS112 and every 6to4 address are refused like for AI and SSO endpoints, also a 6to4 address
+/// that carries a public IPv4 address. The operator's lists still decide.
+#[test]
+fn special_purpose_ranges_need_the_allowlist() {
+    for (address, block) in [
+        ("192.31.196.1", "192.31.196.0/24"),
+        ("192.175.48.1", "192.175.48.0/24"),
+        ("2002:808:808::1", "2002::/16"),
+    ] {
+        let address: IpAddr = address.parse().unwrap();
+        assert!(!is_allowed(address, &AddressPolicy::default()), "{address}");
+        let allowed = AddressPolicy {
+            allowed: vec![cidr(block)],
+            denied: Vec::new(),
+        };
+        assert!(is_allowed(address, &allowed), "{address}");
+    }
+    let policy = AddressPolicy {
+        allowed: vec![cidr("2002::/16")],
+        denied: vec![cidr("8.8.8.0/24")],
+    };
+    assert!(!is_allowed("2002:808:808::1".parse().unwrap(), &policy));
+}
+
 fn settings(variables: &[(&str, &str)]) -> WebhookSettings {
     WebhookSettings::from_lookup(|name| {
         variables

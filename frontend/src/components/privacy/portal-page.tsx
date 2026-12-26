@@ -18,9 +18,11 @@ import {
 import { isRecordedForAddress, readPortalSessionRecord } from "@/lib/portal-session";
 
 import { type Erased, ErasureReceiptView } from "./erasure-receipt";
+import { ErasureScheduledView, ErasureUnknownView, ErasureWaitingView } from "./erasure-states";
 import { PhoneReceipts, usePhoneReceipts } from "./phone-receipts";
 import { PortalHome } from "./portal-home";
 import { PortalRequestCard, type PortalRequestReason } from "./portal-request-card";
+import { useErasureConfirmation } from "./use-erasure-confirmation";
 
 /**
  * The overview's query, read again each time a page opens and when the tab regains focus: who may
@@ -62,6 +64,7 @@ export function PortalPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const sessionChanged = notice === "session-changed";
+  const [visit, setVisit] = useState(0);
   if (sessionChanged) {
     return (
       <AuthCard
@@ -94,10 +97,11 @@ export function PortalPage() {
 
   // A query reset clears its fetch count. Mount a fresh observer after the warning
   // so the replacement overview must pass its own post-mount freshness check.
-  return <PortalOverview notice={notice} />;
+  // Leaving an erasure's result does the same, on the same route.
+  return <PortalOverview key={visit} notice={notice} onLeaveErasure={() => setVisit((count) => count + 1)} />;
 }
 
-function PortalOverview({ notice }: { notice?: PortalRequestReason }) {
+function PortalOverview({ notice, onLeaveErasure }: { notice?: PortalRequestReason; onLeaveErasure: () => void }) {
   const { organizationSlug } = useParams({ from: "/privacy/$organizationSlug/" });
   const { t } = useTranslation();
   const [erased, setErased] = useState<Erased | null>(null);
@@ -106,11 +110,47 @@ function PortalOverview({ notice }: { notice?: PortalRequestReason }) {
   const phoneReceipts = usePhoneReceipts(
     erased || signedOut || me.current?.signed_in_with === "email_link" ? null : me.current?.session_reference,
   );
-  if (erased)
-    return <ErasureReceiptView erased={erased} organizationSlug={organizationSlug} onBack={() => setErased(null)} />;
+  // A signed-out overview that is read again (on reconnect or focus) stays signed out until the
+  // answer, so the request form keeps what the person typed.
+  const [wasSignedOut, setWasSignedOut] = useState(false);
+  if ((me.isError || me.current) && wasSignedOut !== signedOut) setWasSignedOut(signedOut);
+  const erasure = useErasureConfirmation(
+    organizationSlug,
+    me.current?.session_reference,
+    setErased,
+    me.current ? me.dataUpdatedAt : undefined,
+  );
+  const navigate = useNavigate();
+  const overviewGone = signedOut || (wasSignedOut && !me.isError && !me.current);
+  const leaveErasure = () => {
+    erasure.clear();
+    onLeaveErasure();
+    // A notice that brought the person here says nothing about what comes after the erasure.
+    void navigate({ to: "/privacy/$organizationSlug", params: { organizationSlug }, search: {}, replace: true });
+  };
+  if (erased) return <ErasureReceiptView erased={erased} organizationSlug={organizationSlug} onBack={leaveErasure} />;
+
+  // An erasure this page confirmed outlives its overview: none of what follows may say that the
+  // session ended with nothing changed.
+  if (erasure.accepted && (erasure.accepted.overviewGone || overviewGone)) {
+    return (
+      <ErasureScheduledView
+        organizationSlug={organizationSlug}
+        requestId={erasure.accepted.receipt.request_id}
+        known={{ executeAfter: erasure.accepted.receipt.execute_after ?? null }}
+        onLeave={leaveErasure}
+      />
+    );
+  }
+  if (erasure.ended || (erasure.lost && overviewGone)) {
+    return <ErasureUnknownView organizationSlug={organizationSlug} onLeave={leaveErasure} />;
+  }
+  if (erasure.action.isPending && overviewGone) {
+    return <ErasureWaitingView />;
+  }
 
   // The error comes first: a failed read hides the data of the read before it.
-  if (signedOut) {
+  if (overviewGone) {
     return <PortalRequestCard organizationSlug={organizationSlug} reason={notice ?? "visit"} />;
   }
   if (me.isError) {
@@ -136,9 +176,10 @@ function PortalOverview({ notice }: { notice?: PortalRequestReason }) {
         <div className={me.isPlaceholderData ? "hidden" : "contents"}>
           <PortalHome
             key={current.session_reference}
-            onErased={setErased}
+            erasure={erasure}
             organizationSlug={organizationSlug}
             me={current}
+            readAt={me.dataUpdatedAt}
           />
         </div>
         {me.isPlaceholderData && <QueryLoading testId="privacy-portal-loading" label={t("privacy.home.loading")} />}

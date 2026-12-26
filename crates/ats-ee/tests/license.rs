@@ -165,6 +165,28 @@ fn edit() -> impl Strategy<Value = String> {
     ]
 }
 
+/// `count` different module names.
+fn module_names(count: usize) -> Vec<String> {
+    (0..count).map(|n| format!("module_{n}")).collect()
+}
+
+/// Spec §5.2: a payload names at most 32 modules.
+#[test]
+fn a_payload_names_at_most_32_modules() {
+    let verified = |count| {
+        let mut value = payload(1, 1, BASE, BASE + DAY, &[]);
+        value["enabled_modules"] = json!(module_names(count));
+        let key = sign(value.to_string().as_bytes(), PRIVATE).expect("signs");
+        verify(&key, TRUSTED.as_slice())
+    };
+    let license = verified(32).expect("32 modules");
+    assert_eq!(license.details.unsupported_modules.len(), 32);
+    assert_eq!(
+        verified(33).map_err(|error| error.0),
+        Err(RejectReason::InvalidPayload)
+    );
+}
+
 /// A payload that breaks one rule of spec §5.2.
 fn invalid_payload() -> impl Strategy<Value = Vec<u8>> {
     let valid = || payload(1, 1, BASE, BASE + DAY, &["sso_saml"]);
@@ -194,7 +216,7 @@ fn invalid_payload() -> impl Strategy<Value = Vec<u8>> {
         ("enabled_modules", json!(["sso_saml", "sso_saml"])),
         ("enabled_modules", json!(["future", "future"])),
         ("enabled_modules", json!(["Bad-Name"])),
-        ("enabled_modules", json!(vec!["m"; 33])),
+        ("enabled_modules", json!(module_names(33))),
         ("issued_at", json!("2027-01-01")),
         ("issued_at", json!("2027-01-01 00:00:00Z")),
         ("issued_at", json!("2027-01-01T00:00:00")),

@@ -1,6 +1,7 @@
 //! Runs a text screening through the production queue adapters and Underway workers, with the
 //! fake channel in place of a provider (async screening spec §7.8, §7.9; ADR 0018 A3, A7).
 
+mod common;
 #[path = "../../ats-core/tests/screening_support/mod.rs"]
 mod screening_support;
 
@@ -72,6 +73,7 @@ impl World {
         )
         .await
         .unwrap();
+        common::assert_every_queue_is_supervised(&self.fixture.pool, &workers).await;
         sqlx::raw_sql(
             "CREATE FUNCTION public.test_screening_done() RETURNS trigger LANGUAGE plpgsql AS $$
              BEGIN

@@ -30,6 +30,18 @@ struct Reviewer {
     session: String,
 }
 
+/// The membership as a database from a licensed server would hold it.
+async fn insert_reviewer(app: &EnterpriseApp, user: UserId, unit: BusinessUnitId) {
+    testing::insert_membership(
+        &app.pool,
+        app.organization,
+        user,
+        unit,
+        BusinessUnitRole::ClientReviewer,
+    )
+    .await;
+}
+
 async fn seed(app: &EnterpriseApp) -> Reviewer {
     let unit = testing::create_business_unit(&app.pool, app.organization, "Client").await;
     testing::set_business_unit_state(&app.pool, unit, false, true).await;
@@ -44,14 +56,7 @@ async fn seed(app: &EnterpriseApp) -> Reviewer {
     assert_eq!(created.status, 201, "{}", created.text);
     app.background.idle().await;
     let (user, session) = app.user("reviewer@client.example", OrgRole::Member).await;
-    testing::insert_membership(
-        &app.pool,
-        app.organization,
-        user,
-        unit,
-        BusinessUnitRole::ClientReviewer,
-    )
-    .await;
+    insert_reviewer(app, user, unit).await;
     let other = testing::create_business_unit(&app.pool, app.organization, "Other").await;
     testing::set_business_unit_state(&app.pool, other, false, true).await;
     Reviewer {
@@ -122,6 +127,24 @@ async fn assert_inert(app: &EnterpriseApp, reviewer: &Reviewer) {
         .await;
     assert_problem(&invited, 403, "enterprise-feature");
     assert!(testing::snapshot(&app.pool, "invitations").await.is_empty());
+
+    // Removing it, and changing it to another role, are always allowed. Once it is another
+    // role, changing it back is a new grant.
+    let put = |body: Value| app.send("PUT", &uri, Some(owner), body);
+    let removed = put(json!([])).await;
+    assert_eq!(removed.status, 200, "{}", removed.text);
+    insert_reviewer(app, *user, *unit).await;
+    let changed = put(json!([pair(*unit, "recruiter")])).await;
+    assert_eq!(changed.status, 200, "{}", changed.text);
+    let before = testing::snapshot(&app.pool, "business_unit_memberships").await;
+    assert_problem(&put(held.clone()).await, 403, "enterprise-feature");
+    assert_eq!(
+        testing::snapshot(&app.pool, "business_unit_memberships").await,
+        before
+    );
+    // Put back what the next license state starts from.
+    assert_eq!(put(json!([])).await.status, 200);
+    insert_reviewer(app, *user, *unit).await;
 }
 
 #[tokio::test]

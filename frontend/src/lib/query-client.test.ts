@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { onlineManager } from "@tanstack/react-query";
+
+import { describe, expect, it, vi } from "vitest";
 
 import { ApiError, HTTP_ERROR_TYPE, NETWORK_ERROR_TYPE } from "./api-client";
 import { createQueryClient, QUERY_MAX_RETRIES, QUERY_STALE_TIME_MS, shouldRetryQuery } from "./query-client";
@@ -13,6 +15,29 @@ describe("query client defaults", () => {
     expect(defaults.queries?.staleTime).toBe(QUERY_STALE_TIME_MS);
     expect(defaults.queries?.retry).toBe(shouldRetryQuery);
     expect(defaults.mutations?.retry).toBe(false);
+  });
+
+  it("fails an offline mutation at once and does not send it on reconnect", async () => {
+    const client = createQueryClient();
+    client.mount();
+    const send = vi.fn(() => Promise.reject(new Error("offline")));
+    onlineManager.setOnline(false);
+    try {
+      const mutation = client.getMutationCache().build(client, { mutationFn: send });
+      const outcome = mutation.execute(undefined).catch((error: unknown) => error);
+      await expect.poll(() => mutation.state.status).toBe("error");
+      expect(mutation.state.isPaused).toBe(false);
+      expect(send).toHaveBeenCalledTimes(1);
+
+      onlineManager.setOnline(true);
+      await client.resumePausedMutations();
+      await outcome;
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      onlineManager.setOnline(true);
+      client.unmount();
+      client.clear();
+    }
   });
 
   it("retries network errors, 408, 429, and 5xx responses", () => {

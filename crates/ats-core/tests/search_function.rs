@@ -67,7 +67,7 @@ async fn only_the_search_role_bypasses_row_level_security_and_it_holds_nothing_e
             .unwrap();
     assert_eq!(owned_relations, 0);
 
-    // Its table privileges are exactly the five columns, and nothing at table level.
+    // Its table privileges are exactly the four columns, and nothing at table level.
     let grants: Vec<(String, String, String)> = sqlx::query_as(
         "SELECT table_name::text, column_name::text, privilege_type::text
          FROM information_schema.column_privileges
@@ -85,10 +85,9 @@ async fn only_the_search_role_bypasses_row_level_security_and_it_holds_nothing_e
         granted,
         [
             ("candidates", "business_unit_id", "SELECT"),
-            ("candidates", "email", "SELECT"),
-            ("candidates", "full_name", "SELECT"),
             ("candidates", "id", "SELECT"),
             ("candidates", "organization_id", "SELECT"),
+            ("candidates", "search_key", "SELECT"),
         ]
     );
     let table_level: i64 = sqlx::query_scalar(

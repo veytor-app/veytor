@@ -10,6 +10,7 @@ import { AuthCard, AuthNotice } from "@/components/auth/auth-card";
 import { type PortalLinkValues, portalLinkSchema } from "@/components/auth/auth-schemas";
 import { FormField } from "@/components/auth/form-field";
 import { Button } from "@/components/ui/button";
+import { assertOnline } from "@/lib/not-sent";
 import { requestPortalLink } from "@/lib/portal";
 import { portalCodes } from "@/lib/portal-code";
 
@@ -48,8 +49,11 @@ export function PortalRequestCard({
   });
   const { errors } = form.formState;
   const mutation = useMutation({
-    mutationFn: (values: PortalLinkValues) =>
-      requestPortalLink({ organization_slug: organizationSlug, email: values.email }),
+    // The request never rejects, so offline it would show the confirmation for a request never sent.
+    mutationFn: async (values: PortalLinkValues) => {
+      assertOnline();
+      await requestPortalLink({ organization_slug: organizationSlug, email: values.email });
+    },
   });
   const onSubmit = form.handleSubmit((values) => mutation.mutate(values));
   const sent = mutation.isSuccess;
@@ -113,6 +117,13 @@ export function PortalRequestCard({
           <AuthNotice testId="privacy-request-confirmation">
             <p className="font-medium">{t("privacy.request.sentTitle")}</p>
             <p>{t("privacy.request.sentDescription")}</p>
+          </AuthNotice>
+        ) : null}
+      </div>
+      <div className="empty:hidden" role="alert">
+        {mutation.isError ? (
+          <AuthNotice testId="privacy-request-offline" tone="error">
+            <p>{t("privacy.request.offline")}</p>
           </AuthNotice>
         ) : null}
       </div>

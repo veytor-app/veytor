@@ -2,7 +2,13 @@ import { InfiniteQueryObserver, QueryClient, QueryObserver } from "@tanstack/rea
 
 import { expect, it, vi } from "vitest";
 
-import { backgroundHeaders, backgroundRefetch, loadVisiblePage, refreshActive } from "./background-reads";
+import {
+  backgroundHeaders,
+  backgroundRefetch,
+  loadVisiblePage,
+  readInBackground,
+  refreshActive,
+} from "./background-reads";
 
 it("marks retries of automatic reads without marking an overlapping user search", async () => {
   const client = new QueryClient();
@@ -226,5 +232,25 @@ it("adds no read after a focus of its own, or after a read that is replaced or c
   releases.at(-1)?.();
   await query.promise;
   for (const stop of stops) stop();
+  client.clear();
+});
+
+it("starts a marked first read that the view's observer joins", async () => {
+  const client = new QueryClient();
+  const reads: unknown[] = [];
+  const options = {
+    queryKey: ["next tab"],
+    staleTime: 0,
+    queryFn: async (context: Parameters<typeof backgroundHeaders>[0]) => {
+      reads.push(backgroundHeaders(context));
+      return "numbers";
+    },
+  };
+  readInBackground(client, options);
+  const observer = new QueryObserver(client, options);
+  const stop = observer.subscribe(() => {});
+  await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe("numbers"));
+  expect(reads).toEqual([{ headers: { "X-Talvoro-Background": "1" } }]);
+  stop();
   client.clear();
 });

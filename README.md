@@ -16,3 +16,5 @@ Veytor is a **Global-First Open-Source AI-Native ATS** (*Service-as-a-Software*)
 
 ## Status
 Veytor is in active pre-1.0 development. See `CONTRIBUTING.md` for how to participate via GitHub Discussions while external PRs are paused.
+
+What v1 contains, what to do before an update, and its known limits are in the [v1 release notes](docs/releases/v1.md).

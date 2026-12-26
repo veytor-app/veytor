@@ -4,6 +4,7 @@ import {
   Briefcase,
   Building2,
   CalendarClock,
+  ChartColumn,
   Cpu,
   FileSignature,
   FileText,
@@ -35,6 +36,7 @@ type NavLabelKey = `nav.${
   | "pipeline"
   | "interviews"
   | "offers"
+  | "analytics"
   | "inbox"
   | "documents"
   | "referrals"
@@ -65,6 +67,9 @@ export type NavItem = {
   /** The license module the page needs: navigation hides the item without it. */
   module?: EnterpriseModule;
 };
+
+/** The dashboards: `analytics.read` in any unit, or `privacy.read` for the privacy dashboard (spec §7.1). */
+export const ANALYTICS_ACCESS: PageAccess = { anyUnit: "analytics.read", orOrg: "privacy.read" };
 
 /** Workspace routes, in sidebar order (spec section 4). Overview, Inbox, and Documents need no permission yet. */
 export const WORKSPACE_NAV: readonly NavItem[] = [
@@ -99,6 +104,7 @@ export const WORKSPACE_NAV: readonly NavItem[] = [
     access: { unit: "interviews.feedback.write" },
   },
   { labelKey: "nav.offers", to: "/offers", testId: "nav-offers", icon: FileSignature, access: OFFERS_PAGE_ACCESS },
+  { labelKey: "nav.analytics", to: "/analytics", testId: "nav-analytics", icon: ChartColumn, access: ANALYTICS_ACCESS },
   { labelKey: "nav.inbox", to: "/inbox", testId: "nav-inbox", icon: Inbox },
   { labelKey: "nav.documents", to: "/documents", testId: "nav-documents", icon: FileText },
   {

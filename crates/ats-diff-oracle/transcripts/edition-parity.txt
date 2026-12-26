@@ -118,6 +118,7 @@ exit 0
 <         "screening.read",
 <         "screening.manage",
 <         "career_site.manage",
+<         "analytics.read",
 <         "referrals.create"
 <       ]
 <     },
@@ -193,6 +194,7 @@ exit 0
 <         "screening.read",
 <         "screening.manage",
 <         "career_site.manage",
+<         "analytics.read",
 <         "referrals.create"
 <       ]
 <     },
@@ -723,6 +725,23 @@ exit 0
 <       "scope": "business_unit"
 <     },
 <     {
+<       "api_key_grants": [
+<         "admin",
+<         "recruiter",
+<         "hiring_manager"
+<       ],
+<       "business_unit_roles": [
+<         "recruiter",
+<         "hiring_manager"
+<       ],
+<       "id": "analytics.read",
+<       "organization_roles": [
+<         "owner",
+<         "admin"
+<       ],
+<       "scope": "business_unit"
+<     },
+<     {
 <       "api_key_grants": [],
 <       "business_unit_roles": [
 <         "recruiter",
@@ -975,6 +994,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "scorecards.read_all",
 <         "screening.read",
 <         "career_site.manage",
+<         "analytics.read",
 <         "referrals.create"
 <       ]
 <     },
@@ -1053,6 +1073,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "email": "carla@candidates.example",
 <   "full_name": "Carla Candidate",
 <   "id": "<id-12>",
+<   "job_preferences": {
+<     "contract_types": [],
+<     "desired_pay": null
+<   },
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "en-US",
@@ -1131,6 +1155,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "email": null,
 <   "full_name": "Paulo Phone",
 <   "id": "<id-14>",
+<   "job_preferences": {
+<     "contract_types": [],
+<     "desired_pay": null
+<   },
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "en-US",
@@ -1292,6 +1320,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "email": null,
 <       "full_name": "Paulo Phone",
 <       "id": "<id-14>",
+<       "job_preferences": {
+<         "contract_types": [],
+<         "desired_pay": null
+<       },
 <       "last_activity_at": "<timestamp>",
 <       "linkedin_url": null,
 <       "locale": "en-US",
@@ -1336,6 +1368,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "email": "carla@candidates.example",
 <       "full_name": "Carla Candidate",
 <       "id": "<id-12>",
+<       "job_preferences": {
+<         "contract_types": [],
+<         "desired_pay": null
+<       },
 <       "last_activity_at": "<timestamp>",
 <       "linkedin_url": null,
 <       "locale": "en-US",
@@ -1389,6 +1425,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "email": "carla@candidates.example",
 <   "full_name": "Carla Candidate",
 <   "id": "<id-12>",
+<   "job_preferences": {
+<     "contract_types": [],
+<     "desired_pay": null
+<   },
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "en-US",
@@ -1444,6 +1484,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "email": "carla@candidates.example",
 <   "full_name": "Carla Candidate",
 <   "id": "<id-12>",
+<   "job_preferences": {
+<     "contract_types": [],
+<     "desired_pay": null
+<   },
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "pt-BR",
@@ -1499,6 +1543,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "email": "carla@candidates.example",
 <   "full_name": "Carla Candidate",
 <   "id": "<id-19>",
+<   "job_preferences": {
+<     "contract_types": [],
+<     "desired_pay": null
+<   },
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "en-US",
@@ -1551,6 +1599,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "email": "carla@candidates.example",
 <       "full_name": "Carla Candidate",
 <       "id": "<id-19>",
+<       "job_preferences": {
+<         "contract_types": [],
+<         "desired_pay": null
+<       },
 <       "last_activity_at": "<timestamp>",
 <       "linkedin_url": null,
 <       "locale": "en-US",
@@ -1600,6 +1652,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 > ]
 < 200 application/json
 < {
+<   "access_version": "<access-version>",
 <   "created_at": "<timestamp>",
 <   "display_name": "Rita Recruiter",
 <   "email": "rita@acme.example",
@@ -1719,6 +1772,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 < {
 <   "users": [
 <     {
+<       "access_version": "<access-version>",
 <       "created_at": "<timestamp>",
 <       "display_name": "Olivia Owner",
 <       "email": "owner@acme.example",
@@ -1729,6 +1783,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "status": "active"
 <     },
 <     {
+<       "access_version": "<access-version>",
 <       "created_at": "<timestamp>",
 <       "display_name": "Rita Recruiter",
 <       "email": "rita@acme.example",
@@ -1891,6 +1946,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "screening.read",
 <         "screening.manage",
 <         "career_site.manage",
+<         "analytics.read",
 <         "referrals.create"
 <       ]
 <     },
@@ -2263,6 +2319,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "email": "paula@candidates.example",
 <   "full_name": "Paula Portal",
 <   "id": "<id-41>",
+<   "job_preferences": {
+<     "contract_types": [],
+<     "desired_pay": null
+<   },
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "en-US",
@@ -2303,6 +2363,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < set-cookie: __Host-talvoro_portal=<cookie>; HttpOnly; Secure; SameSite=Lax; Path=/
 < {
 <   "ai_evaluations": [],
+<   "ai_evaluations_next_cursor": null,
 <   "can_grant_consent": true,
 <   "candidate": {
 <     "email": "paula@candidates.example",
@@ -2380,6 +2441,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "ai_evaluations": [],
+<   "ai_evaluations_next_cursor": null,
 <   "can_grant_consent": true,
 <   "candidate": {
 <     "email": "paula@candidates.example",
@@ -2611,6 +2673,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "ai_evaluations": [],
+<   "application_fit_evaluations": [],
 <   "application_submissions": [],
 <   "applications": [],
 <   "candidate": {
@@ -2636,26 +2699,14 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "privacy_contact_email": null
 <   },
 <   "files": [],
+<   "fit_explanations": [],
 <   "format": "talvoro.candidate-export",
 <   "generated_at": "<timestamp>",
+<   "inbound_email_receipts": [],
 <   "offers": [],
 <   "offers_status": "complete",
 <   "omitted": [],
 <   "requests": [
-<     {
-<       "ai_audit_entry_id": null,
-<       "completed_at": "<timestamp>",
-<       "created_at": "<timestamp>",
-<       "due_at": "<timestamp>",
-<       "execute_after": null,
-<       "has_response": false,
-<       "id": "<id-46>",
-<       "kind": "export",
-<       "message": null,
-<       "requested_by": "candidate",
-<       "resolution": null,
-<       "status": "completed"
-<     },
 <     {
 <       "ai_audit_entry_id": null,
 <       "completed_at": "<timestamp>",
@@ -2678,6 +2729,11 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   },
 <   "screenings": [],
 <   "status": "complete",
+<   "talent_pool": {
+<     "desired_contract_types": [],
+<     "desired_pay": null,
+<     "in_talent_pool": false
+<   },
 <   "version": 1
 < }
 
@@ -2688,6 +2744,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "ai_evaluations": [],
+<   "application_fit_evaluations": [],
 <   "application_submissions": [],
 <   "applications": [],
 <   "candidate": {
@@ -2713,25 +2770,27 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "privacy_contact_email": null
 <   },
 <   "files": [],
+<   "fit_explanations": [],
 <   "format": "talvoro.candidate-export",
 <   "generated_at": "<timestamp>",
+<   "inbound_email_receipts": [],
 <   "offers": [],
 <   "offers_status": "complete",
 <   "omitted": [],
 <   "requests": [
 <     {
 <       "ai_audit_entry_id": null,
-<       "completed_at": "<timestamp>",
+<       "completed_at": null,
 <       "created_at": "<timestamp>",
 <       "due_at": "<timestamp>",
 <       "execute_after": null,
 <       "has_response": false,
-<       "id": "<id-47>",
+<       "id": "<id-46>",
 <       "kind": "export",
 <       "message": null,
 <       "requested_by": "staff",
 <       "resolution": null,
-<       "status": "completed"
+<       "status": "open"
 <     },
 <     {
 <       "ai_audit_entry_id": null,
@@ -2740,7 +2799,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "due_at": "<timestamp>",
 <       "execute_after": null,
 <       "has_response": false,
-<       "id": "<id-46>",
+<       "id": "<id-47>",
 <       "kind": "export",
 <       "message": null,
 <       "requested_by": "candidate",
@@ -2769,6 +2828,11 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   },
 <   "screenings": [],
 <   "status": "complete",
+<   "talent_pool": {
+<     "desired_contract_types": [],
+<     "desired_pay": null,
+<     "in_talent_pool": false
+<   },
 <   "version": 1
 < }
 
@@ -2873,6 +2937,10 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "email": "paula.corrected@candidates.example",
 <   "full_name": "Paula Portal",
 <   "id": "<id-41>",
+<   "job_preferences": {
+<     "contract_types": [],
+<     "desired_pay": null
+<   },
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "en-US",
@@ -2984,6 +3052,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "role": "recruiter"
 <     },
 <     "id": "<id-53>",
+<     "inbound_email_relay": false,
 <     "last_used_at": null,
 <     "name": "Edition parity",
 <     "revoked_at": null
@@ -3013,6 +3082,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "role": "admin"
 <     },
 <     "id": "<id-54>",
+<     "inbound_email_relay": false,
 <     "last_used_at": null,
 <     "name": "Parity admin key",
 <     "revoked_at": null
@@ -3088,7 +3158,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <         "candidates.manage",
 <         "candidates.pii.read",
 <         "interviews.feedback.write",
-<         "screening.read"
+<         "screening.read",
+<         "analytics.read"
 <       ],
 <       "<id-8>": [
 <         "business_unit.read",
@@ -3102,7 +3173,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <         "candidates.manage",
 <         "candidates.pii.read",
 <         "interviews.feedback.write",
-<         "screening.read"
+<         "screening.read",
+<         "analytics.read"
 <       ],
 <       "<id-9>": [
 <         "business_unit.read",
@@ -3116,7 +3188,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <         "candidates.manage",
 <         "candidates.pii.read",
 <         "interviews.feedback.write",
-<         "screening.read"
+<         "screening.read",
+<         "analytics.read"
 <       ]
 <     },
 <     "organization": [
@@ -3661,6 +3734,13 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "confirmed_after_move": false,
 <   "created_at": "<timestamp>",
 <   "distance": null,
+<   "fit": {
+<     "reason": "no_consent",
+<     "score": null,
+<     "score_100": null,
+<     "status": "not_scored",
+<     "tier": null
+<   },
 <   "history": [
 <     {
 <       "bulk_move_id": null,
@@ -3678,11 +3758,13 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "intake": null,
 <   "job_id": "<id-56>",
 <   "masked_fields": [],
+<   "resume_document_id": null,
 <   "revision": 0,
 <   "scorecards": {
 <     "requested": 0,
 <     "submitted": 0
 <   },
+<   "source": "staff",
 <   "stage_entered_at": "<timestamp>",
 <   "stage_id": "<id-61>",
 <   "unconfirmed": false
@@ -3818,6 +3900,13 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "confirmed_after_move": false,
 <   "created_at": "<timestamp>",
 <   "distance": null,
+<   "fit": {
+<     "reason": "no_consent",
+<     "score": null,
+<     "score_100": null,
+<     "status": "not_scored",
+<     "tier": null
+<   },
 <   "history": [
 <     {
 <       "bulk_move_id": null,
@@ -3846,11 +3935,13 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "intake": null,
 <   "job_id": "<id-56>",
 <   "masked_fields": [],
+<   "resume_document_id": null,
 <   "revision": 1,
 <   "scorecards": {
 <     "requested": 0,
 <     "submitted": 0
 <   },
+<   "source": "staff",
 <   "stage_entered_at": "<timestamp>",
 <   "stage_id": "<id-62>",
 <   "unconfirmed": false
@@ -4222,6 +4313,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 > ]
 < 200 application/json
 < {
+<   "access_version": "<access-version>",
 <   "created_at": "<timestamp>",
 <   "display_name": "Rita Recruiter",
 <   "email": "rita@acme.example",
@@ -4740,7 +4832,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <         "listChanged": false
 <       }
 <     },
-<     "instructions": "Tools of the Veytor applicant tracking system: ats_list_open_jobs and ats_create_job_draft. You act as the person whose key you use. A decision at a human gate is recorded as that person, so only the person makes it.",
+<     "instructions": "Tools of the Veytor applicant tracking system. You act as the person whose key you use. A decision at a human gate is recorded as that person, so only the person makes it.",
 <     "protocolVersion": "2025-11-25",
 <     "serverInfo": {
 <       "name": "veytor",
@@ -5152,6 +5244,319 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <           "type": "object"
 <         },
 <         "name": "ats_create_job_draft"
+<       },
+<       {
+<         "annotations": {
+<           "readOnlyHint": true
+<         },
+<         "description": "Search the candidates of a business unit who agreed to be in its talent pool. Give a text, a filter, or both. Each candidate returned is recorded in the audit trail.",
+<         "inputSchema": {
+<           "$schema": "https://json-schema.org/draft/2020-12/schema",
+<           "additionalProperties": false,
+<           "description": "The arguments of `ats_search_talent_pool`, without `business_unit_id`.",
+<           "properties": {
+<             "business_unit_id": {
+<               "description": "The business unit to search.",
+<               "format": "uuid",
+<               "type": "string"
+<             },
+<             "cursor": {
+<               "description": "The `next_cursor` of the previous page.",
+<               "type": [
+<                 "string",
+<                 "null"
+<               ]
+<             },
+<             "filter": {
+<               "additionalProperties": false,
+<               "properties": {
+<                 "compensation": {
+<                   "oneOf": [
+<                     {
+<                       "type": "null"
+<                     },
+<                     {
+<                       "additionalProperties": false,
+<                       "properties": {
+<                         "currency": {
+<                           "type": "string"
+<                         },
+<                         "max_cents": {
+<                           "description": "Minor units of `currency`.",
+<                           "format": "int64",
+<                           "maximum": 100000000000,
+<                           "minimum": 0,
+<                           "type": "integer"
+<                         },
+<                         "period": {
+<                           "description": "The period a salary is stated for.",
+<                           "enum": [
+<                             "year",
+<                             "month",
+<                             "week",
+<                             "day",
+<                             "hour"
+<                           ],
+<                           "type": "string"
+<                         }
+<                       },
+<                       "required": [
+<                         "max_cents",
+<                         "currency",
+<                         "period"
+<                       ],
+<                       "type": "object"
+<                     }
+<                   ]
+<                 },
+<                 "contract_types": {
+<                   "items": {
+<                     "type": "string"
+<                   },
+<                   "maxItems": 10,
+<                   "type": "array"
+<                 },
+<                 "experience": {
+<                   "oneOf": [
+<                     {
+<                       "type": "null"
+<                     },
+<                     {
+<                       "additionalProperties": false,
+<                       "properties": {
+<                         "max_years": {
+<                           "format": "int32",
+<                           "maximum": 50,
+<                           "minimum": 0,
+<                           "type": [
+<                             "integer",
+<                             "null"
+<                           ]
+<                         },
+<                         "min_years": {
+<                           "format": "int32",
+<                           "maximum": 50,
+<                           "minimum": 0,
+<                           "type": [
+<                             "integer",
+<                             "null"
+<                           ]
+<                         }
+<                       },
+<                       "type": "object"
+<                     }
+<                   ]
+<                 },
+<                 "location": {
+<                   "oneOf": [
+<                     {
+<                       "type": "null"
+<                     },
+<                     {
+<                       "additionalProperties": false,
+<                       "properties": {
+<                         "country_code": {
+<                           "type": "string"
+<                         },
+<                         "postal_code": {
+<                           "type": [
+<                             "string",
+<                             "null"
+<                           ]
+<                         },
+<                         "radius": {
+<                           "description": "In the unit's distance unit. Only with a postal code.",
+<                           "format": "int32",
+<                           "maximum": 500,
+<                           "minimum": 1,
+<                           "type": [
+<                             "integer",
+<                             "null"
+<                           ]
+<                         }
+<                       },
+<                       "required": [
+<                         "country_code"
+<                       ],
+<                       "type": "object"
+<                     }
+<                   ]
+<                 },
+<                 "skills": {
+<                   "items": {
+<                     "additionalProperties": false,
+<                     "properties": {
+<                       "name": {
+<                         "maxLength": 120,
+<                         "minLength": 1,
+<                         "type": "string"
+<                       }
+<                     },
+<                     "required": [
+<                       "name"
+<                     ],
+<                     "type": "object"
+<                   },
+<                   "maxItems": 10,
+<                   "type": "array"
+<                 }
+<               },
+<               "type": "object"
+<             },
+<             "limit": {
+<               "description": "1 to 50. Default 25.",
+<               "format": "int32",
+<               "maximum": 50,
+<               "minimum": 1,
+<               "type": [
+<                 "integer",
+<                 "null"
+<               ]
+<             },
+<             "semantic_text": {
+<               "description": "What to look for, in words: at most 500 characters.",
+<               "maxLength": 500,
+<               "type": "string"
+<             }
+<           },
+<           "required": [
+<             "business_unit_id"
+<           ],
+<           "type": "object"
+<         },
+<         "name": "ats_search_talent_pool"
+<       },
+<       {
+<         "annotations": {
+<           "destructiveHint": false,
+<           "idempotentHint": false,
+<           "readOnlyHint": false
+<         },
+<         "description": "Propose the decision on a job that waits for approval. It decides nothing: the person you act for confirms the proposal in Veytor within one hour.",
+<         "inputSchema": {
+<           "$schema": "https://json-schema.org/draft/2020-12/schema",
+<           "additionalProperties": false,
+<           "description": "The arguments of `ats_submit_human_gate_decision`, without `business_unit_id`.",
+<           "properties": {
+<             "approval_id": {
+<               "description": "The pending approval, as `pending_approval.id` of the job names it.",
+<               "format": "uuid",
+<               "type": "string"
+<             },
+<             "business_unit_id": {
+<               "description": "The business unit of the job.",
+<               "format": "uuid",
+<               "type": "string"
+<             },
+<             "comment": {
+<               "description": "Required for `reject`: at most 1,000 characters.",
+<               "type": [
+<                 "string",
+<                 "null"
+<               ]
+<             },
+<             "decision": {
+<               "enum": [
+<                 "approve",
+<                 "reject"
+<               ],
+<               "type": "string"
+<             },
+<             "gate": {
+<               "description": "The human gates a decision can be proposed for.",
+<               "enum": [
+<                 "job_approval"
+<               ],
+<               "type": "string"
+<             },
+<             "job_id": {
+<               "format": "uuid",
+<               "type": "string"
+<             }
+<           },
+<           "required": [
+<             "gate",
+<             "job_id",
+<             "approval_id",
+<             "decision",
+<             "business_unit_id"
+<           ],
+<           "type": "object"
+<         },
+<         "name": "ats_submit_human_gate_decision"
+<       },
+<       {
+<         "annotations": {
+<           "readOnlyHint": true
+<         },
+<         "description": "Read a candidate's record and applications. The read is recorded in the audit trail.",
+<         "inputSchema": {
+<           "$schema": "https://json-schema.org/draft/2020-12/schema",
+<           "additionalProperties": false,
+<           "description": "The arguments of `ats_get_candidate_dossier`, without `business_unit_id`.",
+<           "properties": {
+<             "business_unit_id": {
+<               "description": "The business unit of the candidate.",
+<               "format": "uuid",
+<               "type": "string"
+<             },
+<             "candidate_id": {
+<               "format": "uuid",
+<               "type": "string"
+<             }
+<           },
+<           "required": [
+<             "candidate_id",
+<             "business_unit_id"
+<           ],
+<           "type": "object"
+<         },
+<         "name": "ats_get_candidate_dossier"
+<       },
+<       {
+<         "annotations": {
+<           "destructiveHint": false,
+<           "readOnlyHint": false
+<         },
+<         "description": "Move an application to another stage of its job. The move runs the automations of the destination stage, which can email the candidate without another confirmation. A move into or out of a rejecting or hiring stage is refused: a person does that in Veytor.",
+<         "inputSchema": {
+<           "$schema": "https://json-schema.org/draft/2020-12/schema",
+<           "additionalProperties": false,
+<           "properties": {
+<             "application_id": {
+<               "description": "The application to move.",
+<               "format": "uuid",
+<               "type": "string"
+<             },
+<             "business_unit_id": {
+<               "description": "The business unit of the application.",
+<               "format": "uuid",
+<               "type": "string"
+<             },
+<             "expected_revision": {
+<               "description": "The application's `revision` as the caller read it.",
+<               "format": "int64",
+<               "type": "integer"
+<             },
+<             "from_stage_id": {
+<               "format": "uuid",
+<               "type": "string"
+<             },
+<             "to_stage_id": {
+<               "format": "uuid",
+<               "type": "string"
+<             }
+<           },
+<           "required": [
+<             "from_stage_id",
+<             "to_stage_id",
+<             "expected_revision",
+<             "application_id",
+<             "business_unit_id"
+<           ],
+<           "type": "object"
+<         },
+<         "name": "ats_move_application_stage"
 <       }
 <     ]
 <   }
@@ -5662,6 +6067,10 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "email": null,
 <   "full_name": "Bruna Screening",
 <   "id": "<id-94>",
+<   "job_preferences": {
+<     "contract_types": [],
+<     "desired_pay": null
+<   },
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "pt-BR",
@@ -5702,6 +6111,13 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "confirmed_after_move": false,
 <   "created_at": "<timestamp>",
 <   "distance": null,
+<   "fit": {
+<     "reason": "no_consent",
+<     "score": null,
+<     "score_100": null,
+<     "status": "not_scored",
+<     "tier": null
+<   },
 <   "history": [
 <     {
 <       "bulk_move_id": null,
@@ -5719,11 +6135,13 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "intake": null,
 <   "job_id": "<id-86>",
 <   "masked_fields": [],
+<   "resume_document_id": null,
 <   "revision": 0,
 <   "scorecards": {
 <     "requested": 0,
 <     "submitted": 0
 <   },
+<   "source": "staff",
 <   "stage_entered_at": "<timestamp>",
 <   "stage_id": "<id-96>",
 <   "unconfirmed": false
@@ -5800,4 +6218,55 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <       "turn": 1
 <     }
 <   ]
+< }
+
+## 128. the candidate accepts the offer
+
+> POST /v1/offers/current/accept
+> authorization: Offer <offer-token>
+> {
+>   "agree_to_electronic_signature": true,
+>   "disclosure_sha256": "19621baf36657ce6f7b621ee8abb4d7992fa2a0508013a396d032e5852e4c9db",
+>   "disclosure_version": 1,
+>   "letter_sha256": "93e3727b5f698d11bfb24e492c9a7acbad92c6fe639e8f0160cebb9ebb062595",
+>   "signature_name": "Carla Souza"
+> }
+< 200 application/json
+< {
+<   "answer": {
+<     "answered_at": "<timestamp>",
+<     "signature_name": "Carla Souza",
+<     "status": "accepted"
+<   },
+<   "business_unit_name": "Acme Recruiting",
+<   "disclosure": {
+<     "locale": "pt-BR",
+<     "sha256": "19621baf36657ce6f7b621ee8abb4d7992fa2a0508013a396d032e5852e4c9db",
+<     "text": "Consentimento para assinar eletronicamente\n\nLeia este texto antes de responder à proposta.\n\nEste aviso é fornecido nos termos da lei dos Estados Unidos sobre assinaturas eletrônicas (Electronic Signatures in Global and National Commerce Act, ESIGN, 15 U.S.C. 7001 e seguintes). Ao concordar, você consente em receber esta proposta e os seus registros em formato eletrônico e em assiná-la eletronicamente, e confirma que consegue abri-los e guardá-los nesse formato.\n\nO que isto abrange. A sua concordância vale apenas para esta proposta: a carta e as condições exibidas com ela, a sua resposta e este aviso.\n\nComo você assina. Você assina digitando o seu nome completo, confirmando que concorda em assinar eletronicamente e aceitando a proposta. Registramos o seu nome, a data e a hora, o seu endereço IP, o navegador usado e uma impressão digital (hash) da carta e das condições que você viu.\n\nA sua escolha. Você não é obrigado a assinar eletronicamente. Antes de aceitar, pode pedir à organização que enviou a proposta uma cópia em papel e uma forma de assinar em papel, sem custo. Para retirar a concordância com a assinatura eletrônica antes de assinar, não aceite aqui e avise a organização. Depois de assinar, retirar a concordância não cancela a assinatura já feita.\n\nA sua cópia. Durante 30 dias após a sua resposta, o mesmo link mostra o que você respondeu. Imprima ou salve nesse período. Depois disso, peça uma cópia à organização.\n\nO que você precisa. Um dispositivo com acesso à internet, um navegador atualizado com JavaScript ativado e um meio de salvar ou imprimir uma página.\n\nOs seus dados de contato. Se o seu e-mail ou telefone mudar, avise a organização que enviou a proposta, para que ela consiga falar com você.\n",
+<     "version": 1
+<   },
+<   "expired": false,
+<   "expires_at": "<timestamp>",
+<   "job_title": "Platform Engineer",
+<   "language": "en-US",
+<   "letter": {
+<     "sha256": "93e3727b5f698d11bfb24e492c9a7acbad92c6fe639e8f0160cebb9ebb062595",
+<     "text": "Dear Carla Candidate,\n\nAcme Recruiting is pleased to offer you the position of Platform Engineer at Acme Recruiting.\n\n- Position type: Full-time employee\n- Work location: US-TX, US (On-site)\n- Start date: January 5, 2099\n- Base pay: USD 120,000.00 per year\n\nUnless a written agreement signed by both parties says otherwise, employment is at will.\n\nSincerely,\nAcme Recruiting\n"
+<   },
+<   "notice": {
+<     "privacy_portal_url": "https://ats.veytor.test/privacy/acme"
+<   },
+<   "notified_by_email": true,
+<   "organization_name": "Acme Recruiting",
+<   "status": "accepted",
+<   "terms": {
+<     "additional_terms": "",
+<     "base_salary_cents": 12000000,
+<     "contract_type_label": "Full-time employee",
+<     "currency": "USD",
+<     "salary_period": "year",
+<     "sign_on_bonus_cents": null,
+<     "start_date": "2099-01-05",
+<     "variable_pay_target_cents": null
+<   }
 < }

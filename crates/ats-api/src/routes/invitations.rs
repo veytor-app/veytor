@@ -51,7 +51,7 @@ use crate::routes::countries::NoticeLocaleName;
 use crate::routes::roles::{org_role, org_role_name};
 use crate::routes::team::{
     MembershipBody, OVERLAP, actor_fields, caller_error, check_membership_list,
-    credential_accepted, database_error, invalid_field, membership_bodies, path_id,
+    credential_accepted, database_error, end_guarded, invalid_field, membership_bodies, path_id,
     resolve_memberships,
 };
 
@@ -407,28 +407,29 @@ async fn create(
     // Step 1: guard, store nothing.
     let prepared = {
         let (mut tx, standing) = guarded(state, ctx).await?;
-        let (email, _memberships, newest) =
-            create_guards(&mut tx, &standing, &request, None, white_label(ctx)).await?;
-        mail_setup(state)?;
-        let organization = repo::organizations::current(&mut tx)
-            .await?
-            .ok_or(ApiError::Unauthenticated)?;
-        let inviter_name = inviter_name(&mut tx, &standing).await?;
-        let sent_at = later_than(standing.now, newest.as_ref().map(|n| n.created_at));
-        let prepared = Prepared {
-            observed: Observed::of(newest.as_ref()),
-            id: InvitationId::new(),
-            email,
-            sent_at,
-            expires_at: invitations::expiry(sent_at),
-            organization_name: organization.name,
-            inviter_name,
-            locale: request.locale.unwrap_or(NoticeLocale::EnUs),
-        };
-        tx.commit()
-            .await
-            .map_err(|error| database_error(error, state.lock_timeout))?;
-        prepared
+        let outcome = async {
+            let (email, _memberships, newest) =
+                create_guards(&mut tx, &standing, &request, None, white_label(ctx)).await?;
+            mail_setup(state)?;
+            let organization = repo::organizations::current(&mut tx)
+                .await?
+                .ok_or(ApiError::Unauthenticated)?;
+            let inviter_name = inviter_name(&mut tx, &standing).await?;
+            let sent_at = later_than(standing.now, newest.as_ref().map(|n| n.created_at));
+            let prepared = Prepared {
+                observed: Observed::of(newest.as_ref()),
+                id: InvitationId::new(),
+                email,
+                sent_at,
+                expires_at: invitations::expiry(sent_at),
+                organization_name: organization.name,
+                inviter_name,
+                locale: request.locale.unwrap_or(NoticeLocale::EnUs),
+            };
+            Ok::<_, ApiError>(prepared)
+        }
+        .await;
+        end_guarded(tx, outcome, state.lock_timeout).await?
     };
 
     // Step 2: send, with nothing stored and no lock.
@@ -437,47 +438,49 @@ async fn create(
 
     // Step 3: write, after the caller and every guard are checked again.
     let (mut tx, standing) = guarded(state, ctx).await?;
-    let (email, memberships, newest) = create_guards(
-        &mut tx,
-        &standing,
-        &request,
-        Some(prepared.observed),
-        white_label(ctx),
-    )
-    .await?;
-    let replaced = match newest.as_ref().filter(|invitation| invitation.is_pending()) {
-        Some(pending) => {
-            if !repo::invitations::revoke_observed(
-                &mut tx,
-                pending.id,
-                pending.token_hash,
-                standing.now,
-            )
-            .await?
-            {
-                return Err(ApiError::Conflict { detail: OVERLAP });
+    let outcome = async {
+        let (email, memberships, newest) = create_guards(
+            &mut tx,
+            &standing,
+            &request,
+            Some(prepared.observed),
+            white_label(ctx),
+        )
+        .await?;
+        let replaced = match newest.as_ref().filter(|invitation| invitation.is_pending()) {
+            Some(pending) => {
+                if !repo::invitations::revoke_observed(
+                    &mut tx,
+                    pending.id,
+                    pending.token_hash,
+                    standing.now,
+                )
+                .await?
+                {
+                    return Err(ApiError::Conflict { detail: OVERLAP });
+                }
+                Some(pending.id)
             }
-            Some(pending.id)
-        }
-        None => None,
-    };
-    let invitation = repo::invitations::insert(
-        &mut tx,
-        &NewInvitation {
-            id: prepared.id,
-            email: &email,
-            org_role: role,
-            memberships: &memberships,
-            invited_by: standing.responsible_user,
-            token_hash: token.hash(),
-            now: prepared.sent_at,
-            expires_at: prepared.expires_at,
-        },
-    )
-    .await?;
-    tx.commit()
-        .await
-        .map_err(|error| database_error(error, state.lock_timeout))?;
+            None => None,
+        };
+        let invitation = repo::invitations::insert(
+            &mut tx,
+            &NewInvitation {
+                id: prepared.id,
+                email: &email,
+                org_role: role,
+                memberships: &memberships,
+                invited_by: standing.responsible_user,
+                token_hash: token.hash(),
+                now: prepared.sent_at,
+                expires_at: prepared.expires_at,
+            },
+        )
+        .await?;
+        Ok::<_, ApiError>((invitation, replaced))
+    }
+    .await;
+    let (invitation, replaced) = end_guarded(tx, outcome, state.lock_timeout).await?;
     let actor = actor_fields(standing.actor);
     tracing::info!(
         event = "team.invitation.sent",
@@ -539,29 +542,30 @@ async fn resend(
     // Step 1: guard, store nothing.
     let (target, prepared) = {
         let (mut tx, standing) = guarded(state, ctx).await?;
-        let target = pending_invitation(&mut tx, raw_id).await?;
-        permit(&standing, target.org_role)?;
-        mail_setup(state)?;
-        let newest = repo::invitations::newest_for_address(&mut tx, &target.email).await?;
-        let organization = repo::organizations::current(&mut tx)
-            .await?
-            .ok_or(ApiError::Unauthenticated)?;
-        let inviter_name = inviter_name(&mut tx, &standing).await?;
-        let sent_at = later_than(standing.now, Some(target.sent_at));
-        let prepared = Prepared {
-            observed: Observed::of(newest.as_ref()),
-            id: target.id,
-            email: target.email.clone(),
-            sent_at,
-            expires_at: invitations::expiry(sent_at),
-            organization_name: organization.name,
-            inviter_name,
-            locale,
-        };
-        tx.commit()
-            .await
-            .map_err(|error| database_error(error, state.lock_timeout))?;
-        (target, prepared)
+        let outcome = async {
+            let target = pending_invitation(&mut tx, raw_id).await?;
+            permit(&standing, target.org_role)?;
+            mail_setup(state)?;
+            let newest = repo::invitations::newest_for_address(&mut tx, &target.email).await?;
+            let organization = repo::organizations::current(&mut tx)
+                .await?
+                .ok_or(ApiError::Unauthenticated)?;
+            let inviter_name = inviter_name(&mut tx, &standing).await?;
+            let sent_at = later_than(standing.now, Some(target.sent_at));
+            let prepared = Prepared {
+                observed: Observed::of(newest.as_ref()),
+                id: target.id,
+                email: target.email.clone(),
+                sent_at,
+                expires_at: invitations::expiry(sent_at),
+                organization_name: organization.name,
+                inviter_name,
+                locale,
+            };
+            Ok::<_, ApiError>((target, prepared))
+        }
+        .await;
+        end_guarded(tx, outcome, state.lock_timeout).await?
     };
 
     // Step 2: send.
@@ -571,25 +575,27 @@ async fn resend(
     // Step 3: write. The caller's permissions come first, on the role the invitation has (it
     // never changes); then the comparison; the statement carries the observed token hash.
     let (mut tx, standing) = guarded(state, ctx).await?;
-    permit(&standing, target.org_role)?;
-    let newest = repo::invitations::newest_for_address(&mut tx, &target.email).await?;
-    if Observed::of(newest.as_ref()) != prepared.observed {
-        return Err(ApiError::Conflict { detail: OVERLAP });
+    let outcome = async {
+        permit(&standing, target.org_role)?;
+        let newest = repo::invitations::newest_for_address(&mut tx, &target.email).await?;
+        if Observed::of(newest.as_ref()) != prepared.observed {
+            return Err(ApiError::Conflict { detail: OVERLAP });
+        }
+        let (_, observed_hash) = prepared.observed.pending.ok_or(ApiError::NotFound)?;
+        let invitation = repo::invitations::resend_observed(
+            &mut tx,
+            target.id,
+            observed_hash,
+            token.hash(),
+            prepared.sent_at,
+            prepared.expires_at,
+        )
+        .await?
+        .ok_or(ApiError::Conflict { detail: OVERLAP })?;
+        Ok::<_, ApiError>(invitation)
     }
-    let (_, observed_hash) = prepared.observed.pending.ok_or(ApiError::NotFound)?;
-    let invitation = repo::invitations::resend_observed(
-        &mut tx,
-        target.id,
-        observed_hash,
-        token.hash(),
-        prepared.sent_at,
-        prepared.expires_at,
-    )
-    .await?
-    .ok_or(ApiError::Conflict { detail: OVERLAP })?;
-    tx.commit()
-        .await
-        .map_err(|error| database_error(error, state.lock_timeout))?;
+    .await;
+    let invitation = end_guarded(tx, outcome, state.lock_timeout).await?;
     let actor = actor_fields(standing.actor);
     tracing::info!(
         event = "team.invitation.resent",
@@ -615,14 +621,16 @@ async fn revoke(
     // One guarded transaction: the lock, the caller, the target, and the revocation. It stays
     // bound to the ID in the path and never follows the address (ADR 0007 §2).
     let (mut tx, standing) = guarded(state, ctx).await?;
-    let invitation = pending_invitation(&mut tx, raw_id).await?;
-    permit(&standing, invitation.org_role)?;
-    if !repo::invitations::revoke(&mut tx, invitation.id, standing.now).await? {
-        return Err(ApiError::NotFound);
+    let outcome = async {
+        let invitation = pending_invitation(&mut tx, raw_id).await?;
+        permit(&standing, invitation.org_role)?;
+        if !repo::invitations::revoke(&mut tx, invitation.id, standing.now).await? {
+            return Err(ApiError::NotFound);
+        }
+        Ok::<_, ApiError>(invitation)
     }
-    tx.commit()
-        .await
-        .map_err(|error| database_error(error, state.lock_timeout))?;
+    .await;
+    let invitation = end_guarded(tx, outcome, state.lock_timeout).await?;
     let actor = actor_fields(standing.actor);
     tracing::info!(
         event = "team.invitation.revoked",

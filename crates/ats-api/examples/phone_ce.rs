@@ -1,11 +1,18 @@
 mod phone;
 
+fn main() -> std::process::ExitCode {
+    let community = ats_core::extensions::Extensions::community;
+    // The server starts itself again, with arguments, to read a resume (ADR 0016 A1). That child
+    // must run before anything starts a thread.
+    if std::env::args_os().len() > 1 {
+        return ats_api::cli::main(community());
+    }
+    run(community())
+}
+
 #[tokio::main]
-async fn main() -> std::process::ExitCode {
-    if phone::serve(ats_core::extensions::Extensions::community())
-        .await
-        .is_ok()
-    {
+async fn run(extensions: ats_core::extensions::Extensions) -> std::process::ExitCode {
+    if phone::serve(extensions).await.is_ok() {
         return std::process::ExitCode::SUCCESS;
     }
     eprintln!("Community phone test server failed");

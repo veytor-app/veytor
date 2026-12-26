@@ -53,6 +53,28 @@ pub async fn insert_portal_session(
     (id, token)
 }
 
+/// [`insert_portal_session`] for a candidate who proved their phone.
+pub async fn insert_phone_portal_session(
+    pool: &sqlx::PgPool,
+    organization_id: OrganizationId,
+    business_unit_id: BusinessUnitId,
+    candidate_id: CandidateId,
+    evidence: &str,
+    now: jiff::Timestamp,
+) -> (PortalSessionId, SessionToken) {
+    let (id, token) = ats_core::testing::insert_phone_portal_session(
+        pool,
+        organization_id,
+        business_unit_id,
+        candidate_id,
+        evidence,
+        now,
+    )
+    .await;
+    remember_reference(token.cookie_value(), id.to_string());
+    (id, token)
+}
+
 /// A request with the reference of its test fixture session on protected actions.
 pub fn portal_request(
     method: &str,

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -13,12 +13,12 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { hasUnitPermission, useMe } from "@/lib/access";
-import { isApiError } from "@/lib/api-client";
+import { isTranslationKey } from "@/lib/i18n";
 import { jobProfileQueryOptions, jobQueryOptions } from "@/lib/jobs/api";
 import { applicationOffersQuery, createOffer, isLive, type Offer, refreshOffers } from "@/lib/offers/api";
-import { offerErrorKey } from "@/lib/offers/errors";
+import { offerErrorKey, offerErrorWait } from "@/lib/offers/errors";
 
-import { OfferActions } from "./offer-actions";
+import { OfferActions, type ReadTerms } from "./offer-actions";
 import { OfferDeliveries } from "./offer-delivery";
 import { LetterText, OfferStatusBadge, useFormatAmount, useFormatDay } from "./offer-display";
 
@@ -26,7 +26,7 @@ import { LetterText, OfferStatusBadge, useFormatAmount, useFormatDay } from "./o
 export function OfferSection({ unit, job, applicationId }: { unit: string; job: string; applicationId: string }) {
   const me = useMe();
   return hasUnitPermission(me, unit, "offers.read") ? (
-    <Offers unit={unit} job={job} applicationId={applicationId} />
+    <Offers key={applicationId} unit={unit} job={job} applicationId={applicationId} />
   ) : null;
 }
 
@@ -36,8 +36,29 @@ function Offers({ unit, job, applicationId }: { unit: string; job: string; appli
   const offers = useQuery(applicationOffersQuery(unit, applicationId));
   const items = offers.data?.items ?? [];
   const live = items.find((offer) => isLive(offer.status));
-  const shown = live ?? items[0];
-  const refused = isApiError(offers.error) && [401, 403, 404].includes(offers.error.status);
+  const current = live ?? items[0];
+  // An offer with an open editor or dialog stays until that is closed, also when another offer has
+  // taken its place, so that no typed text is lost.
+  const [held, setHeld] = useState<string>();
+  const shown = items.find((offer) => offer.id === held) ?? current;
+  // The offer and revision the user has read: the first one shown, or the one acknowledged since. It is
+  // kept here because the summary of another offer is mounted anew.
+  const [read, setRead] = useState<ReadTerms>();
+  if (shown && !read) setRead({ offer: shown.id, revision: shown.revision });
+  const client = useQueryClient();
+  // Here and not in the form: the read after a stored create whose answer was lost shows the new offer
+  // and unmounts the form, and the failure must stay on screen.
+  const create = useMutation({
+    mutationFn: (opening: string) => createOffer(unit, applicationId, opening),
+    networkMode: "always",
+    // The user's own new offer is not one that took the place of what they read.
+    onSuccess: (offer) => setRead({ offer: offer.id, revision: offer.revision }),
+    onSettled: () => refreshOffers(client),
+  });
+  // Once that offer is no longer live, the failure is history.
+  const liveId = live?.id;
+  const { reset } = create;
+  useEffect(() => (liveId ? reset : undefined), [liveId, reset]);
   return (
     <section aria-labelledby="offer-section-heading" data-testid="offer-section" className="space-y-3">
       <h3 id="offer-section-heading" className="font-display text-sm font-semibold">
@@ -54,18 +75,32 @@ function Offers({ unit, job, applicationId }: { unit: string; job: string; appli
         />
       ) : null}
       {/* A network or server failure keeps the summary: unmounting it would drop a share link that is shown
-          only once. A refusal removes it, with its actions and any open link. */}
-      {offers.data && !refused ? (
+          only once. A refusal empties the query, which removes it with its actions and any open link. */}
+      {offers.data ? (
         <>
           {shown ? (
-            <OfferSummary key={shown.id} unit={unit} job={job} offer={shown} />
+            <OfferSummary
+              key={shown.id}
+              unit={unit}
+              job={job}
+              offer={shown}
+              replaced={shown.id !== current?.id}
+              hold={setHeld}
+              read={read}
+              acknowledge={() => setRead({ offer: shown.id, revision: shown.revision })}
+            />
           ) : (
             <p className="text-muted-foreground text-sm" data-testid="offer-empty">
               {t("offers.section.empty")}
             </p>
           )}
           {!live && hasUnitPermission(me, unit, "offers.manage") ? (
-            <CreateOffer unit={unit} job={job} applicationId={applicationId} />
+            <CreateOffer unit={unit} job={job} pending={create.isPending} create={create.mutate} />
+          ) : null}
+          {create.isError ? (
+            <p role="alert" data-testid="offer-create-error" className="text-destructive text-sm font-medium">
+              {t(offerErrorKey(create.error, { rejectedStage: true }), offerErrorWait(create.error))}
+            </p>
           ) : null}
         </>
       ) : null}
@@ -73,18 +108,22 @@ function Offers({ unit, job, applicationId }: { unit: string; job: string; appli
   );
 }
 
-function CreateOffer({ unit, job, applicationId }: { unit: string; job: string; applicationId: string }) {
+function CreateOffer({
+  unit,
+  job,
+  pending,
+  create,
+}: {
+  unit: string;
+  job: string;
+  pending: boolean;
+  create: (opening: string) => void;
+}) {
   const { t, i18n } = useTranslation();
-  const client = useQueryClient();
   const detail = useQuery(jobQueryOptions(unit, job));
   const open = detail.data?.openings.filter((opening) => opening.status === "open") ?? [];
   const [choice, setChoice] = useState<string>();
   const opening = choice ?? open[0]?.id;
-  const create = useMutation({
-    mutationFn: (id: string) => createOffer(unit, applicationId, id),
-    networkMode: "always",
-    onSettled: () => refreshOffers(client),
-  });
   if (detail.data && open.length === 0) {
     return (
       <p className="text-muted-foreground text-sm" data-testid="offer-no-opening">
@@ -118,24 +157,15 @@ function CreateOffer({ unit, job, applicationId }: { unit: string; job: string; 
             ))}
           </SelectContent>
         </Select>
-        <Button
-          data-testid="offer-create"
-          disabled={!opening || create.isPending}
-          onClick={() => opening && create.mutate(opening)}
-        >
+        <Button data-testid="offer-create" disabled={!opening || pending} onClick={() => opening && create(opening)}>
           {t("offers.actions.create")}
         </Button>
       </div>
-      {create.isError ? (
-        <p role="alert" data-testid="offer-create-error" className="text-destructive text-sm font-medium">
-          {t(offerErrorKey(create.error, { rejectedStage: true }))}
-        </p>
-      ) : null}
     </div>
   );
 }
 
-function Term({ id, label, value, mono }: { id: string; label: string; value: string | null; mono?: boolean }) {
+function Term({ id, label, value, mono }: { id: string; label: string; value: ReactNode; mono?: boolean }) {
   const { t } = useTranslation();
   return (
     <div className="flex flex-wrap justify-between gap-x-3 p-3 text-sm">
@@ -147,7 +177,23 @@ function Term({ id, label, value, mono }: { id: string; label: string; value: st
   );
 }
 
-function OfferSummary({ unit, job, offer }: { unit: string; job: string; offer: Offer }) {
+function OfferSummary({
+  unit,
+  job,
+  offer,
+  replaced,
+  hold,
+  read,
+  acknowledge,
+}: {
+  unit: string;
+  job: string;
+  offer: Offer;
+  replaced: boolean;
+  hold: (offer: string | undefined) => void;
+  read: ReadTerms | undefined;
+  acknowledge: () => void;
+}) {
   const { t } = useTranslation();
   const labels = useJobLabels();
   const money = useFormatAmount();
@@ -167,6 +213,7 @@ function OfferSummary({ unit, job, offer }: { unit: string; job: string; offer: 
           {t("offers.revision", { revision: offer.revision })}
         </span>
       </div>
+      {offer.answer ? <AnswerRecord answer={offer.answer} /> : null}
       <dl className="bg-card divide-y rounded-md border">
         <Term
           id="contract-type"
@@ -232,8 +279,56 @@ function OfferSummary({ unit, job, offer }: { unit: string; job: string; offer: 
       ) : null}
       <OfferDeliveries offer={offer} />
       <Approvers offer={offer} />
-      <OfferActions unit={unit} job={job} offer={offer} />
+      <OfferActions
+        unit={unit}
+        job={job}
+        offer={offer}
+        replaced={replaced}
+        hold={hold}
+        read={read}
+        acknowledge={acknowledge}
+      />
     </div>
+  );
+}
+
+/** What the candidate answered: the signature of an accept, or the reason and note of a decline. */
+function AnswerRecord({ answer }: { answer: NonNullable<Offer["answer"]> }) {
+  const { t, i18n } = useTranslation();
+  const formatDate = useFormatDateTime();
+  const declined = answer.status === "declined";
+  const reason = `offerPage.reasons.${answer.decline_reason}`;
+  return (
+    <dl className="bg-card divide-y rounded-md border" data-testid="offer-answer-record">
+      {answer.signature_name ? (
+        <Term
+          id="signed-by"
+          label={t("offers.answer.signedBy")}
+          value={<bdi {...USER_CONTENT}>{answer.signature_name}</bdi>}
+        />
+      ) : null}
+      <Term
+        id="answered-at"
+        label={t(declined ? "offers.answer.declinedAt" : "offers.answer.signedAt")}
+        value={formatDate(answer.answered_at)}
+        mono
+      />
+      {answer.decline_reason ? (
+        <Term
+          id="decline-reason"
+          label={t("offers.answer.reason")}
+          value={isTranslationKey(i18n, reason) ? t(reason) : answer.decline_reason}
+        />
+      ) : null}
+      {answer.decline_note ? (
+        <div className="p-3 text-sm">
+          <dt className="text-muted-foreground">{t("offers.answer.note")}</dt>
+          <dd {...USER_CONTENT} className="break-words whitespace-pre-line" data-testid="offer-answer-note">
+            {answer.decline_note}
+          </dd>
+        </div>
+      ) : null}
+    </dl>
   );
 }
 

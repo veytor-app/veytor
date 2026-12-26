@@ -1,6 +1,5 @@
 {
   "scenario": "pipeline-board",
-  "max_heap_fetch_percent": 5,
   "p95_ms": {
     "board_load": 150,
     "column_page": 50,

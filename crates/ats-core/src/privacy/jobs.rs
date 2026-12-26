@@ -159,6 +159,8 @@ pub enum PrivacyJobFailed {
     StorageNotConfigured,
     #[error("sweeping an organization failed")]
     Sweep,
+    #[error("sweeping an organization skipped a candidate whose erasure failed")]
+    CandidatesSkipped,
     #[error("recording the daily privacy sweep cutoff failed")]
     DispatchCutoff,
     #[error("listing the organizations with due privacy work failed")]
@@ -288,6 +290,10 @@ pub async fn delete_objects_job(
 }
 
 /// Sweep only work eligible at dispatch. Underway keeps the job ID across attempts.
+///
+/// A skipped candidate fails the task after all other work is done, so a brief error gets a retry
+/// within Underway's attempts instead of waiting for the next daily sweep. The retry after a skip
+/// leaves both notice sweeps out: they are done, and each run uses a phone notice attempt.
 /// Tasks queued before the cutoff column existed use their original enqueue time.
 pub async fn sweep_organization_job(
     erasure: Erasure,
@@ -304,23 +310,36 @@ pub async fn sweep_organization_job(
             async move {
                 let organization = OrganizationId::from_uuid(input.organization_id);
                 let failed = || underway::task::Error::Retryable(PrivacyJobFailed::Sweep.to_string());
+                let task = *underway::worker::current_task_id().ok_or_else(failed)?;
                 let micros: i64 = sqlx::query_scalar(
                     "SELECT COALESCE(sweep_cutoff_us, (extract(epoch FROM created_at) * 1000000)::bigint)
                      FROM underway.task WHERE task_queue_name = 'privacy.sweep_organization'
                        AND id = $1
                        AND input -> 'step_input' ->> 'organization_id' = $2",
                 )
-                .bind(*underway::worker::current_task_id().ok_or_else(failed)?)
+                .bind(task)
                 .bind(input.organization_id.to_string())
                 .fetch_one(&mut *cx.tx)
                 .await
                 .map_err(|_| failed())?;
                 let cutoff = jiff::Timestamp::from_microsecond(micros).map_err(|_| failed())?;
+                // A skip is reported only after both notice sweeps succeeded.
+                let notices_swept: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM underway.task_attempt
+                     WHERE task_queue_name = $1 AND task_id = $2 AND state = 'failed'
+                       AND error_message = $3)",
+                )
+                .bind(SWEEP_ORGANIZATION_JOB)
+                .bind(task)
+                .bind(PrivacyJobFailed::CandidatesSkipped.to_string())
+                .fetch_one(&mut *cx.tx)
+                .await
+                .map_err(|_| failed())?;
                 let now = clock.now();
-                sweep::sweep_dispatched(&erasure, organization, cutoff.min(now), now)
+                let report = sweep::sweep_dispatched(&erasure, organization, cutoff.min(now), now)
                     .await
                     .map_err(|_| failed())?;
-                if let Some(dispatcher) = dispatcher {
+                if let Some(dispatcher) = dispatcher.filter(|_| !notices_swept) {
                     notice::sweep(&dispatcher, organization)
                         .await
                         .map_err(|_| {
@@ -329,7 +348,7 @@ pub async fn sweep_organization_job(
                             )
                         })?;
                 }
-                if let Some(lane) = phone_notices {
+                if let Some(lane) = phone_notices.filter(|_| !notices_swept) {
                     crate::identity::notice::sweep_organization(&pool, &lane, organization)
                         .await
                         .map_err(|_| {
@@ -337,6 +356,11 @@ pub async fn sweep_organization_job(
                                 "sweeping phone privacy notices failed".to_owned(),
                             )
                         })?;
+                }
+                if report.skipped_candidates > 0 {
+                    return Err(underway::task::Error::Retryable(
+                        PrivacyJobFailed::CandidatesSkipped.to_string(),
+                    ));
                 }
                 To::done()
             }

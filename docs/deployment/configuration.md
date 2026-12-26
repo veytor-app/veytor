@@ -6,6 +6,8 @@ the features below. An empty value counts as unset. When a setting is missing or
 stops and names the variable, without printing its value. Database roles and connection limits are
 on [database.md](database.md).
 
+Before you install or update, read the [v1 release notes](../releases/v1.md).
+
 ## Always required
 
 | Variable | Format | Details |
@@ -79,6 +81,28 @@ missing or invalid value below stops the startup.
 With storage on, `VEYTOR_DB_MAX_CONNECTIONS` (default 10) must be at least the upload limit plus
 the erasure limit plus the reserved connections (7 with their defaults), or the API does not start.
 
+#### Admission limits
+
+Each API process limits how many public uploads and submission erasures run at once. With more
+than one process, an organization can reach its cap on each of them.
+
+| Variable | Default | Value |
+| :--- | :--- | :--- |
+| `VEYTOR_UPLOAD_LIMIT` | `3` | Uploads that run at once, across all organizations. |
+| `VEYTOR_UPLOAD_LIMIT_PER_ORGANIZATION` | `1` | Uploads that one organization runs at once. |
+| `VEYTOR_ERASURE_LIMIT` | `3` | Submission erasures that run at once, across all organizations. |
+| `VEYTOR_ERASURE_LIMIT_PER_ORGANIZATION` | `1` | Submission erasures that one organization runs at once. |
+| `VEYTOR_DB_RESERVED_CONNECTIONS` | `1` | Database connections that uploads and erasures never use. |
+
+With storage on, the API does not start unless every value is positive, each limit is at least twice its
+per-organization cap plus one, and `VEYTOR_DB_MAX_CONNECTIONS` is at least the upload limit plus the
+erasure limit plus the reserved connections.
+
+A public application that finds no free upload permit waits up to 5 seconds for one. At most 8
+wait in a process, 4 of them for one organization. Past that, the answer is a retryable `503`.
+Staff resume uploads and inbound email wait the same way in places of their own: at most 4 in a
+process, 2 of them for one organization. Submission erasures answer `503` without a wait.
+
 ### Email
 
 `EMAIL_BACKEND` is `smtp` or `resend`.
@@ -117,6 +141,11 @@ test provider and is not for production.
 | `LLM_API_KEY` | `LLM_PROVIDER` is `openai-compatible`, `anthropic`, or `gemini` | The API key of the provider. |
 
 `LLM_BASE_URL` optionally replaces the provider's endpoint with another `http` or `https` URL.
+
+`LLM_REQUEST_TIMEOUT_SECS` (default `60`) is how long one request to the provider may take, for
+every organization. A call can make up to six requests with waits between them, and a background
+task is stopped after 15 minutes. With a value above about `100`, one call with all its retries can
+outlast that limit.
 
 With these variables, a change of provider account behind the same provider, endpoint, and model
 label is not detected. An organization that needs it detected stores its own configuration.
@@ -192,8 +221,17 @@ started with another one for the reasons above.
 ## Upgrading an installation
 
 Before you start a version that requires them, set [`IDENTITY_DIGEST_KEY`](#identity-digest-key),
-[`PIPELINE_CURSOR_KEY`](#pipeline-cursor-key), and [`OFFER_LINK_KEY`](#offer-link-key). An
-installation that lacks one of them does not start. See also the upgrade notes in [database.md](database.md).
+[`PIPELINE_CURSOR_KEY`](#pipeline-cursor-key), [`OFFER_LINK_KEY`](#offer-link-key), and
+[`TALENT_SEARCH_CURSOR_KEY`](#talent-pool). An installation that lacks one of them does not start.
+See also the upgrade notes in [database.md](database.md).
+
+The first daily `resumes.recover` run after the upgrade (04:00 UTC) queues every accepted resume
+that has no parse, photos included. A Fast Apply resume counts once its submission is confirmed,
+and a resume that came under an email address or phone number the candidate no longer has is left
+out. Each queued resume whose candidate has an active `ai_scoring` consent is sent to the
+organization's LLM provider, which charges for it: one AI call for a PDF or DOCX, and two for a
+photo (the text, then the profile). A retry or the repair of an invalid answer adds requests. A
+resume without that consent is not sent; it waits for a consent.
 
 The migration `20261225000000_candidate_identity_keys.sql`:
 
@@ -244,7 +282,8 @@ stay pending and the sweep logs a configuration warning.
 provider on a private or loopback address, for development, end-to-end tests, and self-hosted
 internal identity providers. Without it, every URL the API fetches for SSO (discovery, JWKS,
 token, and UserInfo) must be `https` and must not resolve to a loopback, private, link-local,
-shared, or unspecified address; a host given as an IP literal goes through the same check, and
+shared, unspecified, multicast, or other special-purpose or reserved address (AS112 and 6to4
+included); a host given as an IP literal goes through the same check, and
 `http` is accepted for loopback hosts only.
 
 Set it to `true` only when the issuer is such a provider: with it on, a configured issuer can make
@@ -293,7 +332,7 @@ decides what an endpoint can reach. An unreadable value stops the process at sta
 | Variable | Default | Meaning |
 | :--- | :--- | :--- |
 | `WEBHOOK_ALLOW_HTTP` | `false` | `true` also accepts `http` endpoint URLs. |
-| `WEBHOOK_ALLOWED_CIDRS` | empty | Comma-separated blocks of non-public addresses that endpoints may use, such as intranet services. |
+| `WEBHOOK_ALLOWED_CIDRS` | empty | Comma-separated blocks of non-public addresses that endpoints may use, such as intranet services. A 6to4 (`2002::/16`) or AS112 (`192.31.196.0/24`, `192.175.48.0/24`) target must be listed here. |
 | `WEBHOOK_DENIED_CIDRS` | empty | Comma-separated blocks that are always refused, even when public. It wins over the allowed list. |
 
 Veytor also refuses an endpoint on the host and port of `PUBLIC_ORIGIN`. It cannot know every
@@ -347,7 +386,21 @@ profile has an embedding only when an LLM provider with embeddings is configured
 - **Backfill.** The first start of a version that changes how profiles are built rebuilds them in
   batches, once per organization.
 - **Daily repair.** At 03:30 UTC, the workers refresh the profiles that have no embedding of the
-  current provider configuration and purge those whose consent ended.
+  current provider configuration, oldest first and at most `TALENT_REPAIR_BATCH` (default 2,000)
+  for each organization, and purge those whose consent ended. The refreshes start after the
+  organization's backfill has finished.
+- **Pace.** With an embedding provider, the backfill and the repair together start at most half of
+  `LLM_RATE_PER_MINUTE` (at least 1) refreshes a minute for each organization. The rest of the
+  limit stays free for resume parsing and scoring. With the default of 60, 2,000 refreshes take
+  about 67 minutes. One repair starts no more than fit in a day at this pace. A consent change or
+  a new parsed resume is not paced.
+- **Rate limit.** A refresh that the rate limit refuses runs again after the current minute, plus
+  a random delay of up to 60 seconds.
+
+**What a search sends to the LLM provider.** When a provider with embeddings is configured, the
+text of a search is sent to it. A text with an email address, a phone number, a LinkedIn profile
+URL or a tax ID is refused first, and every other number of two or more digits is removed. A
+person's name is not detected: if someone types one, it is sent.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -360,7 +413,10 @@ profile has an embedding only when an LLM provider with embeddings is configured
 Generate the cursor key with the command of the [pipeline cursor key](#pipeline-cursor-key), and do
 not reuse that key.
 
-**Upgrading:** `TALENT_SEARCH_CURSOR_KEY` is new and required. Set it before you start this version.
+## Inbound email
+
+`INBOUND_EMAIL_AUTHSERV_ID` and `INBOUND_EMAIL_NEW_CANDIDATES_PER_HOUR` set up resumes received
+by email. See [Inbound email](inbound-email.md).
 
 ## Postal codes and distance
 
@@ -373,13 +429,15 @@ Veytor knows where the codes are. No postal code data ships with Veytor: you sup
 
 - **Source.** Download the postal code files from
   <https://download.geonames.org/export/zip/>: one country (`US.zip`, `BR.zip`, and so on) or
-  `allCountries.zip`. Unpack it and point `POSTAL_CODES_PATH` at the `.txt` file. To cover several
+  `allCountries.zip`. For Canada, the United Kingdom, and the Netherlands those archives hold only
+  the first part of each code, which no full code matches: download `CA_full.csv.zip`,
+  `GB_full.csv.zip`, and `NL_full.csv.zip` instead. Unpack it and point `POSTAL_CODES_PATH` at the `.txt` file. To cover several
   countries, concatenate their files.
 - **License.** GeoNames data is licensed under
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Credit GeoNames
   (<https://www.geonames.org/>) where your installation credits third-party data.
 - **Loading.** The API reads the file once, at startup, and keeps only the country, the postal code
-  and the coordinates in memory. A configured file that cannot be read stops the startup. Restart
+  and the coordinates in memory. A configured file that cannot be read, or that holds no usable row, stops the startup. Restart
   the API to load a new file.
 - **Matching.** A code is matched in the form its country stores it: the first five digits of a US
   ZIP code, a Brazilian CEP as `NNNNN-NNN`, and uppercase with single spaces elsewhere. When a
@@ -397,3 +455,20 @@ Only the Enterprise build (`veytor-ee`) reads a license.
 | `VEYTOR_LICENSE_KEY` | One or more license keys, separated by commas. Unset or empty: no organization has a license. |
 
 Set it in the server's environment and restart the server. **Settings > License** shows what each organization's license allows and which keys were rejected. A rejected key never stops the server from starting. Renewal, expiry, and what the check does not stop are in the [Enterprise license guide](enterprise-license.md).
+
+## Stopping the server
+
+On `SIGTERM` (or `Ctrl-C`) the server:
+
+1. stops accepting connections, ends the live board streams, and finishes the open requests;
+2. then asks the job workers to stop. Each one finishes the jobs it is running, up to the task timeout of 15 minutes. Until the open requests have finished, the workers still start jobs;
+3. then waits for the work that requests started in the background, such as sending an email.
+
+The server sets no overall limit on this. Set the stop timeout of your service manager or container (for example `TimeoutStopSec=` in systemd or `stop_grace_period` in Docker Compose) to **at least 60 seconds**.
+
+A process that is killed earlier leaves this behind:
+
+- **A running job** is picked up again about 30 seconds after its last heartbeat, while it has attempts left. What it had already committed stays, and a call to an outside service that it had already made can be made again.
+- **A privacy portal request confirmation or resolution email** that was not yet claimed is sent by the worker later. One that was claimed and had not left is lost.
+- **A privacy portal sign-in link** is not sent again. Its send is recorded as `portal.link_send_unknown` after an hour, unless it was already recorded, and the person can ask for a new link.
+- **Another email that a request started**, such as a password reset link, is held in memory. Do not count on it being sent later.

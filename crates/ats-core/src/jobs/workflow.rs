@@ -25,7 +25,9 @@ use crate::ids::{BusinessUnitId, JobApprovalId, JobId, UserId};
 use crate::jobs::drafts::JobIssue;
 use crate::jobs::guardrail::{ComplianceReport, JobGuardrail};
 use crate::jobs::{ApprovalDecision, JobContent, JobStatus, OpeningStatus};
-use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
+use crate::privacy::audit::{
+    Actor, AuditEvent, NewAuditEntry, ProposalConfirmation, Subject, TraceId,
+};
 use crate::repo;
 use crate::repo::candidates::CreatedBy;
 use crate::repo::jobs::{Job, Opening};
@@ -71,6 +73,8 @@ pub struct Context {
     pub by: CreatedBy,
     pub trace_id: Option<TraceId>,
     pub now: Timestamp,
+    /// Set when the decision confirms a proposal of `/mcp`, for the decision's audit row.
+    pub confirmed: Option<ProposalConfirmation>,
 }
 
 /// A user who approves or rejects (users only: never an API key, spec §7.2).
@@ -530,18 +534,13 @@ async fn approve_with_check(
     comment: Option<&str>,
     check: &(dyn Fn(&JobContent) -> ComplianceReport + Sync),
 ) -> Result<Transition, WorkflowError> {
-    let comment = validate_comment(comment, false)?;
-    let (job, approval) = lock_current_submission(tx, ctx, id, Some(approval_id)).await?;
-    let self_approved = approval.submitted_by == CreatedBy::User(approver.user_id);
-    if self_approved && !approver.owner {
-        return Err(WorkflowError::SelfApproval);
-    }
-    let openings = repo::jobs::openings(tx, ctx.unit, &[id]).await?;
-    let report = check(&job.content);
-    let issues = readiness(&job, &openings, &report);
-    if !issues.is_empty() {
-        return Err(WorkflowError::NotReady(issues));
-    }
+    let Approvable {
+        approval,
+        openings,
+        report,
+        comment,
+        self_approved,
+    } = approvable(tx, ctx, id, approval_id, approver, comment, check).await?;
     changed(
         repository::decide(
             tx,
@@ -578,10 +577,79 @@ async fn approve_with_check(
             rules_version: report.rules_version.clone(),
             warning_rule_ids: warning_rule_ids(&report),
             self_approved,
+            confirmation: ctx.confirmed,
         },
     )
     .await?;
     finish(tx, ctx.unit, id).await
+}
+
+/// What an approval found once every check passed, with the job's rows locked.
+struct Approvable {
+    approval: JobApproval,
+    openings: Vec<Opening>,
+    report: ComplianceReport,
+    comment: Option<String>,
+    self_approved: bool,
+}
+
+async fn approvable(
+    tx: &mut TenantTx,
+    ctx: &Context,
+    id: JobId,
+    approval_id: JobApprovalId,
+    approver: Approver,
+    comment: Option<&str>,
+    check: &(dyn Fn(&JobContent) -> ComplianceReport + Sync),
+) -> Result<Approvable, WorkflowError> {
+    let comment = validate_comment(comment, false)?;
+    let (job, approval) = lock_current_submission(tx, ctx, id, Some(approval_id)).await?;
+    let self_approved = approval.submitted_by == CreatedBy::User(approver.user_id);
+    if self_approved && !approver.owner {
+        return Err(WorkflowError::SelfApproval);
+    }
+    let openings = repo::jobs::openings(tx, ctx.unit, &[id]).await?;
+    let report = check(&job.content);
+    let issues = readiness(&job, &openings, &report);
+    if !issues.is_empty() {
+        return Err(WorkflowError::NotReady(issues));
+    }
+    Ok(Approvable {
+        approval,
+        openings,
+        report,
+        comment,
+        self_approved,
+    })
+}
+
+/// Every check of [`approve`] or, when `reject`, of [`reject`](self::reject), under the same
+/// locks, and no write: what a proposed decision is held to (MCP spec §6.3a).
+pub async fn check_decision(
+    tx: &mut TenantTx,
+    ctx: &Context,
+    id: JobId,
+    approval_id: JobApprovalId,
+    approver: Approver,
+    reject: bool,
+    comment: Option<&str>,
+) -> Result<(), WorkflowError> {
+    if reject {
+        validate_comment(comment, true)?;
+        lock_current_submission(tx, ctx, id, Some(approval_id)).await?;
+    } else {
+        approvable(
+            tx,
+            ctx,
+            id,
+            approval_id,
+            approver,
+            comment,
+            &JobGuardrail::check,
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 /// `pending_approval` → `draft`, with the approver's comment, which is required.
@@ -627,6 +695,7 @@ pub async fn reject(
         id,
         AuditEvent::JobRejected {
             approval_id: approval.id,
+            confirmation: ctx.confirmed,
         },
     )
     .await?;

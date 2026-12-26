@@ -11,16 +11,17 @@ import { type ApiPortalMe, CONSENT_PURPOSES, linkSession, signOutOfPortal } from
 
 import { ApplicationsToConfirm } from "./applications-to-confirm";
 import { ConsentCard } from "./consent-card";
-import type { Erased } from "./erasure-receipt";
 import { NoticeText } from "./notice-text";
 import { PhoneFiling } from "./phone-filing";
 import { PhoneRequests } from "./phone-requests";
+import { PortalApplications } from "./portal-applications";
 import { PortalEvaluations } from "./portal-evaluations";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "./portal-format";
 import { CodeHelp } from "./portal-phone";
 import { PortalRequests } from "./portal-requests";
 import { PortalRights } from "./portal-rights";
 import { PortalDetail, PortalSection } from "./portal-section";
+import type { ErasureConfirmation } from "./use-erasure-confirmation";
 
 /**
  * The portal home (`data-testid="privacy-portal"`, spec §7.3, §9 S4 AC 2): who the candidate is,
@@ -31,11 +32,13 @@ import { PortalDetail, PortalSection } from "./portal-section";
 export function PortalHome({
   organizationSlug,
   me,
-  onErased,
+  erasure,
+  readAt,
 }: {
-  onErased: (value: Erased) => void;
+  erasure: ErasureConfirmation;
   organizationSlug: string;
   me: ApiPortalMe;
+  readAt: number;
 }) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
@@ -86,7 +89,7 @@ export function PortalHome({
       </div>
 
       {me.signed_in_with === "email_link" ? (
-        <EmailOverview onErased={onErased} organizationSlug={organizationSlug} overview={me} />
+        <EmailOverview erasure={erasure} organizationSlug={organizationSlug} overview={me} readAt={readAt} />
       ) : (
         <div className="grid gap-4" data-testid="portal-phone-overview">
           <h2 className="font-display text-lg font-semibold" {...USER_CONTENT}>
@@ -100,6 +103,13 @@ export function PortalHome({
               </dl>
             </PortalSection>
           ) : null}
+          {/* The overview names the candidate to an enrolled phone only (ADR 0010 §5). */}
+          <PortalApplications
+            organizationSlug={organizationSlug}
+            sessionReference={me.session_reference}
+            phone
+            signInByEmail={!me.candidate}
+          />
           <PortalSection id="privacy-notice" title={t("privacy.home.noticeTitle")}>
             <NoticeText
               text={me.notices.privacy.text}
@@ -133,6 +143,7 @@ export function PortalHome({
                 notice={me.notices[purpose]}
                 noticeLocale={i18n.resolvedLanguage ?? i18n.language}
                 sessionReference={me.session_reference}
+                readAt={readAt}
                 phone={{ canGrant: me.can_grant_consent }}
               />
             ))}
@@ -152,11 +163,13 @@ export function PortalHome({
 function EmailOverview({
   organizationSlug,
   overview,
-  onErased,
+  erasure,
+  readAt,
 }: {
-  onErased: (value: Erased) => void;
+  erasure: ErasureConfirmation;
   organizationSlug: string;
   overview: ApiPortalMe;
+  readAt: number;
 }) {
   const { t } = useTranslation();
   const countryName = useCountryName();
@@ -255,17 +268,23 @@ function EmailOverview({
               notice={notices[purpose]}
               noticeLocale={candidate.locale}
               sessionReference={me.session_reference}
+              readAt={readAt}
             />
           ))}
         </div>
       </PortalSection>
 
-      <PortalEvaluations evaluations={me.ai_evaluations} />
+      <PortalApplications organizationSlug={organizationSlug} sessionReference={me.session_reference} phone={false} />
+      <PortalEvaluations
+        sessionReference={me.session_reference}
+        latest={me.ai_evaluations}
+        olderCursor={me.ai_evaluations_next_cursor ?? null}
+      />
       <PortalRequests
         key={`requests-${me.session_reference}`}
         organizationSlug={organizationSlug}
         me={me}
-        onErased={onErased}
+        erasure={erasure}
       />
       <PortalRights organizationSlug={organizationSlug} sessionReference={me.session_reference} />
     </>

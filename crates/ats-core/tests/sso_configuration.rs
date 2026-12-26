@@ -176,7 +176,8 @@ fn ciphertext_is_bound_to_the_organization_table_and_column() {
     assert_eq!(
         keys.decrypt(&ciphertext, &client_secret_context(first))
             .unwrap()
-            .expose(),
+            .expose()
+            .as_slice(),
         plaintext
     );
     assert!(

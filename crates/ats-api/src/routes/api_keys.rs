@@ -104,6 +104,8 @@ pub struct ApiKeyBody {
     /// `null` until the key is revoked.
     #[schema(format = "date-time")]
     pub revoked_at: Option<String>,
+    /// The unit's inbound relay key: it can post mailed-in messages and nothing else.
+    pub inbound_email_relay: bool,
 }
 
 /// The organization's API keys.
@@ -157,6 +159,11 @@ pub struct CreateApiKey {
     #[serde(default)]
     #[schema(format = "date-time")]
     pub expires_at: Option<String>,
+    /// Makes this the unit's inbound relay key, which holds no permission and reaches only
+    /// `POST …/inbound-email`. Needs a business unit grant; one unit has at most one that is not
+    /// revoked.
+    #[serde(default)]
+    pub inbound_email_relay: bool,
 }
 
 /// A created API key and the full key, shown this once.
@@ -189,6 +196,7 @@ pub fn body(key: ApiKey) -> ApiKeyBody {
         expires_at: key.expires_at.map(|at| at.to_string()),
         revoked_at: key.revoked_at.map(|at| at.to_string()),
         name: key.name,
+        inbound_email_relay: key.inbound_email_relay,
     }
 }
 
@@ -305,6 +313,9 @@ fn write_error(error: KeyWriteError, lock_timeout: Duration) -> ApiError {
             "The expiry must be in the future.",
         )]),
         KeyWriteError::NameTaken => ApiError::Conflict { detail: NAME_TAKEN },
+        KeyWriteError::RelayTaken => ApiError::Conflict {
+            detail: "The business unit already has a relay key that is not revoked.",
+        },
         KeyWriteError::Db(DbError::LockTimeout) => ApiError::lock_timeout(lock_timeout),
         KeyWriteError::Db(error) => error.into(),
     }
@@ -353,6 +364,13 @@ pub async fn create_api_key(
     let (Some(name), Some(grant), Some(expires_at)) = (name, grant, expires_at) else {
         return Err(ApiError::Validation(errors));
     };
+    if request.inbound_email_relay && !matches!(grant, ApiKeyGrant::BusinessUnit { .. }) {
+        return Err(ApiError::Validation(vec![FieldError::with_code(
+            "/inbound_email_relay",
+            "inbound_email_relay.business_unit_required",
+            "A relay key belongs to one business unit.",
+        )]));
+    }
     // `api_keys.manage` is users-only, so only a session reaches the write.
     let session = ctx.session().ok_or(ApiError::Forbidden)?.clone();
     let result = api_keys::issue(
@@ -362,6 +380,7 @@ pub async fn create_api_key(
             name: &name,
             grant,
             expires_at,
+            inbound_email_relay: request.inbound_email_relay,
         },
         Guard {
             clock: state.clock.as_ref(),
@@ -504,7 +523,8 @@ async fn extend_after_check<T: Sync>(
             | KeyWriteError::UnsupportedGrant
             | KeyWriteError::ArchivedUnit
             | KeyWriteError::ExpiryPassed
-            | KeyWriteError::NameTaken,
+            | KeyWriteError::NameTaken
+            | KeyWriteError::RelayTaken,
         ) => caller.extend(state).await,
         Err(KeyWriteError::Unauthenticated | KeyWriteError::Db(_)) => {}
     }

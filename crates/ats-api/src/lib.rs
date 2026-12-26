@@ -1,5 +1,6 @@
 //! Veytor HTTP API.
 
+mod admission;
 pub mod app;
 pub mod auth;
 pub mod background;
@@ -7,6 +8,7 @@ pub mod career_site_contract;
 pub mod cli;
 pub mod emails;
 pub mod error;
+mod fair_admission;
 pub mod fast_apply_contract;
 pub mod health;
 pub mod live;

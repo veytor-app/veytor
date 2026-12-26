@@ -523,8 +523,8 @@ pub fn decrypt_secret(
 ) -> Result<Secret<String>, SecretError> {
     let keys = keys.ok_or(SecretError::NotConfigured)?;
     let plain = keys.decrypt(stored, &secret_context(organization_id, column))?;
-    String::from_utf8(plain.expose().clone())
-        .map(Secret::new)
+    std::str::from_utf8(plain.expose())
+        .map(|text| Secret::new(text.to_owned()))
         .map_err(|_| SecretError::NotText)
 }
 

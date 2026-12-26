@@ -72,3 +72,13 @@ export function LetterText({ text, testId }: { text: string; testId: string }) {
     </div>
   );
 }
+
+/** Shown in an editor or dialog whose offer is no longer the application's current one. */
+export function ReplacedNotice() {
+  const { t } = useTranslation();
+  return (
+    <p role="alert" data-testid="offer-replaced" className="text-destructive mr-auto text-sm font-medium">
+      {t("offers.replaced")}
+    </p>
+  );
+}

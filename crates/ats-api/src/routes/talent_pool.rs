@@ -11,14 +11,19 @@ use ats_core::ai::{AiCallContext, LlmError, LlmGateway};
 use ats_core::auth::permissions::UnitPermission;
 use ats_core::country_packs::{CountryCode, CountryPackRegistry, DistanceUnit, Severity};
 use ats_core::extensions::pii::PiiField;
+use ats_core::ids::CandidateId;
 use ats_core::jobs::guardrail::Finding;
 use ats_core::privacy::ai_audit::TalentSearchKind;
 use ats_core::privacy::audit::TraceId;
 use ats_core::talent::canonical_text;
+use ats_core::talent::lookup::{LookupError, LookupRequest, TalentLookup};
 use ats_core::talent::natural::{self, HeldQuery, Interpretation, NoteCode, PayPeriod};
 use ats_core::talent::page::{
-    Hit, LocationFilter, Page, PageRequest, PayFilter, SearchError, SearchFilter, SemanticUse,
-    TalentSearch, take_natural_search,
+    Contact, Hit, LocationFilter, Page, PageRequest, PayFilter, SearchError, SearchFilter,
+    SemanticUse, TalentSearch, take_natural_search,
+};
+use ats_core::talent::protected::{
+    PROTECTED_TERM, ProtectedTerm, protected_terms, without_protected_terms,
 };
 use ats_core::talent::query::{Refusal, screen_plain_words};
 use ats_core::talent::query_embedding::QueryEmbeddings;
@@ -29,17 +34,20 @@ use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::resume_matching_contract::DistanceUnit as UnitName;
 use crate::routes::auth::trace_id;
+use crate::routes::candidates::pii_field;
 use crate::routes::jobs::{RuleCategoryName, SalaryPeriodName, SeverityName};
 use crate::routes::masking::PersonMasker;
 use crate::talent_pool_contract::{
     CandidateContact, MatchJustification, NaturalSearchRequest, NaturalSearchResult,
     SearchInterpretation, StructuredSearchFilter, TalentCompensationFilter, TalentDistance,
-    TalentExperienceFilter, TalentKeyKind, TalentLocationFilter, TalentMatchedSkill,
-    TalentNoteCode, TalentPosition, TalentPreferenceMatch, TalentPreferences, TalentSearchFinding,
-    TalentSearchItem, TalentSearchNote, TalentSearchRequest, TalentSearchResult,
-    TalentSemanticMatch, TalentSemanticUse, TalentSkillChip, TalentTextMatch,
+    TalentExperienceFilter, TalentKeyKind, TalentKeyLookup, TalentKeyLookupResult, TalentKeyMatch,
+    TalentLocationFilter, TalentMatchedSkill, TalentNoteCode, TalentPosition,
+    TalentPreferenceMatch, TalentPreferences, TalentSearchFinding, TalentSearchItem,
+    TalentSearchNote, TalentSearchRequest, TalentSearchResult, TalentSemanticMatch,
+    TalentSemanticUse, TalentSkillChip, TalentTextMatch,
 };
 
+const MAX_KEY_CHARS: usize = 320;
 const DEFAULT_LIMIT: u32 = 25;
 const MAX_LIMIT: u32 = 50;
 const MAX_TEXT_CHARS: usize = 500;
@@ -84,6 +92,18 @@ pub async fn search_talent_pool(
     ApiJson(request): ApiJson<TalentSearchRequest>,
 ) -> Result<Json<TalentSearchResult>, ApiError> {
     scope.ctx.require_user_session()?;
+    let found = search_unit(&state, &scope, request, trace_id(&request_id)).await?;
+    Ok(Json(found))
+}
+
+/// The search of one unit as `scope`'s caller, for the route and `ats_search_talent_pool`. The
+/// caller has already made sure that the principal is a user.
+pub(crate) async fn search_unit(
+    state: &AppState,
+    scope: &BusinessUnitScope,
+    request: TalentSearchRequest,
+    request_id: &str,
+) -> Result<TalentSearchResult, ApiError> {
     let unit = scope.business_unit.id;
     scope
         .ctx
@@ -92,17 +112,11 @@ pub async fn search_talent_pool(
         .ok_or_else(|| ApiError::internal("a business unit holds an unknown country code"))?;
     let filter = normalized(&request, country, scope.business_unit.distance_unit)?;
 
-    let page = service(&state)
-        .search(page_request(
-            &scope,
-            country,
-            &request,
-            &filter,
-            &request_id,
-        ))
+    let page = service(state)
+        .search(page_request(scope, country, &request, &filter, request_id))
         .await
-        .map_err(|error| refusal(error, &state))?;
-    Ok(Json(result(&scope, &state, &filter, page)))
+        .map_err(|error| refusal(error, state))?;
+    Ok(result(scope, state, &filter, page))
 }
 
 fn service(state: &AppState) -> TalentSearch {
@@ -125,7 +139,7 @@ fn page_request<'a>(
     country: CountryCode,
     request: &'a TalentSearchRequest,
     filter: &'a SearchFilter,
-    request_id: &Option<Extension<RequestId>>,
+    request_id: &str,
 ) -> PageRequest<'a> {
     PageRequest {
         organization_id: scope.ctx.organization_id,
@@ -137,8 +151,8 @@ fn page_request<'a>(
         filter,
         cursor: request.cursor.as_deref(),
         limit: request.limit.unwrap_or(DEFAULT_LIMIT),
-        request_id: trace_id(request_id).to_owned(),
-        trace_id: TraceId::parse(trace_id(request_id)),
+        request_id: request_id.to_owned(),
+        trace_id: TraceId::parse(request_id),
     }
 }
 
@@ -209,7 +223,16 @@ pub async fn search_talent_pool_in_plain_words(
     }
 
     let held = Arc::new(HeldQuery::new(canonical));
-    let interpretation = translate(&state, &scope, country, gateway, held, &request_id).await?;
+    let mut interpretation = translate(&state, &scope, country, gateway, held, &request_id).await?;
+    // Found in the words as typed, so the recruiter is told also of one the model left out.
+    let typed: Vec<ProtectedTerm> = protected_terms(&request.query)
+        .into_iter()
+        .map(|term| term.in_field("/query"))
+        .collect();
+    // A chip of only such words is dropped (spec §7.3 step 4).
+    interpretation
+        .skills
+        .retain(|name| !without_protected_terms(name).is_empty());
 
     let structured = TalentSearchRequest {
         semantic_text: interpretation.semantic_text.clone(),
@@ -218,9 +241,13 @@ pub async fn search_talent_pool_in_plain_words(
         limit: request.limit,
     };
     let filter = normalized(&structured, country, scope.business_unit.distance_unit)?;
+    if !typed.is_empty() && without_protected_terms(&request.query).is_empty() && filter.is_empty()
+    {
+        return Err(refusal(SearchError::OnlyProtectedTerms(typed), &state));
+    }
     let page = service(&state)
         .run(
-            page_request(&scope, country, &structured, &filter, &request_id),
+            page_request(&scope, country, &structured, &filter, trace_id(&request_id)),
             TalentSearchKind::Natural,
         )
         .await
@@ -233,6 +260,9 @@ pub async fn search_talent_pool_in_plain_words(
             answer.findings.push(warning);
         }
     }
+    answer
+        .findings
+        .extend(typed.into_iter().map(protected_finding));
     if let Some(proxy) = answer
         .findings
         .iter_mut()
@@ -541,6 +571,22 @@ fn refusal(error: SearchError, state: &AppState) -> ApiError {
                 })
                 .collect(),
         ),
+        SearchError::OnlyProtectedTerms(terms) => ApiError::Validation(
+            terms
+                .into_iter()
+                .map(|term| {
+                    let mut error = FieldError::with_code(
+                        term.pointer,
+                        "talent_search.query_blocked",
+                        "A search cannot be only words for sex or age.",
+                    );
+                    error.rule_id = Some(PROTECTED_TERM.to_owned());
+                    error.start = Some(offset(term.start));
+                    error.end = Some(offset(term.end));
+                    error
+                })
+                .collect(),
+        ),
         SearchError::EmptyQuery => invalid(
             "",
             "talent_search.empty_query",
@@ -593,6 +639,21 @@ fn finding(finding: Finding) -> TalentSearchFinding {
     }
 }
 
+fn protected_finding(term: ProtectedTerm) -> TalentSearchFinding {
+    TalentSearchFinding {
+        rule_id: PROTECTED_TERM.to_owned(),
+        severity: SeverityName::Warn,
+        category: term.category.into(),
+        code: PROTECTED_TERM.to_owned(),
+        legal_reference: None,
+        pointer: term.pointer,
+        start: Some(offset(term.start)),
+        end: Some(offset(term.end)),
+        excerpt: Some(term.excerpt),
+        source_text: None,
+    }
+}
+
 fn result(
     scope: &BusinessUnitScope,
     state: &AppState,
@@ -605,6 +666,7 @@ fn result(
         business_unit: scope.business_unit.id,
     };
     let mut findings: Vec<TalentSearchFinding> = page.warnings.into_iter().map(finding).collect();
+    findings.extend(page.protected.into_iter().map(protected_finding));
     // Proxies for a protected characteristic, which follow no single law (spec §7.2).
     let proxy = |code: &str, category, pointer: &str| TalentSearchFinding {
         rule_id: code.to_owned(),
@@ -655,36 +717,19 @@ fn result(
 }
 
 fn item(masker: &PersonMasker<'_>, unit: DistanceUnit, hit: Hit) -> TalentSearchItem {
-    let mut masked_fields = Vec::new();
-    let contact = hit.contact;
-    let full_name = masker.optional_field(
-        PiiField::FullName,
-        "full_name",
-        contact.full_name.as_deref(),
-        &mut masked_fields,
-    );
-    let email = masker.optional_field(
-        PiiField::Email,
-        "email",
-        contact.email.as_deref(),
-        &mut masked_fields,
-    );
-    let phone = masker.optional_field(
-        PiiField::Phone,
-        "phone",
-        contact.phone.as_deref(),
-        &mut masked_fields,
-    );
-    let linkedin_url = masker.optional_field(
-        PiiField::ProfileUrl,
-        "linkedin_url",
-        contact.linkedin_url.as_deref(),
-        &mut masked_fields,
-    );
-
     // A viewer who may not see where a candidate lives is a restricted one (spec §7.4): no
-    // skills, distance or preferences reach them.
+    // skills or distance reach them. Preferences follow their own field, as on the candidate.
     let restricted = !masker.reveals(PiiField::PostalAddress);
+    let preferences_hidden = !masker.reveals(PiiField::JobPreferences);
+    let masked_fields = [
+        ("matched_skills", restricted),
+        ("distance", restricted),
+        ("preferences", preferences_hidden),
+    ]
+    .into_iter()
+    .filter(|(_, hidden)| *hidden)
+    .map(|(member, _)| member.to_owned())
+    .collect();
     let justification = hit.justification;
     let distance = justification
         .distance(unit)
@@ -705,17 +750,7 @@ fn item(masker: &PersonMasker<'_>, unit: DistanceUnit, hit: Hit) -> TalentSearch
     };
     TalentSearchItem {
         rank: hit.rank,
-        candidate: CandidateContact {
-            id: hit.candidate_id.as_uuid(),
-            full_name: full_name.unwrap_or_default(),
-            email,
-            phone,
-            linkedin_url,
-            country_code: contact.country_code,
-            // A candidate of the pool is never anonymized.
-            anonymized: false,
-            masked_fields,
-        },
+        candidate: contact(masker, hit.candidate_id, hit.contact),
         latest_position: hit.latest_position.map(|position| TalentPosition {
             title: position.title,
             start: position.start,
@@ -741,17 +776,146 @@ fn item(masker: &PersonMasker<'_>, unit: DistanceUnit, hit: Hit) -> TalentSearch
             }),
             experience_years: justification.experience_years,
             distance,
-            preferences: (!restricted).then(|| TalentPreferences {
+            preferences: (!preferences_hidden).then(|| TalentPreferences {
                 pay: stated(justification.pay_stated),
                 contract_type: stated(justification.contract_type_stated),
             }),
-            masked_fields: if restricted {
-                ["matched_skills", "distance", "preferences"]
-                    .map(str::to_owned)
-                    .to_vec()
-            } else {
-                Vec::new()
-            },
+            masked_fields,
         },
     }
+}
+
+/// A candidate's contact fields as the caller may see them.
+fn contact(masker: &PersonMasker<'_>, id: CandidateId, contact: Contact) -> CandidateContact {
+    let mut masked_fields = Vec::new();
+    let full_name = masker.optional_field(
+        PiiField::FullName,
+        "full_name",
+        contact.full_name.as_deref(),
+        &mut masked_fields,
+    );
+    let email = masker.optional_field(
+        PiiField::Email,
+        "email",
+        contact.email.as_deref(),
+        &mut masked_fields,
+    );
+    let phone = masker.optional_field(
+        PiiField::Phone,
+        "phone",
+        contact.phone.as_deref(),
+        &mut masked_fields,
+    );
+    let linkedin_url = masker.optional_field(
+        PiiField::ProfileUrl,
+        "linkedin_url",
+        contact.linkedin_url.as_deref(),
+        &mut masked_fields,
+    );
+    CandidateContact {
+        id: id.as_uuid(),
+        full_name: full_name.unwrap_or_default(),
+        email,
+        phone,
+        linkedin_url,
+        country_code: contact.country_code,
+        // A candidate of the pool is never anonymized.
+        anonymized: false,
+        masked_fields,
+    }
+}
+
+/// Finds the candidate of the talent pool who holds an identity key.
+///
+/// Needs a user session and `candidates.pii.read` in the unit. An exact lookup: a part of a key
+/// finds nothing. A key the caller sees masked finds nothing either. Lookups and searches share
+/// the limit of 60 per user per minute.
+#[utoipa::path(
+    post,
+    path = "/v1/business-units/{business_unit_id}/talent-pool/lookup",
+    tag = "talent-pool",
+    operation_id = "lookupTalentByKey",
+    params(("business_unit_id" = String, Path, format = "uuid")),
+    request_body = TalentKeyLookup,
+    responses(
+        (status = 200, description = "Success.", body = TalentKeyLookupResult),
+        (status = 400, description = "Malformed Request: the body is not JSON.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden: an API key, or no `candidates.pii.read` in the unit.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 429, description = "Rate limited.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Retryable: service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn lookup_talent_by_key(
+    State(state): State<AppState>,
+    scope: BusinessUnitScope,
+    request_id: Option<Extension<RequestId>>,
+    ApiJson(request): ApiJson<TalentKeyLookup>,
+) -> Result<Json<TalentKeyLookupResult>, ApiError> {
+    scope.ctx.require_user_session()?;
+    let unit = scope.business_unit.id;
+    scope
+        .ctx
+        .require_in(unit, UnitPermission::CandidatesPiiRead)?;
+    if !(1..=MAX_KEY_CHARS).contains(&request.key.chars().count()) {
+        return Err(ApiError::Validation(vec![FieldError::new(
+            "/key",
+            "Use 1 to 320 characters.",
+        )]));
+    }
+    let country = CountryCode::parse(&scope.business_unit.country_code)
+        .ok_or_else(|| ApiError::internal("a business unit holds an unknown country code"))?;
+    let masker = PersonMasker {
+        masker: state.extensions.pii_masker.as_ref(),
+        viewer: scope.ctx.viewer(),
+        business_unit: unit,
+    };
+    let reads = scope
+        .ctx
+        .require_in(unit, UnitPermission::CandidatesRead)
+        .is_ok();
+
+    let found = TalentLookup {
+        pool: &state.pool,
+        digest_keys: &state.digest_keys,
+        lock_timeout: state.lock_timeout,
+    }
+    .lookup(
+        LookupRequest {
+            organization_id: scope.ctx.organization_id,
+            business_unit_id: unit,
+            country,
+            actor: scope.ctx.actor(),
+            key: &request.key,
+            trace_id: TraceId::parse(trace_id(&request_id)),
+        },
+        |kind| reads && masker.reveals(pii_field(kind)),
+        state.clock.now(),
+    )
+    .await
+    .map_err(|error| match error {
+        LookupError::RateLimited(retry_after) => ApiError::RateLimited { retry_after },
+        LookupError::Database(
+            ats_core::db::DbError::LockTimeout | ats_core::db::DbError::BudgetExceeded,
+        ) => ApiError::lock_timeout(state.lock_timeout),
+        LookupError::Database(error) => error.into(),
+    })?;
+
+    Ok(Json(TalentKeyLookupResult {
+        key_kinds: found
+            .key_kinds
+            .into_iter()
+            .map(TalentKeyKind::from)
+            .collect(),
+        items: found
+            .matches
+            .into_iter()
+            .map(|found| TalentKeyMatch {
+                key: TalentKeyKind::from(found.key),
+                candidate: contact(&masker, found.candidate_id, found.contact),
+            })
+            .collect(),
+    }))
 }

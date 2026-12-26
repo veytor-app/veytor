@@ -27,7 +27,7 @@ use crate::jobs::{
     Requirements, Salary, SalaryPeriod, ScorecardTemplate, WorkplaceType,
 };
 use crate::repo::candidates::CreatedBy;
-use crate::repo::{from_micros, micros, record_query, tenant_sql};
+use crate::repo::{from_micros, job_gate, micros, record_query, tenant_sql};
 use crate::tenancy::TenantTx;
 
 /// A job of one business unit of the caller's organization.
@@ -117,6 +117,14 @@ FROM jobs
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3"
 );
 
+const GET_MANY: &str = concat!(
+    "SELECT ",
+    columns!(),
+    "
+FROM jobs
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = ANY($3)"
+);
+
 /// [`GET`], locking the row: every change to a job or its openings locks it first (ADR 0005 §1,
 /// lock order).
 const GET_FOR_UPDATE: &str = concat!(
@@ -126,6 +134,15 @@ const GET_FOR_UPDATE: &str = concat!(
 FROM jobs
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
 FOR UPDATE"
+);
+
+const GET_FOR_NO_KEY_UPDATE: &str = concat!(
+    "SELECT ",
+    columns!(),
+    "
+FROM jobs
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+FOR NO KEY UPDATE"
 );
 
 const GET_FOR_SHARE: &str = concat!(
@@ -238,7 +255,8 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3
 
 /// The queries of this module. The REL-01 test runs each of them through this module's
 /// functions and proves they filter on both the organization and the unit.
-pub const UNIT_QUERIES: [&str; 10] = [
+pub const UNIT_QUERIES: [&str; 11] = [
+    GET_MANY,
     GET,
     GET_FOR_UPDATE,
     LIST,
@@ -349,13 +367,53 @@ pub async fn get(
     fetch_one(tx, GET, unit, id).await
 }
 
-/// [`get`], locking the job's row until the transaction ends.
+/// The jobs of `ids` that are of the unit, in one statement, in no order.
+pub async fn get_many(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    ids: &[Uuid],
+) -> Result<Vec<Job>, DbError> {
+    let organization_id = tx.organization_id();
+    let rows = sqlx::query(&tenant_sql(GET_MANY))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(ids)
+        .fetch_all(tx.conn())
+        .await?;
+    rows.into_iter().map(read).collect()
+}
+
+/// [`get`], locking the job's row until the transaction ends, behind the job gate (ADR 0005
+/// §1).
 pub async fn get_for_update(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     id: JobId,
 ) -> Result<Option<Job>, DbError> {
+    job_gate::lock(tx.conn(), id).await?;
     fetch_one(tx, GET_FOR_UPDATE, unit, id).await
+}
+
+/// [`get_for_update`] for a write that changes no key of the job: it does not wait for the
+/// foreign-key locks of the rows that reference the job.
+pub async fn get_for_no_key_update(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: JobId,
+) -> Result<Option<Job>, DbError> {
+    job_gate::lock(tx.conn(), id).await?;
+    fetch_one(tx, GET_FOR_NO_KEY_UPDATE, unit, id).await
+}
+
+/// [`get_for_share`] for a background scoring commit, which waits behind a waiting writer at
+/// the job gate (ADR 0005 §1). Such a transaction never asks for the gate exclusive.
+pub(crate) async fn get_for_scoring(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: JobId,
+) -> Result<Option<Job>, DbError> {
+    job_gate::share(tx.conn(), id).await?;
+    fetch_one(tx, GET_FOR_SHARE, unit, id).await
 }
 
 /// Reads the row under a shared lock until the transaction ends.

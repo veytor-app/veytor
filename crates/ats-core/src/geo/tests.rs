@@ -71,3 +71,20 @@ proptest! {
         prop_assert!((distance(a, b, DistanceUnit::Mi) * 1.609_344 - d(a, b)).abs() < 1e-9);
     }
 }
+
+#[test]
+fn a_configured_file_without_a_usable_row_is_refused() {
+    let directory = std::env::temp_dir().join(format!("postal-codes-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&directory).unwrap();
+    let archive = directory.join("US.zip");
+    std::fs::write(&archive, b"PK\x03\x04not a table\n").unwrap();
+    let table = directory.join("US.txt");
+    std::fs::write(&table, b"US\t94103\ta\t\t\t\t\t\t\t1.0\t2.0\t4\n").unwrap();
+
+    let refused = TsvPostalGeocoder::load(&archive).map(|geocoder| geocoder.len());
+    let loaded = TsvPostalGeocoder::load(&table).map(|geocoder| geocoder.len());
+    std::fs::remove_dir_all(&directory).unwrap();
+
+    assert_eq!(refused.unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+    assert_eq!(loaded.unwrap(), 1);
+}

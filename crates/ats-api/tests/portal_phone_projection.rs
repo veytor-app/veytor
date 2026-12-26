@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use ats_core::ai::Clock;
+use ats_core::candidates::identity::ProofKind;
 use ats_core::country_packs::Purpose;
 use ats_core::identity::{CodeMessage, RecordingCodeChannel};
 use ats_core::privacy::consents::ConsentAction;
@@ -509,6 +510,12 @@ async fn filing_responses_are_the_phone_projection() {
 async fn the_request_list_is_ordered_by_creation_without_an_overdue_flag() {
     let f = fixture().await;
     let now = f.app.clock.now();
+    // A portal request is listed only under the key that filed it.
+    let digest = hex::encode(
+        testing::digest_keys()
+            .proof_key_digest(f.org.id, ProofKind::Phone, PHONE)
+            .to_array(),
+    );
     let mut tx = testing::tenant_tx(&f.app.pool, f.org.id).await;
     // Deadlines in the reverse of the creation order: an overdue order would differ.
     let mut ids = Vec::new();
@@ -520,9 +527,10 @@ async fn the_request_list_is_ordered_by_creation_without_an_overdue_flag() {
             &format!(
                 "INSERT INTO privacy_requests
                     (id, organization_id, business_unit_id, candidate_id, kind, status,
-                     message, requested_by, due_at, created_at)
+                     message, requested_by, due_at, created_at, proof_kind, proof_key_digest)
                  VALUES ('{id}', '{}', '{}', '{}', 'human_review', 'open', 'm',
-                         'candidate', '{}'::timestamptz, '{}'::timestamptz)",
+                         'candidate', '{}'::timestamptz, '{}'::timestamptz, 'phone',
+                         decode('{digest}', 'hex'))",
                 f.org.id,
                 f.org.unit,
                 f.candidate,

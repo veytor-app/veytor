@@ -396,3 +396,29 @@ async fn the_instructions_name_the_english_language_and_carry_no_brief() {
     assert!(request.instructions.contains("Output language: en-US"));
     assert!(!request.instructions.contains("Brief canary en"));
 }
+
+#[test]
+fn a_blank_required_text_is_refused_on_reading_and_no_pattern_is_sent() {
+    let sent = output_schema().value().to_string();
+    assert!(!sent.contains("pattern"), "{sent}");
+    let whole = serde_json::json!({
+        "title": "Engineer",
+        "criteria": [{ "name": "Rust" }],
+        "knockout_questions": [{ "question": "Remote?", "disqualifying_answer": "no" }],
+        "scorecard_template": { "attributes": [{ "name": "Code" }] },
+    });
+    assert!(serde_json::from_value::<RawProposal>(whole.clone()).is_ok());
+    for member in [
+        "/title",
+        "/criteria/0/name",
+        "/knockout_questions/0/question",
+        "/scorecard_template/attributes/0/name",
+    ] {
+        let mut answer = whole.clone();
+        *answer.pointer_mut(member).unwrap() = serde_json::json!(" \u{2003} ");
+        assert!(
+            serde_json::from_value::<RawProposal>(answer).is_err(),
+            "{member}"
+        );
+    }
+}

@@ -1,0 +1,13 @@
+{
+  "scenario": "match-ranking",
+  "p95_ms": {
+    "ranking_first_page": 150,
+    "ranking_next_page": 100,
+    "ranking_preview": 400,
+    "ranking_not_scored_page": 100,
+    "ranking_scored_first_page": 150,
+    "ranking_scored_next_page": 100,
+    "ranking_scored_preview": 400,
+    "match_settings_save": 150
+  }
+}

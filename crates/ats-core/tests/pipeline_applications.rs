@@ -80,6 +80,7 @@ impl World {
             moved_by: CreatedBy::User(self.user),
             trace_id: None,
             at: later(),
+            candidate_message_provenance: None,
         }
     }
 
@@ -457,6 +458,7 @@ async fn close_and_intake_order_on_the_same_job_lock() {
             by: CreatedBy::User(world.user),
             trace_id: None,
             now: later(),
+            confirmed: None,
         };
         let intake = Intake {
             job,
@@ -1810,6 +1812,7 @@ async fn held_bulk_moves_leave_no_runs_for_delivery_or_recovery() {
             moved_by: CreatedBy::User(world.user),
             trace_id: None,
             at: later(),
+            candidate_message_provenance: None,
         },
         &world.queue,
     )
@@ -2072,15 +2075,30 @@ async fn live_poll_never_passes_an_uncommitted_writer_and_replay_keeps_the_front
     assert!(held.events.is_empty());
     assert!(held.oldest_pending_secs.is_some());
     first.commit().await.unwrap();
+    // Each row stores its writer's own transaction ID.
+    let written: Vec<serde_json::Value> = testing::snapshot(&world.pool, "pipeline_events")
+        .await
+        .iter()
+        .map(|row| serde_json::from_str(row).unwrap())
+        .collect();
+    let writer = |application: Uuid| -> i64 {
+        written
+            .iter()
+            .find(|row| row["application_ids"] == serde_json::json!([application]))
+            .and_then(|row| row["tx_id"].as_i64())
+            .unwrap()
+    };
+    let (first_xid, second_xid) = (writer(ids[0]), writer(ids[1]));
+    assert!(first_xid < between_xid && between_xid < second_xid);
 
     // Other databases on this cluster can still hold the snapshot horizon.
-    let first_poll = next_events(&world.pool, start, between_xid).await;
+    let first_poll = next_events(&world.pool, start, first_xid).await;
     assert_eq!(application_ids(&first_poll), ids[..1]);
     assert!(first_poll.horizon <= between_xid);
     let cursor = first_poll.events[0].position;
     between.rollback().await.unwrap();
-    // The second writer's ID is above `between_xid`, so a horizon past it has passed it too.
-    let poll = next_events(&world.pool, cursor, i64::MAX).await;
+    // A horizon past the second writer's own ID must deliver its row in that same poll.
+    let poll = next_events(&world.pool, cursor, second_xid).await;
     assert_eq!(application_ids(&poll), ids[1..]);
     let through = Position::at_horizon(poll.horizon);
     let replay = events::replay(&world.pool, world.org, world.job(), cursor, through, 1001)

@@ -279,6 +279,9 @@ pub enum KeyWriteError {
     /// A key that is not revoked already has the name: `409 conflict`.
     #[error("the name is taken")]
     NameTaken,
+    /// The unit already has a relay key that is not revoked: `409 conflict`.
+    #[error("the unit has a relay key")]
+    RelayTaken,
     /// The database failed. [`DbError::LockTimeout`] when a lock was not granted in time.
     #[error(transparent)]
     Db(#[from] DbError),
@@ -296,6 +299,8 @@ pub struct IssueRequest<'a> {
     pub name: &'a str,
     pub grant: ApiKeyGrant,
     pub expires_at: Option<Timestamp>,
+    /// Makes the key its unit's inbound relay key, which holds no permission.
+    pub inbound_email_relay: bool,
 }
 
 /// A created key and the full key, shown this once.
@@ -359,6 +364,8 @@ pub struct ApiKeyPrincipal {
     pub api_key_id: ApiKeyId,
     pub grant: ApiKeyGrant,
     pub created_by: UserId,
+    /// The unit's inbound relay key: it holds no permission and reaches one operation.
+    pub inbound_email_relay: bool,
 }
 
 impl ApiKeyPrincipal {
@@ -375,6 +382,7 @@ pub(crate) fn secret_matches(stored: &[u8], presented: &[u8; 32]) -> bool {
 
 const FIND: &str = "\
 SELECT id, organization_id, secret_hash, grant_role, business_unit_id, created_by,
+       inbound_email_relay,
        (extract(epoch FROM expires_at) * 1000000)::bigint AS expires_at,
        revoked_at IS NOT NULL AS revoked
 FROM api_keys
@@ -444,6 +452,7 @@ pub async fn resolve(
         api_key_id: ApiKeyId::from_uuid(row.try_get("id")?),
         grant,
         created_by: UserId::from_uuid(row.try_get("created_by")?),
+        inbound_email_relay: row.try_get("inbound_email_relay")?,
     }))
 }
 
@@ -512,20 +521,32 @@ pub async fn issue(
     if repo::api_keys::name_taken(&mut tx, request.name).await? {
         return Err(KeyWriteError::NameTaken);
     }
+    if request.inbound_email_relay {
+        let ApiKeyGrant::BusinessUnit {
+            business_unit_id, ..
+        } = request.grant
+        else {
+            return Err(KeyWriteError::UnsupportedGrant);
+        };
+        if repo::api_keys::relay_taken(&mut tx, business_unit_id).await? {
+            return Err(KeyWriteError::RelayTaken);
+        }
+    }
     let token = ApiKeyToken::generate();
-    let key = repo::api_keys::create(
-        &mut tx,
-        &NewApiKey {
-            id: ApiKeyId::new(),
-            token: &token,
-            name: request.name,
-            grant: request.grant,
-            created_by: caller.user_id(),
-            now,
-            expires_at: request.expires_at,
-        },
-    )
-    .await?;
+    let new = NewApiKey {
+        id: ApiKeyId::new(),
+        token: &token,
+        name: request.name,
+        grant: request.grant,
+        created_by: caller.user_id(),
+        now,
+        expires_at: request.expires_at,
+    };
+    let key = if request.inbound_email_relay {
+        repo::api_keys::create_relay(&mut tx, &new).await?
+    } else {
+        repo::api_keys::create(&mut tx, &new).await?
+    };
     tx.commit().await?;
     Ok(Issued { key, token })
 }

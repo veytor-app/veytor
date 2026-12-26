@@ -13,8 +13,12 @@ use ats_core::auth::bootstrap::{BootstrapInput, bootstrap};
 use ats_core::auth::password::Argon2Passwords;
 use ats_core::privacy::jobs as privacy;
 use ats_core::queue::{
-    MessageDeliveryInput, OfferEmailInput, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE,
-    ParseResumeInput, PurgeAiDerivedInput, ScreeningTurnInput, StageEntryInput,
+    EVALUATE_FIT_QUEUE, EXPLAIN_FIT_QUEUE, EvaluateFitInput, ExplainFitInput, MessageDeliveryInput,
+    OfferEmailInput, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE, ParseResumeInput,
+    PurgeAiDerivedInput, RECOVER_RESCORE_QUEUE, RECOVER_RESUMES_QUEUE, REEVALUATE_FIT_QUEUE,
+    RESCORE_APPLICATION_QUEUE, RESCORE_JOB_QUEUE, RESCORE_ORGANIZATION_QUEUE, RecoverResumesInput,
+    ReevaluateFitInput, RescoreJobInput, RescoreOrganizationInput, ScreeningTurnInput,
+    StageEntryInput,
 };
 use ats_core::secret::Secret;
 use ats_core::talent::queue::{
@@ -23,6 +27,7 @@ use ats_core::talent::queue::{
 };
 use ats_core::testing::{self, TestDatabase};
 use ats_core::webhooks::DispatchInput;
+use ats_workers::queue_upkeep::{QUEUE_UPKEEP_JOB, UpkeepQueue, queue_upkeep_job};
 use base64::Engine;
 use common::roles::{Login, RoleGuard, admin_options, apply_grants, create_logins, documented_sql};
 use common::{CapturedLogs, ORIGIN};
@@ -34,7 +39,7 @@ use uuid::Uuid;
 /// migration ledger gets nothing.
 const QUEUE_PRIVILEGES: [(&str, &[&str]); 5] = [
     ("_sqlx_migrations", &[]),
-    ("task", &["SELECT", "INSERT", "UPDATE"]),
+    ("task", &["SELECT", "INSERT", "UPDATE", "DELETE"]),
     ("task_attempt", &["SELECT", "INSERT", "UPDATE"]),
     ("task_queue", &["INSERT"]),
     ("task_schedule", &["SELECT", "INSERT", "UPDATE"]),
@@ -101,6 +106,73 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
                 organization_id: org,
                 business_unit_id: id,
                 candidate_id: id,
+            })),
+        ),
+        (
+            EXPLAIN_FIT_QUEUE,
+            value(serde_json::to_value(ExplainFitInput {
+                organization_id: org,
+                business_unit_id: id,
+                application_id: id,
+            })),
+        ),
+        (
+            EVALUATE_FIT_QUEUE,
+            value(serde_json::to_value(EvaluateFitInput {
+                organization_id: org,
+                business_unit_id: id,
+                application_id: id,
+            })),
+        ),
+        (
+            REEVALUATE_FIT_QUEUE,
+            value(serde_json::to_value(ReevaluateFitInput {
+                organization_id: org,
+                business_unit_id: id,
+                job_id: id,
+            })),
+        ),
+        (
+            RESCORE_JOB_QUEUE,
+            value(serde_json::to_value(RescoreJobInput {
+                organization_id: org,
+                business_unit_id: id,
+                job_id: id,
+                calibration_version: 1,
+                match_settings_version: 1,
+            })),
+        ),
+        (
+            RECOVER_RESCORE_QUEUE,
+            value(serde_json::to_value(RescoreJobInput {
+                organization_id: org,
+                business_unit_id: id,
+                job_id: id,
+                calibration_version: 1,
+                match_settings_version: 1,
+            })),
+        ),
+        (
+            RESCORE_APPLICATION_QUEUE,
+            value(serde_json::to_value(EvaluateFitInput {
+                organization_id: org,
+                business_unit_id: id,
+                application_id: id,
+            })),
+        ),
+        // The target, when a stored change sets one, is a digest of the configuration.
+        (
+            RESCORE_ORGANIZATION_QUEUE,
+            value(serde_json::to_value(RescoreOrganizationInput {
+                organization_id: org,
+                target: None,
+            })),
+        ),
+        (
+            RECOVER_RESUMES_QUEUE,
+            value(serde_json::to_value(RecoverResumesInput {
+                organization_id: Some(org),
+                after_candidate_id: Some(id),
             })),
         ),
         (
@@ -172,9 +244,11 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
     // Scheduled ticks: their inputs have no fields.
     for queue in [
         ats_workers::NOOP_JOB,
+        QUEUE_UPKEEP_JOB,
         ats_workers::PURGE_RATE_WINDOWS_JOB,
         ats_workers::PIPELINE_EVENTS_SWEEP_JOB,
         ats_workers::PIPELINE_COUNTS_FOLD_JOB,
+        ats_workers::RECORD_ADDRESSES_JOB,
         privacy::RETENTION_SWEEP_JOB,
         privacy::ENQUEUE_DUE_DELETIONS_JOB,
         ats_workers::screening::EXPIRE_SWEEP_JOB,
@@ -184,6 +258,9 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
         ats_workers::webhooks::RETENTION_JOB,
         ats_workers::talent_jobs::SWEEP_JOB,
         "pipeline.stage_entry_recovery",
+        ats_workers::offers::RECOVERY_JOB,
+        "fit.reconcile_rescore_runs",
+        "fit.reconcile_embedding_digests",
     ] {
         inputs.insert(queue, empty());
     }
@@ -300,33 +377,40 @@ async fn serve_runs_the_job_workers_with_the_documented_two_role_grants() {
         let _ = stopped.await;
     }));
 
+    let finished = old_finished_task(&owner_pool).await;
+
     // A job queued as the API role runs to its end on the served workers.
     let api_pool = ats_core::db::connect(&config.database).await.unwrap();
     let noop = ats_workers::noop_job(api_pool.clone())
         .await
         .expect("register a queue as the API role");
     noop.enqueue(&ats_workers::Noop {}).await.expect("enqueue");
+    enqueue_queue_upkeep(&api_pool).await;
     tokio::select! {
         ended = &mut server => panic!("serve ended: {ended:?}"),
         () = async {
             wait_until_a_task_succeeded(&owner_pool, ats_workers::NOOP_JOB).await;
             // The purge that the email change queued.
             wait_until_a_task_succeeded(&owner_pool, PURGE_AI_DERIVED_QUEUE).await;
+            wait_until_a_task_succeeded(&owner_pool, QUEUE_UPKEEP_JOB).await;
         } => {}
     }
     stop.send(()).expect("the server is running");
     server.await.expect("join").expect("serve");
     api_pool.close().await;
+    assert!(!task_exists(&owner_pool, finished).await, "the cleanup ran");
 
     let known = queue_inputs();
     for (queue, input) in &known {
         assert!(ids_only(input), "{queue}: {input}");
     }
-    let registered: Vec<String> =
-        sqlx::query_scalar("SELECT name FROM underway.task_queue ORDER BY name COLLATE \"C\"")
-            .fetch_all(&owner_pool)
-            .await
-            .unwrap();
+    let registered: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM underway.task_queue WHERE name <> 'test.finished'
+             ORDER BY name COLLATE \"C\"",
+    )
+    .fetch_all(&owner_pool)
+    .await
+    .unwrap();
     assert_eq!(registered, known.keys().copied().collect::<Vec<_>>());
     let stored: Vec<Value> = sqlx::query_scalar(
         "SELECT input FROM underway.task UNION ALL SELECT input FROM underway.task_schedule",
@@ -346,6 +430,127 @@ async fn serve_runs_the_job_workers_with_the_documented_two_role_grants() {
     }
     owner_pool.close().await;
     owner_conn.close().await.unwrap();
+}
+
+/// An installation that was upgraded and has not run the queue's grants again.
+#[tokio::test]
+async fn serve_without_the_delete_grant_runs_its_jobs_and_names_the_grant() {
+    let logs = CapturedLogs::default();
+    let _capture = logs.install();
+    let suffix = Uuid::new_v4().simple().to_string()[..12].to_owned();
+    let owner = Login::new("serve_owner", &suffix);
+    let api = Login::new("serve_api", &suffix);
+    let _roles = RoleGuard {
+        admin: admin_options(),
+        roles: vec![api.role.clone(), owner.role.clone()],
+    };
+    let test_db = TestDatabase::create().await;
+    create_logins(&test_db, &owner, &api).await;
+    let mut owner_conn = PgConnection::connect_with(&owner.options(&test_db))
+        .await
+        .expect("connect as the owner role");
+    let default_privileges = documented_sql("ALTER DEFAULT PRIVILEGES FOR ROLE talvoro_owner");
+    apply_grants(&mut owner_conn, &default_privileges, &owner.role, &api.role).await;
+    let owner_pool = ats_core::db::connect(&owner.settings(&test_db))
+        .await
+        .unwrap();
+    ats_core::db::migrate(&owner_pool).await.expect("migrate");
+    for marker in [
+        "ON ALL TABLES IN SCHEMA public TO",
+        "GRANT USAGE ON SCHEMA underway TO",
+    ] {
+        let sql = documented_sql(marker);
+        apply_grants(&mut owner_conn, &sql, &owner.role, &api.role).await;
+    }
+    sqlx::raw_sql(&format!(
+        r#"REVOKE DELETE ON underway.task FROM "{}""#,
+        api.role
+    ))
+    .execute(&mut owner_conn)
+    .await
+    .unwrap();
+
+    let mut config = ApiConfig::from_lookup(|name| match name {
+        "DATABASE_URL" => Some(api.url(&test_db)),
+        "IDENTITY_DIGEST_KEY" => Some(testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
+        "PIPELINE_CURSOR_KEY" => Some(testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
+        "OFFER_LINK_KEY" => Some(testing::TEST_OFFER_LINK_KEY.to_owned()),
+        "TALENT_SEARCH_CURSOR_KEY" => Some(testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned()),
+        "VEYTOR_MIGRATE_ON_START" => Some("false".to_owned()),
+        _ => None,
+    })
+    .expect("config");
+    config.database = api.settings(&test_db);
+    let prepared = PreparedApi::prepare(&config)
+        .await
+        .expect("prepare as the API role");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let mut server = tokio::spawn(prepared.serve(listener, async move {
+        let _ = stopped.await;
+    }));
+    let finished = old_finished_task(&owner_pool).await;
+    let api_pool = ats_core::db::connect(&config.database).await.unwrap();
+    enqueue_queue_upkeep(&api_pool).await;
+    let noop = ats_workers::noop_job(api_pool.clone()).await.expect("job");
+    noop.enqueue(&ats_workers::Noop {}).await.expect("enqueue");
+    tokio::select! {
+        ended = &mut server => panic!("serve ended: {ended:?}"),
+        () = async {
+            wait_until_a_task_succeeded(&owner_pool, QUEUE_UPKEEP_JOB).await;
+            wait_until_a_task_succeeded(&owner_pool, ats_workers::NOOP_JOB).await;
+        } => {}
+    }
+    stop.send(()).expect("the server is running");
+    server.await.expect("join").expect("serve");
+    api_pool.close().await;
+
+    assert!(task_exists(&owner_pool, finished).await);
+    let logs = logs.contents();
+    assert!(
+        logs.contains("the database role needs DELETE on underway.task"),
+        "{logs}"
+    );
+    assert!(
+        !logs.contains("Task execution encountered an error"),
+        "{logs}"
+    );
+    owner_pool.close().await;
+    owner_conn.close().await.unwrap();
+}
+
+async fn enqueue_queue_upkeep(pool: &PgPool) {
+    queue_upkeep_job(pool.clone())
+        .await
+        .expect("register the queue as the API role")
+        .enqueue(&UpkeepQueue {})
+        .await
+        .expect("enqueue");
+}
+
+/// A succeeded task past its time to live, in a queue without a schedule.
+async fn old_finished_task(owner_pool: &PgPool) -> Uuid {
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "WITH queue AS (INSERT INTO underway.task_queue (name) VALUES ('test.finished'))
+         INSERT INTO underway.task (id, task_queue_name, input, state, created_at)
+         VALUES ($1, 'test.finished', 'null', 'succeeded', now() - interval '15 days')",
+    )
+    .bind(id)
+    .execute(owner_pool)
+    .await
+    .expect("insert a finished task");
+    id
+}
+
+async fn task_exists(owner_pool: &PgPool, id: Uuid) -> bool {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM underway.task WHERE id = $1)")
+        .bind(id)
+        .fetch_one(owner_pool)
+        .await
+        .expect("read the task")
 }
 
 /// A candidate with a resume changes their email as the API role, with no `500`.

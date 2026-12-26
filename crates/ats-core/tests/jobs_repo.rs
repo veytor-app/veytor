@@ -141,6 +141,14 @@ async fn every_job_query_filters_on_the_organization_and_the_unit() {
             found.then_some(id),
             "lock {unit} {id}"
         );
+        let many = repo::jobs::get_many(&mut tx, unit, &[id.as_uuid()])
+            .await
+            .unwrap();
+        assert_eq!(
+            many.first().map(|j| j.id),
+            found.then_some(id),
+            "get_many {unit} {id}"
+        );
     }
     tx.commit().await.unwrap();
 

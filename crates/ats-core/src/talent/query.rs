@@ -1,12 +1,14 @@
 //! What a search reads of the recruiter's own words, before the embedding cache, any provider and
 //! the statement (talent pool search spec §7.2; ADR 0012 section 8). The order is fixed: the
-//! identity-key check, the query guardrail, then the reduced text.
+//! identity-key check, the query guardrail, then the reduced text, without single words for sex
+//! or age.
 
 use crate::country_packs::{CountryCode, FieldKind, Severity};
 use crate::jobs::JobLanguage;
 use crate::jobs::guardrail::{Finding, JobGuardrail};
 
 use super::identity_runs::{IdentityRun, identity_runs};
+use super::protected::{ProtectedTerm, protected_terms, without_protected_terms};
 use super::skills::skill_key;
 use super::text::{canonical_text, number_runs, without};
 
@@ -36,14 +38,16 @@ pub struct ScreenedQuery {
     pub chip_keys: Vec<String>,
     /// The `warn` findings, to return with the results.
     pub warnings: Vec<Finding>,
+    /// The words for sex or age left out of `embed_text` and `text_query`.
+    pub protected: Vec<ProtectedTerm>,
 }
 
-/// Canonical, without any number run, a comma decimal included (spec §6.2).
+/// Canonical, without any number run, a comma decimal included (spec §6.2), and without single
+/// words for sex or age (spec §7.2).
 fn reduced(text: &str) -> String {
     let canonical = canonical_text(text);
-    without(&canonical, &number_runs(&canonical, true))
-        .trim()
-        .to_owned()
+    let numberless = without(&canonical, &number_runs(&canonical, true));
+    without_protected_terms(&numberless).trim().to_owned()
 }
 
 /// The guardrail's findings on one field, those both languages report listed once.
@@ -122,6 +126,15 @@ pub fn screen(
         return Err(Refusal::Blocked(findings));
     }
 
+    let protected = fields
+        .iter()
+        .flat_map(|(pointer, text)| {
+            protected_terms(text)
+                .into_iter()
+                .map(|term| term.in_field(pointer))
+        })
+        .collect();
+
     let semantic = reduced(semantic_text);
     let words = std::iter::once(semantic.clone())
         .chain(chips.iter().map(|chip| reduced(chip)))
@@ -136,6 +149,7 @@ pub fn screen(
             .map(|chip| skill_key(chip).unwrap_or_default())
             .collect(),
         warnings: findings,
+        protected,
     })
 }
 
@@ -227,6 +241,24 @@ mod tests {
         let rules: Vec<_> = query.warnings.iter().map(|f| f.rule_id).collect();
         assert_eq!(rules, ["generic.age.youth_preference"]);
         assert!(query.embed_text.is_some());
+    }
+
+    #[test]
+    fn a_word_for_sex_or_age_is_not_ranked_by_and_its_chip_still_filters() {
+        let query = accepted("java male", &["female"]);
+
+        assert_eq!(query.embed_text.as_deref(), Some("java"));
+        assert_eq!(query.text_query.as_deref(), Some("java"));
+        assert_eq!(query.chip_keys, ["female"]);
+        let places: Vec<(&str, usize, usize)> = query
+            .protected
+            .iter()
+            .map(|term| (term.pointer.as_str(), term.start, term.end))
+            .collect();
+        assert_eq!(
+            places,
+            [("/semantic_text", 5, 9), ("/filter/skills/0/name", 0, 6)]
+        );
     }
 
     #[test]

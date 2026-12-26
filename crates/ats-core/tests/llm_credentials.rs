@@ -25,9 +25,9 @@ use ats_core::ai::provider::{
     ProviderEmbedRequest, ProviderEmbeddings, ProviderError, ProviderRequest, ProviderResponse,
 };
 use ats_core::ai::{
-    AiCallContext, BoxFuture, EnvCredentialResolver, FakeProvider, GatewaySettings,
-    InMemoryUsageStore, JsonSchema, Label, LlmError, LlmGateway, LlmProvider, ManualClock,
-    ProviderConfig, ProviderKind, StructuredRequest, UntrustedInput,
+    AiCallContext, BoxFuture, EmbeddingSupport, EnvCredentialResolver, FakeProvider,
+    GatewaySettings, InMemoryUsageStore, JsonSchema, Label, LlmError, LlmGateway, LlmProvider,
+    ManualClock, ProviderConfig, ProviderKind, StructuredRequest, UntrustedInput,
 };
 use ats_core::auth::OrgRole;
 use ats_core::db;
@@ -427,6 +427,26 @@ async fn a_ciphertext_copied_to_another_organization_never_decrypts() {
             .iter()
             .all(|config| config.model == "model-a")
     );
+
+    // What reads and sweeps ask about: configured, with a key that cannot be used.
+    system_exec(
+        &pool,
+        "UPDATE llm_credentials SET embedding_model = 'model-embed'
+         WHERE organization_id IN ($1, $2)",
+        a.id,
+        b.id,
+    )
+    .await;
+    for (organization, usable) in [(a.id, true), (b.id, false)] {
+        let mut tx = ats_core::testing::tenant_tx(&pool, organization).await;
+        let support = resolver.embedding_support(&mut tx, false).await.unwrap();
+        assert_eq!(
+            matches!(support, EmbeddingSupport::Configured(_)),
+            usable,
+            "{support:?}"
+        );
+        assert_eq!(matches!(support, EmbeddingSupport::Unusable(_)), !usable);
+    }
 
     // Without any key configured, a stored key resolves nothing either.
     let unkeyed = DbCredentialResolver::new(pool.clone(), None);

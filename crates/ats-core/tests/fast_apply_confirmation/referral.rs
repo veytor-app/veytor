@@ -271,14 +271,12 @@ async fn the_confirmation_that_creates_the_application_credits_its_own_submissio
             ))
             .await;
         let mut tx = testing::tenant_tx(&fixture.pool, fixture.org).await;
-        let intake = ats_core::fast_apply::staff::application_intake(
-            &mut tx,
-            fixture.unit,
-            ApplicationId::from_uuid(application),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+        let intake =
+            ats_core::fast_apply::staff::application_intakes(&mut tx, fixture.unit, &[application])
+                .await
+                .unwrap()
+                .remove(&application)
+                .unwrap();
         assert_eq!(
             intake.referrer.map(|referrer| referrer.id),
             second_is_referred.then_some(y)

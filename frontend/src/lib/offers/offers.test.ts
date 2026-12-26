@@ -1,9 +1,22 @@
-import { describe, expect, it } from "vitest";
+import { InfiniteQueryObserver, onlineManager, QueryClient, QueryObserver } from "@tanstack/react-query";
 
-import { ApiError } from "@/lib/api-client";
+import { describe, expect, it, vi } from "vitest";
+
+import { ApiError, apiClient, INVALID_RESPONSE_TYPE } from "@/lib/api-client";
 import ptBR from "@/locales/pt-BR.json";
 
-import { offerErrorKey } from "./errors";
+import {
+  applicationOffersQuery,
+  createOffer,
+  membersQuery,
+  myApprovalsQuery,
+  type Offer,
+  type OfferFields,
+  runOfferAction,
+  unitOffersQuery,
+  updateOffer,
+} from "./api";
+import { offerErrorKey, offerErrorWait } from "./errors";
 import { type OfferForm, offerBody, offerPatch } from "./form";
 import { letterBlocks, missingTerms, previewLetter } from "./letter";
 
@@ -110,6 +123,18 @@ describe("offerPatch", () => {
 });
 
 describe("offerErrorKey", () => {
+  it("names the wait after a rate limit or a busy server", () => {
+    const refusal = (status: number, retryAfterSeconds?: number) =>
+      new ApiError(
+        { type: status === 503 ? "urn:talvoro:problem:service-unavailable" : "about:blank", title: "Refused", status },
+        retryAfterSeconds === undefined ? undefined : { retryAfterSeconds },
+      );
+    expect(offerErrorKey(refusal(429))).toBe("offers.errors.rateLimited");
+    expect(offerErrorKey(refusal(503))).toBe("offers.errors.busy");
+    expect(offerErrorWait(refusal(503, 5))).toEqual({ count: 5 });
+    expect(offerErrorWait(refusal(429))).toEqual({ count: 60 });
+  });
+
   const conflict = new ApiError({ type: "urn:talvoro:problem:offer-state-conflict", title: "Conflict", status: 409 });
 
   it("names the rejected stage only where nothing else can conflict", () => {
@@ -130,5 +155,85 @@ describe("letter preview", () => {
       { kind: "paragraph", text: "Hi\nthere" },
       { kind: "list", items: ["one", "two"] },
     ]);
+  });
+});
+
+describe("a failed offer write", () => {
+  const offer = { id: "offer", revision: 1 } as Offer;
+  const writes: [string, () => Promise<unknown>][] = [
+    ["create", () => createOffer("unit", "application", "opening")],
+    ["save", () => updateOffer("unit", "offer", {} as OfferFields)],
+    ...(["submit", "recall", "reopen", "withdraw", "send", "resend", "share"] as const).map(
+      (action): [string, () => Promise<unknown>] => [action, () => runOfferAction("unit", offer, { action })],
+    ),
+    ["approve", () => runOfferAction("unit", offer, { action: "approve", recipientTag: "tag" })],
+    ["reject", () => runOfferAction("unit", offer, { action: "reject", comment: "No" })],
+  ];
+  const problem = "urn:talvoro:problem:";
+  const outcomes = [
+    ["a lost answer", "about:blank", 0, "outcomeUnknown"],
+    ["a timeout", "about:blank", 408, "outcomeUnknown"],
+    ["an unreadable answer", INVALID_RESPONSE_TYPE, 200, "outcomeUnknown"],
+    ["a server error", "about:blank", 500, "outcomeUnknown"],
+    ["an untyped unavailable server", "about:blank", 503, "outcomeUnknown"],
+    ["a lost commit", `${problem}outcome-unknown`, 503, "outcomeUnknown"],
+    ["a busy server", `${problem}service-unavailable`, 503, "busy"],
+    ["a rate limit", "about:blank", 429, "rateLimited"],
+    ["a refusal", `${problem}validation-failed`, 422, "validation"],
+  ] as const;
+
+  async function failureOf(write: () => Promise<unknown>, rejection: ApiError) {
+    const spies = (["POST", "PATCH"] as const).map((method) =>
+      vi.spyOn(apiClient, method).mockRejectedValue(rejection),
+    );
+    try {
+      const error = await write().catch((e: unknown) => e);
+      return { key: offerErrorKey(error), sent: spies.reduce((sum, spy) => sum + spy.mock.calls.length, 0) };
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  }
+
+  describe.each(writes)("%s", (_name, write) => {
+    it.each(outcomes)("names %s", async (_outcome, type, status, key) => {
+      const rejection = new ApiError({ type, title: "Failed", status });
+      expect(await failureOf(write, rejection)).toEqual({ key: `offers.errors.${key}`, sent: 1 });
+    });
+
+    it("sends nothing offline and never calls the outcome unknown", async () => {
+      onlineManager.setOnline(false);
+      try {
+        const rejection = new ApiError({ type: "about:blank", title: "Failed", status: 0 });
+        expect(await failureOf(write, rejection)).toEqual({ key: "offers.errors.generic", sent: 0 });
+      } finally {
+        onlineManager.setOnline(true);
+      }
+    });
+  });
+});
+
+describe("the offer reads", () => {
+  it.each([
+    ["an application's offers", QueryObserver, applicationOffersQuery("unit", "application")],
+    ["a unit's offers", InfiniteQueryObserver, unitOffersQuery("unit", undefined)],
+    ["the approvals", InfiniteQueryObserver, myApprovalsQuery("user")],
+    ["the members", QueryObserver, membersQuery("unit")],
+  ])("marks %s read on reconnect as background, so it keeps no session alive", async (_name, Observer, options) => {
+    const get = vi.spyOn(apiClient, "GET").mockResolvedValue({ items: [] } as never);
+    const client = new QueryClient();
+    client.mount();
+    const stop = new (Observer as typeof QueryObserver)(client, { ...options, staleTime: 0 } as never).subscribe(
+      () => {},
+    );
+    await vi.waitFor(() => expect(client.isFetching()).toBe(0));
+    onlineManager.setOnline(false);
+    onlineManager.setOnline(true);
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    const headers = get.mock.calls.map((call) => (call[1] as { headers?: unknown }).headers);
+    expect(headers).toEqual([undefined, { "X-Talvoro-Background": "1" }]);
+    stop();
+    client.unmount();
+    client.clear();
+    get.mockRestore();
   });
 });

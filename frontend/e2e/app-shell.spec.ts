@@ -16,6 +16,7 @@ const WORKSPACE_NAV = [
   "candidates",
   "pipeline",
   "interviews",
+  "analytics",
   "inbox",
   "documents",
   "referrals",

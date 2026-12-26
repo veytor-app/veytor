@@ -139,6 +139,7 @@ pub async fn portal_erasure(
 ) -> Result<Json<ErasureBody>, ApiError> {
     let ctx = session.admit(&state).await?;
     ctx.require_link_session()?;
+    state.erasure.prepare().await.map_err(ApiError::from)?;
     let mut tx = ctx.tenant_tx(PortalAccess::Write).await?;
     let now = state.clock.now();
     let principal = &ctx.principal;
@@ -224,6 +225,7 @@ pub async fn staff_erasure(
 ) -> Result<Json<ErasureBody>, ApiError> {
     let candidate_id = CandidateId::from_uuid(path_id(&raw_id)?);
     let unit = scope.business_unit.id;
+    state.erasure.prepare().await.map_err(ApiError::from)?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     repo::candidates::get(&mut tx, unit, candidate_id)
         .await?

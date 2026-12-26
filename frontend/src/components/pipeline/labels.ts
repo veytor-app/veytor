@@ -1,6 +1,6 @@
 import type { TFunction } from "i18next";
 
-import { isApiError } from "@/lib/api-client";
+import { isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
 import type { Card, Stage } from "@/lib/pipeline/api";
 
 export function stageName(t: TFunction, stage: { name?: string | null; default_key?: string | null } | undefined) {
@@ -50,6 +50,8 @@ export function pipelineError(t: TFunction, error: unknown) {
       return t("pipeline.error.notReady");
     case "urn:talvoro:problem:application-exists":
       return t("pipeline.error.exists");
+    case "urn:talvoro:problem:offer-live":
+      return t("pipeline.error.offerLive");
     case "urn:talvoro:problem:candidate-anonymized":
       return t("pipeline.error.anonymized");
     default:
@@ -61,6 +63,15 @@ export function pipelineError(t: TFunction, error: unknown) {
       }
       return error.status === 422 ? t("pipeline.error.validation") : t("pipeline.error.generic");
   }
+}
+
+/** The message of a failed board move. */
+export function moveError(t: TFunction, error: unknown, bulk: boolean) {
+  if (isWriteOutcomeUnknown(error)) return t("pipeline.error.moveUnconfirmed");
+  if (isApiError(error) && error.type === "urn:talvoro:problem:candidate-anonymized") {
+    return t(bulk ? "pipeline.error.erasedInSelection" : "pipeline.error.erasedMove");
+  }
+  return pipelineError(t, error);
 }
 
 /** The `search.*` code of a refused search or filter, when the API refused it for that reason. */

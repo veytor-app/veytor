@@ -34,6 +34,15 @@ export function JobLocation({
         </span>
       ) : null}
       <span data-testid={`${testId}-country`}>{countryName(location.country_code) ?? location.country_code}</span>
+      {location.postal_code ? (
+        <span
+          className="text-muted-foreground font-mono text-xs"
+          data-testid={`${testId}-postal-code`}
+          {...USER_CONTENT}
+        >
+          {location.postal_code}
+        </span>
+      ) : null}
     </span>
   );
 }

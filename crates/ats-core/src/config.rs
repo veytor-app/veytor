@@ -116,12 +116,16 @@ pub struct DatabaseSettings {
     /// creation or revocation) waits for each lock before it rolls back and answers a retryable
     /// `503` (ADR 0007 §1).
     pub lock_timeout: Duration,
+    /// `ANALYTICS_STATEMENT_TIMEOUT_MS`, default 5 s, accepted 1 to 30 s: the ceiling on each
+    /// statement of an analytics request (ADR 0021 A1).
+    pub analytics_statement_timeout: Duration,
 }
 
 impl DatabaseSettings {
     pub const DEFAULT_MAX_CONNECTIONS: u32 = 10;
     pub const DEFAULT_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
     pub const DEFAULT_LOCK_TIMEOUT: Duration = Duration::from_secs(2);
+    pub const DEFAULT_ANALYTICS_STATEMENT_TIMEOUT: Duration = Duration::from_secs(5);
 
     /// Settings with the default pool size and acquire timeout.
     pub fn new(connect_options: PgConnectOptions) -> Self {
@@ -130,6 +134,7 @@ impl DatabaseSettings {
             max_connections: Self::DEFAULT_MAX_CONNECTIONS,
             acquire_timeout: Self::DEFAULT_ACQUIRE_TIMEOUT,
             lock_timeout: Self::DEFAULT_LOCK_TIMEOUT,
+            analytics_statement_timeout: Self::DEFAULT_ANALYTICS_STATEMENT_TIMEOUT,
         }
     }
 
@@ -180,11 +185,23 @@ impl DatabaseSettings {
             });
         }
 
+        let analytics_ms = parse_var(
+            &lookup,
+            "ANALYTICS_STATEMENT_TIMEOUT_MS",
+            Self::DEFAULT_ANALYTICS_STATEMENT_TIMEOUT.as_millis() as u64,
+        )?;
+        if !(1_000..=30_000).contains(&analytics_ms) {
+            return Err(ConfigError::Invalid {
+                name: "ANALYTICS_STATEMENT_TIMEOUT_MS",
+            });
+        }
+
         Ok(Self {
             connect_options: Secret::new(connect_options),
             max_connections,
             acquire_timeout: Duration::from_secs(acquire_secs),
             lock_timeout: Duration::from_millis(lock_timeout_ms),
+            analytics_statement_timeout: Duration::from_millis(analytics_ms),
         })
     }
 }
@@ -192,6 +209,22 @@ impl DatabaseSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_analytics_statement_timeout_is_one_to_thirty_seconds() {
+        let parse = |value: &'static str| {
+            DatabaseSettings::from_lookup(move |name| match name {
+                "DATABASE_URL" => Some("postgres://localhost/ats".to_owned()),
+                "ANALYTICS_STATEMENT_TIMEOUT_MS" => Some(value.to_owned()),
+                _ => None,
+            })
+            .map(|settings| settings.analytics_statement_timeout.as_millis())
+        };
+        assert_eq!(parse("1000").unwrap(), 1_000);
+        assert_eq!(parse("30000").unwrap(), 30_000);
+        assert!(parse("999").is_err());
+        assert!(parse("30001").is_err());
+    }
 
     #[test]
     fn a_legacy_talvoro_variable_is_read_when_the_veytor_one_is_unset() {

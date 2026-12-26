@@ -1,10 +1,12 @@
 //! The pipeline board scenario (spec §7.9): 120,000 applications in the large job, 50 other jobs of
-//! 1,000, and 50 concurrent sessions that read the board and move cards.
+//! 1,000. The budgets judge 50 people at work who read the board and move cards, each with one
+//! request every 10 seconds; 50 sessions without a pause follow.
 //!
 //! The scenario, its partition rule, and its choices are in `scenarios/pipeline-board/README.md`.
 
 use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
+use tokio::time::Instant;
 
 use ats_core::auth::api_keys::ApiKeyToken;
 use ats_core::pipeline::counts;
@@ -15,7 +17,7 @@ use serde_json::Value;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::budgets::Budgets;
+use crate::paced;
 use crate::report::{HeapFetches, OperationSpec, Tally};
 use crate::rng::SeededRng;
 
@@ -342,7 +344,8 @@ impl Dataset {
 
 /// Runs `operations` operations over `sessions` concurrent closed loops with no think time, and
 /// returns what the sessions saw. The split is exact: session `s` runs `operations / sessions`
-/// operations, plus one for each of the first `operations % sessions` sessions.
+/// operations, plus one for each of the first `operations % sessions` sessions. With `pace`, each
+/// session is a person of the paced mode, whose pass started at that instant.
 pub async fn drive(
     dataset: &Dataset,
     base_url: &str,
@@ -350,6 +353,7 @@ pub async fn drive(
     sessions: usize,
     operations: u64,
     seed: u64,
+    pace: Option<Instant>,
 ) -> Result<Tally, String> {
     let client = reqwest::Client::builder()
         .timeout(REQUEST_TIMEOUT)
@@ -370,9 +374,13 @@ pub async fn drive(
             owned: dataset.owned_by(index),
             dataset: std::sync::Arc::clone(&dataset),
             tally: Tally::default(),
+            planned: None,
         };
         handles.push(tokio::spawn(async move {
-            for _ in 0..share {
+            for turn in 0..share {
+                if let Some(start) = pace {
+                    session.planned = Some(paced::wait(start, index, turn).await);
+                }
                 session.step().await;
             }
             session.tally
@@ -399,6 +407,27 @@ struct Session {
     /// The applications this session moves, as this session left them.
     owned: Vec<Card>,
     tally: Tally,
+    /// The planned start of the request underway, in the paced mode.
+    planned: Option<Instant>,
+}
+
+/// The target stage of one bulk move and the slots of its cards. A drawn target with fewer than
+/// [`BULK_SIZE`] of the session's cards outside it gives way to the next active stage: the moves
+/// into a stage use those cards up, and drawing from too few would never end.
+fn draw_bulk_move(rng: &mut SeededRng, owned: &[Card]) -> (usize, Vec<usize>) {
+    let mut to = rng.below(ACTIVE_STAGES);
+    while owned.iter().filter(|card| card.stage != to).count() < BULK_SIZE {
+        to = (to + 1) % ACTIVE_STAGES;
+    }
+    let mut chosen = Vec::with_capacity(BULK_SIZE);
+    let mut seen = HashSet::new();
+    while chosen.len() < BULK_SIZE {
+        let slot = rng.below(owned.len());
+        if owned[slot].stage != to && seen.insert(slot) {
+            chosen.push(slot);
+        }
+    }
+    (to, chosen)
 }
 
 /// The operation a draw selects.
@@ -485,15 +514,7 @@ impl Session {
     }
 
     async fn bulk_move(&mut self) {
-        let to = self.rng.below(ACTIVE_STAGES);
-        let mut chosen = Vec::with_capacity(BULK_SIZE);
-        let mut seen = HashSet::new();
-        while chosen.len() < BULK_SIZE {
-            let slot = self.rng.below(self.owned.len());
-            if self.owned[slot].stage != to && seen.insert(slot) {
-                chosen.push(slot);
-            }
-        }
+        let (to, chosen) = draw_bulk_move(&mut self.rng, &self.owned);
         let stages = self.dataset.large.stages;
         let cards: Vec<Card> = chosen.iter().map(|&slot| self.owned[slot]).collect();
         let url = format!(
@@ -572,7 +593,14 @@ impl Session {
             Err(error) => Err(format!("{operation}: {}", error.without_url())),
         };
         match outcome {
-            Ok(()) => true,
+            Ok(()) => {
+                if let Some(planned) = self.planned {
+                    let micros = planned.elapsed().as_micros() as u64;
+                    let times = self.tally.planned_us.entry(operation).or_default();
+                    times.push(micros);
+                }
+                true
+            }
             Err(sample) => {
                 *self.tally.errors.entry(operation).or_default() += 1;
                 if self.tally.samples.len() < 10 && !self.tally.samples.contains(&sample) {
@@ -626,16 +654,14 @@ const EVERY_TIME: (i64, i64) = (0, 4_102_444_800_000_000);
 pub async fn heap_fetches(
     connection: &mut PgConnection,
     dataset: &Dataset,
-    budgets: &Budgets,
-) -> Result<Vec<HeapFetches>, String> {
+) -> Result<(Vec<HeapFetches>, Vec<String>), String> {
     system_access(connection).await?;
     sqlx::query("SET max_parallel_workers_per_gather = 0")
         .execute(&mut *connection)
         .await
         .map_err(describe)?;
     let sql = format!("EXPLAIN (ANALYZE, FORMAT JSON) {BOARD_FILTERED_SQL}");
-    let limit = u64::from(budgets.max_heap_fetch_percent);
-    let mut checks = Vec::new();
+    let (mut checks, mut failures) = (Vec::new(), Vec::new());
     for (count, index, bounds, scorecards) in [
         (
             "time bounds",
@@ -662,16 +688,17 @@ pub async fn heap_fetches(
             .fetch_one(&mut *connection)
             .await
             .map_err(describe)?;
-        let (rows_counted, heap_fetches) = parse_heap_fetches(&plan, index)?;
-        checks.push(HeapFetches {
-            count,
-            rows_counted,
-            heap_fetches,
-            limit_percent: budgets.max_heap_fetch_percent,
-            within_limit: heap_fetches * 100 <= rows_counted * limit,
-        });
+        match parse_heap_fetches(&plan, index) {
+            Ok((rows_counted, heap_fetches)) => checks.push(HeapFetches {
+                count,
+                rows_counted,
+                heap_fetches,
+            }),
+            // A finding about the product: the run fails and still writes its report.
+            Err(failure) => failures.push(failure),
+        }
     }
-    Ok(checks)
+    Ok((checks, failures))
 }
 
 /// The rows an `Index Only Scan` of `index` returned over all its loops, and its `Heap Fetches`,
@@ -754,6 +781,58 @@ mod tests {
         assert!((share("column_page") - 0.45).abs() < 0.01, "{counts:?}");
         assert!((share("single_move") - 0.09).abs() < 0.01, "{counts:?}");
         assert!((share("bulk_move") - 0.01).abs() < 0.005, "{counts:?}");
+    }
+
+    fn card_in(stage: usize) -> Card {
+        Card {
+            application: Uuid::nil(),
+            stage,
+            revision: 0,
+        }
+    }
+
+    #[test]
+    fn every_session_of_the_default_seed_runs_to_the_end() {
+        let share = DEFAULT_OPERATIONS / DEFAULT_SESSIONS as u64;
+        for session in 0..DEFAULT_SESSIONS {
+            let mut rng = SeededRng::for_session(crate::run::Options::DEFAULT_SEED, session as u64);
+            // A session's cards of the large job: 80 applied, 2,000 screening, 80 interview,
+            // and 80 offer.
+            let mut owned: Vec<Card> = [(0, 80), (1, 2_000), (2, 80), (3, 80)]
+                .into_iter()
+                .flat_map(|(stage, count)| std::iter::repeat_n(card_in(stage), count))
+                .collect();
+            for _ in 0..share {
+                match draw(&mut rng) {
+                    Draw::SingleMove => {
+                        let slot = rng.below(owned.len());
+                        owned[slot].stage = (owned[slot].stage + 1) % ACTIVE_STAGES;
+                    }
+                    Draw::BulkMove => {
+                        let (to, chosen) = draw_bulk_move(&mut rng, &owned);
+                        assert_eq!(chosen.len(), BULK_SIZE);
+                        for slot in chosen {
+                            assert_ne!(owned[slot].stage, to);
+                            owned[slot].stage = to;
+                        }
+                    }
+                    Draw::BoardLoad { .. } | Draw::ColumnPage { .. } => {}
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_target_with_too_few_cards_left_gives_way_to_the_next_stage() {
+        // Only 99 cards are outside screening, so screening cannot be the target.
+        let owned: Vec<Card> = std::iter::repeat_n(card_in(1), 2_000)
+            .chain(std::iter::repeat_n(card_in(0), 99))
+            .collect();
+        for seed in 0..64 {
+            let (to, chosen) = draw_bulk_move(&mut SeededRng::for_session(seed, 0), &owned);
+            assert_ne!(to, 1);
+            assert_eq!(chosen.len(), BULK_SIZE);
+        }
     }
 
     #[test]

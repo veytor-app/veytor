@@ -116,6 +116,21 @@ function licenseStateAccountFor(projectName: string, state: string, name: string
   };
 }
 
+/**
+ * The owner of the organization the dashboard scenario fills (`e2e-pt-br-dark-analytics`): nothing
+ * else writes to it, so every number of its dashboards is known.
+ */
+export function analyticsAccountFor(projectName: string): BootstrapAccount {
+  const account = accountFor(projectName);
+  const slug = `${account.organizationSlug}-analytics`;
+  return {
+    ...account,
+    organizationSlug: slug,
+    organizationName: `Wayne Recruiting ${projectName}`,
+    email: `owner@${slug}.example.com`,
+  };
+}
+
 /** The organizations of a phone project, which each edition's phone server owns. */
 export function phoneAccountsFor(projectName: string): BootstrapAccount[] {
   return [

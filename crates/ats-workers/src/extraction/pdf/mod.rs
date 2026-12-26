@@ -259,6 +259,11 @@ fn changes(fill: &Fill, under: Rgb) -> bool {
 /// Whether a reader sees `glyph`: not covered, and with a visible component in contrast with
 /// what is under it. Notes the limits its surroundings bring.
 fn shows(glyph: &Glyph, fills: &[Fill], limits: &mut Vec<HiddenTextLimit>, blank: bool) -> bool {
+    // A glyph of unknown place lies under or over no fill that can be named: its contrast is
+    // judged only on a page that paints none.
+    if glyph.unplaced && !fills.is_empty() {
+        return true;
+    }
     let mut background = WHITE;
     let mut uneven = false;
     let mut veils: Vec<(Rgb, f64)> = Vec::new();

@@ -146,6 +146,12 @@ async fn the_board_and_column_page_keep_timestamp_ties_and_scope_the_cursor() {
         column["items"][1]["scorecards"],
         json!({"requested": 0, "submitted": 0})
     );
+    // No provider and no consent: the card says why it has no score.
+    assert_eq!(
+        column["items"][0]["fit"],
+        json!({"status": "not_scored", "score": null, "score_100": null, "tier": null,
+               "reason": "no_consent"})
+    );
     let cursor = column["next_cursor"].as_str().unwrap();
 
     let read_page = |stage: &str, cursor: &str| {
@@ -418,11 +424,27 @@ async fn racing_moves_have_one_winner_and_a_stale_bulk_move_changes_nothing() {
     assert_eq!(trail.status, 200, "{}", trail.text);
     assert!(!trail.text.contains("Candidate 1") && !trail.text.contains("candidate-1@example.com"));
     let trail = trail.json();
-    let event = trail["items"].as_array().unwrap().iter().find(|event| {
-        event["action"] == "application.stage_moved"
-            && event["details"]["bulk_move_id"] == body["bulk_move_id"]
-    });
-    assert!(event.is_some(), "{trail}");
+    let moved: Vec<_> = trail["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| {
+            event["action"] == "application.stage_moved"
+                && event["details"]["bulk_move_id"] == body["bulk_move_id"]
+        })
+        .collect();
+    assert_eq!(moved.len(), 2, "{trail}");
+    for (application, from_stage) in [(&second, applied), (&first, screening)] {
+        let rows: Vec<_> = moved
+            .iter()
+            .filter(|event| event["details"]["application_id"] == application["id"])
+            .collect();
+        assert_eq!(rows.len(), 1, "{trail}");
+        assert_eq!(rows[0]["subject"]["id"], application["candidate"]["id"]);
+        assert!(rows[0]["subject"]["id"].is_string(), "{trail}");
+        assert_eq!(rows[0]["details"]["from_stage_id"], *from_stage);
+        assert_eq!(rows[0]["details"]["to_stage_id"], *interview);
+    }
 }
 
 #[tokio::test]
@@ -977,6 +999,8 @@ fn live_board_write_inventory_tracks_the_openapi_contract() {
             "erasePortalCandidate",
             // A screening session changes nothing a card shows, so it publishes no event.
             "startScreening",
+            // Only queues the evaluation: the request itself changes nothing a card shows.
+            "evaluateApplicationFit",
         ])
     );
 }
@@ -1029,6 +1053,11 @@ async fn live_board_candidate_edits_and_all_three_erasure_paths_invalidate_the_c
             .call("PATCH", &uri, Some(json!({"full_name":"Updated Canary"})))
             .await;
         assert_eq!(edited.status, 200, "{}", edited.text);
+        // The phone decides which resumes count for the card, so it is announced too.
+        let phoned = board
+            .call("PATCH", &uri, Some(json!({"phone":"+5511912345678"})))
+            .await;
+        assert_eq!(phoned.status, 200, "{}", phoned.text);
         let read = format!("{}/pipeline", board.job_path());
         let before = board.call("GET", &read, None).await.json();
         assert_eq!(
@@ -1104,6 +1133,7 @@ async fn live_board_candidate_edits_and_all_three_erasure_paths_invalidate_the_c
                         ids.clone(),
                     ),
                     ("candidates_changed", json!([]), ids.clone()),
+                    ("candidates_changed", json!([]), ids.clone()),
                     ("candidates_changed", json!([]), ids),
                 ],
             )
@@ -1124,7 +1154,7 @@ async fn live_board_candidate_edits_and_all_three_erasure_paths_invalidate_the_c
             .iter()
             .filter(|e| e.kind == EventKind::CandidatesChanged)
             .collect();
-        assert_eq!(changes.len(), 2, "{path}");
+        assert_eq!(changes.len(), 3, "{path}");
         for event in changes {
             assert_eq!(json!(event.application_ids), json!([card["id"]]));
             assert!(event.stage_ids.is_empty());

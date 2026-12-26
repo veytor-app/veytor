@@ -116,13 +116,13 @@ async fn a_candidate_postal_code_is_normalized_kept_exported_and_erased() {
     .await;
     assert_eq!(invalid["errors"][0]["code"], "postal_code.invalid");
 
-    // A change elsewhere keeps the code, even one its new country would not accept.
+    // A change elsewhere keeps the code.
     let renamed = send(
         &app,
         &org,
         "PATCH",
         &path,
-        Some(json!({ "full_name": "Ana S. Souza", "country_code": "BR" })),
+        Some(json!({ "full_name": "Ana S. Souza", "country_code": "US" })),
         200,
     )
     .await;
@@ -130,6 +130,18 @@ async fn a_candidate_postal_code_is_normalized_kept_exported_and_erased() {
 
     let exported = send(&app, &org, "POST", &format!("{path}/export"), None, 200).await;
     assert_eq!(exported["candidate"]["postal_code"], "94103");
+
+    // The same digits name another place in another country, so the change ends the code.
+    let moved = send(
+        &app,
+        &org,
+        "PATCH",
+        &path,
+        Some(json!({ "country_code": "BR" })),
+        200,
+    )
+    .await;
+    assert_eq!(moved["postal_code"], Value::Null);
 
     let replaced = send(
         &app,
@@ -420,6 +432,62 @@ async fn a_resume_under_a_previous_address_gives_no_distance() {
         .await;
         let distance = distance_of(&app, &org, &applied).await;
         assert_eq!(!distance.is_null(), expected, "{email}");
+    }
+}
+
+/// Runs one statement as the organization: the tables force row-level security.
+async fn as_tenant(app: &AuthApp, org: &Org, sql: &str) {
+    let mut tx = app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(org.id.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let done = sqlx::query(sql).execute(&mut *tx).await.unwrap();
+    assert_eq!(done.rows_affected(), 1, "{sql}");
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn only_an_accepted_and_confirmed_document_of_the_application_gives_a_distance() {
+    let app = AuthApp::new().await;
+    let org = org(&app, "acme").await;
+    let applied = applied(&app, &org, new_york_job(), us_candidate(None)).await;
+    let grant = consent(&app, &org, &applied, ConsentAction::Granted).await;
+    parsed_resume(&app, &org, &applied, grant, None).await;
+
+    for (sql, counts) in [
+        // Waiting for review.
+        (
+            "UPDATE candidate_documents SET review_status = 'pending_review'",
+            false,
+        ),
+        (
+            "UPDATE candidate_documents SET review_status = 'accepted'",
+            true,
+        ),
+        // A Fast Apply document without a confirmed submission.
+        (
+            "UPDATE candidate_documents SET channel = 'fast_apply'",
+            false,
+        ),
+        (
+            "UPDATE candidate_documents SET channel = 'staff_upload'",
+            true,
+        ),
+        // A document of the candidate counts for this application once staff select it.
+        (
+            "UPDATE candidate_documents SET application_id = NULL",
+            false,
+        ),
+        (
+            "UPDATE applications SET resume_document_id = (SELECT id FROM candidate_documents)",
+            true,
+        ),
+    ] {
+        as_tenant(&app, &org, sql).await;
+        let distance = distance_of(&app, &org, &applied).await;
+        assert_eq!(!distance.is_null(), counts, "{sql}");
     }
 }
 

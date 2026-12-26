@@ -27,6 +27,7 @@ function stored(overrides: Partial<LlmCredentials> = {}): LlmCredentials {
     api_key_set: true,
     updated_at: "2026-12-01T10:00:00Z",
     updated_by: "00000000-0000-0000-0000-000000000001",
+    version: "0".repeat(64),
     ...overrides,
   };
 }

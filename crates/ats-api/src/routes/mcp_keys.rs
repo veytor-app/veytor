@@ -10,7 +10,7 @@
 use std::time::Duration;
 
 use ats_core::auth::api_keys::{ApiKeyToken, Guard, MAX_NAME_CHARS};
-use ats_core::auth::mcp_keys::{self, IssueRequest, McpKeyError};
+use ats_core::auth::mcp_keys::{self, IssueError, IssueRequest, McpKeyError};
 use ats_core::auth::password::Verification;
 use ats_core::auth::permissions::OrgPermission;
 use ats_core::auth::sessions::SessionPrincipal;
@@ -322,11 +322,22 @@ pub async fn create_mcp_key(
             lock_timeout: state.lock_timeout,
         },
     )
-    .await
-    .map_err(|error| write_error(error, state.lock_timeout))?;
-    LoginThrottle::new(state.pool.clone())
-        .succeeded(reservation)
-        .await?;
+    .await;
+    // The password is proven only once the write compared it with the stored hash. Before that,
+    // this attempt is given back and earlier failures stay; a changed password stays counted.
+    let throttle = LoginThrottle::new(state.pool.clone());
+    match &issued {
+        Ok(_) | Err(IssueError::AfterMatch(_)) => throttle.succeeded(reservation).await?,
+        Err(IssueError::BeforeComparison(_)) => throttle.release_attempt(reservation).await?,
+        Err(IssueError::PasswordChanged) => {}
+    }
+    let issued = issued.map_err(|error| {
+        let error = match error {
+            IssueError::BeforeComparison(error) | IssueError::AfterMatch(error) => error,
+            IssueError::PasswordChanged => McpKeyError::PasswordChanged,
+        };
+        write_error(error, state.lock_timeout)
+    })?;
     tracing::info!(
         event = "mcp_key.created",
         outcome = "success",

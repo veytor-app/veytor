@@ -100,7 +100,7 @@ function apiEnvironment(
       ? {
           LLM_PROVIDER: "fake",
           LLM_MODEL: "fake-model",
-          LLM_EMBEDDING_MODEL: "fake-embed",
+          LLM_EMBEDDING_MODEL: "fake-embedding",
           LLM_CREDENTIALS_FALLBACK: "env",
         }
       : {}),

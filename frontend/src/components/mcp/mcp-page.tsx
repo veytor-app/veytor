@@ -4,9 +4,9 @@ import { PageHeader } from "@/components/shell/page-header";
 import { hasOrgPermission, useMe } from "@/lib/access";
 
 import { ConnectPanel } from "./connect-panel";
+import { DecisionsSection } from "./decisions-section";
 import { MyKeysSection, OrganizationKeysSection } from "./keys-section";
-import { DECISIONS_SECTION_ID, Playground } from "./playground";
-import { Section } from "./shared";
+import { Playground } from "./playground";
 import { WebhooksSection } from "./webhooks-section";
 
 /**
@@ -29,10 +29,7 @@ export function McpPage() {
           {hasOrgPermission(me, "api_keys.manage") ? <OrganizationKeysSection /> : null}
           <ConnectPanel />
           <Playground />
-          {/* Gate proposals arrive with the tools that make them (spec §9 S3); until then none can exist. */}
-          <Section id={DECISIONS_SECTION_ID} testId="mcp-decisions" title={t("settings.mcp.decisions.title")}>
-            <p className="text-muted-foreground text-sm">{t("settings.mcp.decisions.empty")}</p>
-          </Section>
+          <DecisionsSection />
         </>
       ) : null}
       {hasOrgPermission(me, "webhooks.manage") ? <WebhooksSection /> : null}

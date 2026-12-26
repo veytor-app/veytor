@@ -7,6 +7,7 @@ import { type QueryClient, queryOptions } from "@tanstack/react-query";
 
 import { type ApiClient, apiClient, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
+import { GATE_PROPOSALS_QUERY_KEY } from "./gate-proposals";
 
 export type McpKey = components["schemas"]["McpKeyBody"];
 export type OrganizationMcpKey = components["schemas"]["OrganizationMcpKeyBody"];
@@ -59,7 +60,7 @@ export class McpKeyCreateOutcomeUnknownError extends Error {
 }
 
 /**
- * `POST /v1/me/mcp-keys`. Hands the full key to `onCreatedKey` and resolves with nothing. A 4xx,
+ * `POST /v1/me/mcp-keys`. Hands the full key to `onCreatedKey` and resolves with nothing. A 4xx other than `408`,
  * or a `503` with `Retry-After`, is a refusal; any other failure leaves the outcome unknown.
  */
 export async function createMcpKey(
@@ -75,7 +76,8 @@ export async function createMcpKey(
   } catch (error) {
     const refused =
       isApiError(error) &&
-      ((error.status >= 400 && error.status < 500) || (error.status === 503 && error.retryAfterSeconds !== undefined));
+      ((error.status >= 400 && error.status < 500 && error.status !== 408) ||
+        (error.status === 503 && error.retryAfterSeconds !== undefined));
     if (refused) {
       throw error;
     }
@@ -91,10 +93,14 @@ export async function createMcpKey(
 
 export async function revokeMyMcpKey(queryClient: QueryClient, id: string, client: ApiClient = apiClient) {
   await client.DELETE("/v1/me/mcp-keys/{mcp_key_id}", { params: { path: { mcp_key_id: id } } });
+  // Revoking a key cancels the proposals it carried.
+  void queryClient.invalidateQueries({ queryKey: GATE_PROPOSALS_QUERY_KEY });
   await queryClient.invalidateQueries({ queryKey: MCP_KEYS_QUERY_KEY });
 }
 
 export async function revokeOrganizationMcpKey(queryClient: QueryClient, id: string, client: ApiClient = apiClient) {
   await client.DELETE("/v1/mcp-keys/{mcp_key_id}", { params: { path: { mcp_key_id: id } } });
+  // Revoking a key cancels the proposals it carried.
+  void queryClient.invalidateQueries({ queryKey: GATE_PROPOSALS_QUERY_KEY });
   await queryClient.invalidateQueries({ queryKey: MCP_KEYS_QUERY_KEY });
 }

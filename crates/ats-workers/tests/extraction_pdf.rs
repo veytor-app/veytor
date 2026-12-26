@@ -1248,6 +1248,84 @@ fn a_drawn_annotation_without_an_appearance_is_a_limit_over_text() {
     }
 }
 
+/// A form field with a background and no appearance may be drawn over the text by a viewer.
+#[test]
+fn a_form_field_with_a_background_and_no_appearance_is_a_limit_over_text() {
+    let mut document = Document::load_mem(&self::document(&[SEEN], states)).unwrap();
+    let field = document.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Widget", "F" => 0,
+        "Rect" => [72, 710, 172, 740].map(Object::from).to_vec(),
+        "MK" => dictionary! { "BG" => vec![1.into(), 1.into(), 1.into()] },
+    });
+    let page = document.get_pages()[&1];
+    document
+        .get_dictionary_mut(page)
+        .unwrap()
+        .set("Annots", vec![field.into()]);
+    let extraction = pdf::extract(&save(document)).unwrap();
+    assert_eq!(extraction.source_text, "Seen");
+    assert_eq!(
+        extraction.unchecked,
+        [(1, HiddenTextLimit::UnreadConstruct)]
+    );
+}
+
+/// The unpainted samples of a stencil show the text under it.
+#[test]
+fn a_stencil_over_text_is_a_soft_mask_and_no_cover() {
+    for stencil in [
+        "q 100 0 0 30 60 590 cm /Stencil Do Q",
+        "q 100 0 0 30 60 590 cm BI /W 1 /H 1 /IM true ID \0 EI Q",
+    ] {
+        let resources = |document: &mut Document| {
+            let image = document.add_object(Stream::new(
+                dictionary! {
+                    "Type" => "XObject", "Subtype" => "Image", "Width" => 1, "Height" => 1,
+                    "ImageMask" => true,
+                },
+                vec![0],
+            ));
+            let mut resources = constructs(document);
+            resources.set("XObject", dictionary! { "Stencil" => image });
+            resources
+        };
+        let content = format!("{SECRET} {stencil}");
+        let extraction = pdf::extract(&document(&[&content], resources)).unwrap();
+        assert_eq!(extraction.source_text, "Secret", "{stencil}");
+        assert_eq!(
+            extraction.unchecked,
+            [(1, HiddenTextLimit::SoftMask)],
+            "{stencil}"
+        );
+    }
+}
+
+/// Under a map other than the identity a code is not a CID, so no glyph is judged by it.
+#[test]
+fn a_code_of_another_map_is_not_read_as_a_glyph() {
+    let resources = |document: &mut Document| {
+        let described = descriptor(document, 65);
+        let map = to_unicode(document, "<0001> <005A>");
+        let descendant = document.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "CIDFontType2", "BaseFont" => "Test",
+            "FontDescriptor" => described,
+        });
+        let font = document.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type0", "BaseFont" => "Test",
+            "Encoding" => "UniJIS-UCS2-H", "DescendantFonts" => vec![descendant.into()],
+            "ToUnicode" => map,
+        });
+        dictionary! { "Font" => dictionary! { "Coded" => font } }
+    };
+    let content = "BT /Coded 12 Tf 72 600 Td <0001> Tj ET";
+    let extraction = pdf::extract(&document(&[content], resources)).unwrap();
+    assert_eq!(extraction.source_text, "Z");
+    assert_eq!(
+        extraction.unchecked,
+        [(1, HiddenTextLimit::UnverifiedEncoding)]
+    );
+}
+
 #[test]
 fn a_construct_the_reader_does_not_handle_is_a_limit() {
     let unread = ("Secret".to_owned(), vec![HiddenTextLimit::UnreadConstruct]);
@@ -1277,4 +1355,65 @@ fn a_resume_with_a_hidden_line_reads_as_its_visible_twin() {
     };
     assert_eq!(read(&hidden), read(visible));
     assert!(read(visible).contains("Skill: Rust"));
+}
+
+/// `text` at 12 pt in a font under a map that is not the identity, whose codes read as their
+/// characters and whose widths cannot be looked up, after `before`.
+fn coded(before: &str, text: &str) -> ats_workers::extraction::Extraction {
+    let resources = |document: &mut Document| {
+        let pairs = (0x20..0x7F).fold(String::new(), |pairs, code| {
+            format!("{pairs} <{code:04X}> <{code:04X}>")
+        });
+        let map = to_unicode_of(document, &pairs);
+        let descendant = document.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "CIDFontType0", "BaseFont" => "Test",
+            "W" => vec![0.into(), 200.into(), 500.into()],
+        });
+        let font = document.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type0", "BaseFont" => "Test",
+            "Encoding" => "UniGB-UCS2-H", "DescendantFonts" => vec![descendant.into()],
+            "ToUnicode" => map,
+        });
+        dictionary! { "Font" => dictionary! { "Coded" => font } }
+    };
+    let codes = text
+        .bytes()
+        .fold(String::new(), |codes, byte| format!("{codes}{byte:04X}"));
+    let content = format!("{SEEN}{before} BT /Coded 12 Tf 72 600 Td <{codes}> Tj ET");
+    pdf::extract(&document(&[&content], resources)).unwrap()
+}
+
+#[test]
+fn a_glyph_whose_place_is_not_known_is_not_hidden_by_its_place() {
+    let line = "a".repeat(80);
+    let extraction = coded("", &line);
+    assert_eq!(extraction.source_text, format!("Seen\n{line}"));
+    assert_eq!(extraction.hidden_text_removed, 0);
+
+    // White on a page that paints nothing is still not seen.
+    let white = coded("1 g", "Secret");
+    assert_eq!(white.source_text, "Seen");
+    assert_eq!(white.hidden_text, "Secret");
+}
+
+#[test]
+fn text_after_a_glyph_of_unknown_width_is_kept_with_a_limit() {
+    let resources = |document: &mut Document| {
+        let descendant = document.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "CIDFontType0", "BaseFont" => "Test",
+        });
+        let font = document.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type0", "BaseFont" => "Test",
+            "Encoding" => "UniGB-UCS2-H", "DescendantFonts" => vec![descendant.into()],
+        });
+        dictionary! { "Font" => dictionary! { "Coded" => font } }
+    };
+    // The coded glyph has no text, so only what follows it can carry the limit.
+    let content = "0 0 10 1 re f BT /Coded 12 Tf 72 600 Td <0001> Tj 1 g /F1 12 Tf (Secret) Tj ET";
+    let extraction = pdf::extract(&document(&[content], resources)).unwrap();
+    assert_eq!(extraction.source_text, "Secret");
+    assert_eq!(
+        extraction.unchecked,
+        [(1, HiddenTextLimit::UnreadConstruct)]
+    );
 }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type InfiniteData, keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
 import {
@@ -30,7 +30,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { hasUnitPermission, useMe } from "@/lib/access";
 import { type MeBusinessUnit, useActiveBusinessUnit } from "@/lib/active-business-unit";
-import { isApiError } from "@/lib/api-client";
+import { isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
 import {
   type BoardFilters,
   boardQuery,
@@ -51,7 +51,7 @@ import { BoardFilters as FilterBar } from "./board-filters";
 import { AddCandidateDialog } from "./intake";
 import { IntakeDrops } from "./intake-drops";
 import { PipelineKeyboardSensor } from "./keyboard-sensor";
-import { cardName, pipelineError, searchProblem, stageName } from "./labels";
+import { cardName, moveError, pipelineError, searchProblem, stageName } from "./labels";
 
 type BoardProps = {
   job: string;
@@ -168,7 +168,9 @@ function UnitBoard({
   const [active, setActive] = useState<Card>();
   const [adding, setAdding] = useState(false);
   const [selected, setSelected] = useState<Map<string, Card>>(new Map());
-  const [notice, setNotice] = useState<{ error: unknown; names: string[] }>();
+  const [notice, setNotice] = useState<{ error: unknown; names: string[]; bulk: boolean }>();
+  // Set by a move refused for an erased candidate, until a read of the board shows which one it was.
+  const dropErased = useRef(false);
   const [projection, setProjection] = useState<Projection>();
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -221,8 +223,13 @@ function UnitBoard({
             const firstPage = client.getQueryData(options.queryKey)?.pages[0];
             return !firstPage || sameFirstPage(column, firstPage);
           });
-          if (agree) setProjection(undefined);
-          else setRefreshFailed(true);
+          if (agree) {
+            setProjection(undefined);
+            if (dropErased.current) {
+              dropErased.current = false;
+              keepReadCards();
+            }
+          } else setRefreshFailed(true);
           void client.invalidateQueries({
             queryKey: pipelineKey(unit),
             predicate: ({ queryKey }) => queryKey[2] === "application" || queryKey[2] === "candidate",
@@ -233,6 +240,26 @@ function UnitBoard({
       } finally {
         identity(() => setRefreshing(false));
       }
+    });
+  }
+
+  /** Keeps selected only the cards that the last read shows and whose candidate is not erased. */
+  function keepReadCards() {
+    const read = new Map(
+      client
+        .getQueryCache()
+        .findAll({ queryKey: [...pipelineKey(unit), "column", job], type: "active" })
+        .flatMap(({ state }) => (state.data as InfiniteData<ColumnSnapshot["pages"][number]> | undefined)?.pages ?? [])
+        .flatMap((page) => page.items)
+        .map((card) => [card.id, card]),
+    );
+    setSelected((previous) => {
+      const next = new Map<string, Card>();
+      for (const id of previous.keys()) {
+        const card = read.get(id);
+        if (card && !card.candidate.anonymized) next.set(id, card);
+      }
+      return next;
     });
   }
 
@@ -275,7 +302,7 @@ function UnitBoard({
         });
       });
     },
-    onError: (error, { cards, target, keyboardCard }, context) => {
+    onError: (error, { cards, target, bulk, keyboardCard }, context) => {
       context?.identity(() => {
         const conflict = isApiError(error) ? error.pipelineConflict : undefined;
         const stale = new Map(conflict?.items?.map((item) => [item.application_id, item.current_stage_id]));
@@ -286,8 +313,10 @@ function UnitBoard({
           if (stage) replacements.set(card.id, { card, stage, enteredAt: card.stage_entered_at });
         }
         setProjection(replacements.size ? projectMove(context.before, replacements) : undefined);
-        setNotice({ error, names: cards.filter((card) => stale.has(card.id)).map((card) => cardName(t, card)) });
-        if (stale.size) setSelected(new Map());
+        setNotice({ error, bulk, names: cards.filter((card) => stale.has(card.id)).map((card) => cardName(t, card)) });
+        // After a lost answer the selected cards may already be elsewhere.
+        if (stale.size || isWriteOutcomeUnknown(error)) setSelected(new Map());
+        dropErased.current = isApiError(error) && error.type === "urn:talvoro:problem:candidate-anonymized";
         if (keyboardCard && document.activeElement === stageHeadings.current.get(target)) {
           focusStage(stale.get(keyboardCard.id) ?? keyboardCard.stage_id);
         }
@@ -443,7 +472,7 @@ function UnitBoard({
       )}
       {notice && (
         <p role="alert" data-testid="pipeline-move-error" className="bg-card mb-3 rounded-md border p-3 text-sm">
-          {pipelineError(t, notice.error)}
+          {moveError(t, notice.error, notice.bulk)}
           {notice.names.length > 0 && <span> {notice.names.join(", ")}</span>}
         </p>
       )}

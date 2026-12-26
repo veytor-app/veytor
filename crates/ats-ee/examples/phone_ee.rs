@@ -8,8 +8,17 @@ use ats_ee::license::issue::public_key_from_text;
 
 const TEST_KEY: &str = include_str!("../tests/fixtures/test-license-key.pub");
 
+fn main() -> std::process::ExitCode {
+    // The server starts itself again, with arguments, to read a resume (ADR 0016 A1). That child
+    // must run before anything starts a thread.
+    if std::env::args_os().len() > 1 {
+        return ats_api::cli::main(ats_core::extensions::Extensions::community());
+    }
+    run()
+}
+
 #[tokio::main]
-async fn main() -> std::process::ExitCode {
+async fn run() -> std::process::ExitCode {
     let Some(key) = public_key_from_text(TEST_KEY) else {
         eprintln!("The test license key cannot be read");
         return std::process::ExitCode::FAILURE;

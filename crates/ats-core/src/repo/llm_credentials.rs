@@ -7,6 +7,7 @@ use sqlx::Row;
 use sqlx::postgres::PgRow;
 
 use crate::ai::ProviderKind;
+use crate::config_version::Version;
 use crate::db::DbError;
 use crate::ids::UserId;
 use crate::repo::{from_micros, micros, tenant_sql};
@@ -25,6 +26,20 @@ pub struct StoredLlmCredentials {
     pub updated_by: UserId,
     /// Rotated when the key or the endpoint changes.
     pub account_generation: uuid::Uuid,
+}
+
+impl StoredLlmCredentials {
+    /// What a save compares with: it moves with every change of the configuration, and a
+    /// replaced key rotates `account_generation`.
+    pub fn version(&self) -> String {
+        Version::new("veytor.llm-credentials.version")
+            .value(self.provider.as_str())
+            .optional(self.base_url.as_deref())
+            .value(&self.model)
+            .optional(self.embedding_model.as_deref())
+            .value(self.account_generation.as_bytes())
+            .finish()
+    }
 }
 
 impl std::fmt::Debug for StoredLlmCredentials {

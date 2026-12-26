@@ -175,6 +175,13 @@ async fn claim(
         "sending" => {}
         _ => return done(Outcome::Nothing),
     }
+    // The first question follows the acknowledgement (spec §7.8). The recovery sweep may bring
+    // its job early.
+    if row.role == "question"
+        && sessions::acknowledgement_outstanding(tx, held.unit, held.id).await?
+    {
+        return done(Outcome::Nothing);
+    }
     let facts = sessions::send_facts(tx, held.unit, held.id)
         .await?
         .ok_or_else(|| invalid("session"))?;
@@ -267,10 +274,13 @@ async fn claim(
         )
         .await?;
         resume(tx, settings, &held, account.as_ref(), now).await?;
+        // Without a reminder to replace it, the question still goes its own way.
+        release_question(tx, settings, &held, &row.role).await?;
         return done(Outcome::Skipped);
     }
     if row.attempts >= MAX_ATTEMPTS {
         fail(tx, &held, message, &row.role, now).await?;
+        release_question(tx, settings, &held, &row.role).await?;
         return done(Outcome::Failed);
     }
 
@@ -425,6 +435,23 @@ async fn resume(
     settings.session.delivery.enqueue(tx.conn(), &input).await
 }
 
+/// The acknowledgement has its final result: enqueues the question that waited for it. A
+/// session that has ended has none left.
+async fn release_question(
+    tx: &mut TenantTx,
+    settings: &Settings<'_>,
+    held: &Held,
+    role: &str,
+) -> Result<(), DbError> {
+    if role != "consent_ack" {
+        return Ok(());
+    }
+    match sessions::pending_question(tx, held.unit, held.id).await? {
+        Some(question) => inbound::deliver(tx, &settings.session, question).await,
+        None => Ok(()),
+    }
+}
+
 /// Ends the message `failed`; a prompt takes its session with it (spec §7.8). A reminder the
 /// candidate has answered meanwhile is no longer the session's prompt.
 pub(super) async fn fail(
@@ -535,6 +562,7 @@ async fn record(
                 return Ok(Outcome::Retry);
             }
             fail(tx, &held, message, &row.role, now).await?;
+            release_question(tx, settings, &held, &row.role).await?;
             return Ok(Outcome::Failed);
         }
     };
@@ -566,6 +594,7 @@ async fn record(
         sent.provider_message_id.expose(),
     );
     sessions::set_delivery(tx, held.unit, message, "sent", None, Some(&hash)).await?;
+    release_question(tx, settings, &held, &row.role).await?;
     let reply_days = is_prompt(&row.role).then_some(settings.reply_days);
     let opening = row.role == "opening";
     sessions::mark_sent(tx, held.unit, held.id, now, reply_days, opening).await?;

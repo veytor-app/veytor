@@ -1,6 +1,6 @@
 //! Authenticated pipeline routes.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde::Deserialize as _;
 use serde::de::IntoDeserializer;
@@ -45,6 +45,7 @@ use crate::pipeline_contract::{
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
 use crate::routes::distance;
+use crate::routes::fit::Fits;
 use crate::routes::jobs::{created_by, job_id};
 use crate::routes::masking::PersonMasker;
 use crate::routes::team::database_error;
@@ -497,7 +498,10 @@ pub async fn archive_pipeline_stage(
     Ok(Json(body))
 }
 
-fn application_error(error: ApplicationError, lock_timeout: std::time::Duration) -> ApiError {
+pub(crate) fn application_error(
+    error: ApplicationError,
+    lock_timeout: std::time::Duration,
+) -> ApiError {
     match error {
         ApplicationError::Database(error) => database_error(error, lock_timeout),
         ApplicationError::NotFound => ApiError::NotFound,
@@ -537,6 +541,7 @@ fn card_body(
     scope: &BusinessUnitScope,
     card: repo::applications::Card,
     warned: &HashSet<Uuid>,
+    fits: &Fits,
 ) -> Result<PipelineApplicationCard, ApiError> {
     let masker = state.extensions.pii_masker.as_ref();
     let viewer = scope.ctx.viewer();
@@ -566,6 +571,7 @@ fn card_body(
             submitted: u16::try_from(card.scorecards_submitted)
                 .map_err(|_| ApiError::internal("invalid submitted scorecard count"))?,
         },
+        fit: fits.of(card.id),
         unconfirmed: card.automations_held,
         confirmed_after_move: false,
         authenticity_warning: warned.contains(&card.id),
@@ -599,72 +605,116 @@ pub(crate) async fn application_body(
     scope: &BusinessUnitScope,
     application: ApplicationId,
 ) -> Result<PipelineApplication, ApiError> {
+    application_bodies(tx, state, scope, &[application.as_uuid()])
+        .await?
+        .pop()
+        .ok_or(ApiError::NotFound)
+}
+
+/// Each of `applications` as this viewer reads it, in that order. Everything is read in sets, so
+/// the statements do not grow with the applications; every answer that holds an application is
+/// built here, so its masking rules are in one place.
+async fn application_bodies(
+    tx: &mut TenantTx,
+    state: &AppState,
+    scope: &BusinessUnitScope,
+    applications: &[Uuid],
+) -> Result<Vec<PipelineApplication>, ApiError> {
     let unit = scope.business_unit.id;
-    let card = repo::applications::get_card(tx, unit, application.as_uuid())
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    let history = repo::applications::history(
-        tx,
-        unit,
-        JobId::from_uuid(card.job_id),
-        application.as_uuid(),
-    )
-    .await?
-    .into_iter()
-    .map(|transition| {
-        Ok(PipelineTransition {
-            id: transition.id.as_uuid(),
-            from_stage_id: transition.from_stage_id,
-            to_stage_id: transition.to_stage_id,
-            moved_by: decode(transition.moved_by)?,
-            moved_at: timestamp(transition.moved_at)?,
-            bulk_move_id: transition.bulk_move_id,
-        })
-    })
-    .collect::<Result<_, ApiError>>()?;
-    let automation_runs = repo::stage_automation_runs::summaries(tx, unit, application.as_uuid())
-        .await?
-        .into_iter()
-        .map(|run| {
-            Ok(PipelineAutomationRun {
-                id: run.id.as_uuid(),
-                transition_id: run.transition_id,
-                automation_id: run.automation_id,
-                automation_type: decode(Value::String(run.automation_type))?,
-                status: decode(Value::String(run.status))?,
-                outcome_code: run
-                    .outcome_code
-                    .map(|code| decode(Value::String(code)))
-                    .transpose()?,
-                completed_at: run.completed_at.map(timestamp).transpose()?,
-            })
-        })
-        .collect::<Result<_, ApiError>>()?;
+    let mut cards: HashMap<Uuid, repo::applications::Card> =
+        repo::applications::get_cards(tx, unit, applications)
+            .await?
+            .into_iter()
+            .map(|card| (card.id, card))
+            .collect();
+    if applications.iter().any(|id| !cards.contains_key(id)) {
+        return Err(ApiError::NotFound);
+    }
+    let jobs: Vec<Uuid> = cards.values().map(|card| card.job_id).collect();
+    let mut histories = repo::applications::histories(tx, unit, &jobs, applications).await?;
+    let mut automation_runs =
+        repo::stage_automation_runs::summaries_of(tx, unit, applications).await?;
     let masker = PersonMasker {
         masker: state.extensions.pii_masker.as_ref(),
         viewer: scope.ctx.viewer(),
         business_unit: unit,
     };
     let mut masked_fields = Vec::new();
+    let mut documents =
+        resumes::application_documents(tx, &state.digest_keys, unit, applications).await?;
     // Distance says where a candidate lives, so it is masked as their address is, and nothing is
     // read for a caller who may not see it.
-    let distance = if masker.reveals(PiiField::PostalAddress) {
-        distance::of_application(tx, state, scope, &card).await?
+    let mut distances = if masker.reveals(PiiField::PostalAddress) {
+        let cards: Vec<&repo::applications::Card> = cards.values().collect();
+        distance::of_cards(tx, state, scope, &cards, Some(&documents)).await?
     } else {
         masked_fields.push("distance".to_owned());
-        None
+        HashMap::new()
     };
-    Ok(PipelineApplication {
-        automation_runs,
-        card: {
-            let warned = warned(tx, state, unit, [&card]).await?;
-            card_body(state, scope, card, &warned)?
-        },
-        history,
-        intake: crate::routes::staff_intake::application_intake(tx, state, scope, application)
-            .await?,
-        distance,
-        masked_fields,
+    let mut sources = repo::applications::sources(tx, unit, applications).await?;
+    let fits = Fits::read(tx, state, unit, applications).await?;
+    let warned = resumes::warned_documents(tx, unit, &documents, state.clock.now()).await?;
+    let mut intakes =
+        crate::routes::staff_intake::application_intakes(tx, state, scope, applications).await?;
+
+    applications
+        .iter()
+        .map(|id| {
+            let card = cards.remove(id).ok_or(ApiError::NotFound)?;
+            let history = histories
+                .remove(id)
+                .unwrap_or_default()
+                .into_iter()
+                .map(history_body)
+                .collect::<Result<_, ApiError>>()?;
+            let automation_runs = automation_runs
+                .remove(id)
+                .unwrap_or_default()
+                .into_iter()
+                .map(automation_run_body)
+                .collect::<Result<_, ApiError>>()?;
+            let source = sources.remove(id).ok_or(ApiError::NotFound)?;
+            Ok(PipelineApplication {
+                source: decode(Value::String(source))?,
+                resume_document_id: documents.remove(id),
+                automation_runs,
+                card: card_body(state, scope, card, &warned, &fits)?,
+                history,
+                intake: intakes.remove(id),
+                distance: distances.remove(id),
+                masked_fields: masked_fields.clone(),
+            })
+        })
+        .collect()
+}
+
+fn history_body(
+    transition: repo::applications::Transition,
+) -> Result<PipelineTransition, ApiError> {
+    Ok(PipelineTransition {
+        id: transition.id.as_uuid(),
+        from_stage_id: transition.from_stage_id,
+        to_stage_id: transition.to_stage_id,
+        moved_by: decode(transition.moved_by)?,
+        moved_at: timestamp(transition.moved_at)?,
+        bulk_move_id: transition.bulk_move_id,
+    })
+}
+
+fn automation_run_body(
+    run: repo::stage_automation_runs::RunSummary,
+) -> Result<PipelineAutomationRun, ApiError> {
+    Ok(PipelineAutomationRun {
+        id: run.id.as_uuid(),
+        transition_id: run.transition_id,
+        automation_id: run.automation_id,
+        automation_type: decode(Value::String(run.automation_type))?,
+        status: decode(Value::String(run.status))?,
+        outcome_code: run
+            .outcome_code
+            .map(|code| decode(Value::String(code)))
+            .transpose()?,
+        completed_at: run.completed_at.map(timestamp).transpose()?,
     })
 }
 
@@ -820,6 +870,7 @@ fn application_page(
     mut cards: Vec<repo::applications::Card>,
     limit: u16,
     warned: &HashSet<Uuid>,
+    fits: &Fits,
 ) -> Result<PipelineApplicationPage, ApiError> {
     let limit = usize::from(limit);
     let more = cards.len() > limit;
@@ -827,7 +878,7 @@ fn application_page(
     let next_cursor = cards.last().filter(|_| more).map(|card| card.cursor());
     let items = cards
         .into_iter()
-        .map(|card| card_body(state, scope, card, warned))
+        .map(|card| card_body(state, scope, card, warned, fits))
         .collect::<Result<_, _>>()?;
     Ok(PipelineApplicationPage { items, next_cursor })
 }
@@ -886,6 +937,13 @@ pub async fn get_pipeline_board(
         rows.iter().flat_map(|row| &row.cards.0),
     )
     .await?;
+    // One read for the cards of every column, without each column's extra row.
+    let shown: Vec<Uuid> = rows
+        .iter()
+        .flat_map(|row| row.cards.0.iter().take(usize::from(limit)))
+        .map(|card| card.id)
+        .collect();
+    let fits = Fits::read(&mut tx, &state, unit, &shown).await?;
     tx.commit().await?;
     let header = rows.first().ok_or(ApiError::NotFound)?;
     let job = PipelineBoardJob {
@@ -915,7 +973,7 @@ pub async fn get_pipeline_board(
                 } else {
                     None
                 },
-                page: application_page(&state, &scope, row.cards.0, limit, &warned)?,
+                page: application_page(&state, &scope, row.cards.0, limit, &warned, &fits)?,
             })
         })
         .collect::<Result<_, ApiError>>()?;
@@ -1073,9 +1131,11 @@ pub async fn list_pipeline_applications(
     }
     .ok_or(ApiError::NotFound)?;
     let warned = warned(&mut tx, &state, unit, &cards).await?;
+    let shown: Vec<Uuid> = cards.iter().map(|card| card.id).collect();
+    let fits = Fits::read(&mut tx, &state, unit, &shown).await?;
     tx.commit().await?;
     Ok(Json(application_page(
-        &state, &scope, cards, limit, &warned,
+        &state, &scope, cards, limit, &warned, &fits,
     )?))
 }
 
@@ -1134,17 +1194,32 @@ pub async fn list_candidate_applications(
         .ctx
         .require_in(unit, UnitPermission::ApplicationsRead)?;
     let mut tx = scope.ctx.tenant_read_snapshot().await?;
-    repo::candidates::get(&mut tx, unit, candidate)
+    let applications = applications_of(&mut tx, &state, &scope, candidate).await?;
+    tx.commit().await?;
+    Ok(Json(applications))
+}
+
+/// What `listCandidateApplications` answers, read in `tx`. The caller has checked
+/// `applications.read`.
+pub(crate) async fn applications_of(
+    tx: &mut TenantTx,
+    state: &AppState,
+    scope: &BusinessUnitScope,
+    candidate: CandidateId,
+) -> Result<CandidateApplications, ApiError> {
+    let unit = scope.business_unit.id;
+    repo::candidates::get(tx, unit, candidate)
         .await?
         .ok_or(ApiError::NotFound)?;
-    let cards = repo::applications::for_candidate(&mut tx, unit, candidate).await?;
-    let warned = warned(&mut tx, &state, unit, &cards).await?;
-    tx.commit().await?;
+    let cards = repo::applications::for_candidate(tx, unit, candidate).await?;
+    let warned = warned(tx, state, unit, &cards).await?;
+    let shown: Vec<Uuid> = cards.iter().map(|card| card.id).collect();
+    let fits = Fits::read(tx, state, unit, &shown).await?;
     let items = cards
         .into_iter()
-        .map(|card| card_body(&state, &scope, card, &warned))
+        .map(|card| card_body(state, scope, card, &warned, &fits))
         .collect::<Result<_, _>>()?;
-    Ok(Json(CandidateApplications { items }))
+    Ok(CandidateApplications { items })
 }
 
 fn bulk_move_error(error: ApplicationError, lock_timeout: std::time::Duration) -> ApiError {
@@ -1175,7 +1250,7 @@ fn bulk_move_error(error: ApplicationError, lock_timeout: std::time::Duration) -
 #[utoipa::path(
     post, path = "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage", tag = "pipeline",
     operation_id = "movePipelineApplication",
-    description = "Move one application. Requires applications.manage.",
+    description = "Move one application. Requires applications.manage. An API key never moves an application into or out of a stage of category rejected or hired: 422 validation-failed, code gate-required.",
     params(("business_unit_id" = String, Path, format = "uuid"), ("application_id" = String, Path, format = "uuid")),
     request_body = MovePipelineApplication,
     responses(
@@ -1186,7 +1261,7 @@ fn bulk_move_error(error: ApplicationError, lock_timeout: std::time::Duration) -
         (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "stage-conflict with current_stage_id, or pipeline-conflict.", body = PipelineMoveConflict, content_type = "application/problem+json"),
         (status = 410, description = "Candidate anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "The target belongs to a different job or equals the source stage.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "The target belongs to a different job or equals the source stage, or gate-required: an API key named a rejected or hired stage.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -1201,28 +1276,102 @@ pub async fn move_pipeline_application(
     let application = Uuid::parse_str(&raw_application)
         .map(ApplicationId::from_uuid)
         .map_err(|_| ApiError::NotFound)?;
+    let trace_id = trace_id(&request_id);
+    let decisions = DecisionStages::Open;
+    move_one(&state, &scope, application, request, decisions, trace_id)
+        .await
+        .map(Json)
+}
+
+/// Whether the route lets a move enter or leave a stage of category `rejected` or `hired`. An
+/// API key never may, whatever the route says (pipeline spec §7.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DecisionStages {
+    /// The REST route: a person with a session decides.
+    Open,
+    /// `/mcp`, with a key or from the playground (MCP spec §6.3): the person decides in Veytor.
+    Closed,
+}
+
+/// `422 gate-required` when the move goes into or out of a decision stage, with one error for the
+/// destination and one for each pointer of `from`. The move itself refuses a `from` stage that is
+/// no longer the current one, under the application's row lock, so the named stages are enough.
+async fn refuse_decision_stages(
+    tx: &mut TenantTx,
+    state: &AppState,
+    unit: BusinessUnitId,
+    to: Uuid,
+    from: &[(String, Uuid)],
+) -> Result<(), ApiError> {
+    let stages: Vec<Uuid> = std::iter::once(to)
+        .chain(from.iter().map(|(_, stage)| *stage))
+        .collect();
+    let decided = repo::applications::decision_stages(tx, unit, &stages)
+        .await
+        .map_err(|error| database_error(error, state.lock_timeout))?;
+    if decided.is_empty() {
+        return Ok(());
+    }
+    let into = decided.contains(&to).then(|| {
+        FieldError::with_code(
+            "/to_stage_id",
+            "gate-required",
+            "Only a person in Veytor moves an application into this stage.",
+        )
+    });
+    let out_of = from
+        .iter()
+        .filter(|(_, stage)| decided.contains(stage))
+        .map(|(pointer, _)| {
+            FieldError::with_code(
+                pointer.clone(),
+                "gate-required",
+                "Only a person in Veytor moves an application out of this stage.",
+            )
+        });
+    Err(ApiError::Validation(
+        into.into_iter().chain(out_of).collect(),
+    ))
+}
+
+/// The single move, for the REST route and `ats_move_application_stage` (ADR 0020 B2).
+pub(crate) async fn move_one(
+    state: &AppState,
+    scope: &BusinessUnitScope,
+    application: ApplicationId,
+    request: MovePipelineApplication,
+    decisions: DecisionStages,
+    trace_id: &str,
+) -> Result<PipelineApplication, ApiError> {
     let unit = scope.business_unit.id;
     scope
         .ctx
         .require_in(unit, UnitPermission::ApplicationsManage)?;
     let queue = state.stage_entry_queue().await?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    let to_stage = PipelineStageId::from_uuid(request.to_stage_id);
+    let from_stage = PipelineStageId::from_uuid(request.from_stage_id);
+    if decisions == DecisionStages::Closed || scope.ctx.is_api_key() {
+        let from = [("/from_stage_id".to_owned(), request.from_stage_id)];
+        refuse_decision_stages(&mut tx, state, unit, request.to_stage_id, &from).await?;
+    }
     let input = Move {
         job: None,
-        to_stage: PipelineStageId::from_uuid(request.to_stage_id),
+        to_stage,
         items: vec![MoveItem {
             application,
-            from_stage: PipelineStageId::from_uuid(request.from_stage_id),
+            from_stage,
             expected_revision: request.expected_revision,
         }],
         moved_by: created_by(&scope.ctx),
-        trace_id: TraceId::parse(trace_id(&request_id)),
+        trace_id: TraceId::parse(trace_id),
         at: state.clock.now(),
+        candidate_message_provenance: None,
     };
-    applications::move_stage(&mut tx, unit, input, queue)
+    applications::move_stage_audited(&mut tx, unit, input, scope.ctx.actor(), queue)
         .await
         .map_err(|error| application_error(error, state.lock_timeout))?;
-    let body = application_body(&mut tx, &state, &scope, application).await?;
+    let body = application_body(&mut tx, state, scope, application).await?;
     // A poller may see the committed move before the COMMIT response arrives.
     // Include the commit round trip conservatively, logging only successful writes.
     let commit_started_us = std::time::SystemTime::now()
@@ -1232,13 +1381,13 @@ pub async fn move_pipeline_application(
     tx.commit().await.map_err(ApiError::commit_failed)?;
     tracing::debug!(target: "pipeline_commit", %commit_started_us, "move committed");
     state.live.notify_poll();
-    Ok(Json(body))
+    Ok(body)
 }
 
 #[utoipa::path(
     post, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications/move-stage", tag = "pipeline",
     operation_id = "movePipelineApplications",
-    description = "Move applications in one transaction. Requires applications.manage.",
+    description = "Move applications in one transaction. Requires applications.manage. An API key never moves an application into or out of a stage of category rejected or hired: 422 validation-failed, code gate-required. One such item refuses the whole request.",
     params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid")),
     request_body = MovePipelineApplications,
     responses(
@@ -1249,7 +1398,7 @@ pub async fn move_pipeline_application(
         (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "stage-conflict with each stale application_id and current_stage_id, or pipeline-conflict.", body = BulkPipelineMoveConflict, content_type = "application/problem+json"),
         (status = 410, description = "Candidate anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Invalid or duplicate items, or a target or application from another job.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid or duplicate items, a target or application from another job, or gate-required: an API key named a rejected or hired stage.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -1268,6 +1417,15 @@ pub async fn move_pipeline_applications(
         .require_in(unit, UnitPermission::ApplicationsManage)?;
     let queue = state.stage_entry_queue().await?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    if scope.ctx.is_api_key() {
+        let from: Vec<(String, Uuid)> = request
+            .items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| (format!("/items/{index}/from_stage_id"), item.from_stage_id))
+            .collect();
+        refuse_decision_stages(&mut tx, &state, unit, request.to_stage_id, &from).await?;
+    }
     let input = Move {
         job: Some(job),
         to_stage: PipelineStageId::from_uuid(request.to_stage_id),
@@ -1283,14 +1441,17 @@ pub async fn move_pipeline_applications(
         moved_by: created_by(&scope.ctx),
         trace_id: TraceId::parse(trace_id(&request_id)),
         at: state.clock.now(),
+        candidate_message_provenance: None,
     };
     let moved = applications::move_stage(&mut tx, unit, input, queue)
         .await
         .map_err(|error| bulk_move_error(error, state.lock_timeout))?;
-    let mut items = Vec::with_capacity(moved.applications.len());
-    for application in moved.applications {
-        items.push(application_body(&mut tx, &state, &scope, application).await?);
-    }
+    let applications: Vec<Uuid> = moved
+        .applications
+        .iter()
+        .map(|application| application.as_uuid())
+        .collect();
+    let items = application_bodies(&mut tx, &state, &scope, &applications).await?;
     let bulk_move_id = moved
         .bulk_move
         .ok_or_else(|| ApiError::internal("bulk move has no ID"))?;

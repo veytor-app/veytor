@@ -15,6 +15,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { useMe } from "@/lib/access";
 import { isApiError } from "@/lib/api-client";
+import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
+import { GATE_PROPOSALS_QUERY_KEY } from "@/lib/gate-proposals";
 import { isTranslationKey } from "@/lib/i18n";
 import {
   isObject,
@@ -31,6 +33,7 @@ import {
   toolVariants,
   unheldMembers,
 } from "@/lib/mcp";
+import { assertOnline, isNotSent } from "@/lib/not-sent";
 
 import { ConfirmAction, type ConfirmRequest } from "./confirm-action";
 import { ErrorText, Section } from "./shared";
@@ -141,8 +144,21 @@ function ToolRunner({ tool }: { tool: McpTool }) {
     // Offline, fail at once: a paused call would be sent on reconnect, after the page was left.
     networkMode: "always",
     mutationFn: async (callArguments: JsonObject): Promise<Run> => {
+      // A call that got no answer may have made a change: offline, that stays the thing to say.
+      // A refusal in between settles nothing about it; only a later answer does.
+      const earlier = queryClient.getMutationCache().findAll({ mutationKey, exact: true }).slice(0, -1);
+      const settled = earlier.findLast(
+        ({ state }) => state.status === "success" || isCandidateWriteOutcomeUnknown(state.error),
+      );
+      assertOnline(settled?.state.error ?? undefined);
       const request = rpcRequest("tools/call", { name: tool.name, arguments: callArguments });
       return { request, response: await sendRpc(request) };
+    },
+    onSettled: () => {
+      // A call with no answer may also have recorded a proposal.
+      if (tool.annotations?.readOnlyHint !== true) {
+        void queryClient.invalidateQueries({ queryKey: GATE_PROPOSALS_QUERY_KEY });
+      }
     },
     onSuccess: () => {
       // A tool can change what other pages show.
@@ -291,7 +307,7 @@ function ToolRunner({ tool }: { tool: McpTool }) {
         <ErrorText testId="mcp-run-error">
           {isApiError(error) && error.status === 429
             ? t("settings.mcp.errors.rateLimited", { seconds: error.retryAfterSeconds ?? 60 })
-            : t("settings.mcp.playground.runFailed")}
+            : t(isNotSent(error) ? "errors.notSent" : "settings.mcp.playground.runFailed")}
         </ErrorText>
       ) : null}
       {outcome ? <Outcome run={outcome} /> : null}

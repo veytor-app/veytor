@@ -47,10 +47,8 @@ pub fn main(extensions: Extensions) -> ExitCode {
     // The extraction child (ADR 0016 A1): it isolates itself before anything starts a thread and
     // before the first byte of the document is read. It never returns.
     if command == Some(ats_workers::resume_jobs::EXTRACT_COMMAND) && args.len() == 2 {
-        let format = match args[1].as_str() {
-            "pdf" => ats_workers::extraction::Format::Pdf,
-            "docx" => ats_workers::extraction::Format::Docx,
-            _ => return usage_error("unknown document format"),
+        let Some(format) = ats_workers::extraction::Format::from_argument(&args[1]) else {
+            return usage_error("unknown document format");
         };
         ats_workers::extraction::child_main(move |document| {
             ats_workers::extraction::answer(format, document)

@@ -19,6 +19,8 @@ argon2 = "0.5"
 base64 = "0.22"
 # AES-256-GCM for stored third-party secrets (ADR 0003 §6). Already in the tree through rustls.
 ring = "0.17"
+# Wipes decrypted secrets from memory. Already in the tree through rustls.
+zeroize = "1.9"
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
 # Already in the tree through Underway; the LLM gateway uses it for UTC windows and timestamps.
 jiff = "0.1"
@@ -32,6 +34,8 @@ hex = "0.4"
 # Object storage: HMAC-SHA256 for SigV4 and local download tokens. Already in the tree through
 # SQLx; used instead of the AWS SDK, which brings aws-lc-rs and a second HTTP stack.
 hmac = "0.12"
+# MIME parsing of mailed-in resumes (ADR 0016 A7). Apache-2.0 OR MIT.
+mail-parser = "0.11"
 # Pull-based reads for compliance report sections. Already in the tree through SQLx.
 futures-util = { version = "0.3", default-features = false }
 # The SMTP sender. Default features off (they pull native-tls); rustls with the `ring` provider
@@ -57,6 +61,8 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 ats-core = { path = ".", version = "0.1.0", features = ["test-support"] }
+# The reference searcher of the talent search proofs.
+ats-diff-oracle = { path = "../ats-diff-oracle", version = "0.1.0" }
 # The loopback mock provider server in the contract tests.
 axum = { workspace = true }
 proptest = { workspace = true }
@@ -66,5 +72,5 @@ quick-xml = "0.43.0"
 syn = { version = "2", features = ["full", "visit"] }
 # Temporary directories for the local object store tests. Already in the tree through proptest.
 tempfile = "3"
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber = { workspace = true }

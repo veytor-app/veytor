@@ -178,12 +178,25 @@ async fn a_country_without_a_place_is_warned_about() {
 
 #[tokio::test]
 async fn a_postal_code_without_a_radius_searches_the_country_alone() {
-    let (app, acme) = pool_of(1).await;
+    let (app, acme) = pool_of(0).await;
+    World::attach(
+        app.pool.clone(),
+        acme.id,
+        acme.unit,
+        acme.owner,
+        start_time(),
+    )
+    .profile(Profile {
+        country: Some("US"),
+        ..Profile::default()
+    })
+    .await;
     let router = app.router_with_masker(Arc::new(CommunityMasker));
     let located =
         |location: Value| json!({ "semantic_text": "", "filter": { "location": location } });
     let alone = search_on(&router, &acme, located(json!({ "country_code": "US" }))).await;
     assert_eq!(alone.status, 200, "{}", alone.text);
+    assert_eq!(alone.json()["total"], 1, "{}", alone.text);
     let known = placed_body()["filter"]["location"]["postal_code"].clone();
 
     for postal_code in [known, json!("00000")] {
@@ -243,15 +256,20 @@ async fn only_a_user_with_the_pii_permission_may_search() {
     .await;
     assert_eq!(key.status, 201, "{}", key.text);
     let key = key.json()["key"].as_str().expect("a key").to_owned();
-    let request = axum::http::Request::post(format!(
-        "/v1/business-units/{}/talent-pool/search",
-        acme.unit.as_uuid()
-    ))
-    .header("authorization", format!("Bearer {key}"))
-    .header("content-type", "application/json")
-    .body(axum::body::Body::from(body.to_string()))
-    .expect("a request");
-    assert_problem(&common::send(&app.router, request).await, 403, "forbidden");
+    for (operation, body) in [
+        ("search", body),
+        ("natural-search", json!({ "query": "engineer" })),
+    ] {
+        let request = axum::http::Request::post(format!(
+            "/v1/business-units/{}/talent-pool/{operation}",
+            acme.unit.as_uuid()
+        ))
+        .header("authorization", format!("Bearer {key}"))
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(body.to_string()))
+        .expect("a request");
+        assert_problem(&common::send(&app.router, request).await, 403, "forbidden");
+    }
 }
 
 #[tokio::test]
@@ -505,6 +523,61 @@ async fn a_restricted_viewer_gets_no_contact_no_skills_and_no_distance() {
     assert!(!response.text.contains("linkedin.com") && !response.text.contains("@acme.test"));
 }
 
+/// Hides one field and nothing else.
+#[derive(Debug)]
+struct Hides(PiiField);
+
+impl PiiMasker for Hides {
+    fn mask(
+        &self,
+        _viewer: Viewer<'_>,
+        _business_unit: BusinessUnitId,
+        field: PiiField,
+        value: &str,
+    ) -> FieldView {
+        if field == self.0 {
+            FieldView::Masked
+        } else {
+            FieldView::Visible(value.to_owned())
+        }
+    }
+}
+
+#[tokio::test]
+async fn preferences_follow_their_own_field_and_skills_and_distance_the_address() {
+    let (app, acme) = pool_of(1).await;
+    let mut tx = app.pool.begin().await.expect("begin");
+    system_access(&mut tx).await;
+    sqlx::query(
+        "UPDATE talent_profiles SET country_code = 'US', latitude = 37.78, longitude = -122.41,
+             location_source = 'candidate'",
+    )
+    .execute(&mut *tx)
+    .await
+    .expect("a place");
+    tx.commit().await.expect("commit");
+
+    for (field, withheld) in [
+        (PiiField::JobPreferences, vec!["preferences"]),
+        (PiiField::PostalAddress, vec!["matched_skills", "distance"]),
+    ] {
+        let router = app.router_with_masker(Arc::new(Hides(field)));
+
+        let response = search_on(&router, &acme, placed_body()).await;
+
+        assert_eq!(response.status, 200, "{}", response.text);
+        let justification = &response.json()["items"][0]["justification"];
+        for member in ["matched_skills", "distance", "preferences"] {
+            assert_eq!(
+                justification[member].is_null(),
+                withheld.contains(&member),
+                "{field:?} {member}: {justification}"
+            );
+        }
+        assert_eq!(justification["masked_fields"], json!(withheld), "{field:?}");
+    }
+}
+
 fn placed_body() -> Value {
     json!({
         "semantic_text": "",
@@ -702,4 +775,122 @@ async fn a_page_beside_a_bulk_move_does_not_deadlock() {
 
     assert_eq!(response.status, 200, "{}", response.text);
     assert_eq!(response.json()["total"], 2);
+}
+
+#[tokio::test]
+async fn a_word_for_sex_or_age_does_not_search() {
+    let (app, acme) = pool_of(1).await;
+
+    let ignored = search(
+        &app,
+        &acme,
+        &acme.owner_token,
+        json!({ "semantic_text": "engineer male", "filter": {} }),
+    )
+    .await;
+
+    assert_eq!(ignored.status, 200, "{}", ignored.text);
+    let finding = ignored.json()["findings"][0].clone();
+    assert_eq!(finding["code"], "talent_search.protected_term");
+    assert_eq!(finding["category"], "sex_or_gender");
+    assert_eq!(finding["pointer"], "/semantic_text");
+    assert_eq!(finding["excerpt"], "male");
+
+    let alone = search(
+        &app,
+        &acme,
+        &acme.owner_token,
+        json!({ "semantic_text": "mulheres, 2019", "filter": {} }),
+    )
+    .await;
+
+    assert_eq!(alone.status, 422, "{}", alone.text);
+    assert_eq!(
+        alone.json()["errors"][0]["code"],
+        "talent_search.query_blocked"
+    );
+
+    // A chip stays a filter: the words leave the ranked text only.
+    let chip = search(
+        &app,
+        &acme,
+        &acme.owner_token,
+        json!({ "semantic_text": "", "filter": { "skills": [{ "name": "female" }] } }),
+    )
+    .await;
+
+    assert_eq!(chip.status, 200, "{}", chip.text);
+    assert_eq!(chip.json()["total"], 0);
+}
+
+/// Two candidates of the pool, `stated` given `pay` through the API, and the IDs a search with a
+/// yearly USD ceiling returns.
+async fn found_under_a_usd_ceiling(pay: Value) -> (Uuid, Uuid, Vec<Value>) {
+    let (app, acme) = pool_of(0).await;
+    let world = World::attach(
+        app.pool.clone(),
+        acme.id,
+        acme.unit,
+        acme.owner,
+        start_time(),
+    );
+    let stated = world.profile(Profile::default()).await.as_uuid();
+    let unstated = world.profile(Profile::default()).await.as_uuid();
+    let uri = format!(
+        "/v1/business-units/{}/candidates/{stated}",
+        acme.unit.as_uuid()
+    );
+    let changed = call(
+        &app.router,
+        "PATCH",
+        &uri,
+        &acme.owner_token,
+        Some(json!({ "job_preferences": { "desired_pay": pay, "contract_types": [] } })),
+    )
+    .await;
+    assert_eq!(changed.status, 200, "{}", changed.text);
+
+    let response = search(
+        &app,
+        &acme,
+        &acme.owner_token,
+        json!({
+            "semantic_text": "engineer",
+            "filter": {
+                "compensation": { "max_cents": 10_000_000, "currency": "USD", "period": "year" },
+            },
+        }),
+    )
+    .await;
+
+    assert_eq!(response.status, 200, "{}", response.text);
+    let items = response.json()["items"].as_array().expect("items").clone();
+    (stated, unstated, items)
+}
+
+#[tokio::test]
+async fn a_stated_pay_in_another_currency_fails_the_compensation_filter() {
+    let (stated, unstated, items) =
+        found_under_a_usd_ceiling(json!({ "min_cents": 100, "currency": "EUR", "period": "year" }))
+            .await;
+
+    let ids: Vec<&Value> = items.iter().map(|item| &item["candidate"]["id"]).collect();
+    assert_eq!(ids, [&json!(unstated)], "{stated} states EUR");
+}
+
+#[tokio::test]
+async fn an_unstated_pay_passes_the_compensation_filter() {
+    let (stated, unstated, items) = found_under_a_usd_ceiling(
+        json!({ "min_cents": 9_000_000, "currency": "USD", "period": "year" }),
+    )
+    .await;
+
+    let pay_of = |id: Uuid| {
+        items
+            .iter()
+            .find(|item| item["candidate"]["id"] == json!(id))
+            .map(|item| item["justification"]["preferences"]["pay"].clone())
+    };
+    assert_eq!(pay_of(stated), Some(json!("match")));
+    assert_eq!(pay_of(unstated), Some(json!("not_stated")));
 }

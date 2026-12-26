@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -7,9 +7,11 @@ import { useTranslation } from "react-i18next";
 
 import { AuthNotice } from "@/components/auth/auth-card";
 import { Button } from "@/components/ui/button";
+import { isNotSent, onlineWrites } from "@/lib/not-sent";
 import {
   createReviewRequest,
   isPortalSessionChanged,
+  isReviewOutcomeUncertain,
   isSignedOutOfPortal,
   newIdempotencyKey,
   refreshPhoneOverview,
@@ -29,13 +31,20 @@ export function PhoneFiling({
   const navigate = useNavigate();
   const client = useQueryClient();
   const keys = useRef(new Map<Kind, string>());
+  // A request whose answer was lost stays unconfirmed, whatever a later offline attempt does.
+  // One memory per kind: an export that succeeds says nothing about a lost erasure.
+  const [writes] = useState<Record<Kind, ReturnType<typeof onlineWrites>>>(() => ({
+    export: onlineWrites(isReviewOutcomeUncertain),
+    erasure: onlineWrites(isReviewOutcomeUncertain),
+  }));
   const filing = useMutation({
     retry: false,
-    mutationFn: (kind: Kind) => {
-      const key = keys.current.get(kind) ?? newIdempotencyKey();
-      keys.current.set(kind, key);
-      return createReviewRequest({ kind, session_reference: sessionReference }, key);
-    },
+    mutationFn: (kind: Kind) =>
+      writes[kind](() => {
+        const key = keys.current.get(kind) ?? newIdempotencyKey();
+        keys.current.set(kind, key);
+        return createReviewRequest({ kind, session_reference: sessionReference }, key);
+      }),
     onSuccess: (_, kind) => {
       keys.current.delete(kind);
       return refreshPhoneOverview(client);
@@ -74,7 +83,7 @@ export function PhoneFiling({
       {filing.isError && !isPortalSessionChanged(filing.error) && !isSignedOutOfPortal(filing.error) && (
         <div role="alert">
           <AuthNotice testId="phone-file-error" tone="error">
-            {t("privacy.phone.fileError")}
+            {t(isNotSent(filing.error) ? "errors.notSent" : "privacy.phone.fileError")}
           </AuthNotice>
         </div>
       )}

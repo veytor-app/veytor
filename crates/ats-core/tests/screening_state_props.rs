@@ -192,8 +192,13 @@ impl World {
             lock_timeout: LOCK,
             monotonic: &Instant::now,
         };
-        let inputs = self.queue.enqueued.lock().unwrap().clone();
-        for input in inputs {
+        // A delivery may enqueue the next one, which goes in the same pass.
+        let mut next = 0;
+        loop {
+            let Some(input) = self.queue.enqueued.lock().unwrap().get(next).copied() else {
+                break;
+            };
+            next += 1;
             deliver(&self.fixture.pool, &settings, input)
                 .await
                 .expect("deliver");
@@ -346,14 +351,19 @@ impl World {
                 self.deliver_all().await;
             }
             Event::LeaveInFlight => {
+                // As a delivery claims: a question waits for the acknowledgement's final result.
                 self.fixture
                     .run(
-                        "UPDATE messaging_messages SET delivery_status = 'sending',
+                        "UPDATE messaging_messages m SET delivery_status = 'sending',
                              attempts = attempts + 1, claim_token = gen_random_uuid(),
                              claimed_until = now() - interval '1 second',
                              first_claimed_at = coalesce(first_claimed_at, clock_timestamp())
                          WHERE delivery_status = 'pending' AND attempts < 4
-                             AND role IN ('opening', 'question', 'resume')",
+                             AND role IN ('opening', 'question', 'resume')
+                             AND NOT (role = 'question' AND EXISTS (
+                                 SELECT 1 FROM messaging_messages a
+                                 WHERE a.session_id = m.session_id AND a.role = 'consent_ack'
+                                     AND a.delivery_status IN ('pending', 'sending')))",
                     )
                     .await;
             }
@@ -602,6 +612,42 @@ async fn check(world: &World, before: &Snapshot, after: &Snapshot, event: &Event
     }
 }
 
+/// Runs the events in a new world and checks the properties after each one.
+async fn run(kind: ChannelKind, enrolled: bool, events: &[Event]) {
+    let mut world = World::new(kind, enrolled).await;
+    let mut before = world.snapshot().await;
+    for event in events {
+        world.apply(event).await;
+        let after = world.snapshot().await;
+        check(&world, &before, &after, event).await;
+        before = after;
+    }
+}
+
+/// A question is not claimed while the acknowledgement of the choice is outstanding, so it cannot
+/// be in flight when the window closes and a reminder takes its place.
+#[tokio::test]
+async fn a_closed_window_before_the_acknowledgement_asks_the_first_question_once() {
+    let reply = |button| Event::Reply {
+        say: Say::One,
+        button,
+        context: None,
+        stale: false,
+    };
+    let events = [
+        Event::Deliver,
+        reply(true),
+        Event::LeaveInFlight,
+        Event::CloseWindow,
+        Event::Deliver,
+        reply(false),
+        Event::RunTurns,
+    ];
+    for enrolled in [false, true] {
+        run(ChannelKind::Whatsapp, enrolled, &events).await;
+    }
+}
+
 #[test]
 fn any_sequence_of_events_keeps_the_session_properties() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -616,16 +662,7 @@ fn any_sequence_of_events_keeps_the_session_properties() {
         prop::collection::vec(event(), 0..100),
     );
     let result = runner.run(&strategy, |(kind, enrolled, events)| {
-        runtime.block_on(async {
-            let mut world = World::new(kind, enrolled).await;
-            let mut before = world.snapshot().await;
-            for event in &events {
-                world.apply(event).await;
-                let after = world.snapshot().await;
-                check(&world, &before, &after, event).await;
-                before = after;
-            }
-        });
+        runtime.block_on(run(kind, enrolled, &events));
         Ok(())
     });
     if let Err(error) = result {

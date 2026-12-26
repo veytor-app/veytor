@@ -12,22 +12,27 @@
 //!
 //! Security events are logged with IDs only: never an organization slug, an email, or a token.
 
+use ats_core::privacy::ai_audit::{AiEvaluationSummary, EvaluationCursor};
 use ats_core::resumes::hooks::Hooks;
 use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
 
 use ats_core::auth::link_token::LinkToken;
 use ats_core::auth::validate;
 use ats_core::country_packs::{NoticeKind, NoticeLocale, Purpose};
 use ats_core::db::DbError;
-use ats_core::ids::ConsentId;
+use ats_core::email::EmailError;
+use ats_core::ids::{CandidateId, ConsentId, OrganizationId, PortalLinkId};
 use ats_core::portal::PortalAccess;
 use ats_core::portal::consents::{self, ConsentError, ConsentRequest, Decision, Receipt};
+use ats_core::portal::email_intents;
 use ats_core::portal::emails::{self, PortalEmail, PortalEmailKind};
 use ats_core::portal::links::{self, LinkRequest, RedeemError};
 use ats_core::portal::overview::{self, PortalOverview};
 use ats_core::portal::throttle::PortalLinkThrottle;
 use ats_core::portal::{message_domain, open_path};
-use ats_core::privacy::audit::{LinkReason, TraceId};
+use ats_core::privacy::audit::TraceId;
 use ats_core::privacy::consents::{ConsentState, ConsentStatus};
 use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, SET_COOKIE};
@@ -35,7 +40,10 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -325,6 +333,9 @@ pub struct PortalMe {
     pub consents: PortalConsents,
     /// The AI evaluations of the candidate's data, newest first. `null` in a phone session.
     pub ai_evaluations: Option<Vec<PortalAiEvaluation>>,
+    /// Passed to `GET /v1/portal/ai-evaluations` to read the evaluations older than the latest
+    /// 50 above. `null` when there are none, and in a phone session.
+    pub ai_evaluations_next_cursor: Option<String>,
     /// Privacy requests of the signed-in candidate.
     pub requests: Vec<PortalPrivacyRequest>,
 }
@@ -389,21 +400,11 @@ pub(crate) fn portal_me(overview: PortalOverview, session_reference: String) -> 
             interview_recording: consent(Purpose::InterviewRecording),
             talent_pool: consent(Purpose::TalentPool),
         },
-        ai_evaluations: overview.ai_evaluations.as_ref().map(|evaluations| {
-            evaluations
-                .iter()
-                .filter_map(|evaluation| {
-                    Some(PortalAiEvaluation {
-                        id: evaluation.id.as_uuid(),
-                        occurred_at: evaluation.occurred_at.to_string(),
-                        purpose: evaluation.purpose?.into(),
-                        feature: evaluation.feature.clone(),
-                        provider: evaluation.provider.clone(),
-                        model: evaluation.model.clone(),
-                    })
-                })
-                .collect()
-        }),
+        ai_evaluations: overview
+            .ai_evaluations
+            .as_ref()
+            .map(|evaluations| evaluations.iter().filter_map(evaluation_body).collect()),
+        ai_evaluations_next_cursor: overview.ai_evaluations_next.map(EvaluationCursor::encode),
         requests: overview
             .requests
             .into_iter()
@@ -453,8 +454,13 @@ impl<S: Send + Sync> FromRequestParts<S> for NoAuthorization {
     }
 }
 
-/// The longest the audit row of an emailed link waits for portal capacity.
-const RECORD_ADMISSION_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+/// A permit of the link work, or `None` when none is free within `wait`.
+async fn admit_link_work(gate: &Arc<Semaphore>, wait: Duration) -> Option<OwnedSemaphorePermit> {
+    tokio::time::timeout(wait, gate.clone().acquire_owned())
+        .await
+        .ok()?
+        .ok()
+}
 
 /// Request a privacy portal link.
 ///
@@ -507,11 +513,11 @@ pub async fn request_portal_link(
             })
         })
         .transpose()?;
-    let now = state.clock.now();
-    // Admission comes before the first pool connection, also for the detached work below, so a
+    // Admission comes before the first pool connection, so a
     // burst of link requests cannot take the connections unrelated requests need. The answer to
     // "no capacity" does not depend on the account, so the uniform `202` is not weakened.
-    let admission = admit_portal_request(&state)?;
+    let admission = admit_portal_request(&state).await?;
+    let now = state.clock.now();
     if let Err(retry_after) = PortalLinkThrottle::new(state.pool.clone())
         .take_ip(client_ip, now)
         .await?
@@ -526,6 +532,9 @@ pub async fn request_portal_link(
         );
         return Err(ApiError::RateLimited { retry_after });
     }
+    // The public gate ends with the public part of the request: how long the work below takes
+    // depends on the account.
+    drop(admission);
     let Some(email) = email else {
         tracing::info!(
             event = "portal.link.requested",
@@ -549,9 +558,21 @@ pub async fn request_portal_link(
     let keys = state.digest_keys.clone();
     let slug = request.organization_slug;
     let audit_trace = audit_trace_id(&request_id);
-    let admission_gate = state.portal_admission.clone();
+    let gate = state.link_work_admission.clone();
+    let wait = state.link_work_wait;
     // Everything that depends on the account happens after the response (decision B1).
+    let tasks = state.background.clone();
+    let shutdown = state.live.shutdown_handle();
     state.background.spawn(async move {
+        let Some(admission) = admit_link_work(&gate, wait).await else {
+            tracing::warn!(
+                event = "portal.link.requested",
+                outcome = "overloaded",
+                trace_id = trace,
+                "security event"
+            );
+            return;
+        };
         let domain = message_domain(&origin);
         let stored = links::request(&pool, &keys, &slug, &email, now, &domain).await;
         // Email delivery runs outside the candidate-lock transaction and holds no capacity.
@@ -591,7 +612,7 @@ pub async fn request_portal_link(
             let url = link
                 .token
                 .link(&origin, &open_path(&recipient.organization_slug));
-            let sent = match emails::build(&PortalEmail {
+            let built = emails::build(&PortalEmail {
                 kind: PortalEmailKind::Link,
                 link_id: link.link_id,
                 to: &recipient.email,
@@ -602,11 +623,12 @@ pub async fn request_portal_link(
                 expires_at: link.expires_at,
                 notice: None,
                 message_id: &link.message_id,
-            }) {
+            });
+            let sent = match built {
                 Ok(email) => sender.send(email).await.map(|_| ()),
                 Err(err) => Err(err),
             };
-            if let Err(err) = sent {
+            if let Err(err) = &sent {
                 tracing::warn!(
                     event = "portal.link.requested",
                     outcome = err.kind(),
@@ -615,42 +637,106 @@ pub async fn request_portal_link(
                     trace_id = trace,
                     "security event"
                 );
-                continue;
-            }
-            // The row is part of the spec (one per candidate actually emailed), so wait for
-            // capacity within a bound instead of dropping it when the gate is momentarily full.
-            let recorded = match tokio::time::timeout(
-                RECORD_ADMISSION_WAIT,
-                admission_gate.clone().acquire_owned(),
-            )
-            .await
-            {
-                Ok(Ok(_admission)) => {
-                    links::record_sent(
-                        &pool,
-                        recipient.organization_id,
-                        recipient.business_unit_id,
-                        recipient.candidate_id,
-                        link.link_id,
-                        LinkReason::SignIn,
-                        now,
-                        audit_trace.clone(),
-                    )
-                    .await
+                // The provider's reply was lost, so the email may have left: the intent stays,
+                // and the sweep records the outcome as unknown.
+                if matches!(err, EmailError::Unavailable) {
+                    continue;
                 }
-                _ => Err(DbError::Unavailable(sqlx::Error::PoolTimedOut)),
+            }
+            let record = LinkRecord {
+                pool: pool.clone(),
+                gate: gate.clone(),
+                organization: recipient.organization_id,
+                candidate: recipient.candidate_id,
+                link: link.link_id,
+                sent: sent.is_ok(),
+                now,
+                trace: trace.clone(),
+                audit_trace: audit_trace.clone(),
+                shutdown: shutdown.clone(),
             };
-            tracing::info!(
-                event = "portal.link.requested",
-                outcome = if recorded.is_ok() { "sent" } else { "sent_not_recorded" },
-                organization_id = %recipient.organization_id,
-                candidate_id = %recipient.candidate_id,
-                trace_id = trace,
-                "security event"
-            );
+            // Its own task, so a slow database does not hold back the next candidate's email.
+            tasks.spawn(record.write());
         }
     });
     Ok(StatusCode::ACCEPTED)
+}
+
+/// How often a record the database refused is tried again, after 1, 2, 4, … seconds.
+const LINK_RECORD_RETRIES: u32 = 6;
+
+/// What the provider answered for one link's email, still to be written down.
+struct LinkRecord {
+    pool: PgPool,
+    gate: Arc<Semaphore>,
+    organization: OrganizationId,
+    candidate: CandidateId,
+    link: PortalLinkId,
+    sent: bool,
+    now: Timestamp,
+    trace: String,
+    audit_trace: Option<TraceId>,
+    /// Turns `true` once the server is asked to stop.
+    shutdown: watch::Receiver<bool>,
+}
+
+impl LinkRecord {
+    /// Waits for capacity however long it takes: the answer is known only here, and the row is
+    /// part of the spec (one per candidate actually emailed). If this process ends first, the
+    /// sweep records the outcome as unknown.
+    ///
+    /// A server that is stopping does not wait to try again: after the request to stop, one
+    /// more attempt is made, and the intent is left to the sweep.
+    async fn write(mut self) {
+        for attempt in 0..=LINK_RECORD_RETRIES {
+            // The gate is never closed.
+            let Ok(_admission) = self.gate.acquire().await else {
+                return;
+            };
+            let last = attempt == LINK_RECORD_RETRIES || *self.shutdown.borrow();
+            let written = if self.sent {
+                email_intents::record_link_sent(
+                    &self.pool,
+                    self.organization,
+                    self.link,
+                    self.now,
+                    self.audit_trace.clone(),
+                )
+                .await
+            } else {
+                email_intents::drop_link_send(&self.pool, self.organization, self.link, self.now)
+                    .await
+            };
+            drop(_admission);
+            if written.is_ok() {
+                if self.sent {
+                    self.log("sent");
+                }
+                return;
+            }
+            if last {
+                break;
+            }
+            tokio::select! {
+                () = tokio::time::sleep(Duration::from_secs(1 << attempt)) => {}
+                true = async { self.shutdown.wait_for(|stop| *stop).await.is_ok() } => {}
+            }
+        }
+        if self.sent {
+            self.log("sent_not_recorded");
+        }
+    }
+
+    fn log(&self, outcome: &'static str) {
+        tracing::info!(
+            event = "portal.link.requested",
+            outcome,
+            organization_id = %self.organization,
+            candidate_id = %self.candidate,
+            trace_id = self.trace,
+            "security event"
+        );
+    }
 }
 
 /// Open a privacy portal session with a link.
@@ -688,7 +774,7 @@ pub async fn create_portal_session(
 ) -> Result<Response, ApiError> {
     let trace = trace_id(&request_id).to_owned();
     let token = LinkToken::parse(&request.token).ok_or(ApiError::InvalidToken)?;
-    let _admission = admit_portal_request(&state)?;
+    let _admission = admit_portal_request(&state).await?;
     let redeemed = links::redeem(
         &state.pool,
         &state.digest_keys,
@@ -786,7 +872,7 @@ pub async fn delete_current_portal_session(
     let keyed = headers.contains_key(AUTHORIZATION);
     let portal = portal_token(&headers).filter(|_| !keyed);
     let confirmation = confirmation_token(&headers).filter(|_| !keyed);
-    let _admission = admit_portal_request(&state)?;
+    let _admission = admit_portal_request(&state).await?;
     let ended = ats_core::fast_apply::session::sign_out(
         &state.pool,
         portal.as_ref(),
@@ -866,6 +952,80 @@ pub async fn get_portal_me(
     .ok_or(ApiError::Unauthenticated)?;
     tx.commit().await?;
     Ok(Json(portal_me(me, ctx.principal.session_id.to_string())))
+}
+
+fn evaluation_body(evaluation: &AiEvaluationSummary) -> Option<PortalAiEvaluation> {
+    Some(PortalAiEvaluation {
+        id: evaluation.id.as_uuid(),
+        occurred_at: evaluation.occurred_at.to_string(),
+        purpose: evaluation.purpose?.into(),
+        feature: evaluation.feature.clone(),
+        provider: evaluation.provider.clone(),
+        model: evaluation.model.clone(),
+    })
+}
+
+/// The most entries one page of AI evaluations holds.
+const MAX_EVALUATIONS: u32 = 100;
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct PortalEvaluationsQuery {
+    /// `next_cursor` of the page before, or `ai_evaluations_next_cursor` of the overview.
+    pub cursor: Option<String>,
+    /// 1 to 100; 50 without it.
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct PortalAiEvaluationList {
+    /// Newest first.
+    pub items: Vec<PortalAiEvaluation>,
+    /// `null` on the last page.
+    pub next_cursor: Option<String>,
+}
+
+/// List the signed-in candidate's AI evaluations, newest first.
+///
+/// Needs a portal session opened by an email link: a phone session reads no evaluation.
+#[utoipa::path(
+    get,
+    path = "/v1/portal/ai-evaluations",
+    tag = "portal",
+    operation_id = "listPortalAiEvaluations",
+    params(PortalEvaluationsQuery),
+    responses(
+        (status = 200, description = "One page of the candidate's AI evaluations.", body = PortalAiEvaluationList),
+        (status = 400, description = "Malformed Request: the cursor or the limit is not valid.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "A valid portal session is required.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Identity Check Required: the session was opened by a phone code.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn list_portal_ai_evaluations(
+    State(state): State<AppState>,
+    session: PortalSession,
+    Query(query): Query<PortalEvaluationsQuery>,
+) -> Result<Json<PortalAiEvaluationList>, ApiError> {
+    let ctx = session.admit(&state).await?;
+    ctx.require_link_session()?;
+    let limit = query.limit.unwrap_or(overview::LATEST_EVALUATIONS);
+    if !(1..=MAX_EVALUATIONS).contains(&limit) {
+        return Err(ApiError::MalformedRequest);
+    }
+    let after = query
+        .cursor
+        .as_deref()
+        .map(|text| EvaluationCursor::decode(text).ok_or(ApiError::MalformedRequest))
+        .transpose()?;
+    let mut tx = ctx.tenant_tx(PortalAccess::Read).await?;
+    let now = state.clock.now();
+    let page = overview::evaluations(&mut tx, &ctx.principal, now, after, limit).await?;
+    tx.commit().await?;
+    Ok(Json(PortalAiEvaluationList {
+        items: page.items.iter().filter_map(evaluation_body).collect(),
+        next_cursor: page.next.map(EvaluationCursor::encode),
+    }))
 }
 
 /// Grant or withdraw.
@@ -1004,7 +1164,7 @@ fn purpose(raw: &str) -> Result<Purpose, ApiError> {
         (status = 409, description = "Portal Session Changed: the reference belongs to a different session. Notice Changed: the grant names a notice version or hash that is not the current one. Erasure Scheduled: a grant while the candidate's erasure is scheduled behind a legal hold.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 410, description = "Candidate Anonymized: the candidate's personal data was erased.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed: a field is missing, unknown, or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable. For `service-unavailable` the candidate's record stayed locked by another change, or too many portal requests are in progress: nothing was done; retry the request. For `outcome-unknown` the connection was lost while saving: the decision may be saved. Do not repeat the request blindly; read the current consent state (`GET /v1/portal/me`) and decide again.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn put_portal_consent(
@@ -1064,7 +1224,9 @@ pub async fn put_portal_consent(
         }
         None => None,
     };
-    tx.commit().await?;
+    // A lost acknowledgment leaves the decision saved or not: a repeated grant could undo a
+    // later withdrawal, so this must not invite a retry.
+    tx.commit().await.map_err(ApiError::commit_failed)?;
     if outcome.written {
         tracing::info!(
             event = "portal.consent.changed",

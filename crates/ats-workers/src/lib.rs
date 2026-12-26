@@ -5,14 +5,17 @@
 //! `underway` schema that [`ats_core::db::migrate`] creates. They wait on PostgreSQL notifications for new tasks and stop
 //! when [`Workers::shutdown`] is called (REL-03). Inside Underway, each worker also re-checks the
 //! queue once a minute in case it missed a notification, and a scheduler loop per queue enqueues
-//! cron-scheduled tasks; Veytor adds no polling loop of its own.
+//! cron-scheduled tasks; Veytor adds no polling loop of its own. A worker or scheduler that ends on
+//! its own, for example on a lost database connection, starts again after a backoff.
 
 pub mod extraction;
 pub mod fast_apply_jobs;
 pub mod offers;
+pub mod queue_upkeep;
 pub mod resume_jobs;
 pub mod screening;
 pub mod stage_entry;
+mod supervisor;
 pub mod talent_jobs;
 pub mod webhook_transport;
 pub mod webhooks;
@@ -22,6 +25,7 @@ use std::sync::Arc;
 use ats_core::ai::{Clock, PgUsageStore, SystemClock};
 use ats_core::candidates::identity::{DigestKeys, KeyError};
 use ats_core::fast_apply::delivery::ConfirmationMail;
+use ats_core::portal::email_intents::{self, Confirmations};
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::{
     self as privacy_jobs, DEFAULT_RETENTION_SWEEP_SCHEDULE, DELETE_DUE_OBJECTS_JOB,
@@ -36,8 +40,11 @@ use ats_core::storage::ObjectStore;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use underway::job::JobHandle;
+use tokio::sync::watch;
 use underway::{Job, To, ZonedSchedule};
+
+pub use supervisor::RestartPolicy;
+use supervisor::Supervisor;
 
 /// Queue name of the job that does nothing. It proves the queue works end to end.
 pub const NOOP_JOB: &str = "system.noop";
@@ -210,17 +217,23 @@ pub const PIPELINE_EVENTS_SWEEP_SCHEDULE: &str = "0 * * * * *[UTC]";
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SweepPipelineEvents {}
 
-/// The [`PIPELINE_EVENTS_SWEEP_JOB`] job: runs [`ats_core::pipeline::events::sweep`].
+/// The [`PIPELINE_EVENTS_SWEEP_JOB`] job: runs [`ats_core::pipeline::events::sweep`], then
+/// [`ats_core::portal::email_intents::sweep`], which shares its every-minute schedule so that it
+/// holds no connections of its own.
 pub type SweepPipelineEventsJob = Job<SweepPipelineEvents, ()>;
 
-/// Builds [`PIPELINE_EVENTS_SWEEP_JOB`] on `pool`.
+/// Builds [`PIPELINE_EVENTS_SWEEP_JOB`] on `pool`. `notices` is what confirmations still owed
+/// are sent with: without it they wait.
 pub async fn sweep_pipeline_events_job(
     pool: PgPool,
+    clock: Arc<dyn Clock>,
+    notices: Option<Dispatcher>,
 ) -> Result<SweepPipelineEventsJob, WorkerError> {
     let sweep_pool = pool.clone();
     Ok(Job::builder()
         .step(move |_cx, SweepPipelineEvents {}| {
             let pool = sweep_pool.clone();
+            let (clock, notices) = (clock.clone(), notices.clone());
             async move {
                 ats_core::pipeline::events::sweep(&pool)
                     .await
@@ -229,10 +242,73 @@ pub async fn sweep_pipeline_events_job(
                             "sweeping pipeline events failed".to_owned(),
                         )
                     })?;
+                let confirmations = notices.as_ref().map(|notices| Confirmations {
+                    keys: &notices.keys,
+                    sender: notices.sender.as_ref(),
+                    public_origin: &notices.public_origin,
+                });
+                email_intents::sweep(
+                    &pool,
+                    confirmations.as_ref(),
+                    clock.as_ref(),
+                    email_intents::SWEEP_SENDS_FOR,
+                )
+                .await
+                .map_err(|_| {
+                    underway::task::Error::Retryable(
+                        "settling portal email intents failed".to_owned(),
+                    )
+                })?;
                 To::done()
             }
         })
         .name(PIPELINE_EVENTS_SWEEP_JOB)
+        .pool(pool)
+        .build()
+        .await?)
+}
+
+/// Queue name of the job that checks the address of resumes that nothing has checked yet (ADR
+/// 0016 A11).
+pub const RECORD_ADDRESSES_JOB: &str = "matching.record_addresses";
+
+/// When [`RECORD_ADDRESSES_JOB`] runs: every minute, in UTC.
+pub const RECORD_ADDRESSES_SCHEDULE: &str = "30 * * * * *[UTC]";
+
+/// The most candidates one run of [`RECORD_ADDRESSES_JOB`] checks.
+pub const RECORD_ADDRESSES_BATCH: u16 = 500;
+
+/// Input of [`RECORD_ADDRESSES_JOB`]. It carries no data.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordAddresses {}
+
+/// The [`RECORD_ADDRESSES_JOB`] job: runs
+/// [`ats_core::resumes::location::record_unchecked_addresses`].
+pub type RecordAddressesJob = Job<RecordAddresses, ()>;
+
+/// Builds [`RECORD_ADDRESSES_JOB`] on `pool`.
+pub async fn record_addresses_job(
+    pool: PgPool,
+    keys: DigestKeys,
+) -> Result<RecordAddressesJob, WorkerError> {
+    let record_pool = pool.clone();
+    Ok(Job::builder()
+        .step(move |_cx, RecordAddresses {}| {
+            let (pool, keys) = (record_pool.clone(), keys.clone());
+            async move {
+                ats_core::resumes::location::record_unchecked_addresses(
+                    &pool,
+                    &keys,
+                    RECORD_ADDRESSES_BATCH,
+                )
+                .await
+                .map_err(|_| {
+                    underway::task::Error::Retryable("checking resume addresses failed".to_owned())
+                })?;
+                To::done()
+            }
+        })
+        .name(RECORD_ADDRESSES_JOB)
         .pool(pool)
         .build()
         .await?)
@@ -307,6 +383,8 @@ pub struct WorkerSettings {
     pub resumes: Option<resume_jobs::ResumeSettings>,
     /// The talent index jobs.
     pub talent: talent_jobs::TalentSettings,
+    /// When a worker or scheduler that ended starts again.
+    pub restart: RestartPolicy,
 }
 
 impl std::fmt::Debug for WorkerSettings {
@@ -337,23 +415,47 @@ impl WorkerSettings {
             webhooks: None,
             resumes: None,
             talent: talent_jobs::TalentSettings::default(),
+            restart: RestartPolicy::default(),
             retention_sweep: retention_sweep_schedule(DEFAULT_RETENTION_SWEEP_SCHEDULE)
                 .expect("the default retention sweep schedule parses"),
         }
     }
 }
 
-/// The connections the started jobs hold while idle: two notification listeners per job's
-/// worker (up to 29 jobs), and an advisory lock and a listener per scheduler of a scheduled job (12).
-/// And the connection each running talent refresh holds, idle, while the provider answers.
-pub const IDLE_CONNECTIONS: u32 = 2 * 29 + 2 * 12 + talent_jobs::REFRESH_CONCURRENCY as u32;
+/// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
+pub const JOB_WORKERS: u32 = 42;
 
-/// The size of the workers' own pool: the idle connections, and as many again as the API's
-/// default pool for the tasks that run.
-pub const POOL_CONNECTIONS: u32 =
-    IDLE_CONNECTIONS + ats_core::config::DatabaseSettings::DEFAULT_MAX_CONNECTIONS;
+/// The jobs that also have a schedule, and so a running scheduler.
+pub const SCHEDULERS: u32 = 18;
 
-// A running resume task holds two connections of the workers' pool. Some stay for the other jobs.
+/// The connections the started jobs hold while idle: one notification listener per job's
+/// worker, and an advisory lock and a listener per scheduler.
+pub const IDLE_CONNECTIONS: u32 = JOB_WORKERS + 2 * SCHEDULERS;
+
+/// The connections the fit jobs hold while all their tasks run, two for each task: the evaluation
+/// and the re-score of one application run at the evaluation concurrency, the explanation at its
+/// own, and the job re-evaluation, the job re-score, its recovery and the organization re-score at
+/// the re-evaluation concurrency.
+const FIT_CONNECTIONS: u32 = 2
+    * (2 * resume_jobs::EVALUATION_CONCURRENCY
+        + resume_jobs::EXPLANATION_CONCURRENCY
+        + 4 * resume_jobs::REEVALUATION_CONCURRENCY) as u32;
+
+/// The connections the talent refreshes hold while all their tasks run, two for each task: one
+/// stays with the task while the provider answers, one serves its transactions.
+const TALENT_CONNECTIONS: u32 = 2 * talent_jobs::REFRESH_CONCURRENCY as u32;
+
+/// The size of the workers' own pool: the idle connections, as many again as the API's default
+/// pool for the tasks that run, and those of the fit jobs and the talent refreshes, so they take
+/// none from the others.
+pub const POOL_CONNECTIONS: u32 = IDLE_CONNECTIONS
+    + ats_core::config::DatabaseSettings::DEFAULT_MAX_CONNECTIONS
+    + FIT_CONNECTIONS
+    + TALENT_CONNECTIONS;
+
+// A running resume task holds two connections of the workers' pool. Some of the spare ones stay
+// for the other jobs. The fit jobs and the talent refreshes have their own
+// shares above.
 const _: () = assert!(
     2 * (resume_jobs::PARSE_CONCURRENCY + resume_jobs::PURGE_CONCURRENCY)
         < ats_core::config::DatabaseSettings::DEFAULT_MAX_CONNECTIONS as usize
@@ -371,13 +473,13 @@ pub struct Workers {
     enqueue_due_deletions: EnqueueDueDeletionsJob,
     pipeline_events_sweep: SweepPipelineEventsJob,
     pipeline_counts_fold: FoldPipelineCountsJob,
+    record_addresses: RecordAddressesJob,
     deliver_notice: Option<privacy_jobs::DeliverNoticeJob>,
     stage_entry: Option<stage_entry::StageEntryJob>,
     screening: Option<screening::ScreeningJobs>,
     webhook_queue: webhooks::DispatchQueue,
+    supervisor: Supervisor,
     resumes: Option<resume_jobs::ResumeWorkers>,
-    handles: Vec<JobHandle>,
-    capped: Vec<resume_jobs::CappedWorker>,
 }
 
 impl std::fmt::Debug for Workers {
@@ -396,20 +498,23 @@ impl std::fmt::Debug for Workers {
                     ENQUEUE_DUE_DELETIONS_JOB,
                     PIPELINE_EVENTS_SWEEP_JOB,
                     PIPELINE_COUNTS_FOLD_JOB,
+                    RECORD_ADDRESSES_JOB,
                     fast_apply_jobs::UPLOAD_SWEEP_JOB,
                     fast_apply_jobs::CONFIRMATION_EMAIL_JOB,
                     ats_core::queue::PARSE_RESUME_QUEUE,
                     ats_core::queue::PURGE_AI_DERIVED_QUEUE,
+                    ats_core::queue::RECOVER_RESUMES_QUEUE,
                 ],
             )
-            .field("running", &(self.handles.len() + self.capped.len()))
+            .field("running", &self.supervisor.jobs().len())
             .finish()
     }
 }
 
 impl Workers {
     /// Builds every job, records each job's schedule, and starts its worker (and, for a
-    /// scheduled job, its scheduler) on `pool`. The database must be migrated.
+    /// scheduled job, its scheduler) on `pool`. The database must be migrated. A worker or
+    /// scheduler that ends on its own starts again ([`WorkerSettings::restart`]).
     pub async fn start(pool: PgPool, digest_keys: DigestKeys) -> Result<Self, WorkerError> {
         Self::start_with(pool, WorkerSettings::new(digest_keys)).await
     }
@@ -449,6 +554,7 @@ impl Workers {
             dispatcher.keys.check_database(&pool).await?;
         }
         let workers_pool = pool.clone();
+        let mut supervisor = Supervisor::new(settings.restart);
         let noop = noop_job(pool.clone()).await?;
         let purge_rate_windows =
             purge_rate_windows_job(pool.clone(), settings.clock.clone()).await?;
@@ -458,7 +564,12 @@ impl Workers {
         purge_rate_windows
             .schedule(&schedule, &PurgeRateWindows {})
             .await?;
-        let pipeline_events_sweep = sweep_pipeline_events_job(pool.clone()).await?;
+        let pipeline_events_sweep = sweep_pipeline_events_job(
+            pool.clone(),
+            settings.clock.clone(),
+            settings.notice_dispatcher.clone(),
+        )
+        .await?;
         let every_minute: ZonedSchedule = PIPELINE_EVENTS_SWEEP_SCHEDULE
             .parse()
             .map_err(|_| WorkerError::Schedule)?;
@@ -472,6 +583,21 @@ impl Workers {
         pipeline_counts_fold
             .schedule(&fold_schedule, &FoldPipelineCounts {})
             .await?;
+        let record_addresses =
+            record_addresses_job(pool.clone(), settings.digest_keys.clone()).await?;
+        let record_schedule: ZonedSchedule = RECORD_ADDRESSES_SCHEDULE
+            .parse()
+            .map_err(|_| WorkerError::Schedule)?;
+        record_addresses
+            .schedule(&record_schedule, &RecordAddresses {})
+            .await?;
+        let queue_upkeep = queue_upkeep::queue_upkeep_job(pool.clone()).await?;
+        let upkeep_schedule: ZonedSchedule = queue_upkeep::QUEUE_UPKEEP_SCHEDULE
+            .parse()
+            .map_err(|_| WorkerError::Schedule)?;
+        queue_upkeep
+            .schedule(&upkeep_schedule, &queue_upkeep::UpkeepQueue {})
+            .await?;
         let delete_objects =
             privacy_jobs::delete_objects_job(pool.clone(), settings.storage.clone()).await?;
         let upload_sweep = settings
@@ -479,6 +605,7 @@ impl Workers {
             .clone()
             .map(|store| (store, settings.clock.clone()));
         let resume_store = (settings.storage.clone(), settings.clock.clone());
+        let sweep_clock = settings.clock.clone();
         let delete_due_objects = privacy_jobs::delete_due_objects_job(
             pool.clone(),
             settings.storage,
@@ -529,19 +656,27 @@ impl Workers {
                 let queue =
                     stage_entry::StageEntryJob::build(workers_pool.clone(), settings.clone())
                         .await?;
-                let recovery =
-                    stage_entry::start_recovery(workers_pool.clone(), queue.clone(), settings)
-                        .await?;
-                Some((queue, recovery))
+                stage_entry::add_recovery(
+                    &mut supervisor,
+                    workers_pool.clone(),
+                    queue.clone(),
+                    settings,
+                )
+                .await?;
+                queue.supervise(&mut supervisor);
+                Some(queue)
             }
             None => None,
         };
         let digest_keys = settings.digest_keys.clone();
         let screening = match settings.screening {
-            Some(settings) => Some(
-                screening::ScreeningJobs::build(workers_pool.clone(), settings, digest_keys)
-                    .await?,
-            ),
+            Some(settings) => {
+                let jobs =
+                    screening::ScreeningJobs::build(workers_pool.clone(), settings, digest_keys)
+                        .await?;
+                jobs.supervise(&mut supervisor);
+                Some(jobs)
+            }
             None => None,
         };
         let resumes = match settings.resumes {
@@ -551,16 +686,26 @@ impl Workers {
                 let jobs_pool = workers_pool.clone();
                 Some(
                     resume_jobs::ResumeWorkers::build(workers_pool.clone(), move |queue| {
-                        ats_core::resumes::job::ResumeJobs {
+                        let fit = ats_core::fit::job::FitJobs {
+                            pool: jobs_pool.clone(),
+                            keys: keys.clone(),
+                            gateway: resumes.gateway.clone(),
+                            queue: queue.clone(),
+                            clock: clock.clone(),
+                            lock_timeout: resumes.lock_timeout,
+                        };
+                        let jobs = ats_core::resumes::job::ResumeJobs {
                             pool: jobs_pool,
                             keys,
                             gateway: resumes.gateway,
                             store,
                             extractor: resumes.extractor,
+                            images: resumes.images,
                             queue,
                             clock,
                             lock_timeout: resumes.lock_timeout,
-                        }
+                        };
+                        (jobs, fit)
                     })
                     .await?,
                 )
@@ -575,63 +720,66 @@ impl Workers {
         )
         .await?;
         talent.start_backfills().await;
-        let upload_sweep = match upload_sweep {
-            Some((store, clock)) => {
-                Some(fast_apply_jobs::start_upload_sweep(pool.clone(), store, clock).await?)
-            }
-            None => None,
-        };
-        let confirmation_email = match settings.confirmation_mail {
-            Some(mail) => {
-                Some(fast_apply_jobs::start_confirmation_email(pool.clone(), mail).await?)
-            }
-            None => None,
-        };
-        let offer_email = match settings.offer_mail {
-            Some(mail) => Some(offers::start(pool.clone(), mail).await?),
-            None => None,
-        };
+        talent.supervise(&mut supervisor);
+        if let Some(resumes) = &resumes {
+            resumes.supervise(&mut supervisor);
+            resume_jobs::add_rescore_sweep(
+                &mut supervisor,
+                workers_pool.clone(),
+                resumes.queues().clone(),
+                sweep_clock,
+            )
+            .await?;
+            resume_jobs::add_digest_sweep(
+                &mut supervisor,
+                workers_pool.clone(),
+                resumes.queues().clone(),
+            )
+            .await?;
+        }
+        if let Some((store, clock)) = upload_sweep {
+            fast_apply_jobs::add_upload_sweep(&mut supervisor, pool.clone(), store, clock).await?;
+        }
+        if let Some(mail) = settings.confirmation_mail {
+            fast_apply_jobs::add_confirmation_email(&mut supervisor, pool.clone(), mail).await?;
+        }
+        if let Some(mail) = settings.offer_mail {
+            offers::add_recovery(
+                &mut supervisor,
+                pool.clone(),
+                settings.clock.clone(),
+                mail.lock_timeout,
+            )
+            .await?;
+            offers::add(&mut supervisor, pool.clone(), mail).await?;
+        }
         let webhook_queue = webhooks::DispatchQueue::build(pool.clone()).await?;
-        let webhook_handles = match settings.webhooks {
-            Some(webhooks) => {
-                Some(webhooks::start(pool, webhooks, settings.clock, webhook_queue.clone()).await?)
-            }
-            None => None,
-        };
-        let mut handles = vec![
-            noop.start(),
-            purge_rate_windows.start(),
-            delete_objects.start(),
-            sweep_organization.start(),
-            recover_key_notices.start(),
-            retention_sweep.start(),
-            delete_due_objects.start(),
-            enqueue_due_deletions.start(),
-            pipeline_events_sweep.start(),
-            pipeline_counts_fold.start(),
-        ];
+        if let Some(webhooks) = settings.webhooks {
+            webhooks::add(
+                &mut supervisor,
+                pool.clone(),
+                webhooks,
+                settings.clock,
+                webhook_queue.clone(),
+            )
+            .await?;
+        }
+        supervisor.add(NOOP_JOB, &noop);
+        supervisor.add(queue_upkeep::QUEUE_UPKEEP_JOB, &queue_upkeep);
+        supervisor.add(PURGE_RATE_WINDOWS_JOB, &purge_rate_windows);
+        supervisor.add(DELETE_OBJECTS_JOB, &delete_objects);
+        supervisor.add(SWEEP_ORGANIZATION_JOB, &sweep_organization);
+        supervisor.add(privacy_jobs::RECOVER_KEY_NOTICES_JOB, &recover_key_notices);
+        supervisor.add(RETENTION_SWEEP_JOB, &retention_sweep);
+        supervisor.add(DELETE_DUE_OBJECTS_JOB, &delete_due_objects);
+        supervisor.add(ENQUEUE_DUE_DELETIONS_JOB, &enqueue_due_deletions);
+        supervisor.add(PIPELINE_EVENTS_SWEEP_JOB, &pipeline_events_sweep);
+        supervisor.add(PIPELINE_COUNTS_FOLD_JOB, &pipeline_counts_fold);
+        supervisor.add(RECORD_ADDRESSES_JOB, &record_addresses);
         if let Some(job) = &deliver_notice {
-            handles.push(job.start());
+            supervisor.add(privacy_jobs::DELIVER_NOTICE_JOB, job);
         }
-        handles.extend(upload_sweep);
-        handles.extend(confirmation_email);
-        handles.extend(offer_email);
-        let stage_entry = stage_entry.map(|(queue, recovery)| {
-            handles.push(queue.start());
-            handles.push(recovery);
-            queue
-        });
-        if let Some(jobs) = &screening {
-            handles.extend(jobs.start());
-        }
-        handles.extend(webhook_handles.into_iter().flatten());
-        let (talent_workers, talent_sweep) = talent.start();
-        handles.push(talent_sweep);
-        let capped = resumes
-            .iter()
-            .flat_map(resume_jobs::ResumeWorkers::start)
-            .chain(talent_workers)
-            .collect();
+        supervisor.start(&pool).await?;
         Ok(Self {
             pool: workers_pool,
             noop,
@@ -643,13 +791,13 @@ impl Workers {
             enqueue_due_deletions,
             pipeline_events_sweep,
             pipeline_counts_fold,
+            record_addresses,
             deliver_notice,
             stage_entry,
             screening,
             webhook_queue,
+            supervisor,
             resumes,
-            handles,
-            capped,
         })
     }
 
@@ -688,6 +836,11 @@ impl Workers {
         &self.pipeline_counts_fold
     }
 
+    /// The [`RECORD_ADDRESSES_JOB`] job, for enqueueing a run outside its schedule.
+    pub fn record_addresses(&self) -> &RecordAddressesJob {
+        &self.record_addresses
+    }
+
     /// The [`DELETE_DUE_OBJECTS_JOB`] job.
     pub fn delete_due_objects(&self) -> &DeleteDueObjectsJob {
         &self.delete_due_objects
@@ -720,21 +873,21 @@ impl Workers {
         &self.webhook_queue
     }
 
+    /// The queue name of every job with a running worker, and whether it has a scheduler too.
+    pub fn jobs(&self) -> &[(&'static str, bool)] {
+        self.supervisor.jobs()
+    }
+
+    /// Counts the worker and scheduler runs that ended without a requested shutdown.
+    pub fn ended_runs(&self) -> watch::Receiver<u64> {
+        self.supervisor.ended_runs()
+    }
+
     /// Stops every worker. Each one finishes the tasks it is running (up to the task timeout),
     /// then returns. Returns the first worker error, after every worker was asked to stop.
     pub async fn shutdown(self) -> Result<(), WorkerError> {
-        let mut first_error = None;
-        for handle in self.handles {
-            if let Err(err) = handle.shutdown().await {
-                first_error.get_or_insert(err);
-            }
-        }
-        for worker in self.capped {
-            if let Err(err) = worker.shutdown().await {
-                first_error.get_or_insert(err);
-            }
-        }
+        let stopped = self.supervisor.shutdown().await;
         self.pool.close().await;
-        first_error.map_or(Ok(()), |err| Err(err.into()))
+        Ok(stopped?)
     }
 }

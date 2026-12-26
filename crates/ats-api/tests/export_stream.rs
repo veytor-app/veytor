@@ -1,0 +1,1233 @@
+//! The streamed candidate export (ADR 0012 section 6): bounded pages, the authority checked at
+//! every page and at the finalization, retries, redelivery and the lock order of the writers.
+
+mod common;
+
+use std::sync::Arc;
+
+use ats_core::ai::{Clock, FakeProvider};
+use ats_core::auth::OrgRole;
+use ats_core::auth::sessions::{self, StaffPrincipal};
+use ats_core::country_packs::Purpose;
+use ats_core::email::RecordingEmailSender;
+use ats_core::ids::{CandidateId, UserId};
+use ats_core::portal::PortalPrincipal;
+use ats_core::privacy::ExportAudience;
+use ats_core::privacy::audit::Actor;
+use ats_core::privacy::consents::ConsentAction;
+use ats_core::privacy::erasure::{Erasure, Requester};
+use ats_core::privacy::export::{self, Caller, Export, ExportError, ExportFor};
+use ats_core::privacy::registry::{CandidateRef, ExportContext, PrivacyError};
+use ats_core::repo;
+use ats_core::repo::reports;
+use ats_core::tenancy::TenantTx;
+use ats_core::testing;
+use ats_core::testing::ai_feature::{self, ScoreOutcome, ScoringFeature, append_consent};
+use axum::body::Body;
+use axum::http::Request;
+use common::portal::{create_candidate, insert_portal_session, portal_call, portal_request};
+use common::team::{Org, org, public_post, recorded_token};
+use common::{AuthApp, PEER, TestResponse, call, session_request};
+use futures_util::TryStreamExt as _;
+use http_body_util::BodyExt as _;
+use serde_json::{Value, json};
+use tower::ServiceExt as _;
+
+const PAGE: usize = 500;
+
+struct World {
+    app: AuthApp,
+    mail: Arc<RecordingEmailSender>,
+    org: Org,
+    /// An admin other than the owner, who runs the staff exports.
+    admin: UserId,
+    admin_token: String,
+    admin_principal: StaffPrincipal,
+    id: CandidateId,
+    cookie: String,
+    portal_principal: PortalPrincipal,
+}
+
+const PHONE: &str = "+14155550100";
+
+const ADMIN_EMAIL: &str = "admin@example.com";
+
+/// A candidate with `entries` AI audit entries: one scored, the rest copies of it, each a second
+/// older than the one before.
+async fn world(entries: usize) -> World {
+    let mail = Arc::new(RecordingEmailSender::new());
+    let app = AuthApp::with_email(mail.clone()).await;
+    let org = org(&app, "streams").await;
+    let admin = testing::insert_user(&app.pool, org.id, ADMIN_EMAIL, OrgRole::Admin, None).await;
+    let token = testing::insert_session(&app.pool, org.id, admin, app.clock.now()).await;
+    let admin_principal = sessions::resolve(&app.pool, &token, app.clock.now())
+        .await
+        .unwrap()
+        .unwrap()
+        .1
+        .unwrap();
+    let created = create_candidate(
+        &app,
+        &org.owner_token,
+        org.unit,
+        json!({ "full_name": "Ana Example", "email": "ana@example.com", "phone": PHONE,
+                "country_code": "BR" }),
+    )
+    .await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    let id = CandidateId::from_uuid(serde_json::from_value(created.json()["id"].clone()).unwrap());
+    let (_, portal) = insert_portal_session(
+        &app.pool,
+        org.id,
+        org.unit,
+        id,
+        "stream-session@example.com",
+        app.clock.now(),
+    )
+    .await;
+    let portal_principal = ats_core::portal::sessions::authenticate(
+        &app.pool,
+        &testing::digest_keys(),
+        &portal,
+        app.clock.as_ref(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let world = World {
+        portal_principal,
+        admin_token: token.cookie_value().to_owned(),
+        cookie: portal.cookie_value().to_owned(),
+        app,
+        mail,
+        org,
+        admin,
+        admin_principal,
+        id,
+    };
+    if entries > 0 {
+        world.consent(ConsentAction::Granted).await;
+        world.score().await;
+        world.copy_entries(entries - 1).await;
+    }
+    world
+}
+
+/// A download read one part at a time.
+struct Download {
+    status: u16,
+    body: Body,
+    received: Vec<u8>,
+}
+
+impl Download {
+    /// The next part: the number of evaluations in it, or `None` when the document ended.
+    async fn next(&mut self) -> Option<Result<usize, ()>> {
+        match self.body.frame().await? {
+            Ok(frame) => {
+                let bytes = frame.into_data().expect("data");
+                self.received.extend_from_slice(&bytes);
+                Some(Ok(String::from_utf8_lossy(&bytes)
+                    .matches("\"prompt_version\"")
+                    .count()))
+            }
+            Err(_) => Some(Err(())),
+        }
+    }
+
+    /// The whole document and the most evaluations any part of it held.
+    async fn finish(mut self) -> (Value, usize) {
+        let mut largest = 0;
+        while let Some(part) = self.next().await {
+            largest = largest.max(part.expect("the stream was not interrupted"));
+        }
+        let document = serde_json::from_slice(&self.received).expect("a whole document");
+        (document, largest)
+    }
+
+    /// The stream stops here: an error, and what was received is not a document.
+    async fn assert_interrupted(mut self) {
+        assert_eq!(self.next().await, Some(Err(())));
+        assert!(serde_json::from_slice::<Value>(&self.received).is_err());
+    }
+}
+
+impl World {
+    async fn consent(&self, action: ConsentAction) {
+        append_consent(
+            &self.app.pool,
+            self.org.id,
+            self.org.unit,
+            self.id,
+            Purpose::AiScoring,
+            action,
+            1,
+            None,
+            self.app.clock.now(),
+        )
+        .await;
+    }
+
+    async fn score(&self) {
+        let fake = Arc::new(FakeProvider::new());
+        fake.respond_for(
+            ai_feature::LLM_PURPOSE,
+            json!({ "score": 75, "citations": ["Name: Ana Example"] }),
+        );
+        let feature = ScoringFeature::new(
+            self.app.pool.clone(),
+            ai_feature::fake_gateway(fake, self.app.clock.clone()),
+            self.app.clock.clone(),
+        );
+        let scored = feature
+            .score(self.org.id, self.org.unit, self.id, Actor::System)
+            .await
+            .unwrap();
+        assert!(matches!(scored, ScoreOutcome::Stored(_)));
+    }
+
+    async fn sql(&self, sql: &str) {
+        let mut tx = testing::tenant_tx(&self.app.pool, self.org.id).await;
+        testing::execute_plain(&mut tx, sql).await;
+        tx.commit().await.unwrap();
+    }
+
+    async fn copy_entries(&self, copies: usize) {
+        self.sql(&format!(
+            "INSERT INTO ai_scoring_audit_logs
+                 (id, organization_id, business_unit_id, candidate_id, purpose, consent_id,
+                  feature, llm_purpose, provider, model, prompt_version, weights, input_digest,
+                  payload_digest, usage_record_id, request_id, occurred_at, chain_version,
+                  chain_seq, prev_hash, row_hash)
+             SELECT gen_random_uuid(), organization_id, business_unit_id, candidate_id, purpose,
+                    consent_id, feature, llm_purpose, provider, model, prompt_version, weights,
+                    input_digest, payload_digest, usage_record_id, request_id,
+                    occurred_at - g * interval '1 second', chain_version, chain_seq + g,
+                    prev_hash, row_hash
+             FROM ai_scoring_audit_logs, generate_series(1, {copies}) g"
+        ))
+        .await;
+        self.sql(
+            "INSERT INTO ai_audit_payloads
+                 (entry_id, organization_id, business_unit_id, candidate_id, outcome, salt)
+             SELECT l.id, p.organization_id, p.business_unit_id, p.candidate_id, p.outcome, p.salt
+             FROM ai_audit_payloads p, ai_scoring_audit_logs l
+             WHERE l.id <> p.entry_id",
+        )
+        .await;
+        self.sql("ANALYZE ai_scoring_audit_logs").await;
+        self.sql("ANALYZE ai_audit_payloads").await;
+    }
+
+    async fn open(&self, request: Request<Body>) -> Download {
+        let response = self.app.router.clone().oneshot(request).await.unwrap();
+        Download {
+            status: response.status().as_u16(),
+            body: response.into_body(),
+            received: Vec::new(),
+        }
+    }
+
+    async fn portal_download(&self) -> Download {
+        let download = self
+            .open(portal_request(
+                "GET",
+                "/v1/portal/export",
+                Some(&self.cookie),
+                None,
+                PEER,
+            ))
+            .await;
+        assert_eq!(download.status, 200);
+        download
+    }
+
+    async fn confirm_download(&self, request: &str) -> Download {
+        let path = format!("/v1/portal/requests/{request}/confirm");
+        let body = json!({ "confirm": true });
+        let download = self
+            .open(portal_request(
+                "POST",
+                &path,
+                Some(&self.cookie),
+                Some(&body),
+                PEER,
+            ))
+            .await;
+        assert_eq!(download.status, 200);
+        download
+    }
+
+    fn staff_path(&self) -> String {
+        format!(
+            "/v1/business-units/{}/candidates/{}/export",
+            self.org.unit, self.id
+        )
+    }
+
+    async fn staff_download(&self, request: Option<&str>) -> Download {
+        let body = request.map(|id| json!({ "privacy_request_id": id }));
+        self.open(session_request(
+            "POST",
+            &self.staff_path(),
+            Some(&self.admin_token),
+            body.as_ref(),
+        ))
+        .await
+    }
+
+    async fn audited(&self, action: &str) -> usize {
+        testing::snapshot(&self.app.pool, "audit_logs")
+            .await
+            .iter()
+            .filter(|row| row.contains(&format!("\"{action}\"")))
+            .count()
+    }
+
+    /// The export requests, as stored.
+    async fn requests(&self) -> Vec<Value> {
+        testing::snapshot(&self.app.pool, "privacy_requests")
+            .await
+            .iter()
+            .map(|row| serde_json::from_str::<Value>(row).unwrap())
+            .filter(|row| row["kind"] == "export")
+            .collect()
+    }
+
+    async fn erase(&self) -> TestResponse {
+        let path = format!(
+            "/v1/business-units/{}/candidates/{}/erasure",
+            self.org.unit, self.id
+        );
+        call(
+            &self.app.router,
+            "POST",
+            &path,
+            &self.org.owner_token,
+            Some(json!({ "confirm": true })),
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+async fn a_long_history_is_exported_whole_and_read_by_its_indexes() {
+    const ENTRIES: usize = 100_003;
+    let w = world(ENTRIES).await;
+
+    let (document, largest) = w.portal_download().await.finish().await;
+    assert_eq!(largest, PAGE, "no transaction reads more than a page");
+    assert_eq!(
+        document["ai_evaluations"].as_array().unwrap().len(),
+        ENTRIES
+    );
+    assert_eq!(document["status"], "complete");
+    assert_eq!(
+        document["ai_evaluations"][ENTRIES - 1]["outcome"]["score"],
+        75
+    );
+
+    let explain = async |query: &str, numbers: &[i64]| {
+        let mut tx = testing::tenant_tx(&w.app.pool, w.org.id).await;
+        let plan = testing::explain_candidate_read(&mut tx, query, w.org.unit, w.id, numbers).await;
+        tx.commit().await.unwrap();
+        plan
+    };
+    let plan = explain(repo::ai_audit::QUERIES[10], &[50]).await;
+    assert!(
+        plan.contains("ai_scoring_audit_logs_candidate_recent_idx"),
+        "{plan}"
+    );
+    assert!(!plan.contains("\"Sort\""), "{plan}");
+    assert!(plan.contains("\"Actual Rows\":50"), "{plan}");
+    let mut tx = testing::tenant_tx(&w.app.pool, w.org.id).await;
+    let high = repo::export_requests::high_water(&mut tx, w.org.unit, w.id)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let plan = explain(repo::export_requests::QUERIES[7], &[high - 3, high, 500]).await;
+    assert!(
+        plan.contains("ai_scoring_audit_logs_candidate_seq_idx"),
+        "{plan}"
+    );
+    // The read starts at its key: it fetches the three rows after it and discards none.
+    assert_eq!(
+        plan.matches("\"Rows Removed by Filter\":0").count(),
+        plan.matches("\"Rows Removed by Filter\"").count(),
+        "{plan}"
+    );
+    assert!(plan.contains("\"Actual Rows\":3"), "{plan}");
+    assert!(plan.contains("ai_audit_payloads_pkey"), "{plan}");
+    assert!(!plan.contains("\"Sort\""), "{plan}");
+
+    // The score entries of a previous address are asked for by page.
+    let mut tx = testing::tenant_tx(&w.app.pool, w.org.id).await;
+    let page = repo::export_requests::page(&mut tx, w.org.unit, w.id, 0, high, PAGE as i64)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let ids: Vec<String> = page
+        .iter()
+        .map(|(row, _)| format!("'{}'", row.id))
+        .collect();
+    let ids = format!("ARRAY[{}]::uuid[]", ids.join(","));
+    let plan = explain(&testing::SCORE_ENTRIES.replace("$4", &ids), &[]).await;
+    assert!(plan.contains("ai_audit_payloads_pkey"), "{plan}");
+    assert!(!plan.contains("ai_audit_payloads_candidate_idx"), "{plan}");
+}
+
+fn omission(section: &str) -> Value {
+    json!({ "section": section, "count": 1, "reason": "confirmed_under_previous_address" })
+}
+
+/// The parse whose document came under an address the candidate no longer holds is named by one
+/// score entry of the second page.
+#[tokio::test]
+async fn a_score_of_a_previous_address_on_a_later_page_is_withheld_once() {
+    let w = world(PAGE + 100).await;
+    let (document, parse) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+    let (organization, unit, candidate) =
+        (w.org.id.as_uuid(), w.org.unit.as_uuid(), w.id.as_uuid());
+    w.sql(&format!(
+        "INSERT INTO candidate_documents (id, organization_id, business_unit_id, candidate_id,
+             kind, object_key, content_kind, size_bytes, sha256, created_at, channel,
+             review_status, sender_key_digest)
+         VALUES ('{document}', '{organization}', '{unit}', '{candidate}', 'resume',
+             'org/{organization}/resumes/{document}', 'pdf', 10, repeat('a', 64),
+             clock_timestamp(), 'inbound_email', 'accepted', sha256('former'))"
+    ))
+    .await;
+    w.sql(&format!(
+        "INSERT INTO resume_parses (id, organization_id, business_unit_id, candidate_id,
+             document_id, status, extractor, parser_version, source_text, source_text_sha256,
+             parsed_profile_json, consent_grant_id, received_on, created_at, completed_at)
+         SELECT '{parse}', '{organization}', '{unit}', '{candidate}', '{document}', 'succeeded',
+             'pdf_text', 'rp1', 'text', sha256('text'), '{{}}'::jsonb, id, '2026-12-01',
+             clock_timestamp(), clock_timestamp()
+         FROM privacy_consents LIMIT 1"
+    ))
+    .await;
+    w.sql(&format!(
+        "UPDATE ai_audit_payloads SET outcome =
+             jsonb_set(outcome::jsonb, '{{resume_parse_id}}', to_jsonb('{parse}'::text))::text
+         WHERE entry_id = (SELECT id FROM ai_scoring_audit_logs ORDER BY chain_seq
+             OFFSET {PAGE} + 10 LIMIT 1)"
+    ))
+    .await;
+
+    let (document, _) = w.portal_download().await.finish().await;
+    assert_eq!(
+        document["ai_evaluations"].as_array().unwrap().len(),
+        PAGE + 99
+    );
+    assert_eq!(
+        document["omitted"],
+        json!([
+            omission("resume_parses"),
+            omission("candidate_documents"),
+            omission("ai_audit_entries"),
+        ])
+    );
+}
+
+#[tokio::test]
+async fn a_withdrawal_commits_between_two_pages() {
+    let w = world(PAGE + 1).await;
+    let mut download = w.portal_download().await;
+    download.next().await;
+    assert_eq!(download.next().await, Some(Ok(PAGE)));
+    w.consent(ConsentAction::Withdrawn).await;
+    let (document, _) = download.finish().await;
+    assert_eq!(
+        document["ai_evaluations"].as_array().unwrap().len(),
+        PAGE + 1
+    );
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Ends {
+    Erasure,
+    PortalSignOut,
+    StaffSignOut,
+    PermissionRemoval,
+}
+
+/// Each of them, between two pages, stops the stream with no completion and no further audit.
+#[tokio::test]
+async fn losing_the_authority_between_pages_interrupts_the_download() {
+    for ends in [
+        Ends::Erasure,
+        Ends::PortalSignOut,
+        Ends::StaffSignOut,
+        Ends::PermissionRemoval,
+    ] {
+        let w = world(PAGE + 1).await;
+        let staff = matches!(ends, Ends::StaffSignOut | Ends::PermissionRemoval);
+        let mut download = if staff {
+            w.staff_download(None).await
+        } else {
+            w.portal_download().await
+        };
+        download.next().await;
+        assert_eq!(download.next().await, Some(Ok(PAGE)), "{ends:?}");
+        let ended = match ends {
+            Ends::Erasure => w.erase().await,
+            Ends::PortalSignOut => {
+                portal_call(
+                    &w.app.router,
+                    "DELETE",
+                    "/v1/portal/sessions/current",
+                    &w.cookie,
+                    None,
+                )
+                .await
+            }
+            Ends::StaffSignOut => {
+                call(
+                    &w.app.router,
+                    "DELETE",
+                    "/v1/auth/sessions/current",
+                    &w.admin_token,
+                    None,
+                )
+                .await
+            }
+            Ends::PermissionRemoval => {
+                call(
+                    &w.app.router,
+                    "PATCH",
+                    &format!("/v1/users/{}", w.admin),
+                    &w.org.owner_token,
+                    Some(json!({ "org_role": "member" })),
+                )
+                .await
+            }
+        };
+        assert!(ended.status.is_success(), "{ends:?}: {}", ended.text);
+        download.assert_interrupted().await;
+        assert_eq!(w.audited("export.started").await, 1, "{ends:?}");
+        assert_eq!(w.audited("export.generated").await, 0, "{ends:?}");
+        assert!(
+            w.requests()
+                .await
+                .iter()
+                .all(|request| request["status"] != "completed"),
+            "{ends:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_session_ended_before_the_first_page_leaves_only_the_first_sections() {
+    let w = world(1).await;
+    let mut download = w.portal_download().await;
+    assert_eq!(download.next().await, Some(Ok(0)));
+    let out = portal_call(
+        &w.app.router,
+        "DELETE",
+        "/v1/portal/sessions/current",
+        &w.cookie,
+        None,
+    )
+    .await;
+    assert!(out.status.is_success(), "{}", out.text);
+    assert!(String::from_utf8_lossy(&download.received).contains("ana@example.com"));
+    download.assert_interrupted().await;
+    assert_eq!(w.audited("export.started").await, 1);
+    assert_eq!(w.audited("export.generated").await, 0);
+    assert_eq!(w.requests().await[0]["status"], "open");
+}
+
+/// Inside the window a completed request is delivered again, after it the routes that name it
+/// refuse and the portal route starts a new one.
+#[tokio::test]
+async fn an_interrupted_portal_and_confirmed_export_each_complete_their_own_request_once() {
+    let w = world(1).await;
+    let confirmed = uuid::Uuid::new_v4().to_string();
+    let now = w.app.clock.now();
+    w.sql(&format!(
+        "INSERT INTO privacy_requests
+             (id, organization_id, business_unit_id, candidate_id, kind, status, requested_by,
+              created_at, due_at)
+         VALUES ('{confirmed}', '{}', '{}', '{}', 'export', 'awaiting_identity_check',
+                 'candidate', '{now}', '{now}')",
+        w.org.id, w.org.unit, w.id
+    ))
+    .await;
+    // Both downloads stop before their end.
+    w.portal_download().await.next().await;
+    w.confirm_download(&confirmed).await.next().await;
+    assert_eq!(w.requests().await.len(), 2);
+    let due = |requests: &[Value]| {
+        requests
+            .iter()
+            .find(|request| request["id"] == confirmed.as_str())
+            .unwrap()["due_at"]
+            .clone()
+    };
+    let due_before = due(&w.requests().await);
+
+    w.portal_download().await.finish().await;
+    let open = w
+        .requests()
+        .await
+        .into_iter()
+        .filter(|request| request["status"] == "open")
+        .collect::<Vec<_>>();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0]["id"], confirmed.as_str());
+
+    w.confirm_download(&confirmed).await.finish().await;
+    let requests = w.requests().await;
+    assert_eq!(requests.len(), 2);
+    assert!(requests.iter().all(|r| r["status"] == "completed"));
+    assert_eq!(due(&requests), due_before);
+    assert_eq!(w.audited("export.generated").await, 2);
+    assert_eq!(w.audited("export.redelivered").await, 0);
+
+    w.portal_download().await.finish().await;
+    w.confirm_download(&confirmed).await.finish().await;
+    assert_eq!(w.requests().await.len(), 2);
+    assert_eq!(w.audited("export.generated").await, 2);
+    assert_eq!(w.audited("export.redelivered").await, 2);
+
+    w.sql("UPDATE privacy_requests SET completed_at = completed_at - interval '25 hours'")
+        .await;
+    let late = portal_call(
+        &w.app.router,
+        "POST",
+        &format!("/v1/portal/requests/{confirmed}/confirm"),
+        &w.cookie,
+        Some(json!({ "confirm": true })),
+    )
+    .await;
+    assert_eq!(late.status, 409, "{}", late.text);
+    w.portal_download().await.finish().await;
+    assert_eq!(w.requests().await.len(), 3);
+}
+
+#[tokio::test]
+async fn an_interrupted_staff_fulfilment_completes_the_recorded_request_once() {
+    let w = world(1).await;
+    let recorded = call(
+        &w.app.router,
+        "POST",
+        &format!(
+            "/v1/business-units/{}/candidates/{}/privacy-requests",
+            w.org.unit, w.id
+        ),
+        &w.admin_token,
+        Some(json!({
+            "kind": "export",
+            "received_via": "letter",
+            "received_on": w.app.clock.now().to_string()[..10],
+            "identity_checked": true,
+        })),
+    )
+    .await;
+    assert_eq!(recorded.status, 201, "{}", recorded.text);
+    let request = recorded.json()["id"].as_str().unwrap().to_owned();
+    let due = w.requests().await[0]["due_at"].clone();
+
+    w.staff_download(Some(&request)).await.next().await;
+    assert_eq!(w.audited("export.generated").await, 0);
+    w.staff_download(Some(&request)).await.finish().await;
+    let stored = w.requests().await;
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0]["status"], "completed");
+    assert_eq!(stored[0]["due_at"], due);
+    assert_eq!(w.audited("export.generated").await, 1);
+
+    w.sql("UPDATE privacy_requests SET completed_at = completed_at - interval '25 hours'")
+        .await;
+    assert_eq!(w.staff_download(Some(&request)).await.status, 409);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Boundary {
+    Page,
+    Finalization,
+}
+
+impl World {
+    fn reference(&self) -> CandidateRef {
+        CandidateRef {
+            business_unit_id: self.org.unit,
+            candidate_id: self.id,
+            at: self.app.clock.now(),
+        }
+    }
+
+    async fn begin_staff(&self) -> (Export, ExportAudience) {
+        let audience = ExportAudience::Staff(self.admin_principal.clone());
+        let keys = testing::digest_keys();
+        let mut tx = testing::tenant_tx(&self.app.pool, self.org.id).await;
+        let (export, _) = export::begin(
+            &mut tx,
+            &self.reference(),
+            &self.caller(&audience),
+            ExportFor::NewRequest,
+            &ExportContext {
+                keys: &keys,
+                store: None,
+                clock: self.app.clock.as_ref(),
+                white_label_rpo: false,
+                share_grant: None,
+            },
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        (export, audience)
+    }
+
+    async fn begin_portal(&self) -> (Export, ExportAudience) {
+        let audience = ExportAudience::Candidate(self.portal_principal.clone());
+        let keys = testing::digest_keys();
+        let mut tx = testing::tenant_tx(&self.app.pool, self.org.id).await;
+        let (export, _) = export::begin(
+            &mut tx,
+            &self.reference(),
+            &self.caller(&audience),
+            ExportFor::NewRequest,
+            &ExportContext {
+                keys: &keys,
+                store: None,
+                clock: self.app.clock.as_ref(),
+                white_label_rpo: false,
+                share_grant: None,
+            },
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        (export, audience)
+    }
+
+    fn caller<'a>(&self, audience: &'a ExportAudience) -> Caller<'a> {
+        Caller {
+            audience,
+            actor: match audience {
+                ExportAudience::Candidate(_) => Actor::Candidate(self.id),
+                ExportAudience::Staff(_) => Actor::User(self.admin),
+            },
+            trace_id: None,
+        }
+    }
+
+    /// One later transaction of an export, left open with its locks.
+    async fn step(
+        &self,
+        boundary: Boundary,
+        export: &Export,
+        audience: &ExportAudience,
+    ) -> (TenantTx, i32, Result<(), ExportError>) {
+        let keys = testing::digest_keys();
+        let context = ExportContext {
+            keys: &keys,
+            store: None,
+            clock: self.app.clock.as_ref(),
+            white_label_rpo: false,
+            share_grant: None,
+        };
+        let mut tx = testing::tenant_tx(&self.app.pool, self.org.id).await;
+        let pid = testing::backend_pid(&mut tx).await;
+        repo::ai_audit::lock_candidate(&mut tx, self.org.unit, self.id)
+            .await
+            .unwrap();
+        let result = match boundary {
+            Boundary::Page => export::page(&mut tx, export, audience, 0, &context)
+                .await
+                .map(drop),
+            Boundary::Finalization => {
+                export::finish(&mut tx, export, &self.caller(audience), 0, &context)
+                    .await
+                    .map(drop)
+            }
+        };
+        (tx, pid, result)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Writer {
+    Erasure,
+    SignOut,
+    PermissionRemoval,
+    Deactivation,
+    PasswordReset,
+}
+
+const WRITERS: [Writer; 5] = [
+    Writer::Erasure,
+    Writer::SignOut,
+    Writer::PermissionRemoval,
+    Writer::Deactivation,
+    Writer::PasswordReset,
+];
+
+impl World {
+    /// The token of a password reset for the admin, to be confirmed later.
+    async fn reset_token(&self) -> String {
+        let response = public_post(
+            &self.app,
+            "/v1/auth/password-reset",
+            json!({ "organization_slug": self.org.slug, "email": ADMIN_EMAIL }),
+        )
+        .await;
+        assert_eq!(response.status, 202, "{}", response.text);
+        self.app.background.idle().await;
+        recorded_token(&self.mail, "/auth/reset-password")
+    }
+
+    /// The writer through its route.
+    async fn write(&self, writer: Writer, token: &str) -> TestResponse {
+        let owner = &self.org.owner_token;
+        let router = &self.app.router;
+        match writer {
+            Writer::Erasure => self.erase().await,
+            Writer::SignOut => {
+                let path = "/v1/auth/sessions/current";
+                call(router, "DELETE", path, &self.admin_token, None).await
+            }
+            Writer::PermissionRemoval => {
+                let path = format!("/v1/users/{}", self.admin);
+                let body = Some(json!({ "org_role": "member" }));
+                call(router, "PATCH", &path, owner, body).await
+            }
+            Writer::Deactivation => {
+                let path = format!("/v1/users/{}/deactivate", self.admin);
+                call(router, "POST", &path, owner, None).await
+            }
+            Writer::PasswordReset => {
+                public_post(
+                    &self.app,
+                    "/v1/auth/password-reset/confirm",
+                    json!({ "token": token, "new_password": "a brand new password" }),
+                )
+                .await
+            }
+        }
+    }
+
+    /// The writer's locking statements, left uncommitted.
+    async fn hold_write(&self, writer: Writer) -> (TenantTx, i32) {
+        let now = self.app.clock.now();
+        let mut tx = testing::tenant_tx(&self.app.pool, self.org.id).await;
+        let pid = testing::backend_pid(&mut tx).await;
+        match writer {
+            Writer::Erasure => {
+                Erasure::new(self.app.pool.clone(), testing::digest_keys())
+                    .erase(
+                        &mut tx,
+                        &self.reference(),
+                        Requester::Staff(self.org.owner),
+                        None,
+                    )
+                    .await
+                    .unwrap();
+            }
+            Writer::SignOut => {
+                repo::sessions::revoke(&mut tx, self.admin_principal.session_id(), now)
+                    .await
+                    .unwrap();
+            }
+            Writer::PermissionRemoval => {
+                let sql = format!(
+                    "UPDATE users SET org_role = 'member' WHERE id = '{}'",
+                    self.admin
+                );
+                testing::execute_plain(&mut tx, &sql).await;
+            }
+            Writer::Deactivation | Writer::PasswordReset => {
+                // The user's row first, then their sessions, as both routes write them.
+                let sql = if matches!(writer, Writer::Deactivation) {
+                    format!(
+                        "UPDATE users SET status = 'deactivated' WHERE id = '{}'",
+                        self.admin
+                    )
+                } else {
+                    format!(
+                        "UPDATE users SET password_hash = 'replaced' WHERE id = '{}'",
+                        self.admin
+                    )
+                };
+                testing::execute_plain(&mut tx, &sql).await;
+                repo::sessions::revoke_for_user(&mut tx, self.admin, None, now)
+                    .await
+                    .unwrap();
+            }
+        }
+        (tx, pid)
+    }
+}
+
+/// The writer waits for the export's transaction, commits after it, and the next one fails.
+#[tokio::test]
+async fn a_writer_waits_for_a_page_and_for_the_finalization() {
+    for boundary in [Boundary::Page, Boundary::Finalization] {
+        for writer in WRITERS {
+            let w = world(1).await;
+            let token = match writer {
+                Writer::PasswordReset => w.reset_token().await,
+                _ => String::new(),
+            };
+            let (export, audience) = w.begin_staff().await;
+            let (tx, pid, result) = w.step(boundary, &export, &audience).await;
+            result.unwrap();
+            let mut write = std::pin::pin!(w.write(writer, &token));
+            tokio::select! {
+                done = &mut write => panic!("{writer:?} did not wait at {boundary:?}: {}", done.status),
+                () = testing::until_someone_waits_on(&w.app.pool, pid) => {}
+            }
+            tx.commit().await.unwrap();
+            let done = write.await;
+            assert!(done.status.is_success(), "{writer:?}: {}", done.text);
+            let (tx, _, after) = w.step(boundary, &export, &audience).await;
+            drop(tx);
+            assert_refused(writer, after);
+        }
+    }
+}
+
+/// The export's transaction waits for an uncommitted writer and then reads nothing.
+#[tokio::test]
+async fn a_page_and_the_finalization_wait_for_a_writer_and_then_fail() {
+    for boundary in [Boundary::Page, Boundary::Finalization] {
+        for writer in WRITERS {
+            let w = world(1).await;
+            let (export, audience) = w.begin_staff().await;
+            let (held, pid) = w.hold_write(writer).await;
+            let mut step = std::pin::pin!(w.step(boundary, &export, &audience));
+            tokio::select! {
+                _ = &mut step => panic!("{boundary:?} did not wait for {writer:?}"),
+                () = testing::until_someone_waits_on(&w.app.pool, pid) => {}
+            }
+            held.commit().await.unwrap();
+            let (tx, _, result) = step.await;
+            drop(tx);
+            assert_refused(writer, result);
+            assert_eq!(w.audited("export.generated").await, 0);
+        }
+    }
+}
+
+fn assert_refused(writer: Writer, result: Result<(), ExportError>) {
+    let refused = match writer {
+        Writer::Erasure => matches!(result, Err(ExportError::Privacy(PrivacyError::Anonymized))),
+        Writer::SignOut | Writer::Deactivation | Writer::PasswordReset => {
+            matches!(result, Err(ExportError::SessionEnded))
+        }
+        Writer::PermissionRemoval => matches!(result, Err(ExportError::Forbidden)),
+    };
+    assert!(refused, "{writer:?}: {result:?}");
+}
+
+#[tokio::test]
+async fn a_page_of_another_unit_finds_nothing() {
+    let w = world(2).await;
+    let other = testing::create_business_unit(&w.app.pool, w.org.id, "Berlin").await;
+    let mut tx = testing::tenant_tx(&w.app.pool, w.org.id).await;
+    let rows = repo::export_requests::page(&mut tx, other, w.id, 0, i64::MAX, 500)
+        .await
+        .unwrap();
+    assert!(rows.is_empty());
+    tx.commit().await.unwrap();
+}
+
+/// REL-01: every query of the export's repository ran here, under a tenant transaction.
+#[tokio::test]
+async fn every_query_of_a_streamed_export_is_tenant_scoped() {
+    let w = world(1).await;
+    w.portal_download().await.finish().await;
+    w.portal_download().await.finish().await;
+    w.staff_download(None).await.finish().await;
+    // A named request: the portal's own is not one staff can export.
+    let named = w.requests().await;
+    let portal = named
+        .iter()
+        .find(|r| r["requested_by"] == "candidate")
+        .unwrap();
+    let refused = w.staff_download(portal["id"].as_str()).await;
+    assert_eq!(refused.status, 409);
+    let ran = testing::recorded_queries();
+    for query in repo::export_requests::QUERIES {
+        assert!(ran.contains(query), "not exercised:\n{query}");
+        assert!(query.contains("organization_id = $1"), "{query}");
+    }
+}
+
+/// A client that stops reading holds no share of the portal's capacity.
+#[tokio::test]
+async fn paused_downloads_leave_the_portal_open() {
+    let w = world(1).await;
+    let capacity = (w.app.pool.options().get_max_connections() as usize / 2).max(1);
+    let mut paused = Vec::new();
+    for _ in 0..=capacity {
+        paused.push(w.portal_download().await);
+    }
+    let me = portal_call(&w.app.router, "GET", "/v1/portal/me", &w.cookie, None).await;
+    assert_eq!(me.status, 200, "{}", me.text);
+    for download in paused {
+        download.finish().await;
+    }
+}
+
+/// A portal sign-out and a portal export wait for each other at a page and at the finalization.
+#[tokio::test]
+async fn a_portal_sign_out_and_a_portal_export_wait_for_each_other() {
+    for boundary in [Boundary::Page, Boundary::Finalization] {
+        let w = world(1).await;
+        let (export, audience) = w.begin_portal().await;
+        let (tx, pid, result) = w.step(boundary, &export, &audience).await;
+        result.unwrap();
+        let mut sign_out = std::pin::pin!(ats_core::portal::sessions::end(
+            &w.app.pool,
+            &w.portal_principal
+        ));
+        tokio::select! {
+            _ = &mut sign_out => panic!("the sign-out did not wait at {boundary:?}"),
+            () = testing::until_someone_waits_on(&w.app.pool, pid) => {}
+        }
+        tx.commit().await.unwrap();
+        assert!(sign_out.await.unwrap());
+
+        let w = world(1).await;
+        let (export, audience) = w.begin_portal().await;
+        let mut held = testing::tenant_tx(&w.app.pool, w.org.id).await;
+        let pid = testing::backend_pid(&mut held).await;
+        let ended = repo::portal::delete_session(
+            &mut held,
+            w.org.unit,
+            w.id,
+            w.portal_principal.session_id,
+        )
+        .await
+        .unwrap();
+        assert!(ended);
+        let mut step = std::pin::pin!(w.step(boundary, &export, &audience));
+        tokio::select! {
+            _ = &mut step => panic!("{boundary:?} did not wait for the sign-out"),
+            () = testing::until_someone_waits_on(&w.app.pool, pid) => {}
+        }
+        held.commit().await.unwrap();
+        let (tx, _, result) = step.await;
+        drop(tx);
+        assert!(
+            matches!(result, Err(ExportError::SessionEnded)),
+            "{result:?}"
+        );
+        assert_eq!(w.audited("export.generated").await, 0);
+    }
+}
+
+impl World {
+    /// A second portal session of the same candidate.
+    async fn other_session(&self) -> String {
+        let (_, token) = insert_portal_session(
+            &self.app.pool,
+            self.org.id,
+            self.org.unit,
+            self.id,
+            "second-session@example.com",
+            self.app.clock.now(),
+        )
+        .await;
+        token.cookie_value().to_owned()
+    }
+
+    async fn confirm(&self, cookie: &str, request: &str) -> TestResponse {
+        portal_call(
+            &self.app.router,
+            "POST",
+            &format!("/v1/portal/requests/{request}/confirm"),
+            cookie,
+            Some(json!({ "confirm": true })),
+        )
+        .await
+    }
+
+    async fn export_waiting_for_confirmation(&self) -> String {
+        let id = uuid::Uuid::new_v4().to_string();
+        let now = self.app.clock.now();
+        self.sql(&format!(
+            "INSERT INTO privacy_requests
+                 (id, organization_id, business_unit_id, candidate_id, kind, status,
+                  requested_by, created_at, due_at)
+             VALUES ('{id}', '{}', '{}', '{}', 'export', 'awaiting_identity_check',
+                     'candidate', '{now}', '{now}')",
+            self.org.id, self.org.unit, self.id
+        ))
+        .await;
+        id
+    }
+
+    /// Files an export in a new phone session.
+    async fn file_by_phone(&self) -> TestResponse {
+        let (session, token) = testing::insert_phone_portal_session(
+            &self.app.pool,
+            self.org.id,
+            self.org.unit,
+            self.id,
+            "phone-session@example.com",
+            self.app.clock.now(),
+        )
+        .await;
+        self.sql(&format!(
+            "UPDATE portal_sessions SET proof_method = 'phone_code', proof_issue_seq = 1
+             WHERE id = '{session}'"
+        ))
+        .await;
+        portal_call(
+            &self.app.router,
+            "POST",
+            "/v1/portal/requests",
+            token.cookie_value(),
+            Some(json!({ "kind": "export", "session_reference": session.to_string() })),
+        )
+        .await
+    }
+
+    /// The export requests of the register, and of the adherence report.
+    async fn reported(&self) -> (usize, u64) {
+        let window = reports::Window {
+            from: "2000-01-01T00:00:00Z".parse().unwrap(),
+            to: "2100-01-01T00:00:00Z".parse().unwrap(),
+            unit: None,
+        };
+        let mut tx = testing::tenant_tx(&self.app.pool, self.org.id).await;
+        let register: Vec<_> = reports::request_register(window)
+            .fetch(&mut tx)
+            .try_collect()
+            .await
+            .unwrap();
+        let adherence: Vec<_> = reports::request_adherence(window, self.app.clock.now())
+            .fetch(&mut tx)
+            .try_collect()
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        (
+            register.iter().filter(|row| row.kind == "export").count(),
+            adherence
+                .iter()
+                .filter(|row| row.kind == "export")
+                .map(|row| row.total)
+                .sum(),
+        )
+    }
+
+    /// The export requests the Talent & Privacy dashboard counts as opened and as open.
+    async fn dashboard_exports(&self) -> (i64, i64) {
+        let response = call(
+            &self.app.router,
+            "GET",
+            "/v1/analytics/dashboards/talent_privacy",
+            &self.org.owner_token,
+            None,
+        )
+        .await;
+        assert_eq!(response.status, 200, "{}", response.text);
+        let body = response.json();
+        let row = body["widgets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|widget| widget["key"] == "privacy_requests")
+            .unwrap_or_else(|| panic!("{body}"))["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["key"] == "export")
+            .unwrap()
+            .clone();
+        let count = |key: &str| row["values"][key].as_i64().unwrap();
+        (count("opened"), count("open"))
+    }
+}
+
+#[tokio::test]
+async fn a_second_session_never_reaches_the_first_sessions_export() {
+    let w = world(1).await;
+    let confirmed = w.export_waiting_for_confirmation().await;
+    w.portal_download().await.next().await;
+    w.confirm_download(&confirmed).await.next().await;
+    let other = w.other_session().await;
+    let download = || portal_request("GET", "/v1/portal/export", Some(&other), None, PEER);
+
+    w.open(download()).await.finish().await;
+    assert_eq!(w.requests().await.len(), 3);
+    let refused = w.confirm(&other, &confirmed).await;
+    assert_eq!(refused.status, 409, "{}", refused.text);
+
+    w.portal_download().await.finish().await;
+    w.confirm_download(&confirmed).await.finish().await;
+    let third = w.other_session().await;
+    let third_download = portal_request("GET", "/v1/portal/export", Some(&third), None, PEER);
+    w.open(third_download).await.finish().await;
+    assert_eq!(w.requests().await.len(), 4);
+    let refused = w.confirm(&third, &confirmed).await;
+    assert_eq!(refused.status, 409, "{}", refused.text);
+    assert_eq!(w.audited("export.redelivered").await, 0);
+}
+
+#[tokio::test]
+async fn an_unfinished_portal_download_is_in_no_list_or_report_and_swallows_no_filing() {
+    let w = world(1).await;
+    w.portal_download().await.next().await;
+    assert_eq!(w.reported().await, (0, 0));
+    let me = portal_call(&w.app.router, "GET", "/v1/portal/me", &w.cookie, None).await;
+    assert_eq!(me.json()["requests"], json!([]));
+    assert_eq!(w.dashboard_exports().await, (0, 0));
+
+    let filed = w.file_by_phone().await;
+    assert_eq!(filed.status, 201, "{}", filed.text);
+    assert_eq!(filed.json()["status"], "awaiting_identity_check");
+
+    w.portal_download().await.finish().await;
+    assert_eq!(w.reported().await, (2, 2));
+}
+
+#[tokio::test]
+async fn a_phone_filing_does_not_reuse_an_unfinished_staff_export() {
+    let w = world(1).await;
+    w.staff_download(None).await.next().await;
+    let filed = w.file_by_phone().await;
+    assert_eq!(filed.status, 201, "{}", filed.text);
+    assert_eq!(filed.json()["status"], "awaiting_identity_check");
+
+    // One that staff recorded waits for the organization, so it answers the next filing.
+    w.sql("DELETE FROM privacy_requests WHERE status = 'awaiting_identity_check'")
+        .await;
+    w.sql("UPDATE privacy_requests SET received_via = 'letter'")
+        .await;
+    let again = w.file_by_phone().await;
+    assert_eq!(again.status, 200, "{}", again.text);
+    assert_eq!(again.json()["status"], "open");
+}
+
+#[tokio::test]
+async fn an_export_is_completed_and_audited_at_the_time_it_ends() {
+    let w = world(1).await;
+    for action in ["export.generated", "export.redelivered"] {
+        let mut download = w.portal_download().await;
+        download.next().await;
+        w.app.clock.advance(std::time::Duration::from_secs(600));
+        let ended = w.app.clock.now();
+        download.finish().await;
+        let stored = &w.requests().await[0];
+        if action == "export.generated" {
+            let completed: jiff::Timestamp =
+                stored["completed_at"].as_str().unwrap().parse().unwrap();
+            assert_eq!(completed.as_microsecond(), ended.as_microsecond());
+        }
+        let audited = testing::snapshot(&w.app.pool, "audit_logs")
+            .await
+            .iter()
+            .map(|row| serde_json::from_str::<Value>(row).unwrap())
+            .find(|row| row["action"] == action)
+            .unwrap();
+        let at: jiff::Timestamp = audited["occurred_at"].as_str().unwrap().parse().unwrap();
+        assert_eq!(at.as_microsecond(), ended.as_microsecond(), "{action}");
+    }
+}

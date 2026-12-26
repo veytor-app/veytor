@@ -216,6 +216,7 @@ fn failed(state: &AppState, error: EndpointError) -> ApiError {
         EndpointError::StillPending => ApiError::Conflict {
             detail: "The delivery is still pending.",
         },
+        EndpointError::Disabled => ApiError::WebhookEndpointDisabled,
         EndpointError::Encrypt(err) => ApiError::internal(err),
         EndpointError::Db(err) => database_error(err, state.lock_timeout),
     }
@@ -454,7 +455,7 @@ pub async fn test_webhook_endpoint(
         (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden, or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Conflict: the original is still pending.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Conflict: the original is still pending, or the endpoint is disabled and the delivery is not a test (`code` `webhooks.endpoint_disabled`).", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]

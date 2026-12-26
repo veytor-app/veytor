@@ -13,6 +13,7 @@ use axum::Router;
 use common::portal::{create_candidate, portal_call, portal_request};
 use common::team::{Org, assert_problem, org};
 use common::{AuthApp, TestResponse, send};
+use jiff::SignedDuration;
 use serde_json::{Value, json};
 
 fn next_peer() -> String {
@@ -80,6 +81,22 @@ impl Fixture {
         .await;
         self.app.background.idle().await;
         response
+    }
+
+    /// `details.received_on` of every audit row of `action`.
+    async fn received_on_of(&self, action: &str) -> Vec<String> {
+        let mut tx = self.app.pool.begin().await.unwrap();
+        sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query_scalar(
+            "SELECT COALESCE(details->>'received_on', '') FROM audit_logs WHERE action = $1",
+        )
+        .bind(action)
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap()
     }
 
     async fn recover(&self, handle: &str, code: &str) -> TestResponse {
@@ -311,4 +328,53 @@ async fn the_twenty_first_send_of_a_user_in_an_hour_is_rate_limited() {
         }
     }
     assert_eq!(f.channel.sent().len(), 20);
+}
+
+#[tokio::test]
+async fn the_audit_rows_of_a_recovery_send_and_an_enrollment_keep_the_date_entered() {
+    let f = fixture().await;
+    let (id, revision) = f.candidate("Ana", "+14155550100").await;
+    // A day earlier, so the date entered differs from the day the row is written.
+    let mut tx = f.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE candidates SET created_at = created_at - interval '1 day'")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let entered = (f.app.clock.now() - SignedDuration::from_hours(24)).to_string()[..10].to_owned();
+    let mut statement = f.statement(revision);
+    statement["received_on"] = json!(entered);
+
+    let enrolled = common::call(
+        &f.router,
+        "POST",
+        &format!(
+            "/v1/business-units/{}/candidates/{id}/phone-enrollment",
+            f.org.unit
+        ),
+        &f.org.owner_token,
+        Some(statement.clone()),
+    )
+    .await;
+    assert_eq!(enrolled.status, 200, "{}", enrolled.text);
+    assert_eq!(
+        f.received_on_of("candidate.phone_enrolled").await,
+        [entered.as_str()]
+    );
+
+    let sent = f.send_recovery(&id, statement).await;
+    assert_eq!(sent.status, 202, "{}", sent.text);
+    assert_eq!(
+        f.received_on_of("portal.recovery_code_sent").await,
+        [entered.as_str()]
+    );
+    // The send enrolls the phone too.
+    assert_eq!(
+        f.received_on_of("candidate.phone_enrolled").await,
+        [entered.as_str(), entered.as_str()]
+    );
 }

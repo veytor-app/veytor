@@ -1,14 +1,17 @@
-import { useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
+
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
 import { Flag } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { useCountryName } from "@/components/business-units/use-country-name";
-import { DocumentDownload } from "@/components/candidates/candidate-documents";
+import { DocumentDownload, DocumentName } from "@/components/candidates/candidate-documents";
 import { MONO_CLASSES, USER_CONTENT, useFormatDateTime } from "@/components/privacy/portal-format";
 import { Badge } from "@/components/ui/badge";
 import { hasUnitPermission, useMe } from "@/lib/access";
+import { readInBackground } from "@/lib/background-reads";
 import { type ApplicationIntake, candidateDocumentsQueryOptions } from "@/lib/fast-apply";
 
 type Submission = ApplicationIntake["submissions"][number];
@@ -163,17 +166,23 @@ function SubmissionCard({ submission, unit, candidate }: { submission: Submissio
   );
 }
 
-/** The submission's file. A masked file name means a viewer the API refuses the download to. */
+/** The submission's file. A document can have no name, so only `can_download` decides the button. */
 function Resume({ unit, candidate, id }: { unit: string; candidate: string; id: string }) {
-  const documents = useQuery(candidateDocumentsQueryOptions(unit, candidate));
+  // This mounts again with every reload of the application, and a read on mount carries no
+  // background marker. The resume section stays mounted and keeps this query live.
+  const documents = useQuery({ ...candidateDocumentsQueryOptions(unit, candidate), refetchOnMount: false });
   const document = documents.data?.items.find((item) => item.id === id);
-  if (!document?.file_name) return null;
+  // Without that section's observer the cached list can be older than the submission.
+  const client = useQueryClient();
+  const missing = documents.isSuccess && !document;
+  useEffect(() => {
+    if (missing) readInBackground(client, candidateDocumentsQueryOptions(unit, candidate));
+  }, [client, unit, candidate, missing]);
+  if (!document) return null;
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
-      <bdi className="min-w-0 break-all" {...USER_CONTENT}>
-        {document.file_name}
-      </bdi>
-      <DocumentDownload unit={unit} candidate={candidate} document={id} />
+      <DocumentName name={document.file_name} />
+      {document.can_download && <DocumentDownload unit={unit} candidate={candidate} document={id} />}
     </div>
   );
 }

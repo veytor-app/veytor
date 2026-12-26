@@ -234,8 +234,11 @@ fn parse_cursor(cursor: &str) -> Result<(i64, Uuid), ScorecardError> {
         .try_into()
         .map_err(|_| ScorecardError::MalformedCursor)?;
     let micros = i64::from_be_bytes(bytes[..8].try_into().expect("eight bytes"));
-    // Reject a cursor whose timestamp could not be emitted by the service.
-    jiff::Timestamp::from_microsecond(micros).map_err(|_| ScorecardError::MalformedCursor)?;
+    // Reject a cursor whose timestamp could not be emitted by the service: none is older than
+    // 1970, and PostgreSQL does not hold the earliest times `Timestamp` does.
+    if micros < 0 || jiff::Timestamp::from_microsecond(micros).is_err() {
+        return Err(ScorecardError::MalformedCursor);
+    }
     let id = Uuid::from_bytes(bytes[8..].try_into().expect("sixteen bytes"));
     Ok((micros, id))
 }

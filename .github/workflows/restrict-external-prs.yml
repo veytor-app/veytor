@@ -1,61 +1,40 @@
 name: Restrict External PRs (Pre-1.0)
 
+# Runs from the default branch on a timer instead of on each pull request: GitHub blocks
+# `pull_request_target` on public repositories by default, and a `pull_request` run from a fork only
+# gets a read-only token. An external pull request is therefore closed within about an hour.
 on:
-  pull_request_target:
-    types: [opened]
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: List what would be closed and write nothing
+        type: boolean
+        default: false
 
 permissions:
+  contents: read
   pull-requests: write
 
+concurrency:
+  group: restrict-external-prs
+  cancel-in-progress: false
+
 jobs:
-  check-author:
+  close-external:
     runs-on: ubuntu-latest
-    # Fast path: authors GitHub already reports as trusted skip the job. Private organization members
-    # can be reported with a weaker association, so the script below decides by repository permission.
-    # Dependabot's update PRs are ours (.github/dependabot.yml), but the permission API reports it as
-    # "none", and a closed update PR makes Dependabot skip that version, so its login is exempt.
-    if: >-
-      github.event.pull_request.user.login != 'dependabot[bot]' &&
-      github.event.pull_request.author_association != 'OWNER' &&
-      github.event.pull_request.author_association != 'MEMBER' &&
-      github.event.pull_request.author_association != 'COLLABORATOR'
     steps:
-      - name: Politely close external PR during pre-1.0 phase
+      # The default branch only: never code of a pull request.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Politely close external PRs during pre-1.0 phase
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
         with:
           script: |
-            const author = context.payload.pull_request.user.login;
-            let permission = "none";
-            try {
-              const { data } = await github.rest.repos.getCollaboratorPermissionLevel({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                username: author,
-              });
-              permission = data.permission;
-            } catch (error) {
-              if (error.status !== 404) throw error;
-            }
-            // `permission` is the base access level: maintain reports as write, triage as read.
-            if (["admin", "write"].includes(permission)) {
-              core.info(`${author} has ${permission} permission; keeping the pull request open.`);
-              return;
-            }
-            await github.rest.issues.createComment({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: context.issue.number,
-              body: [
-                "Thanks for your interest in **Veytor**!",
-                "",
-                "Veytor is currently in rapid pre-1.0 development, so external pull requests are temporarily paused while the core architecture stabilizes.",
-                "",
-                "We would love to hear your feedback, bug reports, or Country Pack compliance suggestions in **GitHub Discussions**. External contributions (with CLA) will open once `v1.0` lands."
-              ].join("\n")
-            });
-            await github.rest.pulls.update({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              pull_number: context.issue.number,
-              state: "closed"
-            });
+            const close = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/close-external-prs.cjs`);
+            await close({ github, context, core, dryRun: process.env.DRY_RUN === "true" });

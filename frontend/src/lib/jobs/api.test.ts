@@ -1,10 +1,18 @@
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { ApiError, createApiClient } from "../api-client";
+import { type ApiClient, ApiError, createApiClient } from "../api-client";
 import { VALIDATION_FAILED_TYPE } from "../business-units";
-import { type Job, jobFieldErrors, jobFieldPath, jobsQueryOptions } from "./api";
+import {
+  type Job,
+  JobSaveError,
+  jobFieldErrors,
+  jobFieldPath,
+  jobQueryOptions,
+  jobsQueryOptions,
+  saveJob,
+} from "./api";
 
 function validationFailed(errors: { pointer: string; code?: string }[]): ApiError {
   return new ApiError({
@@ -101,5 +109,65 @@ describe("jobsQueryOptions", () => {
 
     expect(jobs.items.map(({ id }) => id)).toEqual(["j3", "j2", "j1"]);
     expect(queries).toEqual(["?status=draft&limit=100", "?status=draft&limit=100&cursor=c1"]);
+  });
+});
+
+/** The job as an open editor holds it, with a second read of it that is never answered. */
+async function openJobWithHangingReread(queryClient: QueryClient) {
+  const GET = vi
+    .fn()
+    .mockResolvedValueOnce({ id: "j1", title: "Before" })
+    .mockReturnValue(new Promise(() => undefined));
+  const options = jobQueryOptions("u1", "j1", { GET } as unknown as ApiClient);
+  const observer = new QueryObserver(queryClient, options);
+  const unsubscribe = observer.subscribe(() => undefined);
+  await vi.waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
+  return { GET, options, unsubscribe };
+}
+
+const lost = new ApiError({ type: "about:blank", title: "No answer", status: 0 });
+
+describe("saveJob", () => {
+  it.each([
+    ["a lost content answer", "content", "PATCH", { title: "After" }, null],
+    ["a failed openings save", "openings", "PUT", {}, [{ target_start_date: null }]],
+  ] as const)(
+    "reports %s at once, with the job marked to be read again",
+    async (_, step, method, content, openings) => {
+      const queryClient = new QueryClient();
+      const { GET, options, unsubscribe } = await openJobWithHangingReread(queryClient);
+      const client = { [method]: vi.fn().mockRejectedValue(lost) } as unknown as ApiClient;
+
+      const save = saveJob(queryClient, "u1", "j1", content, openings ? [...openings] : null, client);
+
+      await expect(save).rejects.toMatchObject(new JobSaveError(step, lost));
+      expect(GET).toHaveBeenCalledTimes(2);
+      expect(queryClient.getQueryState(options.queryKey)?.isInvalidated).toBe(true);
+      unsubscribe();
+    },
+  );
+
+  it("keeps a later save's answer over a re-read that is still running", async () => {
+    const queryClient = new QueryClient();
+    let answer: (job: unknown) => void = () => undefined;
+    const GET = vi
+      .fn()
+      .mockResolvedValueOnce({ id: "j1", title: "Before" })
+      .mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const options = jobQueryOptions("u1", "j1", { GET } as unknown as ApiClient);
+    const observer = new QueryObserver(queryClient, options);
+    const unsubscribe = observer.subscribe(() => undefined);
+    await vi.waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
+    const client = {
+      PATCH: vi.fn().mockRejectedValueOnce(lost).mockResolvedValue({ id: "j1", title: "Second" }),
+    } as unknown as ApiClient;
+
+    await expect(saveJob(queryClient, "u1", "j1", { title: "First" }, null, client)).rejects.toThrow();
+    await saveJob(queryClient, "u1", "j1", { title: "Second" }, null, client);
+    answer({ id: "j1", title: "First" });
+    await vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
+
+    expect(queryClient.getQueryData(options.queryKey)).toMatchObject({ title: "Second" });
+    unsubscribe();
   });
 });

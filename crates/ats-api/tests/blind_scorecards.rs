@@ -401,6 +401,22 @@ async fn interviewer_and_admin_sessions_and_panelist_keys_obey_blind_review() {
     let second_page = second_page.json();
     assert_ne!(first_page["items"][0]["id"], second_page["items"][0]["id"]);
     assert!(second_page["next_cursor"].is_null());
+    // A time PostgreSQL cannot hold reads as a cursor that does not decode.
+    for at in [i64::MIN, -300_000_000_000_000_000_i64, -1, i64::MAX] {
+        use base64::Engine as _;
+        let mut bytes = at.to_be_bytes().to_vec();
+        bytes.extend([7; 16]);
+        let cursor = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+        let refused = call(
+            &app.router,
+            "GET",
+            &format!("{prefix}/scorecard-requests?cursor={cursor}"),
+            &first_cookie,
+            None,
+        )
+        .await;
+        assert_eq!(refused.status, 400, "{at}: {}", refused.text);
+    }
     let other_requests = call(
         &app.router,
         "GET",

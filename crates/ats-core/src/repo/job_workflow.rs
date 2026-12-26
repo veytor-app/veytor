@@ -6,7 +6,9 @@
 //! the status it expects in its `WHERE` clause, so even a caller that forgot the row lock cannot
 //! make a transition from a status it did not check. The reads are public.
 //!
-//! Every query filters on the transaction's organization and the job's business unit (REL-01).
+//! Every query filters on the transaction's organization and the job's business unit (REL-01),
+//! except `PRINCIPAL_NAMES`: users and API keys belong to the organization, not to a business
+//! unit, so it filters on the organization only.
 
 use std::fmt;
 

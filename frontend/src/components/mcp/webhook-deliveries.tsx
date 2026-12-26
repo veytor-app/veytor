@@ -9,6 +9,8 @@ import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
+import { onlineWrites } from "@/lib/not-sent";
 import {
   DELIVERY_ERRORS,
   DELIVERY_STATUSES,
@@ -103,8 +105,9 @@ export function DeliveryLog({ endpointId }: { endpointId: string }) {
 function DeliveryRow({ endpointId, delivery }: { endpointId: string; delivery: WebhookDelivery }) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
+  const [write] = useState(() => onlineWrites(isCandidateWriteOutcomeUnknown));
   const redeliver = useMutation({
-    mutationFn: () => redeliverWebhook(queryClient, endpointId, delivery.id),
+    mutationFn: () => write(() => redeliverWebhook(queryClient, endpointId, delivery.id)),
     // Offline, fail at once: a paused send would go out on reconnect, even after the page was left.
     networkMode: "always",
   });

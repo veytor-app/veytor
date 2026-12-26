@@ -24,6 +24,7 @@ pub mod append_only;
 pub mod audit;
 pub mod consents;
 pub mod erasure;
+pub mod export;
 pub mod guard;
 pub mod jobs;
 pub mod key_notices;

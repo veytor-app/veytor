@@ -6,7 +6,9 @@
 use std::fmt;
 
 use ats_core::auth::permissions::{OrgPermission, UnitPermission};
-use ats_core::ids::{BusinessUnitId, JobId};
+use ats_core::gate_proposals::Decision;
+use ats_core::ids::{ApplicationId, BusinessUnitId, CandidateId, JobApprovalId, JobId};
+use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, Subject, TraceId};
 use ats_core::repo;
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -17,10 +19,21 @@ use uuid::Uuid;
 use crate::app::AppState;
 use crate::auth::{AuthContext, BusinessUnitScope};
 use crate::error::{ApiError, FieldError, parse_json};
+use crate::pipeline_contract::{CandidateApplications, MovePipelineApplication};
+use crate::routes::candidates::{self, CandidateBody};
+use crate::routes::gate_proposals::{self, JobDecision};
+use crate::routes::job_workflow::RejectRequest;
 use crate::routes::jobs::{self, CreateJob, JobBody};
+use crate::routes::pipeline::{self, DecisionStages};
+use crate::routes::talent_pool;
+use crate::talent_pool_contract::{StructuredSearchFilter, TalentSearchRequest};
 
 pub const LIST_OPEN_JOBS: &str = "ats_list_open_jobs";
 pub const CREATE_JOB_DRAFT: &str = "ats_create_job_draft";
+pub const SUBMIT_GATE_DECISION: &str = "ats_submit_human_gate_decision";
+pub const GET_CANDIDATE_DOSSIER: &str = "ats_get_candidate_dossier";
+pub const MOVE_APPLICATION_STAGE: &str = "ats_move_application_stage";
+pub const SEARCH_TALENT_POOL: &str = "ats_search_talent_pool";
 
 const DEFAULT_PAGE: u32 = 20;
 const MAX_PAGE: u32 = 50;
@@ -59,11 +72,78 @@ struct ListOpenJobs {
     limit: Option<Limit>,
 }
 
+/// The arguments of `ats_search_talent_pool`, without `business_unit_id`.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct SearchTalentPool {
+    /// What to look for, in words: at most 500 characters.
+    #[serde(default)]
+    #[schema(max_length = 500)]
+    semantic_text: String,
+    #[serde(default)]
+    filter: StructuredSearchFilter,
+    /// The `next_cursor` of the previous page.
+    #[serde(default)]
+    cursor: Option<String>,
+    /// 1 to 50. Default 25.
+    #[serde(default)]
+    #[schema(value_type = Option<u32>, minimum = 1, maximum = 50)]
+    limit: Option<Limit>,
+}
+
 /// The answer of `ats_list_open_jobs`.
 #[derive(Serialize)]
 struct OpenJobs {
     items: Vec<JobBody>,
     next_cursor: Option<String>,
+}
+
+/// The human gates a decision can be proposed for.
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+enum GateArgument {
+    JobApproval,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+enum DecisionArgument {
+    Approve,
+    Reject,
+}
+
+/// The arguments of `ats_submit_human_gate_decision`, without `business_unit_id`.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct GateDecision {
+    gate: GateArgument,
+    #[schema(value_type = String, format = "uuid")]
+    job_id: Uuid,
+    /// The pending approval, as `pending_approval.id` of the job names it.
+    #[schema(value_type = String, format = "uuid")]
+    approval_id: Uuid,
+    decision: DecisionArgument,
+    /// Required for `reject`: at most 1,000 characters.
+    #[serde(default)]
+    comment: Option<String>,
+}
+
+/// The arguments of `ats_get_candidate_dossier`, without `business_unit_id`.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct GetDossier {
+    #[schema(value_type = String, format = "uuid")]
+    candidate_id: Uuid,
+}
+
+/// The answer of `ats_get_candidate_dossier`: each part as its REST read answers it, `null`
+/// without that read's permission.
+#[derive(Serialize)]
+struct Dossier {
+    candidate: CandidateBody,
+    applications: Option<CandidateApplications>,
+    /// Shortlists have no read yet.
+    shortlist_dossiers: Option<Value>,
 }
 
 /// The `tools/list` result: every tool, with no pagination.
@@ -82,6 +162,43 @@ pub fn catalog() -> Value {
                                 `business_unit_id` are required. A draft is not published: a \
                                 person submits and approves it.",
                 "inputSchema": create_job_draft_schema(),
+                "annotations": { "readOnlyHint": false, "destructiveHint": false },
+            },
+            {
+                "name": SEARCH_TALENT_POOL,
+                "description": "Search the candidates of a business unit who agreed to be in \
+                                its talent pool. Give a text, a filter, or both. Each candidate \
+                                returned is recorded in the audit trail.",
+                "inputSchema": search_talent_pool_schema(),
+                "annotations": { "readOnlyHint": true },
+            },
+            {
+                "name": SUBMIT_GATE_DECISION,
+                "description": "Propose the decision on a job that waits for approval. It \
+                                decides nothing: the person you act for confirms the proposal \
+                                in Veytor within one hour.",
+                "inputSchema": gate_decision_schema(),
+                "annotations": {
+                    "readOnlyHint": false,
+                    "destructiveHint": false,
+                    "idempotentHint": false,
+                },
+            },
+            {
+                "name": GET_CANDIDATE_DOSSIER,
+                "description": "Read a candidate's record and applications. The read is \
+                                recorded in the audit trail.",
+                "inputSchema": get_dossier_schema(),
+                "annotations": { "readOnlyHint": true },
+            },
+            {
+                "name": MOVE_APPLICATION_STAGE,
+                "description": "Move an application to another stage of its job. The move runs \
+                                the automations of the destination stage, which can email the \
+                                candidate without another confirmation. A move into or out of a \
+                                rejecting or hiring stage is refused: a person does that in \
+                                Veytor.",
+                "inputSchema": move_stage_schema(),
                 "annotations": { "readOnlyHint": false, "destructiveHint": false },
             },
         ]
@@ -105,15 +222,59 @@ fn input_schema<T: ToSchema + PartialSchema>() -> Value {
 
 /// `createJob`'s body and the unit, which the REST route takes from its path.
 fn create_job_draft_schema() -> Value {
-    let mut schema = input_schema::<CreateJob>();
+    let mut schema = with_unit(
+        input_schema::<CreateJob>(),
+        "The business unit that gets the job.",
+    );
     schema["description"] = json!("A new draft job. Completeness is checked at submission.");
-    schema["properties"]["business_unit_id"] = json!({
+    schema
+}
+
+fn gate_decision_schema() -> Value {
+    with_unit(
+        input_schema::<GateDecision>(),
+        "The business unit of the job.",
+    )
+}
+
+fn get_dossier_schema() -> Value {
+    with_unit(
+        input_schema::<GetDossier>(),
+        "The business unit of the candidate.",
+    )
+}
+
+fn search_talent_pool_schema() -> Value {
+    with_unit(
+        input_schema::<SearchTalentPool>(),
+        "The business unit to search.",
+    )
+}
+
+/// `movePipelineApplication`'s body, and the unit and application of its path.
+fn move_stage_schema() -> Value {
+    let schema = with_id(
+        input_schema::<MovePipelineApplication>(),
+        "application_id",
+        "The application to move.",
+    );
+    with_unit(schema, "The business unit of the application.")
+}
+
+/// Adds `business_unit_id`, which the REST route takes from its path, as a required member.
+fn with_unit(schema: Value, description: &str) -> Value {
+    with_id(schema, "business_unit_id", description)
+}
+
+fn with_id(mut schema: Value, name: &str, description: &str) -> Value {
+    schema["properties"][name] = json!({
         "type": "string",
         "format": "uuid",
-        "description": "The business unit that gets the job.",
+        "description": description,
     });
-    if let Some(required) = schema["required"].as_array_mut() {
-        required.push(json!("business_unit_id"));
+    match schema.get_mut("required").and_then(Value::as_array_mut) {
+        Some(required) => required.push(json!(name)),
+        None => schema["required"] = json!([name]),
     }
     schema
 }
@@ -153,9 +314,16 @@ fn inline(schema: &mut Value, referenced: &Map<String, Value>) {
 
 /// The known tool `name`, as a label that is safe to log.
 pub fn known(name: &str) -> Option<&'static str> {
-    [LIST_OPEN_JOBS, CREATE_JOB_DRAFT]
-        .into_iter()
-        .find(|tool| *tool == name)
+    [
+        LIST_OPEN_JOBS,
+        CREATE_JOB_DRAFT,
+        SUBMIT_GATE_DECISION,
+        GET_CANDIDATE_DOSSIER,
+        MOVE_APPLICATION_STAGE,
+        SEARCH_TALENT_POOL,
+    ]
+    .into_iter()
+    .find(|tool| *tool == name)
 }
 
 /// Runs a [`known`] tool as the caller: its `structuredContent`, or the error its REST operation
@@ -170,6 +338,10 @@ pub async fn call(
     match tool {
         LIST_OPEN_JOBS => list_open_jobs(state, ctx, arguments).await,
         CREATE_JOB_DRAFT => create_job_draft(state, ctx, arguments, trace_id).await,
+        SUBMIT_GATE_DECISION => submit_gate_decision(state, ctx, arguments, trace_id).await,
+        GET_CANDIDATE_DOSSIER => get_candidate_dossier(state, ctx, arguments, trace_id).await,
+        MOVE_APPLICATION_STAGE => move_application_stage(state, ctx, arguments, trace_id).await,
+        SEARCH_TALENT_POOL => search_talent_pool(state, ctx, arguments, trace_id).await,
         _ => Err(ApiError::internal(UnknownTool)),
     }
 }
@@ -207,16 +379,132 @@ async fn create_job_draft(
     answer(jobs::create_draft(state, &scope, request, trace_id).await?)
 }
 
+async fn submit_gate_decision(
+    state: &AppState,
+    ctx: &AuthContext,
+    mut arguments: Map<String, Value>,
+    trace_id: &str,
+) -> Result<Value, ApiError> {
+    let unit = take_unit(&mut arguments)?;
+    let scope = BusinessUnitScope::for_unit(ctx.clone(), BusinessUnitId::from_uuid(unit)).await?;
+    // `GateDecision` reads a `null` comment as a missing one; the reject route tells them apart.
+    let null_comment = arguments.get("comment").is_some_and(Value::is_null);
+    let args: GateDecision = read(arguments)?;
+    let GateArgument::JobApproval = args.gate;
+    // The reject route refuses a body without a string `comment` before it looks at the permission.
+    if let (DecisionArgument::Reject, None) = (&args.decision, &args.comment) {
+        let mut body = Map::from_iter([("approval_id".to_owned(), json!(args.approval_id))]);
+        if null_comment {
+            body.insert("comment".to_owned(), Value::Null);
+        }
+        read::<RejectRequest>(body)?;
+    }
+    let decision = JobDecision {
+        job_id: JobId::from_uuid(args.job_id),
+        approval_id: JobApprovalId::from_uuid(args.approval_id),
+        decision: match args.decision {
+            DecisionArgument::Approve => Decision::Approve,
+            DecisionArgument::Reject => Decision::Reject,
+        },
+        comment: args.comment,
+    };
+    answer(gate_proposals::propose_job_decision(state, &scope, decision, trace_id).await?)
+}
+
+/// The REST route refuses every API key; here the MCP key stands for its user, the only caller
+/// `/mcp` lets through besides a session (MCP spec §6.1).
+async fn search_talent_pool(
+    state: &AppState,
+    ctx: &AuthContext,
+    mut arguments: Map<String, Value>,
+    trace_id: &str,
+) -> Result<Value, ApiError> {
+    let unit = take_unit(&mut arguments)?;
+    let scope = BusinessUnitScope::for_unit(ctx.clone(), BusinessUnitId::from_uuid(unit)).await?;
+    let args: SearchTalentPool = read(arguments)?;
+    let request = TalentSearchRequest {
+        semantic_text: args.semantic_text,
+        filter: args.filter,
+        cursor: args.cursor,
+        limit: args.limit.map(|limit| limit.0),
+    };
+    answer(talent_pool::search_unit(state, &scope, request, trace_id).await?)
+}
+
+async fn get_candidate_dossier(
+    state: &AppState,
+    ctx: &AuthContext,
+    mut arguments: Map<String, Value>,
+    trace_id: &str,
+) -> Result<Value, ApiError> {
+    let unit = take_unit(&mut arguments)?;
+    let scope = BusinessUnitScope::for_unit(ctx.clone(), BusinessUnitId::from_uuid(unit)).await?;
+    let args: GetDossier = read(arguments)?;
+    let id = CandidateId::from_uuid(args.candidate_id);
+    let unit = scope.business_unit.id;
+    // The parts and the row that records their handover commit together.
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    let candidate = candidates::read(&mut tx, state, &scope, id).await?;
+    let mut sections = vec!["candidate"];
+    let applications = if scope
+        .ctx
+        .permissions()
+        .has_in(unit, UnitPermission::ApplicationsRead)
+    {
+        sections.push("applications");
+        Some(pipeline::applications_of(&mut tx, state, &scope, id).await?)
+    } else {
+        None
+    };
+    repo::audit_logs::append(
+        &mut tx,
+        &NewAuditEntry {
+            business_unit_id: Some(unit),
+            actor: scope.ctx.actor(),
+            subject: Subject::Candidate(id),
+            event: AuditEvent::CandidateDossierRead { sections },
+            trace_id: TraceId::parse(trace_id),
+            occurred_at: state.clock.now(),
+        },
+    )
+    .await?;
+    tx.commit().await.map_err(ApiError::commit_failed)?;
+    answer(Dossier {
+        candidate,
+        applications,
+        shortlist_dossiers: None,
+    })
+}
+
+async fn move_application_stage(
+    state: &AppState,
+    ctx: &AuthContext,
+    mut arguments: Map<String, Value>,
+    trace_id: &str,
+) -> Result<Value, ApiError> {
+    let unit = take_unit(&mut arguments)?;
+    let scope = BusinessUnitScope::for_unit(ctx.clone(), BusinessUnitId::from_uuid(unit)).await?;
+    let application = ApplicationId::from_uuid(take_id(&mut arguments, "application_id")?);
+    let request: MovePipelineApplication = read(arguments)?;
+    let decisions = DecisionStages::Closed;
+    answer(pipeline::move_one(state, &scope, application, request, decisions, trace_id).await?)
+}
+
 /// Removes `business_unit_id`, which the REST route takes from its path, from `arguments`.
 fn take_unit(arguments: &mut Map<String, Value>) -> Result<Uuid, ApiError> {
+    take_id(arguments, "business_unit_id")
+}
+
+/// Removes the ID `name`, which the REST route takes from its path, from `arguments`.
+fn take_id(arguments: &mut Map<String, Value>, name: &str) -> Result<Uuid, ApiError> {
     arguments
-        .remove("business_unit_id")
+        .remove(name)
         .as_ref()
         .and_then(Value::as_str)
         .and_then(|id| Uuid::parse_str(id).ok())
         .ok_or_else(|| {
             ApiError::Validation(vec![FieldError::new(
-                "/business_unit_id",
+                format!("/{name}"),
                 "This value is missing or has the wrong type.",
             )])
         })
@@ -322,6 +610,20 @@ mod tests {
         let mut members = arguments.as_object().unwrap().clone();
         let deserialized = match tool {
             LIST_OPEN_JOBS => read::<ListOpenJobs>(members).is_ok(),
+            SUBMIT_GATE_DECISION => {
+                take_unit(&mut members).is_ok() && read::<GateDecision>(members).is_ok()
+            }
+            GET_CANDIDATE_DOSSIER => {
+                take_unit(&mut members).is_ok() && read::<GetDossier>(members).is_ok()
+            }
+            SEARCH_TALENT_POOL => {
+                take_unit(&mut members).is_ok() && read::<SearchTalentPool>(members).is_ok()
+            }
+            MOVE_APPLICATION_STAGE => {
+                take_unit(&mut members).is_ok()
+                    && take_id(&mut members, "application_id").is_ok()
+                    && read::<MovePipelineApplication>(members).is_ok()
+            }
             _ => take_unit(&mut members).is_ok() && read::<CreateJob>(members).is_ok(),
         };
         let accepted = schema.is_valid(arguments);
@@ -483,6 +785,107 @@ mod tests {
 
         for (arguments, valid) in cases {
             failures.extend(check(CREATE_JOB_DRAFT, &arguments, valid).err());
+        }
+        let decision = |extra: Value| {
+            let mut arguments = json!({
+                "gate": "job_approval", "business_unit_id": id, "job_id": id,
+                "approval_id": id, "decision": "approve",
+            });
+            for (key, value) in extra.as_object().unwrap() {
+                arguments[key] = value.clone();
+            }
+            arguments
+        };
+        for (arguments, valid) in [
+            (decision(json!({})), true),
+            (
+                decision(json!({ "decision": "reject", "comment": "c" })),
+                true,
+            ),
+            (decision(json!({ "comment": null })), true),
+            (decision(json!({ "gate": "shortlist" })), false),
+            (
+                decision(json!({ "decision": "approve_final_interview" })),
+                false,
+            ),
+            (decision(json!({ "job_id": null })), false),
+            (decision(json!({ "approval_id": "x" })), false),
+            (decision(json!({ "business_unit_id": null })), false),
+            (decision(json!({ "comment": 1 })), false),
+            (decision(json!({ "feedback": "x" })), false),
+            (
+                json!({ "gate": "job_approval", "business_unit_id": id }),
+                false,
+            ),
+        ] {
+            failures.extend(check(SUBMIT_GATE_DECISION, &arguments, valid).err());
+        }
+        for (arguments, valid) in [
+            (json!({ "business_unit_id": id, "candidate_id": id }), true),
+            (json!({ "business_unit_id": id }), false),
+            (json!({ "candidate_id": id }), false),
+            (
+                json!({ "business_unit_id": id, "candidate_id": "x" }),
+                false,
+            ),
+            (
+                json!({ "business_unit_id": id, "candidate_id": id, "other": 1 }),
+                false,
+            ),
+        ] {
+            failures.extend(check(GET_CANDIDATE_DOSSIER, &arguments, valid).err());
+        }
+        let search = |extra: Value| {
+            let mut arguments = json!({ "business_unit_id": id });
+            for (key, value) in extra.as_object().unwrap() {
+                arguments[key] = value.clone();
+            }
+            arguments
+        };
+        let filter = json!({
+            "skills": [{ "name": "Rust" }],
+            "experience": { "min_years": 1, "max_years": null },
+            "location": { "country_code": "US", "postal_code": "78701", "radius": 10 },
+            "compensation": { "max_cents": 1, "currency": "USD", "period": "year" },
+            "contract_types": ["full_time"],
+        });
+        for (arguments, valid) in [
+            (search(json!({})), true),
+            (
+                search(json!({ "semantic_text": "rust", "filter": filter, "cursor": "c" })),
+                true,
+            ),
+            (search(json!({ "cursor": null, "limit": null })), true),
+            (search(json!({ "limit": 50 })), true),
+            (search(json!({ "limit": 51 })), false),
+            (search(json!({ "semantic_text": null })), false),
+            (search(json!({ "filter": null })), false),
+            (search(json!({ "filter": { "unknown": 1 } })), false),
+            (
+                search(json!({ "filter": { "skills": [{ "name": "a", "x": 1 }] } })),
+                false,
+            ),
+            (search(json!({ "other": 1 })), false),
+            (json!({ "semantic_text": "rust" }), false),
+        ] {
+            failures.extend(check(SEARCH_TALENT_POOL, &arguments, valid).err());
+        }
+        let movement = json!({
+            "business_unit_id": id, "application_id": id, "from_stage_id": id,
+            "to_stage_id": id, "expected_revision": 1,
+        });
+        failures.extend(check(MOVE_APPLICATION_STAGE, &movement, true).err());
+        for member in movement.as_object().unwrap().keys() {
+            for value in [None, Some(json!(null)), Some(json!("x"))] {
+                let mut arguments = movement.clone();
+                match value {
+                    Some(value) => arguments[member] = value,
+                    None => {
+                        arguments.as_object_mut().unwrap().remove(member);
+                    }
+                }
+                failures.extend(check(MOVE_APPLICATION_STAGE, &arguments, false).err());
+            }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }

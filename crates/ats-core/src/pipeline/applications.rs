@@ -90,7 +90,7 @@ pub async fn create(
     let stage = repo::applications::first_active_stage(tx, unit, input.job)
         .await?
         .ok_or(ApplicationError::PipelineNotReady)?;
-    let actor = audit_actor(input.created_by);
+    let actor = input.created_by.actor();
     let creator = actor.to_json();
     let id = repo::applications::insert(
         tx,
@@ -268,6 +268,9 @@ pub struct Move {
     pub moved_by: CreatedBy,
     pub trace_id: Option<TraceId>,
     pub at: Timestamp,
+    /// Set only by the accept of an offer: the link provenance of the answer. When it is a
+    /// shared form, the stage's candidate emails are not sent (offers spec §7.8).
+    pub candidate_message_provenance: Option<String>,
 }
 
 #[derive(Debug)]
@@ -288,6 +291,19 @@ pub async fn move_stage(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     input: Move,
+    queue: &dyn StageEntryDispatch,
+) -> Result<Moved, ApplicationError> {
+    let audit_actor = input.moved_by.actor();
+    move_stage_audited(tx, unit, input, audit_actor, queue).await
+}
+
+/// [`move_stage`], with the actor its audit rows name. It says more than `moved_by` when a
+/// person moves through `/mcp` (ADR 0020 B6).
+pub async fn move_stage_audited(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    input: Move,
+    audit_actor: Actor,
     queue: &dyn StageEntryDispatch,
 ) -> Result<Moved, ApplicationError> {
     if !(1..=100).contains(&input.items.len()) || (input.job.is_none() && input.items.len() != 1) {
@@ -384,7 +400,7 @@ pub async fn move_stage(
     let latest = repo::applications::latest_transition_micros(tx, unit, job, &ids).await?;
     let at = move_timestamp(input.at, latest)?;
     let bulk_move = input.job.map(|_| Uuid::new_v4());
-    let actor = audit_actor(input.moved_by);
+    let actor = input.moved_by.actor();
     let principal = actor.to_json();
     let mut moved_stage_ids = vec![input.to_stage.as_uuid()];
     for row in &applications {
@@ -420,6 +436,13 @@ pub async fn move_stage(
         .map(|(_, transition)| *transition)
         .collect();
     automations::enqueue(tx, queue, unit, &released, at, StageEntryPurpose::Move).await?;
+    if input
+        .candidate_message_provenance
+        .as_deref()
+        .is_some_and(crate::offers::is_shared_provenance)
+    {
+        repo::stage_automation_runs::skip_shared(tx, unit, &released, at).await?;
+    }
     let moved_candidates: Vec<_> = applications
         .iter()
         .map(|row| &locked_candidates[&row.candidate_id])
@@ -430,7 +453,7 @@ pub async fn move_stage(
         .zip(&moved_candidates)
         .map(|(row, candidate)| NewAuditEntry {
             business_unit_id: Some(unit),
-            actor,
+            actor: audit_actor,
             subject: Subject::Candidate(candidate.id),
             event: AuditEvent::ApplicationStageMoved {
                 application_id: row.id,
@@ -474,14 +497,6 @@ fn move_timestamp(clock: Timestamp, latest: Option<i64>) -> Result<Timestamp, Db
     };
     Timestamp::from_microsecond(at)
         .map_err(|_| DbError::Query("pipeline transition time out of range".into()))
-}
-
-fn audit_actor(actor: CreatedBy) -> Actor {
-    match actor {
-        CreatedBy::User(id) => Actor::User(id),
-        CreatedBy::ApiKey(id) => Actor::ApiKey(id),
-        CreatedBy::Candidate(id) => Actor::Candidate(id),
-    }
 }
 
 #[cfg(test)]

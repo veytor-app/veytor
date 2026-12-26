@@ -57,7 +57,7 @@ CREATE DATABASE veytor OWNER talvoro_owner;
 
 The board search needs one more role (ADR 0003 §7). It owns a single function, cannot log in, and is
 the only role besides a superuser that bypasses row-level security; the migration gives it
-`SELECT` on five columns of `candidates` and nothing else, and lets only the roles that can read
+`SELECT` on four columns of `candidates` and nothing else, and lets only the roles that can read
 `candidates` call the function. The API's login role never becomes a member of it. Create it as a superuser, once per
 cluster, and let the owner hand the function over:
 
@@ -72,7 +72,7 @@ every candidate of the business unit, and a search over a unit with 100,000 cand
 budget. Create the role before the first `ats-api migrate` that includes the board search; if the
 migration already ran without it, create the role, then run
 `ALTER FUNCTION public.talvoro_search_candidates(uuid, uuid, text) OWNER TO talvoro_search_owner` and
-`GRANT SELECT (id, organization_id, business_unit_id, full_name, email) ON candidates TO talvoro_search_owner`
+`GRANT SELECT (id, organization_id, business_unit_id, search_key) ON candidates TO talvoro_search_owner`
 as `talvoro_owner` (the owner needs `CREATE` on the schema for the first statement: `GRANT CREATE ON
 SCHEMA public TO talvoro_search_owner`, then revoke it again).
 
@@ -107,6 +107,9 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO talvoro_a
 -- The append-only tables: SELECT and INSERT only.
 REVOKE UPDATE, DELETE, TRUNCATE ON privacy_consents, audit_logs, ai_scoring_audit_logs, stage_transitions FROM talvoro_api;
 GRANT SELECT, INSERT ON privacy_consents, audit_logs, ai_scoring_audit_logs, stage_transitions TO talvoro_api;
+
+-- The consent notice minimums: the API raises and inserts them, and never deletes one.
+REVOKE DELETE, TRUNCATE ON consent_notice_minimums FROM talvoro_api;
 ```
 
 ### Job queue grants (tenant-schema-only layout only)
@@ -128,6 +131,8 @@ GRANT USAGE ON SCHEMA underway TO talvoro_api;
 GRANT SELECT, INSERT, UPDATE ON underway.task, underway.task_attempt, underway.task_schedule
     TO talvoro_api;
 GRANT INSERT ON underway.task_queue TO talvoro_api;
+-- The workers delete finished tasks past their time to live. Their attempts go with them.
+GRANT DELETE ON underway.task TO talvoro_api;
 ```
 
 The API role gets no `CREATE` on the schema, owns nothing in it, and gets nothing on the queue's
@@ -139,29 +144,157 @@ API role more on `underway` to get it to start, revoke that first:
 `REVOKE ALL ON SCHEMA underway FROM talvoro_api` and
 `REVOKE ALL ON ALL TABLES IN SCHEMA underway FROM talvoro_api`.
 
-The pipeline migration backfills default stages while the application fleet is stopped.
-It also builds `candidates_search_idx` within its transaction, which blocks writes to
-`candidates` for the duration of the build. For a large installation, prepare the extensions
-and SQL functions using the definitions in the pipeline migration, then run its exact
-`CREATE INDEX` statement with `CONCURRENTLY IF NOT EXISTS` before deploying. Verify that the
-index is valid before starting the migration. Run `REINDEX INDEX candidates_search_idx` after
-updates to `unaccent.rules`, PostgreSQL major upgrades, operating system locale or C library
-updates, and any change to the database's `LC_CTYPE`.
+**Upgrading to the version that deletes finished jobs.** Run the statements above again. Without
+`DELETE` on `underway.task` the API still starts and runs its jobs, but the queue keeps growing, and
+every five minutes the job `queue.upkeep` logs the warning
+`finished jobs were not deleted: the database role needs DELETE on underway.task`.
 
-The first migration run of a version that adds the job queue index
-`underway.veytor_task_live_idx` builds it, which blocks writes to `underway.task`, and so the
-queuing and processing of jobs, until the build ends. On a large existing installation, create it
-before the upgrade, as the owner of the queue tables:
+That job deletes succeeded, cancelled and failed tasks older than their time to live, 14 days
+unless a job sets its own, with their attempts. The newest task of each scheduled queue stays. The
+first run after the upgrade removes the whole backlog, 1,000 tasks in each transaction. The same job
+marks a task failed, and logs an error, when its worker stopped and no attempt is left.
+
+## The talent index role
+
+Talent pool search builds dedicated vector indexes on `talent_profile_embeddings`, and PostgreSQL
+lets only a table's owner create or drop its indexes (ADR 0012 section 2). A separate login role,
+`talvoro_index`, owns that one table. Its credential belongs to the index executor alone; the API
+and the workers never hold it. A single-role install (development, CI) does not create it.
+
+An owner can also change its table's row-level security, policies, grants, and triggers, so an event
+trigger takes that back from this role. The trigger is what confines the role: create both in one
+step, or neither. **On a host that does not allow event triggers, do not create `talvoro_index` at
+all**: every search then uses the exact form, which is correct and slower.
+
+The talent pool needs pgvector 0.8.0 or later, and its migration refuses an older one. After you
+install a newer pgvector package, the database keeps the old version of the extension until a
+superuser runs this in it:
+
+```sql
+ALTER EXTENSION vector UPDATE;
+```
+
+Before the first `ats-api migrate` that includes the talent pool, run as a superuser, connected to
+the `veytor` database:
+
+<!-- talent-index-role -->
+
+```sql
+CREATE ROLE talvoro_index LOGIN PASSWORD 'change-me-as-well' NOSUPERUSER NOBYPASSRLS;
+GRANT talvoro_index TO talvoro_owner;
+CREATE FUNCTION talvoro_index_guard() RETURNS event_trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF session_user = 'talvoro_index' AND tg_tag NOT IN ('CREATE INDEX', 'DROP INDEX') THEN
+        RAISE EXCEPTION 'talvoro_index may only create and drop indexes' USING ERRCODE = '42501';
+    END IF;
+END
+$$;
+CREATE EVENT TRIGGER talvoro_index_guard ON ddl_command_start
+    EXECUTE FUNCTION talvoro_index_guard();
+```
+
+Roles belong to the whole PostgreSQL cluster, but event triggers belong to one database. Once
+`talvoro_index` exists, migrating a second database in the same cluster gives the role that
+database's embeddings table too. Before you migrate it, create the function and the event trigger
+there as well (the role and its grant already exist). Without them, nothing confines the role in
+that database.
+
+The migration then hands the table over and revokes `TRUNCATE` from its new owner. **A role created
+after that migration ran** takes nothing over by itself. Create it as above, then run these once, as
+`talvoro_owner`, connected to the `veytor` database:
+
+<!-- talent-index-adoption -->
+
+```sql
+GRANT CREATE ON SCHEMA public TO talvoro_index;
+GRANT SELECT, UPDATE, DELETE ON talent_hnsw_indexes TO talvoro_index;
+ALTER TABLE talent_profile_embeddings OWNER TO talvoro_index;
+REVOKE TRUNCATE ON talent_profile_embeddings FROM talvoro_index;
+```
+
+Even with the event trigger, the role can read, change, and delete the embeddings of every
+organization by setting `talvoro.system_access`, and it can read, update, and delete every
+organization's rows of `talent_hnsw_indexes` the same way. It has no privilege on any other table.
+
+The pipeline migration backfills default stages while the application fleet is stopped.
+
+The candidate search key migration adds the stored column `candidates.search_key`, a folded copy
+of the name and the email that PostgreSQL computes itself. It rewrites `candidates`, builds its
+search index and replaces the unique index of `applications` on the job and the candidate, all
+in the migration transaction: `candidates` cannot be read or written, and `applications` cannot
+be written, until it commits. Run it in the upgrade window, with the application stopped. The
+time grows with the number of candidates and applications. The column does not exist before the
+migration, so its index cannot be built beforehand. The copy is personal data: database backups
+and anything else that reads the table's files hold it, as they hold the name and the email.
+
+After updates to `unaccent.rules`, PostgreSQL major upgrades, operating system locale or C
+library updates, and any change to the database's `LC_CTYPE`, recompute the stored keys. A
+`REINDEX` alone does not do it. The statement rewrites `candidates` and rebuilds its indexes, so
+run it in an upgrade window too, as `talvoro_owner`:
+
+```sql
+ALTER TABLE candidates ALTER COLUMN search_key
+    SET EXPRESSION AS (public.talvoro_candidate_search_key(full_name, email));
+```
+
+The analytics migration builds `stage_transitions_analytics_idx` with a plain `CREATE INDEX`,
+which blocks writes to `stage_transitions` (so every stage move) while it builds. For a large
+installation, create it by hand before deploying; the migration then finds it:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS stage_transitions_analytics_idx
+    ON stage_transitions (organization_id, business_unit_id, to_stage_id, moved_at)
+    INCLUDE (application_id, from_stage_id);
+```
+
+It also builds the partial index `candidates_anonymized_idx`, which holds the anonymized
+candidates only but blocks writes to `candidates` while it reads the table. The same applies:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS candidates_anonymized_idx
+    ON candidates (organization_id, business_unit_id, anonymized_at) INCLUDE (id)
+    WHERE anonymized_at IS NOT NULL;
+```
+
+The dashboards read the live tables. `ANALYTICS_STATEMENT_TIMEOUT_MS` (default `5000`, accepted
+`1000` to `30000`) is the ceiling on each of their statements; a statement that passes it
+answers a retryable `503` with `Retry-After: 5`.
+
+Each analytics statement runs with `work_mem` set to `64MB`, whatever the server's setting.
+PostgreSQL allows that much to each sort node of a statement, `hash_mem_multiplier` times that to each hash node (2 by default, so 128 MB), and again to each parallel worker, so one dashboard can use several times 64 MB. Allow for it when you size the memory of a
+small database server.
+
+An API process runs at most two dashboards and drill-downs at once. Up to 64 more wait, at most 32
+of them of one organization, for up to 5 seconds, and organizations take turns. A request that is
+refused answers the same `503` and logs a warning, `an analytics request was refused at the gate`,
+with the `dashboard` and the `reason`: `no_waiting_place` or `wait_ended`. Count these lines to see
+whether the limit is too low for your use.
+
+The first migration run of a version that adds a job queue index,
+`underway.veytor_task_live_idx` or `underway.veytor_task_unstarted_idx`, builds it, which blocks
+writes to `underway.task`, and so the queuing and processing of jobs, until the build ends. On a
+large existing installation, create the indexes before the upgrade, as the owner of the queue
+tables:
 
 ```sql
 CREATE INDEX CONCURRENTLY IF NOT EXISTS veytor_task_live_idx
   ON underway.task (task_queue_name, priority DESC, created_at, id)
   WHERE state IN ('pending', 'in_progress');
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS veytor_task_unstarted_idx
+  ON underway.task (task_queue_name, split_part(concurrency_key, ':', 1))
+  WHERE state = 'pending' AND last_attempt_at IS NULL AND concurrency_key IS NOT NULL;
 ```
 
-Check that the index is valid before you upgrade. The migration skips an index of this name even if
-it is invalid, so drop an invalid one with `DROP INDEX CONCURRENTLY underway.veytor_task_live_idx`
+Check that both indexes are valid before you upgrade. The migration skips an index of either name
+even if it is invalid, so drop an invalid one with `DROP INDEX CONCURRENTLY underway.<index name>`
 and create it again.
+
+The migration that adds `webhook_deliveries_redelivery_idx` blocks writes to `webhook_deliveries`
+until its build ends. Do not create this index before the upgrade: the migration does not skip an
+existing one and would fail. With a large webhook history, upgrade at a quiet time.
 
 The migration login owns the Underway schema, tables, migration ledger, and
 queue routines. In the protected layout, the installer provisions fixed queue
@@ -2110,68 +2243,6 @@ above in the same startup and deployment validation. To enable the runner on
 a single-role installation, first configure
 separate runtime, registry owner, and maintenance roles.
 
-## The talent index role
-
-Talent pool search builds dedicated vector indexes on `talent_profile_embeddings`, and PostgreSQL
-lets only a table's owner create or drop its indexes (ADR 0012 section 2). A separate login role,
-`talvoro_index`, owns that one table. Its credential belongs to the index executor alone; the API
-and the workers never hold it. A single-role install (development, CI) does not create it.
-
-An owner can also change its table's row-level security, policies, grants, and triggers, so an event
-trigger takes that back from this role. The trigger is what confines the role: create both in one
-step, or neither. **On a host that does not allow event triggers, do not create `talvoro_index` at
-all**: every search then uses the exact form, which is correct and slower.
-
-The talent pool needs pgvector 0.8.0 or later, and its migration refuses an older one. After you
-install a newer pgvector package, the database keeps the old version of the extension until a
-superuser runs this in it:
-
-```sql
-ALTER EXTENSION vector UPDATE;
-```
-
-Before the first `ats-api migrate` that includes the talent pool, run as a superuser, connected to
-the `veytor` database:
-
-```sql
-CREATE ROLE talvoro_index LOGIN PASSWORD 'change-me-as-well' NOSUPERUSER NOBYPASSRLS;
-GRANT talvoro_index TO talvoro_owner;
-CREATE FUNCTION talvoro_index_guard() RETURNS event_trigger
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
-    IF session_user = 'talvoro_index' AND tg_tag NOT IN ('CREATE INDEX', 'DROP INDEX') THEN
-        RAISE EXCEPTION 'talvoro_index may only create and drop indexes' USING ERRCODE = '42501';
-    END IF;
-END
-$$;
-CREATE EVENT TRIGGER talvoro_index_guard ON ddl_command_start
-    EXECUTE FUNCTION talvoro_index_guard();
-```
-
-Roles belong to the whole PostgreSQL cluster, but event triggers belong to one database. Once
-`talvoro_index` exists, migrating a second database in the same cluster gives the role that
-database's embeddings table too. Before you migrate it, create the function and the event trigger
-there as well (the role and its grant already exist). Without them, nothing confines the role in
-that database.
-
-The migration then hands the table over and revokes `TRUNCATE` from its new owner. **A role created
-after that migration ran** takes nothing over by itself. Create it as above, then run these once, as
-`talvoro_owner`, connected to the `veytor` database:
-
-<!-- talent-index-adoption -->
-
-```sql
-GRANT CREATE ON SCHEMA public TO talvoro_index;
-GRANT SELECT, UPDATE, DELETE ON talent_hnsw_indexes TO talvoro_index;
-ALTER TABLE talent_profile_embeddings OWNER TO talvoro_index;
-REVOKE TRUNCATE ON talent_profile_embeddings FROM talvoro_index;
-```
-
-Even with the event trigger, the role can read, change, and delete the embeddings of every
-organization by setting `talvoro.system_access`, and it can read, update, and delete every
-organization's rows of `talent_hnsw_indexes` the same way. It has no privilege on any other table.
-
 ## Portal credential migration cutover
 
 When upgrading across [`20261219000000_portal_credential_email.sql`](../../migrations/20261219000000_portal_credential_email.sql),
@@ -2181,9 +2252,10 @@ links and sessions. Candidates must request a new magic link after the upgrade.
 1. Stop routing new requests to every old API instance. Drain all in-flight requests, including
    portal sign-in and staff candidate updates. Disable automatic restarts of the old release and
    confirm every old API process has exited before starting the migration.
-2. With the API stopped, run the new release's `ats-api migrate` as the database owner. Confirm
-   it succeeds and apply the post-upgrade grants above. Keep API traffic stopped if this step fails.
-3. Start only the new API version with the API role and `VEYTOR_MIGRATE_ON_START=false`. Keep
+2. With the API stopped, back up the database. [Roll back](#roll-back) restores this backup.
+3. Run the new release's `ats-api migrate` as the database owner. Confirm it succeeds and apply
+   the post-upgrade grants above. Keep API traffic stopped if this step fails.
+4. Start only the new API version with the API role and `VEYTOR_MIGRATE_ON_START=false`. Keep
    public traffic paused and use a private route to run the checks against the new instances.
    When the checks pass, route traffic only to the new version. Keep the old version stopped.
    It does not enforce the new portal credential binding and cannot safely serve against the
@@ -2216,11 +2288,43 @@ credential stay as they were: repair the cause and run it again. Keep the old re
 until it succeeds, because the old release is only safe against the old schema.
 
 After the migration succeeds, the old release cannot serve the database: it stores credentials
-without the email digest, which the new schema refuses. Roll back by restoring the backup taken
-before step 2, then starting the old release. A restore brings back the credentials that
-existed at the backup, so candidates who signed in after the cutover request a new link. To
-stay on the new schema, deploy a fixed forward release instead. Candidates request a new
-magic link either way; no credential issued before the cutover works after it.
+without the email digest, which the new schema refuses. To stay on the new schema, deploy a fixed
+forward release. To roll back instead, keep public traffic paused and:
+
+1. Stop every new API instance and confirm that its process has exited.
+2. Restore the backup taken at step 2 of the cutover.
+3. The restore brings back the portal links and sessions that existed at the backup. One of them
+   can belong to an address that the candidate no longer has, and the old release does not check
+   that. Delete all of them before the old release starts. As the database owner, run:
+
+   ```sql
+   TRUNCATE portal_links, portal_sessions;
+   ```
+
+   Use `TRUNCATE`: both tables force row-level security, so a plain `DELETE` by the owner
+   removes no rows and reports no error.
+4. Start the old release.
+
+Candidates request a new magic link after the upgrade and after a rollback: no portal link or
+session issued before the cutover works after either one.
+
+When you rehearse the rollback, take the backup while the unused link and the signed-in session of
+[Verify the upgrade](#verify-the-upgrade) still exist. The old release also refuses an expired
+credential, so a refusal alone does not show that the `TRUNCATE` ran. Before the old release
+starts, check that both tables are empty. Row-level security hides every row from the owner, so
+lift it for the owner in a transaction that you roll back. As the database owner, run:
+
+```sql
+BEGIN;
+ALTER TABLE portal_links NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE portal_sessions NO FORCE ROW LEVEL SECURITY;
+SELECT (SELECT count(*) FROM portal_links) AS links,
+       (SELECT count(*) FROM portal_sessions) AS sessions;
+ROLLBACK;
+```
+
+Both counts must be 0. After the old release starts, the old link must fail on
+`POST /v1/portal/sessions` and the old session must receive HTTP 401 on `GET /v1/portal/me`.
 
 ## Team writes and invitation email: supported deployment, lock timeout, and cutover
 
@@ -2253,22 +2357,27 @@ short transactions, never while the lock is held (ADR 0007). Three rules follow 
 One API process opens three connection pools with the same `DATABASE_URL`:
 
 - the API's own, of `VEYTOR_DB_MAX_CONNECTIONS` (default 10);
-- the job workers', of 70;
+- the job workers', of 110;
 - one connection that polls for the live pipeline boards.
 
-The workers' pool keeps up to 60 connections while idle: two notification listeners for each job
-worker (up to 20 workers), and an advisory lock and a listener for each scheduler of a scheduled
-job (up to 10 schedulers). The other 10 serve the jobs that run. The workers have their
-own pool, so they never take a connection that the API's requests need, and its size does not
-follow `VEYTOR_DB_MAX_CONNECTIONS`.
+The workers' pool keeps up to 78 connections while idle: one notification listener for each job
+worker (up to 42 workers), and an advisory lock and a listener for each scheduler of a scheduled
+job (up to 18 schedulers). The other 32 serve the jobs that run: 18 of them are sized for the match
+score and explanation jobs, and 4 for the talent profile refresh. The workers have their own pool,
+so they never take a connection that the API's
+requests need, and its size does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
 
-One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 71 connections: 81 with the
-default. Size the server's `max_connections` for that per API process, counting the old and the
+One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 111 connections: 121 with the
+default. When you upgrade, note that a release with the talent pool index needs 11 more
+connections per API process than the one before it. Size the server's `max_connections` for that per API process, counting the old and the
 new processes together during a rolling deploy, plus your other clients (the owner role that
-migrates, backups, monitoring), plus the connections the server reserves for superusers
-(`superuser_reserved_connections`, 3 by default). For example, two API processes with the
-default pool, deployed one at a time, need 3 × 81 = 243 connections, plus the other clients,
-plus 3. That is more than PostgreSQL's usual `max_connections` of 100.
+migrates, backups, monitoring), plus the connections the server reserves
+(`superuser_reserved_connections`, 3 by default, and `reserved_connections`). For example, two
+API processes with the default pool, deployed one at a time, need 3 × 121 = 363 connections, plus
+the other clients, plus 3. Already one process with the default pool needs more than PostgreSQL's
+usual `max_connections` of 100, so raise it before you start the release. A
+process whose pools can open more than the server gives an ordinary role logs one warning when it
+starts, with both numbers; it counts only itself.
 
 ## Stored stage counts of the pipeline board
 
@@ -2307,6 +2416,15 @@ GROUP BY organization_id, business_unit_id, job_id, current_stage_id;
 COMMIT;
 ```
 
+## AI audit log: encoding version 2
+
+From this release, new rows of the AI audit log use encoding version 2. Existing rows stay as they
+are. An instance of an earlier release cannot read version 2 and reports such a row as
+`row_hash_mismatch`, although nothing was changed. On a row with no usage record, its reads,
+verification, and export fail instead. Stop every old instance before you start the new release,
+and run `POST /v1/ai-audit-logs/verify` or a compliance export only after all instances are
+upgraded.
+
 ## Checking an install
 
 Connected as the API role, this query must return no rows:
@@ -2336,3 +2454,58 @@ idempotency key for every attempt, so providers that honor it can suppress dupli
 SMTP recipients may receive duplicates. Erasure skips pending and claimed runs. An email
 that has already been handed to a provider cannot be recalled, and the audit trail records
 both successful sends and potentially incomplete delivery during erasure.
+
+## Re-scoring after a change of the match settings
+
+A save that changes how a job is scored re-scores every application of that job that has a score.
+The save itself answers at once, and the workers do the rest in the background. Until an
+application is scored again, the matches page counts it as pending and does not rank it.
+
+The time grows with the number of scored applications. Each API process re-scores two applications
+at a time. The volume runs, each on one machine with 4 CPUs that also ran PostgreSQL and the load
+generator, re-scored 51 to 57 a second (51.5 for a single save, measured over five minutes). These
+times are calculated from that rate:
+
+| Scored applications in the job | Until every score is current |
+| ---: | ---: |
+| 1,000 | about 20 seconds |
+| 10,000 | about 3 minutes |
+| 120,000 | about 35 to 40 minutes |
+
+Expect other times on other hardware. All organizations share the queue, so a change on a very
+large job can also delay the re-score of another job. Change the settings of a very large job when
+nobody needs its ranking for a while. Nothing has to be restarted or repaired while the scores
+settle.
+
+## Rebuilding the ranking state
+
+`application_ranking_states` holds, per application, the facts the ranked list of a job reads
+(ADR 0016 A11). Database triggers keep it, and it holds only copies of data stored elsewhere.
+Compute it again after a data-only restore, after an identity digest key is retired, or when a
+comparison finds a difference.
+
+A data-only restore must load with triggers off (`pg_restore --data-only --disable-triggers` as a
+superuser, or `SET session_replication_role = replica` in the session that loads). With triggers
+on, they write `application_ranking_states` rows while the other tables load, and these collide
+with the restored ones.
+
+Run this as the database owner, in one transaction:
+
+```sql
+BEGIN;
+SET LOCAL talvoro.system_access = 'on';
+-- Every address is checked again by the worker. Until then it counts as a previous address.
+UPDATE candidate_documents SET under_previous_address = NULL
+WHERE under_previous_address IS NOT NULL AND channel IN ('fast_apply', 'inbound_email');
+SELECT veytor_refresh_ranking_states(organization_id, array_agg(DISTINCT candidate_id))
+FROM applications
+GROUP BY organization_id;
+COMMIT;
+```
+
+The worker task `matching.record_addresses` then fills the addresses, 500 candidates a minute.
+Scores from Fast Apply and inbound email resumes are listed again as it reaches them.
+
+The upgrade that adds the table starts the same way, with no address checked. Until the task has
+checked a stored resume, some applications are in neither list and in no count. A candidate whose
+check fails is logged and skipped, and the task tries it again on its next run.

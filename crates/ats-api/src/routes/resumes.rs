@@ -8,6 +8,7 @@ use std::sync::Arc;
 use ats_core::auth::permissions::UnitPermission;
 use ats_core::fast_apply::apply::{self, clean_file_name};
 use ats_core::fast_apply::form::MAX_RESUME_BYTES;
+use ats_core::fast_apply::upload::UPLOAD_WAIT;
 use ats_core::fast_apply::upload::{self, Upload, UploadError};
 use ats_core::ids::{ApplicationId, BusinessUnitId, CandidateId};
 use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, Subject, TraceId};
@@ -40,7 +41,7 @@ use crate::routes::auth::trace_id;
 use crate::routes::files::StorageNotConfigured;
 use crate::routes::masking::PersonMasker;
 use crate::routes::privacy_requests::no_store;
-use crate::routes::staff_intake::{document_item, masker, sees_documents};
+use crate::routes::staff_intake::{document_item, masker, reads_jobs, sees_documents};
 
 /// The file limit and the multipart framing around it.
 pub(crate) const MAX_UPLOAD_BODY_BYTES: usize = 11 * 1024 * 1024;
@@ -235,7 +236,11 @@ pub async fn upload_candidate_document(
     tx.commit().await?;
 
     let organization = scope.ctx.organization_id;
-    let Some(permit) = state.upload_admission.try_acquire(organization) else {
+    let Some(permit) = state
+        .upload_admission
+        .acquire_staff(organization, UPLOAD_WAIT)
+        .await
+    else {
         return Err(ApiError::service_unavailable("the upload limit is full"));
     };
     let pool = state.pool.clone();
@@ -281,6 +286,7 @@ pub async fn upload_candidate_document(
             application,
             channel,
             review_status,
+            sender_key_digest: None,
             orphan_id: staged.orphan_id,
             object_key: &staged.object_key,
             content_kind,
@@ -319,7 +325,7 @@ pub async fn upload_candidate_document(
     let named = sees_documents(&masker(&state, &scope));
     Ok((
         StatusCode::CREATED,
-        no_store(document_item(document, named)?),
+        no_store(document_item(document, named, reads_jobs(&scope))?),
     ))
 }
 
@@ -354,6 +360,7 @@ pub async fn select_resume_document(
         .ctx
         .require_in(unit, UnitPermission::ApplicationsManage)?;
     let application = path_id(&raw_application)?;
+    let queue = state.resume_queue().await?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let owner = staff::application_candidate(&mut tx, unit, application)
         .await?
@@ -368,6 +375,12 @@ pub async fn select_resume_document(
         return Err(not_eligible());
     }
     staff::select_document(&mut tx, unit, application, body.document_id).await?;
+    Hooks {
+        keys: &state.digest_keys,
+        queue,
+    }
+    .evaluate_applications(&mut tx, unit, candidate.id)
+    .await?;
     // The card's warning may change. The candidate row is held, as the event requires.
     ats_core::pipeline::events::record_candidates_changed(&mut tx, unit, candidate.id).await?;
     repo::audit_logs::append(
@@ -580,7 +593,7 @@ pub async fn get_resume_parse(
     params(("business_unit_id" = String, Path, format = "uuid"), ("candidate_id" = String, Path, format = "uuid")),
     request_body = CreateResumeParse,
     responses(
-        (status = 202, description = "A new pending parse.", body = ResumeParseSummary),
+        (status = 202, description = "A new pending parse, or the newest one when it already waits for consent.", body = ResumeParseSummary),
         (status = 400, description = "Malformed request.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -595,6 +608,7 @@ pub async fn create_resume_parse(
     State(state): State<AppState>,
     scope: BusinessUnitScope,
     Path((_, raw_candidate)): Path<(String, String)>,
+    request_id: Option<Extension<RequestId>>,
     ApiJson(body): ApiJson<CreateResumeParse>,
 ) -> Result<impl IntoResponse, ApiError> {
     let unit = scope.business_unit.id;
@@ -618,7 +632,7 @@ pub async fn create_resume_parse(
         .reparse(&mut tx, unit, candidate.id, body.document_id, now)
         .await?
     {
-        Reparse::Created(parse) => parse,
+        Reparse::Created(parse) | Reparse::Waiting(parse) => parse,
         Reparse::Pending => {
             return Err(ApiError::Conflict {
                 detail: "A parse of this document is pending.",
@@ -626,6 +640,21 @@ pub async fn create_resume_parse(
         }
         Reparse::NotEligible => return Err(not_eligible()),
     };
+    repo::audit_logs::append(
+        &mut tx,
+        &NewAuditEntry {
+            business_unit_id: Some(unit),
+            actor: scope.ctx.actor(),
+            subject: Subject::Candidate(candidate.id),
+            event: AuditEvent::ResumeParseRequested {
+                document_id: body.document_id,
+                parse_id: parse,
+            },
+            trace_id: TraceId::parse(trace_id(&request_id)),
+            occurred_at: now,
+        },
+    )
+    .await?;
     let parse = staff::parses(&mut tx, unit, candidate.id, Some(parse), now)
         .await?
         .pop()

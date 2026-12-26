@@ -15,6 +15,7 @@ use base64::Engine as _;
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use ring::rand::{SecureRandom, SystemRandom};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::config::{ConfigError, env_lookup, lookup_var};
 use crate::ids::OrganizationId;
@@ -182,11 +183,17 @@ impl SecretKeys {
     }
 
     /// Decrypts a value [`Self::encrypt`] stored for exactly this `context`.
+    ///
+    /// The plaintext is decrypted in place in a buffer that is wiped when it is dropped, and is
+    /// not copied here. What a caller derives from it is not all covered: a text value handed to
+    /// a client lives in a [`Secret`] that is not wiped, and so do the copies the HTTP and OIDC
+    /// clients make, the HMAC key state of a signature, and the response body that shows a new
+    /// endpoint secret once.
     pub fn decrypt(
         &self,
         stored: &[u8],
         context: &SecretContext,
-    ) -> Result<Secret<Vec<u8>>, DecryptError> {
+    ) -> Result<Secret<Zeroizing<Vec<u8>>>, DecryptError> {
         let version = key_version(stored)?;
         let key = self
             .keys
@@ -196,16 +203,18 @@ impl SecretKeys {
         let nonce: [u8; NONCE_LEN] = stored[5..HEADER_LEN]
             .try_into()
             .map_err(|_| DecryptError::Malformed)?;
-        let mut sealed = stored[HEADER_LEN..].to_vec();
-        let plaintext = key
+        let mut sealed = Zeroizing::new(stored[HEADER_LEN..].to_vec());
+        let length = key
             .key
             .open_in_place(
                 Nonce::assume_unique_for_key(nonce),
                 Aad::from(context.associated_data()),
                 &mut sealed,
             )
-            .map_err(|_| DecryptError::Rejected)?;
-        Ok(Secret::new(plaintext.to_vec()))
+            .map_err(|_| DecryptError::Rejected)?
+            .len();
+        sealed.truncate(length);
+        Ok(Secret::new(sealed))
     }
 }
 
@@ -261,10 +270,19 @@ mod tests {
         let stored = keyring.encrypt(b"sk-planted", &ctx).unwrap();
         assert_eq!(key_version(&stored), Ok(7));
         assert_eq!(
-            keyring.decrypt(&stored, &ctx).unwrap().expose(),
+            keyring.decrypt(&stored, &ctx).unwrap().expose().as_slice(),
             b"sk-planted"
         );
         assert!(!format!("{keyring:?}").contains(&test_key_entry(7, 1)[2..]));
+    }
+
+    #[test]
+    fn a_decrypted_secret_is_wiped_when_it_is_dropped() {
+        fn wiped_on_drop<T: zeroize::ZeroizeOnDrop>(_: &T) {}
+        let keyring = keys(&test_key_entry(1, 1));
+        let ctx = context(OrganizationId::new());
+        let stored = keyring.encrypt(b"sk-planted", &ctx).unwrap();
+        wiped_on_drop(keyring.decrypt(&stored, &ctx).unwrap().expose());
     }
 
     #[test]
@@ -308,7 +326,10 @@ mod tests {
             test_key_entry(2, 2),
             test_key_entry(1, 1)
         ));
-        assert_eq!(rotated.decrypt(&stored, &ctx).unwrap().expose(), b"value");
+        assert_eq!(
+            rotated.decrypt(&stored, &ctx).unwrap().expose().as_slice(),
+            b"value"
+        );
         assert_eq!(
             key_version(&rotated.encrypt(b"value", &ctx).unwrap()),
             Ok(2)
@@ -348,7 +369,7 @@ mod tests {
             let ctx = context(OrganizationId::new());
             let stored = keyring.encrypt(&plaintext, &ctx).unwrap();
             let opened = keyring.decrypt(&stored, &ctx).unwrap();
-            prop_assert_eq!(opened.expose(), &plaintext);
+            prop_assert_eq!(opened.expose().as_slice(), plaintext.as_slice());
             prop_assert!(plaintext.len() < 8 || !stored.windows(plaintext.len()).any(|w| w == plaintext.as_slice()));
 
             let other_org = context(OrganizationId::new());

@@ -33,6 +33,7 @@ const NAMESPACES = [
   "offers",
   "locale",
   "theme",
+  "analytics",
   "talentPool",
 ];
 

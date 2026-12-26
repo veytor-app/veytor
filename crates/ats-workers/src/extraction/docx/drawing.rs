@@ -35,8 +35,9 @@ pub(super) struct Anchor {
 }
 
 impl Anchor {
-    pub(super) fn level(self) -> Depth {
-        (if self.behind { 0 } else { 2 }, self.z)
+    /// `layers` is the first layer of the part it is in.
+    pub(super) fn level(self, layers: u8) -> Depth {
+        (layers + if self.behind { 0 } else { 2 }, self.z)
     }
 }
 
@@ -192,16 +193,40 @@ fn picture(node: Node<'_, '_>) -> Fill {
     }
 }
 
-/// The lowest `a:alpha` or `a:alphaModFix` inside `node`, else opaque.
+/// A `DrawingML` fraction, in thousandths of a percent.
+fn fraction(node: Node<'_, '_>, attribute: &str) -> Option<f64> {
+    node.attribute(attribute)?
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite())
+        .map(|value| value / 100_000.0)
+}
+
+/// The lowest alpha that an `a:alpha*` inside `node` leaves, else opaque. An alpha that is not
+/// read counts as 0, so that nothing under the fill is deleted.
 fn lowest_alpha(node: Node<'_, '_>) -> f64 {
     node.descendants()
-        .filter_map(|node| match node.tag_name().name() {
-            "alpha" => node.attribute("val"),
-            "alphaModFix" => node.attribute("amt"),
-            _ => None,
+        .filter_map(|node| {
+            let name = node.tag_name().name();
+            if !name.starts_with("alpha") {
+                return None;
+            }
+            let alpha = match name {
+                "alpha" => fraction(node, "val"),
+                // Its amount is optional and is then 100 %.
+                "alphaModFix" if node.attribute("amt").is_none() => Some(1.0),
+                "alphaModFix" => fraction(node, "amt"),
+                // These two are read only as far as they cannot lower the alpha.
+                "alphaMod" => fraction(node, "val")
+                    .filter(|amount| *amount >= 1.0)
+                    .map(|_| 1.0),
+                "alphaOff" => fraction(node, "val")
+                    .filter(|amount| *amount >= 0.0)
+                    .map(|_| 1.0),
+                _ => None,
+            };
+            Some(alpha.map_or(0.0, |alpha| alpha.clamp(0.0, 1.0)))
         })
-        .filter_map(|v| v.parse::<f64>().ok())
-        .map(|v| (v / 100_000.0).clamp(0.0, 1.0))
         .fold(1.0, f64::min)
 }
 
@@ -241,14 +266,12 @@ fn color(holder: Node<'_, '_>, theme: &Theme) -> Option<Fill> {
         _ => None,
     };
     let mut alpha = 1.0_f64;
+    let mut unread_alpha = false;
     for modifier in elements(node) {
         let name = modifier.tag_name().name();
-        let Some(amount) = modifier
-            .attribute("val")
-            .and_then(|v| v.parse::<f64>().ok())
-            .map(|v| v / 100_000.0)
-        else {
+        let Some(amount) = fraction(modifier, "val") else {
             color = None;
+            unread_alpha |= name.starts_with("alpha");
             continue;
         };
         match name {
@@ -266,6 +289,9 @@ fn color(holder: Node<'_, '_>, theme: &Theme) -> Option<Fill> {
                 }
             }
         }
+    }
+    if unread_alpha {
+        alpha = 0.0;
     }
     Some(Fill { color, alpha })
 }

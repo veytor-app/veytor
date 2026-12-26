@@ -5,6 +5,8 @@
 //! - Key: `Authorization: Bearer <key>`.
 //! - Embeddings: `POST /embeddings`.
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use reqwest::header::{AUTHORIZATION, HeaderMap};
 use serde_json::{Value, json};
 
@@ -74,7 +76,7 @@ pub fn completion_body(request: &ProviderRequest) -> Value {
         "model": request.model,
         "messages": [
             {"role": "system", "content": request.instructions},
-            {"role": "user", "content": request.content},
+            {"role": "user", "content": user_content(request)},
         ],
         "response_format": {
             "type": "json_schema",
@@ -90,6 +92,22 @@ pub fn completion_body(request: &ProviderRequest) -> Value {
     })
 }
 
+/// The user message: the delimited text, followed by the image as a data URL content part.
+fn user_content(request: &ProviderRequest) -> Value {
+    let Some(image) = &request.image else {
+        return json!(request.content);
+    };
+    let url = format!(
+        "data:{};base64,{}",
+        image.format.media_type(),
+        STANDARD.encode(&image.bytes)
+    );
+    json!([
+        {"type": "text", "text": request.content},
+        {"type": "image_url", "image_url": {"url": url}},
+    ])
+}
+
 /// The embeddings body.
 pub fn embeddings_body(request: &ProviderEmbedRequest) -> Value {
     json!({
@@ -102,6 +120,10 @@ pub fn embeddings_body(request: &ProviderEmbedRequest) -> Value {
 impl LlmProvider for OpenAiCompatibleProvider {
     fn kind(&self) -> ProviderKind {
         ProviderKind::OpenAiCompatible
+    }
+
+    fn supports_images(&self) -> bool {
+        true
     }
 
     fn complete<'a>(

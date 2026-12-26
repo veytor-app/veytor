@@ -7,11 +7,9 @@ use std::os::unix::net::UnixStream;
 
 fn main() {
     use ats_workers::extraction::{Format, answer};
-    let format = match std::env::args().nth(1).as_deref() {
-        Some("pdf") => Some(Format::Pdf),
-        Some("docx") => Some(Format::Docx),
-        _ => None,
-    };
+    let format = std::env::args()
+        .nth(1)
+        .and_then(|name| Format::from_argument(&name));
     if let Some(format) = format {
         ats_workers::extraction::child_main(move |input| answer(format, input));
     }

@@ -14,6 +14,7 @@
 //! field of a response passes through the build's PII masker.
 
 use ats_core::resumes::hooks::{Hooks, has_resume_data};
+use ats_core::resumes::location::record_addresses;
 use std::fmt;
 
 use std::collections::{BTreeMap, HashMap};
@@ -399,6 +400,7 @@ fn validate_preferences(
     requested: JobPreferences,
     candidate: &ValidCandidate,
     controller_country: &str,
+    stored_contract_types: &[String],
 ) -> Result<preferences::JobPreferences, ApiError> {
     let country = match candidate.country {
         Some(country) => country,
@@ -413,7 +415,7 @@ fn validate_preferences(
         }),
         contract_types: requested.contract_types,
     }
-    .validate(country)
+    .validate(country, stored_contract_types)
     .map_err(|issues| ApiError::Validation(issues.into_iter().map(FieldError::from).collect()))
 }
 
@@ -429,7 +431,7 @@ fn preferences_body(stored: preferences::JobPreferences) -> JobPreferences {
 }
 
 /// The PII field that governs what a caller sees of a key (ADR 0010 section 3).
-fn pii_field(key: KeyKind) -> PiiField {
+pub(crate) fn pii_field(key: KeyKind) -> PiiField {
     match key {
         KeyKind::Email => PiiField::Email,
         KeyKind::Phone => PiiField::Phone,
@@ -777,9 +779,10 @@ fn send_phone_notice(
 
 /// Dispatches an attempt for a router running without the durable workers (in-process tests).
 /// The serving application enqueues the attempt in the candidate's transaction.
-fn send_notice(
+pub(crate) fn send_notice(
     state: &AppState,
-    scope: &BusinessUnitScope,
+    organization: ats_core::ids::OrganizationId,
+    unit: ats_core::ids::BusinessUnitId,
     candidate: CandidateId,
     attempt: Option<uuid::Uuid>,
     request_id: &Option<Extension<RequestId>>,
@@ -790,7 +793,6 @@ fn send_notice(
     let (Some(attempt), Some(dispatcher)) = (attempt, state.notice_dispatcher()) else {
         return;
     };
-    let (organization, unit) = (scope.ctx.organization_id, scope.business_unit.id);
     let trace = TraceId::parse(trace_id(request_id));
     state.background.spawn(async move {
         let outcome = dispatcher
@@ -806,7 +808,7 @@ fn send_notice(
     });
 }
 
-async fn enqueue_notice(
+pub(crate) async fn enqueue_notice(
     state: &AppState,
     tx: &mut TenantTx,
     unit: ats_core::ids::BusinessUnitId,
@@ -976,7 +978,7 @@ pub(crate) fn body(
         (status = 403, description = "Forbidden: the caller may not read the unit or lacks `candidates.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no such unit in the caller's organization, or it is archived and the caller lacks `business_units.manage`.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Candidate Key Held (`candidate-key-held`): another candidate of this unit who is not anonymized holds a key of the request. `conflicts` lists every colliding key the caller may see unmasked, with the holder's `candidate_id`; it is empty when the caller may see none. Nothing changed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation Failed. Codes: `candidate.identity_required` (no email, phone, tax ID, or LinkedIn profile URL), `full_name.invalid_length`, `full_name.control_characters`, `email.invalid`, `phone.invalid_format`, `phone.country_required`, `phone_country_code.unknown`, `linkedin_url.invalid`, `tax_id.unsupported_kind`, `tax_id.invalid_format`, `tax_id.invalid_checksum`, `tax_id.invalid_value`, `country_code.unknown`, `locale.unsupported`; or a field is missing, unknown, or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed. Codes: `candidate.identity_required` (no email, phone, tax ID, or LinkedIn profile URL), `full_name.invalid_length`, `full_name.control_characters`, `email.invalid`, `phone.invalid_format`, `phone.country_required`, `phone_country_code.unknown`, `linkedin_url.invalid`, `tax_id.unsupported_kind`, `tax_id.invalid_format`, `tax_id.invalid_checksum`, `tax_id.invalid_value`, `country_code.unknown`, `locale.unsupported`, `job_preferences.pay_invalid`, `job_preferences.contract_type_not_in_pack`; or a field is missing, unknown, or of the wrong type. `updateCandidate` also answers `job_preferences.contract_types_too_many`.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -1022,7 +1024,7 @@ pub async fn create_candidate(
     )?;
     let preferences = request
         .job_preferences
-        .map(|requested| validate_preferences(requested, &valid, &unit_country))
+        .map(|requested| validate_preferences(requested, &valid, &unit_country, &[]))
         .transpose()?;
     let retention_until = retention_until(&unit_country, unit_days, &valid, now)?;
     // The number lock is the last lock of the transaction (ADR 0010 section 5).
@@ -1124,7 +1126,14 @@ pub async fn create_candidate(
         business_unit_id = %scope.business_unit.id,
         "candidate created"
     );
-    send_notice(&state, &scope, candidate.id, attempt, &request_id);
+    send_notice(
+        &state,
+        scope.ctx.organization_id,
+        scope.business_unit.id,
+        candidate.id,
+        attempt,
+        &request_id,
+    );
     send_phone_notice(&state, scope.ctx.organization_id, candidate.id);
     let consents = summary_of(&summaries, candidate.id);
     let body = body(&scope, &state, candidate, consents, &HashMap::new());
@@ -1227,29 +1236,40 @@ pub async fn get_candidate(
 ) -> Result<Json<CandidateBody>, ApiError> {
     let id = candidate_id(&raw_id)?;
     let mut tx = scope.ctx.tenant_tx().await?;
-    let candidate = repo::candidates::get(&mut tx, scope.business_unit.id, id)
+    let candidate = read(&mut tx, &state, &scope, id).await?;
+    tx.commit().await?;
+    Ok(Json(candidate))
+}
+
+/// What `getCandidate` answers, read in `tx`, with its permission check.
+pub(crate) async fn read(
+    tx: &mut TenantTx,
+    state: &AppState,
+    scope: &BusinessUnitScope,
+    id: CandidateId,
+) -> Result<CandidateBody, ApiError> {
+    let candidate = repo::candidates::get(tx, scope.business_unit.id, id)
         .await?
         .ok_or(ApiError::NotFound)?;
     scope
         .ctx
         .require_in(scope.business_unit.id, UnitPermission::CandidatesRead)?;
     let summaries = consent_summaries(
-        &mut tx,
-        &scope,
+        tx,
+        scope,
         std::slice::from_ref(&candidate),
         state.clock.now(),
     )
     .await?;
     let resumes = candidate_summaries(
-        &mut tx,
-        &state,
+        tx,
+        state,
         scope.business_unit.id,
         std::slice::from_ref(&candidate),
     )
     .await?;
-    tx.commit().await?;
     let consents = summary_of(&summaries, candidate.id);
-    Ok(Json(body(&scope, &state, candidate, consents, &resumes)))
+    Ok(body(scope, state, candidate, consents, &resumes))
 }
 
 /// How and when staff gave an outstanding privacy notice outside Veytor.
@@ -1447,8 +1467,9 @@ pub async fn update_candidate(
     let controller = repo::business_units::get(&mut tx, unit)
         .await?
         .ok_or(ApiError::NotFound)?;
-    // A code on file is kept as stored, so a change elsewhere never fails on it.
-    let keep_postal_code = request.postal_code.is_none();
+    // A code on file is kept as stored, so a change elsewhere never fails on it. It ends with a
+    // change of country: the same code may name another place there.
+    let postal_code_sent = request.postal_code.is_some();
     let mut valid = validate(
         &state,
         &scope,
@@ -1478,13 +1499,23 @@ pub async fn update_candidate(
             ),
         },
     )?;
-    if keep_postal_code {
+    let in_unit = |country: Option<CountryCode>| {
+        country.or_else(|| CountryCode::parse(&controller.country_code))
+    };
+    if !postal_code_sent && in_unit(valid.country) == in_unit(stored.country) {
         valid.postal_code.clone_from(&stored.postal_code);
     }
     // Only preferences that differ from the stored ones are written.
     let preferences = request
         .job_preferences
-        .map(|requested| validate_preferences(requested, &valid, &controller.country_code))
+        .map(|requested| {
+            validate_preferences(
+                requested,
+                &valid,
+                &controller.country_code,
+                &current.job_preferences.contract_types,
+            )
+        })
         .transpose()?
         .filter(|requested| *requested != current.job_preferences);
     let now = state.clock.now();
@@ -1547,9 +1578,13 @@ pub async fn update_candidate(
             .await
             .map_err(write_error)?;
     }
-    // A change of the name or email reaches every open board of the candidate's
-    // jobs as one IDs-only event (spec §7.10). The candidate row is locked.
-    if stored.full_name != valid.full_name || stored.email != valid.email {
+    // A change of the name or a contact reaches every open board of the candidate's
+    // jobs as one IDs-only event (spec §7.10): the phone decides which resumes count for
+    // the card. The candidate row is locked.
+    if stored.full_name != valid.full_name
+        || stored.email != valid.email
+        || stored.phone != valid.phone
+    {
         ats_core::pipeline::events::record_candidates_changed(&mut tx, unit, id)
             .await
             .map_err(write_error)?;
@@ -1614,6 +1649,11 @@ pub async fn update_candidate(
     };
     enqueue_notice(&state, &mut tx, unit, id, attempt).await?;
     // Which resumes an AI call may read follows the keys (resume matching spec §7.11).
+    if contact_changed {
+        record_addresses(&mut tx, &state.digest_keys, unit, id)
+            .await
+            .map_err(write_error)?;
+    }
     if contact_changed
         && has_resume_data(&mut tx, unit, id)
             .await
@@ -1644,7 +1684,14 @@ pub async fn update_candidate(
     let resumes =
         candidate_summaries(&mut tx, &state, unit, std::slice::from_ref(&candidate)).await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
-    send_notice(&state, &scope, id, attempt, &request_id);
+    send_notice(
+        &state,
+        scope.ctx.organization_id,
+        scope.business_unit.id,
+        id,
+        attempt,
+        &request_id,
+    );
     send_phone_notice(&state, scope.ctx.organization_id, id);
     send_key_notices(&state, scope.ctx.organization_id, key_notices);
     tracing::info!(candidate_id = %id, business_unit_id = %unit, "candidate updated");

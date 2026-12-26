@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 
 use crate::ai::BoxFuture;
 use crate::ai::adapters::{
-    ErrorHint, ProviderHttp, Reply, base_url, key_header, path_segment, status_error, usage_at,
-    vector,
+    ErrorHint, ProviderHttp, Reply, base_url, key_header, path_segment, refuse_image, status_error,
+    usage_at, vector,
 };
 use crate::ai::credentials::ProviderConfig;
 use crate::ai::provider::{
@@ -128,6 +128,7 @@ impl LlmProvider for GeminiProvider {
         request: &'a ProviderRequest,
     ) -> BoxFuture<'a, Result<ProviderResponse, ProviderError>> {
         Box::pin(async move {
+            refuse_image(request)?;
             let url = Self::url(config, &request.model, "generateContent");
             let reply = self
                 .http

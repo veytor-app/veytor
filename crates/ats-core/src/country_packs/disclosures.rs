@@ -49,14 +49,22 @@ fn published(pack: PackId) -> &'static [Disclosure] {
 
 /// The text of `version` of `pack` in `locale`, if it was published.
 pub fn disclosure(pack: PackId, version: u32, locale: NoticeLocale) -> Option<&'static Disclosure> {
-    published(pack)
+    of_version(published(pack), version, locale)
+}
+
+fn of_version(texts: &[Disclosure], version: u32, locale: NoticeLocale) -> Option<&Disclosure> {
+    texts
         .iter()
         .find(|text| text.version == version && text.locale == locale)
 }
 
 /// The current version of `pack`, its highest one, in `locale`.
 pub fn current_disclosure(pack: PackId, locale: NoticeLocale) -> Option<&'static Disclosure> {
-    published(pack)
+    newest(published(pack), locale)
+}
+
+fn newest(texts: &[Disclosure], locale: NoticeLocale) -> Option<&Disclosure> {
+    texts
         .iter()
         .filter(|text| text.locale == locale)
         .max_by_key(|text| text.version)
@@ -106,6 +114,19 @@ mod tests {
                 ))
             })
             .collect()
+    }
+
+    #[test]
+    fn a_newer_version_is_current_and_leaves_the_signed_one_readable() {
+        let locale = NoticeLocale::EnUs;
+        let text = |version, text| Disclosure {
+            version,
+            locale,
+            text,
+        };
+        let pack = [text(2, "second"), text(1, "first")];
+        assert_eq!(newest(&pack, locale), Some(&pack[0]));
+        assert_eq!(of_version(&pack, 1, locale), Some(&pack[1]));
     }
 
     #[test]

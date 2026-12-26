@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
-use crate::error::ProblemDetails;
 use crate::resume_matching_contract::DistanceUnit;
 use crate::routes::jobs::{RuleCategoryName, SalaryPeriodName, SeverityName};
 
@@ -218,7 +217,8 @@ pub struct TalentSearchFinding {
     /// `compliance.<rule_id>`.
     pub code: String,
     /// Absent for the findings that follow no single law, such as
-    /// `talent_search.experience_cap`.
+    /// `talent_search.experience_cap` and `talent_search.protected_term`, a single word for sex
+    /// or age that the search did not rank by.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub legal_reference: Option<String>,
@@ -357,39 +357,18 @@ pub struct RediscoverySuggestion {
     pub created_at: String,
 }
 
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/talent-pool/lookup", tag = "talent-pool",
-    operation_id = "lookupTalentByKey",
-    description = "Talent pool contract preview. User session only. Requires candidates.pii.read.",
-    params(("business_unit_id" = String, Path, format = "uuid")),
-    request_body = TalentKeyLookup,
-    responses(
-        (status = 200, description = "Success.", body = TalentKeyLookupResult),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 429, description = "Rate limited.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn lookup_talent_by_key() {}
-
 #[derive(OpenApi)]
-#[openapi(
-    paths(lookup_talent_by_key),
-    components(schemas(
-        StructuredSearchFilter,
-        TalentSearchResult,
-        MatchJustification,
-        NaturalSearchResult,
-        TalentRediscoveryRun,
-        RediscoverySuggestion,
-        JobPreferences,
-        CandidateContact,
-        TalentKeyLookupResult,
-    ))
-)]
+#[openapi(components(schemas(
+    StructuredSearchFilter,
+    TalentSearchResult,
+    MatchJustification,
+    NaturalSearchResult,
+    TalentRediscoveryRun,
+    RediscoverySuggestion,
+    JobPreferences,
+    CandidateContact,
+    TalentKeyLookupResult,
+)))]
 struct TalentPoolContract;
 
 /// Adds the unserved operations, marked `x-contract-only`, and the shared schemas.

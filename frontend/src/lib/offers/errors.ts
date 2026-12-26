@@ -1,6 +1,6 @@
 import type { ParseKeys } from "i18next";
 
-import { isApiError } from "@/lib/api-client";
+import { isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
 
 const PREFIX = "urn:talvoro:problem:";
 
@@ -28,5 +28,14 @@ export function problemName(error: unknown): string | undefined {
  */
 export function offerErrorKey(error: unknown, { rejectedStage = false } = {}): ParseKeys {
   if (rejectedStage && problemName(error) === "offer-state-conflict") return "offers.errors.applicationRejected";
+  // The change may be saved, so it must not read as safe to repeat.
+  if (isWriteOutcomeUnknown(error)) return "offers.errors.outcomeUnknown";
+  if (isApiError(error) && error.status === 429) return "offers.errors.rateLimited";
+  if (isApiError(error) && error.status === 503) return "offers.errors.busy";
   return PROBLEMS[problemName(error) ?? ""] ?? "offers.errors.generic";
+}
+
+/** The wait that the rate-limit and busy messages name. */
+export function offerErrorWait(error: unknown) {
+  return { count: (isApiError(error) ? error.retryAfterSeconds : undefined) ?? 60 };
 }

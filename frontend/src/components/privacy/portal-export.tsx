@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { AuthNotice } from "@/components/auth/auth-card";
 import { Button } from "@/components/ui/button";
 import { saveJsonFile } from "@/lib/download";
+import { assertOnline, isNotSent } from "@/lib/not-sent";
 import { fetchPortalExport, fetchPortalMe, isPortalSessionChanged, isSignedOutOfPortal } from "@/lib/portal";
 
 import { RightRow } from "./right-row";
@@ -44,6 +45,7 @@ export function PortalExport({
 
   const download = useMutation<ExportOutcome, Error, AbortController>({
     mutationFn: async (controller) => {
+      assertOnline();
       try {
         if (controller.signal.aborted) {
           return { kind: "cancelled" };
@@ -98,7 +100,6 @@ export function PortalExport({
           data-testid="privacy-export-download"
           disabled={download.isPending}
           onClick={() => {
-            // An offline mutation can stay paused until after this page unmounts.
             const controller = new AbortController();
             pending.current = controller;
             download.mutate(controller);
@@ -119,7 +120,7 @@ export function PortalExport({
       <div className="empty:hidden" role="alert" aria-live="assertive">
         {failed ? (
           <AuthNotice testId="privacy-export-error" tone="error">
-            <p>{t("privacy.export.failed")}</p>
+            <p>{t(isNotSent(download.error) ? "errors.notSent" : "privacy.export.failed")}</p>
           </AuthNotice>
         ) : null}
       </div>

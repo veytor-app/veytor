@@ -4,8 +4,9 @@
 //! list the organizations with due work. They span every organization by design (ADR 0004 §7;
 //! offers and onboarding spec §7.17), so they live here, outside `repo/` and its tenant-scoped
 //! query tests, and return organization IDs only. [`sweep_organization`] then works inside one organization, under row-level security, in four
-//! steps. The steps that work on candidates select them by state with `FOR UPDATE SKIP LOCKED`
-//! and repeat until nothing comes back. A transaction holds at most [`BATCH_SIZE`] candidates to
+//! steps. The steps that work on candidates select them by state with `FOR UPDATE SKIP LOCKED`,
+//! each selection after the last candidate of the one before, and start again from the first
+//! candidate until a pass from there finds nothing. A transaction holds at most [`BATCH_SIZE`] candidates to
 //! expire their grants, and exactly one to erase it (ADR 0014 A11). Finished work no
 //! longer matches, so a second run changes nothing, two runs split the work, and a run that
 //! stopped halfway leaves exactly the remaining work for the next.
@@ -146,9 +147,10 @@ pub(super) async fn sweep_dispatched(
     cutoff: Timestamp,
     now: Timestamp,
 ) -> Result<SweepReport, PrivacyError> {
+    erasure.prepare().await?;
     let scope = TenantScope::new(organization);
     let mut report = SweepReport {
-        expired_grants: expire_grants(erasure.pool(), &scope, now).await?,
+        expired_grants: expire_grants(erasure, &scope, now).await?,
         ..SweepReport::default()
     };
     let scheduled = erase_each(erasure, &scope, SweepStep::ScheduledErasures, cutoff, now).await?;
@@ -165,32 +167,38 @@ pub(super) async fn sweep_dispatched(
 /// pair, after locking the candidate's row (ADR 0004 §1). A grant already followed by any row is
 /// left alone.
 async fn expire_grants(
-    pool: &PgPool,
+    erasure: &Erasure,
     scope: &TenantScope,
     now: Timestamp,
 ) -> Result<u64, PrivacyError> {
     let mut written = 0;
+    let mut after = None;
     loop {
-        let mut tx = TenantTx::begin(pool, scope).await?;
+        let mut tx = TenantTx::begin(erasure.pool(), scope).await?;
         let batch = repo::candidate_data::lock_sweep_batch(
             &mut tx,
             SweepStep::ExpiredGrants,
             now,
             BATCH_SIZE,
+            after,
             &[],
         )
         .await?;
-        if batch.is_empty() {
+        let last = batch.last().map(|&(_, candidate)| candidate);
+        if last.is_none() && after.is_none() {
             return Ok(written);
         }
+        // An empty selection ends a pass; the next one starts from the first candidate.
+        after = last;
         for (unit, candidate) in batch {
-            written += expire_candidate_grants(&mut tx, unit, candidate, now).await?;
+            written += expire_candidate_grants(erasure, &mut tx, unit, candidate, now).await?;
         }
         tx.commit().await?;
     }
 }
 
 async fn expire_candidate_grants(
+    erasure: &Erasure,
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     candidate: CandidateId,
@@ -239,6 +247,11 @@ async fn expire_candidate_grants(
             },
         )
         .await?;
+        // Expiry purges like a withdrawal (resume matching spec §7.11).
+        if purpose == Purpose::AiScoring {
+            erasure.enqueue_purge(tx, unit, candidate).await?;
+            crate::pipeline::events::record_candidates_changed(tx, unit, candidate).await?;
+        }
         written += 1;
     }
     Ok(written)
@@ -257,13 +270,20 @@ async fn erase_each(
 ) -> Result<BatchOutcome, PrivacyError> {
     let mut outcome = BatchOutcome::default();
     let mut skipped: Vec<CandidateId> = Vec::new();
+    let mut after = None;
     loop {
         let mut tx = TenantTx::begin_read_committed(erasure.pool(), scope).await?;
         let claimed =
-            repo::candidate_data::lock_sweep_batch(&mut tx, step, cutoff, 1, &skipped).await?;
+            repo::candidate_data::lock_sweep_batch(&mut tx, step, cutoff, 1, after, &skipped)
+                .await?;
         let Some(&(business_unit_id, candidate_id)) = claimed.first() else {
-            return Ok(outcome);
+            // The pass is over. Only a pass from the first candidate proves nothing is left.
+            if after.take().is_none() {
+                return Ok(outcome);
+            }
+            continue;
         };
+        after = Some(candidate_id);
         // The candidate lock is held; now the number lock of its phone (ADR 0010 section 9).
         let phones = repo::candidate_data::phones(&mut tx, &[candidate_id]).await?;
         repo::number_locks::lock(&mut tx, erasure.keys(), phones.iter().map(String::as_str))

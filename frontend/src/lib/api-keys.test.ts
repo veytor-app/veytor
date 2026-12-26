@@ -29,6 +29,7 @@ function storedKey(overrides: Partial<ApiKey> = {}): ApiKey {
     last_used_at: null,
     expires_at: null,
     revoked_at: null,
+    inbound_email_relay: false,
     ...overrides,
   };
 }

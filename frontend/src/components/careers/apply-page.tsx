@@ -26,12 +26,14 @@ import {
   applicationInput,
   EMPTY_FIELDS,
   type FormLocale,
+  isSubmitOutcomeUnknown,
   readShownText,
   submitApplication,
   submitFailure,
   validateApplication,
 } from "@/lib/fast-apply";
 import { careersCountriesQueryOptions } from "@/lib/jobs/careers";
+import { onlineWrites } from "@/lib/not-sent";
 import { portalCodes } from "@/lib/portal-code";
 
 import { ApplyReceipt } from "./apply-receipt";
@@ -171,13 +173,17 @@ function ApplyFormView({
   const phoneOffered = capabilities.data?.phone_form === true;
   const usePhone = phoneOffered && fields.usePhone;
 
+  // A submission whose answer was lost stays unknown, whatever a later offline attempt does.
+  const [write] = useState(() => onlineWrites(isSubmitOutcomeUnknown));
   const send = useMutation({
     mutationFn: (file: File) =>
-      submitApplication(
-        organizationSlug,
-        jobId,
-        applicationInput({ ...fields, usePhone }, form, locale, attribution),
-        file,
+      write(() =>
+        submitApplication(
+          organizationSlug,
+          jobId,
+          applicationInput({ ...fields, usePhone }, form, locale, attribution),
+          file,
+        ),
       ),
     onSuccess: onSent,
     onError: async (error) => {

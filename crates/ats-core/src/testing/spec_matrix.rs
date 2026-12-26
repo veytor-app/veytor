@@ -87,6 +87,7 @@ pub fn unit_role_holds(role: BusinessUnitRole, permission: UnitPermission) -> bo
         UnitPermission::OffersApprove => &[HiringManager],
         UnitPermission::ScreeningManage => &[],
         UnitPermission::CareerSiteManage => &[Recruiter],
+        UnitPermission::AnalyticsRead => &[Recruiter, HiringManager],
         UnitPermission::ReferralsCreate => &[Recruiter, HiringManager, Interviewer],
     };
     granted.contains(&role)

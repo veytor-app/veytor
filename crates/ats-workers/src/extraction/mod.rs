@@ -6,6 +6,7 @@
 
 mod color;
 pub mod docx;
+mod image;
 mod launcher;
 pub mod pdf;
 pub mod sandbox;
@@ -13,15 +14,33 @@ mod text;
 
 pub use launcher::{ChildError, Launcher, MAX_INPUT_BYTES, MAX_OUTPUT_BYTES, TIME_LIMIT};
 
+pub use self::image::MAX_PIXELS;
 pub use text::{ExtractError, Extraction, MAX_CHARACTERS};
 
 use std::io::{Read, Write};
+
+use ats_core::ai::ImageFormat;
 
 /// The formats the child extracts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     Pdf,
     Docx,
+    Jpeg,
+    Png,
+}
+
+impl Format {
+    /// The argument that names the format to a child.
+    pub fn from_argument(name: &str) -> Option<Self> {
+        match name {
+            "pdf" => Some(Self::Pdf),
+            "docx" => Some(Self::Docx),
+            "jpeg" => Some(Self::Jpeg),
+            "png" => Some(Self::Png),
+            _ => None,
+        }
+    }
 }
 
 /// The extraction child's `handle` for [`child_main`]: what [`Launcher::extract`] reads.
@@ -29,6 +48,8 @@ pub fn answer(format: Format, document: &[u8]) -> Vec<u8> {
     let outcome = match format {
         Format::Pdf => pdf::extract(document),
         Format::Docx => docx::extract(document),
+        Format::Jpeg => return image::answer(ImageFormat::Jpeg, document),
+        Format::Png => return image::answer(ImageFormat::Png, document),
     };
     // Strings, numbers and unit variants always serialize; an empty answer is a failure.
     serde_json::to_vec(&outcome).unwrap_or_default()

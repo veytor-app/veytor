@@ -85,6 +85,7 @@ export function applicationQuery(unit: string, app: string) {
 export function candidateApplicationsQuery(unit: string, candidate: string) {
   return queryOptions({
     queryKey: [...pipelineKey(unit), "candidate", candidate],
+    ...liveReads,
     queryFn: (context) =>
       apiClient.GET("/v1/business-units/{business_unit_id}/candidates/{candidate_id}/applications", {
         params: { path: { business_unit_id: unit, candidate_id: candidate } },

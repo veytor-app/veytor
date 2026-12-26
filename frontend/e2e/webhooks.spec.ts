@@ -199,11 +199,13 @@ test("an admin receives signed webhook events and reads the delivery log", async
     await test.step("a 503 leaves the delivery pending with one attempt", async () => {
       receiver.reply.status = 503;
       await sendTest();
+      // The attempt is counted when the worker claims the delivery, before the answer is recorded,
+      // so the log is read again until the answer shows.
       await refreshUntil(async () => {
         await expect(deliveries.first()).toHaveAttribute("data-status", "pending", { timeout: 1000 });
         await expect(deliveries.first().getByTestId("webhook-delivery-attempts")).toHaveText("1", { timeout: 1000 });
+        await expect(deliveries.first().getByTestId("webhook-delivery-code")).toHaveText("503", { timeout: 1000 });
       });
-      await expect(deliveries.first().getByTestId("webhook-delivery-code")).toHaveText("503");
       await expect(deliveries.first().getByTestId("webhook-delivery-nextAttempt")).toBeVisible();
     });
 
@@ -218,10 +220,25 @@ test("an admin receives signed webhook events and reads the delivery log", async
       await expect.poll(() => receiver.received.length).toBeGreaterThan(before);
     });
 
+    await test.step("a disabled endpoint refuses to send an event again, and says why", async () => {
+      const toggle = endpoint.getByTestId("webhook-enabled");
+      await toggle.click();
+      await expect(toggle).not.toBeChecked();
+      const approval = deliveries.filter({ hasText: "job.approval_requested" });
+      app.monitor.expectErrorResponse({ url: /\/deliveries\/[0-9a-f-]{36}\/redeliver$/, status: 409 });
+      await approval.getByTestId("webhook-redeliver").click();
+      await expect(approval.getByTestId("webhook-redeliver-error")).toHaveText(
+        app.t("settings.webhooks.errors.disabled"),
+      );
+      await endpoint.screenshot({ path: test.info().outputPath("webhook-disabled.png"), animations: "disabled" });
+      await toggle.click();
+      await expect(toggle).toBeChecked();
+    });
+
     await app.expectGlobalCriteria("nav.settingsMcp", {
       apiRequests: app.monitor
         .apiRequests()
-        .filter((url) => /\/(v1\/(webhook-endpoints|me\/mcp-keys|mcp-keys)|mcp)\b/.test(url)),
+        .filter((url) => /\/(v1\/(webhook-endpoints|me\/mcp-keys|me\/gate-proposals|mcp-keys)|mcp)\b/.test(url)),
     });
 
     await test.step("a write with no answer can be closed, and the list is read again", async () => {
