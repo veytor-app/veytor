@@ -41,11 +41,13 @@ env:
 
 jobs:
   # Classifies the change. `code` is `false` only for a PR whose every changed path is under docs/
-  # or is a *.md file at the repository root; the jobs below that need it are then skipped (a
+  # or is a *.md file at the repository root, and none is a doc that a test reads
+  # (.github/scripts/docs-only-filter.sh); the jobs below that need it are then skipped (a
   # skipped job satisfies a required check). Every push to `main` runs everything.
   #
   # The two Rust suites and Playwright each run as parallel parts with one final job that keeps the
-  # required check's name; a Rust suite's final job also requires its build and lint jobs. GitHub counts a skipped required check as passed, and by default it skips
+  # required check's name; a Rust suite's final job also requires this job and its build and lint jobs.
+  # GitHub counts a skipped required check as passed, and by default it skips
   # a job whose `needs` did not succeed, so every final job runs with `always()` and passes only when
   # the result of its parts is exactly `success` (.github/scripts/require-parts.sh).
   changes:
@@ -107,13 +109,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Require the build, the lint and every part to have succeeded
+      - name: Require the change detection, the build, the lint and every part to have succeeded
         env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
           BUILD_RESULT: ${{ needs.rust-ce-build.result }}
           LINT_RESULT: ${{ needs.rust-ce-lint.result }}
           PARTS_RESULT: ${{ needs.rust-ce-part.result }}
           INDEX_ROLE_RESULT: ${{ needs.talent-index-role.result }}
-        run: bash .github/scripts/require-parts.sh "$BUILD_RESULT" "$LINT_RESULT" "$PARTS_RESULT" "$INDEX_ROLE_RESULT"
+        run: bash .github/scripts/require-parts.sh "$CHANGES_RESULT" "$BUILD_RESULT" "$LINT_RESULT" "$PARTS_RESULT" "$INDEX_ROLE_RESULT"
 
   # The event trigger of docs/deployment/database.md confines the talent index role (ADR 0012
   # section 2). It needs a superuser, so it runs here against its own PostgreSQL, not in the tests.
@@ -372,12 +375,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Require the build, the lint and every part to have succeeded
+      - name: Require the change detection, the build, the lint and every part to have succeeded
         env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
           BUILD_RESULT: ${{ needs.rust-ee-build.result }}
           LINT_RESULT: ${{ needs.rust-ee-lint.result }}
           PARTS_RESULT: ${{ needs.rust-ee-part.result }}
-        run: bash .github/scripts/require-parts.sh "$BUILD_RESULT" "$LINT_RESULT" "$PARTS_RESULT"
+        run: bash .github/scripts/require-parts.sh "$CHANGES_RESULT" "$BUILD_RESULT" "$LINT_RESULT" "$PARTS_RESULT"
 
   rust-ee-build:
     name: Rust EE test build
