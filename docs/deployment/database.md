@@ -247,6 +247,16 @@ The dashboards read the live tables. `ANALYTICS_STATEMENT_TIMEOUT_MS` (default `
 `1000` to `30000`) is the ceiling on each of their statements; a statement that passes it
 answers a retryable `503` with `Retry-After: 5`.
 
+Each analytics statement runs with `work_mem` set to `64MB`, whatever the server's setting.
+PostgreSQL allows that much to each sort node of a statement, `hash_mem_multiplier` times that to each hash node (2 by default, so 128 MB), and again to each parallel worker, so one dashboard can use several times 64 MB. Allow for it when you size the memory of a
+small database server.
+
+An API process runs at most two dashboards and drill-downs at once. Up to 64 more wait, at most 32
+of them of one organization, for up to 5 seconds, and organizations take turns. A request that is
+refused answers the same `503` and logs a warning, `an analytics request was refused at the gate`,
+with the `dashboard` and the `reason`: `no_waiting_place` or `wait_ended`. Count these lines to see
+whether the limit is too low for your use.
+
 The first migration run of a version that adds a job queue index,
 `underway.veytor_task_live_idx` or `underway.veytor_task_unstarted_idx`, builds it, which blocks
 writes to `underway.task`, and so the queuing and processing of jobs, until the build ends. On a
@@ -266,6 +276,10 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS veytor_task_unstarted_idx
 Check that both indexes are valid before you upgrade. The migration skips an index of either name
 even if it is invalid, so drop an invalid one with `DROP INDEX CONCURRENTLY underway.<index name>`
 and create it again.
+
+The migration that adds `webhook_deliveries_redelivery_idx` blocks writes to `webhook_deliveries`
+until its build ends. Do not create this index before the upgrade: the migration does not skip an
+existing one and would fail. With a large webhook history, upgrade at a quiet time.
 
 The migration login owns the Underway schema, tables, migration ledger, and
 queue routines. In the protected layout, the installer provisions fixed queue
