@@ -16,7 +16,7 @@ enterprise = []
 ats-api = { path = "../ats-api", version = "0.1.0" }
 ats-core = { path = "../ats-core", version = "0.1.0" }
 # The license key segments, at the version the workspace declares.
-base64 = "0.22"
+base64 = "0.23"
 # Ed25519 license signatures; already in the tree through ats-core and rustls.
 ring = "0.17"
 uuid = { workspace = true }

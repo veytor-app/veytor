@@ -136,7 +136,7 @@ dependencies = [
  "ats-diff-oracle",
  "ats-workers",
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "futures-util",
  "hex",
  "http-body",
@@ -169,7 +169,7 @@ version = "0.1.0"
 dependencies = [
  "ats-core",
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "hex",
  "jiff 0.1.29",
  "reqwest",
@@ -188,7 +188,7 @@ dependencies = [
  "ats-core",
  "ats-diff-oracle",
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "chacha20poly1305",
  "email-encoding",
  "futures-util",
@@ -246,7 +246,7 @@ dependencies = [
  "ats-core",
  "ats-diff-oracle",
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "futures-util",
  "http-body-util",
@@ -274,7 +274,7 @@ name = "ats-load"
 version = "0.1.0"
 dependencies = [
  "ats-core",
- "base64 0.22.1",
+ "base64 0.23.1",
  "jiff 0.1.29",
  "proptest",
  "reqwest",
@@ -291,7 +291,7 @@ version = "0.1.0"
 dependencies = [
  "ats-core",
  "ats-workers",
- "base64 0.22.1",
+ "base64 0.23.1",
  "encoding_rs",
  "hex",
  "http-body-util",
