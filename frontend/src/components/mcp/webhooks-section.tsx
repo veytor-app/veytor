@@ -133,7 +133,7 @@ function EndpointRow({
   });
   const failed = toggle.error ?? test.error;
   const rotate = () => {
-    // The section outlives an account change, so a late answer must not reach the next account.
+    // An account change remounts the section. A late answer from before it is dropped here.
     const askedBy = getIdentityEpoch();
     return rotateWebhookSecret(queryClient, endpoint.id, (secret) => {
       if (getIdentityEpoch() === askedBy) {
