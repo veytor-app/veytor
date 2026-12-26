@@ -539,3 +539,90 @@ async fn an_application_of_an_incomplete_run_is_paid_for_five_times_at_most() {
     assert_eq!(asked, 5);
     assert_eq!(f.skill_requests(), 5);
 }
+
+/// Holds the first call for its provider, and then refuses it before anything is sent.
+#[derive(Clone, Default)]
+struct RefusedLate {
+    started: Arc<Notify>,
+    release: Arc<Notify>,
+}
+
+impl CredentialResolver for RefusedLate {
+    fn resolve(&self, _: Uuid) -> BoxFuture<'_, Result<Option<ProviderConfig>, LlmError>> {
+        Box::pin(async move {
+            self.started.notify_one();
+            self.release.notified().await;
+            Err(LlmError::NotConfigured)
+        })
+    }
+
+    fn embedding_support<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        lock: bool,
+    ) -> BoxFuture<'a, Result<EmbeddingSupport, LlmError>> {
+        Box::pin(async move {
+            StaticCredentialResolver::new(config(Some("fake-embed")))
+                .embedding_support(tx, lock)
+                .await
+        })
+    }
+}
+
+/// ADR 0008 §3: a give-back locks the candidate before the claim, so an erasure, which holds the
+/// candidate, cannot deadlock with it.
+#[tokio::test]
+async fn a_give_back_waits_for_the_candidate_before_it_locks_the_claim() {
+    let mut f = fixture().await;
+    f.scored().await;
+    let resolver = RefusedLate::default();
+    f.jobs.gateway = gateway(
+        &f.pool,
+        f.fake.clone(),
+        Arc::new(ManualClock::new(f.now).holding(Duration::from_secs(60))),
+        resolver.clone(),
+    );
+    let ended = std::sync::atomic::AtomicBool::new(false);
+    tokio::join!(
+        async {
+            f.explain().await;
+            ended.store(true, std::sync::atomic::Ordering::SeqCst);
+        },
+        async {
+            resolver.started.notified().await;
+            f.run("UPDATE ai_fit_call_claims SET calls = 5").await;
+            let mut holder = f.pool.begin().await.unwrap();
+            sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+                .execute(&mut *holder)
+                .await
+                .unwrap();
+            sqlx::query("SELECT 1 FROM candidates FOR UPDATE")
+                .execute(&mut *holder)
+                .await
+                .unwrap();
+            resolver.release.notify_one();
+            // Readiness is what the database reports, never a wait for a time.
+            while f
+                .sql::<i64>(
+                    "SELECT count(*) FROM pg_stat_activity
+                     WHERE datname = current_database() AND wait_event_type = 'Lock'",
+                )
+                .await
+                == 0
+            {
+                assert!(
+                    !ended.load(std::sync::atomic::Ordering::SeqCst),
+                    "the give-back did not wait for the candidate"
+                );
+                tokio::task::yield_now().await;
+            }
+            // The claim is still free for the erasure to delete.
+            sqlx::query("SELECT 1 FROM ai_fit_call_claims FOR UPDATE NOWAIT")
+                .execute(&mut *holder)
+                .await
+                .expect("the claim is not locked");
+            holder.rollback().await.unwrap();
+        }
+    );
+    assert_eq!(f.calls("fit.explain").await, 4);
+}

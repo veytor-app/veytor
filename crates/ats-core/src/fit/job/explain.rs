@@ -192,7 +192,7 @@ impl FitJobs {
             .complete_for_candidate::<Answer>(&ctx, &ticket, request, &check)
             .await;
         if result.as_ref().is_err_and(sent_nothing) {
-            self.give_back(target.organization, claim).await;
+            self.give_back(target, inputs.candidate, claim).await;
         }
         let end = match result {
             Ok(completion) => End::Answer(Box::new(completion)),

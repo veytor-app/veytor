@@ -33,6 +33,14 @@ impl Fixture {
         drop(tx);
         self.assert_equals_full_rule_under(&support, at, context)
             .await;
+        if let EmbeddingSupport::Configured(configuration) = &support {
+            self.assert_equals_full_rule_under(
+                &EmbeddingSupport::Unusable(configuration.clone()),
+                at,
+                &format!("{context}, key cannot be used"),
+            )
+            .await;
+        }
         self.assert_equals_full_rule_under(
             &EmbeddingSupport::NotConfigured,
             at,
@@ -793,4 +801,23 @@ async fn another_organization_reads_no_state_row() {
         .unwrap();
     assert_eq!(rows, 0);
     assert_eq!(f.count("application_ranking_states").await, 1);
+}
+
+#[tokio::test]
+async fn a_key_that_cannot_be_used_keeps_scored_stale_and_failed_rows_in_the_ranking() {
+    let f = fixture().await;
+    f.scored().await;
+    f.assert_stored_equals_full_rule(f.now, "scored").await;
+    f.criteria(&[("Rust", 50), (CANARY, 50)]).await;
+    f.assert_stored_equals_full_rule(f.now, "stale").await;
+    // So that the next run has a skill call to fail.
+    f.run("DELETE FROM candidate_skill_embeddings").await;
+    f.fake.script_embed_failure(LlmError::AuthenticationFailed);
+    f.evaluate().await;
+    assert_eq!(
+        f.standing().await,
+        Standing::NotScored(Reason::EvaluationFailed)
+    );
+    f.assert_stored_equals_full_rule(f.now, "finally failed")
+        .await;
 }

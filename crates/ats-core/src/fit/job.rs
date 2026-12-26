@@ -528,7 +528,7 @@ impl FitJobs {
             if let (Err(error), Some(claim)) = (&result, scoring.claim)
                 && sent_nothing(error)
             {
-                self.give_back(target.organization, claim).await;
+                self.give_back(target, plan.candidate, claim).await;
             }
             match result {
                 Ok(embeddings) => End::Vectors(Some(Box::new(embeddings))),
@@ -568,10 +568,21 @@ impl FitJobs {
     }
 
     /// Takes back the claim of a call that sent nothing. When this fails the claim stays, which
-    /// costs one of five calls and never one more.
-    async fn give_back(&self, organization: OrganizationId, claim: Uuid) {
+    /// costs one of five calls and never one more. The candidate is locked first: the trigger of
+    /// a claim locks the ranking state, which an erasure holds while it deletes the claims.
+    async fn give_back(&self, target: Target, candidate: CandidateId, claim: Uuid) {
         let done: Result<(), DbError> = async {
-            let mut tx = self.begin(organization).await?;
+            let mut tx = self.begin(target.organization).await?;
+            sqlx::query(&tenant_sql(
+                "SELECT 1 FROM candidates
+                 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+                 FOR SHARE",
+            ))
+            .bind(target.organization.as_uuid())
+            .bind(target.unit.as_uuid())
+            .bind(candidate.as_uuid())
+            .execute(tx.conn())
+            .await?;
             claims::give_back(&mut tx, claim).await?;
             tx.commit().await
         }
@@ -1372,7 +1383,7 @@ impl FitJobs {
     }
 }
 
-/// Deletes the cached vectors of the job and of the parse that are not of `current`.
+/// Stores the vectors of the criteria that had none, in criterion order.
 async fn store_criteria(
     tx: &mut TenantTx,
     target: &Target,
@@ -1400,6 +1411,7 @@ async fn store_criteria(
     Ok(())
 }
 
+/// Deletes the cached vectors of the job and of the parse that are not of `current`.
 async fn drop_vectors(
     tx: &mut TenantTx,
     call: &Call,
