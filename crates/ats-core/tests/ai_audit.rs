@@ -21,7 +21,8 @@
 use ats_core::ai::ProviderKind;
 use ats_core::ids::ConsentId;
 use ats_core::privacy::ai_audit::{
-    NewScoreEntry, ScoreComponents, ScoreEmbeddings, WeightedCriterion, Weights,
+    ComputedEntry, NewScoreEntry, ScoreComponents, ScoreEmbeddings, TalentSearchKind,
+    TalentSearchWeights, WeightedCriterion, Weights,
 };
 use sqlx::migrate::Migrator;
 use std::sync::Arc;
@@ -35,13 +36,18 @@ use ats_core::auth::OrgRole;
 use ats_core::country_packs::{CountryCode, Purpose};
 use ats_core::db;
 use ats_core::ids::{AiAuditEntryId, BusinessUnitId, CandidateId, OrganizationId};
+use ats_core::privacy::ExportAudience;
 use ats_core::privacy::ai_audit::{
     self, AiAuditFilter, AppendError, ChainRow, InputComparison, NewAiAuditEntry,
 };
 use ats_core::privacy::ai_inputs;
 use ats_core::privacy::audit::{Actor, AuditAction, AuditFilter};
 use ats_core::privacy::consents::ConsentAction;
-use ats_core::privacy::guard::{ConsentError, require_active_consent};
+use ats_core::privacy::export::{Caller, ExportFor};
+use ats_core::privacy::guard::{ConsentError, ConsentProof, require_active_consent};
+use ats_core::privacy::registry::{
+    CandidateDataProvider, CandidateRef, CurrentKeys, ExportContext, PROVIDERS,
+};
 use ats_core::repo;
 use ats_core::tenancy::TenantTx;
 use ats_core::testing::ai_feature::{
@@ -50,6 +56,7 @@ use ats_core::testing::ai_feature::{
 };
 use ats_core::testing::notice_minimums::raised_min_notice_version;
 use ats_core::testing::{self, TestDatabase};
+use ats_core::{auth, portal};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -998,6 +1005,7 @@ async fn append_v1(w: &World, consent: ConsentId) {
 /// Records a score computed from stored embeddings.
 async fn append_stored_score(w: &World) -> AiAuditEntryId {
     let weights = Weights {
+        talent_search: None,
         criteria: vec![WeightedCriterion {
             criterion_id: Some(uuid::Uuid::from_u128(1)),
             name: String::new(),
@@ -1139,6 +1147,7 @@ async fn a_score_whose_weights_name_a_criterion_is_refused() {
             weight: 5,
         }],
         components: None,
+        talent_search: None,
     };
     let mut tx = testing::tenant_tx(&w.pool, w.org).await;
     let proof = require_active_consent(
@@ -1478,4 +1487,394 @@ async fn row_level_security_hides_other_organizations_ai_audit_rows() {
         assert_eq!(testing::count_rows(&mut tx, table).await, 1, "{table}");
     }
     tx.commit().await.unwrap();
+}
+
+fn search_weights() -> Weights {
+    Weights {
+        talent_search: Some(TalentSearchWeights {
+            kind: Some(TalentSearchKind::Structured),
+            rrf_k: Some(60),
+        }),
+        ..Weights::default()
+    }
+}
+
+fn ranked<'a>(weights: &'a Weights, outcome: &'a Value) -> ComputedEntry<'a> {
+    ComputedEntry {
+        feature: "talent.search",
+        llm_purpose: "talent.rank",
+        embedding: None,
+        prompt_version: "talent-v1",
+        weights,
+        inputs: &[("semantic_text", "rust engineer")],
+        outcome,
+    }
+}
+
+#[tokio::test]
+async fn a_page_of_computed_entries_links_one_row_per_candidate_in_order() {
+    let w = world().await;
+    w.consent(w.candidate, ConsentAction::Granted).await;
+    w.consent(w.other, ConsentAction::Granted).await;
+    let weights = search_weights();
+    let (first, second) = (json!({ "rank": 1 }), json!({ "rank": 2 }));
+
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    let mut proofs = Vec::new();
+    for candidate in [w.candidate, w.other] {
+        proofs.push(
+            require_active_consent(
+                &mut tx,
+                w.unit,
+                candidate,
+                Purpose::AiScoring,
+                w.clock.now(),
+            )
+            .await
+            .expect("consent"),
+        );
+    }
+    let mut by_model = ranked(&weights, &second);
+    by_model.embedding = Some((ProviderKind::OpenAiCompatible, "embedding-model"));
+    let ids = ai_audit::append_computed_many(
+        &mut tx,
+        &[
+            (&proofs[0], ranked(&weights, &first)),
+            (&proofs[1], by_model),
+        ],
+        w.clock.now(),
+    )
+    .await
+    .expect("append");
+    let one =
+        ai_audit::append_computed(&mut tx, &proofs[0], ranked(&weights, &first), w.clock.now())
+            .await
+            .expect("append one");
+    tx.commit().await.unwrap();
+
+    let mut entries = w.entries().await;
+    entries.sort_by_key(|entry| entry.chain_seq);
+    assert_eq!(
+        entries.iter().map(|e| e.id).collect::<Vec<_>>(),
+        vec![ids[0], ids[1], one]
+    );
+    assert_eq!(
+        entries.iter().map(|e| e.candidate_id).collect::<Vec<_>>(),
+        vec![w.candidate, w.other, w.candidate]
+    );
+    for entry in &entries {
+        assert_eq!(entry.weights, weights);
+        assert_eq!(entry.usage_record_id, None);
+    }
+    assert_eq!(
+        (entries[0].provider.as_str(), entries[0].model.as_str()),
+        ("veytor", "full-text")
+    );
+    assert_eq!(entries[1].model, "embedding-model");
+    // Nothing chained is shared by two entries that could name one search.
+    assert_ne!(entries[0].request_id, entries[1].request_id);
+    assert_ne!(entries[0].input_digest, entries[2].input_digest);
+    assert!(w.verify(w.org).await.verified);
+}
+
+#[tokio::test]
+async fn one_proof_from_another_transaction_refuses_the_whole_page() {
+    let w = world().await;
+    w.consent(w.candidate, ConsentAction::Granted).await;
+    w.consent(w.other, ConsentAction::Granted).await;
+    let weights = search_weights();
+    let outcome = json!({ "rank": 1 });
+
+    let mut earlier = testing::tenant_tx(&w.pool, w.org).await;
+    let stale = require_active_consent(
+        &mut earlier,
+        w.unit,
+        w.other,
+        Purpose::AiScoring,
+        w.clock.now(),
+    )
+    .await
+    .expect("consent");
+    earlier.commit().await.unwrap();
+
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    let fresh = require_active_consent(
+        &mut tx,
+        w.unit,
+        w.candidate,
+        Purpose::AiScoring,
+        w.clock.now(),
+    )
+    .await
+    .expect("consent");
+    let refused = ai_audit::append_computed_many(
+        &mut tx,
+        &[
+            (&fresh, ranked(&weights, &outcome)),
+            (&stale, ranked(&weights, &outcome)),
+        ],
+        w.clock.now(),
+    )
+    .await;
+    assert!(matches!(
+        refused,
+        Err(AppendError::ProofFromAnotherTransaction)
+    ));
+    tx.commit().await.unwrap();
+    assert!(w.entries().await.is_empty());
+}
+
+/// A proof of the candidate's active consent for `purpose`, in `tx`.
+async fn proof_of(
+    w: &World,
+    tx: &mut TenantTx,
+    candidate: CandidateId,
+    purpose: Purpose,
+) -> ConsentProof {
+    require_active_consent(tx, w.unit, candidate, purpose, w.clock.now())
+        .await
+        .expect("consent")
+}
+
+async fn head(w: &World) -> Option<(i64, [u8; 32])> {
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    let head = repo::ai_audit::head(&mut tx).await.unwrap();
+    tx.commit().await.unwrap();
+    head.map(|head| (head.chain_seq, head.row_hash))
+}
+
+#[tokio::test]
+async fn a_proof_of_another_purpose_refuses_the_whole_page() {
+    let w = world().await;
+    w.consent(w.candidate, ConsentAction::Granted).await;
+    append_consent(
+        &w.pool,
+        w.org,
+        w.unit,
+        w.other,
+        Purpose::InterviewRecording,
+        ConsentAction::Granted,
+        1,
+        None,
+        w.clock.now(),
+    )
+    .await;
+    let weights = search_weights();
+    let outcome = json!({ "rank": 1 });
+
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    let scoring = proof_of(&w, &mut tx, w.candidate, Purpose::AiScoring).await;
+    let recording = proof_of(&w, &mut tx, w.other, Purpose::InterviewRecording).await;
+    let refused = ai_audit::append_computed_many(
+        &mut tx,
+        &[
+            (&scoring, ranked(&weights, &outcome)),
+            (&recording, ranked(&weights, &outcome)),
+        ],
+        w.clock.now(),
+    )
+    .await;
+    assert!(matches!(refused, Err(AppendError::NotThisConsent)));
+    tx.commit().await.unwrap();
+
+    assert!(w.entries().await.is_empty());
+    assert_eq!(head(&w).await, None);
+}
+
+#[tokio::test]
+async fn an_empty_page_creates_no_row_and_no_head() {
+    let w = world().await;
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    let ids = ai_audit::append_computed_many(&mut tx, &[], w.clock.now())
+        .await
+        .expect("append nothing");
+    tx.commit().await.unwrap();
+
+    assert!(ids.is_empty());
+    assert!(w.entries().await.is_empty());
+    assert_eq!(head(&w).await, None);
+}
+
+#[tokio::test]
+async fn a_page_moves_the_chain_head_once() {
+    let w = world().await;
+    w.consent(w.candidate, ConsentAction::Granted).await;
+    w.consent(w.other, ConsentAction::Granted).await;
+    for statement in [
+        "CREATE SEQUENCE head_moves",
+        "CREATE FUNCTION count_head_move() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             PERFORM nextval('head_moves');
+             RETURN NEW;
+         END $$",
+        "CREATE TRIGGER count_head_move BEFORE UPDATE ON ai_audit_chain_heads
+         FOR EACH ROW EXECUTE FUNCTION count_head_move()",
+    ] {
+        sqlx::query(statement).execute(&w.pool).await.unwrap();
+    }
+    let weights = search_weights();
+    let outcome = json!({ "rank": 1 });
+
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    let first = proof_of(&w, &mut tx, w.candidate, Purpose::AiScoring).await;
+    let second = proof_of(&w, &mut tx, w.other, Purpose::AiScoring).await;
+    ai_audit::append_computed_many(
+        &mut tx,
+        &[
+            (&first, ranked(&weights, &outcome)),
+            (&second, ranked(&weights, &outcome)),
+        ],
+        w.clock.now(),
+    )
+    .await
+    .expect("append");
+    tx.commit().await.unwrap();
+
+    let moves: (i64, bool) = sqlx::query_as("SELECT last_value, is_called FROM head_moves")
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+    assert_eq!(moves, (1, true));
+}
+
+#[tokio::test]
+async fn erasing_a_ranked_candidate_keeps_the_chain_and_no_ranking_in_the_row() {
+    let w = world().await;
+    w.consent(w.candidate, ConsentAction::Granted).await;
+    w.consent(w.other, ConsentAction::Granted).await;
+    let weights = search_weights();
+    let outcome = json!({ "rank": 424_242, "justification": "matched-rust-marker" });
+
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    let first = proof_of(&w, &mut tx, w.candidate, Purpose::AiScoring).await;
+    let second = proof_of(&w, &mut tx, w.other, Purpose::AiScoring).await;
+    ai_audit::append_computed_many(
+        &mut tx,
+        &[
+            (&first, ranked(&weights, &outcome)),
+            (&second, ranked(&weights, &outcome)),
+        ],
+        w.clock.now(),
+    )
+    .await
+    .expect("append");
+    tx.commit().await.unwrap();
+
+    testing::anonymize_candidate(&w.pool, w.candidate, w.clock.now()).await;
+    let reference = CandidateRef {
+        business_unit_id: w.unit,
+        candidate_id: w.candidate,
+        at: w.clock.now(),
+    };
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    ai_audit_provider()
+        .erase(&mut tx, &reference, &CurrentKeys::default())
+        .await
+        .expect("erase");
+    tx.commit().await.unwrap();
+
+    let report = w.verify(w.org).await;
+    assert!(report.verified, "{report:?}");
+    assert_eq!(report.erased_entries, 1);
+    let mut tx = scoped(&w.pool, w.org).await;
+    let chained: String =
+        sqlx::query_scalar("SELECT jsonb_agg(to_jsonb(l))::text FROM ai_scoring_audit_logs l")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    tx.commit().await.unwrap();
+    assert!(!chained.contains("424242"), "{chained}");
+    assert!(!chained.contains("matched-rust-marker"), "{chained}");
+}
+
+fn ai_audit_provider() -> &'static dyn CandidateDataProvider {
+    *PROVIDERS
+        .iter()
+        .find(|provider| provider.tables().contains(&"ai_scoring_audit_logs"))
+        .expect("the AI audit provider")
+}
+
+#[tokio::test]
+async fn both_exports_of_a_computed_entry_show_the_search_kind_and_rrf_k() {
+    let w = world().await;
+    w.consent(w.candidate, ConsentAction::Granted).await;
+    let weights = search_weights();
+    let outcome = json!({ "rank": 1 });
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    let proof = proof_of(&w, &mut tx, w.candidate, Purpose::AiScoring).await;
+    ai_audit::append_computed(&mut tx, &proof, ranked(&weights, &outcome), w.clock.now())
+        .await
+        .expect("append");
+    tx.commit().await.unwrap();
+
+    let (_, token) = testing::insert_portal_session(
+        &w.pool,
+        w.org,
+        w.unit,
+        w.candidate,
+        "ana@acme.test",
+        w.clock.now(),
+    )
+    .await;
+    let candidate =
+        portal::sessions::authenticate(&w.pool, &testing::digest_keys(), &token, w.clock.as_ref())
+            .await
+            .unwrap()
+            .unwrap();
+    let user =
+        testing::insert_user(&w.pool, w.org, "auditor@acme.test", OrgRole::Owner, None).await;
+    let token = testing::insert_session(&w.pool, w.org, user, w.clock.now()).await;
+    let staff = auth::sessions::resolve(&w.pool, &token, w.clock.now())
+        .await
+        .unwrap()
+        .unwrap()
+        .1
+        .unwrap();
+
+    let reference = CandidateRef {
+        business_unit_id: w.unit,
+        candidate_id: w.candidate,
+        at: w.clock.now(),
+    };
+    for audience in [
+        ExportAudience::Candidate(candidate),
+        ExportAudience::Staff(staff),
+    ] {
+        let mut tx = match &audience {
+            ExportAudience::Candidate(principal) => principal
+                .begin(&w.pool, portal::PortalAccess::Write, w.clock.as_ref())
+                .await
+                .unwrap()
+                .unwrap(),
+            ExportAudience::Staff(_) => testing::tenant_tx(&w.pool, w.org).await,
+        };
+        let actor = match &audience {
+            ExportAudience::Candidate(_) => Actor::Candidate(w.candidate),
+            ExportAudience::Staff(_) => Actor::User(user),
+        };
+        let document = testing::export_document(
+            &mut tx,
+            &reference,
+            &Caller {
+                audience: &audience,
+                actor,
+                trace_id: None,
+            },
+            ExportFor::NewRequest,
+            &ExportContext {
+                keys: &testing::digest_keys(),
+                store: None,
+                clock: w.clock.as_ref(),
+                white_label_rpo: false,
+                share_grant: None,
+            },
+        )
+        .await
+        .expect("export");
+        tx.commit().await.unwrap();
+        assert_eq!(
+            document["ai_evaluations"][0]["weights"]["talent_search"],
+            json!({ "kind": "structured", "rrf_k": 60 })
+        );
+    }
 }

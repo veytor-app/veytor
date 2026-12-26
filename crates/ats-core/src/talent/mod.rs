@@ -5,6 +5,7 @@
 //! The row types leave out the `tsvector` and `vector` columns, which only SQL reads. Rows that
 //! hold candidate PII have no `Debug`.
 
+pub mod audit_budget;
 mod embedding_config;
 pub mod jobs;
 pub(crate) mod privacy;
