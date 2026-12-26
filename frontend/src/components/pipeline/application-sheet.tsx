@@ -109,12 +109,13 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
     (error) => isApiError(error) && [401, 403, 404].includes(error.status),
   );
   const erased = application.data?.candidate.anonymized;
-  const requested = scorecards.data?.stages
+  // A submitted member stays on the panel: what was typed is kept when another tab submitted first.
+  const onPanel = scorecards.data?.stages
     .find((entry) => entry.stage_id === open)
-    ?.panel.some((member) => member.user.id === me?.user?.id && member.status === "requested");
+    ?.panel.some((member) => member.user.id === me?.user?.id);
   useEffect(() => {
     if (denied || (application.isSuccess && !valid)) setOpen(undefined);
-    if (!open || denied || erased || (scorecards.isSuccess && !requested)) {
+    if (!open || denied || erased || (scorecards.isSuccess && !onPanel)) {
       setDrafts({});
       setRecommendation(undefined);
       setNotes("");
@@ -126,7 +127,7 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
     application.isSuccess,
     valid,
     scorecards.isSuccess,
-    requested,
+    onPanel,
     setOpen,
     setDrafts,
     setRecommendation,

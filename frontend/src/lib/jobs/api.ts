@@ -5,7 +5,7 @@
  */
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
 
-import { type ApiClient, type ApiError, apiClient } from "../api-client";
+import { type ApiClient, type ApiError, apiClient, isWriteOutcomeUnknown } from "../api-client";
 import type { components } from "../api-types.gen";
 import { backgroundHeaders, liveReads } from "../background-reads";
 import { VALIDATION_FAILED_TYPE } from "../business-units";
@@ -95,7 +95,10 @@ export async function refreshJob(
   job: Job,
   sameIdentity: ReturnType<typeof bindToIdentity>,
 ): Promise<void> {
-  sameIdentity(() => queryClient.setQueryData(jobQueryOptions(businessUnitId, job.id).queryKey, job));
+  const { queryKey } = jobQueryOptions(businessUnitId, job.id);
+  // A read still running, as after a lost answer, is older than this job and must not replace it.
+  await sameIdentity(() => queryClient.cancelQueries({ queryKey }));
+  sameIdentity(() => queryClient.setQueryData(queryKey, job));
   await sameIdentity(() => queryClient.invalidateQueries({ queryKey: [...JOBS_QUERY_KEY, businessUnitId, "list"] }));
 }
 
@@ -138,6 +141,10 @@ export async function saveJob(
         body: content,
       });
     } catch (error) {
+      // An unanswered save may still have been stored: a reopened editor must not start from the cache.
+      if (isWriteOutcomeUnknown(error)) {
+        sameIdentity(() => invalidateJob(queryClient, businessUnitId, jobId));
+      }
       throw new JobSaveError("content", error);
     }
   }
@@ -149,18 +156,24 @@ export async function saveJob(
       });
     } catch (error) {
       // The content was saved: the editor shows it, with the openings' errors.
-      await sameIdentity(() =>
-        Promise.all([
-          queryClient.invalidateQueries({ queryKey: jobQueryOptions(businessUnitId, jobId).queryKey }),
-          queryClient.invalidateQueries({ queryKey: [...JOBS_QUERY_KEY, businessUnitId, "list"] }),
-        ]),
-      );
+      sameIdentity(() => invalidateJob(queryClient, businessUnitId, jobId));
       throw new JobSaveError("openings", error);
     }
   }
   if (!job) throw new Error("A save needs changed content or openings");
   await refreshJob(queryClient, businessUnitId, job, sameIdentity);
   return job;
+}
+
+/**
+ * Marks the job and the unit's lists to be read again. Not awaited: the save's error shows at once,
+ * and the job page shows a marked job only after a new read of it.
+ */
+function invalidateJob(queryClient: QueryClient, businessUnitId: string, jobId: string): void {
+  void Promise.all([
+    queryClient.invalidateQueries({ queryKey: jobQueryOptions(businessUnitId, jobId).queryKey }),
+    queryClient.invalidateQueries({ queryKey: [...JOBS_QUERY_KEY, businessUnitId, "list"] }),
+  ]).catch(() => undefined);
 }
 
 /** Which request of a save failed, and its error. */

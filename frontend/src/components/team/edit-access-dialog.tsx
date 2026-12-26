@@ -78,6 +78,8 @@ function EditAccessForm({
   // What the last save left to say, and whether the form still waits for the stored access.
   const [outOfDate, setOutOfDate] = useState<"changed" | "unconfirmed" | null>(null);
   const [unread, setUnread] = useState(false);
+  // The new read no longer has this person: there is nothing to show or to save.
+  const [gone, setGone] = useState(false);
 
   async function readStoredAccess() {
     // A late answer must not fill the cache of whoever signed in meanwhile.
@@ -87,7 +89,11 @@ function EditAccessForm({
       sameIdentity(() => {
         queryClient.setQueryData(USERS_QUERY_KEY, users);
         const stored = users.find((candidate) => candidate.id === base.id);
-        if (!stored) return;
+        if (!stored) {
+          setGone(true);
+          setUnread(false);
+          return;
+        }
         setBase(stored);
         setRole(stored.org_role);
         setMemberships(stored.memberships);
@@ -126,7 +132,11 @@ function EditAccessForm({
     },
   });
   const error = (() => {
-    if (outOfDate) return t(`settings.team.editAccess.${outOfDate}`);
+    if (outOfDate) {
+      const stored = gone ? "gone" : !unread && !mutation.isPending ? "shown" : null;
+      const message = t(`settings.team.editAccess.${outOfDate}`);
+      return stored ? `${message} ${t(`settings.team.editAccess.${stored}`)}` : message;
+    }
     if (!mutation.isError) return null;
     if (isNotSent(mutation.error)) return t("errors.notSent");
     return t(teamErrorKey(i18n, mutation.error, "settings.team.errors.lastOwner"));
@@ -169,7 +179,6 @@ function EditAccessForm({
           >
             <CircleAlert size={16} strokeWidth={1.75} aria-hidden="true" className="mt-0.5 shrink-0" />
             {error}
-            {outOfDate && !unread && !mutation.isPending ? ` ${t("settings.team.editAccess.shown")}` : null}
           </p>
         ) : null}
         {unread ? (
@@ -191,7 +200,7 @@ function EditAccessForm({
           <Button type="button" variant="outline" onClick={onDone} data-testid="edit-access-cancel">
             {t("settings.team.editAccess.cancel")}
           </Button>
-          <Button type="submit" disabled={mutation.isPending || unread} data-testid="edit-access-submit">
+          <Button type="submit" disabled={mutation.isPending || unread || gone} data-testid="edit-access-submit">
             {mutation.isPending ? t("settings.team.editAccess.saving") : t("settings.team.editAccess.save")}
           </Button>
         </div>

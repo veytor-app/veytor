@@ -649,11 +649,15 @@ enterpriseTest.describe("Single sign-on (Enterprise)", () => {
       const url = api(app, "v1/sso/oidc");
       await app.open("/settings/sso");
       await expect(page.getByTestId("field-client-id")).toHaveValue(SSO_CLIENT.id);
+      await page.getByTestId("field-client-secret").fill(`e2e-secret-${randomUUID()}`);
       await page.getByTestId("field-enabled").click();
       await loseNextAnswer(app, url, { offline: true });
       try {
         await page.getByTestId("sso-save").click();
         await expect(page.getByTestId("sso-save-notice")).toContainText(app.t("settings.sso.notice.unconfirmedUnread"));
+        // The notice asks for the secret again, so the field must not still hold it.
+        await expect(page.getByTestId("sso-save-notice")).toContainText(app.t("settings.sso.notice.secretUnchecked"));
+        await expect(page.getByTestId("field-client-secret")).toHaveValue("");
         await expect(page.getByTestId("sso-save")).toBeEnabled();
         await expect(page.getByTestId("field-enabled")).not.toBeChecked();
       } finally {

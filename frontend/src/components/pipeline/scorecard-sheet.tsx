@@ -28,8 +28,12 @@ import { isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
 import { pipelineKey } from "@/lib/pipeline/api";
 import {
   type ApplicationScorecards,
+  differs,
   mergeStages,
+  NOT_ASSESSED,
   type PanelMember,
+  type RatingChoice,
+  type RatingDraft,
   RECOMMENDATIONS,
   type Recommendation,
   type ScorecardAttribute,
@@ -38,17 +42,14 @@ import {
   scorecardsKey,
   scorecardsQuery,
   submitScorecard,
+  typedAttributes,
   type VisibleSubmission,
 } from "@/lib/pipeline/scorecards";
 
 import { scorecardError } from "./labels";
 
-const NOT_ASSESSED = "not_assessed";
 const RATING_NOTE_LIMIT = 1000;
 const NOTES_LIMIT = 10000;
-
-type Choice = Recommendation | typeof NOT_ASSESSED;
-type Draft = { rating: Choice | undefined; note: string };
 
 export function ScorecardSheet({
   unit,
@@ -135,6 +136,11 @@ function StageScorecardView({
   const me = useMe();
   const own = entry.panel.find(({ user }) => user.id === me?.user?.id);
   const owing = own?.status === "requested";
+  // Held here, not in the form: what was typed outlives the form when another tab submitted first.
+  const local = useScorecardDraft();
+  const drawer = useContext(DrawerDraft);
+  const draft = drawer?.open === entry.stage_id ? drawer : local;
+  const stored = entry.submissions.find(({ interviewer }) => interviewer.id === me?.user?.id);
   return (
     <div className="space-y-5 px-4 pb-4" data-testid="scorecard-stage" data-locked={entry.locked}>
       <div>
@@ -159,6 +165,7 @@ function StageScorecardView({
         (entry.template ? (
           <ScorecardForm
             key={entry.stage_id}
+            draft={draft}
             unit={unit}
             applicationId={data.application_id}
             stageId={entry.stage_id}
@@ -169,6 +176,7 @@ function StageScorecardView({
             {t("pipeline.scorecards.noTemplate")}
           </p>
         ))}
+      {stored && differs(draft, stored) && <UnsavedDraft draft={draft} attributes={stored.template_snapshot} />}
       {!owing && <SubmissionList submissions={entry.submissions} />}
     </div>
   );
@@ -278,6 +286,43 @@ function SubmissionCard({ submission }: { submission: VisibleSubmission }) {
   );
 }
 
+/** What was typed after, or beside, the scorecard that is stored: shown so that it can be copied. */
+function UnsavedDraft({ draft, attributes }: { draft: ScorecardDraft; attributes: ScorecardAttribute[] }) {
+  const { t } = useTranslation();
+  return (
+    <section role="alert" className="space-y-2 rounded-md border p-3 text-sm" data-testid="scorecard-unsaved">
+      <p className="text-destructive font-medium">{t("pipeline.scorecards.unsaved")}</p>
+      {draft.recommendation && (
+        <p>
+          {t("pipeline.scorecards.recommendation")}: {t(`pipeline.scorecards.rating.${draft.recommendation}`)}
+        </p>
+      )}
+      <ul className="space-y-1">
+        {typedAttributes(attributes, draft.drafts).map(({ id, name }) => {
+          const typed = draft.drafts[id];
+          if (!typed) return null;
+          return (
+            <li key={id} className="break-words whitespace-pre-wrap">
+              <bdi {...USER_CONTENT}>{name}</bdi>
+              {typed.rating && `: ${t(`pipeline.scorecards.rating.${typed.rating}`)}`}
+              {typed.note.trim() && (
+                <p className="text-muted-foreground">
+                  <bdi {...USER_CONTENT}>{typed.note}</bdi>
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {draft.notes.trim() && (
+        <p className="break-words whitespace-pre-wrap">
+          <bdi {...USER_CONTENT}>{draft.notes}</bdi>
+        </p>
+      )}
+    </section>
+  );
+}
+
 function ChoiceGroup({
   legend,
   name,
@@ -289,11 +334,11 @@ function ChoiceGroup({
 }: {
   legend: string;
   name: string;
-  value: Choice | undefined;
-  options: Choice[];
+  value: RatingChoice | undefined;
+  options: RatingChoice[];
   disabled: boolean;
   testId: string;
-  onChange: (value: Choice) => void;
+  onChange: (value: RatingChoice) => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -326,30 +371,30 @@ function ChoiceGroup({
 // owns this state and is keyed by viewer, organization, unit and application.
 export function useScorecardDraft() {
   const [open, setOpen] = useState<string>();
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [drafts, setDrafts] = useState<Record<string, RatingDraft>>({});
   const [recommendation, setRecommendation] = useState<Recommendation>();
   const [notes, setNotes] = useState("");
   return { open, setOpen, drafts, setDrafts, recommendation, setRecommendation, notes, setNotes };
 }
-export const DrawerDraft = createContext<ReturnType<typeof useScorecardDraft> | null>(null);
+type ScorecardDraft = ReturnType<typeof useScorecardDraft>;
+export const DrawerDraft = createContext<ScorecardDraft | null>(null);
 
 function ScorecardForm({
   unit,
   applicationId,
   stageId,
   attributes,
+  draft,
 }: {
   unit: string;
   applicationId: string;
   stageId: string;
   attributes: ScorecardAttribute[];
+  draft: ScorecardDraft;
 }) {
   const { t } = useTranslation();
   const client = useQueryClient();
-  const local = useScorecardDraft();
-  const drawer = useContext(DrawerDraft);
-  const { drafts, setDrafts, recommendation, setRecommendation, notes, setNotes } =
-    drawer?.open === stageId ? drawer : local;
+  const { drafts, setDrafts, recommendation, setRecommendation, notes, setNotes } = draft;
   const [confirming, setConfirming] = useState(false);
   const mutation = useMutation({
     mutationFn: () =>
@@ -382,8 +427,8 @@ function ScorecardForm({
       }
     },
   });
-  const change = (id: string, patch: Partial<Draft>) =>
-    setDrafts((previous) => ({ ...previous, [id]: { rating: undefined, note: "", ...previous[id], ...patch } }));
+  const change = ({ id, name }: ScorecardAttribute, patch: Partial<RatingDraft>) =>
+    setDrafts((previous) => ({ ...previous, [id]: { rating: undefined, note: "", ...previous[id], name, ...patch } }));
   const busy = mutation.isPending;
   return (
     <form
@@ -404,7 +449,7 @@ function ScorecardForm({
             options={[...RECOMMENDATIONS, NOT_ASSESSED]}
             disabled={busy}
             testId={`scorecard-rating-${attribute.id}`}
-            onChange={(rating) => change(attribute.id, { rating })}
+            onChange={(rating) => change(attribute, { rating })}
           />
           {attribute.description && (
             <p className="text-muted-foreground text-xs break-words">
@@ -418,7 +463,7 @@ function ScorecardForm({
             maxLength={RATING_NOTE_LIMIT}
             disabled={busy}
             value={drafts[attribute.id]?.note ?? ""}
-            onChange={(event) => change(attribute.id, { note: event.target.value })}
+            onChange={(event) => change(attribute, { note: event.target.value })}
           />
         </div>
       ))}
