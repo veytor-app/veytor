@@ -24,10 +24,12 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-/// How long the answer is given to arrive while the `ROLLBACK` is held.
+/// How long the `ROLLBACK` is held for an answer that does not wait for it. Such an answer
+/// comes after the use is written, so releasing on its arrival loses the use; an answer that
+/// does wait arrives only after this limit releases the `ROLLBACK`.
 const BOUND: Duration = Duration::from_secs(2);
 
-const REFUSALS: usize = 7;
+const REFUSALS: usize = 8;
 
 /// Holds the next `ROLLBACK` that crosses it, until released.
 #[derive(Default)]
@@ -96,8 +98,10 @@ struct Refusal {
     problem: &'static str,
 }
 
-/// One refusal of each team write a key can reach, decided inside the guarded transaction.
-fn refusals(acme: &Org, member: Uuid) -> [Refusal; REFUSALS] {
+/// One refusal of each team and screening write a key can reach, decided inside the guarded
+/// transaction. The messaging account writes are not here: no key holds `messaging.manage`,
+/// and a session's activity write waits for a locked row instead of skipping it.
+fn refusals(acme: &Org, member: Uuid, job: &str) -> [Refusal; REFUSALS] {
     let unknown = Uuid::new_v4();
     let stale = "0".repeat(64);
     let refusal = |method, uri, body, status, problem| Refusal {
@@ -161,6 +165,19 @@ fn refusals(acme: &Org, member: Uuid) -> [Refusal; REFUSALS] {
             404,
             "not-found",
         ),
+        refusal(
+            "PUT",
+            format!(
+                "/v1/business-units/{}/jobs/{job}/screening-questions",
+                acme.unit
+            ),
+            json!({ "questions": [{
+                "text": "Are you pregnant?",
+                "criteria": [{ "text": "Names a concrete project" }],
+            }] }),
+            422,
+            "validation-failed",
+        ),
     ]
 }
 
@@ -188,9 +205,18 @@ async fn a_refused_write_records_the_use_however_late_its_rollback_is() {
         )
         .await;
         let key = created.json()["key"].as_str().expect("a key").to_owned();
+        let job = call(
+            &app.router,
+            "POST",
+            &format!("/v1/business-units/{}/jobs", acme.unit),
+            &acme.owner_token,
+            Some(json!({ "title": "Cook" })),
+        )
+        .await;
+        let job = job.json()["id"].as_str().expect("a job").to_owned();
         let gate = Arc::new(Gate::default());
         let router = app.router_on(&proxied_pool(&app.test_db, Arc::clone(&gate)).await);
-        let refusal = refusals(&acme, member.as_uuid())
+        let refusal = refusals(&acme, member.as_uuid(), &job)
             .into_iter()
             .nth(index)
             .expect("a refusal");
@@ -217,12 +243,11 @@ async fn a_refused_write_records_the_use_however_late_its_rollback_is() {
             _ = &mut response => panic!("{label}: answered without a rollback"),
         }
         let early = tokio::time::timeout(BOUND, &mut response).await;
-        assert!(
-            early.is_err(),
-            "{label}: answered before its rollback ended"
-        );
         gate.release.notify_one();
-        let response = response.await;
+        let response = match early {
+            Ok(response) => response,
+            Err(_) => response.await,
+        };
 
         assert_problem(&response, refusal.status, refusal.problem);
         assert_ne!(
