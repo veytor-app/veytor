@@ -1,6 +1,6 @@
 // The fit on board cards and in the application drawer, against the typed fixtures.
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, type Request as PageRequest, test } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
 import type { AppOptions } from "./support/app-test";
@@ -346,6 +346,57 @@ scenario("awaits the result of a new scoring whose answer was lost", async ({ pa
   await expect(alert).toHaveText(translate(appLocale, "jobs.matching.breakdown.evaluateFailed"));
 });
 
+/**
+ * Runs the clock in steps until `done`, and awaits the fit reads each step starts.
+ * The bound is twice what a whole wait of the drawer takes.
+ */
+async function runClockUntil(page: Page, done: () => Promise<boolean>) {
+  const reads: Promise<unknown>[] = [];
+  const track = (request: PageRequest) => {
+    if (!new URL(request.url()).pathname.endsWith(`/applications/${ids.application}/fit`)) return;
+    reads.push(request.response().then((response) => response?.finished()));
+  };
+  page.on("request", track);
+  for (let step = 0; step < 40 && !(await done()); step += 1) {
+    await page.clock.runFor(3_000);
+    await Promise.all(reads.splice(0));
+  }
+  page.off("request", track);
+}
+
+scenario("awaits a new scoring requested before the first read answered", async ({ page }) => {
+  await page.addInitScript(quietStream);
+  await openBoard(page);
+  let answer = () => {};
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route(evaluateUrl, async (route) => {
+    await answered;
+    await route.fulfill({ status: 202, json: {} });
+  });
+  let load = () => {};
+  const loaded = new Promise<void>((resolve) => {
+    load = resolve;
+  });
+  await page.route(
+    (url) => url.pathname.endsWith(`/applications/${ids.application}/fit`),
+    async (route) => {
+      await loaded;
+      await route.fallback();
+    },
+  );
+  await page.getByTestId(`application-open-${ids.application}`).click();
+  await expect(page.getByTestId("application-fit-loading")).toBeVisible();
+  const button = page.getByTestId("application-fit-evaluate");
+  await button.click();
+  load();
+  await expect(page.getByTestId("application-fit-score")).toBeVisible();
+  answer();
+  await expect(page.getByTestId("application-fit-requested")).toBeVisible();
+  await expect(button).toBeDisabled();
+});
+
 scenario("frees the button when the result is shown before the answer is lost", async ({ page }) => {
   await page.clock.install();
   let done = false;
@@ -366,15 +417,9 @@ scenario("frees the button when the result is shown before the answer is lost", 
 
   // The fixture ends the event stream, so the board polls and reads the fit while the request is open.
   done = true;
-  await expect
-    .poll(
-      async () => {
-        await page.clock.runFor(3_000);
-        return page.getByTestId("application-fit-score").getAttribute("data-status");
-      },
-      { timeout: 45_000 },
-    )
-    .toBe("scored");
+  const score = page.getByTestId("application-fit-score");
+  await runClockUntil(page, () => score.and(page.locator('[data-status="scored"]')).isVisible());
+  await expect(score).toHaveAttribute("data-status", "scored");
   const lost = page.waitForEvent("requestfailed", (request) => evaluateUrl(new URL(request.url())));
   loseAnswer();
   await lost;
@@ -397,15 +442,8 @@ scenario("starts no new wait for an offline attempt after a lost answer", async 
   await button.click();
   await expect(alert).toHaveText(unconfirmed);
   await expect(button).toBeDisabled();
-  await expect
-    .poll(
-      async () => {
-        await page.clock.runFor(3_000);
-        return button.isEnabled();
-      },
-      { timeout: 20_000 },
-    )
-    .toBe(true);
+  await runClockUntil(page, () => button.isEnabled());
+  await expect(button).toBeEnabled();
 
   await context.setOffline(true);
   await button.click();

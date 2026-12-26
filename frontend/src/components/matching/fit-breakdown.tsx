@@ -68,7 +68,8 @@ export function FitBreakdown({
   const sent = useRef<{ from: string | null } | null>(null);
   const awaitResult = () => {
     requestedReads.current = 0;
-    setRequestedFrom(sent.current?.from ?? null);
+    // Nothing was shown at the start when the first read was still open: then what is shown now counts.
+    setRequestedFrom(sent.current?.from ?? evaluationOf(cited) ?? null);
     return client.invalidateQueries({ queryKey: pipelineKey(unit) });
   };
   // A request whose answer was lost stays unconfirmed through a later offline attempt, until a result arrives.
