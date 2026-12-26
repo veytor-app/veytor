@@ -199,8 +199,9 @@ started with another one for the reasons above.
 ## Upgrading an installation
 
 Before you start a version that requires them, set [`IDENTITY_DIGEST_KEY`](#identity-digest-key),
-[`PIPELINE_CURSOR_KEY`](#pipeline-cursor-key), and [`OFFER_LINK_KEY`](#offer-link-key). An
-installation that lacks one of them does not start. See also the upgrade notes in [database.md](database.md).
+[`PIPELINE_CURSOR_KEY`](#pipeline-cursor-key), [`OFFER_LINK_KEY`](#offer-link-key), and
+[`TALENT_SEARCH_CURSOR_KEY`](#talent-pool). An installation that lacks one of them does not start.
+See also the upgrade notes in [database.md](database.md).
 
 The first daily `resumes.recover` run after the upgrade (04:00 UTC) queues every accepted resume
 that has no parse, photos included. A Fast Apply resume counts once its submission is confirmed,
@@ -365,6 +366,11 @@ profile has an embedding only when an LLM provider with embeddings is configured
 - **Daily repair.** At 03:30 UTC, the workers refresh the profiles that have no embedding of the
   current provider configuration and purge those whose consent ended.
 
+**What a search sends to the LLM provider.** When a provider with embeddings is configured, the
+text of a search is sent to it. A text with an email address, a phone number, a LinkedIn profile
+URL or a tax ID is refused first, and every other number is removed. A person's name is not
+detected: if someone types one, it is sent.
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `TALENT_REPAIR_BATCH` | `2000` | The most profiles one daily repair of an organization refreshes, and the most it purges. |
@@ -375,8 +381,6 @@ profile has an embedding only when an LLM provider with embeddings is configured
 
 Generate the cursor key with the command of the [pipeline cursor key](#pipeline-cursor-key), and do
 not reuse that key.
-
-**Upgrading:** `TALENT_SEARCH_CURSOR_KEY` is new and required. Set it before you start this version.
 
 ## Inbound email
 
