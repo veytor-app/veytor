@@ -247,6 +247,10 @@ pub enum ApiError {
     /// A job or opening operation a live offer refuses (offers spec §7.14).
     #[error("an offer holds the opening")]
     OfferHoldsOpening,
+    /// A removal of an opening that an offer names, live or not: its row stays with the offer
+    /// (offers spec §5.1), so no withdrawal helps.
+    #[error("an offer names the opening")]
+    OfferNamesOpening,
     /// A write targets a candidate whose personal data was erased (consent and privacy spec
     /// §4).
     #[error("candidate anonymized")]
@@ -489,7 +493,7 @@ impl ApiError {
             Self::RecipientChangeNeedsUser => &RECIPIENT_CHANGE_NEEDS_USER,
             Self::OfferExpired => &OFFER_EXPIRED,
             Self::OfferContactUnavailable => &OFFER_CONTACT_UNAVAILABLE,
-            Self::OfferHoldsOpening => &JOB_STATE_CONFLICT,
+            Self::OfferHoldsOpening | Self::OfferNamesOpening => &JOB_STATE_CONFLICT,
             Self::JobNotReady(_) => &JOB_NOT_READY,
             Self::RateLimited { .. } => &RATE_LIMITED,
             Self::TooManyStreams { .. } => &TOO_MANY_STREAMS,
@@ -516,6 +520,7 @@ impl ApiError {
             | Self::CareerSiteConflict { detail, .. } => detail,
             Self::OfferSelfApproval => "You submitted this offer, so another user must approve it.",
             Self::OfferHoldsOpening => "An offer holds the opening. Withdraw the offer first.",
+            Self::OfferNamesOpening => "An offer names the opening, so it cannot be removed.",
             Self::JobStateConflict { status } => job_state_detail(*status),
             Self::ResumeTooLarge => "A resume file can be at most 10 MiB.",
             Self::JobTransitionConflict { status } => job_transition_detail(*status),

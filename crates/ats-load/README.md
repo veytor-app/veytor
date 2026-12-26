@@ -68,7 +68,8 @@ backends that wait for a lock and records who blocks them (`pg_blocking_pids`): 
 both statements, and the age of the blocker's transaction. Two flags narrow a local measurement,
 and a run that uses them is not the scenario:
 
-- `--only <operation>` runs just the paced pass of one `match-ranking` operation.
+- `--only <operation>` runs just the paced pass of one `match-ranking` operation. A run with
+  `--only match_settings_save` measures no settle rate of the re-score children.
 - `--hold-tasks on` delays every task the paced save enqueues by a day, with a trigger in the
   throwaway database, so the save runs as it ships while no worker takes its tasks.
 
