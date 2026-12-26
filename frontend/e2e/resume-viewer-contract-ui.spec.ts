@@ -116,6 +116,7 @@ async function candidatePage(page: Page, canDownload: boolean, canManage = false
     email: "candidate@example.test",
     locale: "en-US",
     consents: { ai_scoring: none, interview_recording: none, talent_pool: none },
+    job_preferences: null,
     masked_fields: [],
     phone_revision: 0,
     created_at: at,
