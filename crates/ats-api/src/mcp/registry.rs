@@ -7,7 +7,8 @@ use std::fmt;
 
 use ats_core::auth::permissions::{OrgPermission, UnitPermission};
 use ats_core::gate_proposals::Decision;
-use ats_core::ids::{BusinessUnitId, JobApprovalId, JobId};
+use ats_core::ids::{ApplicationId, BusinessUnitId, CandidateId, JobApprovalId, JobId};
+use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, Subject, TraceId};
 use ats_core::repo;
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -18,13 +19,18 @@ use uuid::Uuid;
 use crate::app::AppState;
 use crate::auth::{AuthContext, BusinessUnitScope};
 use crate::error::{ApiError, FieldError, parse_json};
+use crate::pipeline_contract::{CandidateApplications, MovePipelineApplication};
+use crate::routes::candidates::{self, CandidateBody};
 use crate::routes::gate_proposals::{self, JobDecision};
 use crate::routes::job_workflow::RejectRequest;
 use crate::routes::jobs::{self, CreateJob, JobBody};
+use crate::routes::pipeline::{self, DecisionStages};
 
 pub const LIST_OPEN_JOBS: &str = "ats_list_open_jobs";
 pub const CREATE_JOB_DRAFT: &str = "ats_create_job_draft";
 pub const SUBMIT_GATE_DECISION: &str = "ats_submit_human_gate_decision";
+pub const GET_CANDIDATE_DOSSIER: &str = "ats_get_candidate_dossier";
+pub const MOVE_APPLICATION_STAGE: &str = "ats_move_application_stage";
 
 const DEFAULT_PAGE: u32 = 20;
 const MAX_PAGE: u32 = 50;
@@ -100,6 +106,24 @@ struct GateDecision {
     comment: Option<String>,
 }
 
+/// The arguments of `ats_get_candidate_dossier`, without `business_unit_id`.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct GetDossier {
+    #[schema(value_type = String, format = "uuid")]
+    candidate_id: Uuid,
+}
+
+/// The answer of `ats_get_candidate_dossier`: each part as its REST read answers it, `null`
+/// without that read's permission.
+#[derive(Serialize)]
+struct Dossier {
+    candidate: CandidateBody,
+    applications: Option<CandidateApplications>,
+    /// Shortlists have no read yet.
+    shortlist_dossiers: Option<Value>,
+}
+
 /// The `tools/list` result: every tool, with no pagination.
 pub fn catalog() -> Value {
     json!({
@@ -129,6 +153,20 @@ pub fn catalog() -> Value {
                     "destructiveHint": false,
                     "idempotentHint": false,
                 },
+            },
+            {
+                "name": GET_CANDIDATE_DOSSIER,
+                "description": "Read a candidate's record and applications. The read is \
+                                recorded in the audit trail.",
+                "inputSchema": get_dossier_schema(),
+                "annotations": { "readOnlyHint": true },
+            },
+            {
+                "name": MOVE_APPLICATION_STAGE,
+                "description": "Move an application to another stage of its job. A stage that \
+                                rejects or hires is refused: a person does that in Veytor.",
+                "inputSchema": move_stage_schema(),
+                "annotations": { "readOnlyHint": false, "destructiveHint": false },
             },
         ]
     })
@@ -166,15 +204,36 @@ fn gate_decision_schema() -> Value {
     )
 }
 
+fn get_dossier_schema() -> Value {
+    with_unit(
+        input_schema::<GetDossier>(),
+        "The business unit of the candidate.",
+    )
+}
+
+/// `movePipelineApplication`'s body, and the unit and application of its path.
+fn move_stage_schema() -> Value {
+    let schema = with_id(
+        input_schema::<MovePipelineApplication>(),
+        "application_id",
+        "The application to move.",
+    );
+    with_unit(schema, "The business unit of the application.")
+}
+
 /// Adds `business_unit_id`, which the REST route takes from its path, as a required member.
-fn with_unit(mut schema: Value, description: &str) -> Value {
-    schema["properties"]["business_unit_id"] = json!({
+fn with_unit(schema: Value, description: &str) -> Value {
+    with_id(schema, "business_unit_id", description)
+}
+
+fn with_id(mut schema: Value, name: &str, description: &str) -> Value {
+    schema["properties"][name] = json!({
         "type": "string",
         "format": "uuid",
         "description": description,
     });
     if let Some(required) = schema["required"].as_array_mut() {
-        required.push(json!("business_unit_id"));
+        required.push(json!(name));
     }
     schema
 }
@@ -214,9 +273,15 @@ fn inline(schema: &mut Value, referenced: &Map<String, Value>) {
 
 /// The known tool `name`, as a label that is safe to log.
 pub fn known(name: &str) -> Option<&'static str> {
-    [LIST_OPEN_JOBS, CREATE_JOB_DRAFT, SUBMIT_GATE_DECISION]
-        .into_iter()
-        .find(|tool| *tool == name)
+    [
+        LIST_OPEN_JOBS,
+        CREATE_JOB_DRAFT,
+        SUBMIT_GATE_DECISION,
+        GET_CANDIDATE_DOSSIER,
+        MOVE_APPLICATION_STAGE,
+    ]
+    .into_iter()
+    .find(|tool| *tool == name)
 }
 
 /// Runs a [`known`] tool as the caller: its `structuredContent`, or the error its REST operation
@@ -232,6 +297,8 @@ pub async fn call(
         LIST_OPEN_JOBS => list_open_jobs(state, ctx, arguments).await,
         CREATE_JOB_DRAFT => create_job_draft(state, ctx, arguments, trace_id).await,
         SUBMIT_GATE_DECISION => submit_gate_decision(state, ctx, arguments, trace_id).await,
+        GET_CANDIDATE_DOSSIER => get_candidate_dossier(state, ctx, arguments, trace_id).await,
+        MOVE_APPLICATION_STAGE => move_application_stage(state, ctx, arguments, trace_id).await,
         _ => Err(ApiError::internal(UnknownTool)),
     }
 }
@@ -296,16 +363,80 @@ async fn submit_gate_decision(
     answer(gate_proposals::propose_job_decision(state, &scope, decision, trace_id).await?)
 }
 
+async fn get_candidate_dossier(
+    state: &AppState,
+    ctx: &AuthContext,
+    mut arguments: Map<String, Value>,
+    trace_id: &str,
+) -> Result<Value, ApiError> {
+    let unit = take_unit(&mut arguments)?;
+    let scope = BusinessUnitScope::for_unit(ctx.clone(), BusinessUnitId::from_uuid(unit)).await?;
+    let args: GetDossier = read(arguments)?;
+    let id = CandidateId::from_uuid(args.candidate_id);
+    let unit = scope.business_unit.id;
+    // The parts and the row that records their handover commit together.
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    let candidate = candidates::read(&mut tx, state, &scope, id).await?;
+    let mut sections = vec!["candidate"];
+    let applications = if scope
+        .ctx
+        .permissions()
+        .has_in(unit, UnitPermission::ApplicationsRead)
+    {
+        sections.push("applications");
+        Some(pipeline::applications_of(&mut tx, state, &scope, id).await?)
+    } else {
+        None
+    };
+    repo::audit_logs::append(
+        &mut tx,
+        &NewAuditEntry {
+            business_unit_id: Some(unit),
+            actor: scope.ctx.actor(),
+            subject: Subject::Candidate(id),
+            event: AuditEvent::CandidateDossierRead { sections },
+            trace_id: TraceId::parse(trace_id),
+            occurred_at: state.clock.now(),
+        },
+    )
+    .await?;
+    tx.commit().await.map_err(ApiError::commit_failed)?;
+    answer(Dossier {
+        candidate,
+        applications,
+        shortlist_dossiers: None,
+    })
+}
+
+async fn move_application_stage(
+    state: &AppState,
+    ctx: &AuthContext,
+    mut arguments: Map<String, Value>,
+    trace_id: &str,
+) -> Result<Value, ApiError> {
+    let unit = take_unit(&mut arguments)?;
+    let scope = BusinessUnitScope::for_unit(ctx.clone(), BusinessUnitId::from_uuid(unit)).await?;
+    let application = ApplicationId::from_uuid(take_id(&mut arguments, "application_id")?);
+    let request: MovePipelineApplication = read(arguments)?;
+    let decisions = DecisionStages::Closed;
+    answer(pipeline::move_one(state, &scope, application, request, decisions, trace_id).await?)
+}
+
 /// Removes `business_unit_id`, which the REST route takes from its path, from `arguments`.
 fn take_unit(arguments: &mut Map<String, Value>) -> Result<Uuid, ApiError> {
+    take_id(arguments, "business_unit_id")
+}
+
+/// Removes the ID `name`, which the REST route takes from its path, from `arguments`.
+fn take_id(arguments: &mut Map<String, Value>, name: &str) -> Result<Uuid, ApiError> {
     arguments
-        .remove("business_unit_id")
+        .remove(name)
         .as_ref()
         .and_then(Value::as_str)
         .and_then(|id| Uuid::parse_str(id).ok())
         .ok_or_else(|| {
             ApiError::Validation(vec![FieldError::new(
-                "/business_unit_id",
+                format!("/{name}"),
                 "This value is missing or has the wrong type.",
             )])
         })
@@ -413,6 +544,14 @@ mod tests {
             LIST_OPEN_JOBS => read::<ListOpenJobs>(members).is_ok(),
             SUBMIT_GATE_DECISION => {
                 take_unit(&mut members).is_ok() && read::<GateDecision>(members).is_ok()
+            }
+            GET_CANDIDATE_DOSSIER => {
+                take_unit(&mut members).is_ok() && read::<GetDossier>(members).is_ok()
+            }
+            MOVE_APPLICATION_STAGE => {
+                take_unit(&mut members).is_ok()
+                    && take_id(&mut members, "application_id").is_ok()
+                    && read::<MovePipelineApplication>(members).is_ok()
             }
             _ => take_unit(&mut members).is_ok() && read::<CreateJob>(members).is_ok(),
         };
@@ -609,6 +748,38 @@ mod tests {
             ),
         ] {
             failures.extend(check(SUBMIT_GATE_DECISION, &arguments, valid).err());
+        }
+        for (arguments, valid) in [
+            (json!({ "business_unit_id": id, "candidate_id": id }), true),
+            (json!({ "business_unit_id": id }), false),
+            (json!({ "candidate_id": id }), false),
+            (
+                json!({ "business_unit_id": id, "candidate_id": "x" }),
+                false,
+            ),
+            (
+                json!({ "business_unit_id": id, "candidate_id": id, "other": 1 }),
+                false,
+            ),
+        ] {
+            failures.extend(check(GET_CANDIDATE_DOSSIER, &arguments, valid).err());
+        }
+        let movement = json!({
+            "business_unit_id": id, "application_id": id, "from_stage_id": id,
+            "to_stage_id": id, "expected_revision": 1,
+        });
+        failures.extend(check(MOVE_APPLICATION_STAGE, &movement, true).err());
+        for member in movement.as_object().unwrap().keys() {
+            for value in [None, Some(json!(null)), Some(json!("x"))] {
+                let mut arguments = movement.clone();
+                match value {
+                    Some(value) => arguments[member] = value,
+                    None => {
+                        arguments.as_object_mut().unwrap().remove(member);
+                    }
+                }
+                failures.extend(check(MOVE_APPLICATION_STAGE, &arguments, false).err());
+            }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }

@@ -10,6 +10,7 @@ use ats_core::auth::password::PasswordHasher;
 use ats_core::auth::permissions::BusinessUnitRole;
 use ats_core::email::RecordingEmailSender;
 use ats_core::ids::{BusinessUnitId, OrganizationId, UserId};
+use ats_core::repo;
 use ats_core::testing;
 use proptest::prelude::*;
 use serde_json::{Value, json};
@@ -82,6 +83,10 @@ struct HeldCreation {
 
 impl HeldCreation {
     async fn start(app: &AuthApp, session: String) -> Self {
+        Self::start_expiring(app, session, in_days(app, 30)).await
+    }
+
+    async fn start_expiring(app: &AuthApp, session: String, expires_at: String) -> Self {
         let (reached_tx, reached_rx) = mpsc::channel();
         let (release, release_rx) = mpsc::channel();
         let router = ats_api::app::router(
@@ -96,7 +101,7 @@ impl HeldCreation {
         );
         let body = json!({
             "name": "raced",
-            "expires_at": in_days(app, 30),
+            "expires_at": expires_at,
             "current_password": PASSWORD,
         });
         let task = tokio::spawn(async move {
@@ -113,6 +118,132 @@ impl HeldCreation {
         self.release.send(()).unwrap();
         self.task.await.unwrap()
     }
+}
+
+/// As many attempts as the account's sign-in limit allows failures.
+const ATTEMPTS: usize = 5;
+
+/// The status of a sign-in as `acme`'s owner with the correct password.
+async fn owner_sign_in(app: &AuthApp, slug: &str) -> u16 {
+    let email = format!("owner@{slug}.example");
+    common::sign_in(&app.router, slug, &email, PASSWORD)
+        .await
+        .status
+        .as_u16()
+}
+
+#[tokio::test]
+async fn a_correct_password_refused_at_the_key_limit_is_not_a_failed_sign_in() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme-limit-throttle").await;
+    for _ in 0..5 {
+        new_key(&app, &acme.session).await;
+    }
+    for _ in 0..ATTEMPTS {
+        let refused = create_key(&app, &acme.session, "one too many").await;
+        assert_eq!(refused.status, 409, "{}", refused.text);
+        assert_eq!(refused.json()["code"], "mcp_keys.limit");
+    }
+    assert_eq!(owner_sign_in(&app, "acme-limit-throttle").await, 200);
+}
+
+/// The expiry passes between the request's validation and the write, which refuses it.
+#[tokio::test]
+async fn a_correct_password_refused_for_a_late_expiry_is_not_a_failed_sign_in() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme-expiry-throttle").await;
+    for _ in 0..ATTEMPTS {
+        let expires_at = (ats_core::ai::Clock::now(app.clock.as_ref())
+            + jiff::SignedDuration::from_secs(1))
+        .to_string();
+        let held = HeldCreation::start_expiring(&app, acme.session.clone(), expires_at).await;
+        app.clock.advance(Duration::from_secs(2));
+        let refused = held.finish().await;
+        assert_eq!(refused.status, 422, "{}", refused.text);
+        assert_eq!(refused.json()["errors"][0]["code"], "expires_at.in_past");
+    }
+    assert_eq!(owner_sign_in(&app, "acme-expiry-throttle").await, 200);
+}
+
+#[tokio::test]
+async fn a_correct_password_refused_by_a_lock_timeout_is_not_a_failed_sign_in() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme-lock-throttle").await;
+    let router = ats_api::app::router(
+        common::state(app.pool.clone())
+            .with_clock(app.clock.clone())
+            .with_auth(ats_api::app::AuthConfig {
+                public_origin: Some(ORIGIN.to_owned()),
+                ..ats_api::app::AuthConfig::default()
+            })
+            .with_passwords(app.passwords.clone())
+            .with_lock_timeout(Duration::from_millis(200)),
+        ats_api::app::LayerConfig::default(),
+    );
+    let mut blocker = testing::tenant_tx(&app.pool, acme.id).await;
+    repo::organizations::lock(&mut blocker).await.unwrap();
+    for _ in 0..ATTEMPTS {
+        let body = json!({
+            "name": "blocked",
+            "expires_at": in_days(&app, 30),
+            "current_password": PASSWORD,
+        });
+        let refused = call(
+            &router,
+            "POST",
+            "/v1/me/mcp-keys",
+            &acme.session,
+            Some(body),
+        )
+        .await;
+        assert_eq!(refused.status, 503, "{}", refused.text);
+    }
+    blocker.commit().await.unwrap();
+    assert_eq!(owner_sign_in(&app, "acme-lock-throttle").await, 200);
+}
+
+#[tokio::test]
+async fn a_wrong_password_on_key_creation_is_a_failed_sign_in() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme-wrong-throttle").await;
+    for _ in 0..ATTEMPTS {
+        let body = json!({
+            "name": "guessed",
+            "expires_at": in_days(&app, 30),
+            "current_password": "not this one at all",
+        });
+        let refused = call(
+            &app.router,
+            "POST",
+            "/v1/me/mcp-keys",
+            &acme.session,
+            Some(body),
+        )
+        .await;
+        assert_eq!(refused.status, 401, "{}", refused.text);
+    }
+    assert_eq!(owner_sign_in(&app, "acme-wrong-throttle").await, 429);
+}
+
+/// The stored hash changes between verification and the write, so the verified password is no
+/// longer proven to be the user's: the attempt stays counted.
+#[tokio::test]
+async fn a_password_changed_under_key_creation_stays_a_failed_sign_in() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme-changed-throttle").await;
+    for _ in 0..ATTEMPTS {
+        let held = HeldCreation::start(&app, acme.session.clone()).await;
+        // Only the hash changes: a password change route would also settle the account's count.
+        let hash = app.passwords.hash(PASSWORD).unwrap();
+        let mut tx = testing::tenant_tx(&app.pool, acme.id).await;
+        repo::users::set_password_hash(&mut tx, acme.owner, &hash)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let refused = held.finish().await;
+        assert_eq!(refused.status, 401, "{}", refused.text);
+    }
+    assert_eq!(owner_sign_in(&app, "acme-changed-throttle").await, 429);
 }
 
 #[tokio::test]
@@ -676,6 +807,8 @@ async fn the_transport_answers_its_own_errors() {
             json!("ats_list_open_jobs"),
             json!("ats_create_job_draft"),
             json!("ats_submit_human_gate_decision"),
+            json!("ats_get_candidate_dossier"),
+            json!("ats_move_application_stage"),
         ]
     );
 

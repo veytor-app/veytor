@@ -1431,7 +1431,8 @@
         "unsupported": "Envie um arquivo PDF, DOCX, JPEG ou PNG.",
         "tooLarge": "O arquivo é maior que 10 MB.",
         "anonymized": "Este candidato foi anonimizado, então nenhum arquivo pode ser adicionado.",
-        "unknownOutcome": "Não sabemos se o currículo foi enviado. Confira o currículo aqui antes de enviá-lo novamente."
+        "unknownOutcome": "Não sabemos se o currículo foi enviado. Confira o currículo aqui antes de enviá-lo novamente.",
+        "keptChoice": "O arquivo foi enviado. O currículo escolhido para esta candidatura continua sendo o que está em uso."
       },
       "status": {
         "pending": "Em análise",
@@ -2596,7 +2597,69 @@
       },
       "decisions": {
         "title": "Decisões que aguardam você",
-        "empty": "Nenhuma decisão aguarda a sua confirmação."
+        "empty": "Nenhuma decisão aguarda a sua confirmação.",
+        "loadFailed": "Não foi possível carregar as decisões que aguardam você.",
+        "more": "Mostrar mais",
+        "dismiss": "Dispensar mensagem",
+        "gate": "Etapa",
+        "jobFailed": "A vaga não pôde ser carregada, por isso esta proposta ainda não pode ser confirmada.",
+        "jobContent": "Conteúdo da vaga",
+        "gates": {
+          "job_approval": "Aprovação de vaga"
+        },
+        "decision": {
+          "approve": "Aprovar",
+          "reject": "Rejeitar"
+        },
+        "proposal": {
+          "approve": "A proposta de aprovar “{{name}}”",
+          "reject": "A proposta de rejeitar “{{name}}”"
+        },
+        "proposedBy": "Proposta por",
+        "playground": "Área de testes",
+        "expires": "Expira em",
+        "confirm": "Confirmar",
+        "cancel": "Cancelar proposta",
+        "confirmLabel": "Confirmar a proposta de {{name}}",
+        "cancelLabel": "Cancelar a proposta de {{name}}",
+        "dialog": {
+          "approve": {
+            "title": "Aprovar “{{name}}”?",
+            "description": "Você aprova a vaga “{{name}}” em seu nome. Esta decisão é real.",
+            "jobTitle": "Aprovar esta vaga?",
+            "jobDescription": "Você aprova esta vaga em seu nome. Esta decisão é real.",
+            "confirm": "Aprovar vaga"
+          },
+          "reject": {
+            "title": "Rejeitar “{{name}}”?",
+            "description": "Você rejeita a vaga “{{name}}” em seu nome. Esta decisão é real.",
+            "jobTitle": "Rejeitar esta vaga?",
+            "jobDescription": "Você rejeita esta vaga em seu nome. Esta decisão é real.",
+            "confirm": "Rejeitar vaga"
+          }
+        },
+        "done": {
+          "approve": "Você aprovou “{{name}}”.",
+          "reject": "Você rejeitou “{{name}}”."
+        },
+        "unconfirmed": "Não foi possível confirmar a resposta sobre “{{name}}”. A lista foi lida novamente: verifique a vaga antes de tentar de novo.",
+        "confirmFailed": "A decisão não foi tomada. Tente novamente.",
+        "cancelFailed": "A proposta não foi cancelada. Tente novamente.",
+        "left": "{{proposal}} não aguarda mais a sua confirmação. Confira a vaga para ver a situação dela.",
+        "cancelled": "A proposta para “{{name}}” foi cancelada.",
+        "notReady": "Esta vaga ainda não pode ser aprovada. Complete estes itens na vaga:",
+        "refusals": {
+          "stale": "{{proposal}} está desatualizada: a vaga ou a chave que a propôs mudou. Nada foi decidido.",
+          "expired": "{{proposal}} expirou. Nada foi decidido.",
+          "used": "{{proposal}} já foi usada. Verifique a situação da vaga.",
+          "changed": "{{proposal}} não pôde ser confirmada porque a vaga mudou. Verifique a vaga.",
+          "selfApproval": "{{proposal}} não foi confirmada: você não pode aprovar uma vaga que você enviou. Nada foi decidido.",
+          "forbidden": "{{proposal}} não pode ser decidida por você: você não tem permissão. Nada foi decidido.",
+          "gone": "{{proposal}} não existe mais. Nada foi decidido."
+        },
+        "comment": "Comentário",
+        "viewJob": "Ver vaga",
+        "viewJobLabel": "Ver a vaga {{name}}"
       }
     },
     "webhooks": {
@@ -3164,7 +3227,10 @@
       "send": "Receber código por SMS",
       "error": "Não foi possível entrar. Confira os dados e tente novamente.",
       "description": "Use o telefone informado na candidatura. Se ele estiver cadastrado, você receberá um código de seis dígitos.",
-      "unavailable": "O acesso por telefone está indisponível."
+      "unavailable": "O acesso por telefone está indisponível.",
+      "unconfirmed": "Não foi possível confirmar o acesso. O código pode já ter sido usado, então peça um novo.",
+      "recoveryUnconfirmed": "Não foi possível confirmar o acesso. O código de recuperação pode já ter sido usado, então talvez você precise de um novo.",
+      "again": "Pedir um novo código"
     },
     "request": {
       "title": "Sua privacidade",
@@ -3235,7 +3301,8 @@
         "expired": "Expirado",
         "none": "Não concedido"
       },
-      "unconfirmed": "Não foi possível confirmar sua decisão. Ela pode já ter sido salva. Confira o status exibido aqui antes de escolher novamente."
+      "unconfirmed": "Não foi possível confirmar sua decisão. Ela pode já ter sido salva ou ainda estar a caminho. Você pode enviá-la de novo.",
+      "statusUnconfirmed": "Não confirmado"
     },
     "purposes": {
       "ai_scoring": {
@@ -3606,6 +3673,12 @@
     "replaced": "Esta oferta não é mais a atual. Feche esta janela para ver a oferta atual.",
     "revision": "Revisão {{revision}}",
     "revised": "Esta oferta tem uma nova revisão. Feche esta janela e leia a revisão antes de continuar.",
+    "approveRevised": {
+      "message": "Esta oferta mudou enquanto estava aberta. Agora está na revisão {{revision}}. Leia os termos acima antes de aprovar.",
+      "acknowledge": "Li a revisão {{revision}}",
+      "otherOfferMessage": "Esta não é a oferta que você estava lendo: outra a substituiu. Leia os termos acima antes de aprovar.",
+      "otherOfferAcknowledge": "Li esta oferta"
+    },
     "days_one": "{{count}} dia",
     "days_other": "{{count}} dias",
     "history": "Decisões anteriores",

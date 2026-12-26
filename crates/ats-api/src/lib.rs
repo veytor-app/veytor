@@ -8,6 +8,7 @@ pub mod career_site_contract;
 pub mod cli;
 pub mod emails;
 pub mod error;
+mod fair_admission;
 pub mod fast_apply_contract;
 pub mod health;
 pub mod live;

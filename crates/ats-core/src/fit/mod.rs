@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use crate::fast_apply::stored_names;
 
+pub(crate) mod claims;
 mod current;
 pub mod explain;
 mod explanation;

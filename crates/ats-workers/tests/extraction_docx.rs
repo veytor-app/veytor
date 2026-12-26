@@ -1942,6 +1942,51 @@ fn a_cover_with_room_for_the_shift_still_hides_a_moved_run() {
     }
 }
 
+/// Nothing is drawn past the page, so a cover of the whole page holds all a run can reach.
+#[test]
+fn a_shift_past_the_page_edge_does_not_escape_a_cover_of_the_page() {
+    // The exact page, and a shape that rounding left a little short of each edge.
+    for (at, size) in [(0, (12_240, 15_840)), (10, (12_220, 15_820))] {
+        let cover = paragraph(&anchored(0, (at, at), size, &rectangle("FFFFFF", 100_000)));
+        // Past the top edge, and past the bottom one.
+        for position in ["400", "-2000"] {
+            let moved = run(&format!(r#"<w:position w:val="{position}"/>"#), "Secret");
+            let apart = paragraph(r#"<w:r><w:br w:type="page"/></w:r>"#) + &line("Seen");
+            let body = paragraph(&moved) + &cover + &apart;
+            let extraction = read_parts(&body, &[]);
+            assert_eq!(extraction.source_text.trim(), "Seen", "{at} {position}");
+            assert_eq!(extraction.hidden_text, "Secret", "{at} {position}");
+        }
+    }
+}
+
+/// A cover that stops short of the edge by more than the rounding leaves room for the run.
+#[test]
+fn a_shift_past_the_edge_of_a_partial_cover_keeps_the_run() {
+    let moved = run(r#"<w:position w:val="400"/>"#, "Secret");
+    let cover = paragraph(&anchored(
+        0,
+        (0, 200),
+        (12_240, 15_640),
+        &rectangle("FFFFFF", 100_000),
+    ));
+    let extraction = read_parts(&(paragraph(&moved) + &cover), &[]);
+    assert_eq!(extraction.source_text.trim(), "Secret");
+    assert!(limited(&extraction, HiddenTextLimit::UnreadConstruct));
+}
+
+/// Words that switch a property off are no distance, so the shift is not known.
+#[test]
+fn a_shift_that_is_no_distance_is_a_limit() {
+    for position in ["none", "nil", "off", "false", "high", ""] {
+        let moved = format!(r#"<w:position w:val="{position}"/>"#);
+        let extraction = read_with_scheme(None, "", &paragraph(&run(&moved, "Secret")));
+        assert_unread(&extraction, position);
+    }
+    let still = paragraph(&run(r#"<w:position w:val="0"/>"#, "Secret"));
+    assert_eq!(read_with_scheme(None, "", &still).unchecked, []);
+}
+
 /// A measure with a unit is a distance like a number of half-points.
 #[test]
 fn a_shift_given_with_a_unit_moves_a_run_out_from_under_a_shape() {

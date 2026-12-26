@@ -436,14 +436,16 @@ scenario(
     await page.route("**/candidates/*/documents", (route) =>
       route.request().method() === "POST" ? route.abort("connectionreset") : route.fallback(),
     );
-    let reads = 0;
+    const marks: (string | undefined)[] = [];
     page.on("request", (request) => {
-      if (request.method() === "GET" && new URL(request.url()).pathname.endsWith("/resume-parses")) reads += 1;
+      if (request.method() === "GET" && new URL(request.url()).pathname.endsWith("/resume-parses")) {
+        marks.push(request.headers()["x-talvoro-background"]);
+      }
     });
     await page.goto(`/candidates/${ids.candidate}`);
     await expect(page.getByTestId("resume-latest")).toBeVisible();
     await localize(page, appLocale);
-    const before = reads;
+    const before = marks.length;
     const upload = () =>
       page.getByTestId("resume-file").setInputFiles({
         name: "resume.pdf",
@@ -456,11 +458,53 @@ scenario(
     await expect(page.getByTestId("resume-upload-error")).toHaveText(
       translate(appLocale, "candidates.resume.upload.unknownOutcome"),
     );
-    await expect.poll(() => reads).toBeGreaterThan(before);
+    await expect.poll(() => marks.length).toBeGreaterThan(before);
+    // The app reads again, not the user: it must not extend an idle session.
+    expect(marks.slice(before)).not.toContain(undefined);
     // A later offline attempt settles nothing about the lost one.
     await actOffline(page, upload, failure, translate(appLocale, "candidates.resume.upload.unknownOutcome"));
   },
 );
+
+scenario("reads a merged candidate's resume as background only", async ({ page }) => {
+  await staff(page, pipeline.businessUnit, true);
+  const merged = "31000000-0000-4000-8000-0000000000ff";
+  await page.route("**/candidates/*/documents", (route) => route.fulfill({ json: { items: [] } }));
+  await parses(page, [summary], parseId);
+  // Recorded where the app calls `fetch`, as for the reload below.
+  await page.addInitScript((candidate) => {
+    const send = window.fetch;
+    const reads: (string | null)[] = [];
+    Object.assign(window, { mergedReads: reads });
+    window.fetch = (input, init) => {
+      if (input instanceof Request && new URL(input.url).pathname.includes(`/candidates/${candidate}/`)) {
+        reads.push(input.headers.get("x-talvoro-background"));
+      }
+      return send(input, init);
+    };
+  }, merged);
+  const reads = () => page.evaluate(() => (window as unknown as { mergedReads: (string | null)[] }).mergedReads);
+  let merge = false;
+  const answer = pipelineFixture(1);
+  await installPipelineFixture(page, async (request) => {
+    const response = await answer(request);
+    if (!merge || !new URL(request.url).pathname.endsWith(`/applications/${pipeline.application}`)) return response;
+    const application = (await response.json()) as { candidate: { id: string } };
+    return Response.json({ ...application, candidate: { ...application.candidate, id: merged } });
+  });
+  await page.clock.install();
+  await page.goto(`/jobs/${pipeline.job}/pipeline?application=${pipeline.application}`);
+  await expect(page.getByTestId("resume-empty")).toBeVisible();
+  // The fixture ends the event stream, so the poll loads the application again.
+  merge = true;
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(5_000);
+      return (await reads()).length;
+    })
+    .toBeGreaterThan(1);
+  expect((await reads()).filter((header) => header !== "1")).toEqual([]);
+});
 
 scenario("a reload of the open drawer reads the documents as background only", async ({ page }) => {
   await staff(page, pipeline.businessUnit, true);

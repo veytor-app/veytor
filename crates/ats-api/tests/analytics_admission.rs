@@ -1,5 +1,6 @@
 //! The analytics gate (ADR 0021 A1): an API process runs at most two dashboards and drill-downs
-//! at once. A further request waits before it takes a pool connection.
+//! at once. A further request waits before it takes a pool connection, and organizations share the
+//! waiting places. A statement above its time limit ends with the same retryable `503`.
 
 mod common;
 
@@ -11,7 +12,7 @@ use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::BusinessUnitRole;
 use ats_core::testing;
 use axum::Router;
-use common::{AuthApp, TestResponse, call};
+use common::{AuthApp, CapturedLogs, TestResponse, call};
 use sqlx::PgPool;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinHandle;
@@ -19,6 +20,10 @@ use tokio::task::JoinHandle;
 /// The requests that run at once, and those that wait, at most.
 const PERMITS: usize = 2;
 const PLACES: usize = 64;
+/// The places the requests of one organization take, at most.
+const PLACES_PER_ORGANIZATION: usize = 32;
+
+const REFUSED: &str = "an analytics request was refused at the gate";
 
 const DASHBOARD: &str = "/v1/analytics/dashboards/executive";
 const DRILLDOWN: &str = "/v1/analytics/drilldown?dashboard=executive&widget=funnel&bar=applied";
@@ -31,6 +36,10 @@ struct Gate {
 
 impl Gate {
     fn on(app: &AuthApp, pool: &PgPool) -> Self {
+        Self::configured(app, pool, |_| {})
+    }
+
+    fn configured(app: &AuthApp, pool: &PgPool, configure: impl FnOnce(&mut AppState)) -> Self {
         let mut state = AppState::new(pool.clone(), testing::digest_keys())
             .with_clock(app.clock.clone())
             .with_auth(AuthConfig {
@@ -39,6 +48,7 @@ impl Gate {
             });
         state.email = app.email.clone();
         state.background = app.background.clone();
+        configure(&mut state);
         let admission = state.analytics_admission();
         let places = state.analytics_waiting_places();
         Self {
@@ -77,7 +87,11 @@ impl Gate {
 
 /// The session of the owner of a new organization with one unit.
 async fn owner(app: &AuthApp) -> String {
-    let (org, _) = testing::create_organization(&app.pool, "analytics").await;
+    owner_of(app, "analytics").await
+}
+
+async fn owner_of(app: &AuthApp, slug: &str) -> String {
+    let (org, _) = testing::create_organization(&app.pool, slug).await;
     let user =
         testing::insert_user(&app.pool, org, "owner@example.com", OrgRole::Owner, None).await;
     common::session_for(&app.pool, org, user).await
@@ -86,6 +100,26 @@ async fn owner(app: &AuthApp) -> String {
 fn assert_busy(response: &TestResponse) {
     common::team::assert_problem(response, 503, "service-unavailable");
     assert_eq!(response.headers["retry-after"], "5");
+}
+
+/// The log holds exactly these refusals, each with its reason and dashboard and nothing about
+/// who asked.
+fn assert_refusals(logs: &CapturedLogs, expected: &[(&str, &str)]) {
+    let contents = logs.contents();
+    let refusals: Vec<_> = contents
+        .lines()
+        .filter(|line| line.contains(REFUSED))
+        .collect();
+    assert_eq!(refusals.len(), expected.len(), "{contents}");
+    for (line, (reason, dashboard)) in refusals.iter().zip(expected) {
+        assert!(line.contains(" WARN "), "{line}");
+        assert!(line.contains(&format!("reason=\"{reason}\"")), "{line}");
+        assert!(
+            line.contains(&format!("dashboard=\"{dashboard}\"")),
+            "{line}"
+        );
+        assert!(!line.contains("owner@example.com"), "{line}");
+    }
 }
 
 #[tokio::test]
@@ -112,6 +146,8 @@ async fn requests_above_the_permits_all_answer_when_the_permits_come_back() {
 
 #[tokio::test]
 async fn a_waiting_request_holds_no_pool_connection_and_is_refused_after_five_seconds() {
+    let logs = CapturedLogs::default();
+    let _guard = logs.install();
     let app = AuthApp::new().await;
     let owner = owner(&app).await;
     let mut settings = app.test_db.settings();
@@ -137,10 +173,13 @@ async fn a_waiting_request_holds_no_pool_connection_and_is_refused_after_five_se
 
     assert_busy(&response);
     assert_eq!(gate.places.available_permits(), PLACES);
+    assert_refusals(&logs, &[("wait_ended", "executive")]);
 }
 
 #[tokio::test]
 async fn a_request_above_the_waiting_limit_is_refused_at_once() {
+    let logs = CapturedLogs::default();
+    let _guard = logs.install();
     let app = AuthApp::new().await;
     let owner = owner(&app).await;
     let gate = Gate::on(&app, &app.pool);
@@ -154,6 +193,68 @@ async fn a_request_above_the_waiting_limit_is_refused_at_once() {
     for path in [DASHBOARD, DRILLDOWN] {
         assert_busy(&gate.get(&owner, path).await.unwrap());
     }
+    assert_refusals(
+        &logs,
+        &[
+            ("no_waiting_place", "executive"),
+            ("no_waiting_place", "executive"),
+        ],
+    );
+}
+
+#[tokio::test]
+async fn one_organization_cannot_take_every_waiting_place() {
+    let app = AuthApp::new().await;
+    let busy = owner_of(&app, "busy").await;
+    let quiet = owner_of(&app, "quiet").await;
+    let gate = Gate::on(&app, &app.pool);
+    let held = gate.hold_all();
+
+    let mut requests: Vec<_> = (0..PLACES_PER_ORGANIZATION)
+        .map(|_| gate.get(&busy, DASHBOARD))
+        .collect();
+    gate.until_waiting(PLACES_PER_ORGANIZATION).await;
+    assert_busy(&gate.get(&busy, DASHBOARD).await.unwrap());
+    requests.push(gate.get(&quiet, DASHBOARD));
+    gate.until_waiting(PLACES_PER_ORGANIZATION + 1).await;
+    drop(held);
+
+    for request in requests {
+        let response = request.await.unwrap();
+        assert_eq!(response.status, 200, "{}", response.text);
+    }
+    assert_eq!(gate.places.available_permits(), PLACES);
+    assert_eq!(gate.admission.available_permits(), PERMITS);
+}
+
+/// A statement that passes `ANALYTICS_STATEMENT_TIMEOUT_MS` (ADR 0021 A1). A lock on a table the
+/// dashboard reads holds its statement, and the lock timeout is far enough to end nothing.
+#[tokio::test]
+async fn a_statement_above_its_time_limit_answers_a_retryable_503() {
+    let logs = CapturedLogs::default();
+    let _guard = logs.install();
+    let app = AuthApp::new().await;
+    let owner = owner(&app).await;
+    let gate = Gate::configured(&app, &app.pool, |state| {
+        state.analytics_statement_timeout = Duration::from_secs(1);
+        state.lock_timeout = Duration::from_secs(60);
+    });
+    let mut held = app.pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE stage_transitions IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *held)
+        .await
+        .unwrap();
+
+    let response = gate.get(&owner, DASHBOARD).await.unwrap();
+    held.rollback().await.unwrap();
+
+    assert_busy(&response);
+    assert!(
+        logs.contents()
+            .contains("an analytics statement passed its time limit"),
+        "{}",
+        logs.contents()
+    );
 }
 
 #[tokio::test]

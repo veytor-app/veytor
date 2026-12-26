@@ -1235,29 +1235,40 @@ pub async fn get_candidate(
 ) -> Result<Json<CandidateBody>, ApiError> {
     let id = candidate_id(&raw_id)?;
     let mut tx = scope.ctx.tenant_tx().await?;
-    let candidate = repo::candidates::get(&mut tx, scope.business_unit.id, id)
+    let candidate = read(&mut tx, &state, &scope, id).await?;
+    tx.commit().await?;
+    Ok(Json(candidate))
+}
+
+/// What `getCandidate` answers, read in `tx`, with its permission check.
+pub(crate) async fn read(
+    tx: &mut TenantTx,
+    state: &AppState,
+    scope: &BusinessUnitScope,
+    id: CandidateId,
+) -> Result<CandidateBody, ApiError> {
+    let candidate = repo::candidates::get(tx, scope.business_unit.id, id)
         .await?
         .ok_or(ApiError::NotFound)?;
     scope
         .ctx
         .require_in(scope.business_unit.id, UnitPermission::CandidatesRead)?;
     let summaries = consent_summaries(
-        &mut tx,
-        &scope,
+        tx,
+        scope,
         std::slice::from_ref(&candidate),
         state.clock.now(),
     )
     .await?;
     let resumes = candidate_summaries(
-        &mut tx,
-        &state,
+        tx,
+        state,
         scope.business_unit.id,
         std::slice::from_ref(&candidate),
     )
     .await?;
-    tx.commit().await?;
     let consents = summary_of(&summaries, candidate.id);
-    Ok(Json(body(&scope, &state, candidate, consents, &resumes)))
+    Ok(body(scope, state, candidate, consents, &resumes))
 }
 
 /// How and when staff gave an outstanding privacy notice outside Veytor.

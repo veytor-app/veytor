@@ -125,40 +125,69 @@ pub async fn record_addresses(
 const UNCHECKED: &str = "\
 SELECT DISTINCT organization_id, business_unit_id, candidate_id FROM candidate_documents
 WHERE under_previous_address IS NULL AND channel IN ('fast_apply', 'inbound_email')
+  AND (organization_id, business_unit_id, candidate_id) > ($2, $3, $4)
 ORDER BY organization_id, business_unit_id, candidate_id
 LIMIT $1";
 
 /// Fills [`record_addresses`] for up to `limit` candidates that miss it, each in its own
-/// transaction under the candidate lock, and returns how many it filled. A candidate whose check
-/// fails is logged and skipped, so it cannot hold back the ones after it.
+/// transaction under the candidate lock, and returns how many it filled. It reads page after page
+/// until it has filled `limit` or reached the end, so candidates whose check fails, which are
+/// logged and passed, cannot hold back the ones after them.
+///
+/// # Errors
+///
+/// An unreachable database ends the run at once. A run that tried candidates and filled none
+/// returns the last failure.
 pub async fn record_unchecked_addresses(
     pool: &PgPool,
     keys: &DigestKeys,
     limit: u16,
 ) -> Result<usize, DbError> {
-    let mut tx = SystemTx::begin_read_committed(pool).await?;
-    let candidates: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(UNCHECKED)
-        .bind(i64::from(limit))
-        .fetch_all(tx.conn())
-        .await?;
-    tx.commit().await?;
+    let limit = usize::from(limit);
+    let (mut filled, mut failure) = (0, None);
+    // No row has a nil ID, so every one comes after this.
+    let mut after = (Uuid::nil(), Uuid::nil(), Uuid::nil());
+    while filled < limit {
+        let mut tx = SystemTx::begin_read_committed(pool).await?;
+        let page: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(UNCHECKED)
+            .bind(limit as i64)
+            .bind(after.0)
+            .bind(after.1)
+            .bind(after.2)
+            .fetch_all(tx.conn())
+            .await?;
+        tx.commit().await?;
+        let Some(&last) = page.last() else {
+            break;
+        };
+        after = last;
 
-    let mut filled = 0;
-    for &(organization, unit, candidate) in &candidates {
-        let organization = OrganizationId::from_uuid(organization);
-        let unit = BusinessUnitId::from_uuid(unit);
-        let candidate = CandidateId::from_uuid(candidate);
-        match record_locked(pool, keys, organization, unit, candidate).await {
-            Ok(()) => filled += 1,
-            Err(error) => tracing::error!(
-                %organization,
-                %candidate,
-                %error,
-                "checking the resume addresses of a candidate failed"
-            ),
+        for (organization, unit, candidate) in page {
+            if filled == limit {
+                break;
+            }
+            let organization = OrganizationId::from_uuid(organization);
+            let unit = BusinessUnitId::from_uuid(unit);
+            let candidate = CandidateId::from_uuid(candidate);
+            match record_locked(pool, keys, organization, unit, candidate).await {
+                Ok(()) => filled += 1,
+                Err(error @ DbError::Unavailable(_)) => return Err(error),
+                Err(error) => {
+                    tracing::error!(
+                        %organization,
+                        %candidate,
+                        %error,
+                        "checking the resume addresses of a candidate failed"
+                    );
+                    failure = Some(error);
+                }
+            }
         }
     }
-    Ok(filled)
+    match failure {
+        Some(error) if filled == 0 => Err(error),
+        _ => Ok(filled),
+    }
 }
 
 /// [`record_addresses`] in a transaction of its own, under the candidate lock.
@@ -169,7 +198,7 @@ async fn record_locked(
     unit: BusinessUnitId,
     candidate: CandidateId,
 ) -> Result<(), DbError> {
-    let mut tx = TenantTx::begin(pool, &TenantScope::new(organization)).await?;
+    let mut tx = TenantTx::begin_read_committed(pool, &TenantScope::new(organization)).await?;
     if repo::candidates::get_for_update(&mut tx, unit, candidate)
         .await?
         .is_some()

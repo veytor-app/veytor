@@ -191,6 +191,7 @@ pub enum AuditAction {
     McpKeyRevoked,
     /// `/mcp` recorded a gate decision for a person to confirm.
     McpGateProposalCreated,
+    CandidateDossierRead,
     CareerSiteRevisionCreated,
     CareerSitePublished,
     CareerSiteAiGenerated,
@@ -203,7 +204,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 106] = [
+    pub const ALL: [Self; 107] = [
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
@@ -304,6 +305,7 @@ impl AuditAction {
         Self::McpKeyCreated,
         Self::McpKeyRevoked,
         Self::McpGateProposalCreated,
+        Self::CandidateDossierRead,
         Self::WebhookEndpointCreated,
         Self::WebhookEndpointUpdated,
         Self::WebhookEndpointDeleted,
@@ -415,6 +417,7 @@ impl AuditAction {
             Self::McpKeyCreated => "mcp_key.created",
             Self::McpKeyRevoked => "mcp_key.revoked",
             Self::McpGateProposalCreated => "mcp_gate_proposal.created",
+            Self::CandidateDossierRead => "candidate.dossier_read",
             Self::WebhookEndpointCreated => "webhook_endpoint.created",
             Self::WebhookEndpointUpdated => "webhook_endpoint.updated",
             Self::WebhookEndpointDeleted => "webhook_endpoint.deleted",
@@ -1081,7 +1084,8 @@ pub enum AuditEvent {
     },
     CandidatePhoneEnrolled {
         received_via: ReceivedVia,
-        /// The date staff entered; `None` when the statement carries none.
+        /// The date staff entered; `None` only for the identity check of a waiting request,
+        /// whose statement carries none.
         received_on: Option<Date>,
     },
     /// Staff sent a recovery code to the candidate's phone (ADR 0010 section 5). Never the number,
@@ -1205,6 +1209,7 @@ pub enum AuditEvent {
         request_id: Uuid,
         kind: RequestKind,
         received_via: ReceivedVia,
+        received_on: Date,
     },
     PrivacyRequestIdentityChecked {
         request_id: Uuid,
@@ -1338,6 +1343,12 @@ pub enum AuditEvent {
         decision: Decision,
         /// The MCP key that carried it; `None` for a playground session call.
         via_api_key_id: Option<ApiKeyId>,
+    },
+    /// A candidate's record was handed to an agent through `/mcp`; the subject is the
+    /// candidate.
+    CandidateDossierRead {
+        /// The parts returned, by name; never a value.
+        sections: Vec<&'static str>,
     },
     WebhookEndpointCreated,
     /// The names of the changed fields, never a value.
@@ -1483,6 +1494,7 @@ impl AuditEvent {
             Self::McpKeyCreated { .. } => AuditAction::McpKeyCreated,
             Self::McpKeyRevoked { .. } => AuditAction::McpKeyRevoked,
             Self::McpGateProposalCreated { .. } => AuditAction::McpGateProposalCreated,
+            Self::CandidateDossierRead { .. } => AuditAction::CandidateDossierRead,
         }
     }
 
@@ -1715,6 +1727,7 @@ impl AuditEvent {
                 approval_id,
                 confirmation,
             } => confirmed(json!({ "approval_id": approval_id }), *confirmation),
+            Self::CandidateDossierRead { sections } => json!({ "sections": sections }),
             Self::McpGateProposalCreated {
                 proposal_id,
                 gate,
@@ -1977,10 +1990,12 @@ impl AuditEvent {
                 request_id,
                 kind,
                 received_via,
+                received_on,
             } => json!({
                 "request_id": request_id,
                 "kind": kind.as_str(),
                 "received_via": received_via.as_str(),
+                "received_on": received_on.to_string(),
                 "requested_by": "staff",
                 "identity_checked": true,
             }),
@@ -2293,7 +2308,7 @@ mod tests {
                     to: Timestamp::from_second(i64::from(version)).unwrap(),
                 },
                 AuditEvent::PrivacyRequestCreated { request_id: Uuid::new_v4() },
-                AuditEvent::PrivacyRequestRecorded { request_id: Uuid::new_v4(), kind: RequestKind::Erasure, received_via: ReceivedVia::Letter },
+                AuditEvent::PrivacyRequestRecorded { request_id: Uuid::new_v4(), kind: RequestKind::Erasure, received_via: ReceivedVia::Letter, received_on: Date::constant(2026, 3, 2) },
                 AuditEvent::PrivacyRequestIdentityChecked { request_id: Uuid::new_v4(), via: IdentityConfirmedVia::StaffCheck },
                 AuditEvent::PrivacyRequestResolved { request_id: Uuid::new_v4() },
                 AuditEvent::ConsentWithdrawnByStaff { purpose, consent_id: ConsentId::new(), notice_version: version, received_via: ReceivedVia::InPerson, received_on: Date::constant(2026, 3, 2) },
