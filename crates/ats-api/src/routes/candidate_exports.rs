@@ -41,6 +41,7 @@ use crate::routes::auth::trace_id;
 use crate::routes::portal::PortalController;
 use crate::routes::screening_questions::ScreeningQuestionBody;
 use crate::routes::team::path_id;
+use crate::talent_pool_contract::DesiredPay;
 
 /// The schema of the document assembled by the registered candidate data providers.
 #[derive(ToSchema)]
@@ -71,10 +72,21 @@ pub struct CandidateExport {
     pub application_fit_evaluations: Vec<ExportFitEvaluation>,
     /// The explanations of those match scores.
     pub fit_explanations: Vec<ExportFitExplanation>,
+    pub talent_pool: ExportTalentPool,
     pub application_submissions: Vec<ExportSubmission>,
     /// `complete`, or `partial` when `omitted` or `offers_status` says that something was left out.
     pub status: String,
     pub omitted: Vec<ExportOmission>,
+}
+
+/// The candidate's job preferences, and whether they are in the talent pool.
+#[derive(ToSchema)]
+pub struct ExportTalentPool {
+    /// Both consents that the pool needs are active.
+    pub in_talent_pool: bool,
+    #[schema(required = true)]
+    pub desired_pay: Option<DesiredPay>,
+    pub desired_contract_types: Vec<String>,
 }
 
 #[derive(ToSchema)]

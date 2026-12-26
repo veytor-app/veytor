@@ -51,6 +51,54 @@ async function screenshot(page: Page, testInfo: TestInfo, name: string) {
   await page.screenshot({ path: testInfo.outputPath(`${name}-${testInfo.project.name}.png`), animations: "disabled" });
 }
 
+async function choose(page: Page, triggerTestId: string, optionTestId: string) {
+  await page.getByTestId(triggerTestId).click();
+  const option = page.getByTestId(optionTestId);
+  await option.scrollIntoViewIfNeeded();
+  await option.click();
+  await expect(option).toBeHidden();
+}
+
+/**
+ * After a lost answer: the sign-in link stays while a retry waits for its answer, and after the
+ * server refuses the password of that retry.
+ */
+async function expectSignInThroughRefusedRetry(app: AppDriver, page: Page, url: string, pointer: string) {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  // Added last, so it takes the retry before the route that loses answers. The server never sees it.
+  await page.route(url, async (route) => {
+    if (route.request().method() !== "POST") {
+      await route.fallback();
+      return;
+    }
+    await released;
+    await route.fulfill({
+      status: 422,
+      contentType: "application/problem+json",
+      body: JSON.stringify({
+        type: "urn:talvoro:problem:validation-failed",
+        title: "Validation failed",
+        status: 422,
+        errors: [{ pointer, code: "too_short", message: "Too short." }],
+      }),
+    });
+  });
+  app.monitor.expectErrorResponse({ url, status: 422 });
+  await page.getByTestId("field-password").fill(NEW_PASSWORD);
+  await page.getByTestId("auth-submit").click();
+  await expect(page.getByTestId("auth-submit")).toBeDisabled();
+  await expect(page.getByTestId("auth-link-sign-in")).toBeVisible();
+  release();
+  await expect(page.getByTestId("auth-submit")).toBeEnabled();
+  // The refusal shows on its field, so no notice is left to carry the link.
+  await expect(page.getByTestId("field-password-error")).toBeVisible();
+  await expect(page.getByTestId("auth-error")).toHaveCount(0);
+  await expect(page.getByTestId("auth-link-sign-in")).toBeVisible();
+}
+
 /** An owner session besides the browser's, closed when the scenario ends. */
 async function withColleague(app: AppDriver, run: (colleague: OwnerApi) => Promise<void>) {
   const colleague = await OwnerApi.signIn(app.monitor.appOrigin, app.account);
@@ -270,6 +318,9 @@ test("a lost answer to an accepted invitation offers sign-in, also after a retry
     await expect(page.getByTestId("field-password")).toHaveValue("");
     await screenshot(page, testInfo, "accept-invitation-unconfirmed");
 
+    await expectSignInThroughRefusedRetry(app, page, url, "/password");
+    await page.unroute(url);
+
     app.monitor.expectErrorResponse({ url, status: 400 });
     await page.getByTestId("field-password").fill(MEMBER_PASSWORD);
     await page.getByTestId("auth-submit").click();
@@ -307,11 +358,123 @@ test("a lost answer to a new password says it may already be set, also after a r
     await expect(page.getByTestId("field-password")).toHaveValue("");
     await screenshot(page, testInfo, "reset-password-unconfirmed");
 
+    await expectSignInThroughRefusedRetry(app, page, url, "/new_password");
+    await page.unroute(url);
+
     app.monitor.expectErrorResponse({ url, status: 400 });
     await page.getByTestId("field-password").fill(NEW_PASSWORD);
     await page.getByTestId("auth-submit").click();
     const card = page.getByTestId("page-auth-invalid-link");
     await expect(card).toContainText(app.t("auth.resetPassword.unconfirmed"));
     await expect(card.getByTestId("auth-link-sign-in")).toBeVisible();
+  });
+});
+
+test("a lost answer to a job edit is unconfirmed, and the job is read again", async ({ app, page }, testInfo) => {
+  await withColleague(app, async (colleague) => {
+    const { jobs } = await recruiterUnit(app, colleague);
+    const { id } = await colleague.write<Schema["JobBody"]>("post", `/${jobs}`, { title: unique("Lost edit") });
+    const url = apiUrl(app, `${jobs}/${id}`);
+    await app.open(`/jobs/${id}`);
+    await page.getByTestId("field-job-title").fill("Stored without an answer");
+
+    await loseNextAnswer(app, url, "PATCH");
+    const reread = page.waitForResponse((response) => response.url() === url && response.request().method() === "GET");
+    await page.getByTestId("job-save").click();
+    await expect(page.getByTestId("job-save-error")).toHaveText(app.t("jobs.editor.errors.unconfirmed"));
+    expect((await (await reread).json()).title).toBe("Stored without an answer");
+    await expect(page.getByTestId("job-save-status")).toHaveCount(0);
+    await screenshot(page, testInfo, "job-edit-unconfirmed");
+  });
+});
+
+test("a lost job edit whose read also fails keeps the editor and what was typed", async ({ app, page }) => {
+  await withColleague(app, async (colleague) => {
+    const { jobs } = await recruiterUnit(app, colleague);
+    const { id } = await colleague.write<Schema["JobBody"]>("post", `/${jobs}`, { title: unique("Unread edit") });
+    const url = apiUrl(app, `${jobs}/${id}`);
+    await app.open(`/jobs/${id}`);
+    await page.getByTestId("field-job-title").fill("Typed while the API is unreachable");
+
+    let failedReads = 0;
+    app.monitor.expectFailedRequest(url);
+    await page.route(url, async (route) => {
+      if (route.request().method() === "GET") failedReads += 1;
+      await route.abort();
+    });
+    await page.getByTestId("job-save").click();
+
+    await expect(page.getByTestId("job-save-error")).toHaveText(app.t("jobs.editor.errors.unconfirmed"));
+    expect(failedReads).toBeGreaterThan(0);
+    await expect(page.getByTestId("field-job-title")).toHaveValue("Typed while the API is unreachable");
+    await expect(page.getByTestId("job-error")).toHaveCount(0);
+  });
+});
+
+test("a currency chosen for a job without a salary is not reported as saved", async ({ app, page }, testInfo) => {
+  await withColleague(app, async (colleague) => {
+    const { jobs } = await recruiterUnit(app, colleague);
+    const { id } = await colleague.write<Schema["JobBody"]>("post", `/${jobs}`, { title: unique("Currency") });
+    const sent = sentBodies(page, apiUrl(app, `${jobs}/${id}`), "PATCH");
+    await app.open(`/jobs/${id}`);
+    await choose(page, "field-job-currency", "job-currency-option-EUR");
+    await page.getByTestId("job-save").click();
+
+    await expect(page.getByTestId("field-job-currency-error")).toHaveText(
+      app.t("jobs.editor.errors.currencyNeedsSalary"),
+    );
+    await expect(page.getByTestId("field-job-currency")).toHaveText("EUR");
+    await expect(page.getByTestId("job-save-status")).toHaveCount(0);
+    expect(sent).toEqual([]);
+    await screenshot(page, testInfo, "job-currency-without-salary");
+  });
+});
+
+test("a currency saved with another change to a job without a salary is not reported as saved", async ({
+  app,
+  page,
+}, testInfo) => {
+  await withColleague(app, async (colleague) => {
+    const { jobs } = await recruiterUnit(app, colleague);
+    const { id } = await colleague.write<Schema["JobBody"]>("post", `/${jobs}`, {
+      title: unique("Currency and title"),
+    });
+    await app.open(`/jobs/${id}`);
+    await choose(page, "field-job-currency", "job-currency-option-EUR");
+    const title = unique("Renamed");
+    await page.getByTestId("field-job-title").fill(title);
+    await page.getByTestId("job-save").click();
+
+    await expect(page.getByTestId("field-job-currency-error")).toHaveText(
+      app.t("jobs.editor.errors.currencyNeedsSalary"),
+    );
+    await expect(page.getByTestId("field-job-currency")).toHaveText("EUR");
+    await expect(page.getByTestId("field-job-title")).toHaveValue(title);
+    await expect(page.getByTestId("job-save-status")).toHaveCount(0);
+    expect((await colleague.read<Schema["JobBody"]>(`/${jobs}/${id}`)).title).toBe(title);
+    await screenshot(page, testInfo, "job-currency-with-other-change");
+  });
+});
+
+test("a lost answer to a webhook edit is not reported as a failure", async ({ app, page }, testInfo) => {
+  await withColleague(app, async (colleague) => {
+    const run = randomUUID().slice(0, 8);
+    const hook = `http://127.0.0.1:9/lost-${run}`;
+    await colleague.write("post", "/v1/webhook-endpoints", { url: hook, events: ["job.approval_requested"] });
+    const { items } = await colleague.read<Schema["WebhookEndpointList"]>("/v1/webhook-endpoints");
+    const { id } = items.find((item) => item.url === hook) as Schema["WebhookEndpoint"];
+    try {
+      await app.open("/settings/mcp-and-webhooks");
+      const row = page.getByTestId("webhook-endpoint").filter({ hasText: run });
+      await row.getByTestId("webhook-edit").click();
+      await page.getByTestId("webhook-description").fill("Stored without an answer");
+      await loseNextAnswer(app, apiUrl(app, `v1/webhook-endpoints/${id}`), "PATCH");
+      await page.getByTestId("webhook-submit").click();
+
+      await expect(page.getByTestId("webhook-form-error")).toHaveText(app.t("settings.webhooks.errors.unconfirmed"));
+      await screenshot(page, testInfo, "webhook-edit-unconfirmed");
+    } finally {
+      await colleague.write("delete", `/v1/webhook-endpoints/${id}`);
+    }
   });
 });

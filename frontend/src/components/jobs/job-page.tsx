@@ -57,10 +57,13 @@ function UnitJobPage({ unit, jobId }: { unit: MeBusinessUnit; jobId: string }) {
       </div>
     );
   }
-  if (job.isError) {
-    if (isApiError(job.error) && job.error.status === 404) {
-      return <NotFoundContent />;
-    }
+  if (job.isError && isApiError(job.error) && job.error.status === 404) {
+    return <NotFoundContent />;
+  }
+  // A failed read of a job already shown keeps the editor and what was typed in it; only a refused
+  // read replaces it.
+  const refused = isApiError(job.error) && [401, 403].includes(job.error.status);
+  if (!job.data || refused) {
     return (
       <div data-testid="page-job">
         <BackLink />

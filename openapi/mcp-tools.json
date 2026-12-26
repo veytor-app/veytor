@@ -368,6 +368,65 @@
         "type": "object"
       },
       "name": "ats_create_job_draft"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Propose the decision on a job that waits for approval. It decides nothing: the person you act for confirms the proposal in Veytor within one hour.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "The arguments of `ats_submit_human_gate_decision`, without `business_unit_id`.",
+        "properties": {
+          "approval_id": {
+            "description": "The pending approval, as `pending_approval.id` of the job names it.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "business_unit_id": {
+            "description": "The business unit of the job.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "comment": {
+            "description": "Required for `reject`: at most 1,000 characters.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decision": {
+            "enum": [
+              "approve",
+              "reject"
+            ],
+            "type": "string"
+          },
+          "gate": {
+            "description": "The human gates a decision can be proposed for.",
+            "enum": [
+              "job_approval"
+            ],
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "gate",
+          "job_id",
+          "approval_id",
+          "decision",
+          "business_unit_id"
+        ],
+        "type": "object"
+      },
+      "name": "ats_submit_human_gate_decision"
     }
   ]
 }

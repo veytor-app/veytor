@@ -543,6 +543,33 @@ impl AuthContext {
         })
     }
 
+    /// This user's context with the role and memberships read again under the authorization
+    /// locks of a write, which may differ from those the request arrived with (ADR 0007 §1).
+    pub(crate) fn with_locked_access(
+        &self,
+        role: OrgRole,
+        mut memberships: BTreeMap<BusinessUnitId, BusinessUnitRole>,
+    ) -> Self {
+        let mut ctx = self.clone();
+        if let Principal::User { user_id, .. } = self.principal {
+            if matches!(role, OrgRole::Owner | OrgRole::Admin) {
+                memberships.clear();
+            }
+            ctx.permissions = Permissions::for_licensed_user(
+                role,
+                &mut memberships,
+                self.license
+                    .allows(EnterpriseFeature::Module(EnterpriseModule::WhiteLabelRpo)),
+            );
+            ctx.memberships = memberships;
+            ctx.principal = Principal::User {
+                user_id,
+                org_role: role,
+            };
+        }
+        ctx
+    }
+
     /// The context of an authenticated API key: its grant, through the role matrix (§6.2).
     pub(crate) fn for_api_key(key: ApiKeyPrincipal, pool: PgPool, license: LicenseStatus) -> Self {
         let memberships = match key.grant {

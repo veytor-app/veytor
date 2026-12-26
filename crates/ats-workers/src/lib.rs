@@ -15,6 +15,7 @@ pub mod resume_jobs;
 pub mod screening;
 pub mod stage_entry;
 mod supervisor;
+pub mod talent_jobs;
 pub mod webhook_transport;
 pub mod webhooks;
 
@@ -355,6 +356,8 @@ pub struct WorkerSettings {
     pub webhooks: Option<webhooks::WebhookWorkerSettings>,
     /// The resume parse and purge jobs. `None` without an LLM gateway: their tasks stay queued.
     pub resumes: Option<resume_jobs::ResumeSettings>,
+    /// The talent index jobs.
+    pub talent: talent_jobs::TalentSettings,
     /// When a worker or scheduler that ended starts again.
     pub restart: RestartPolicy,
 }
@@ -386,6 +389,7 @@ impl WorkerSettings {
             offer_mail: None,
             webhooks: None,
             resumes: None,
+            talent: talent_jobs::TalentSettings::default(),
             restart: RestartPolicy::default(),
             retention_sweep: retention_sweep_schedule(DEFAULT_RETENTION_SWEEP_SCHEDULE)
                 .expect("the default retention sweep schedule parses"),
@@ -394,10 +398,10 @@ impl WorkerSettings {
 }
 
 /// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
-pub const JOB_WORKERS: u32 = 36;
+pub const JOB_WORKERS: u32 = 41;
 
 /// The jobs that also have a schedule, and so a running scheduler.
-pub const SCHEDULERS: u32 = 16;
+pub const SCHEDULERS: u32 = 17;
 
 /// The connections the started jobs hold while idle: one notification listener per job's
 /// worker, and an advisory lock and a listener per scheduler.
@@ -412,14 +416,21 @@ const FIT_CONNECTIONS: u32 = 2
         + resume_jobs::EXPLANATION_CONCURRENCY
         + 4 * resume_jobs::REEVALUATION_CONCURRENCY) as u32;
 
+/// The connections the talent refreshes hold while all their tasks run, two for each task: one
+/// stays with the task while the provider answers, one serves its transactions.
+const TALENT_CONNECTIONS: u32 = 2 * talent_jobs::REFRESH_CONCURRENCY as u32;
+
 /// The size of the workers' own pool: the idle connections, as many again as the API's default
-/// pool for the tasks that run, and those of the fit jobs, so they take none from the others.
+/// pool for the tasks that run, and those of the fit jobs and the talent refreshes, so they take
+/// none from the others.
 pub const POOL_CONNECTIONS: u32 = IDLE_CONNECTIONS
     + ats_core::config::DatabaseSettings::DEFAULT_MAX_CONNECTIONS
-    + FIT_CONNECTIONS;
+    + FIT_CONNECTIONS
+    + TALENT_CONNECTIONS;
 
 // A running resume task holds two connections of the workers' pool. Some of the spare ones stay
-// for the other jobs. The fit jobs have their own share above.
+// for the other jobs. The fit jobs and the talent refreshes have their own
+// shares above.
 const _: () = assert!(
     2 * (resume_jobs::PARSE_CONCURRENCY + resume_jobs::PURGE_CONCURRENCY)
         < ats_core::config::DatabaseSettings::DEFAULT_MAX_CONNECTIONS as usize
@@ -664,6 +675,15 @@ impl Workers {
             }
             None => None,
         };
+        let talent = talent_jobs::TalentWorkers::build(
+            workers_pool.clone(),
+            settings.digest_keys.clone(),
+            settings.clock.clone(),
+            settings.talent,
+        )
+        .await?;
+        talent.start_backfills().await;
+        talent.supervise(&mut supervisor);
         if let Some(resumes) = &resumes {
             resumes.supervise(&mut supervisor);
             resume_jobs::add_rescore_sweep(

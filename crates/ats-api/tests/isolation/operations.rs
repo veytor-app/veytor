@@ -1495,6 +1495,19 @@ fn plans(
             Plan::own("DELETE", format!("/v1/mcp-keys/{}", own.mcp_key), None),
             Plan::foreign("DELETE", format!("/v1/mcp-keys/{}", target.mcp_key), None),
         ],
+        ("get", "/v1/me/gate-proposals") => {
+            vec![Plan::own("GET", "/v1/me/gate-proposals", None)]
+        }
+        ("post", "/v1/me/gate-proposals/{proposal_id}/confirm") => vec![Plan::foreign(
+            "POST",
+            format!("/v1/me/gate-proposals/{}/confirm", target.gate_proposal),
+            None,
+        )],
+        ("delete", "/v1/me/gate-proposals/{proposal_id}") => vec![Plan::foreign(
+            "DELETE",
+            format!("/v1/me/gate-proposals/{}", target.gate_proposal),
+            None,
+        )],
         // A tool's foreign ID answers inside a `200`: `tests/mcp.rs` covers it.
         ("post", "/mcp") => vec![Plan::own(
             "POST",
@@ -2543,6 +2556,10 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/v1/mcp-keys")
             | ("delete", "/v1/mcp-keys/{mcp_key_id}")
             | ("post", "/mcp")
+            // Gate proposals are confirmed by the person's own session.
+            | ("get", "/v1/me/gate-proposals")
+            | ("post", "/v1/me/gate-proposals/{proposal_id}/confirm")
+            | ("delete", "/v1/me/gate-proposals/{proposal_id}")
             // The live stream accepts cookie sessions only.
             | ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline/events")
             // The owner-only Enterprise configuration cannot be exercised by a key.
@@ -3372,6 +3389,7 @@ fn every_documented_operation_has_a_request_builder() {
         },
         api_key: ats_core::ids::ApiKeyId::new(),
         mcp_key: ats_core::ids::ApiKeyId::new(),
+        gate_proposal: uuid::Uuid::new_v4(),
         account: ats_core::ids::ChannelAccountId::new(),
         question_sets: vec![ats_core::ids::ScreeningQuestionSetId::new()],
         screening_session: uuid::Uuid::new_v4(),

@@ -281,6 +281,8 @@ impl Hooks<'_> {
                 self.enqueue(tx, unit, candidate, parse.id).await?;
             }
         }
+        // The documents that are eligible changed, and the talent profile is built from them.
+        crate::talent::enqueue_refresh(tx, unit, candidate).await?;
         self.evaluate_applications(tx, unit, candidate).await?;
         self.purge(tx, unit, candidate).await
     }

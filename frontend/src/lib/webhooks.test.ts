@@ -7,6 +7,8 @@ import {
   createWebhookEndpoint,
   deleteWebhookEndpoint,
   known,
+  redeliverWebhook,
+  sendWebhookTest,
   URL_RULES,
   updateWebhookEndpoint,
   webhookDeliveriesQueryOptions,
@@ -32,6 +34,25 @@ describe("webhooks", () => {
     await expect(updateWebhookEndpoint(queryClient, "e1", { enabled: true }, client)).rejects.toThrow("lost");
 
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["webhook-endpoints"] });
+  });
+
+  it.each([
+    ["delete", deleteWebhookEndpoint, "DELETE", ["webhook-endpoints", "list"]],
+    ["test", sendWebhookTest, "POST", ["webhook-endpoints"]],
+    [
+      "redelivery",
+      (queryClient: QueryClient, id: string, client: ApiClient) => redeliverWebhook(queryClient, id, "d1", client),
+      "POST",
+      ["webhook-endpoints"],
+    ],
+  ])("reads again after a %s that got no answer", async (_, write, method, queryKey) => {
+    const queryClient = new QueryClient();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    const client = { [method]: vi.fn().mockRejectedValue(new Error("lost")) } as unknown as ApiClient;
+
+    await expect(write(queryClient, "e1", client)).rejects.toThrow("lost");
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey });
   });
 
   it("does not read the delivery log of a deleted endpoint again", async () => {
