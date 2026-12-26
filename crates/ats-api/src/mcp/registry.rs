@@ -277,11 +277,16 @@ async fn submit_gate_decision(
 ) -> Result<Value, ApiError> {
     let unit = take_unit(&mut arguments)?;
     let scope = BusinessUnitScope::for_unit(ctx.clone(), BusinessUnitId::from_uuid(unit)).await?;
+    // `GateDecision` reads a `null` comment as a missing one; the reject route tells them apart.
+    let null_comment = arguments.get("comment").is_some_and(Value::is_null);
     let args: GateDecision = read(arguments)?;
     let GateArgument::JobApproval = args.gate;
-    // The reject route refuses a body without `comment` before it looks at the permission.
+    // The reject route refuses a body without a string `comment` before it looks at the permission.
     if let (DecisionArgument::Reject, None) = (&args.decision, &args.comment) {
-        let body = Map::from_iter([("approval_id".to_owned(), json!(args.approval_id))]);
+        let mut body = Map::from_iter([("approval_id".to_owned(), json!(args.approval_id))]);
+        if null_comment {
+            body.insert("comment".to_owned(), Value::Null);
+        }
         read::<RejectRequest>(body)?;
     }
     let decision = JobDecision {
