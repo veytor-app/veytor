@@ -109,8 +109,9 @@ export function BoardColumn({
     const resize = new ResizeObserver(() => {
       observer?.disconnect();
       observer = new IntersectionObserver(
-        ([entry]) => {
-          if (entry?.isIntersecting) loadVisiblePage(client, columnQuery(unit, job, column, filters).queryKey);
+        (entries) => {
+          // One report can hold several changes, oldest first: only the newest is current.
+          if (entries.at(-1)?.isIntersecting) loadVisiblePage(client, columnQuery(unit, job, column, filters).queryKey);
         },
         { root, rootMargin: `0px 0px ${root.clientHeight * 2}px 0px` },
       );
