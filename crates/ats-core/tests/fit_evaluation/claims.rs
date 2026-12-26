@@ -336,8 +336,8 @@ async fn taking_the_last_claim_and_storing_a_score_do_not_deadlock() {
         .await
         .unwrap();
 
-    // The criterion request passes, and the candidate request is held: the claim is taken.
-    let (started, release) = f.hold_skill_request(1);
+    // The first run kept the criterion vectors. The candidate request is held: the claim is taken.
+    let (started, release) = f.hold_skill_request(0);
     let second_ended = std::sync::atomic::AtomicBool::new(false);
     let second_may_start = Notify::new();
     let waiting = async |count: i64| {
@@ -465,4 +465,77 @@ async fn a_key_that_cannot_be_used_asks_for_nothing_and_keeps_what_is_stored() {
     f.queue.take_evaluations();
     f.sweep().await;
     assert!(f.queue.take_evaluations().is_empty());
+}
+
+#[tokio::test]
+async fn criterion_vectors_are_paid_for_once_when_the_skill_call_is_refused() {
+    let mut f = fixture().await;
+    let skills = many_skills();
+    f.ready(&skills.iter().map(String::as_str).collect::<Vec<_>>())
+        .await;
+    // Room for the two criteria, none for the hundred skills.
+    let settings = GatewaySettings {
+        rate_per_minute: u32::MAX,
+        monthly_token_budget: 100,
+        ..GatewaySettings::default()
+    };
+    f.jobs.gateway = LlmGateway::new(
+        settings,
+        Arc::new(StaticCredentialResolver::new(config(Some("fake-embed")))),
+        Arc::new(InMemoryUsageStore::new()),
+        Arc::new(ManualClock::new(f.now).holding(Duration::from_secs(60))),
+    )
+    .with_provider(f.fake.clone())
+    .with_authorization_pool(f.pool.clone());
+    f.evaluate().await;
+    for _ in 0..2 {
+        f.sweep().await;
+        assert_eq!(f.queue.take_evaluations().len(), 1);
+        f.evaluate().await;
+    }
+    let requests = f.fake.embed_requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].purpose, "job.embed");
+    assert_eq!(f.calls("fit.embed").await, 0);
+}
+
+#[tokio::test]
+async fn criteria_edited_during_their_embedding_store_no_vector() {
+    let f = fixture().await;
+    f.ready(&["Rust"]).await;
+    let (started, release) = f.hold_skill_request(0);
+    tokio::join!(f.evaluate(), async {
+        started.notified().await;
+        f.criteria(&[("Go", 60), (CANARY, 40)]).await;
+        release.notify_one();
+    });
+    assert_eq!(f.count("job_criterion_embeddings").await, 0);
+    assert_eq!(f.scores().await, 0);
+}
+
+#[tokio::test]
+async fn an_application_of_an_incomplete_run_is_paid_for_five_times_at_most() {
+    let mut f = fixture().await;
+    let clock = clock(&mut f);
+    f.ready(&["Rust"]).await;
+    f.run(
+        "INSERT INTO job_rescore_runs (organization_id, business_unit_id, job_id,
+             calibration_version, match_settings_version, reason, created_at, incomplete_at,
+             incomplete_reason)
+         SELECT organization_id, business_unit_id, id, 0, match_settings_version,
+             'match_settings', now(), now(), 'attempts_exhausted' FROM jobs",
+    )
+    .await;
+    f.fail_writes_of("application_fit_evaluations").await;
+    let mut asked = 0;
+    for _ in 0..8 {
+        f.sweep().await;
+        for input in f.queue.take_evaluations() {
+            asked += 1;
+            f.jobs.evaluate(input).await.expect("the job");
+        }
+        minutes(&clock, 1_000);
+    }
+    assert_eq!(asked, 5);
+    assert_eq!(f.skill_requests(), 5);
 }

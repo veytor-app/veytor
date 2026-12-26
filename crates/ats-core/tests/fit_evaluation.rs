@@ -46,6 +46,8 @@ mod explanation;
 
 #[path = "fit_evaluation/ranking_state.rs"]
 mod ranking_state;
+#[path = "fit_evaluation/refused_score.rs"]
+mod refused_score;
 
 /// A criterion name that must never reach the chain.
 const CANARY: &str = "kubernetes canary-7f3a";
@@ -615,8 +617,10 @@ async fn a_newer_parse_or_a_selected_document_supersedes_the_run() {
     .await;
     assert_eq!(f.scores().await, 0);
 
-    // A superseded run stores no vector, so the criteria are embedded again.
-    f.evaluate_while(async {
+    // The first run kept the criterion vectors, so the next request is the candidate one.
+    let (started, release) = f.hold_skill_request(0);
+    tokio::join!(f.evaluate(), async {
+        started.notified().await;
         let other = f.document(f.application, None).await;
         f.parse(other, grant, &["SQL"]).await;
         f.run(&format!(
@@ -624,8 +628,8 @@ async fn a_newer_parse_or_a_selected_document_supersedes_the_run() {
             f.application
         ))
         .await;
-    })
-    .await;
+        release.notify_one();
+    });
     assert_eq!(f.scores().await, 0);
     assert_eq!(f.events("ai.discarded_superseded").await, 2);
 }

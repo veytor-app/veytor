@@ -479,9 +479,22 @@ impl FitJobs {
             None
         } else {
             match self.embed_criteria(target, &plan, &request_id).await {
-                Ok(embeddings) => Some(embeddings),
+                Ok(embeddings) => {
+                    // Paid for, so kept even when the run ends before its score.
+                    if self
+                        .keep_criteria(target, &plan, &embeddings)
+                        .await
+                        .is_err()
+                    {
+                        tracing::warn!("the criterion vectors could not be stored ahead");
+                    }
+                    Some(embeddings)
+                }
                 // Reported on read from the configuration.
                 Err(LlmError::NotConfigured | LlmError::Unsupported { .. }) => return Ok(()),
+                // The budget does not come back within the retries. A first request may have been
+                // sent: the gateway reserves tokens again before each retry.
+                Err(LlmError::BudgetExhausted { .. }) => return Ok(()),
                 Err(_) => return Err(Retry),
             }
         };
@@ -534,8 +547,11 @@ impl FitJobs {
                     sent,
                 },
                 // Nothing was sent.
+                // The budget does not come back within the retries.
                 Err(CandidateCallError::Llm(
-                    LlmError::NotConfigured | LlmError::Unsupported { .. },
+                    LlmError::NotConfigured
+                    | LlmError::Unsupported { .. }
+                    | LlmError::BudgetExhausted { .. },
                 )) => return Ok(()),
                 Err(_) => return Err(Retry),
             }
@@ -739,6 +755,33 @@ impl FitJobs {
                 .collect(),
         };
         self.gateway.embed(&ctx, request).await
+    }
+
+    /// Stores the criterion vectors before anything can end the run, unless the criteria or the
+    /// embedding configuration changed during the call. They are not candidate data, so this
+    /// takes no consent and no claim. `finish` writes them again with the score.
+    async fn keep_criteria(
+        &self,
+        target: Target,
+        plan: &Plan,
+        vectors: &Embeddings,
+    ) -> Result<(), DbError> {
+        let mut tx = self.begin(target.organization).await?;
+        repo::jobs::get_for_scoring(&mut tx, target.unit, JobId::from_uuid(plan.job_id)).await?;
+        let job = read::jobs(&mut tx, target.unit, &[plan.job_id])
+            .await?
+            .remove(&plan.job_id);
+        let support = self
+            .gateway
+            .embedding_support(&mut tx, true)
+            .await
+            .map_err(|_| DbError::Query("the embedding configuration cannot be read".into()))?;
+        let unchanged = job.is_some_and(|job| job.criteria_digest == plan.job.criteria_digest)
+            && matches!(&support, EmbeddingSupport::Configured(c) if *c == plan.configuration);
+        if unchanged {
+            store_criteria(&mut tx, &target, plan, vectors).await?;
+        }
+        tx.commit().await
     }
 
     /// The guard, the scoring parse's skills and the ticket, under one transaction.
@@ -1089,25 +1132,7 @@ impl FitJobs {
         let digest = digest.to_owned();
 
         if let Some(vectors) = &call.criterion_vectors {
-            let mut wanted: Vec<(&Wanted, &Vec<f32>)> =
-                plan.missing.iter().zip(&vectors.vectors).collect();
-            // One order for every writer of a job's vectors.
-            wanted.sort_unstable_by_key(|(wanted, _)| wanted.criterion);
-            for (wanted, vector) in wanted {
-                sqlx::query(STORE_CRITERION)
-                    .bind(target.organization.as_uuid())
-                    .bind(target.unit.as_uuid())
-                    .bind(plan.job_id)
-                    .bind(wanted.criterion)
-                    .bind(&wanted.digest[..])
-                    .bind(vectors.provider.as_str())
-                    .bind(&vectors.model)
-                    .bind(i32::try_from(vectors.dimensions).unwrap_or(i32::MAX))
-                    .bind(&vectors.config_digest)
-                    .bind(vector_text(vector))
-                    .execute(tx.conn())
-                    .await?;
-            }
+            store_criteria(tx, target, plan, vectors).await?;
         }
         if let Some(sent) = embeddings {
             let new = scoring
@@ -1348,6 +1373,33 @@ impl FitJobs {
 }
 
 /// Deletes the cached vectors of the job and of the parse that are not of `current`.
+async fn store_criteria(
+    tx: &mut TenantTx,
+    target: &Target,
+    plan: &Plan,
+    vectors: &Embeddings,
+) -> Result<(), DbError> {
+    let mut wanted: Vec<(&Wanted, &Vec<f32>)> = plan.missing.iter().zip(&vectors.vectors).collect();
+    // One order for every writer of a job's vectors.
+    wanted.sort_unstable_by_key(|(wanted, _)| wanted.criterion);
+    for (wanted, vector) in wanted {
+        sqlx::query(STORE_CRITERION)
+            .bind(target.organization.as_uuid())
+            .bind(target.unit.as_uuid())
+            .bind(plan.job_id)
+            .bind(wanted.criterion)
+            .bind(&wanted.digest[..])
+            .bind(vectors.provider.as_str())
+            .bind(&vectors.model)
+            .bind(i32::try_from(vectors.dimensions).unwrap_or(i32::MAX))
+            .bind(&vectors.config_digest)
+            .bind(vector_text(vector))
+            .execute(tx.conn())
+            .await?;
+    }
+    Ok(())
+}
+
 async fn drop_vectors(
     tx: &mut TenantTx,
     call: &Call,
