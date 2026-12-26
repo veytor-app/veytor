@@ -223,7 +223,7 @@ fn opening_id(raw: &str) -> Result<JobOpeningId, ApiError> {
         .map_err(|_| ApiError::NotFound)
 }
 
-fn context(
+pub(crate) fn context(
     state: &AppState,
     request_id: &Option<Extension<RequestId>>,
     scope: &BusinessUnitScope,
@@ -233,12 +233,13 @@ fn context(
         by: scope.ctx.created_by(),
         trace_id: TraceId::parse(trace_id(request_id)),
         now: state.clock.now(),
+        confirmed: None,
     }
 }
 
 /// Before an approval or a rejection: the job is in the unit (`404`), and the caller holds
 /// `jobs.approve` there (`403`). An API key never does.
-async fn require_approve(
+pub(crate) async fn require_approve(
     tx: &mut TenantTx,
     scope: &BusinessUnitScope,
     id: JobId,
@@ -253,7 +254,7 @@ async fn require_approve(
 
 /// The user who approves or rejects. `jobs.approve` is held by users only, so a caller that
 /// passed the permission check is one.
-fn approver(scope: &BusinessUnitScope) -> Result<Approver, ApiError> {
+pub(crate) fn approver(scope: &BusinessUnitScope) -> Result<Approver, ApiError> {
     match scope.ctx.principal {
         Principal::User { user_id, org_role } => Ok(Approver {
             user_id,
@@ -290,7 +291,7 @@ fn conflict(err: WorkflowError) -> ApiError {
 
 /// [`conflict`] for a transition that shares the job's lock with offers (offers spec §7.14): its
 /// lock waits are bounded (ADR 0007 §1), and the answer carries the configured wait.
-fn guarded_conflict(err: WorkflowError, lock_timeout: std::time::Duration) -> ApiError {
+pub(crate) fn guarded_conflict(err: WorkflowError, lock_timeout: std::time::Duration) -> ApiError {
     match err {
         WorkflowError::Db(err) => database_error(err, lock_timeout),
         other => conflict(other),
@@ -298,7 +299,7 @@ fn guarded_conflict(err: WorkflowError, lock_timeout: std::time::Duration) -> Ap
 }
 
 /// Commits the transition and answers with the job.
-async fn respond(
+pub(crate) async fn respond(
     mut tx: TenantTx,
     scope: &BusinessUnitScope,
     done: Transition,

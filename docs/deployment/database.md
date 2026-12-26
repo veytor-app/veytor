@@ -151,6 +151,14 @@ trigger takes that back from this role. The trigger is what confines the role: c
 step, or neither. **On a host that does not allow event triggers, do not create `talvoro_index` at
 all**: every search then uses the exact form, which is correct and slower.
 
+The talent pool needs pgvector 0.8.0 or later, and its migration refuses an older one. After you
+install a newer pgvector package, the database keeps the old version of the extension until a
+superuser runs this in it:
+
+```sql
+ALTER EXTENSION vector UPDATE;
+```
+
 Before the first `ats-api migrate` that includes the talent pool, run as a superuser, connected to
 the `veytor` database:
 
@@ -171,6 +179,12 @@ $$;
 CREATE EVENT TRIGGER talvoro_index_guard ON ddl_command_start
     EXECUTE FUNCTION talvoro_index_guard();
 ```
+
+Roles belong to the whole PostgreSQL cluster, but event triggers belong to one database. Once
+`talvoro_index` exists, migrating a second database in the same cluster gives the role that
+database's embeddings table too. Before you migrate it, create the function and the event trigger
+there as well (the role and its grant already exist). Without them, nothing confines the role in
+that database.
 
 The migration then hands the table over and revokes `TRUNCATE` from its new owner. **A role created
 after that migration ran** takes nothing over by itself. Create it as above, then run these once, as
@@ -233,19 +247,24 @@ The dashboards read the live tables. `ANALYTICS_STATEMENT_TIMEOUT_MS` (default `
 `1000` to `30000`) is the ceiling on each of their statements; a statement that passes it
 answers a retryable `503` with `Retry-After: 5`.
 
-The first migration run of a version that adds the job queue index
-`underway.veytor_task_live_idx` builds it, which blocks writes to `underway.task`, and so the
-queuing and processing of jobs, until the build ends. On a large existing installation, create it
-before the upgrade, as the owner of the queue tables:
+The first migration run of a version that adds a job queue index,
+`underway.veytor_task_live_idx` or `underway.veytor_task_unstarted_idx`, builds it, which blocks
+writes to `underway.task`, and so the queuing and processing of jobs, until the build ends. On a
+large existing installation, create the indexes before the upgrade, as the owner of the queue
+tables:
 
 ```sql
 CREATE INDEX CONCURRENTLY IF NOT EXISTS veytor_task_live_idx
   ON underway.task (task_queue_name, priority DESC, created_at, id)
   WHERE state IN ('pending', 'in_progress');
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS veytor_task_unstarted_idx
+  ON underway.task (task_queue_name, split_part(concurrency_key, ':', 1))
+  WHERE state = 'pending' AND last_attempt_at IS NULL AND concurrency_key IS NOT NULL;
 ```
 
-Check that the index is valid before you upgrade. The migration skips an index of this name even if
-it is invalid, so drop an invalid one with `DROP INDEX CONCURRENTLY underway.veytor_task_live_idx`
+Check that both indexes are valid before you upgrade. The migration skips an index of either name
+even if it is invalid, so drop an invalid one with `DROP INDEX CONCURRENTLY underway.<index name>`
 and create it again.
 
 The migration login owns the Underway schema, tables, migration ledger, and
@@ -2298,18 +2317,19 @@ One API process opens three connection pools with the same `DATABASE_URL`:
 - the job workers', of 96;
 - one connection that polls for the live pipeline boards.
 
-The workers' pool keeps up to 68 connections while idle: one notification listener for each job
-worker (up to 36 workers), and an advisory lock and a listener for each scheduler of a scheduled
-job (up to 16 schedulers). The other 28 serve the jobs that run, and 18 of them are sized for the
-match score and explanation jobs. The workers have their own pool, so they never take a connection that the API's
+The workers' pool keeps up to 75 connections while idle: one notification listener for each job
+worker (up to 41 workers), and an advisory lock and a listener for each scheduler of a scheduled
+job (up to 17 schedulers). The other 32 serve the jobs that run: 18 of them are sized for the match
+score and explanation jobs, and 4 for the talent profile refresh. The workers have their own pool,
+so they never take a connection that the API's
 requests need, and its size does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
 
-One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 97 connections: 107 with the
+One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 108 connections: 118 with the
 default. Size the server's `max_connections` for that per API process, counting the old and the
 new processes together during a rolling deploy, plus your other clients (the owner role that
 migrates, backups, monitoring), plus the connections the server reserves
 (`superuser_reserved_connections`, 3 by default, and `reserved_connections`). For example, two
-API processes with the default pool, deployed one at a time, need 3 × 107 = 321 connections, plus
+API processes with the default pool, deployed one at a time, need 3 × 118 = 354 connections, plus
 the other clients, plus 3. Already one process with the default pool needs more than PostgreSQL's
 usual `max_connections` of 100, so raise it before you start the release. A
 process whose pools can open more than the server gives an ordinary role logs one warning when it

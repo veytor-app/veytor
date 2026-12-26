@@ -528,7 +528,7 @@ pub async fn schedule_erasure(
          RETURNING ",
         columns!()
     );
-    sqlx::query(&tenant_sql(SCHEDULE))
+    let scheduled = sqlx::query(&tenant_sql(SCHEDULE))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
         .bind(id)
@@ -536,7 +536,12 @@ pub async fn schedule_erasure(
         .fetch_optional(tx.conn())
         .await?
         .map(read)
-        .transpose()
+        .transpose()?;
+    // A scheduled erasure counts as no consent, so the talent data goes now (ADR 0012 section 5).
+    if let Some(candidate) = scheduled.as_ref().map(|request| request.candidate_id) {
+        crate::talent::enqueue_purge(tx, unit, candidate).await?;
+    }
+    Ok(scheduled)
 }
 
 /// Records whether the completed export `id` left anything out.

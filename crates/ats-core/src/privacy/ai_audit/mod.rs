@@ -291,6 +291,49 @@ pub(crate) async fn append_score_as(
     Ok(append_row(tx, id, proof, parts, now).await?)
 }
 
+/// The feature of a talent pool embedding's row.
+pub const TALENT_PROFILE_FEATURE: &str = "talent.profile";
+/// An embedding has no prompt; the row names the version of the talent pool feature (ADR 0012
+/// section 6).
+const TALENT_PROMPT_VERSION: &str = "talent-v1";
+
+/// [`append`] for a talent pool embedding (talent pool search spec §6.1 step 2): the row holds no
+/// weight, and its payload names the embedded text by digest only.
+pub async fn append_profile_embedding(
+    tx: &mut TenantTx,
+    proof: &ConsentProof,
+    sent: &CandidateEmbeddings,
+    text_digest: &[u8; 32],
+    now: Timestamp,
+) -> Result<AiAuditEntryId, AppendError> {
+    proof
+        .check(tx)
+        .map_err(|_| AppendError::ProofFromAnotherTransaction)?;
+    if !proof.matches(&sent.ticket) {
+        return Err(AppendError::NotThisConsent);
+    }
+    let outcome = serde_json::json!({
+        "text_digest": crate::talent::jobs::text_digest_hex(text_digest),
+        "model": sent.embeddings.model,
+        "dimensions": sent.embeddings.dimensions,
+    });
+    let parts = RowParts {
+        feature: TALENT_PROFILE_FEATURE,
+        llm_purpose: sent.llm_purpose,
+        provider: sent.embeddings.provider,
+        model: &sent.embeddings.model,
+        prompt_version: TALENT_PROMPT_VERSION,
+        weights: &Weights::default(),
+        inputs: &sent.inputs.0,
+        usage_record_id: Some(sent.usage_record_id),
+        request_id: &sent.request_id,
+        outcome: &outcome,
+    };
+    let id = AiAuditEntryId::new();
+    append_row(tx, id, proof, parts, now).await?;
+    Ok(id)
+}
+
 /// What a row records besides its consent and its place in the chain.
 struct RowParts<'a> {
     feature: &'static str,

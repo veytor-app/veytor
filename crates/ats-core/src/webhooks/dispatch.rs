@@ -282,6 +282,21 @@ impl Dispatcher {
                 .is_some_and(|at| timestamp(at) <= now)
             && delivery.claimed_until.is_none_or(|at| timestamp(at) <= now);
         if !due {
+            // The queue counts a delay from its own transaction and clock, so a task can come
+            // early. It is used up: queue it again for the rest of the wait.
+            if delivery.status == "pending"
+                && delivery.claimed_until.is_none_or(|at| timestamp(at) <= now)
+                && let Some(at) = delivery.next_attempt_at.map(timestamp)
+                && at > now
+            {
+                let input = DispatchInput {
+                    organization_id: scope.organization_id().as_uuid(),
+                    delivery_id: id.as_uuid(),
+                };
+                let rest = whole_millis(at.duration_since(now).unsigned_abs());
+                self.queue.enqueue(tx.conn(), &input, rest).await?;
+                tx.commit().await?;
+            }
             return Ok(None);
         }
         if delivery.attempts >= MAX_ATTEMPTS {
@@ -407,6 +422,12 @@ impl Dispatcher {
         result.next_attempt_at = Some(after(now, delay));
         (result, Some(delay))
     }
+}
+
+/// Rounded up to the queue's precision, so that a task does not come early again.
+fn whole_millis(wait: Duration) -> Duration {
+    let millis = wait.as_micros().div_ceil(1000);
+    Duration::from_millis(u64::try_from(millis).unwrap_or(u64::MAX))
 }
 
 fn after(at: Timestamp, wait: Duration) -> Timestamp {

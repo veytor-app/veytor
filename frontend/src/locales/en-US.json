@@ -724,7 +724,9 @@
       "errors": {
         "failed": "The job could not be saved. Try again.",
         "invalid": "Some fields need your attention. Nothing was saved yet.",
-        "conflict": "This job is no longer a draft, so it cannot be changed. Reload the page to see it."
+        "conflict": "This job is no longer a draft, so it cannot be changed. Reload the page to see it.",
+        "unconfirmed": "We could not confirm that the job was saved. Check what is stored before you try again.",
+        "currencyNeedsSalary": "The currency is saved with a salary. Enter a salary, or choose the previous currency."
       },
       "sections": {
         "basics": "Basics",
@@ -1790,7 +1792,8 @@
         "attributeDescription": "Description",
         "add": "Add attribute",
         "remove": "Remove"
-      }
+      },
+      "unsaved": "A scorecard of yours is already submitted and is shown below. What you typed here is different and was not saved. Copy what you need before you close this."
     },
     "underAnHour": "less than an hour ago",
     "authenticityWarning": "Resume authenticity warning. Review it yourself."
@@ -1907,7 +1910,8 @@
         "changed": "Someone else changed this person's access in the meantime, so your change was not applied in full.",
         "unconfirmed": "We could not confirm that the change was saved.",
         "unread": "The access stored now could not be loaded.",
-        "shown": "The access stored now is shown: check it before you save again."
+        "shown": "The access stored now is shown: check it before you save again.",
+        "gone": "This person is no longer in the list."
       },
       "deactivateDialog": {
         "title": "Deactivate {{name}}?",
@@ -2684,7 +2688,8 @@
         "limit": "An organization can have 10 endpoints. Delete one to add another.",
         "gone": "This item no longer exists. Reload the page.",
         "stillPending": "This delivery is still pending.",
-        "failed": "The request failed. Check the list before you try again."
+        "failed": "The request failed. Check the list before you try again.",
+        "unconfirmed": "We could not confirm that this was done. Check the list before you try again."
       },
       "abandoned": {
         "create": "No answer had arrived when you closed the window, so the endpoint may exist. If it is in the list, rotate its secret to get a new one.",

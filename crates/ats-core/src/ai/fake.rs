@@ -80,6 +80,7 @@ enum Answer {
 #[derive(Debug)]
 pub struct FakeProvider {
     record: bool,
+    kind: ProviderKind,
     dimensions: usize,
     embeddings: bool,
     embed_batch_limit: usize,
@@ -108,6 +109,7 @@ impl FakeProvider {
         Self {
             dimensions: DEFAULT_FAKE_DIMENSIONS,
             record: true,
+            kind: ProviderKind::Fake,
             embeddings: true,
             embed_batch_limit: usize::MAX,
             state: Mutex::new(State::default()),
@@ -120,6 +122,12 @@ impl FakeProvider {
             record: false,
             ..Self::new()
         }
+    }
+
+    /// Serves the organizations configured for `kind`, so a test can give one its own account.
+    pub fn answering_as(mut self, kind: ProviderKind) -> Self {
+        self.kind = kind;
+        self
     }
 
     /// Embeddings with `dimensions` values per vector.
@@ -238,7 +246,7 @@ impl FakeProvider {
 
 impl LlmProvider for FakeProvider {
     fn kind(&self) -> ProviderKind {
-        ProviderKind::Fake
+        self.kind
     }
 
     fn complete<'a>(

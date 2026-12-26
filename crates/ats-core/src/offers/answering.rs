@@ -371,6 +371,7 @@ pub async fn accept(
             by: ctx.actor,
             trace_id: ctx.trace_id.clone(),
             now,
+            confirmed: None,
         },
         job_id,
         JobOpeningId::from_uuid(offer.row.job_opening_id),

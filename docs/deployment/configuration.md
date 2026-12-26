@@ -350,6 +350,21 @@ identity digest, encryption, page-token, and provider keys.
 
 The WhatsApp channel and its settings `WHATSAPP_GRAPH_BASE_URL` and `WHATSAPP_MEDIA_HOSTS` are on [Screening over WhatsApp](messaging.md).
 
+## Talent pool
+
+The job workers keep a search profile for each candidate who gave both the talent pool and the AI
+scoring consent and has a parsed resume. A change of either consent updates or removes it. The
+profile has an embedding only when an LLM provider with embeddings is configured.
+
+- **Backfill.** The first start of a version that changes how profiles are built rebuilds them in
+  batches, once per organization.
+- **Daily repair.** At 03:30 UTC, the workers refresh the profiles that have no embedding of the
+  current provider configuration and purge those whose consent ended.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `TALENT_REPAIR_BATCH` | `2000` | The most profiles one daily repair of an organization refreshes, and the most it purges. |
+
 ## Inbound email
 
 `INBOUND_EMAIL_AUTHSERV_ID` and `INBOUND_EMAIL_NEW_CANDIDATES_PER_HOUR` set up resumes received

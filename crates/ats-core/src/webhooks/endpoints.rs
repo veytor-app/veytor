@@ -269,7 +269,8 @@ pub async fn update(
         enabled,
     };
     let row = repository::update_endpoint(tx, id, fields, ctx.by, ctx.now).await?;
-    if !enabled {
+    // Only the change to disabled: a disabled endpoint can hold a pending test delivery.
+    if current.enabled && !enabled {
         repository::cancel_pending(tx, id).await?;
     }
     audit(

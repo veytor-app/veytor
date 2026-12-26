@@ -175,7 +175,8 @@ function AcceptInvitationForm({
       title={t("auth.acceptInvitation.title")}
       description={t("auth.acceptInvitation.description")}
       footer={
-        unconfirmed ? null : (
+        // Only while the notice below carries its own sign-in link.
+        failure && unconfirmed ? null : (
           <AuthLink to="/auth/sign-in" testId="auth-link-sign-in">
             {t("auth.acceptInvitation.haveAccount")}
           </AuthLink>
