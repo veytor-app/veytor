@@ -495,6 +495,7 @@ async fn charge_page(
             organization_id: input.organization_id,
             business_unit_id: input.business_unit_id,
             application_id: one.application,
+            in_bulk: true,
         };
         let key = child_key(one.application, input);
         if !jobs

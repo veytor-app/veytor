@@ -245,6 +245,7 @@ impl Fixture {
                 organization_id: self.org.id.as_uuid(),
                 business_unit_id: self.org.unit.as_uuid(),
                 application_id: self.application,
+                in_bulk: false,
             })
             .await
             .expect("the job");

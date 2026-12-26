@@ -210,6 +210,7 @@ async fn a_resume_with_a_lying_text_map_is_scored_as_its_visible_twin() {
             organization_id: org.as_uuid(),
             business_unit_id: unit.as_uuid(),
             application_id: application,
+            in_bulk: false,
         })
         .await
         .expect("the job");

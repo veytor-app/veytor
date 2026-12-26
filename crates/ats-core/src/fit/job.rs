@@ -209,6 +209,7 @@ pub async fn request_evaluation(
         organization_id: tx.organization_id().as_uuid(),
         business_unit_id: unit.as_uuid(),
         application_id: application,
+        in_bulk: false,
     };
     // One live task per application, so two requests do not both pay. Only the request takes
     // this key: a running task holds it, so what that task asks for itself must not.
@@ -241,6 +242,8 @@ struct Target {
     organization: OrganizationId,
     unit: BusinessUnitId,
     application: Uuid,
+    /// Part of a pass over many applications ([`EvaluateFitInput::in_bulk`]).
+    in_bulk: bool,
 }
 
 /// A text to embed, with the digest a stored vector must carry to be reused.
@@ -475,6 +478,7 @@ impl FitJobs {
             organization: OrganizationId::from_uuid(input.organization_id),
             unit: BusinessUnitId::from_uuid(input.business_unit_id),
             application: input.application_id,
+            in_bulk: input.in_bulk,
         };
         let Some(plan) = self.check(target, false).await? else {
             return Ok(());
@@ -606,6 +610,7 @@ impl FitJobs {
             organization: OrganizationId::from_uuid(input.organization_id),
             unit: BusinessUnitId::from_uuid(input.business_unit_id),
             application: input.application_id,
+            in_bulk: input.in_bulk,
         };
         let Some(plan) = self.check(target, true).await? else {
             return Ok(());
@@ -1029,6 +1034,7 @@ impl FitJobs {
             organization_id: target.organization.as_uuid(),
             business_unit_id: target.unit.as_uuid(),
             application_id: target.application,
+            in_bulk: target.in_bulk,
         };
         self.queue.evaluate_fit(tx.conn(), &input).await
     }
@@ -1225,9 +1231,10 @@ impl FitJobs {
         if !write(tx, call, &job, grant, &digest, &score, record).await? {
             return Ok(Stored::Superseded);
         }
-        // Only the first score of a card reaches the open boards (spec §7.10): a later one would
-        // send one event per application of a large job. A first one is always an insert.
-        if plan.stored.is_none() {
+        // Only the first score of a card reaches the open boards, and not one of a bulk pass
+        // (spec §7.10): those would send one event per application of a large job. A first one
+        // is always an insert.
+        if plan.stored.is_none() && !target.in_bulk {
             events::record(
                 tx,
                 target.unit,
@@ -1412,6 +1419,7 @@ impl FitJobs {
                         organization,
                         unit,
                         application: subject.application,
+                        in_bulk: true,
                     };
                     self.enqueue(&mut tx, &target).await?;
                 }

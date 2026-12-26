@@ -307,6 +307,7 @@ impl Fixture {
             organization_id: organization,
             business_unit_id: unit,
             application_id: application,
+            in_bulk: false,
         })
         .await
         .expect("the fit job");

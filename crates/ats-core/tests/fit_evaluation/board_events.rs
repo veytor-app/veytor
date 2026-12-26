@@ -1,6 +1,9 @@
 //! The open boards learn of the first score of a card, and of no later one (pipeline spec 7.10).
 
 use ats_core::ai::EmbedStep;
+use ats_core::queue::ReevaluateFitInput;
+use ats_core::testing;
+use uuid::Uuid;
 
 use super::{Fixture, fixture};
 
@@ -87,5 +90,68 @@ async fn an_evaluation_that_rolls_back_records_no_event() {
     // How the run ends is not at stake here: nothing of its transaction may stay.
     let _ = f.jobs.evaluate(f.input(f.application)).await;
     assert_eq!(f.scores().await, 0);
+    assert_eq!(f.all_events().await, before);
+}
+
+/// Another candidate, granted and with a parsed resume, on a second application to the job.
+async fn second_ready(f: &mut Fixture) {
+    let candidate = testing::insert_candidate(
+        &f.pool,
+        f.org,
+        f.unit,
+        f.owner,
+        "Bia",
+        "bia@acme.test",
+        f.now,
+    )
+    .await;
+    let application = Uuid::new_v4();
+    f.run(&format!(
+        "INSERT INTO applications
+         SELECT (jsonb_populate_record(a, jsonb_build_object('id', '{application}',
+             'candidate_id', '{}'))).* FROM applications a WHERE a.id = '{}'",
+        candidate.as_uuid(),
+        f.application
+    ))
+    .await;
+    let (first_candidate, first_application) = (f.candidate, f.application);
+    (f.candidate, f.application) = (candidate, application);
+    f.ready(&["Rust"]).await;
+    (f.candidate, f.application) = (first_candidate, first_application);
+}
+
+#[tokio::test]
+async fn a_job_wide_run_records_no_event_for_first_scores() {
+    let mut f = fixture().await;
+    f.ready(&["Rust"]).await;
+    second_ready(&mut f).await;
+    let before = f.all_events().await;
+
+    f.jobs
+        .reevaluate(ReevaluateFitInput {
+            organization_id: f.org.as_uuid(),
+            business_unit_id: f.unit.as_uuid(),
+            job_id: f.job,
+        })
+        .await
+        .expect("the job");
+    let asked = f.queue.take_evaluations();
+    assert_eq!(asked.len(), 2);
+    // The first of them is handed off to a new run, which stays part of the job-wide one.
+    f.evaluate_input_while(asked[0], async {
+        f.run(&format!(
+            "UPDATE jobs SET match_settings_version = 2 WHERE id = '{}'",
+            f.job
+        ))
+        .await;
+    })
+    .await;
+    let again = f.queue.take_evaluations();
+    assert_eq!(again, [asked[0]]);
+    for input in [again[0], asked[1]] {
+        f.jobs.evaluate(input).await.expect("the job");
+    }
+
+    assert_eq!(f.scores().await, 2);
     assert_eq!(f.all_events().await, before);
 }

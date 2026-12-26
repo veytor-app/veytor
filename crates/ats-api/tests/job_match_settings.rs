@@ -328,6 +328,7 @@ impl Scored {
                 organization_id: org.as_uuid(),
                 business_unit_id: unit.as_uuid(),
                 application_id: row["id"].as_str().unwrap().parse().unwrap(),
+                in_bulk: false,
             })
             .await
             .expect("the job");
@@ -462,6 +463,7 @@ async fn a_save_scores_the_job_again_from_the_stored_vectors() {
                 organization_id: task.organization_id,
                 business_unit_id: task.business_unit_id,
                 application_id: row["application_id"].as_str().unwrap().parse().unwrap(),
+                in_bulk: false,
             })
             .await
             .expect("the re-score");
@@ -1028,6 +1030,7 @@ async fn an_evaluation_commit_a_settings_save_and_a_move_finish_together() {
         organization_id: task.organization_id,
         business_unit_id: task.business_unit_id,
         application_id: application,
+        in_bulk: false,
     };
     let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
     f.fake.script_embed(EmbedStep::Gated {

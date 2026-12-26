@@ -304,6 +304,7 @@ impl Fixture {
             organization_id: self.org.as_uuid(),
             business_unit_id: self.unit.as_uuid(),
             application_id: application,
+            in_bulk: false,
         }
     }
 
@@ -340,6 +341,15 @@ impl Fixture {
 
     /// Runs the job while its next candidate request is held, and `meanwhile` with it.
     async fn evaluate_while(&self, meanwhile: impl Future<Output = ()>) {
+        self.evaluate_input_while(self.input(self.application), meanwhile)
+            .await;
+    }
+
+    async fn evaluate_input_while(
+        &self,
+        input: EvaluateFitInput,
+        meanwhile: impl Future<Output = ()>,
+    ) {
         let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
         // The criterion vectors, which no run of these tests has stored yet, come first.
         self.fake.script_embed(EmbedStep::Answer);
@@ -347,7 +357,8 @@ impl Fixture {
             started: started.clone(),
             release: release.clone(),
         });
-        tokio::join!(self.evaluate(), async {
+        let run = async { self.jobs.evaluate(input).await.expect("the job") };
+        tokio::join!(run, async {
             started.notified().await;
             meanwhile.await;
             release.notify_one();
@@ -896,7 +907,11 @@ async fn reevaluation_and_the_hooks_ask_only_for_open_jobs() {
         tx.commit().await.unwrap();
     };
     f.jobs.reevaluate(input).await.expect("the job");
-    assert_eq!(f.queue.take_evaluations(), [f.input(f.application)]);
+    let in_bulk = EvaluateFitInput {
+        in_bulk: true,
+        ..f.input(f.application)
+    };
+    assert_eq!(f.queue.take_evaluations(), [in_bulk]);
     hooks().await;
     assert_eq!(f.queue.take_evaluations(), [f.input(f.application)]);
     f.evaluate().await;
@@ -1088,6 +1103,7 @@ fn another_organization_reaches_no_score_and_no_application() {
                         organization_id: organization.as_uuid(),
                         business_unit_id: unit.as_uuid(),
                         application_id: pick(f.application),
+                        in_bulk: false,
                     })
                     .await
                     .expect("the job");

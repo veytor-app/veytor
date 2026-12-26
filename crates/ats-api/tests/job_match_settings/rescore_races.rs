@@ -579,6 +579,7 @@ fn evaluation(f: &Scored, task: &RescoreJobInput, application: Uuid) -> Evaluate
         organization_id: task.organization_id,
         business_unit_id: f.unit.as_uuid(),
         application_id: application,
+        in_bulk: false,
     }
 }
 

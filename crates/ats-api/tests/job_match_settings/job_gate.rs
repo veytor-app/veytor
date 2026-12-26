@@ -135,6 +135,7 @@ async fn first_application(f: &Scored) -> EvaluateFitInput {
         organization_id: task.organization_id,
         business_unit_id: task.business_unit_id,
         application_id: application,
+        in_bulk: false,
     }
 }
 

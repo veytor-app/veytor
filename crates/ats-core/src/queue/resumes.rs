@@ -65,6 +65,10 @@ pub struct EvaluateFitInput {
     pub organization_id: Uuid,
     pub business_unit_id: Uuid,
     pub application_id: Uuid,
+    /// A pass over a job or an organization asked for this run, so its first score records no
+    /// board event (pipeline spec 7.10).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_bulk: bool,
 }
 
 /// The application whose score is explained.
