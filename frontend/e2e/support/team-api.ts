@@ -188,6 +188,37 @@ export class OwnerApi {
     return created.id;
   }
 
+  /** `PATCH` a candidate, as the candidate page does. */
+  async updateCandidate(unit: string, id: string, data: components["schemas"]["UpdateCandidate"]): Promise<void> {
+    await ok(
+      await this.context.patch(`/v1/business-units/${unit}/candidates/${id}`, { data }),
+      "change the candidate",
+      200,
+    );
+  }
+
+  /** Uploads a PDF resume; a signed-in user's upload is parsed. */
+  async uploadResume(unit: string, id: string, pdf: Buffer): Promise<void> {
+    await ok(
+      await this.context.post(`/v1/business-units/${unit}/candidates/${id}/documents`, {
+        multipart: { resume: { name: "resume.pdf", mimeType: "application/pdf", buffer: pdf } },
+      }),
+      "upload a resume",
+      201,
+    );
+  }
+
+  async searchTalent(
+    unit: string,
+    data: components["schemas"]["TalentSearchRequest"],
+  ): Promise<components["schemas"]["TalentSearchResult"]> {
+    return ok(
+      await this.context.post(`/v1/business-units/${unit}/talent-pool/search`, { data }),
+      "search the talent pool",
+      200,
+    );
+  }
+
   /**
    * Answers a human review or dispute request as a person with `candidates.manage` in the unit
    * (consent spec §7.5). The answer reaches the candidate only in the portal.

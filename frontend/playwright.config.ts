@@ -94,7 +94,16 @@ function apiEnvironment(
     STORAGE_LOCAL_ROOT: objects,
     STORAGE_SIGNING_KEY: Buffer.alloc(32, 0x3d).toString("base64"),
     ...(privateIssuers ? { SSO_ALLOW_PRIVATE_ISSUERS: "true" } : {}),
-    ...(fakeLlm ? { LLM_PROVIDER: "fake", LLM_MODEL: "fake-model", LLM_CREDENTIALS_FALLBACK: "env" } : {}),
+    // The talent pool's radius search places postal codes with the committed test table.
+    POSTAL_CODES_PATH: join(import.meta.dirname, "../crates/ats-core/src/geo/fixture_postal_codes.tsv"),
+    ...(fakeLlm
+      ? {
+          LLM_PROVIDER: "fake",
+          LLM_MODEL: "fake-model",
+          LLM_EMBEDDING_MODEL: "fake-embed",
+          LLM_CREDENTIALS_FALLBACK: "env",
+        }
+      : {}),
   };
 }
 

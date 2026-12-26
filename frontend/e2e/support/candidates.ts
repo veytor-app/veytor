@@ -4,11 +4,13 @@
  * review request through the privacy portal API, with a portal session redeemed from the emailed
  * link. Every unsafe request carries the app's `Origin`, so the API's `Origin` check runs for real.
  */
+
 import { type APIRequestContext, type BrowserContext, expect, request } from "@playwright/test";
 
 import type { PageMonitor } from "./audits";
 import { testClientAddress } from "./client-address";
 import { linkToken } from "./mailpit";
+import type { PortalMe } from "./portal";
 
 /** `GET /v1/business-units/{id}/candidates?limit=100`, each page of it. */
 const CANDIDATES_LIST = /^v1\/business-units\/[0-9a-f-]{36}\/candidates\?limit=100(?:&cursor=[^&]+)?$/;
@@ -64,6 +66,23 @@ export class CandidatePortalApi {
     if (this.owned) {
       await this.context.dispose();
     }
+  }
+
+  /** `PUT /v1/portal/consents/{purpose}`: decides on the notice the portal shows. */
+  async decideConsent(purpose: "ai_scoring" | "talent_pool", action: "grant" | "withdraw"): Promise<void> {
+    const overview = await this.context.get("/v1/portal/me", { headers: this.headers });
+    expect(overview.status(), "portal overview").toBe(200);
+    const { session_reference, notices } = (await overview.json()) as PortalMe;
+    const response = await this.context.put(`/v1/portal/consents/${purpose}`, {
+      headers: this.headers,
+      data: {
+        action,
+        notice_version: notices[purpose].version,
+        notice_sha256: notices[purpose].sha256,
+        session_reference,
+      },
+    });
+    expect(response.status(), `${action} ${purpose}`).toBe(200);
   }
 
   /** `POST /v1/portal/requests`: a human review or a dispute, with the candidate's message. */
