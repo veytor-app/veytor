@@ -16,6 +16,7 @@ pub mod fit;
 pub mod normalize;
 pub mod scenario;
 pub mod server;
+pub mod talent_search;
 
 use std::path::{Path, PathBuf};
 

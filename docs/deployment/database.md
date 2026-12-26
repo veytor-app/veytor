@@ -107,6 +107,9 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO talvoro_a
 -- The append-only tables: SELECT and INSERT only.
 REVOKE UPDATE, DELETE, TRUNCATE ON privacy_consents, audit_logs, ai_scoring_audit_logs, stage_transitions FROM talvoro_api;
 GRANT SELECT, INSERT ON privacy_consents, audit_logs, ai_scoring_audit_logs, stage_transitions TO talvoro_api;
+
+-- The consent notice minimums: the API raises and inserts them, and never deletes one.
+REVOKE DELETE, TRUNCATE ON consent_notice_minimums FROM talvoro_api;
 ```
 
 ### Job queue grants (tenant-schema-only layout only)
@@ -128,6 +131,8 @@ GRANT USAGE ON SCHEMA underway TO talvoro_api;
 GRANT SELECT, INSERT, UPDATE ON underway.task, underway.task_attempt, underway.task_schedule
     TO talvoro_api;
 GRANT INSERT ON underway.task_queue TO talvoro_api;
+-- The workers delete finished tasks past their time to live. Their attempts go with them.
+GRANT DELETE ON underway.task TO talvoro_api;
 ```
 
 The API role gets no `CREATE` on the schema, owns nothing in it, and gets nothing on the queue's
@@ -138,6 +143,16 @@ migration ledger, `underway._sqlx_migrations`.
 API role more on `underway` to get it to start, revoke that first:
 `REVOKE ALL ON SCHEMA underway FROM talvoro_api` and
 `REVOKE ALL ON ALL TABLES IN SCHEMA underway FROM talvoro_api`.
+
+**Upgrading to the version that deletes finished jobs.** Run the statements above again. Without
+`DELETE` on `underway.task` the API still starts and runs its jobs, but the queue keeps growing, and
+every five minutes the job `queue.upkeep` logs the warning
+`finished jobs were not deleted: the database role needs DELETE on underway.task`.
+
+That job deletes succeeded, cancelled and failed tasks older than their time to live, 14 days
+unless a job sets its own, with their attempts. The newest task of each scheduled queue stays. The
+first run after the upgrade removes the whole backlog, 1,000 tasks in each transaction. The same job
+marks a task failed, and logs an error, when its worker stopped and no attempt is left.
 
 ## The talent index role
 
@@ -2342,22 +2357,23 @@ short transactions, never while the lock is held (ADR 0007). Three rules follow 
 One API process opens three connection pools with the same `DATABASE_URL`:
 
 - the API's own, of `VEYTOR_DB_MAX_CONNECTIONS` (default 10);
-- the job workers', of 111;
+- the job workers', of 114;
 - one connection that polls for the live pipeline boards.
 
-The workers' pool keeps up to 75 connections while idle: one notification listener for each job
-worker (up to 41 workers), and an advisory lock and a listener for each scheduler of a scheduled
-job (up to 17 schedulers). The other 36 serve the jobs that run: 22 of them are sized for the match
+The workers' pool keeps up to 78 connections while idle: one notification listener for each job
+worker (up to 42 workers), and an advisory lock and a listener for each scheduler of a scheduled
+job (up to 18 schedulers). The other 36 serve the jobs that run: 22 of them are sized for the match
 score and explanation jobs, and 4 for the talent profile refresh. The workers have their own pool,
 so they never take a connection that the API's
 requests need, and its size does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
 
-One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 112 connections: 122 with the
-default. Size the server's `max_connections` for that per API process, counting the old and the
+One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 115 connections: 125 with the
+default. When you upgrade, note that a release with the talent pool index needs 11 more
+connections per API process than the one before it. Size the server's `max_connections` for that per API process, counting the old and the
 new processes together during a rolling deploy, plus your other clients (the owner role that
 migrates, backups, monitoring), plus the connections the server reserves
 (`superuser_reserved_connections`, 3 by default, and `reserved_connections`). For example, two
-API processes with the default pool, deployed one at a time, need 3 × 122 = 366 connections, plus
+API processes with the default pool, deployed one at a time, need 3 × 125 = 375 connections, plus
 the other clients, plus 3. Already one process with the default pool needs more than PostgreSQL's
 usual `max_connections` of 100, so raise it before you start the release. A
 process whose pools can open more than the server gives an ordinary role logs one warning when it

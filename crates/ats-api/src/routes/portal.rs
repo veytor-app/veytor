@@ -22,15 +22,17 @@ use ats_core::auth::link_token::LinkToken;
 use ats_core::auth::validate;
 use ats_core::country_packs::{NoticeKind, NoticeLocale, Purpose};
 use ats_core::db::DbError;
-use ats_core::ids::ConsentId;
+use ats_core::email::EmailError;
+use ats_core::ids::{CandidateId, ConsentId, OrganizationId, PortalLinkId};
 use ats_core::portal::PortalAccess;
 use ats_core::portal::consents::{self, ConsentError, ConsentRequest, Decision, Receipt};
+use ats_core::portal::email_intents;
 use ats_core::portal::emails::{self, PortalEmail, PortalEmailKind};
 use ats_core::portal::links::{self, LinkRequest, RedeemError};
 use ats_core::portal::overview::{self, PortalOverview};
 use ats_core::portal::throttle::PortalLinkThrottle;
 use ats_core::portal::{message_domain, open_path};
-use ats_core::privacy::audit::{LinkReason, TraceId};
+use ats_core::privacy::audit::TraceId;
 use ats_core::privacy::consents::{ConsentState, ConsentStatus};
 use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, SET_COOKIE};
@@ -38,8 +40,10 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use sqlx::PgPool;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -557,6 +561,8 @@ pub async fn request_portal_link(
     let gate = state.link_work_admission.clone();
     let wait = state.link_work_wait;
     // Everything that depends on the account happens after the response (decision B1).
+    let tasks = state.background.clone();
+    let shutdown = state.live.shutdown_handle();
     state.background.spawn(async move {
         let Some(admission) = admit_link_work(&gate, wait).await else {
             tracing::warn!(
@@ -606,7 +612,7 @@ pub async fn request_portal_link(
             let url = link
                 .token
                 .link(&origin, &open_path(&recipient.organization_slug));
-            let sent = match emails::build(&PortalEmail {
+            let built = emails::build(&PortalEmail {
                 kind: PortalEmailKind::Link,
                 link_id: link.link_id,
                 to: &recipient.email,
@@ -617,11 +623,12 @@ pub async fn request_portal_link(
                 expires_at: link.expires_at,
                 notice: None,
                 message_id: &link.message_id,
-            }) {
+            });
+            let sent = match built {
                 Ok(email) => sender.send(email).await.map(|_| ()),
                 Err(err) => Err(err),
             };
-            if let Err(err) = sent {
+            if let Err(err) = &sent {
                 tracing::warn!(
                     event = "portal.link.requested",
                     outcome = err.kind(),
@@ -630,37 +637,106 @@ pub async fn request_portal_link(
                     trace_id = trace,
                     "security event"
                 );
-                continue;
-            }
-            // The row is part of the spec (one per candidate actually emailed), so wait for
-            // capacity within a bound instead of dropping it when the gate is momentarily full.
-            let recorded = match admit_link_work(&gate, wait).await {
-                Some(_admission) => {
-                    links::record_sent(
-                        &pool,
-                        recipient.organization_id,
-                        recipient.business_unit_id,
-                        recipient.candidate_id,
-                        link.link_id,
-                        LinkReason::SignIn,
-                        now,
-                        audit_trace.clone(),
-                    )
-                    .await
+                // The provider's reply was lost, so the email may have left: the intent stays,
+                // and the sweep records the outcome as unknown.
+                if matches!(err, EmailError::Unavailable) {
+                    continue;
                 }
-                None => Err(DbError::Unavailable(sqlx::Error::PoolTimedOut)),
+            }
+            let record = LinkRecord {
+                pool: pool.clone(),
+                gate: gate.clone(),
+                organization: recipient.organization_id,
+                candidate: recipient.candidate_id,
+                link: link.link_id,
+                sent: sent.is_ok(),
+                now,
+                trace: trace.clone(),
+                audit_trace: audit_trace.clone(),
+                shutdown: shutdown.clone(),
             };
-            tracing::info!(
-                event = "portal.link.requested",
-                outcome = if recorded.is_ok() { "sent" } else { "sent_not_recorded" },
-                organization_id = %recipient.organization_id,
-                candidate_id = %recipient.candidate_id,
-                trace_id = trace,
-                "security event"
-            );
+            // Its own task, so a slow database does not hold back the next candidate's email.
+            tasks.spawn(record.write());
         }
     });
     Ok(StatusCode::ACCEPTED)
+}
+
+/// How often a record the database refused is tried again, after 1, 2, 4, … seconds.
+const LINK_RECORD_RETRIES: u32 = 6;
+
+/// What the provider answered for one link's email, still to be written down.
+struct LinkRecord {
+    pool: PgPool,
+    gate: Arc<Semaphore>,
+    organization: OrganizationId,
+    candidate: CandidateId,
+    link: PortalLinkId,
+    sent: bool,
+    now: Timestamp,
+    trace: String,
+    audit_trace: Option<TraceId>,
+    /// Turns `true` once the server is asked to stop.
+    shutdown: watch::Receiver<bool>,
+}
+
+impl LinkRecord {
+    /// Waits for capacity however long it takes: the answer is known only here, and the row is
+    /// part of the spec (one per candidate actually emailed). If this process ends first, the
+    /// sweep records the outcome as unknown.
+    ///
+    /// A server that is stopping does not wait to try again: after the request to stop, one
+    /// more attempt is made, and the intent is left to the sweep.
+    async fn write(mut self) {
+        for attempt in 0..=LINK_RECORD_RETRIES {
+            // The gate is never closed.
+            let Ok(_admission) = self.gate.acquire().await else {
+                return;
+            };
+            let last = attempt == LINK_RECORD_RETRIES || *self.shutdown.borrow();
+            let written = if self.sent {
+                email_intents::record_link_sent(
+                    &self.pool,
+                    self.organization,
+                    self.link,
+                    self.now,
+                    self.audit_trace.clone(),
+                )
+                .await
+            } else {
+                email_intents::drop_link_send(&self.pool, self.organization, self.link, self.now)
+                    .await
+            };
+            drop(_admission);
+            if written.is_ok() {
+                if self.sent {
+                    self.log("sent");
+                }
+                return;
+            }
+            if last {
+                break;
+            }
+            tokio::select! {
+                () = tokio::time::sleep(Duration::from_secs(1 << attempt)) => {}
+                true = async { self.shutdown.wait_for(|stop| *stop).await.is_ok() } => {}
+            }
+        }
+        if self.sent {
+            self.log("sent_not_recorded");
+        }
+    }
+
+    fn log(&self, outcome: &'static str) {
+        tracing::info!(
+            event = "portal.link.requested",
+            outcome,
+            organization_id = %self.organization,
+            candidate_id = %self.candidate,
+            trace_id = self.trace,
+            "security event"
+        );
+    }
 }
 
 /// Open a privacy portal session with a link.

@@ -714,6 +714,7 @@
       "pageTitle": "Vaga",
       "back": "Todas as vagas",
       "loading": "Carregando a vaga",
+      "offline": "Você está offline. A vaga será carregada quando a conexão voltar.",
       "loadFailed": "Não foi possível carregar a vaga.",
       "description": "Um rascunho não fica visível para candidatos. Salve as alterações conforme avança.",
       "readOnlyNotDraft": "Só um rascunho pode ser editado; por isso esta vaga é somente leitura.",
@@ -2624,15 +2625,11 @@
         "cancelLabel": "Cancelar a proposta de {{name}}",
         "dialog": {
           "approve": {
-            "title": "Aprovar “{{name}}”?",
-            "description": "Você aprova a vaga “{{name}}” em seu nome. Esta decisão é real.",
             "jobTitle": "Aprovar esta vaga?",
             "jobDescription": "Você aprova esta vaga em seu nome. Esta decisão é real.",
             "confirm": "Aprovar vaga"
           },
           "reject": {
-            "title": "Rejeitar “{{name}}”?",
-            "description": "Você rejeita a vaga “{{name}}” em seu nome. Esta decisão é real.",
             "jobTitle": "Rejeitar esta vaga?",
             "jobDescription": "Você rejeita esta vaga em seu nome. Esta decisão é real.",
             "confirm": "Rejeitar vaga"
@@ -2646,7 +2643,8 @@
         "confirmFailed": "A decisão não foi tomada. Tente novamente.",
         "cancelFailed": "A proposta não foi cancelada. Tente novamente.",
         "left": "{{proposal}} não aguarda mais a sua confirmação. Confira a vaga para ver a situação dela.",
-        "cancelled": "A proposta para “{{name}}” foi cancelada.",
+        "noLongerWaiting": "A proposta para “{{name}}” não está mais aguardando uma decisão.",
+        "unknownGate": "Esta versão do app não consegue mostrar esta decisão, por isso ela não pode ser confirmada aqui. Você pode cancelar a proposta.",
         "notReady": "Esta vaga ainda não pode ser aprovada. Complete estes itens na vaga:",
         "refusals": {
           "stale": "{{proposal}} está desatualizada: a vaga ou a chave que a propôs mudou. Nada foi decidido.",
@@ -2710,6 +2708,7 @@
         "confirm": "Trocar segredo"
       },
       "delete": {
+        "dismiss": "Dispensar mensagem",
         "title": "Excluir este endpoint?",
         "description": "O registro de entregas é excluído, e as entregas pendentes não serão enviadas.",
         "confirm": "Excluir"
@@ -2751,6 +2750,7 @@
         "limit": "Uma organização pode ter 10 endpoints. Exclua um para adicionar outro.",
         "gone": "Este item não existe mais. Recarregue a página.",
         "stillPending": "Esta entrega ainda está pendente.",
+        "disabled": "Este endpoint está desativado. Ative-o para enviar esta entrega novamente.",
         "failed": "A solicitação falhou. Confira a lista antes de tentar novamente.",
         "unconfirmed": "Não foi possível confirmar se a ação foi concluída. Confira a lista antes de tentar novamente."
       },

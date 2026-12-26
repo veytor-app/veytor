@@ -3,7 +3,8 @@
 //!
 //! Lock order: the advisory lock of the number's confirmations, the recorded holders' candidate
 //! rows, the application, the job, the first stage, the submission, the challenge, and the number
-//! lock exclusive as the last one.
+//! lock exclusive as the last one. A confirmed submission ends the attempt before the last two:
+//! the erasure of its candidate takes the number lock before the submission.
 
 use uuid::Uuid;
 
@@ -155,6 +156,11 @@ impl Confirming<'_> {
         let Some(submission) = read_submission(&mut tx, &proven, id).await? else {
             return Ok(ByCode::Invalid);
         };
+        // Nothing is left to confirm, so this stops before the number lock: the erasure of the
+        // submission's candidate holds that lock while it waits for the submission.
+        if submission.confirmed.is_some() {
+            return Ok(ByCode::Invalid);
+        }
         sqlx::query(&tenant_sql(
             "SELECT 1 FROM identity_challenges
              WHERE /*tenant*/organization_id = $1 AND id = $2 FOR UPDATE",
@@ -176,7 +182,7 @@ impl Confirming<'_> {
             return Ok(ByCode::Invalid);
         }
         let oldest = now.checked_sub(CONFIRMABLE_FOR).unwrap_or(Timestamp::MIN);
-        if submission.confirmed.is_some() || submission.created_at <= oldest {
+        if submission.created_at <= oldest {
             tx.commit().await?;
             return Ok(ByCode::Invalid);
         }

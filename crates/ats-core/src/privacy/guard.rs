@@ -23,6 +23,7 @@
 //! `FOR UPDATE`, so a withdrawal waits for a commit that holds a proof, and the commit waits for
 //! a withdrawal in flight.
 
+use std::collections::HashMap;
 use std::fmt;
 
 use jiff::Timestamp;
@@ -31,8 +32,10 @@ use uuid::Uuid;
 use crate::country_packs::Purpose;
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId, ConsentId, OrganizationId};
-use crate::privacy::consents::ConsentState;
-use crate::privacy::notice_minimums::effective_min_notice_version;
+use crate::privacy::consents::{ConsentRecord, ConsentState};
+use crate::privacy::notice_minimums::{
+    effective_min_notice_version, effective_min_notice_versions,
+};
 use crate::repo;
 use crate::tenancy::TenantTx;
 
@@ -191,18 +194,68 @@ pub(crate) async fn require_active_consent_at(
     }
     let min_version = effective_min_notice_version(tx, unit, purpose).await?;
     let latest = repo::privacy_consents::latest(tx, unit, candidate, purpose).await?;
-    let state = ConsentState::of(latest.as_ref(), clock(), min_version, false);
-    match latest {
-        Some(grant) if state.is_active() => Ok(ConsentProof {
-            identity: Identity {
-                organization_id: tx.organization_id(),
-                business_unit_id: unit,
-                candidate_id: candidate,
-                purpose,
-                consent_id: grant.id,
-            },
-            transaction: tx.identity(),
-        }),
-        _ => Err(ConsentError::NoActiveConsent { purpose }),
-    }
+    decide(tx, unit, candidate, purpose, latest, clock(), min_version)
+        .ok_or(ConsentError::NoActiveConsent { purpose })
+}
+
+/// The decision of the guard over the latest ledger row of a locked candidate who is neither
+/// anonymized nor about to be erased: the one definition of both forms of the check.
+fn decide(
+    tx: &TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    purpose: Purpose,
+    latest: Option<ConsentRecord>,
+    now: Timestamp,
+    min_version: u32,
+) -> Option<ConsentProof> {
+    let state = ConsentState::of(latest.as_ref(), now, min_version, false);
+    let grant = latest.filter(|_| state.is_active())?;
+    Some(ConsentProof {
+        identity: Identity {
+            organization_id: tx.organization_id(),
+            business_unit_id: unit,
+            candidate_id: candidate,
+            purpose,
+            consent_id: grant.id,
+        },
+        transaction: tx.identity(),
+    })
+}
+
+/// [`require_active_consent`] of every purpose of `purposes` for many candidates of `unit`, in a
+/// fixed number of statements (ADR 0012 section 5). It locks the candidates' rows `FOR SHARE` in
+/// ascending ID order, in one statement. A candidate is in the answer, with one proof per purpose
+/// in the order given, only when every purpose is active.
+pub async fn require_active_consents_many(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidates: &[CandidateId],
+    purposes: &[Purpose],
+    now: Timestamp,
+) -> Result<HashMap<CandidateId, Vec<ConsentProof>>, DbError> {
+    let present = repo::ai_audit::lock_candidates(tx, unit, candidates).await?;
+    let scheduled = repo::privacy_requests::erasures_scheduled(tx, unit, candidates).await?;
+    let min_versions = effective_min_notice_versions(tx, unit, purposes).await?;
+    let latest: HashMap<(CandidateId, Purpose), ConsentRecord> =
+        repo::privacy_consents::latest_per_purpose(tx, unit, candidates)
+            .await?
+            .into_iter()
+            .map(|record| ((record.candidate_id, record.purpose), record))
+            .collect();
+    Ok(present
+        .into_iter()
+        .filter(|candidate| !scheduled.contains(candidate))
+        .filter_map(|candidate| {
+            let proofs = purposes
+                .iter()
+                .zip(&min_versions)
+                .map(|(purpose, min_version)| {
+                    let row = latest.get(&(candidate, *purpose)).cloned();
+                    decide(tx, unit, candidate, *purpose, row, now, *min_version)
+                })
+                .collect::<Option<Vec<_>>>()?;
+            Some((candidate, proofs))
+        })
+        .collect())
 }

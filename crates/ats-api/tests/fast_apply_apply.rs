@@ -14,7 +14,7 @@ use ats_core::country_packs::CountryCode;
 use ats_core::email::{BoxFuture, EmailError, EmailSender, OutboundEmail, SentEmail};
 use ats_core::extensions::pii::{FieldView, PiiField, PiiMasker, Viewer};
 use ats_core::fast_apply::delivery::ConfirmationMail;
-use ats_core::fast_apply::upload::Limits;
+use ats_core::fast_apply::upload::{Admission, Limits, UPLOAD_WAIT};
 use ats_core::identity::CodeMessage;
 use ats_core::ids::{BusinessUnitId, CandidateId};
 use ats_core::privacy::erasure::Erasure;
@@ -686,6 +686,107 @@ async fn an_upload_over_the_cap_is_refused_before_it_stores_while_others_are_ser
     // The abandoned work commits, and only then is the place free.
     until_count(&f, "application_submissions", 1).await;
     assert_eq!(f.apply(&input).await.status, 202);
+}
+
+/// A first application stalled in its final transaction, under the default limits.
+struct Held {
+    f: Fixture,
+    admission: Arc<Admission>,
+    input: Value,
+    holder: sqlx::Transaction<'static, sqlx::Postgres>,
+    first: tokio::task::JoinHandle<TestResponse>,
+}
+
+async fn held() -> Held {
+    let mut admission = None;
+    let f = fixture_built(ats_core::extensions::Extensions::community(), |state| {
+        admission = Some(state.upload_admission());
+        state.with_lock_timeout(std::time::Duration::from_secs(60))
+    })
+    .await;
+    let input = f.input().await;
+    let (holder, pid) = lock(&f, "SELECT id FROM jobs FOR UPDATE").await;
+    let first = f.spawn_apply(&input, PEER);
+    testing::until_waiters_on(&f.app.pool, pid, 1).await;
+    Held {
+        admission: admission.expect("the fixture configures the state"),
+        f,
+        input,
+        holder,
+        first,
+    }
+}
+
+impl Held {
+    /// A second application of the organization, once it waits for the upload permit.
+    async fn second(&self) -> tokio::task::JoinHandle<TestResponse> {
+        let second = self.f.spawn_apply(&self.input, PEER);
+        while self.admission.waiting() == 0 && !second.is_finished() {
+            tokio::task::yield_now().await;
+        }
+        second
+    }
+}
+
+#[tokio::test]
+async fn a_second_application_waits_for_the_first_without_a_connection() {
+    let held = held().await;
+    // The lock holder and the first application use one connection each. One more stays free,
+    // so a second application that kept it while it waits would starve the unrelated request.
+    let pool = &held.f.app.pool;
+    let mut taken = Vec::new();
+    for _ in 3..pool.options().get_max_connections() {
+        taken.push(pool.acquire().await.unwrap());
+    }
+    let second = held.second().await;
+
+    let ceiling = "/v1/privacy/confirmation-emails";
+    assert_eq!(held.f.staff("GET", ceiling, None).await.status, 200);
+    assert!(!second.is_finished(), "the second application did not wait");
+    drop(taken);
+    held.holder.commit().await.unwrap();
+
+    assert_eq!(held.first.await.unwrap().status, 202);
+    let second = second.await.unwrap();
+    assert_eq!(second.status, 202, "{}", second.text);
+    assert_eq!(held.f.count("application_submissions").await, 2);
+}
+
+#[tokio::test]
+async fn an_application_whose_wait_ends_stores_nothing() {
+    let held = held().await;
+    let orphans = held.f.count("upload_orphans").await;
+    let files = stored_files(held.f._files.path());
+    let started = tokio::time::Instant::now();
+    let second = held.second().await;
+
+    // The paused clock runs to the end of the wait.
+    tokio::time::pause();
+    let refused = second.await.unwrap();
+    assert!(started.elapsed() >= UPLOAD_WAIT);
+    tokio::time::resume();
+
+    assert_eq!(refused.status, 503, "{}", refused.text);
+    assert_eq!(held.f.count("upload_orphans").await, orphans);
+    assert_eq!(stored_files(held.f._files.path()), files);
+    held.holder.commit().await.unwrap();
+    assert_eq!(held.first.await.unwrap().status, 202);
+}
+
+#[tokio::test]
+async fn a_client_that_leaves_while_it_waits_uploads_nothing() {
+    let held = held().await;
+    let files = stored_files(held.f._files.path());
+    let second = held.second().await;
+
+    second.abort();
+    assert!(second.await.is_err_and(|error| error.is_cancelled()));
+
+    assert_eq!(held.admission.waiting(), 0);
+    held.holder.commit().await.unwrap();
+    assert_eq!(held.first.await.unwrap().status, 202);
+    assert_eq!(held.f.count("application_submissions").await, 1);
+    assert_eq!(stored_files(held.f._files.path()), files);
 }
 
 /// Waits, on the database alone, until `table` holds `expected` rows.

@@ -36,7 +36,7 @@ use crate::routes::auth::{OrgRoleName, trace_id};
 use crate::routes::roles::{org_role, org_role_name};
 use crate::routes::team::{
     MembershipBody, actor_fields, caller_error, check_membership_list, credential_accepted,
-    database_error, invalid_field, membership_bodies, path_id, resolve_memberships,
+    database_error, end_guarded, invalid_field, membership_bodies, path_id, resolve_memberships,
 };
 
 const LAST_OWNER: &str =
@@ -389,35 +389,40 @@ async fn change_user(
     // The authorization lock comes before the organization row (ADR 0014 A1): a role change
     // reduces or changes the user's authorization.
     let (mut tx, standing) = begin_user_write(state, ctx, Some(id)).await?;
-    // The target's role is read here, under the organization lock (spec §7.5, ADR 0007 §1).
-    let user = repo::users::get(&mut tx, id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    permit_target(&standing, user.org_role)?;
-    let new_role = requested_role.unwrap_or(user.org_role);
-    permit_target(&standing, new_role)?;
-    // Also when the role is already stored: a success would hand the caller the new version,
-    // and its membership write would then replace a set it has not seen.
-    if expected.is_some() {
-        let held = repo::memberships::for_user(&mut tx, user.id).await?;
-        if is_stale(expected, user.org_role, &held) {
-            return Err(ApiError::UserAccessChanged);
+    let outcome = async {
+        // The target's role is read here, under the organization lock (spec §7.5, ADR 0007 §1).
+        let user = repo::users::get(&mut tx, id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        permit_target(&standing, user.org_role)?;
+        let new_role = requested_role.unwrap_or(user.org_role);
+        permit_target(&standing, new_role)?;
+        // Also when the role is already stored: a success would hand the caller the new version,
+        // and its membership write would then replace a set it has not seen.
+        if expected.is_some() {
+            let held = repo::memberships::for_user(&mut tx, user.id).await?;
+            if is_stale(expected, user.org_role, &held) {
+                return Err(ApiError::UserAccessChanged);
+            }
         }
+        let display_name = display_name.unwrap_or_else(|| user.display_name.clone());
+        if new_role != OrgRole::Owner {
+            keep_an_owner(&mut tx, &user).await?;
+        }
+        repo::users::update(&mut tx, user.id, &display_name, new_role)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        let memberships_removed = if new_role == OrgRole::Member {
+            0
+        } else {
+            repo::memberships::delete_for_user(&mut tx, user.id).await?
+        };
+        let updated = user_body(ctx, &mut tx, user.id).await?;
+        Ok::<_, ApiError>((user, display_name, new_role, memberships_removed, updated))
     }
-    let display_name = display_name.unwrap_or_else(|| user.display_name.clone());
-    if new_role != OrgRole::Owner {
-        keep_an_owner(&mut tx, &user).await?;
-    }
-    repo::users::update(&mut tx, user.id, &display_name, new_role)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    let memberships_removed = if new_role == OrgRole::Member {
-        0
-    } else {
-        repo::memberships::delete_for_user(&mut tx, user.id).await?
-    };
-    let updated = user_body(ctx, &mut tx, user.id).await?;
-    tx.commit().await?;
+    .await;
+    let (user, display_name, new_role, memberships_removed, updated) =
+        end_guarded(tx, outcome, state.lock_timeout).await?;
     let actor = actor_fields(standing.actor);
     if display_name != user.display_name {
         tracing::info!(
@@ -513,31 +518,35 @@ async fn replace_memberships(
     check_membership_list(&request, "")?;
     check_version_form(expected)?;
     let (mut tx, standing) = begin_user_write(state, ctx, Some(id)).await?;
-    let user = repo::users::get(&mut tx, id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    // One query resolves the whole list, whatever its length.
-    let memberships = resolve_memberships(&mut tx, &request).await?;
-    permit_target(&standing, user.org_role)?;
-    // Compared with the stored rows, in this transaction: `AuthContext` drops inert ones.
-    let held = repo::memberships::for_user(&mut tx, user.id).await?;
-    // A set that is already stored is a resend after a lost answer: it takes nothing from
-    // another write, so it goes on.
-    if is_stale(expected, user.org_role, &held)
-        && !(user.org_role == OrgRole::Member && memberships.requests(&held))
-    {
-        return Err(ApiError::UserAccessChanged);
+    let outcome = async {
+        let user = repo::users::get(&mut tx, id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        // One query resolves the whole list, whatever its length.
+        let memberships = resolve_memberships(&mut tx, &request).await?;
+        permit_target(&standing, user.org_role)?;
+        // Compared with the stored rows, in this transaction: `AuthContext` drops inert ones.
+        let held = repo::memberships::for_user(&mut tx, user.id).await?;
+        // A set that is already stored is a resend after a lost answer: it takes nothing from
+        // another write, so it goes on.
+        if is_stale(expected, user.org_role, &held)
+            && !(user.org_role == OrgRole::Member && memberships.requests(&held))
+        {
+            return Err(ApiError::UserAccessChanged);
+        }
+        memberships.check_license(
+            ctx.enterprise_module(EnterpriseModule::WhiteLabelRpo),
+            &held,
+        )?;
+        let memberships = memberships
+            .validate(user.org_role, "")
+            .map_err(ApiError::Validation)?;
+        repo::memberships::replace_for_user(&mut tx, user.id, &memberships, standing.now).await?;
+        let updated = user_body(ctx, &mut tx, user.id).await?;
+        Ok::<_, ApiError>((user, memberships, updated))
     }
-    memberships.check_license(
-        ctx.enterprise_module(EnterpriseModule::WhiteLabelRpo),
-        &held,
-    )?;
-    let memberships = memberships
-        .validate(user.org_role, "")
-        .map_err(ApiError::Validation)?;
-    repo::memberships::replace_for_user(&mut tx, user.id, &memberships, standing.now).await?;
-    let updated = user_body(ctx, &mut tx, user.id).await?;
-    tx.commit().await?;
+    .await;
+    let (user, memberships, updated) = end_guarded(tx, outcome, state.lock_timeout).await?;
     let actor = actor_fields(standing.actor);
     tracing::info!(
         event = "team.user.memberships_changed",
@@ -597,37 +606,41 @@ async fn deactivate(
     let id = UserId::from_uuid(path_id(raw_id)?);
     require_users_manage(ctx)?;
     let (mut tx, standing) = begin_user_write(state, ctx, Some(id)).await?;
-    let user = repo::users::get(&mut tx, id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    permit_target(&standing, user.org_role)?;
-    // Nobody deactivates their own account. A key has no account of its own: its creator is a
-    // target like any other (spec §6.2).
-    if !standing.is_api_key() && user.id == standing.responsible_user {
-        return Err(ApiError::Conflict {
-            detail: SELF_DEACTIVATION,
-        });
+    let outcome = async {
+        let user = repo::users::get(&mut tx, id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        permit_target(&standing, user.org_role)?;
+        // Nobody deactivates their own account. A key has no account of its own: its creator is a
+        // target like any other (spec §6.2).
+        if !standing.is_api_key() && user.id == standing.responsible_user {
+            return Err(ApiError::Conflict {
+                detail: SELF_DEACTIVATION,
+            });
+        }
+        keep_an_owner(&mut tx, &user).await?;
+        // Before the `users` write (the lock order of ADR 0020 B1). Reactivation restores no key.
+        mcp_keys::revoke_all_for_user(
+            &mut tx,
+            user.id,
+            match standing.actor {
+                team::Actor::User(id) => audit::Actor::User(id),
+                team::Actor::ApiKey(id) => audit::Actor::ApiKey(id),
+            },
+            TraceId::parse(trace_id),
+            standing.now,
+        )
+        .await?;
+        repo::users::set_status(&mut tx, user.id, UserStatus::Deactivated).await?;
+        let sessions_ended =
+            repo::sessions::revoke_for_user(&mut tx, user.id, None, standing.now).await?;
+        // Proposal rows come after session rows in the lock order (ADR 0020 B1).
+        gate_proposals::cancel_for_user(&mut tx, user.id, standing.now).await?;
+        let updated = user_body(ctx, &mut tx, user.id).await?;
+        Ok::<_, ApiError>((user, sessions_ended, updated))
     }
-    keep_an_owner(&mut tx, &user).await?;
-    // Before the `users` write (the lock order of ADR 0020 B1). Reactivation restores no key.
-    mcp_keys::revoke_all_for_user(
-        &mut tx,
-        user.id,
-        match standing.actor {
-            team::Actor::User(id) => audit::Actor::User(id),
-            team::Actor::ApiKey(id) => audit::Actor::ApiKey(id),
-        },
-        TraceId::parse(trace_id),
-        standing.now,
-    )
-    .await?;
-    repo::users::set_status(&mut tx, user.id, UserStatus::Deactivated).await?;
-    let sessions_ended =
-        repo::sessions::revoke_for_user(&mut tx, user.id, None, standing.now).await?;
-    // Proposal rows come after session rows in the lock order (ADR 0020 B1).
-    gate_proposals::cancel_for_user(&mut tx, user.id, standing.now).await?;
-    let updated = user_body(ctx, &mut tx, user.id).await?;
-    tx.commit().await?;
+    .await;
+    let (user, sessions_ended, updated) = end_guarded(tx, outcome, state.lock_timeout).await?;
     let actor = actor_fields(standing.actor);
     tracing::info!(
         event = "team.user.deactivated",
@@ -686,13 +699,17 @@ async fn reactivate(
     require_users_manage(ctx)?;
     // Reactivation grants authorization, so it takes no authorization lock (ADR 0014 A1).
     let (mut tx, standing) = begin_user_write(state, ctx, None).await?;
-    let user = repo::users::get(&mut tx, id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    permit_target(&standing, user.org_role)?;
-    repo::users::set_status(&mut tx, user.id, UserStatus::Active).await?;
-    let updated = user_body(ctx, &mut tx, user.id).await?;
-    tx.commit().await?;
+    let outcome = async {
+        let user = repo::users::get(&mut tx, id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        permit_target(&standing, user.org_role)?;
+        repo::users::set_status(&mut tx, user.id, UserStatus::Active).await?;
+        let updated = user_body(ctx, &mut tx, user.id).await?;
+        Ok::<_, ApiError>((user, updated))
+    }
+    .await;
+    let (user, updated) = end_guarded(tx, outcome, state.lock_timeout).await?;
     let actor = actor_fields(standing.actor);
     tracing::info!(
         event = "team.user.reactivated",

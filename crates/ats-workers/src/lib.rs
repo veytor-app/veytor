@@ -11,6 +11,7 @@
 pub mod extraction;
 pub mod fast_apply_jobs;
 pub mod offers;
+pub mod queue_upkeep;
 pub mod resume_jobs;
 pub mod screening;
 pub mod stage_entry;
@@ -24,6 +25,7 @@ use std::sync::Arc;
 use ats_core::ai::{Clock, PgUsageStore, SystemClock};
 use ats_core::candidates::identity::{DigestKeys, KeyError};
 use ats_core::fast_apply::delivery::ConfirmationMail;
+use ats_core::portal::email_intents::{self, Confirmations};
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::{
     self as privacy_jobs, DEFAULT_RETENTION_SWEEP_SCHEDULE, DELETE_DUE_OBJECTS_JOB,
@@ -215,17 +217,23 @@ pub const PIPELINE_EVENTS_SWEEP_SCHEDULE: &str = "0 * * * * *[UTC]";
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SweepPipelineEvents {}
 
-/// The [`PIPELINE_EVENTS_SWEEP_JOB`] job: runs [`ats_core::pipeline::events::sweep`].
+/// The [`PIPELINE_EVENTS_SWEEP_JOB`] job: runs [`ats_core::pipeline::events::sweep`], then
+/// [`ats_core::portal::email_intents::sweep`], which shares its every-minute schedule so that it
+/// holds no connections of its own.
 pub type SweepPipelineEventsJob = Job<SweepPipelineEvents, ()>;
 
-/// Builds [`PIPELINE_EVENTS_SWEEP_JOB`] on `pool`.
+/// Builds [`PIPELINE_EVENTS_SWEEP_JOB`] on `pool`. `notices` is what confirmations still owed
+/// are sent with: without it they wait.
 pub async fn sweep_pipeline_events_job(
     pool: PgPool,
+    clock: Arc<dyn Clock>,
+    notices: Option<Dispatcher>,
 ) -> Result<SweepPipelineEventsJob, WorkerError> {
     let sweep_pool = pool.clone();
     Ok(Job::builder()
         .step(move |_cx, SweepPipelineEvents {}| {
             let pool = sweep_pool.clone();
+            let (clock, notices) = (clock.clone(), notices.clone());
             async move {
                 ats_core::pipeline::events::sweep(&pool)
                     .await
@@ -234,6 +242,23 @@ pub async fn sweep_pipeline_events_job(
                             "sweeping pipeline events failed".to_owned(),
                         )
                     })?;
+                let confirmations = notices.as_ref().map(|notices| Confirmations {
+                    keys: &notices.keys,
+                    sender: notices.sender.as_ref(),
+                    public_origin: &notices.public_origin,
+                });
+                email_intents::sweep(
+                    &pool,
+                    confirmations.as_ref(),
+                    clock.as_ref(),
+                    email_intents::SWEEP_SENDS_FOR,
+                )
+                .await
+                .map_err(|_| {
+                    underway::task::Error::Retryable(
+                        "settling portal email intents failed".to_owned(),
+                    )
+                })?;
                 To::done()
             }
         })
@@ -398,10 +423,10 @@ impl WorkerSettings {
 }
 
 /// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
-pub const JOB_WORKERS: u32 = 41;
+pub const JOB_WORKERS: u32 = 42;
 
 /// The jobs that also have a schedule, and so a running scheduler.
-pub const SCHEDULERS: u32 = 17;
+pub const SCHEDULERS: u32 = 18;
 
 /// The connections the started jobs hold while idle: one notification listener per job's
 /// worker, and an advisory lock and a listener per scheduler.
@@ -539,7 +564,12 @@ impl Workers {
         purge_rate_windows
             .schedule(&schedule, &PurgeRateWindows {})
             .await?;
-        let pipeline_events_sweep = sweep_pipeline_events_job(pool.clone()).await?;
+        let pipeline_events_sweep = sweep_pipeline_events_job(
+            pool.clone(),
+            settings.clock.clone(),
+            settings.notice_dispatcher.clone(),
+        )
+        .await?;
         let every_minute: ZonedSchedule = PIPELINE_EVENTS_SWEEP_SCHEDULE
             .parse()
             .map_err(|_| WorkerError::Schedule)?;
@@ -560,6 +590,13 @@ impl Workers {
             .map_err(|_| WorkerError::Schedule)?;
         record_addresses
             .schedule(&record_schedule, &RecordAddresses {})
+            .await?;
+        let queue_upkeep = queue_upkeep::queue_upkeep_job(pool.clone()).await?;
+        let upkeep_schedule: ZonedSchedule = queue_upkeep::QUEUE_UPKEEP_SCHEDULE
+            .parse()
+            .map_err(|_| WorkerError::Schedule)?;
+        queue_upkeep
+            .schedule(&upkeep_schedule, &queue_upkeep::UpkeepQueue {})
             .await?;
         let delete_objects =
             privacy_jobs::delete_objects_job(pool.clone(), settings.storage.clone()).await?;
@@ -728,6 +765,7 @@ impl Workers {
             .await?;
         }
         supervisor.add(NOOP_JOB, &noop);
+        supervisor.add(queue_upkeep::QUEUE_UPKEEP_JOB, &queue_upkeep);
         supervisor.add(PURGE_RATE_WINDOWS_JOB, &purge_rate_windows);
         supervisor.add(DELETE_OBJECTS_JOB, &delete_objects);
         supervisor.add(SWEEP_ORGANIZATION_JOB, &sweep_organization);

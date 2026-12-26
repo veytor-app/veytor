@@ -398,4 +398,131 @@ test.describe("Job drafts", () => {
       await owner.dispose();
     }
   });
+
+  test("after a lost answer the editor reopens on a fresh read, and a cleared salary names the currency it stored", async ({
+    app,
+    page,
+    account,
+  }, testInfo) => {
+    const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+    const suffix = randomUUID().slice(0, 8);
+    const unitId = await owner.createUnit(`Workforce BR ${suffix}`);
+    const recruiter = await owner.createUser("jobs-lost-answer", "member", [
+      { business_unit_id: unitId, role: "recruiter" },
+    ]);
+    const title = `Data Engineer ${suffix}`;
+
+    try {
+      await signInAs(page, app.monitor.appOrigin, recruiter);
+      app.signedIn();
+      await app.open("/jobs");
+      await page.getByTestId("job-create").click();
+      await page.getByTestId("field-job-create-title").fill(title);
+      await page.getByTestId("job-create-submit").click();
+      await expect(page.getByTestId("job-editor")).toBeVisible();
+      const jobId = new URL(page.url()).pathname.split("/").at(-1) ?? "";
+      const jobUrl = new URL(`v1/business-units/${unitId}/jobs/${jobId}`, app.monitor.apiBase).toString();
+      app.monitor.expectFailedRequest(jobUrl);
+      const saveError = page.getByTestId("job-save-error");
+
+      /** The next save gets no answer: stored by the API first, or never sent to it. */
+      const loseSave = async (stored: boolean) => {
+        await page.route(jobUrl, async (route) => {
+          if (route.request().method() !== "PATCH") return route.fallback();
+          if (stored) await route.fetch();
+          await route.abort();
+        });
+        await page.getByTestId("job-save").click();
+        await expect(saveError).toHaveText(app.t("jobs.editor.errors.unconfirmed"));
+        await page.unroute(jobUrl);
+      };
+
+      for (const [stored, currency] of [
+        [true, "EUR"],
+        [false, "GBP"],
+      ] as const) {
+        await test.step(`a new currency whose save ${stored ? "was" : "was not"} stored`, async () => {
+          await page.getByTestId("field-job-salary-min").fill("100");
+          await page.getByTestId("field-job-salary-max").fill("200");
+          await choose(page, "field-job-salary-period", "job-salary-period-option-month");
+          await choose(page, "field-job-currency", `job-currency-option-${currency}`);
+          await loseSave(stored);
+          await page.getByTestId("field-job-salary-min").fill("");
+          await page.getByTestId("field-job-salary-max").fill("");
+          await choose(page, "field-job-salary-period", "job-salary-period-option-none");
+          const patched = page.waitForResponse(
+            (response) => response.url() === jobUrl && response.request().method() === "PATCH",
+          );
+          await page.getByTestId("job-save").click();
+          const response = await patched;
+          expect(response.status()).toBe(200);
+          expect(response.request().postDataJSON()).toMatchObject({ currency, salary_min_cents: null });
+          await expect(page.getByTestId("job-save-status")).toBeVisible();
+          await expect(page.getByTestId("field-job-currency-error")).toHaveCount(0);
+
+          // A job without a salary names no currency when read. A salary sent without one takes the
+          // stored currency, so the job read back with it shows what is stored.
+          const patchSalary = async (cents: number | null) => {
+            const written = await page.request.patch(jobUrl, {
+              headers: { Origin: app.monitor.appOrigin },
+              data: {
+                salary_min_cents: cents,
+                salary_max_cents: cents,
+                salary_period: cents === null ? null : "month",
+              },
+            });
+            expect(written.status()).toBe(200);
+          };
+          await patchSalary(10_000);
+          const read = await page.request.get(jobUrl);
+          expect(await read.json()).toMatchObject({ salary: { currency } });
+          await patchSalary(null);
+        });
+      }
+
+      await test.step("reopened during an outage, the editor does not start from the old job", async () => {
+        const renamed = `${title} II`;
+        await page.getByTestId("field-job-title").fill(renamed);
+        await page.route(jobUrl, async (route) => {
+          if (route.request().method() === "PATCH") await route.fetch();
+          await route.abort();
+        });
+        await page.getByTestId("job-save").click();
+        await expect(saveError).toHaveText(app.t("jobs.editor.errors.unconfirmed"));
+        await page.getByTestId("job-back").click();
+        await page.getByTestId(`job-row-${jobId}`).getByTestId("job-row-title").click();
+        await expect(page.getByTestId("job-error")).toBeVisible();
+        await expect(page.getByTestId("job-editor")).toHaveCount(0);
+        await screenshot(page, `job-reopen-outage-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
+        await page.unroute(jobUrl);
+        await page.getByTestId("job-error").getByRole("button").click();
+        await expect(page.getByTestId("field-job-title")).toHaveValue(renamed);
+      });
+
+      await test.step("reopened offline, the page says that the connection is missing", async () => {
+        const renamed = `${title} III`;
+        await page.getByTestId("field-job-title").fill(renamed);
+        // The API stores the save, and the connection drops before its answer.
+        await page.route(jobUrl, async (route) => {
+          if (route.request().method() !== "PATCH") return route.fallback();
+          await route.fetch();
+          await page.context().setOffline(true);
+          await route.abort();
+        });
+        await page.getByTestId("job-save").click();
+        await expect(saveError).toHaveText(app.t("jobs.editor.errors.unconfirmed"));
+        await page.unroute(jobUrl);
+        await page.getByTestId("job-back").click();
+        await page.getByTestId(`job-row-${jobId}`).getByTestId("job-row-title").click();
+        await expect(page.getByTestId("job-offline")).toHaveText(app.t("jobs.editor.offline"));
+        await expect(page.getByTestId("job-editor")).toHaveCount(0);
+        await screenshot(page, `job-reopen-offline-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
+        await page.context().setOffline(false);
+        await expect(page.getByTestId("field-job-title")).toHaveValue(renamed);
+      });
+    } finally {
+      await owner.archiveUnit(unitId);
+      await owner.dispose();
+    }
+  });
 });

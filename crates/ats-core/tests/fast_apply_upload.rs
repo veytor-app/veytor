@@ -7,14 +7,18 @@ use std::time::Duration;
 use ats_core::ai::{BoxFuture, Clock, ManualClock, SystemClock};
 use ats_core::db;
 use ats_core::fast_apply::upload::{
-    self, Admission, AdmissionConfigError, AdmissionSettings, Limits, Upload, UploadError,
+    self, Admission, AdmissionConfigError, AdmissionSettings, Limits, Permit, UPLOAD_WAIT, Upload,
+    UploadError, WAITING_PLACES, WAITING_PLACES_PER_ORGANIZATION,
 };
 use ats_core::ids::{BusinessUnitId, OrganizationId};
 use ats_core::secret::Secret;
 use ats_core::storage::{ContentKind, LocalFsObjectStore, ObjectStore, StorageError};
 use ats_core::testing::{self, TestDatabase};
 use jiff::{SignedDuration, Timestamp};
+use proptest::prelude::*;
 use sqlx::PgPool;
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 const AT: &str = "2026-01-01T09:00:00Z";
 const PDF: &[u8] = b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n";
@@ -233,6 +237,147 @@ fn an_organization_at_its_cap_leaves_room_for_the_others() {
     drop(held);
     assert!(admission.try_acquire(first).is_some());
     drop(others);
+}
+
+/// Sends a request that has to wait, and returns once it holds a waiting place.
+async fn queued(
+    admission: &Arc<Admission>,
+    organization: OrganizationId,
+) -> JoinHandle<Option<Permit>> {
+    let before = admission.waiting();
+    let shared = admission.clone();
+    let request = tokio::spawn(async move { shared.acquire(organization, UPLOAD_WAIT).await });
+    while admission.waiting() == before {
+        assert!(!request.is_finished(), "the request did not wait");
+        tokio::task::yield_now().await;
+    }
+    request
+}
+
+fn one_each(total: usize) -> Arc<Admission> {
+    Arc::new(Admission::new(Limits {
+        total,
+        per_organization: 1,
+    }))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_ends_after_five_seconds() {
+    let admission = one_each(3);
+    let organization = OrganizationId::new();
+    let _held = admission.try_acquire(organization).unwrap();
+    let started = Instant::now();
+
+    let refused = admission.acquire(organization, UPLOAD_WAIT).await;
+
+    assert!(refused.is_none());
+    assert_eq!(started.elapsed(), Duration::from_secs(5));
+    assert_eq!(admission.waiting(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_organization_with_a_full_queue_delays_no_other() {
+    let admission = one_each(3);
+    let busy = OrganizationId::new();
+    let _held = admission.try_acquire(busy).unwrap();
+    for _ in 0..WAITING_PLACES_PER_ORGANIZATION {
+        queued(&admission, busy).await;
+    }
+    let started = Instant::now();
+
+    let other = admission.acquire(OrganizationId::new(), UPLOAD_WAIT).await;
+
+    assert!(other.is_some());
+    assert_eq!(started.elapsed(), Duration::ZERO);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_over_the_waiting_places_is_refused_at_once() {
+    let admission = one_each(3);
+    let organizations: Vec<_> = (0..3).map(|_| OrganizationId::new()).collect();
+    let _held: Vec<_> = organizations
+        .iter()
+        .map(|&organization| admission.try_acquire(organization).unwrap())
+        .collect();
+    let started = Instant::now();
+    for _ in 0..4 {
+        queued(&admission, organizations[0]).await;
+    }
+    // The organization has no place left, although the replica has.
+    let own = admission.acquire(organizations[0], UPLOAD_WAIT).await;
+    for _ in 0..4 {
+        queued(&admission, organizations[1]).await;
+    }
+    // The replica has no place left, although the organization has.
+    let shared = admission.acquire(organizations[2], UPLOAD_WAIT).await;
+
+    assert!(own.is_none() && shared.is_none());
+    assert_eq!(started.elapsed(), Duration::ZERO);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_request_frees_its_place_and_takes_no_permit() {
+    let admission = one_each(3);
+    let organization = OrganizationId::new();
+    let held = admission.try_acquire(organization).unwrap();
+    let gone = queued(&admission, organization).await;
+
+    gone.abort();
+    assert!(gone.await.is_err_and(|error| error.is_cancelled()));
+
+    assert_eq!(admission.waiting(), 0);
+    drop(held);
+    assert!(admission.try_acquire(organization).is_some());
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// The waiting places are never exceeded, a request is refused exactly when it can take
+    /// neither a permit nor a place, and every request that waits is served in the end.
+    #[test]
+    fn places_stay_bounded_and_every_waiting_request_is_served(
+        arrivals in prop::collection::vec(0_usize..4, 0..24),
+    ) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let admission = one_each(3);
+            let organizations: Vec<_> = (0..4).map(|_| OrganizationId::new()).collect();
+            let (mut capped, mut waits) = ([false; 4], [0; 4]);
+            let (mut held, mut waiting) = (Vec::new(), Vec::new());
+            for n in arrivals {
+                let organization = organizations[n];
+                if !capped[n] && held.len() < 3 {
+                    capped[n] = true;
+                    held.push(admission.try_acquire(organization).expect("a free permit"));
+                } else if waits[n] < WAITING_PLACES_PER_ORGANIZATION
+                    && waiting.len() < WAITING_PLACES
+                {
+                    capped[n] = true;
+                    waits[n] += 1;
+                    let shared = admission.clone();
+                    waiting.push(tokio::spawn(async move {
+                        shared.acquire(organization, UPLOAD_WAIT).await.is_some()
+                    }));
+                    while admission.waiting() < waiting.len() {
+                        tokio::task::yield_now().await;
+                    }
+                } else {
+                    assert!(admission.acquire(organization, UPLOAD_WAIT).await.is_none());
+                }
+                assert_eq!(admission.waiting(), waiting.len());
+            }
+            drop(held);
+            for request in waiting {
+                assert!(request.await.unwrap(), "a waiting request got no permit");
+            }
+            assert_eq!(admission.waiting(), 0);
+        });
+    }
 }
 
 #[test]

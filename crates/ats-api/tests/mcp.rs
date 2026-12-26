@@ -203,6 +203,54 @@ async fn a_correct_password_refused_by_a_lock_timeout_is_not_a_failed_sign_in() 
 }
 
 #[tokio::test]
+async fn a_key_creation_that_ends_before_the_password_comparison_keeps_earlier_failures() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme-early-throttle").await;
+    let router = ats_api::app::router(
+        common::state(app.pool.clone())
+            .with_clock(app.clock.clone())
+            .with_auth(ats_api::app::AuthConfig {
+                public_origin: Some(ORIGIN.to_owned()),
+                ..ats_api::app::AuthConfig::default()
+            })
+            .with_passwords(app.passwords.clone())
+            .with_lock_timeout(Duration::from_millis(200)),
+        ats_api::app::LayerConfig::default(),
+    );
+    let create = async |password: &str| {
+        let body = json!({
+            "name": "early",
+            "expires_at": in_days(&app, 30),
+            "current_password": password,
+        });
+        call(
+            &router,
+            "POST",
+            "/v1/me/mcp-keys",
+            &acme.session,
+            Some(body),
+        )
+        .await
+    };
+    for _ in 1..ATTEMPTS {
+        let refused = create("not this one at all").await;
+        assert_eq!(refused.status, 401, "{}", refused.text);
+    }
+    let counted = rows(&app, "login_throttle_windows").await;
+
+    let mut blocker = testing::tenant_tx(&app.pool, acme.id).await;
+    repo::organizations::lock(&mut blocker).await.unwrap();
+    let refused = create(PASSWORD).await;
+    assert_eq!(refused.status, 503, "{}", refused.text);
+    blocker.commit().await.unwrap();
+
+    assert_eq!(rows(&app, "login_throttle_windows").await, counted);
+    let refused = create("not this one at all").await;
+    assert_eq!(refused.status, 401, "{}", refused.text);
+    assert_eq!(owner_sign_in(&app, "acme-early-throttle").await, 429);
+}
+
+#[tokio::test]
 async fn a_wrong_password_on_key_creation_is_a_failed_sign_in() {
     let app = AuthApp::new().await;
     let acme = org(&app, "acme-wrong-throttle").await;
@@ -1187,6 +1235,37 @@ async fn a_password_reset_between_verification_and_issue_refuses_the_key() {
     let response = held.finish().await;
     assert_eq!(response.status, 401, "{}", response.text);
     assert!(rows(&app, "api_keys").await.is_empty());
+}
+
+/// `GET /v1/me` answers `mcp_keys.manage_own` as the key routes do: an archived unit gives
+/// nothing.
+#[tokio::test]
+async fn me_lists_manage_own_only_for_a_role_in_a_unit_that_is_not_archived() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme-me").await;
+    let (id, session) = member(&app, &acme, BusinessUnitRole::Recruiter).await;
+    let lists_it = async || {
+        let me = call(&app.router, "GET", "/v1/me", &session, None).await;
+        assert_eq!(me.status, 200, "{}", me.text);
+        let held = me.json()["permissions"]["organization"].clone();
+        let held = held.as_array().unwrap();
+        assert!(held.contains(&json!("organization.read")), "{held:?}");
+        held.contains(&json!("mcp_keys.manage_own"))
+    };
+    assert!(lists_it().await);
+    testing::set_business_unit_state(&app.pool, acme.unit, true, false).await;
+    assert!(!lists_it().await);
+
+    // Beside the archived unit, a role in an active one.
+    testing::insert_membership(
+        &app.pool,
+        acme.id,
+        id,
+        acme.other_unit,
+        BusinessUnitRole::HiringManager,
+    )
+    .await;
+    assert!(lists_it().await);
 }
 
 /// The archive of the caller's last qualifying unit and an issuance, in both orders (ADR 0020

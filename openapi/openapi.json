@@ -211,7 +211,7 @@
             "type": "string"
           },
           "usage_record_id": {
-            "description": "The LLM gateway usage record of the call. Null on a score computed from stored embeddings.",
+            "description": "The LLM gateway usage record of the call. Null on a score computed from stored embeddings\nand on a `talent.search` entry.",
             "format": "uuid",
             "type": [
               "string",
@@ -1820,6 +1820,17 @@
             "format": "uuid",
             "type": "string"
           },
+          "job_preferences": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/JobPreferences",
+                "description": "The pay and contract types the candidate wants, as staff recorded them. `null` once\nanonymized, or when masked for the caller (listed in `masked_fields`)."
+              }
+            ]
+          },
           "last_activity_at": {
             "description": "Set at creation and by every change to the record by staff.",
             "format": "date-time",
@@ -1836,7 +1847,7 @@
             "$ref": "#/components/schemas/CandidateLocale"
           },
           "masked_fields": {
-            "description": "The fields masked for the caller, written as `null`. Always empty in the Community\nEdition; in the Enterprise Edition a `client_reviewer` of an external-client unit gets\n`email`, `phone`, `tax_id` and `linkedin_url` here and a `full_name` shortened to the\ngiven name and the last name's initial.",
+            "description": "The fields masked for the caller, written as `null`. Always empty in the Community\nEdition; in the Enterprise Edition a `client_reviewer` of an external-client unit gets\n`email`, `phone`, `tax_id`, `linkedin_url`, `postal_code` and `job_preferences` here and a\n`full_name` shortened to the given name and the last name's initial.",
             "items": {
               "type": "string"
             },
@@ -1912,6 +1923,7 @@
           "id",
           "business_unit_id",
           "locale",
+          "job_preferences",
           "phone_revision",
           "created_at",
           "last_activity_at",
@@ -3421,8 +3433,12 @@
           "row_hash": {
             "type": "string"
           },
+          "talent_search": {
+            "$ref": "#/components/schemas/TalentSearchWeightsBody",
+            "description": "The ranking settings of a talent pool entry."
+          },
           "usage_record_id": {
-            "description": "Null on a score computed from stored embeddings.",
+            "description": "Null on a score computed from stored embeddings and on a `talent.search` entry.",
             "format": "uuid",
             "type": [
               "string",
@@ -4132,6 +4148,10 @@
           "full_name": {
             "description": "1 to 200 characters after trimming.",
             "type": "string"
+          },
+          "job_preferences": {
+            "$ref": "#/components/schemas/JobPreferences",
+            "description": "Contract type IDs come from the pack of `country_code`, else of the unit's country."
           },
           "linkedin_url": {
             "description": "A LinkedIn profile URL, such as `https://www.linkedin.com/in/name`. Stored in its\ncanonical form and unique in the business unit among candidates who are not anonymized.",
@@ -16352,6 +16372,21 @@
         ],
         "type": "object"
       },
+      "TalentSearchWeightsBody": {
+        "description": "The talent pool's ranking settings. Constants, so they link no entry to one search.",
+        "properties": {
+          "kind": {
+            "description": "`structured` or `natural`. Absent on a profile embedding's entry.",
+            "type": "string"
+          },
+          "rrf_k": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "TalentSemanticMatch": {
         "properties": {
           "rank": {
@@ -16659,6 +16694,10 @@
           },
           "full_name": {
             "type": "string"
+          },
+          "job_preferences": {
+            "$ref": "#/components/schemas/JobPreferences",
+            "description": "Replaces both preferences; a `null` `desired_pay` clears the pay. A missing member keeps\nwhat is on file."
           },
           "linkedin_url": {
             "description": "`null` removes the profile URL.",
@@ -17382,6 +17421,10 @@
               "$ref": "#/components/schemas/WeightedCriterionBody"
             },
             "type": "array"
+          },
+          "talent_search": {
+            "$ref": "#/components/schemas/TalentSearchWeightsBody",
+            "description": "The ranking settings of a talent pool entry."
           }
         },
         "required": [
@@ -19778,7 +19821,7 @@
     },
     "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage": {
       "post": {
-        "description": "Move one application. Requires applications.manage.",
+        "description": "Move one application. Requires applications.manage. An API key never moves an application into or out of a stage of category rejected or hired: 422 validation-failed, code gate-required.",
         "operationId": "movePipelineApplication",
         "parameters": [
           {
@@ -19889,7 +19932,7 @@
                 }
               }
             },
-            "description": "The target belongs to a different job or equals the source stage."
+            "description": "The target belongs to a different job or equals the source stage, or gate-required: an API key named a rejected or hired stage."
           },
           "500": {
             "content": {
@@ -22432,6 +22475,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable. For `service-unavailable` the candidate's record stayed locked by another change: nothing was done; retry the request. For `outcome-unknown` the connection was lost while saving: the export may be recorded. Do not repeat the request blindly; read the privacy request register first."
           }
         },
         "summary": "Generate the same candidate data export for authorized staff.",
@@ -24909,7 +24962,7 @@
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications/move-stage": {
       "post": {
-        "description": "Move applications in one transaction. Requires applications.manage.",
+        "description": "Move applications in one transaction. Requires applications.manage. An API key never moves an application into or out of a stage of category rejected or hired: 422 validation-failed, code gate-required. One such item refuses the whole request.",
         "operationId": "movePipelineApplications",
         "parameters": [
           {
@@ -25020,7 +25073,7 @@
                 }
               }
             },
-            "description": "Invalid or duplicate items, or a target or application from another job."
+            "description": "Invalid or duplicate items, a target or application from another job, or gate-required: an API key named a rejected or hired stage."
           },
           "500": {
             "content": {
@@ -30123,6 +30176,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable. For `service-unavailable` nothing was done; retry. For `outcome-unknown` the connection was lost while saving: the request may be resolved. Read it before resolving it again; a stored resolution still sends its email."
           }
         },
         "summary": "Resolve an open review request and make the response available in the privacy portal.",
@@ -30681,7 +30744,7 @@
     },
     "/v1/business-units/{business_unit_id}/talent-pool/lookup": {
       "post": {
-        "description": "Talent pool contract preview. User session only. Requires candidates.pii.read.",
+        "description": "Needs a user session and `candidates.pii.read` in the unit. An exact lookup: a part of a key\nfinds nothing. A key the caller sees masked finds nothing either. Lookups and searches share\nthe limit of 60 per user per minute.",
         "operationId": "lookupTalentByKey",
         "parameters": [
           {
@@ -30715,6 +30778,16 @@
             },
             "description": "Success."
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed Request: the body is not JSON."
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -30733,7 +30806,7 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "Forbidden: an API key, or no `candidates.pii.read` in the unit."
           },
           "404": {
             "content": {
@@ -30774,12 +30847,22 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable: service unavailable."
           }
         },
+        "summary": "Finds the candidate of the talent pool who holds an identity key.",
         "tags": [
           "talent-pool"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/talent-pool/natural-search": {
@@ -30927,7 +31010,7 @@
     },
     "/v1/business-units/{business_unit_id}/talent-pool/search": {
       "post": {
-        "description": "Talent pool contract preview. User session only. Requires candidates.pii.read.",
+        "description": "Needs a user session and `candidates.pii.read` in the unit. Ranks the candidates who gave both\nthe talent pool and the AI scoring consent. Every candidate returned gets an AI audit entry.\nAt most 60 searches per user per minute.",
         "operationId": "searchTalentPool",
         "parameters": [
           {
@@ -30969,7 +31052,7 @@
                 }
               }
             },
-            "description": "A cursor that does not open."
+            "description": "Malformed Request: the body is not JSON, or the cursor does not open."
           },
           "401": {
             "content": {
@@ -30989,7 +31072,7 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "Forbidden: an API key, or no `candidates.pii.read` in the unit."
           },
           "404": {
             "content": {
@@ -31042,10 +31125,10 @@
             "description": "Retryable: service unavailable."
           }
         },
+        "summary": "Searches the talent pool of one business unit.",
         "tags": [
           "talent-pool"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/unarchive": {
@@ -35552,7 +35635,7 @@
                 }
               }
             },
-            "description": "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request."
+            "description": "Service Unavailable. For `service-unavailable` the candidate's record stayed locked by another change, or too many portal requests are in progress: nothing was done; retry the request. For `outcome-unknown` the connection was lost while saving: the export may be recorded. Do not repeat the request blindly; read the requests (`GET /v1/portal/me`) first."
           }
         },
         "summary": "Download the signed-in candidate's own data as JSON.",
@@ -38726,7 +38809,7 @@
                 }
               }
             },
-            "description": "Conflict: the original is still pending."
+            "description": "Conflict: the original is still pending, or the endpoint is disabled and the delivery is not a test (`code` `webhooks.endpoint_disabled`)."
           },
           "500": {
             "content": {

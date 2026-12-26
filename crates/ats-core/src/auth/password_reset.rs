@@ -81,10 +81,10 @@ pub fn address_counter_key(normalized_slug: &str, normalized_email: &str) -> [u8
 
 const TAKE: &str = "\
 INSERT INTO password_reset_windows AS w (key_hash, window_start, count)
-VALUES ($1, to_timestamp($2), 1)
+SELECT $1, to_timestamp($2), $4 WHERE $4 <= $3
 ON CONFLICT (key_hash, window_start) DO UPDATE
-    SET count = w.count + 1
-    WHERE w.count < $3
+    SET count = w.count + $4
+    WHERE w.count + $4 <= $3
 RETURNING w.count";
 
 const PURGE: &str = "DELETE FROM password_reset_windows WHERE window_start < to_timestamp($1)";
@@ -150,10 +150,23 @@ pub(crate) async fn take_window(
     start: Timestamp,
     limit: i32,
 ) -> Result<bool, DbError> {
+    take_window_weighted(executor, key, start, 1, limit).await
+}
+
+/// [`take_window`] for `weight` uses at once, all or none. One statement with no read before it,
+/// so processes that share the database never admit more than `limit`.
+pub(crate) async fn take_window_weighted(
+    executor: impl sqlx::PgExecutor<'_>,
+    key: &[u8; 32],
+    start: Timestamp,
+    weight: i32,
+    limit: i32,
+) -> Result<bool, DbError> {
     let taken: Option<i32> = sqlx::query_scalar(TAKE)
         .bind(&key[..])
         .bind(start.as_second())
         .bind(limit)
+        .bind(weight)
         .fetch_optional(executor)
         .await?;
     Ok(taken.is_some())

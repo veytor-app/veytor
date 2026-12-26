@@ -50,6 +50,7 @@ const INSTRUCTIONS: &str = "Score the candidate from 0 to 100 against the criter
 /// The criteria and weights of the feature.
 pub fn weights() -> Weights {
     Weights {
+        talent_search: None,
         components: None,
         criteria: vec![
             WeightedCriterion {
@@ -407,6 +408,7 @@ pub async fn append_score_of_criterion(
 ) -> AiAuditEntryId {
     let weights = Weights {
         components: None,
+        talent_search: None,
         criteria: vec![WeightedCriterion {
             criterion_id: Some(criterion),
             name: String::new(),

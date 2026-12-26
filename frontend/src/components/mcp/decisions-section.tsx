@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { type QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -84,9 +84,9 @@ export function DecisionsSection() {
   const decided = useRef(new Set<string>());
   const shown = useRef<GateProposal[]>([]);
 
-  // The row this view last answered, where it was, and when the list had last been read: focus moves
-  // on from there once the row is gone.
-  const answered = useRef<{ id: string; index: number; readAt: number } | null>(null);
+  // The row this view last answered, where it was, and the pages and time of the last read: focus
+  // moves on from there once the row is gone.
+  const answered = useRef<{ id: string; index: number; pages: number; readAt: number } | null>(null);
   const list = useRef<HTMLUListElement>(null);
 
   const notify = useCallback(
@@ -169,8 +169,11 @@ export function DecisionsSection() {
     if (!target) return;
     if (items.some((item) => item.id === target.id)) {
       // A read that succeeded since the answer kept the row: a later departure must not move focus.
-      // A read that failed or never ran says nothing about the row.
-      if (proposals.dataUpdatedAt > target.readAt) answered.current = null;
+      // A read that failed or never ran says nothing about the row, and nor does "Load more", which
+      // only adds a page.
+      const pages = proposals.data?.pages.length ?? 0;
+      if (pages > target.pages) Object.assign(target, { pages, readAt: proposals.dataUpdatedAt });
+      else if (proposals.dataUpdatedAt > target.readAt) answered.current = null;
       return;
     }
     if (confirm) return;
@@ -235,7 +238,12 @@ export function DecisionsSection() {
               decided={decided.current}
               answering={() => {
                 const read = queryClient.getQueryState(gateProposalsQueryOptions().queryKey);
-                answered.current = { id: proposal.id, index, readAt: read?.dataUpdatedAt ?? 0 };
+                answered.current = {
+                  id: proposal.id,
+                  index,
+                  pages: read?.data?.pages.length ?? 0,
+                  readAt: read?.dataUpdatedAt ?? 0,
+                };
               }}
             />
           ))}
@@ -280,8 +288,10 @@ function ProposalRow({
   const linked = known && units.some((unit) => unit.id === proposal.business_unit_id);
   const subject = useQuery({ ...GATE_SUBJECTS.job_approval(proposal), enabled: known });
   const name = subject.data ?? proposal.subject_id;
-  // Nobody confirms what they could not read.
-  const unread = known && subject.data === undefined;
+  // Nobody confirms what they could not read: a job that is not read yet, or a gate this version
+  // does not know.
+  const unread = !known || subject.data === undefined;
+  const unknownGateNote = useId();
   const decision = proposal.decision === "reject" ? "reject" : "approve";
   const expires = new Intl.DateTimeFormat(i18n.language, { dateStyle: "short", timeStyle: "short" });
 
@@ -316,7 +326,8 @@ function ProposalRow({
   };
 
   const cancel = useMutation({
-    mutationFn: () => send(() => cancelGateProposal(proposal.id), t("settings.mcp.decisions.cancelled", { name })),
+    mutationFn: () =>
+      send(() => cancelGateProposal(proposal.id), t("settings.mcp.decisions.noLongerWaiting", { name })),
     onError: (error) =>
       notify(proposal.id, t(isNotSent(error) ? "errors.notSent" : "settings.mcp.decisions.cancelFailed")),
     networkMode: "always",
@@ -387,7 +398,12 @@ function ProposalRow({
             {t("settings.mcp.decisions.viewJob")}
           </Link>
         ) : null}
-        {unread && subject.isError ? (
+        {known ? null : (
+          <p id={unknownGateNote} className="text-sm" data-testid="mcp-decision-unknown-gate">
+            {t("settings.mcp.decisions.unknownGate")}
+          </p>
+        )}
+        {known && unread && subject.isError ? (
           <div className="flex flex-wrap items-center gap-2">
             <ErrorText testId="mcp-decision-job-error">{t("settings.mcp.decisions.jobFailed")}</ErrorText>
             <Button variant="outline" size="sm" onClick={() => void subject.refetch()}>
@@ -412,24 +428,17 @@ function ProposalRow({
           disabled={busy || unread}
           data-testid="mcp-decision-confirm"
           aria-label={t("settings.mcp.decisions.confirmLabel", { name })}
+          aria-describedby={known ? undefined : unknownGateNote}
           onClick={() =>
             ask({
               testId: "mcp-decision-dialog",
               // A job can have a new title since the row read it, so only the dialog's own read names it.
-              title: known
-                ? t(`settings.mcp.decisions.dialog.${decision}.jobTitle`)
-                : t(`settings.mcp.decisions.dialog.${decision}.title`, { name }),
-              description: known
-                ? t(`settings.mcp.decisions.dialog.${decision}.jobDescription`)
-                : t(`settings.mcp.decisions.dialog.${decision}.description`, { name }),
-              ...(known
-                ? {
-                    body: {
-                      label: t("settings.mcp.decisions.jobContent"),
-                      content: (setReady) => <JobReview proposal={proposal} onReady={setReady} />,
-                    },
-                  }
-                : {}),
+              title: t(`settings.mcp.decisions.dialog.${decision}.jobTitle`),
+              description: t(`settings.mcp.decisions.dialog.${decision}.jobDescription`),
+              body: {
+                label: t("settings.mcp.decisions.jobContent"),
+                content: (setReady) => <JobReview proposal={proposal} onReady={setReady} />,
+              },
               confirm: t(`settings.mcp.decisions.dialog.${decision}.confirm`),
               destructive: decision === "reject",
               run: () => confirming.mutateAsync(),

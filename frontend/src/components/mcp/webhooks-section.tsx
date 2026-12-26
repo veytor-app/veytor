@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { History, KeyRound, Pencil, Plus, Send, Trash2, Webhook } from "lucide-react";
+import { History, KeyRound, Pencil, Plus, Send, Trash2, Webhook, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { EmptyState } from "@/components/shell/empty-state";
@@ -40,8 +40,12 @@ export function WebhooksSection() {
   const [rotated, setRotated] = useState<RotatedSecret[]>([]);
   // The write whose dialog was closed before its answer arrived.
   const [abandoned, setAbandoned] = useState<"create" | "save" | null>(null);
+  // A delete that got no answer. Held here: when it was stored, the list drops its row and dialog.
+  const [lostDelete, setLostDelete] = useState<{ id: string; error: unknown } | null>(null);
+  const createButton = useRef<HTMLButtonElement>(null);
   const openDialog = (endpoint: WebhookEndpoint | null) => {
     setAbandoned(null);
+    setLostDelete(null);
     setEditing(endpoint);
   };
 
@@ -51,7 +55,7 @@ export function WebhooksSection() {
       title={t("settings.webhooks.title")}
       description={t("settings.webhooks.description")}
       actions={
-        <Button onClick={() => openDialog(null)} data-testid="webhook-create-open">
+        <Button ref={createButton} onClick={() => openDialog(null)} data-testid="webhook-create-open">
           <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
           {t("settings.webhooks.form.createTitle")}
         </Button>
@@ -59,6 +63,25 @@ export function WebhooksSection() {
     >
       {abandoned ? (
         <ErrorText testId="webhook-unknown-outcome">{t(`settings.webhooks.abandoned.${abandoned}`)}</ErrorText>
+      ) : null}
+      {lostDelete && endpoints.data?.every((endpoint) => endpoint.id !== lostDelete.id) ? (
+        <div className="flex items-start justify-between gap-2">
+          <ErrorText testId="webhook-delete-unconfirmed">{webhookErrorMessage(t, lostDelete.error)}</ErrorText>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="-my-1 size-7 shrink-0"
+            aria-label={t("settings.webhooks.delete.dismiss")}
+            onClick={() => {
+              // The button leaves with the notice: keep the keyboard in the section.
+              createButton.current?.focus();
+              setLostDelete(null);
+            }}
+            data-testid="webhook-delete-unconfirmed-dismiss"
+          >
+            <X size={16} strokeWidth={1.75} aria-hidden="true" />
+          </Button>
+        </div>
       ) : null}
       {endpoints.isPending ? <QueryLoading testId="webhooks-loading" label={t("settings.webhooks.loading")} /> : null}
       {endpoints.isError ? (
@@ -79,6 +102,7 @@ export function WebhooksSection() {
                 endpoint={endpoint}
                 onEdit={() => openDialog(endpoint)}
                 onRotated={(next) => setRotated((queued) => [...queued, next])}
+                onDeleteOutcome={setLostDelete}
               />
             ))}
           </ul>
@@ -100,10 +124,12 @@ function EndpointRow({
   endpoint,
   onEdit,
   onRotated,
+  onDeleteOutcome,
 }: {
   endpoint: WebhookEndpoint;
   onEdit: () => void;
   onRotated: (rotated: RotatedSecret) => void;
+  onDeleteOutcome: (lost: { id: string; error: unknown } | null) => void;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -124,13 +150,26 @@ function EndpointRow({
   });
   const failed = toggle.error ?? test.error;
   const rotate = () => {
-    // The section outlives an account change, so a late answer must not reach the next account.
+    // An account change remounts the section. A late answer from before it is dropped here.
     const askedBy = getIdentityEpoch();
     return rotateWebhookSecret(queryClient, endpoint.id, (secret) => {
       if (getIdentityEpoch() === askedBy) {
         onRotated({ url: endpoint.url, secret });
       }
     });
+  };
+
+  const remove = async () => {
+    const askedBy = getIdentityEpoch();
+    onDeleteOutcome(null);
+    try {
+      await deleteWebhookEndpoint(queryClient, endpoint.id);
+    } catch (error) {
+      if (isCandidateWriteOutcomeUnknown(error) && getIdentityEpoch() === askedBy) {
+        onDeleteOutcome({ id: endpoint.id, error });
+      }
+      throw error;
+    }
   };
 
   return (
@@ -225,7 +264,7 @@ function EndpointRow({
               description: t("settings.webhooks.delete.description"),
               confirm: t("settings.webhooks.delete.confirm"),
               destructive: true,
-              run: () => deleteWebhookEndpoint(queryClient, endpoint.id),
+              run: remove,
               errorMessage: (error) => webhookErrorMessage(t, error),
             })
           }

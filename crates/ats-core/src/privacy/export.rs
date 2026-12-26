@@ -466,7 +466,7 @@ pub async fn page(
         if previous.contains(&row.id) {
             omitted += 1;
         } else {
-            evaluations.push(evaluation(&row, outcome)?);
+            evaluations.push(evaluation(&row, outcome, audience)?);
         }
     }
     Ok(Page {
@@ -476,7 +476,16 @@ pub async fn page(
     })
 }
 
-fn evaluation(row: &ChainRow, outcome: Option<String>) -> Result<Value, DbError> {
+fn evaluation(
+    row: &ChainRow,
+    outcome: Option<String>,
+    audience: &ExportAudience,
+) -> Result<Value, DbError> {
+    let stored = Weights::from_stored(&row.weights);
+    let weights = match audience {
+        ExportAudience::Candidate(_) => stored.candidate_view(),
+        ExportAudience::Staff(_) => stored,
+    };
     let mut evaluation = json!({
         "id": row.id,
         "purpose": row.purpose,
@@ -485,7 +494,7 @@ fn evaluation(row: &ChainRow, outcome: Option<String>) -> Result<Value, DbError>
         "provider": row.provider,
         "model": row.model,
         "prompt_version": row.prompt_version,
-        "weights": Weights::from_stored(&row.weights),
+        "weights": weights,
         "occurred_at": repo::from_micros(row.occurred_at_micros).to_string(),
     });
     if let Some(outcome) = outcome {

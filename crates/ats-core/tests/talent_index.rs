@@ -68,6 +68,19 @@ async fn world() -> World {
 }
 
 async fn world_with(fake: FakeProvider, secret_keys: Option<Arc<SecretKeys>>) -> World {
+    world_limited(fake, secret_keys, u32::MAX, u64::MAX / 4)
+        .await
+        .0
+}
+
+/// A world with the AI limits of the gateway, and the usage it records.
+async fn world_limited(
+    fake: FakeProvider,
+    secret_keys: Option<Arc<SecretKeys>>,
+    rate_per_minute: u32,
+    monthly_token_budget: u64,
+) -> (World, Arc<InMemoryUsageStore>) {
+    let usage = Arc::new(InMemoryUsageStore::default());
     let test_db = TestDatabase::create().await;
     let pool = db::connect(&test_db.settings()).await.expect("connect");
     db::migrate(&pool).await.expect("migrate");
@@ -98,18 +111,13 @@ async fn world_with(fake: FakeProvider, secret_keys: Option<Arc<SecretKeys>>) ->
             .with_fallback(CredentialsFallback::Env, env),
     );
     let settings = GatewaySettings {
-        rate_per_minute: u32::MAX,
-        monthly_token_budget: u64::MAX / 4,
+        rate_per_minute,
+        monthly_token_budget,
         ..GatewaySettings::default()
     };
-    let gateway = LlmGateway::new(
-        settings,
-        credentials.clone(),
-        Arc::new(InMemoryUsageStore::default()),
-        clock.clone(),
-    )
-    .with_provider(fake.clone())
-    .with_authorization_pool(pool.clone());
+    let gateway = LlmGateway::new(settings, credentials.clone(), usage.clone(), clock.clone())
+        .with_provider(fake.clone())
+        .with_authorization_pool(pool.clone());
     let jobs = TalentJobs {
         pool: pool.clone(),
         keys: testing::digest_keys(),
@@ -134,7 +142,7 @@ async fn world_with(fake: FakeProvider, secret_keys: Option<Arc<SecretKeys>>) ->
         jobs,
     };
     w.parse().await;
-    w
+    (w, usage)
 }
 
 impl World {
@@ -183,6 +191,13 @@ impl World {
         .expect("a parse");
         tx.commit().await.expect("commit");
         parse
+    }
+
+    /// The backfill of the organization, with its refreshes spread and done.
+    async fn finish_backfill(&self) {
+        self.jobs.start_backfills().await.expect("start");
+        self.backfill().await;
+        self.clock.advance(Duration::from_secs(60));
     }
 
     async fn maintain(&self) {
@@ -711,6 +726,7 @@ async fn the_repair_refreshes_a_missing_embedding_and_purges_an_ended_grant() {
     let w = world().await;
     w.join_pool().await;
     w.refresh().await;
+    w.finish_backfill().await;
     let mut raw = w.raw().await;
     sqlx::query("DELETE FROM talent_profile_embeddings")
         .execute(&mut *raw)
@@ -1171,4 +1187,380 @@ async fn a_backfill_enqueues_one_batch_at_a_time_and_resumes_a_stale_claim() {
         .await,
         1
     );
+}
+
+const UNEMBEDDABLE: &str = r#"{"version":1,"positions":[],"skills":[]}"#;
+
+/// Copies the world's candidate `copies` times, each with a parse and a profile without an
+/// embedding, the profiles one second apart from `oldest_seconds_ago`.
+async fn seed_profiles(w: &World, copies: i32) {
+    let mut tx = w.raw().await;
+    sqlx::query(
+        "CREATE TEMP TABLE seeded ON COMMIT DROP AS
+         SELECT n, gen_random_uuid() AS candidate, gen_random_uuid() AS document,
+             gen_random_uuid() AS parse, gen_random_uuid() AS profile
+         FROM generate_series(1, $1) n",
+    )
+    .bind(copies)
+    .execute(&mut *tx)
+    .await
+    .expect("the IDs");
+    for (table, template, changes) in [
+        (
+            "candidates",
+            "(SELECT * FROM candidates WHERE id = '{of}')",
+            "'id', s.candidate, 'email', s.candidate || '@acme.test'",
+        ),
+        (
+            "candidate_documents",
+            "(SELECT * FROM candidate_documents WHERE candidate_id = '{of}' LIMIT 1)",
+            "'id', s.document, 'candidate_id', s.candidate, 'object_key', 'key/' || s.document",
+        ),
+        (
+            "resume_parses",
+            "(SELECT * FROM resume_parses WHERE candidate_id = '{of}' LIMIT 1)",
+            "'id', s.parse, 'candidate_id', s.candidate, 'document_id', s.document",
+        ),
+    ] {
+        // Generated columns cannot be written.
+        let columns: String = sqlx::query_scalar(
+            "SELECT string_agg(quote_ident(column_name), ', ') FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name = $1
+               AND is_generated = 'NEVER'",
+        )
+        .bind(table)
+        .fetch_one(&mut *tx)
+        .await
+        .expect("the columns");
+        let template = template.replace("{of}", &w.candidate.as_uuid().to_string());
+        let picked = columns.replace(", ", ", copied.");
+        sqlx::query(&format!(
+            "INSERT INTO {table} ({columns})
+             SELECT copied.{picked} FROM {template} t, seeded s,
+                 LATERAL jsonb_populate_record(NULL::{table}, to_jsonb(t) || jsonb_build_object({changes})) copied"
+        ))
+        .execute(&mut *tx)
+        .await
+        .expect("copy the rows");
+    }
+    for statement in [
+        "INSERT INTO talent_profiles (id, organization_id, business_unit_id, candidate_id,
+             resume_parse_id, ai_scoring_grant_id, talent_pool_grant_id, text_config,
+             search_document, skill_keys, experience_months, index_version, built_from_digest,
+             refreshed_at)
+         SELECT s.profile, c.organization_id, c.business_unit_id, s.candidate, s.parse,
+             gen_random_uuid(), gen_random_uuid(), 'simple', ''::tsvector, '{}', 0, 1,
+             sha256('seeded'), now() - make_interval(days => 1)
+         FROM seeded s JOIN candidates c ON c.id = s.candidate",
+    ] {
+        sqlx::query(statement)
+            .execute(&mut *tx)
+            .await
+            .expect("seed");
+    }
+    tx.commit().await.expect("commit");
+}
+
+/// The delays of the pending tasks of `queue`, shortest first.
+async fn delays(w: &World, queue: &str) -> Vec<Duration> {
+    let micros: Vec<i64> = sqlx::query_scalar(
+        "SELECT (extract(epoch FROM delay) * 1000000)::bigint FROM underway.task
+         WHERE task_queue_name = $1 ORDER BY 1",
+    )
+    .bind(queue)
+    .fetch_all(&w.pool)
+    .await
+    .expect("the delays");
+    micros
+        .into_iter()
+        .map(|m| Duration::from_micros(u64::try_from(m).expect("a delay")))
+        .collect()
+}
+
+async fn take_tasks(w: &World) {
+    sqlx::query("DELETE FROM underway.task")
+        .execute(&w.pool)
+        .await
+        .expect("take the tasks");
+}
+
+/// No minute holds more than `limit` of the times, which are sorted.
+fn assert_paced(times: &[Duration], limit: usize) {
+    for window in times.windows(limit + 1) {
+        assert!(
+            window[limit] - window[0] >= Duration::from_secs(60),
+            "more than {limit} refreshes in the minute from {:?}",
+            window[0]
+        );
+    }
+}
+
+async fn paced_world(rate: u32) -> World {
+    let (w, _) = world_limited(FakeProvider::new(), None, rate, u64::MAX / 4).await;
+    w.join_pool().await;
+    w
+}
+
+/// Runs a backfill to its end and returns when each refresh is scheduled.
+async fn backfill_schedule(w: &World) -> Vec<Duration> {
+    take_tasks(w).await;
+    w.jobs.start_backfills().await.expect("start");
+    let (mut at, mut times, mut after) = (Duration::ZERO, Vec::new(), None);
+    loop {
+        take_tasks(w).await;
+        w.jobs
+            .backfill(BackfillInput {
+                organization_id: w.org.as_uuid(),
+                index_version: INDEX_VERSION,
+                after,
+            })
+            .await
+            .expect("backfill");
+        times.extend(delays(w, REFRESH_QUEUE).await.into_iter().map(|d| at + d));
+        let Some(next) = delays(w, BACKFILL_QUEUE).await.first().copied() else {
+            times.sort();
+            return times;
+        };
+        at += next;
+        w.clock.advance(next);
+        after = Some(
+            w.single_id("SELECT cursor FROM talent_index_state WHERE cursor IS NOT NULL")
+                .await,
+        );
+    }
+}
+
+async fn join_copies(w: &World, copies: i32) {
+    seed_profiles(w, copies).await;
+    let others: Vec<Uuid> = {
+        let mut tx = w.raw().await;
+        sqlx::query_scalar("SELECT id FROM candidates WHERE id <> $1")
+            .bind(w.candidate.as_uuid())
+            .fetch_all(&mut *tx)
+            .await
+            .expect("the copies")
+    };
+    for id in others {
+        append_consent(
+            &w.pool,
+            w.org,
+            w.unit,
+            CandidateId::from_uuid(id),
+            Purpose::TalentPool,
+            ConsentAction::Granted,
+            1,
+            Some(start() + SignedDuration::from_hours(24 * 365)),
+            w.clock.now(),
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn a_backfill_takes_at_most_half_of_the_rate_limit() {
+    let w = paced_world(60).await;
+    join_copies(&w, 249).await;
+
+    let times = backfill_schedule(&w).await;
+
+    assert_eq!(times.len(), 250);
+    assert_paced(&times, 30);
+}
+
+#[tokio::test]
+async fn a_rate_limit_of_one_paces_one_refresh_a_minute() {
+    let w = paced_world(1).await;
+    join_copies(&w, 2).await;
+
+    let times = backfill_schedule(&w).await;
+
+    assert_eq!(times.len(), 3);
+    assert_paced(&times, 1);
+}
+
+#[tokio::test]
+async fn without_an_embedding_configuration_a_batch_is_not_spread() {
+    let mut w = paced_world(60).await;
+    w.jobs.ai = None;
+    join_copies(&w, 200).await;
+    take_tasks(&w).await;
+    w.jobs.start_backfills().await.expect("start");
+    take_tasks(&w).await;
+
+    w.backfill().await;
+
+    let refreshes = delays(&w, REFRESH_QUEUE).await;
+    assert_eq!(refreshes, vec![Duration::ZERO; 200]);
+    assert_eq!(delays(&w, BACKFILL_QUEUE).await, vec![BACKFILL_DELAY]);
+}
+
+#[tokio::test]
+async fn a_repair_is_paced_for_each_organization_on_its_own() {
+    let mut w = paced_world(60).await;
+    w.finish_backfill().await;
+    seed_profiles(&w, 2_000).await;
+    let first = w.org;
+
+    let (org, unit) = testing::create_organization(&w.pool, "globex").await;
+    w.owner = testing::insert_user(&w.pool, org, "owner@globex.test", OrgRole::Owner, None).await;
+    (w.org, w.unit) = (org, unit);
+    w.candidate = testing::insert_candidate(
+        &w.pool,
+        org,
+        unit,
+        w.owner,
+        "Bo Lima",
+        "bo@globex.test",
+        start(),
+    )
+    .await;
+    w.parse().await;
+    w.join_pool().await;
+    w.finish_backfill().await;
+    seed_profiles(&w, 100).await;
+    take_tasks(&w).await;
+
+    w.maintain().await;
+    w.org = first;
+    w.maintain().await;
+
+    for (organization, profiles) in [(first, 2_000), (org, 100)] {
+        let micros: Vec<i64> = sqlx::query_scalar(
+            "SELECT (extract(epoch FROM delay) * 1000000)::bigint FROM underway.task
+             WHERE task_queue_name = $1 AND input->'step_input'->>'organization_id' = $2
+             ORDER BY 1",
+        )
+        .bind(REFRESH_QUEUE)
+        .bind(organization.as_uuid().to_string())
+        .fetch_all(&w.pool)
+        .await
+        .expect("the delays");
+        let times: Vec<Duration> = micros
+            .into_iter()
+            .map(|m| Duration::from_micros(u64::try_from(m).expect("a delay")))
+            .collect();
+        assert_eq!(times.len(), profiles);
+        assert_eq!(times.first(), Some(&Duration::ZERO));
+        assert_paced(&times, 30);
+    }
+}
+
+#[tokio::test]
+async fn a_repair_enqueues_no_refresh_before_the_backfill_is_done_but_still_purges() {
+    let w = paced_world(60).await;
+    seed_profiles(&w, 40).await;
+    w.jobs.start_backfills().await.expect("start");
+    take_tasks(&w).await;
+
+    w.maintain().await;
+    assert_eq!(w.tasks(REFRESH_QUEUE).await, 0);
+    assert_eq!(w.tasks(PURGE_QUEUE).await, 40);
+
+    // The last batch is marked, but its refresh is still spread.
+    w.backfill().await;
+    take_tasks(&w).await;
+    w.maintain().await;
+    assert_eq!(w.tasks(REFRESH_QUEUE).await, 0);
+
+    w.clock.advance(Duration::from_secs(60));
+    w.maintain().await;
+    assert_eq!(w.tasks(REFRESH_QUEUE).await, 40);
+}
+
+#[tokio::test]
+async fn profiles_without_embeddable_text_do_not_block_the_repair_of_the_others() {
+    let mut w = world().await;
+    w.jobs.repair_batch = 2;
+    w.join_pool().await;
+    w.finish_backfill().await;
+    let grant = w
+        .single_id("SELECT id FROM privacy_consents WHERE purpose = 'ai_scoring'")
+        .await;
+    w.insert_parse(grant, UNEMBEDDABLE).await;
+    w.refresh().await;
+    assert_eq!((w.profiles().await, w.embeddings().await), (1, 0));
+    for email in ["bo@acme.test", "cy@acme.test"] {
+        w.candidate =
+            testing::insert_candidate(&w.pool, w.org, w.unit, w.owner, "Bo Lima", email, start())
+                .await;
+        let grant = w.consent(Purpose::AiScoring, ConsentAction::Granted).await;
+        let last = email.starts_with("cy");
+        w.insert_parse(grant, if last { PARSED } else { UNEMBEDDABLE })
+            .await;
+        w.join_pool().await;
+        // Each profile is strictly younger than the ones before it.
+        w.clock.advance(Duration::from_secs(1));
+        w.refresh().await;
+    }
+    let third = w.candidate;
+    let mut raw = w.raw().await;
+    sqlx::query("DELETE FROM talent_profile_embeddings")
+        .execute(&mut *raw)
+        .await
+        .expect("lose the embedding");
+    raw.commit().await.expect("commit");
+
+    let mut enqueued = Vec::new();
+    for _ in 0..2 {
+        take_tasks(&w).await;
+        w.clock.advance(Duration::from_secs(24 * 3600));
+        w.maintain().await;
+        let batch: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT (input->'step_input'->>'candidate_id')::uuid FROM underway.task
+             WHERE task_queue_name = $1",
+        )
+        .bind(REFRESH_QUEUE)
+        .fetch_all(&w.pool)
+        .await
+        .expect("the batch");
+        for id in &batch {
+            w.candidate = CandidateId::from_uuid(*id);
+            w.refresh().await;
+        }
+        enqueued.extend(batch);
+    }
+
+    assert!(enqueued.contains(&third.as_uuid()));
+}
+
+#[tokio::test]
+async fn a_refresh_the_rate_limit_refused_is_enqueued_again_after_the_window() {
+    let (w, usage) = world_limited(FakeProvider::new(), None, 1, u64::MAX / 4).await;
+    w.join_pool().await;
+    // Another AI call of the organization takes the minute's only slot.
+    use ats_core::ai::UsageStore as _;
+    let (window, _) = ats_core::ai::usage::rate_window(w.clock.now());
+    assert!(
+        usage
+            .take_rate_slot(w.org.as_uuid(), window, 1)
+            .await
+            .expect("a slot")
+    );
+    take_tasks(&w).await;
+
+    w.refresh().await;
+
+    assert_eq!((w.profiles().await, w.embeddings().await), (1, 0));
+    assert_eq!(w.count(AUDIT_ROWS).await, 0);
+    assert!(usage.records().is_empty());
+    let pending = delays(&w, REFRESH_QUEUE).await;
+    assert_eq!(pending.len(), 1);
+    let retry_after = Duration::from_secs(60 - (w.clock.now().as_second() % 60) as u64);
+    assert!(pending[0] >= retry_after && pending[0] <= retry_after + Duration::from_secs(60));
+
+    w.clock.advance(pending[0]);
+    w.refresh().await;
+    assert_eq!(w.embeddings().await, 1);
+}
+
+#[tokio::test]
+async fn a_refresh_the_budget_refused_is_left_to_the_repair() {
+    let (w, _) = world_limited(FakeProvider::new(), None, 60, 0).await;
+    w.join_pool().await;
+    take_tasks(&w).await;
+
+    w.refresh().await;
+
+    assert_eq!((w.profiles().await, w.embeddings().await), (1, 0));
+    assert_eq!(w.tasks(REFRESH_QUEUE).await, 0);
 }

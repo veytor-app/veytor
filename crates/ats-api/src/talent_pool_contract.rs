@@ -318,10 +318,10 @@ pub struct DesiredPay {
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct JobPreferences {
-    #[serde(default)]
+    // Both members are required: a write replaces the object, so a missing one would erase data.
+    #[serde(deserialize_with = "Option::deserialize")]
     #[schema(required = true)]
     pub desired_pay: Option<DesiredPay>,
-    #[serde(default)]
     #[schema(required = true, max_items = 10)]
     pub contract_types: Vec<String>,
 }
@@ -358,44 +358,6 @@ pub struct RediscoverySuggestion {
 }
 
 #[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/talent-pool/search", tag = "talent-pool",
-    operation_id = "searchTalentPool",
-    description = "Talent pool contract preview. User session only. Requires candidates.pii.read.",
-    params(("business_unit_id" = String, Path, format = "uuid")),
-    request_body = TalentSearchRequest,
-    responses(
-        (status = 200, description = "Success.", body = TalentSearchResult),
-        (status = 400, description = "A cursor that does not open.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 429, description = "Rate limited.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Retryable: service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn search_talent_pool() {}
-
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/talent-pool/lookup", tag = "talent-pool",
-    operation_id = "lookupTalentByKey",
-    description = "Talent pool contract preview. User session only. Requires candidates.pii.read.",
-    params(("business_unit_id" = String, Path, format = "uuid")),
-    request_body = TalentKeyLookup,
-    responses(
-        (status = 200, description = "Success.", body = TalentKeyLookupResult),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 429, description = "Rate limited.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn lookup_talent_by_key() {}
-
-#[utoipa::path(
     post, path = "/v1/business-units/{business_unit_id}/talent-pool/natural-search", tag = "talent-pool",
     operation_id = "searchTalentPoolInPlainWords",
     description = "Talent pool contract preview. User session only. Requires candidates.pii.read.",
@@ -420,11 +382,7 @@ fn search_talent_pool_in_plain_words() {}
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(
-        search_talent_pool,
-        lookup_talent_by_key,
-        search_talent_pool_in_plain_words
-    ),
+    paths(search_talent_pool_in_plain_words),
     components(schemas(
         StructuredSearchFilter,
         TalentSearchResult,
@@ -452,4 +410,16 @@ pub(crate) fn add_to(document: &mut utoipa::openapi::OpenApi) {
         }
     }
     document.merge(preview);
+}
+
+impl From<ats_core::candidates::identity::KeyKind> for TalentKeyKind {
+    fn from(kind: ats_core::candidates::identity::KeyKind) -> Self {
+        use ats_core::candidates::identity::KeyKind;
+        match kind {
+            KeyKind::Email => Self::Email,
+            KeyKind::Phone => Self::Phone,
+            KeyKind::TaxId => Self::TaxId,
+            KeyKind::LinkedinUrl => Self::LinkedinUrl,
+        }
+    }
 }

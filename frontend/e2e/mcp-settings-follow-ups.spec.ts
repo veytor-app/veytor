@@ -69,6 +69,39 @@ async function deleteEndpoint(page: Page, url: string): Promise<void> {
   await expect(endpoint).toHaveCount(0);
 }
 
+test("a delete whose answer was lost stays reported after its row is gone", async ({
+  account,
+  app,
+  page,
+}, testInfo) => {
+  const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+  try {
+    await openAsNewAdmin(app, owner);
+    await redact(page, ENDPOINTS, "secret");
+    const url = `http://127.0.0.1:9/lost-delete-${randomUUID()}`;
+    await createEndpoint(page, url);
+    const endpoint = page.getByTestId("webhook-endpoint").filter({ hasText: url });
+    // The API stores the delete; its answer never reaches the page.
+    await page.route(/\/v1\/webhook-endpoints\/[0-9a-f-]{36}$/, async (route) => {
+      if (route.request().method() !== "DELETE") return route.fallback();
+      app.monitor.expectFailedRequest(route.request().url());
+      await route.fetch();
+      await route.abort();
+    });
+    await endpoint.getByTestId("webhook-delete").click();
+    await page.getByTestId("webhook-delete-dialog-confirm").click();
+    await expect(endpoint).toHaveCount(0);
+    await expect(page.getByTestId("webhook-delete-unconfirmed")).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("webhook-delete-unconfirmed.png") });
+    const dismiss = page.getByRole("button", { name: app.t("settings.webhooks.delete.dismiss") });
+    await dismiss.press("Enter");
+    await expect(page.getByTestId("webhook-delete-unconfirmed")).toHaveCount(0);
+    await expect(page.getByTestId("webhook-create-open")).toBeFocused();
+  } finally {
+    await owner.dispose();
+  }
+});
+
 test("a create submitted offline is not sent again after reconnect", async ({ account, app, page, context }) => {
   const origin = app.monitor.appOrigin;
   const owner = await OwnerApi.signIn(origin, account);
