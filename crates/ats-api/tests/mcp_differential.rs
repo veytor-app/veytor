@@ -1,14 +1,18 @@
 //! MCP spec §9 S3 item 5 (§10): the same sequence of operations through REST, with each person's
 //! session, and through `/mcp`, with each person's key, on two organizations built alike, gives
-//! the same outcome at every step and the same rows at the end.
+//! the same outcome at every step and the same rows at the end. A talent pool search, which
+//! changes no domain row, must also find the same page through both doors.
 //!
 //! **The declared projection:** the rows of `jobs`, `job_openings`, `job_approvals`,
 //! `applications`, `stage_transitions`, `stage_automation_runs`, and the `audit_logs` rows of the
-//! operations themselves (`job.*` and `application.stage_moved`), with the IDs the test knows
+//! operations themselves (`job.*`, `application.stage_moved` and `talent_pool.searched`), the
+//! AI audit entries of the searches without their salted digests and chain, with the IDs the test knows
 //! replaced by their names, other IDs and every timestamp blanked, and how the caller came
 //! (`via`, `via_api_key_id`, `confirmed_proposal_id`) removed. That evidence is asserted apart.
 
 mod common;
+#[path = "../../ats-core/tests/talent_world/mod.rs"]
+mod talent_world;
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -24,9 +28,23 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use common::mcp::{PASSWORD, new_key, tool};
-use common::{AuthApp, TestResponse, call, session_for};
+use common::{AuthApp, TestResponse, call, session_for, start_time};
+use talent_world::{Profile, World};
 
-const TABLES: [&str; 7] = [
+/// What the AI audit entry of a search says about the call, without its digests and chain.
+const AI_COLUMNS: [&str; 9] = [
+    "candidate_id",
+    "purpose",
+    "feature",
+    "llm_purpose",
+    "provider",
+    "model",
+    "prompt_version",
+    "weights",
+    "actor",
+];
+
+const TABLES: [&str; 8] = [
     "jobs",
     "job_openings",
     "job_approvals",
@@ -34,6 +52,7 @@ const TABLES: [&str; 7] = [
     "stage_transitions",
     "stage_automation_runs",
     "audit_logs",
+    "ai_scoring_audit_logs",
 ];
 
 /// Recruits: creates and submits jobs, moves applications, and may not approve.
@@ -51,6 +70,15 @@ enum Draft {
     TitleOnly,
     EmptyTitle,
     UnknownMember,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Query {
+    Text,
+    Filtered,
+    Empty,
+    Blocked,
+    ForgedCursor,
 }
 
 #[derive(Debug, Clone)]
@@ -76,6 +104,14 @@ enum Step {
         approve: bool,
         comment: Option<bool>,
         unknown_approval: bool,
+    },
+    /// Not a mutation: it leaves audit rows.
+    Search {
+        actor: usize,
+        query: Query,
+        limit: u32,
+        /// Ask with the cursor of the door's previous page.
+        next: bool,
     },
     /// Not a mutation: it leaves the MCP-only audit row.
     Dossier {
@@ -106,6 +142,18 @@ fn step() -> impl Strategy<Value = Step> {
         ).prop_map(|(manager, job, approve, comment, unknown_approval)| Step::Decide {
             actor: usize::from(manager), job, approve, comment, unknown_approval,
         }),
+        2 => (
+            actor.clone(),
+            prop_oneof![
+                4 => Just(Query::Text),
+                2 => Just(Query::Filtered),
+                1 => Just(Query::Empty),
+                1 => Just(Query::Blocked),
+                1 => Just(Query::ForgedCursor),
+            ],
+            1..4u32,
+            any::<bool>(),
+        ).prop_map(|(actor, query, limit, next)| Step::Search { actor, query, limit, next }),
         1 => (actor, 0..8usize)
             .prop_map(|(actor, application)| Step::Dossier { actor, application }),
     ]
@@ -138,6 +186,10 @@ struct Side {
     applications: Vec<Application>,
     /// Per seeded job, its stages that a key may enter.
     stages: Vec<Vec<String>>,
+    /// The `next_cursor` of the latest search that had one.
+    cursor: Option<String>,
+    /// Every page a search found, without its cursor.
+    found: Vec<Value>,
     /// The IDs that have a counterpart on the other side.
     names: HashMap<String, String>,
 }
@@ -289,6 +341,8 @@ impl Side {
             jobs: Vec::new(),
             applications: Vec::new(),
             stages: Vec::new(),
+            cursor: None,
+            found: Vec::new(),
             names,
         };
 
@@ -351,6 +405,27 @@ impl Side {
             side.name(&candidate, format!("candidate-{number}"));
             side.name(&id, format!("application-{number}"));
             side.applications.push(Application { id, candidate, job });
+        }
+
+        // The talent pool. Each profile ranks apart, so that no tie is broken by a random ID.
+        let owner = ats_core::ids::UserId::new();
+        let world = World::attach(app.pool.clone(), org, unit, owner, start_time());
+        for (number, words) in [
+            "engineer",
+            "engineer engineer",
+            "engineer engineer engineer",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let months = 12 * (i32::try_from(number).unwrap() + 1);
+            let profile = Profile {
+                words,
+                months,
+                ..Profile::default()
+            };
+            let candidate = world.profile(profile).await;
+            side.name(&candidate.as_uuid().to_string(), format!("talent-{number}"));
         }
         side
     }
@@ -481,6 +556,63 @@ impl Side {
                 }
                 outcome
             }
+            Step::Search {
+                actor,
+                query,
+                limit,
+                next,
+            } => {
+                let mut body = match query {
+                    Query::Text => json!({ "semantic_text": "engineer", "filter": {} }),
+                    Query::Filtered => json!({
+                        "semantic_text": "engineer",
+                        "filter": { "experience": { "max_years": 2 } },
+                    }),
+                    Query::Empty => json!({ "semantic_text": "", "filter": {} }),
+                    Query::Blocked => json!({ "semantic_text": "male only", "filter": {} }),
+                    Query::ForgedCursor => json!({
+                        "semantic_text": "engineer", "filter": {}, "cursor": "forged",
+                    }),
+                };
+                body["limit"] = json!(limit);
+                if next
+                    && body["cursor"].is_null()
+                    && let Some(cursor) = &self.cursor
+                {
+                    body["cursor"] = json!(cursor);
+                }
+                let (outcome, mut page) = match self.door {
+                    Door::Rest => {
+                        let suffix = "/talent-pool/search";
+                        let response = self.send(app, actor, "POST", suffix, Some(body)).await;
+                        (rest(&response), response.json())
+                    }
+                    Door::Mcp => {
+                        let result = self.tool(app, actor, "ats_search_talent_pool", body).await;
+                        (mcp(&result), result["structuredContent"].clone())
+                    }
+                };
+                if outcome.is_none() {
+                    let cursor = page.as_object_mut().unwrap().remove("next_cursor");
+                    if let Some(Value::String(cursor)) = cursor {
+                        self.cursor = Some(cursor);
+                    }
+                    if page["items"]
+                        .as_array()
+                        .is_some_and(|items| !items.is_empty())
+                    {
+                        seen.searches.set(seen.searches.get() + 1);
+                    }
+                    // The fixture draws each profile's address at random.
+                    for item in page["items"].as_array_mut().unwrap() {
+                        assert!(item["candidate"]["email"].is_string(), "{item}");
+                        item["candidate"]["email"] = json!("<email>");
+                    }
+                    self.project(&mut page);
+                    self.found.push(page);
+                }
+                outcome
+            }
             Step::Dossier { actor, application } => {
                 let application = &self.applications[application % self.applications.len()];
                 let candidate = application.candidate.clone();
@@ -523,9 +655,17 @@ impl Side {
             for mut row in self.rows(app, table).await {
                 if table == "audit_logs" {
                     let action = row["action"].as_str().unwrap();
-                    if !(action.starts_with("job.") || action == "application.stage_moved") {
+                    if !(action.starts_with("job.")
+                        || action == "application.stage_moved"
+                        || action == "talent_pool.searched")
+                    {
                         continue;
                     }
+                }
+                if table == "ai_scoring_audit_logs" {
+                    row.as_object_mut()
+                        .unwrap()
+                        .retain(|column, _| AI_COLUMNS.contains(&column.as_str()));
                 }
                 self.project(&mut row);
                 projected.push(format!("{table} {row}"));
@@ -567,6 +707,8 @@ struct Seen {
     proposals: Cell<usize>,
     confirmed: Cell<usize>,
     dossiers: Cell<usize>,
+    /// Searches that found someone.
+    searches: Cell<usize>,
 }
 
 /// The MCP-only evidence of one side: proposals created, decisions that name their proposal, and
@@ -601,6 +743,7 @@ fn rest_and_mcp_have_the_same_effect() {
                     let actual = by_mcp.run(&app, step, &seen).await;
                     prop_assert_eq!(actual, expected, "step {} {:?}", number, step);
                 }
+                prop_assert_eq!(&by_mcp.found, &by_rest.found);
                 prop_assert_eq!(
                     by_mcp.projection(&app).await,
                     by_rest.projection(&app).await
@@ -621,6 +764,9 @@ fn rest_and_mcp_have_the_same_effect() {
                 total
                     .dossiers
                     .set(total.dossiers.get() + seen.dossiers.get());
+                total
+                    .searches
+                    .set(total.searches.get() + seen.searches.get());
                 Ok(())
             })
         })
@@ -629,4 +775,5 @@ fn rest_and_mcp_have_the_same_effect() {
     assert!(total.moves.get() > 0, "no move succeeded");
     assert!(total.confirmed.get() > 0, "no decision was confirmed");
     assert!(total.dossiers.get() > 0, "no dossier was read");
+    assert!(total.searches.get() > 0, "no search found anyone");
 }
