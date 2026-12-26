@@ -636,6 +636,48 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
       await expect(rows.first()).toBeFocused();
     });
 
+    await test.step('"Load more" after a failed read does not lose the focus that follows the row', async () => {
+      await page.unrouteAll({ behavior: "wait" });
+      const now = await page.evaluate(() => Date.now());
+      const mine = proposal(now + 86_400_000);
+      const other = proposal(now + 86_400_000);
+      // On the second page, and the first to expire: its expiry is what reads the list again.
+      const later = proposal(now + 600_000);
+      let removed = false;
+      let failures = 1;
+      await page.route(listed, (route) => {
+        if (asksExpired(route.request().url())) return route.fulfill({ json: { items: [], next_cursor: null } });
+        if (route.request().url().includes("cursor=next"))
+          return route.fulfill({ json: { items: [later], next_cursor: null } });
+        if (removed && failures > 0) {
+          failures -= 1;
+          return route.fulfill({ status: 422, json: { status: 422 } });
+        }
+        return route.fulfill({ json: { items: removed ? [other] : [mine, other], next_cursor: "next" } });
+      });
+      await page.route(`**/v1/me/gate-proposals/${mine.id}`, async (route) => {
+        removed = true;
+        await route.fulfill({ status: 204 });
+      });
+      app.monitor.expectErrorResponse({
+        url: new URL("v1/me/gate-proposals", app.monitor.apiBase).toString(),
+        status: 422,
+      });
+      await page.reload();
+      await expect(rows).toHaveCount(2);
+      await rows.first().getByTestId("mcp-decision-cancel").press("Enter");
+      await expect(page.getByTestId("mcp-decisions-error")).toBeVisible();
+      await page.getByTestId("mcp-decisions-more").press("Enter");
+      await expect(rows).toHaveCount(3);
+      await expect(page.getByTestId("mcp-decisions-error")).toHaveCount(0);
+      failures = 1;
+      await page.clock.fastForward(601_000);
+      await expect(page.getByTestId("mcp-decisions-error")).toBeVisible();
+      await page.getByTestId("mcp-decisions-error-retry").press("Enter");
+      await expect(rows).toHaveCount(2);
+      await expect(rows.first()).toBeFocused();
+    });
+
     await test.step("a failed read at an expiry is followed by another one", async () => {
       await page.unrouteAll({ behavior: "wait" });
       const expiring = proposal((await page.evaluate(() => Date.now())) + 600_000);

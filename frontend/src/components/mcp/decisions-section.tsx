@@ -84,9 +84,9 @@ export function DecisionsSection() {
   const decided = useRef(new Set<string>());
   const shown = useRef<GateProposal[]>([]);
 
-  // The row this view last answered, where it was, and when the list had last been read: focus moves
-  // on from there once the row is gone.
-  const answered = useRef<{ id: string; index: number; readAt: number } | null>(null);
+  // The row this view last answered, where it was, and the pages and time of the last read: focus
+  // moves on from there once the row is gone.
+  const answered = useRef<{ id: string; index: number; pages: number; readAt: number } | null>(null);
   const list = useRef<HTMLUListElement>(null);
 
   const notify = useCallback(
@@ -169,8 +169,11 @@ export function DecisionsSection() {
     if (!target) return;
     if (items.some((item) => item.id === target.id)) {
       // A read that succeeded since the answer kept the row: a later departure must not move focus.
-      // A read that failed or never ran says nothing about the row.
-      if (proposals.dataUpdatedAt > target.readAt) answered.current = null;
+      // A read that failed or never ran says nothing about the row, and nor does "Load more", which
+      // only adds a page.
+      const pages = proposals.data?.pages.length ?? 0;
+      if (pages > target.pages) Object.assign(target, { pages, readAt: proposals.dataUpdatedAt });
+      else if (proposals.dataUpdatedAt > target.readAt) answered.current = null;
       return;
     }
     if (confirm) return;
@@ -235,7 +238,12 @@ export function DecisionsSection() {
               decided={decided.current}
               answering={() => {
                 const read = queryClient.getQueryState(gateProposalsQueryOptions().queryKey);
-                answered.current = { id: proposal.id, index, readAt: read?.dataUpdatedAt ?? 0 };
+                answered.current = {
+                  id: proposal.id,
+                  index,
+                  pages: read?.data?.pages.length ?? 0,
+                  readAt: read?.dataUpdatedAt ?? 0,
+                };
               }}
             />
           ))}
