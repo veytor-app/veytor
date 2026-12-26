@@ -24,6 +24,7 @@ use std::sync::Arc;
 use ats_core::ai::{Clock, PgUsageStore, SystemClock};
 use ats_core::candidates::identity::{DigestKeys, KeyError};
 use ats_core::fast_apply::delivery::ConfirmationMail;
+use ats_core::portal::email_intents::{self, Confirmations};
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::{
     self as privacy_jobs, DEFAULT_RETENTION_SWEEP_SCHEDULE, DELETE_DUE_OBJECTS_JOB,
@@ -215,23 +216,41 @@ pub const PIPELINE_EVENTS_SWEEP_SCHEDULE: &str = "0 * * * * *[UTC]";
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SweepPipelineEvents {}
 
-/// The [`PIPELINE_EVENTS_SWEEP_JOB`] job: runs [`ats_core::pipeline::events::sweep`].
+/// The [`PIPELINE_EVENTS_SWEEP_JOB`] job: runs [`ats_core::pipeline::events::sweep`], then
+/// [`ats_core::portal::email_intents::sweep`], which shares its every-minute schedule so that it
+/// holds no connections of its own.
 pub type SweepPipelineEventsJob = Job<SweepPipelineEvents, ()>;
 
-/// Builds [`PIPELINE_EVENTS_SWEEP_JOB`] on `pool`.
+/// Builds [`PIPELINE_EVENTS_SWEEP_JOB`] on `pool`. `notices` is what confirmations still owed
+/// are sent with: without it they wait.
 pub async fn sweep_pipeline_events_job(
     pool: PgPool,
+    clock: Arc<dyn Clock>,
+    notices: Option<Dispatcher>,
 ) -> Result<SweepPipelineEventsJob, WorkerError> {
     let sweep_pool = pool.clone();
     Ok(Job::builder()
         .step(move |_cx, SweepPipelineEvents {}| {
             let pool = sweep_pool.clone();
+            let (clock, notices) = (clock.clone(), notices.clone());
             async move {
                 ats_core::pipeline::events::sweep(&pool)
                     .await
                     .map_err(|_| {
                         underway::task::Error::Retryable(
                             "sweeping pipeline events failed".to_owned(),
+                        )
+                    })?;
+                let confirmations = notices.as_ref().map(|notices| Confirmations {
+                    keys: &notices.keys,
+                    sender: notices.sender.as_ref(),
+                    public_origin: &notices.public_origin,
+                });
+                email_intents::sweep(&pool, confirmations.as_ref(), clock.now())
+                    .await
+                    .map_err(|_| {
+                        underway::task::Error::Retryable(
+                            "settling portal email intents failed".to_owned(),
                         )
                     })?;
                 To::done()
@@ -539,7 +558,12 @@ impl Workers {
         purge_rate_windows
             .schedule(&schedule, &PurgeRateWindows {})
             .await?;
-        let pipeline_events_sweep = sweep_pipeline_events_job(pool.clone()).await?;
+        let pipeline_events_sweep = sweep_pipeline_events_job(
+            pool.clone(),
+            settings.clock.clone(),
+            settings.notice_dispatcher.clone(),
+        )
+        .await?;
         let every_minute: ZonedSchedule = PIPELINE_EVENTS_SWEEP_SCHEDULE
             .parse()
             .map_err(|_| WorkerError::Schedule)?;
