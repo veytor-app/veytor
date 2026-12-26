@@ -220,6 +220,21 @@ test("an admin receives signed webhook events and reads the delivery log", async
       await expect.poll(() => receiver.received.length).toBeGreaterThan(before);
     });
 
+    await test.step("a disabled endpoint refuses to send an event again, and says why", async () => {
+      const toggle = endpoint.getByTestId("webhook-enabled");
+      await toggle.click();
+      await expect(toggle).not.toBeChecked();
+      const approval = deliveries.filter({ hasText: "job.approval_requested" });
+      app.monitor.expectErrorResponse({ url: /\/deliveries\/[0-9a-f-]{36}\/redeliver$/, status: 409 });
+      await approval.getByTestId("webhook-redeliver").click();
+      await expect(approval.getByTestId("webhook-redeliver-error")).toHaveText(
+        app.t("settings.webhooks.errors.disabled"),
+      );
+      await endpoint.screenshot({ path: test.info().outputPath("webhook-disabled.png"), animations: "disabled" });
+      await toggle.click();
+      await expect(toggle).toBeChecked();
+    });
+
     await app.expectGlobalCriteria("nav.settingsMcp", {
       apiRequests: app.monitor
         .apiRequests()

@@ -369,6 +369,9 @@ pub enum ApiError {
     /// The organization has the most webhook endpoints it can have.
     #[error("webhook endpoint limit")]
     WebhookLimit,
+    /// A redelivery, other than of a test event, to a disabled endpoint (MCP spec §7.5).
+    #[error("webhook endpoint disabled")]
+    WebhookEndpointDisabled,
     /// A guarded write did not get a lock within its `lock_timeout`, rolled back, and wrote
     /// nothing (ADR 0007 §1). `503` with a `Retry-After` of the `lock_timeout` in whole seconds,
     /// rounded up, at least one.
@@ -498,7 +501,7 @@ impl ApiError {
             Self::NotReady { .. } => &NOT_READY,
             Self::EncryptionNotConfigured => &ENCRYPTION_NOT_CONFIGURED,
             Self::WebhookUrlRejected { .. } => &WEBHOOK_URL_REJECTED,
-            Self::WebhookLimit => &CONFLICT,
+            Self::WebhookLimit | Self::WebhookEndpointDisabled => &CONFLICT,
             Self::ServiceUnavailable(_) | Self::LockTimeout { .. } => &SERVICE_UNAVAILABLE,
             Self::PortalLinkConsumed(_) => &PORTAL_LINK_CONSUMED,
             Self::OutcomeUnknown(_) => &OUTCOME_UNKNOWN,
@@ -529,6 +532,7 @@ impl ApiError {
                 }
             },
             Self::McpKeyLimit => "You already have 5 live MCP keys. Revoke one first.",
+            Self::WebhookEndpointDisabled => "The webhook endpoint is disabled.",
             _ => self.kind().detail,
         }
     }
@@ -541,6 +545,7 @@ impl ApiError {
             Self::McpKeyLimit => Some("mcp_keys.limit"),
             Self::ProposalConflict { code } => Some(code),
             Self::WebhookLimit => Some("webhooks.limit"),
+            Self::WebhookEndpointDisabled => Some("webhooks.endpoint_disabled"),
             Self::WebhookUrlRejected { rule } => Some(rule.as_str()),
             _ => None,
         }

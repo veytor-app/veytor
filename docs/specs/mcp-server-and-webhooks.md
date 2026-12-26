@@ -295,7 +295,7 @@ Before S4, the `shortlist` and `offer_approval` shapes are not in the schema; a 
 | `POST /v1/webhook-endpoints/{id}/rotate-secret` | `webhooks.manage` | — | `200` endpoint plus the new `secret` | `404`, `503 encryption-not-configured` |
 | `POST /v1/webhook-endpoints/{id}/test` | `webhooks.manage` | — | `202 { delivery_id }`: a `webhook.test` event and its delivery to this endpoint, even when disabled | `404` |
 | `GET /v1/webhook-endpoints/{id}/deliveries` | `webhooks.manage` | `?status&cursor` | `200 { items, next_cursor }`, newest first: `{ id, event: { id, type, created_at }, status, attempts, last_status_code, last_error, next_attempt_at, last_attempt_at, succeeded_at, redelivery_of }` | `404` |
-| `POST /v1/webhook-endpoints/{id}/deliveries/{delivery_id}/redeliver` | `webhooks.manage` | — | `202 { delivery_id }`: a new delivery of the same event (same body and event `id`) | `404`, `409 conflict` (the original is still `pending`) |
+| `POST /v1/webhook-endpoints/{id}/deliveries/{delivery_id}/redeliver` | `webhooks.manage` | — | `202 { delivery_id }`: a new delivery of the same event (same body and event `id`) | `404`, `409 conflict` (the original is still `pending`, or the endpoint is disabled and the delivery is not a test: `webhooks.endpoint_disabled`) |
 
 - Endpoint = `{ id, url, description, events, enabled, secret_rotated_at, created_at, updated_at }`. The secret is never returned except as `secret` in the two responses above.
 - `audit_logs`: `webhook_endpoint.created`, `.updated` (the names of the changed fields), `.deleted`, `.secret_rotated`, `.test_sent`, `webhook_delivery.redelivered`; subject the endpoint; never the URL or the secret.

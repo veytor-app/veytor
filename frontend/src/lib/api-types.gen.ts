@@ -25586,7 +25586,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Conflict: the original is still pending. */
+            /** @description Conflict: the original is still pending, or the endpoint is disabled and the delivery is not a test (`code` `webhooks.endpoint_disabled`). */
             409: {
                 headers: {
                     [name: string]: unknown;
