@@ -142,7 +142,7 @@ pub struct PublicJobBody {
     /// The schema.org `JobPosting` of the job. Escape `<`, `>`, `&`, U+2028, and U+2029 as
     /// `\u` sequences before writing it into a `script` element. `null` only when the server has
     /// no public origin configured.
-    #[schema(required = true, value_type = Option<Object>)]
+    #[schema(required = true, value_type = Option<std::collections::BTreeMap<String, serde_json::Value>>)]
     pub posting_json_ld: Option<serde_json::Value>,
     /// The `form_revision` of the application form.
     #[schema(required = false)]
