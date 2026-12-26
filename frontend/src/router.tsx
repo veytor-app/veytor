@@ -4,6 +4,7 @@ import { createRouter } from "@tanstack/react-router";
 import { parseSearch, stringifySearch } from "@/lib/attribution";
 import { createQueryClient } from "@/lib/query-client";
 import { watchSessionExpiry, watchSessionIdentity } from "@/lib/session";
+import { signInRedirect } from "@/lib/talent-pool-pending";
 
 import { routeTree } from "./routeTree.gen";
 
@@ -32,7 +33,7 @@ export function getRouter() {
     watchSessionExpiry(queryClient, () => {
       void router.navigate({
         to: "/auth/sign-in",
-        search: { redirect: router.latestLocation.href },
+        search: { redirect: signInRedirect(router.latestLocation) },
         replace: true,
       });
     });

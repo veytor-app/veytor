@@ -6,7 +6,7 @@ import { SessionUnavailablePage } from "@/components/auth/session-unavailable-pa
 import { AppShell } from "@/components/shell/app-shell";
 import type { PageMeta } from "@/components/shell/page-meta";
 import { getIdentityEpoch, loadSession, subscribeIdentityEpoch } from "@/lib/session";
-import { keepPendingFragment, TALENT_POOL_PATH } from "@/lib/talent-pool-pending";
+import { signInRedirect } from "@/lib/talent-pool-pending";
 
 const FALLBACK_PAGE: PageMeta = { titleKey: "nav.overview", groupKey: "nav.groups.workspace" };
 
@@ -23,12 +23,7 @@ export const Route = createFileRoute("/_app")({
       return { sessionUnavailable: true };
     }
     if (!session) {
-      let target = location.href;
-      if (location.pathname === TALENT_POOL_PATH && location.hash) {
-        keepPendingFragment(`#${location.hash}`);
-        target = location.pathname;
-      }
-      throw redirect({ to: "/auth/sign-in", search: { redirect: target }, replace: true });
+      throw redirect({ to: "/auth/sign-in", search: { redirect: signInRedirect(location) }, replace: true });
     }
     return { sessionUnavailable: false };
   },

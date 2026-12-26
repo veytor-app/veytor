@@ -25,7 +25,7 @@ import {
   type TalentNote,
   type TalentResult,
 } from "@/lib/talent-pool";
-import { takePendingFragment } from "@/lib/talent-pool-pending";
+import { TALENT_POOL_PATH, takePendingFragment } from "@/lib/talent-pool-pending";
 
 import { HowSearchRanks } from "./how-search-ranks";
 import { LookupResult } from "./lookup-result";
@@ -59,6 +59,10 @@ export function TalentPoolPage() {
 
 function writeFragment(hash: string) {
   const { pathname, search } = window.location;
+  // The URL moves before the page unmounts: never write the search onto the page being opened.
+  if (pathname !== TALENT_POOL_PATH) {
+    return;
+  }
   window.history.replaceState(window.history.state, "", `${pathname}${search}${hash}`);
 }
 
@@ -73,6 +77,15 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
   const [lookups, setLookups] = useState<Record<string, Lookup>>({});
   /** Only the latest request may change the page. */
   const latest = useRef(0);
+  /** An answer that arrives after the user left, or switched unit, changes nothing. */
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const isStale = useCallback((ticket: number) => !mounted.current || ticket !== latest.current, []);
 
   const begin = useCallback((kind: "translating" | "searching") => {
     latest.current += 1;
@@ -112,7 +125,7 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
           history = [];
           result = await searchTalent(unit.id, accepted);
         }
-        if (ticket !== latest.current) {
+        if (isStale(ticket)) {
           return;
         }
         setShown((current) => ({
@@ -126,16 +139,16 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
         setPrevious(history);
         writeFragment(encodeFragment(accepted));
       } catch (error) {
-        if (ticket === latest.current) {
+        if (!isStale(ticket)) {
           setRefusal({ error, request: state });
         }
       } finally {
-        if (ticket === latest.current) {
+        if (!isStale(ticket)) {
           setPending(null);
         }
       }
     },
-    [begin, unit.id],
+    [begin, isStale, unit.id],
   );
 
   const translate = async (event: FormEvent) => {
@@ -147,7 +160,7 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
     const ticket = begin("translating");
     try {
       const { interpretation, result } = await naturalSearchTalent(unit.id, text);
-      if (ticket !== latest.current) {
+      if (isStale(ticket)) {
         return;
       }
       const state = { semanticText: interpretation.semantic_text, filter: interpretation.filter };
@@ -161,11 +174,11 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
       setPrevious([]);
       writeFragment(encodeFragment(state));
     } catch (error) {
-      if (ticket === latest.current) {
+      if (!isStale(ticket)) {
         setRefusal({ error, request: { query: text } });
       }
     } finally {
-      if (ticket === latest.current) {
+      if (!isStale(ticket)) {
         setPending(null);
       }
     }
@@ -175,8 +188,9 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
   const restored = useRef(false);
   useEffect(() => {
     const restore = () => {
-      const pendingHash = takePendingFragment();
-      const hash = window.location.hash || pendingHash;
+      // The kept fragment is taken only without one in the URL: as the session ends, the page can
+      // remount before sign-in opens, and must leave it for later.
+      const hash = window.location.hash || takePendingFragment();
       const state = decodeFragment(hash);
       if (state) {
         setShown(null);
@@ -196,7 +210,7 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
   const lookup = async (id: string, key: string) => {
     const ticket = latest.current;
     const set = (value: Lookup) => {
-      if (ticket === latest.current) {
+      if (!isStale(ticket)) {
         setLookups((current) => ({ ...current, [id]: value }));
       }
     };

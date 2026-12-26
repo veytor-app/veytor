@@ -264,6 +264,67 @@ scenario("keeps a shared link's text out of the sign-in URL", async ({ page }) =
   expect(page.url()).not.toContain("payments");
 });
 
+scenario("keeps the search out of the sign-in URL when the session expires", async ({ page, appLocale }) => {
+  await open(page, appLocale);
+  await search(page, "senior payments engineers");
+  await expect(page.getByTestId("talent-chip-location")).toBeVisible();
+
+  await page.route(
+    "**/talent-pool/search",
+    (route) =>
+      route.fulfill({
+        status: 401,
+        contentType: "application/problem+json",
+        json: { type: "urn:talvoro:problem:unauthenticated", title: "unauthenticated", status: 401 },
+      }),
+    { times: 1 },
+  );
+  await page.getByTestId("talent-chip-location-remove").click();
+  await expect(page).toHaveURL(/\/auth\/sign-in/);
+  const url = new URL(page.url());
+  expect(url.searchParams.get("redirect")).toBe("/talent-pool");
+  expect(url.hash).toBe("");
+
+  await page.route("**/v1/auth/sessions", (route) => route.fulfill({ status: 201, json: me }));
+  await page.getByTestId("field-organization").fill("example");
+  await page.getByTestId("field-email").fill("r@example.test");
+  await page.getByTestId("field-password").fill("correct horse battery staple");
+  await page.getByTestId("auth-submit").click();
+
+  await expect(page.getByTestId("talent-chip-location")).toBeVisible();
+  await expect(page.getByTestId("talent-results")).toBeVisible();
+  expect(fragment(page)).toContain("payments experience");
+});
+
+scenario("ignores an answer that arrives after the user left the page", async ({ page, appLocale }) => {
+  await open(page, appLocale);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/talent-pool/natural-search", async (route) => {
+    await held;
+    await route.fallback();
+  });
+  // The page the user leaves for reads its own list, which this signed-out API would refuse.
+  await page.route(
+    ({ pathname }) =>
+      pathname.startsWith(`/v1/business-units/${ids.businessUnit}/`) && !pathname.includes("/talent-pool/"),
+    (route) => route.fulfill({ json: { items: [], next_cursor: null } }),
+  );
+  await search(page, "senior payments engineers");
+  await expect(page.getByTestId("talent-translating")).toBeVisible();
+  await page.getByTestId("talent-query-hint").getByRole("link").click();
+  await expect(page.getByTestId("page-talent-pool")).toHaveCount(0);
+
+  const answered = page.waitForEvent("requestfinished", (request) => request.url().endsWith("/natural-search"));
+  release();
+  await (await (await answered).response())?.finished();
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(new URL(page.url()).pathname).toBe("/candidates");
+  expect(new URL(page.url()).hash).toBe("");
+});
+
 const consent = (status: "active" | "none") => ({ status, since: null, expires_at: null });
 
 const storedPay = { min_cents: 16000000, currency: "USD", period: "year" };
