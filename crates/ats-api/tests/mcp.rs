@@ -1237,6 +1237,37 @@ async fn a_password_reset_between_verification_and_issue_refuses_the_key() {
     assert!(rows(&app, "api_keys").await.is_empty());
 }
 
+/// `GET /v1/me` answers `mcp_keys.manage_own` as the key routes do: an archived unit gives
+/// nothing.
+#[tokio::test]
+async fn me_lists_manage_own_only_for_a_role_in_a_unit_that_is_not_archived() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme-me").await;
+    let (id, session) = member(&app, &acme, BusinessUnitRole::Recruiter).await;
+    let lists_it = async || {
+        let me = call(&app.router, "GET", "/v1/me", &session, None).await;
+        assert_eq!(me.status, 200, "{}", me.text);
+        let held = me.json()["permissions"]["organization"].clone();
+        let held = held.as_array().unwrap();
+        assert!(held.contains(&json!("organization.read")), "{held:?}");
+        held.contains(&json!("mcp_keys.manage_own"))
+    };
+    assert!(lists_it().await);
+    testing::set_business_unit_state(&app.pool, acme.unit, true, false).await;
+    assert!(!lists_it().await);
+
+    // Beside the archived unit, a role in an active one.
+    testing::insert_membership(
+        &app.pool,
+        acme.id,
+        id,
+        acme.other_unit,
+        BusinessUnitRole::HiringManager,
+    )
+    .await;
+    assert!(lists_it().await);
+}
+
 /// The archive of the caller's last qualifying unit and an issuance, in both orders (ADR 0020
 /// B1): an archive that commits first refuses the key; one that follows it succeeds as well.
 #[tokio::test]

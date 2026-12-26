@@ -112,13 +112,15 @@ export function isApiError(error: unknown): error is ApiError {
 
 /**
  * Whether a write may have been stored although it failed here: its answer was lost or unreadable.
- * A refusal, `503 service-unavailable` included, says that nothing was stored.
+ * A `408` can follow a stored write, so it counts too. Another refusal, `503 service-unavailable`
+ * included, says that nothing was stored.
  */
 export function isWriteOutcomeUnknown(error: unknown): boolean {
   return (
     isApiError(error) &&
     (error.type === INVALID_RESPONSE_TYPE ||
       error.status === 0 ||
+      error.status === 408 ||
       (error.status >= 500 && error.type !== "urn:talvoro:problem:service-unavailable"))
   );
 }

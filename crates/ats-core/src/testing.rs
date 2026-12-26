@@ -41,6 +41,8 @@ pub const TEST_IDENTITY_DIGEST_KEY: &str = "dGFsdm9yby10ZXN0LWlkZW50aXR5LWRpZ2Vz
 pub const TEST_OFFER_LINK_KEY: &str = "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI";
 /// The base64url cursor key of the test suites (ADR 0009 §5): 32 bytes of `0x11`.
 pub const TEST_PIPELINE_CURSOR_KEY: &str = "ERERERERERERERERERERERERERERERERERERERERERE";
+/// The talent search cursor key of the test suites: 32 bytes of `0x33`.
+pub const TEST_TALENT_SEARCH_CURSOR_KEY: &str = "MzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzM";
 
 /// The digest keys of the test suites, without the check against a database: a unit test of a
 /// digest has none. A test that starts a process uses [`DigestKeys::load_with`].

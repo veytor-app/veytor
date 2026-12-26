@@ -1283,7 +1283,7 @@ pub async fn move_pipeline_application(
         .map(Json)
 }
 
-/// Whether a move may enter a stage of category `rejected` or `hired`.
+/// Whether a move may enter or leave a stage of category `rejected` or `hired`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DecisionStages {
     /// The REST route: the person decides.
@@ -1308,23 +1308,40 @@ pub(crate) async fn move_one(
     let queue = state.stage_entry_queue().await?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let to_stage = PipelineStageId::from_uuid(request.to_stage_id);
-    if decisions == DecisionStages::Closed
-        && repo::applications::is_decision_stage(&mut tx, unit, to_stage)
-            .await
-            .map_err(|error| database_error(error, state.lock_timeout))?
-    {
-        return Err(ApiError::Validation(vec![FieldError::with_code(
-            "/to_stage_id",
-            "gate-required",
-            "Only a person in Veytor moves an application into this stage.",
-        )]));
+    let from_stage = PipelineStageId::from_uuid(request.from_stage_id);
+    if decisions == DecisionStages::Closed {
+        // The move itself refuses a `from_stage_id` that is no longer the current stage, under
+        // the application's row lock, so checking the named stage is enough.
+        for (stage, pointer, message) in [
+            (
+                to_stage,
+                "/to_stage_id",
+                "Only a person in Veytor moves an application into this stage.",
+            ),
+            (
+                from_stage,
+                "/from_stage_id",
+                "Only a person in Veytor moves an application out of this stage.",
+            ),
+        ] {
+            if repo::applications::is_decision_stage(&mut tx, unit, stage)
+                .await
+                .map_err(|error| database_error(error, state.lock_timeout))?
+            {
+                return Err(ApiError::Validation(vec![FieldError::with_code(
+                    pointer,
+                    "gate-required",
+                    message,
+                )]));
+            }
+        }
     }
     let input = Move {
         job: None,
         to_stage,
         items: vec![MoveItem {
             application,
-            from_stage: PipelineStageId::from_uuid(request.from_stage_id),
+            from_stage,
             expected_revision: request.expected_revision,
         }],
         moved_by: created_by(&scope.ctx),

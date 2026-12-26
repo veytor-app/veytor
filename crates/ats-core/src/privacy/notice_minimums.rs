@@ -86,7 +86,7 @@ SELECT purpose, min_version FROM consent_notice_minimums WHERE country_code = $1
 
 /// The minimum notice version in force for each purpose in `country`: the greater of the stored
 /// value and the value of this process's Country Pack (ADR 0012 section 5). One query.
-pub async fn effective_min_notice_versions(
+pub async fn country_min_notice_versions(
     tx: &mut TenantTx,
     country: CountryCode,
 ) -> Result<BTreeMap<Purpose, u32>, DbError> {
@@ -111,18 +111,30 @@ pub async fn effective_min_notice_versions(
 }
 
 /// The minimum notice version in force for `purpose` in `unit`, from
-/// [`effective_min_notice_versions`] for the unit's country. A unit of another organization is
+/// [`country_min_notice_versions`] for the unit's country. A unit of another organization is
 /// not found, so the answer is 1, the lowest version a notice can have.
 pub async fn effective_min_notice_version(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     purpose: Purpose,
 ) -> Result<u32, DbError> {
+    Ok(effective_min_notice_versions(tx, unit, &[purpose]).await?[0])
+}
+
+/// [`effective_min_notice_version`] of each of `purposes`, in their order.
+pub async fn effective_min_notice_versions(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    purposes: &[Purpose],
+) -> Result<Vec<u32>, DbError> {
     let Some(unit_row) = repo::business_units::get(tx, unit).await? else {
-        return Ok(1);
+        return Ok(vec![1; purposes.len()]);
     };
     let country = CountryCode::parse(&unit_row.country_code)
         .ok_or_else(|| DbError::Query("a business unit holds an unknown country code".into()))?;
-    let minimums = effective_min_notice_versions(tx, country).await?;
-    Ok(minimums.get(&purpose).copied().unwrap_or(1))
+    let minimums = country_min_notice_versions(tx, country).await?;
+    Ok(purposes
+        .iter()
+        .map(|purpose| minimums.get(purpose).copied().unwrap_or(1))
+        .collect())
 }

@@ -410,6 +410,40 @@ test("Approve waits when another offer has taken the place of the one read", asy
   await expect.poll(() => sent).toEqual([{ revision: 1, recipient_tag: "synthetic-tag" }]);
 });
 
+test("an offer the user withdraws, creates again and submits asks for no acknowledgement", async ({
+  page,
+}, testInfo) => {
+  const drawer = await openDrawer(page, "draft");
+  await page.route(`**/offers/${offerId}/withdraw`, (route) => {
+    drawer.server.status = "withdrawn";
+    return route.fulfill({ json: offer("withdrawn") });
+  });
+  await page.route(`**/applications/${ids.application}/offers`, (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    drawer.server.replacement = true;
+    return route.fulfill({ status: 201, json: { ...offer("draft"), id: replacementId } });
+  });
+  await page.route(`**/offers/${replacementId}/submit`, (route) => {
+    drawer.server.replacementStatus = "pending_approver";
+    return route.fulfill({ json: { ...offer("pending_approver"), id: replacementId } });
+  });
+  await page.route(`**/jobs/${ids.job}`, (route) =>
+    route.fulfill({
+      json: { id: ids.job, location: {}, openings: [{ id: offer("draft").job_opening_id, status: "open" }] },
+    }),
+  );
+
+  await page.getByTestId("offer-withdraw").click();
+  await page.getByTestId("offer-confirm-submit").click();
+  await page.getByTestId("offer-create").click();
+  await expect(page.getByTestId("offer-summary")).toHaveAttribute("data-offer", replacementId);
+  await page.getByTestId("offer-submit").click();
+
+  await expect(page.getByTestId("offer-approve")).toBeEnabled();
+  await expect(page.getByTestId("offer-approve-revised")).toHaveCount(0);
+  await page.getByTestId("offer-section").screenshot({ path: testInfo.outputPath("own-new-offer.png") });
+});
+
 test("an offer withdrawn and then replaced keeps a typed rejection and cannot send it", async ({ page }) => {
   const drawer = await openDrawer(page, "pending_approver");
   const comment = page.getByTestId("offer-reject-comment");

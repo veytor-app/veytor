@@ -19,7 +19,7 @@ use sqlx::{PgPool, Row};
 
 use crate::ai::clock;
 use crate::auth::api_keys::{self, ApiKeyToken, Guard, KeyWriteError, secret_matches};
-use crate::auth::permissions::{OrgPermission, Permissions};
+use crate::auth::permissions::{BusinessUnitFilter, OrgPermission, Permissions};
 use crate::auth::sessions::SessionPrincipal;
 use crate::auth::{OrgRole, UserStatus};
 use crate::db::DbError;
@@ -180,16 +180,14 @@ pub async fn may_manage_own(
 ) -> Result<bool, DbError> {
     let mut memberships = repo::memberships::for_user(tx, user_id).await?;
     if org_role == OrgRole::Member && !memberships.is_empty() {
-        let mut active = std::collections::BTreeMap::new();
-        for (unit, role) in memberships {
-            if repo::business_units::get(tx, unit)
-                .await?
-                .is_some_and(|unit| !unit.is_archived())
-            {
-                active.insert(unit, role);
-            }
-        }
-        memberships = active;
+        // One read however long the list is: this runs under the organization lock too.
+        let held = BusinessUnitFilter::Only(memberships.keys().copied().collect());
+        let active: std::collections::BTreeSet<_> = repo::business_units::list(tx, &held, false)
+            .await?
+            .into_iter()
+            .map(|unit| unit.id)
+            .collect();
+        memberships.retain(|unit, _| active.contains(unit));
     }
     Ok(Permissions::for_user(org_role, &memberships).has(OrgPermission::McpKeysManageOwn))
 }
