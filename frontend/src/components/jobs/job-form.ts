@@ -254,7 +254,11 @@ export function updateJobBody(
   baseline: JobFormValues,
   resend?: ReadonlySet<keyof UpdateJob>,
 ): UpdateJob {
-  return changedMembers(jobBody(baseline), jobBody(values), JOB_GROUPS, resend);
+  const body = changedMembers(jobBody(baseline), jobBody(values), JOB_GROUPS, resend);
+  // Without a salary `jobBody` names no currency, but the server may hold the one of a lost save:
+  // the form's currency goes again, so the answer says which one the job has.
+  if (resend?.has("currency")) body.currency = values.currency;
+  return body;
 }
 
 /** Every content member the editor can send, for `values`. */

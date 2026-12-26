@@ -17,6 +17,9 @@ export function webhookErrorMessage(t: TFunction, error: unknown): string {
     if (error.status === 404) {
       return t("settings.webhooks.errors.gone");
     }
+    if (error.code === "webhooks.endpoint_disabled") {
+      return t("settings.webhooks.errors.disabled");
+    }
     if (error.status === 409) {
       return t("settings.webhooks.errors.stillPending");
     }

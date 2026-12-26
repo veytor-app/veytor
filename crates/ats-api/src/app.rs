@@ -1,6 +1,7 @@
 //! Configuration, router, and startup.
 
 use ats_core::geo::{PostalGeocoder, TsvPostalGeocoder};
+use ats_core::talent::settings::SearchSettings;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -57,6 +58,7 @@ use tower_http::catch_panic::CatchPanicLayer;
 
 use crate::background::BackgroundTasks;
 use crate::error::{self, ApiError};
+use crate::fair_admission::FairGate;
 use crate::health::ReadinessConfig;
 use crate::live::LiveHub;
 use crate::request_id::{self, RequestId};
@@ -120,6 +122,10 @@ pub struct ApiConfig {
     /// `TALENT_REPAIR_BATCH`: the profiles one daily talent pool repair of an organization
     /// refreshes, and the ones it purges (ADR 0012 section 1). Default 2,000.
     pub talent_repair_batch: u32,
+    /// `TALENT_SEARCH_CURSOR_KEY`, `TALENT_SEARCH_CURSOR_KEY_PREVIOUS`,
+    /// `TALENT_SEARCH_STATEMENT_TIMEOUT_MS` and `TALENT_AI_AUDIT_ENTRIES_PER_MINUTE_PER_ORG`
+    /// (ADR 0012 section 10). The cursor key is required.
+    pub talent_search: SearchSettings,
     /// `INBOUND_EMAIL_AUTHSERV_ID` and `INBOUND_EMAIL_NEW_CANDIDATES_PER_HOUR`.
     pub inbound_email: InboundEmailSettings,
     /// Sign-in, sessions, and the CSRF check.
@@ -290,6 +296,7 @@ impl ApiConfig {
                 }
                 batch
             },
+            talent_search: SearchSettings::from_lookup(&lookup)?,
             inbound_email: InboundEmailSettings {
                 authserv_id: lookup_var(&lookup, "INBOUND_EMAIL_AUTHSERV_ID"),
                 new_candidates_per_hour: parse_var(
@@ -439,6 +446,9 @@ const ANALYTICS_PERMITS: usize = 2;
 /// The most analytics requests that wait for a permit at once, in one API process.
 const ANALYTICS_WAITING_PLACES: usize = 64;
 
+/// The most of those places that the requests of one organization take.
+const ANALYTICS_PLACES_PER_ORGANIZATION: usize = 32;
+
 /// The longest an analytics request waits for a permit.
 pub(crate) const ANALYTICS_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -466,10 +476,8 @@ pub struct AppState {
     /// How long that work waits for `link_work_admission` before it gives up.
     pub(crate) link_work_wait: std::time::Duration,
     pub(crate) compliance_export_admission: Arc<Semaphore>,
-    /// The dashboards and drill-downs that run at once.
-    pub(crate) analytics_admission: Arc<Semaphore>,
-    /// The places of the requests that wait for `analytics_admission`.
-    pub(crate) analytics_waiting: Arc<Semaphore>,
+    /// The dashboards and drill-downs that run at once, shared fairly between organizations.
+    pub(crate) analytics_gate: Arc<FairGate<OrganizationId>>,
     /// Public resume uploads (ADR 0014 A5).
     pub(crate) upload_admission: Arc<Admission>,
     pub(crate) inbound_email: Arc<InboundEmailSettings>,
@@ -540,6 +548,10 @@ pub struct AppState {
     pub account_validators: ats_core::messaging::accounts::AccountValidators,
     /// The live pipeline hub of this instance (spec §7.10, ADR 0009).
     pub live: Arc<LiveHub>,
+    /// The talent search. A state built from no configuration has a cursor key of its own.
+    pub talent_search: SearchSettings,
+    /// What embeds the text of a search; `None` searches without the semantic branch.
+    pub talent_ai: Option<ats_core::talent::jobs::TalentAi>,
 }
 
 impl std::fmt::Debug for AppState {
@@ -579,8 +591,11 @@ impl AppState {
             link_work_admission: Arc::new(Semaphore::new(link_work)),
             link_work_wait: DEFAULT_LINK_WORK_WAIT,
             // Keep export transactions and temporary downloads bounded per API process.
-            analytics_admission: Arc::new(Semaphore::new(ANALYTICS_PERMITS)),
-            analytics_waiting: Arc::new(Semaphore::new(ANALYTICS_WAITING_PLACES)),
+            analytics_gate: Arc::new(FairGate::new(
+                ANALYTICS_PERMITS,
+                ANALYTICS_WAITING_PLACES,
+                ANALYTICS_PLACES_PER_ORGANIZATION,
+            )),
             compliance_export_admission: Arc::new(Semaphore::new(
                 (pool.options().get_max_connections() as usize / 2).clamp(1, 2),
             )),
@@ -604,6 +619,8 @@ impl AppState {
             webhooks: Arc::new(WebhookSettings::default()),
             secrets: None,
             screening_hash_key: None,
+            talent_search: SearchSettings::ephemeral(),
+            talent_ai: None,
             screening: None,
             screening_queues: Arc::new(OnceCell::new()),
             offer_emails: Arc::new(OnceCell::new()),
@@ -824,12 +841,12 @@ impl AppState {
 
     /// The capacity of the analytics gate.
     pub fn analytics_admission(&self) -> Arc<Semaphore> {
-        self.analytics_admission.clone()
+        self.analytics_gate.permits()
     }
 
     /// The free places for requests that wait for the analytics gate.
     pub fn analytics_waiting_places(&self) -> Arc<Semaphore> {
-        self.analytics_waiting.clone()
+        self.analytics_gate.places()
     }
 
     /// The capacity of the public portal gate.
@@ -1317,6 +1334,8 @@ impl PreparedApi {
             lock_timeout: state.lock_timeout,
             repair_batch: config.talent_repair_batch,
         };
+        state.talent_search = config.talent_search.clone();
+        state.talent_ai.clone_from(&talent.ai);
         Ok(Self {
             talent,
             state,

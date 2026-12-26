@@ -1194,19 +1194,32 @@ pub async fn list_candidate_applications(
         .ctx
         .require_in(unit, UnitPermission::ApplicationsRead)?;
     let mut tx = scope.ctx.tenant_read_snapshot().await?;
-    repo::candidates::get(&mut tx, unit, candidate)
+    let applications = applications_of(&mut tx, &state, &scope, candidate).await?;
+    tx.commit().await?;
+    Ok(Json(applications))
+}
+
+/// What `listCandidateApplications` answers, read in `tx`. The caller has checked
+/// `applications.read`.
+pub(crate) async fn applications_of(
+    tx: &mut TenantTx,
+    state: &AppState,
+    scope: &BusinessUnitScope,
+    candidate: CandidateId,
+) -> Result<CandidateApplications, ApiError> {
+    let unit = scope.business_unit.id;
+    repo::candidates::get(tx, unit, candidate)
         .await?
         .ok_or(ApiError::NotFound)?;
-    let cards = repo::applications::for_candidate(&mut tx, unit, candidate).await?;
-    let warned = warned(&mut tx, &state, unit, &cards).await?;
+    let cards = repo::applications::for_candidate(tx, unit, candidate).await?;
+    let warned = warned(tx, state, unit, &cards).await?;
     let shown: Vec<Uuid> = cards.iter().map(|card| card.id).collect();
-    let fits = Fits::read(&mut tx, &state, unit, &shown).await?;
-    tx.commit().await?;
+    let fits = Fits::read(tx, state, unit, &shown).await?;
     let items = cards
         .into_iter()
-        .map(|card| card_body(&state, &scope, card, &warned, &fits))
+        .map(|card| card_body(state, scope, card, &warned, &fits))
         .collect::<Result<_, _>>()?;
-    Ok(Json(CandidateApplications { items }))
+    Ok(CandidateApplications { items })
 }
 
 fn bulk_move_error(error: ApplicationError, lock_timeout: std::time::Duration) -> ApiError {
@@ -1263,29 +1276,83 @@ pub async fn move_pipeline_application(
     let application = Uuid::parse_str(&raw_application)
         .map(ApplicationId::from_uuid)
         .map_err(|_| ApiError::NotFound)?;
+    let trace_id = trace_id(&request_id);
+    let decisions = DecisionStages::Open;
+    move_one(&state, &scope, application, request, decisions, trace_id)
+        .await
+        .map(Json)
+}
+
+/// Whether a move may enter or leave a stage of category `rejected` or `hired`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DecisionStages {
+    /// The REST route: the person decides.
+    Open,
+    /// `/mcp`, with a key or from the playground (MCP spec §6.3): the person decides in Veytor.
+    Closed,
+}
+
+/// The single move, for the REST route and `ats_move_application_stage` (ADR 0020 B2).
+pub(crate) async fn move_one(
+    state: &AppState,
+    scope: &BusinessUnitScope,
+    application: ApplicationId,
+    request: MovePipelineApplication,
+    decisions: DecisionStages,
+    trace_id: &str,
+) -> Result<PipelineApplication, ApiError> {
     let unit = scope.business_unit.id;
     scope
         .ctx
         .require_in(unit, UnitPermission::ApplicationsManage)?;
     let queue = state.stage_entry_queue().await?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    let to_stage = PipelineStageId::from_uuid(request.to_stage_id);
+    let from_stage = PipelineStageId::from_uuid(request.from_stage_id);
+    if decisions == DecisionStages::Closed {
+        // The move itself refuses a `from_stage_id` that is no longer the current stage, under
+        // the application's row lock, so checking the named stage is enough.
+        for (stage, pointer, message) in [
+            (
+                to_stage,
+                "/to_stage_id",
+                "Only a person in Veytor moves an application into this stage.",
+            ),
+            (
+                from_stage,
+                "/from_stage_id",
+                "Only a person in Veytor moves an application out of this stage.",
+            ),
+        ] {
+            if repo::applications::is_decision_stage(&mut tx, unit, stage)
+                .await
+                .map_err(|error| database_error(error, state.lock_timeout))?
+            {
+                return Err(ApiError::Validation(vec![FieldError::with_code(
+                    pointer,
+                    "gate-required",
+                    message,
+                )]));
+            }
+        }
+    }
     let input = Move {
         job: None,
-        to_stage: PipelineStageId::from_uuid(request.to_stage_id),
+        to_stage,
         items: vec![MoveItem {
             application,
-            from_stage: PipelineStageId::from_uuid(request.from_stage_id),
+            from_stage,
             expected_revision: request.expected_revision,
         }],
         moved_by: created_by(&scope.ctx),
-        trace_id: TraceId::parse(trace_id(&request_id)),
+        trace_id: TraceId::parse(trace_id),
         at: state.clock.now(),
         candidate_message_provenance: None,
     };
-    applications::move_stage(&mut tx, unit, input, queue)
+    applications::move_stage_audited(&mut tx, unit, input, scope.ctx.actor(), queue)
         .await
         .map_err(|error| application_error(error, state.lock_timeout))?;
-    let body = application_body(&mut tx, &state, &scope, application).await?;
+    let body = application_body(&mut tx, state, scope, application).await?;
     // A poller may see the committed move before the COMMIT response arrives.
     // Include the commit round trip conservatively, logging only successful writes.
     let commit_started_us = std::time::SystemTime::now()
@@ -1295,7 +1362,7 @@ pub async fn move_pipeline_application(
     tx.commit().await.map_err(ApiError::commit_failed)?;
     tracing::debug!(target: "pipeline_commit", %commit_started_us, "move committed");
     state.live.notify_poll();
-    Ok(Json(body))
+    Ok(body)
 }
 
 #[utoipa::path(

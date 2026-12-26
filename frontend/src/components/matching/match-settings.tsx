@@ -72,8 +72,8 @@ export function MatchSettingsPanel({
   /** The settings the open edit started from, or was last shown to have moved to. */
   const base = useRef<JobMatchSettings | null>(null);
   const [movedOn, setMovedOn] = useState(false);
-  /** A save whose answer was lost, until a read shows that it was stored. */
-  const [lost, setLost] = useState<{ sent: MatchSettings; error: unknown } | null>(null);
+  /** The saves whose answers were lost, until a read shows which one was stored, if any. */
+  const [lost, setLost] = useState<{ sent: MatchSettings[]; error: unknown } | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const clearEdit = () => {
     base.current = null;
@@ -104,12 +104,16 @@ export function MatchSettingsPanel({
     },
     onError: async (error, sent) => {
       const unknown = isCandidateWriteOutcomeUnknown(error);
+      const refused = isApiError(error) && error.type === MATCH_SETTINGS_CHANGED;
       // Offline after a lost answer, the same error is thrown again and nothing left: the earlier send stays.
-      if (error !== lost?.error) setLost(unknown ? { sent, error } : null);
-      if (unknown || (isApiError(error) && error.type === MATCH_SETTINGS_CHANGED))
+      // A refusal keeps it too: it says nothing about the earlier save, which only a read can settle.
+      if (unknown && error !== lost?.error) setLost({ sent: [...(lost?.sent ?? []), sent], error });
+      if (unknown || refused || lost)
         await client.refetchQueries({ queryKey: matchSettingsKey(unit, job), exact: true });
     },
   });
+
+  const conflict = isApiError(save.error) && save.error.type === MATCH_SETTINGS_CHANGED;
 
   // Before the paint, so that the notice, the merged values and the version to send change at once.
   // A pending save waits: its own write must not read as somebody else's.
@@ -124,16 +128,22 @@ export function MatchSettingsPanel({
       return;
     }
     if (confirmed) setConfirmed(false);
-    if (lost && sameScoring(stored, lost.sent)) {
+    // With more than one lost save, only a newer version can show which one was stored.
+    const stuck = lost && lost.sent.length > 1 && base.current?.version === stored.version;
+    if (!stuck && lost?.sent.some((sent) => sameScoring(stored, sent))) {
       base.current = stored;
-      save.reset();
+      // A later save keeps its failure: one refused, or one lost and not stored, which names a version
+      // that the server can no longer accept.
+      const latest = lost.sent.at(-1);
+      if (conflict || (save.error === lost.error && latest && sameScoring(stored, latest))) save.reset();
       setLost(null);
       setMovedOn(false);
+      // The stored save re-scored the ranking, also when a newer edit is open.
+      onSaved();
+      void client.invalidateQueries({ queryKey: pipelineKey(unit) });
       if (sameScoring(stored, current)) {
         clearEdit();
         setConfirmed(true);
-        onSaved();
-        void client.invalidateQueries({ queryKey: pipelineKey(unit) });
       }
       return;
     }
@@ -141,6 +151,8 @@ export function MatchSettingsPanel({
     base.current = stored;
     if (!from || from.version === stored.version) return;
     setMovedOn(true);
+    // The stored values are not the lost ones, so that save says nothing about them any more.
+    if (lost) setLost(null);
     // A field put back to what the edit started from was not edited: it takes the stored value.
     if (recency !== null && Number(recency) === from.recency_window_months) setRecency(null);
     if (level === from.seniority_level) onLevel(undefined);
@@ -150,10 +162,9 @@ export function MatchSettingsPanel({
       if (WEIGHT_KEYS.some((key) => merged[key] !== draft[key])) onDraft(merged);
     }
   });
-  const conflict = isApiError(save.error) && save.error.type === MATCH_SETTINGS_CHANGED;
   const failure = isNotSent(save.error)
     ? "errors.notSent"
-    : lost
+    : lost && (conflict || save.error === lost.error)
       ? "jobs.matching.settings.saveUnconfirmed"
       : "jobs.matching.settings.saveFailed";
   const decimal = new Intl.NumberFormat(i18n.language, { minimumFractionDigits: 2 });

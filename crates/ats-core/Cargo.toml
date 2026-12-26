@@ -19,6 +19,8 @@ argon2 = "0.5"
 base64 = "0.22"
 # AES-256-GCM for stored third-party secrets (ADR 0003 §6). Already in the tree through rustls.
 ring = "0.17"
+# Wipes decrypted secrets from memory. Already in the tree through rustls.
+zeroize = "1.9"
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
 # Already in the tree through Underway; the LLM gateway uses it for UTC windows and timestamps.
 jiff = "0.1"
@@ -59,6 +61,8 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 ats-core = { path = ".", version = "0.1.0", features = ["test-support"] }
+# The reference searcher of the talent search proofs.
+ats-diff-oracle = { path = "../ats-diff-oracle", version = "0.1.0" }
 # The loopback mock provider server in the contract tests.
 axum = { workspace = true }
 proptest = { workspace = true }

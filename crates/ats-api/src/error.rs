@@ -247,6 +247,10 @@ pub enum ApiError {
     /// A job or opening operation a live offer refuses (offers spec §7.14).
     #[error("an offer holds the opening")]
     OfferHoldsOpening,
+    /// A removal of an opening that an offer names, live or not: its row stays with the offer
+    /// (offers spec §5.1), so no withdrawal helps.
+    #[error("an offer names the opening")]
+    OfferNamesOpening,
     /// A write targets a candidate whose personal data was erased (consent and privacy spec
     /// §4).
     #[error("candidate anonymized")]
@@ -369,6 +373,9 @@ pub enum ApiError {
     /// The organization has the most webhook endpoints it can have.
     #[error("webhook endpoint limit")]
     WebhookLimit,
+    /// A redelivery, other than of a test event, to a disabled endpoint (MCP spec §7.5).
+    #[error("webhook endpoint disabled")]
+    WebhookEndpointDisabled,
     /// A guarded write did not get a lock within its `lock_timeout`, rolled back, and wrote
     /// nothing (ADR 0007 §1). `503` with a `Retry-After` of the `lock_timeout` in whole seconds,
     /// rounded up, at least one.
@@ -489,7 +496,7 @@ impl ApiError {
             Self::RecipientChangeNeedsUser => &RECIPIENT_CHANGE_NEEDS_USER,
             Self::OfferExpired => &OFFER_EXPIRED,
             Self::OfferContactUnavailable => &OFFER_CONTACT_UNAVAILABLE,
-            Self::OfferHoldsOpening => &JOB_STATE_CONFLICT,
+            Self::OfferHoldsOpening | Self::OfferNamesOpening => &JOB_STATE_CONFLICT,
             Self::JobNotReady(_) => &JOB_NOT_READY,
             Self::RateLimited { .. } => &RATE_LIMITED,
             Self::TooManyStreams { .. } => &TOO_MANY_STREAMS,
@@ -498,7 +505,7 @@ impl ApiError {
             Self::NotReady { .. } => &NOT_READY,
             Self::EncryptionNotConfigured => &ENCRYPTION_NOT_CONFIGURED,
             Self::WebhookUrlRejected { .. } => &WEBHOOK_URL_REJECTED,
-            Self::WebhookLimit => &CONFLICT,
+            Self::WebhookLimit | Self::WebhookEndpointDisabled => &CONFLICT,
             Self::ServiceUnavailable(_) | Self::LockTimeout { .. } => &SERVICE_UNAVAILABLE,
             Self::PortalLinkConsumed(_) => &PORTAL_LINK_CONSUMED,
             Self::OutcomeUnknown(_) => &OUTCOME_UNKNOWN,
@@ -516,6 +523,7 @@ impl ApiError {
             | Self::CareerSiteConflict { detail, .. } => detail,
             Self::OfferSelfApproval => "You submitted this offer, so another user must approve it.",
             Self::OfferHoldsOpening => "An offer holds the opening. Withdraw the offer first.",
+            Self::OfferNamesOpening => "An offer names the opening, so it cannot be removed.",
             Self::JobStateConflict { status } => job_state_detail(*status),
             Self::ResumeTooLarge => "A resume file can be at most 10 MiB.",
             Self::JobTransitionConflict { status } => job_transition_detail(*status),
@@ -529,6 +537,7 @@ impl ApiError {
                 }
             },
             Self::McpKeyLimit => "You already have 5 live MCP keys. Revoke one first.",
+            Self::WebhookEndpointDisabled => "The webhook endpoint is disabled.",
             _ => self.kind().detail,
         }
     }
@@ -541,6 +550,7 @@ impl ApiError {
             Self::McpKeyLimit => Some("mcp_keys.limit"),
             Self::ProposalConflict { code } => Some(code),
             Self::WebhookLimit => Some("webhooks.limit"),
+            Self::WebhookEndpointDisabled => Some("webhooks.endpoint_disabled"),
             Self::WebhookUrlRejected { rule } => Some(rule.as_str()),
             _ => None,
         }

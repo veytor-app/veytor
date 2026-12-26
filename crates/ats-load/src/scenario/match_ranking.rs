@@ -21,7 +21,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::paced;
-use crate::report::{OperationSpec, Tally};
+use crate::report::{OperationSpec, SettleOutcome, SettleRate, Tally};
 
 pub const NAME: &str = "match-ranking";
 pub const SEED_SQL: &str = include_str!("../../scenarios/match-ranking/seed.sql");
@@ -86,35 +86,6 @@ pub async fn drop_tasks(pool: &PgPool) -> Result<(), String> {
         .execute(pool)
         .await
         .map_err(|error| format!("cannot drop the background tasks: {error}"))?;
-    Ok(())
-}
-
-/// Lets the workers of a running API work for `window` and prints how many re-score children
-/// they finished per second, with the children pending before and after. No budget judges it.
-pub async fn settle_rate(pool: &PgPool, window: Duration) -> Result<(), String> {
-    let count = || async {
-        sqlx::query_as::<_, (i64, i64)>(
-            "SELECT count(*) FILTER (WHERE state IN ('pending', 'in_progress')),
-                 count(*) FILTER (WHERE state = 'succeeded')
-             FROM underway.task WHERE task_queue_name = 'fit.rescore_application'",
-        )
-        .fetch_one(pool)
-        .await
-        .map_err(|error| format!("cannot count the re-score children: {error}"))
-    };
-    let (pending_before, done_before) = count().await?;
-    let started = Instant::now();
-    let mut ticks = tokio::time::interval(window);
-    ticks.tick().await;
-    ticks.tick().await;
-    let (pending_after, done_after) = count().await?;
-    let finished = done_after - done_before;
-    eprintln!(
-        "re-score children after the paced saves: {finished} finished in {:.0} s ({:.1}/s), \
-         {pending_before} pending before, {pending_after} after",
-        started.elapsed().as_secs_f64(),
-        finished as f64 / started.elapsed().as_secs_f64(),
-    );
     Ok(())
 }
 
@@ -253,6 +224,69 @@ fn fan_out_overdue() -> String {
         "the fan-out of the last save did not finish in {} seconds",
         FAN_OUT_LIMIT.as_secs()
     )
+}
+
+/// The windows of [`settle_rate`], and the length of each.
+const SETTLE_WINDOWS: usize = 5;
+const SETTLE_WINDOW: Duration = Duration::from_secs(60);
+
+/// Lets the workers of a running API work through the re-score children that the fan-out of one
+/// save left, and prints and returns how many they finished per second in each window and on average, with
+/// the children pending at the start and at the end. No budget judges it, and a count that fails
+/// leaves it not measured instead of failing the run.
+pub async fn settle_rate(pool: &PgPool) -> SettleOutcome {
+    let counted = settle(async || {
+        sqlx::query_as::<_, (i64, i64)>(
+            "SELECT count(*) FILTER (WHERE state IN ('pending', 'in_progress')),
+                 count(*) FILTER (WHERE state = 'succeeded')
+             FROM underway.task WHERE task_queue_name = 'fit.rescore_application'",
+        )
+        .fetch_one(pool)
+        .await
+        .map_err(|error| format!("cannot count the re-score children: {error}"))
+    })
+    .await;
+    let settled = match counted {
+        Ok(settled) => settled,
+        Err(not_measured) => {
+            eprintln!("re-score children after one save: not measured: {not_measured}");
+            return SettleOutcome::NotMeasured { not_measured };
+        }
+    };
+    for (window, rate) in (1..).zip(&settled.rates) {
+        eprintln!("re-score children after one save, minute {window}: {rate:.1}/s");
+    }
+    eprintln!(
+        "re-score children after one save, mean of {SETTLE_WINDOWS} minutes: {:.1}/s, \
+         {} pending at the start, {} at the end",
+        settled.mean, settled.pending_start, settled.pending_end,
+    );
+    SettleOutcome::Measured(settled)
+}
+
+/// Reads `count`, the pending and the finished children, at the edges of each window.
+async fn settle(
+    mut count: impl AsyncFnMut() -> Result<(i64, i64), String>,
+) -> Result<SettleRate, String> {
+    let mut ticks = tokio::time::interval(SETTLE_WINDOW);
+    ticks.tick().await;
+    let (pending_start, done_start) = count().await?;
+    let started = Instant::now();
+    let (mut pending_end, mut done_end, mut ended) = (pending_start, done_start, started);
+    let mut rates = Vec::with_capacity(SETTLE_WINDOWS);
+    for _ in 0..SETTLE_WINDOWS {
+        ticks.tick().await;
+        let (pending, done) = count().await?;
+        let now = Instant::now();
+        rates.push((done - done_end) as f64 / (now - ended).as_secs_f64());
+        (pending_end, done_end, ended) = (pending, done, now);
+    }
+    Ok(SettleRate {
+        rates,
+        mean: (done_end - done_start) as f64 / (ended - started).as_secs_f64(),
+        pending_start,
+        pending_end,
+    })
 }
 
 /// What the sessions need to know of the seeded rows.
@@ -616,6 +650,34 @@ mod tests {
         let started = tokio::time::Instant::now();
         let took = until_done(async || Ok(started.elapsed() >= Duration::from_secs(599))).await;
         assert_eq!(took, Ok(Duration::from_secs(599)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_settle_rate_of_a_save_is_measured_in_five_windows_of_one_minute() {
+        // The workers finish 1 child a second in the first minute and 2 a second after it.
+        let started = Instant::now();
+        let finished = || {
+            let secs = started.elapsed().as_secs() as i64;
+            secs.min(60) + 2 * (secs - 60).max(0)
+        };
+        let settled = settle(async || Ok((1_000 - finished(), finished())))
+            .await
+            .expect("counts");
+        assert_eq!(settled.rates, [1.0, 2.0, 2.0, 2.0, 2.0]);
+        assert_eq!(settled.mean, 1.8);
+        assert_eq!((settled.pending_start, settled.pending_end), (1_000, 460));
+    }
+
+    #[tokio::test]
+    async fn a_count_that_fails_leaves_the_settle_rate_not_measured_with_its_error() {
+        let pool = PgPool::connect_lazy("postgres://localhost/unused").expect("a URL");
+        pool.close().await;
+        let outcome = serde_json::to_value(settle_rate(&pool).await).expect("JSON");
+        let error = outcome["not_measured"].as_str().expect("an error");
+        assert!(
+            error.starts_with("cannot count the re-score children: "),
+            "{error}"
+        );
     }
 
     #[test]

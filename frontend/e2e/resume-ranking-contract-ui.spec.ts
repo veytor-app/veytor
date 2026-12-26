@@ -563,6 +563,129 @@ scenario("shows a stored save as saved although its answer was lost", async ({ p
   await expect(page.getByTestId("match-settings-save")).toBeDisabled();
 });
 
+scenario("knows its own save after a refusal that follows a lost answer", async ({ page, appLocale }) => {
+  const fixture = await openMatches(page, appLocale);
+  let lost = false;
+  await page.route(isSettings, async (route) => {
+    const request = route.request();
+    if (request.method() !== "PUT") return lost ? route.abort() : route.fallback();
+    lost = true;
+    await fixture(new Request(settingsUrl, { method: "PUT", body: request.postData() }));
+    return route.abort();
+  });
+  await page.getByTestId("match-recency").fill("24");
+  await page.getByTestId("match-settings-save").click();
+  // The save stays pending while the read after it is retried.
+  await expect(page.getByTestId("match-settings-save")).toBeEnabled({ timeout: 30_000 });
+  await page.getByTestId("match-recency").fill("36");
+  await page.unroute(isSettings);
+  // Only a recency was edited, so nothing but the stored save can ask for the ranking.
+  const ranked = page.waitForRequest((request) => new URL(request.url()).pathname.endsWith("/ranking"));
+  await page.getByTestId("match-settings-save").click();
+  await ranked;
+
+  await expect(page.getByTestId("match-settings-error")).toHaveCount(0);
+  await expect(page.getByTestId("match-settings-moved")).toHaveCount(0);
+  await expect(page.getByTestId("match-recency")).toHaveValue("36");
+  await page.getByTestId("match-settings-save").click();
+  await expect(page.getByTestId("match-settings-saved")).toBeVisible();
+  expect(await storedSettings(fixture)).toMatchObject({ recency_window_months: 36 });
+});
+
+for (const status of [403, 422, 429]) {
+  scenario(`keeps a lost save through a ${status} refusal until a read settles it`, async ({ page, appLocale }) => {
+    const fixture = await openMatches(page, appLocale);
+    let saves = 0;
+    let readable = true;
+    await page.route(isSettings, async (route) => {
+      const request = route.request();
+      if (request.method() !== "PUT") return readable ? route.fallback() : route.abort();
+      if (++saves > 1) {
+        readable = true;
+        return route.fulfill({ status, json: {} });
+      }
+      // The save is stored, its answer is lost, and so is every read until the next save.
+      await fixture(new Request(settingsUrl, { method: "PUT", body: request.postData() }));
+      readable = false;
+      return route.abort();
+    });
+    const save = page.getByTestId("match-settings-save");
+    await page.getByTestId("match-recency").fill("24");
+    await save.click();
+    // A save stays pending while the read after it is retried.
+    await expect(save).toBeEnabled({ timeout: 30_000 });
+    await page.getByTestId("match-recency").fill("36");
+    await save.click();
+
+    await expect.poll(() => saves).toBe(2);
+    // The read confirms the first save, so what is left to say is that the second one failed.
+    await expect(page.getByTestId("match-settings-error")).toHaveText(
+      translate(appLocale, "jobs.matching.settings.saveFailed"),
+      { timeout: 30_000 },
+    );
+    await expect(save).toBeEnabled({ timeout: 30_000 });
+    await expect(page.getByTestId("match-settings-moved")).toHaveCount(0);
+    await expect(page.getByTestId("match-recency")).toHaveValue("36");
+    await expect(save).toBeEnabled();
+  });
+}
+
+scenario("takes a save answered with a timeout as unconfirmed", async ({ page, appLocale }) => {
+  await openMatches(page, appLocale);
+  await page.route(isSettings, (route) =>
+    route.request().method() === "PUT" ? route.fulfill({ status: 408, json: {} }) : route.fallback(),
+  );
+  await page.getByTestId("match-recency").fill("24");
+  await page.getByTestId("match-settings-save").click();
+
+  await expect(page.getByTestId("match-settings-error")).toHaveText(
+    translate(appLocale, "jobs.matching.settings.saveUnconfirmed"),
+  );
+});
+
+// Both saves name the same version, so at most one of them can be stored.
+for (const storedSave of [1, 2]) {
+  scenario(`settles two lost saves when save ${storedSave} was stored`, async ({ page, appLocale }) => {
+    const fixture = await openMatches(page, appLocale);
+    let saves = 0;
+    let readable = true;
+    await page.route(isSettings, async (route) => {
+      const request = route.request();
+      if (request.method() !== "PUT") return readable ? route.fallback() : route.abort();
+      // Both answers are lost, and so is every read for now.
+      if (++saves === storedSave) await fixture(new Request(settingsUrl, { method: "PUT", body: request.postData() }));
+      readable = false;
+      return route.abort();
+    });
+    const save = page.getByTestId("match-settings-save");
+    await page.getByTestId("match-recency").fill("24");
+    await save.click();
+    // A save stays pending while the read after it is retried.
+    await expect(save).toBeEnabled({ timeout: 30_000 });
+    await page.getByTestId("match-recency").fill("48");
+    await save.click();
+    await expect.poll(() => saves).toBe(2);
+    await expect(save).toBeEnabled({ timeout: 30_000 });
+    readable = true;
+    await page.context().setOffline(true);
+    await page.context().setOffline(false);
+
+    if (storedSave === 1) {
+      // The last save can no longer be accepted: its edit stays, and the person is told.
+      await expect(page.getByTestId("match-settings-error")).toHaveText(
+        translate(appLocale, "jobs.matching.settings.saveFailed"),
+        { timeout: 30_000 },
+      );
+      await expect(save).toBeEnabled();
+    } else {
+      await expect(page.getByTestId("match-settings-saved")).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByTestId("match-settings-error")).toHaveCount(0);
+    }
+    await expect(page.getByTestId("match-settings-moved")).toHaveCount(0);
+    await expect(page.getByTestId("match-recency")).toHaveValue("48");
+  });
+}
+
 scenario("keeps the edit when a lost save was not stored", async ({ page, appLocale }) => {
   await openMatches(page, appLocale);
   await page.route(isSettings, (route) => (route.request().method() === "PUT" ? route.abort() : route.fallback()));

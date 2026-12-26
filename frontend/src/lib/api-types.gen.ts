@@ -2036,7 +2036,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Talent pool contract preview. User session only. Requires candidates.pii.read. */
+        /**
+         * Finds the candidate of the talent pool who holds an identity key.
+         * @description Needs a user session and `candidates.pii.read` in the unit. An exact lookup: a part of a key
+         *     finds nothing. A key the caller sees masked finds nothing either. Lookups and searches share
+         *     the limit of 60 per user per minute.
+         */
         post: operations["lookupTalentByKey"];
         delete?: never;
         options?: never;
@@ -2070,7 +2075,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Talent pool contract preview. User session only. Requires candidates.pii.read. */
+        /**
+         * Searches the talent pool of one business unit.
+         * @description Needs a user session and `candidates.pii.read` in the unit. Ranks the candidates who gave both
+         *     the talent pool and the AI scoring consent. Every candidate returned gets an AI audit entry.
+         *     At most 60 searches per user per minute.
+         */
         post: operations["searchTalentPool"];
         delete?: never;
         options?: never;
@@ -3955,7 +3965,8 @@ export interface components {
             row_hash: string;
             /**
              * Format: uuid
-             * @description The LLM gateway usage record of the call. Null on a score computed from stored embeddings.
+             * @description The LLM gateway usage record of the call. Null on a score computed from stored embeddings
+             *     and on a `talent.search` entry.
              */
             usage_record_id: string | null;
             weights: components["schemas"]["WeightsBody"];
@@ -4480,6 +4491,7 @@ export interface components {
             full_name?: string | null;
             /** Format: uuid */
             id: string;
+            job_preferences: null | components["schemas"]["JobPreferences"];
             /**
              * Format: date-time
              * @description Set at creation and by every change to the record by staff.
@@ -4495,8 +4507,8 @@ export interface components {
             /**
              * @description The fields masked for the caller, written as `null`. Always empty in the Community
              *     Edition; in the Enterprise Edition a `client_reviewer` of an external-client unit gets
-             *     `email`, `phone`, `tax_id` and `linkedin_url` here and a `full_name` shortened to the
-             *     given name and the last name's initial.
+             *     `email`, `phone`, `tax_id`, `linkedin_url`, `postal_code` and `job_preferences` here and a
+             *     `full_name` shortened to the given name and the last name's initial.
              */
             masked_fields: string[];
             /**
@@ -4926,9 +4938,11 @@ export interface components {
             purpose: string | null;
             request_id: string | null;
             row_hash: string;
+            /** @description The ranking settings of a talent pool entry. */
+            talent_search?: components["schemas"]["TalentSearchWeightsBody"];
             /**
              * Format: uuid
-             * @description Null on a score computed from stored embeddings.
+             * @description Null on a score computed from stored embeddings and on a `talent.search` entry.
              */
             usage_record_id: string | null;
             weights: components["schemas"]["CriterionWeight"][];
@@ -5208,6 +5222,8 @@ export interface components {
             email?: string | null;
             /** @description 1 to 200 characters after trimming. */
             full_name: string;
+            /** @description Contract type IDs come from the pack of `country_code`, else of the unit's country. */
+            job_preferences?: components["schemas"]["JobPreferences"];
             /**
              * @description A LinkedIn profile URL, such as `https://www.linkedin.com/in/name`. Stored in its
              *     canonical form and unique in the business unit among candidates who are not anonymized.
@@ -9165,6 +9181,13 @@ export interface components {
             /** Format: int32 */
             total: number;
         };
+        /** @description The talent pool's ranking settings. Constants, so they link no entry to one search. */
+        TalentSearchWeightsBody: {
+            /** @description `structured` or `natural`. Absent on a profile embedding's entry. */
+            kind?: string;
+            /** Format: int32 */
+            rrf_k?: number;
+        };
         TalentSemanticMatch: {
             /** Format: int32 */
             rank: number;
@@ -9281,6 +9304,11 @@ export interface components {
             /** @description `null` removes the email. */
             email?: string | null;
             full_name?: string;
+            /**
+             * @description Replaces both preferences; a `null` `desired_pay` clears the pay. A missing member keeps
+             *     what is on file.
+             */
+            job_preferences?: components["schemas"]["JobPreferences"];
             /** @description `null` removes the profile URL. */
             linkedin_url?: string | null;
             locale?: components["schemas"]["CandidateLocale"];
@@ -9522,6 +9550,8 @@ export interface components {
         /** @description The criteria and weights an evaluation used. They describe the job, not the person. */
         WeightsBody: {
             criteria: components["schemas"]["WeightedCriterionBody"][];
+            /** @description The ranking settings of a talent pool entry. */
+            talent_search?: components["schemas"]["TalentSearchWeightsBody"];
         };
         /** @description One widget of a dashboard, identified by a stable `key` the frontend translates. */
         Widget: {
@@ -13172,6 +13202,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Service Unavailable. For `service-unavailable` the candidate's record stayed locked by another change: nothing was done; retry the request. For `outcome-unknown` the connection was lost while saving: the export may be recorded. Do not repeat the request blindly; read the privacy request register first. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     enrollCandidatePhone: {
@@ -15703,7 +15742,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Job State Conflict: the job is not a draft. `detail` names its status. */
+            /** @description Job State Conflict: the job is not a draft, and `detail` names its status; or an offer, withdrawn or declined ones included, names an opening the body leaves out, which therefore cannot be removed. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19228,6 +19267,15 @@ export interface operations {
                     "application/json": components["schemas"]["TalentKeyLookupResult"];
                 };
             };
+            /** @description Malformed Request: the body is not JSON. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Unauthenticated. */
             401: {
                 headers: {
@@ -19237,7 +19285,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden. */
+            /** @description Forbidden: an API key, or no `candidates.pii.read` in the unit. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -19275,6 +19323,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable: service unavailable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19424,7 +19481,7 @@ export interface operations {
                     "application/json": components["schemas"]["TalentSearchResult"];
                 };
             };
-            /** @description A cursor that does not open. */
+            /** @description Malformed Request: the body is not JSON, or the cursor does not open. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -19442,7 +19499,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden. */
+            /** @description Forbidden: an API key, or no `candidates.pii.read` in the unit. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -23073,7 +23130,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request. */
+            /** @description Service Unavailable. For `service-unavailable` the candidate's record stayed locked by another change, or too many portal requests are in progress: nothing was done; retry the request. For `outcome-unknown` the connection was lost while saving: the export may be recorded. Do not repeat the request blindly; read the requests (`GET /v1/portal/me`) first. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -25586,7 +25643,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Conflict: the original is still pending. */
+            /** @description Conflict: the original is still pending, or the endpoint is disabled and the delivery is not a test (`code` `webhooks.endpoint_disabled`). */
             409: {
                 headers: {
                     [name: string]: unknown;

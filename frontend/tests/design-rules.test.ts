@@ -232,6 +232,7 @@ const USER_CONTENT_FILES = [
   "src/components/matching/matches-page.tsx",
   "src/components/mcp/connect-panel.tsx",
   "src/components/mcp/create-key-dialog.tsx",
+  "src/components/mcp/decisions-section.tsx",
   "src/components/mcp/keys-section.tsx",
   "src/components/mcp/playground.tsx",
   "src/components/mcp/tool-form.tsx",

@@ -13,6 +13,7 @@ use jiff::civil::Date;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::candidates::identity::KeyKind;
 use crate::country_packs::Purpose;
 use crate::extensions::compliance::Pack;
 use crate::gate_proposals::{Decision, Gate};
@@ -23,6 +24,7 @@ use crate::ids::{
     StageAutomationRunId, UserId, WebhookDeliveryId, WebhookEndpointId,
 };
 use crate::jobs::JobStatus;
+use crate::privacy::ai_audit::TalentSearchKind;
 use crate::privacy::requests::{IdentityConfirmedVia, RequestKind};
 
 /// Every action the trail records (spec §7.7). Later slices write the ones this slice does not.
@@ -59,6 +61,7 @@ pub enum AuditAction {
     ConsentWithdrawn,
     ConsentExpired,
     PortalLinkSent,
+    PortalLinkSendUnknown,
     PortalSignedIn,
     /// The first part of a candidate export was released to its caller.
     ExportStarted,
@@ -79,6 +82,8 @@ pub enum AuditAction {
     AiDiscardedSuperseded,
     AiFailedAfterCall,
     AiAuditChainVerified,
+    TalentPoolSearched,
+    TalentPoolKeyLookedUp,
     BusinessUnitRetentionChanged,
     JobCreated,
     PipelineStageCreated,
@@ -191,6 +196,7 @@ pub enum AuditAction {
     McpKeyRevoked,
     /// `/mcp` recorded a gate decision for a person to confirm.
     McpGateProposalCreated,
+    CandidateDossierRead,
     CareerSiteRevisionCreated,
     CareerSitePublished,
     CareerSiteAiGenerated,
@@ -203,7 +209,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 106] = [
+    pub const ALL: [Self; 110] = [
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
@@ -223,6 +229,7 @@ impl AuditAction {
         Self::ConsentWithdrawn,
         Self::ConsentExpired,
         Self::PortalLinkSent,
+        Self::PortalLinkSendUnknown,
         Self::PortalSignedIn,
         Self::ExportStarted,
         Self::ExportGenerated,
@@ -239,6 +246,8 @@ impl AuditAction {
         Self::AiDiscardedSuperseded,
         Self::AiFailedAfterCall,
         Self::AiAuditChainVerified,
+        Self::TalentPoolSearched,
+        Self::TalentPoolKeyLookedUp,
         Self::BusinessUnitRetentionChanged,
         Self::JobCreated,
         Self::PipelineStageCreated,
@@ -304,6 +313,7 @@ impl AuditAction {
         Self::McpKeyCreated,
         Self::McpKeyRevoked,
         Self::McpGateProposalCreated,
+        Self::CandidateDossierRead,
         Self::WebhookEndpointCreated,
         Self::WebhookEndpointUpdated,
         Self::WebhookEndpointDeleted,
@@ -332,6 +342,7 @@ impl AuditAction {
             Self::ConsentWithdrawn => "consent.withdrawn",
             Self::ConsentExpired => "consent.expired",
             Self::PortalLinkSent => "portal.link_sent",
+            Self::PortalLinkSendUnknown => "portal.link_send_unknown",
             Self::PortalSignedIn => "portal.signed_in",
             Self::ExportStarted => "export.started",
             Self::ExportGenerated => "export.generated",
@@ -348,6 +359,8 @@ impl AuditAction {
             Self::AiDiscardedSuperseded => "ai.discarded_superseded",
             Self::AiFailedAfterCall => "ai.failed_after_call",
             Self::AiAuditChainVerified => "ai_audit.chain_verified",
+            Self::TalentPoolSearched => "talent_pool.searched",
+            Self::TalentPoolKeyLookedUp => "talent_pool.key_looked_up",
             Self::BusinessUnitRetentionChanged => "business_unit.retention_changed",
             Self::JobCreated => "job.created",
             Self::PipelineStageCreated => "pipeline.stage_created",
@@ -415,6 +428,7 @@ impl AuditAction {
             Self::McpKeyCreated => "mcp_key.created",
             Self::McpKeyRevoked => "mcp_key.revoked",
             Self::McpGateProposalCreated => "mcp_gate_proposal.created",
+            Self::CandidateDossierRead => "candidate.dossier_read",
             Self::WebhookEndpointCreated => "webhook_endpoint.created",
             Self::WebhookEndpointUpdated => "webhook_endpoint.updated",
             Self::WebhookEndpointDeleted => "webhook_endpoint.deleted",
@@ -606,6 +620,7 @@ pub enum CandidateField {
     TaxId,
     LinkedinUrl,
     PostalCode,
+    JobPreferences,
 }
 
 /// How the person was told, outside Veytor, that the privacy notice was given: the closed values
@@ -708,6 +723,7 @@ impl CandidateField {
             Self::TaxId => "tax_id",
             Self::LinkedinUrl => "linkedin_url",
             Self::PostalCode => "postal_code",
+            Self::JobPreferences => "job_preferences",
         }
     }
 }
@@ -1079,7 +1095,8 @@ pub enum AuditEvent {
     },
     CandidatePhoneEnrolled {
         received_via: ReceivedVia,
-        /// The date staff entered; `None` when the statement carries none.
+        /// The date staff entered; `None` only for the identity check of a waiting request,
+        /// whose statement carries none.
         received_on: Option<Date>,
     },
     /// Staff sent a recovery code to the candidate's phone (ADR 0010 section 5). Never the number,
@@ -1123,6 +1140,12 @@ pub enum AuditEvent {
         notice_version: u32,
     },
     PortalLinkSent {
+        link_id: PortalLinkId,
+        reason: LinkReason,
+    },
+    /// The sender stopped before it recorded what the provider answered: the email may or may
+    /// not have left.
+    PortalLinkSendUnknown {
         link_id: PortalLinkId,
         reason: LinkReason,
     },
@@ -1183,6 +1206,19 @@ pub enum AuditEvent {
         /// The portal or staff session that asked.
         session_id: Uuid,
     },
+    /// A lookup by identity key in the talent pool. Never the key or its digest.
+    TalentPoolKeyLookedUp {
+        key_kinds: Vec<KeyKind>,
+        candidate_ids: Vec<CandidateId>,
+    },
+    /// A page of a talent search shown to a person (talent pool search spec §7.2): how it was
+    /// asked, the size of the result, and the candidates of the page. Never the query or a
+    /// fingerprint of it.
+    TalentPoolSearched {
+        kind: TalentSearchKind,
+        total: u32,
+        candidate_ids: Vec<CandidateId>,
+    },
     ExportGenerated {
         request_id: Uuid,
     },
@@ -1203,6 +1239,7 @@ pub enum AuditEvent {
         request_id: Uuid,
         kind: RequestKind,
         received_via: ReceivedVia,
+        received_on: Date,
     },
     PrivacyRequestIdentityChecked {
         request_id: Uuid,
@@ -1337,6 +1374,12 @@ pub enum AuditEvent {
         /// The MCP key that carried it; `None` for a playground session call.
         via_api_key_id: Option<ApiKeyId>,
     },
+    /// A candidate's record was handed to an agent through `/mcp`; the subject is the
+    /// candidate.
+    CandidateDossierRead {
+        /// The parts returned, by name; never a value.
+        sections: Vec<&'static str>,
+    },
     WebhookEndpointCreated,
     /// The names of the changed fields, never a value.
     WebhookEndpointUpdated {
@@ -1437,6 +1480,7 @@ impl AuditEvent {
             Self::ConsentWithdrawn { .. } => AuditAction::ConsentWithdrawn,
             Self::ConsentExpired { .. } => AuditAction::ConsentExpired,
             Self::PortalLinkSent { .. } => AuditAction::PortalLinkSent,
+            Self::PortalLinkSendUnknown { .. } => AuditAction::PortalLinkSendUnknown,
             Self::PortalSignedIn { .. } | Self::PortalSignedInByCode { .. } => {
                 AuditAction::PortalSignedIn
             }
@@ -1446,6 +1490,8 @@ impl AuditEvent {
             Self::AiFailedAfterCall { .. } => AuditAction::AiFailedAfterCall,
             Self::AiAuditChainVerified { .. } => AuditAction::AiAuditChainVerified,
             Self::ExportStarted { .. } => AuditAction::ExportStarted,
+            Self::TalentPoolSearched { .. } => AuditAction::TalentPoolSearched,
+            Self::TalentPoolKeyLookedUp { .. } => AuditAction::TalentPoolKeyLookedUp,
             Self::ExportGenerated { .. } => AuditAction::ExportGenerated,
             Self::ExportRedelivered { .. } => AuditAction::ExportRedelivered,
             Self::ComplianceExportGenerated { .. } => AuditAction::ComplianceExportGenerated,
@@ -1481,6 +1527,7 @@ impl AuditEvent {
             Self::McpKeyCreated { .. } => AuditAction::McpKeyCreated,
             Self::McpKeyRevoked { .. } => AuditAction::McpKeyRevoked,
             Self::McpGateProposalCreated { .. } => AuditAction::McpGateProposalCreated,
+            Self::CandidateDossierRead { .. } => AuditAction::CandidateDossierRead,
         }
     }
 
@@ -1713,6 +1760,7 @@ impl AuditEvent {
                 approval_id,
                 confirmation,
             } => confirmed(json!({ "approval_id": approval_id }), *confirmation),
+            Self::CandidateDossierRead { sections } => json!({ "sections": sections }),
             Self::McpGateProposalCreated {
                 proposal_id,
                 gate,
@@ -1886,7 +1934,8 @@ impl AuditEvent {
                 "notice_version": notice_version,
                 "portal_session_id": portal_session_id,
             }),
-            Self::PortalLinkSent { link_id, reason } => {
+            Self::PortalLinkSent { link_id, reason }
+            | Self::PortalLinkSendUnknown { link_id, reason } => {
                 json!({ "link_id": link_id, "reason": reason.as_str() })
             }
             Self::PortalSignedIn {
@@ -1965,6 +2014,22 @@ impl AuditEvent {
             Self::ExportGenerated { request_id } | Self::ExportRedelivered { request_id } => {
                 json!({ "request_id": request_id })
             }
+            Self::TalentPoolKeyLookedUp {
+                key_kinds,
+                candidate_ids,
+            } => json!({
+                "key_kinds": key_kinds.iter().map(|kind| kind.as_str()).collect::<Vec<_>>(),
+                "candidate_ids": candidate_ids,
+            }),
+            Self::TalentPoolSearched {
+                kind,
+                total,
+                candidate_ids,
+            } => json!({
+                "kind": kind.as_str(),
+                "total": total,
+                "candidate_ids": candidate_ids,
+            }),
             Self::ComplianceExportGenerated { pack, from, to } => json!({
                 "pack": pack.as_str(),
                 "from": from.to_string(),
@@ -1975,10 +2040,12 @@ impl AuditEvent {
                 request_id,
                 kind,
                 received_via,
+                received_on,
             } => json!({
                 "request_id": request_id,
                 "kind": kind.as_str(),
                 "received_via": received_via.as_str(),
+                "received_on": received_on.to_string(),
                 "requested_by": "staff",
                 "identity_checked": true,
             }),
@@ -2281,6 +2348,7 @@ mod tests {
                 AuditEvent::RetentionAnonymized { request_id: Uuid::new_v4(), objects: u64::from(version) },
                 AuditEvent::BusinessUnitRetentionChanged { previous_days: None, retention_days: Some(version), candidates: u64::from(version) },
                 AuditEvent::PortalLinkSent { link_id: PortalLinkId::new(), reason: LinkReason::SignIn },
+                AuditEvent::PortalLinkSendUnknown { link_id: PortalLinkId::new(), reason: LinkReason::SignIn },
                 AuditEvent::PortalSignedIn { portal_session_id: PortalSessionId::new(), link_id: PortalLinkId::new() },
                 AuditEvent::ExportStarted { request_id: Uuid::new_v4(), session_id: Uuid::new_v4() },
                 AuditEvent::ExportGenerated { request_id: Uuid::new_v4() },
@@ -2291,7 +2359,7 @@ mod tests {
                     to: Timestamp::from_second(i64::from(version)).unwrap(),
                 },
                 AuditEvent::PrivacyRequestCreated { request_id: Uuid::new_v4() },
-                AuditEvent::PrivacyRequestRecorded { request_id: Uuid::new_v4(), kind: RequestKind::Erasure, received_via: ReceivedVia::Letter },
+                AuditEvent::PrivacyRequestRecorded { request_id: Uuid::new_v4(), kind: RequestKind::Erasure, received_via: ReceivedVia::Letter, received_on: Date::constant(2026, 3, 2) },
                 AuditEvent::PrivacyRequestIdentityChecked { request_id: Uuid::new_v4(), via: IdentityConfirmedVia::StaffCheck },
                 AuditEvent::PrivacyRequestResolved { request_id: Uuid::new_v4() },
                 AuditEvent::ConsentWithdrawnByStaff { purpose, consent_id: ConsentId::new(), notice_version: version, received_via: ReceivedVia::InPerson, received_on: Date::constant(2026, 3, 2) },
@@ -2358,6 +2426,11 @@ mod tests {
                     broken_reason: (!verified).then_some("row_hash_mismatch"),
                     first_broken_entry_id: (!verified).then(AiAuditEntryId::new),
                 },
+                AuditEvent::TalentPoolSearched {
+                    kind: TalentSearchKind::Natural,
+                    total: u32::try_from(entries).unwrap(),
+                    candidate_ids: vec![CandidateId::new()],
+                },
             ];
             for event in events {
                 let details = event.details();
@@ -2366,11 +2439,16 @@ mod tests {
                         Value::String(text) => prop_assert!(
                             Uuid::try_parse(text).is_ok()
                                 || Purpose::parse(text).is_some()
-                                || ["test.score", "row_hash_mismatch"].contains(&text.as_str()),
+                                || ["test.score", "row_hash_mismatch", "natural"].contains(&text.as_str()),
                             "{text}"
                         ),
                         Value::Number(n) => prop_assert!(n.as_u64().is_some()),
                         Value::Bool(_) | Value::Null => {}
+                        Value::Array(ids) => {
+                            for id in ids {
+                                prop_assert!(Uuid::try_parse(id.as_str().unwrap()).is_ok());
+                            }
+                        }
                         other => prop_assert!(false, "{other}"),
                     }
                 }

@@ -19,6 +19,7 @@ use crate::country_packs::{CountryCode, CountryPackRegistry, NoticeLocale, Priva
 use crate::ids::{CandidateId, OrganizationId};
 
 pub mod identity;
+pub mod preferences;
 
 /// The longest full name, in characters, after trimming.
 pub const MAX_FULL_NAME_CHARS: usize = 200;

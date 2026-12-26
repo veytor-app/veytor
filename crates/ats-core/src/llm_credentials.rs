@@ -503,8 +503,8 @@ impl DbCredentialResolver {
         let reason = match &self.keys {
             None => "encryption_not_configured",
             Some(keys) => match keys.decrypt(ciphertext, &key_context(organization_id)) {
-                Ok(plaintext) => match String::from_utf8(plaintext.expose().clone()) {
-                    Ok(key) => return Some(Secret::new(key)),
+                Ok(plaintext) => match std::str::from_utf8(plaintext.expose()) {
+                    Ok(key) => return Some(Secret::new(key.to_owned())),
                     Err(_) => "not_utf8",
                 },
                 Err(secrets::DecryptError::Malformed) => "malformed",
@@ -547,10 +547,19 @@ impl CredentialResolver for DbCredentialResolver {
                     Some(env) => env.resolve(tx.organization_id().as_uuid()).await?.is_some(),
                     None => false,
                 };
+            let unusable = stored.as_ref().is_some_and(|stored| {
+                stored
+                    .api_key_ciphertext
+                    .as_ref()
+                    .is_some_and(|ciphertext| {
+                        self.decrypt(tx.organization_id(), ciphertext).is_none()
+                    })
+            });
             let effective = self
                 .effective_embedding(tx.organization_id(), stored)
                 .await?;
             Ok(match effective {
+                Some(configuration) if unusable => EmbeddingSupport::Unusable(configuration),
                 Some(configuration) => EmbeddingSupport::Configured(configuration),
                 None if configured => EmbeddingSupport::Unsupported,
                 None => EmbeddingSupport::NotConfigured,

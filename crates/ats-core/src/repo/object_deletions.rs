@@ -144,13 +144,13 @@ impl From<ScheduleError> for DbError {
     }
 }
 
-/// Object keys are never reused: a writer queues the deletion of a key it built for one object.
-/// [`settle_deadline`] relies on that, because it settles every row of a key and due time once
-/// the object is gone, also one committed after the bytes were deleted.
-///
 /// Queues `deletion` in `tx`, written at `now`. Repeating the same key, due time, and optional
 /// request keeps one row. Separate requests and separate due times keep their own rows. A key
 /// outside the transaction's organization is refused.
+///
+/// Object keys are never reused: a writer queues the deletion of a key it built for one object.
+/// [`settle_deadline`] relies on that, because it settles every row of a key and due time once
+/// the object is gone, also one committed after the bytes were deleted.
 pub async fn schedule(
     tx: &mut TenantTx,
     deletion: &NewDeletion<'_>,

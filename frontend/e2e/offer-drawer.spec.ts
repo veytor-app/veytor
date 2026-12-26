@@ -4,6 +4,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
+import { type AppLocale, translate } from "./support/locale-bundles";
 import { pipelineFixtureIds as ids, installPipelineFixture, pipelineFixture } from "./support/pipeline";
 
 type Schema = components["schemas"];
@@ -46,7 +47,12 @@ function offer(status: Offer["status"]): Offer {
     letter_sha256: null,
     link_delivery: null,
     pay_findings: [],
-    recipient: { has_email: true, email: "candidate@example.test", changed_since_submission: false, tag: null },
+    recipient: {
+      has_email: true,
+      email: "candidate@example.test",
+      changed_since_submission: false,
+      tag: "synthetic-tag",
+    },
     rendered_letter: null,
     salary_period: "year",
     sent_at: null,
@@ -68,8 +74,14 @@ async function openDrawer(page: Page, status: Offer["status"]) {
     failures: 0,
   };
   // What the API answers for the offers now, and whether each read of them was marked as background.
-  // A `replacement` is the draft a colleague created after withdrawing the first offer.
-  const server = { status, revision: 1, replacement: false, offerReads: [] as boolean[] };
+  // A `replacement` is the offer a colleague created after withdrawing the first one.
+  const server = {
+    status,
+    revision: 1,
+    replacement: false,
+    replacementStatus: "draft" as Offer["status"],
+    offerReads: [] as boolean[],
+  };
   const me: Schema["Me"] = {
     business_units: [
       {
@@ -130,7 +142,14 @@ async function openDrawer(page: Page, status: Offer["status"]) {
       : route.fulfill({
           json: {
             items: server.replacement
-              ? [{ ...offer("draft"), id: replacementId }, offer("withdrawn")]
+              ? [
+                  {
+                    ...offer(server.replacementStatus),
+                    id: replacementId,
+                    approvers: [{ user_id: user, display_name: "Example Recruiter", decision: "pending" }],
+                  },
+                  offer("withdrawn"),
+                ]
               : [
                   {
                     ...offer(server.status),
@@ -142,6 +161,8 @@ async function openDrawer(page: Page, status: Offer["status"]) {
         });
   });
   await page.route(`**/offers/${offerId}/share`, (route) => route.fulfill({ json: { url: link } }));
+  const locale: AppLocale = test.info().project.name.startsWith("pt-BR") ? "pt-BR" : "en-US";
+  await page.addInitScript((value) => localStorage.setItem("talvoro.locale", value), locale);
   await page.clock.install();
   await page.goto(`/jobs/${ids.job}/pipeline?application=${ids.application}`);
   await expect(page.getByTestId("offer-summary")).toBeVisible();
@@ -198,7 +219,7 @@ async function openDrawer(page: Page, status: Offer["status"]) {
     await check();
   }
 
-  return { poll, failReload, surviveReload, server };
+  return { poll, failReload, surviveReload, server, locale };
 }
 
 test("a reload of the application keeps the confirm dialog", async ({ page }) => {
@@ -321,6 +342,127 @@ for (const { action, status } of openOnOldRevision) {
     expect(sent).toEqual([action === "reject" ? { revision: 2, comment: "Still too low" } : {}]);
   });
 }
+
+test("Approve takes one click while the revision is the one on screen", async ({ page }) => {
+  const drawer = await openDrawer(page, "pending_approver");
+  const sent: unknown[] = [];
+  await page.route(`**/offers/${offerId}/approve`, (route) => {
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({ json: offer("pending_approver") });
+  });
+  drawer.server.offerReads = [];
+  await drawer.poll("current");
+  await expect.poll(() => drawer.server.offerReads.length).toBeGreaterThan(0);
+  await expect(page.getByTestId("offer-approve-revised")).toHaveCount(0);
+  await page.getByTestId("offer-approve").click();
+  await expect.poll(() => sent).toEqual([{ revision: 1, recipient_tag: "synthetic-tag" }]);
+});
+
+test("Approve waits for each new revision to be acknowledged", async ({ page }, testInfo) => {
+  const drawer = await openDrawer(page, "pending_approver");
+  const sent: unknown[] = [];
+  await page.route(`**/offers/${offerId}/approve`, (route) => {
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({ json: offer("pending_approver") });
+  });
+  const approve = page.getByTestId("offer-approve");
+  for (const revision of [2, 3]) {
+    // A colleague recalls, edits and submits the same offer again.
+    drawer.server.revision = revision;
+    await drawer.poll("current");
+    await expect(page.getByTestId("offer-approve-revised")).toHaveText(
+      translate(drawer.locale, "offers.approveRevised.message", { revision: String(revision) }),
+    );
+    await expect(approve).toBeDisabled();
+    await page.getByTestId("offer-approve-acknowledge").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath(`approve-revised-${revision}.png`) });
+    await page.getByTestId("offer-approve-acknowledge").click();
+    await expect(page.getByTestId("offer-approve-revised")).toHaveCount(0);
+    await expect(approve).toBeEnabled();
+  }
+  expect(sent).toEqual([]);
+  await approve.click();
+  await expect.poll(() => sent).toEqual([{ revision: 3, recipient_tag: "synthetic-tag" }]);
+});
+
+test("Approve waits when another offer has taken the place of the one read", async ({ page }) => {
+  const drawer = await openDrawer(page, "pending_approver");
+  const sent: unknown[] = [];
+  await page.route(`**/offers/${replacementId}/approve`, (route) => {
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({ json: offer("pending_approver") });
+  });
+  // A colleague withdraws the offer, then creates and submits another, all between two reads.
+  drawer.server.replacementStatus = "pending_approver";
+  drawer.server.replacement = true;
+  await drawer.poll("current");
+
+  await expect(page.getByTestId("offer-summary")).toHaveAttribute("data-offer", replacementId);
+  await expect(page.getByTestId("offer-approve-revised")).toHaveText(
+    translate(drawer.locale, "offers.approveRevised.otherOfferMessage"),
+  );
+  const approve = page.getByTestId("offer-approve");
+  await expect(approve).toBeDisabled();
+  await page.getByTestId("offer-approve-acknowledge").click();
+  await expect(approve).toBeEnabled();
+  expect(sent).toEqual([]);
+  await approve.click();
+  await expect.poll(() => sent).toEqual([{ revision: 1, recipient_tag: "synthetic-tag" }]);
+});
+
+test("an offer the user withdraws, creates again and submits asks for no acknowledgement", async ({
+  page,
+}, testInfo) => {
+  const drawer = await openDrawer(page, "draft");
+  await page.route(`**/offers/${offerId}/withdraw`, (route) => {
+    drawer.server.status = "withdrawn";
+    return route.fulfill({ json: offer("withdrawn") });
+  });
+  await page.route(`**/applications/${ids.application}/offers`, (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    drawer.server.replacement = true;
+    return route.fulfill({ status: 201, json: { ...offer("draft"), id: replacementId } });
+  });
+  await page.route(`**/offers/${replacementId}/submit`, (route) => {
+    drawer.server.replacementStatus = "pending_approver";
+    return route.fulfill({ json: { ...offer("pending_approver"), id: replacementId } });
+  });
+  await page.route(`**/jobs/${ids.job}`, (route) =>
+    route.fulfill({
+      json: { id: ids.job, location: {}, openings: [{ id: offer("draft").job_opening_id, status: "open" }] },
+    }),
+  );
+
+  await page.getByTestId("offer-withdraw").click();
+  await page.getByTestId("offer-confirm-submit").click();
+  await page.getByTestId("offer-create").click();
+  await expect(page.getByTestId("offer-summary")).toHaveAttribute("data-offer", replacementId);
+  await page.getByTestId("offer-submit").click();
+
+  await expect(page.getByTestId("offer-approve")).toBeEnabled();
+  await expect(page.getByTestId("offer-approve-revised")).toHaveCount(0);
+  await page.getByTestId("offer-section").screenshot({ path: testInfo.outputPath("own-new-offer.png") });
+});
+
+test("an offer withdrawn and then replaced keeps a typed rejection and cannot send it", async ({ page }) => {
+  const drawer = await openDrawer(page, "pending_approver");
+  const comment = page.getByTestId("offer-reject-comment");
+  await page.getByTestId("offer-reject").click();
+  await comment.fill("The salary is too low");
+
+  drawer.server.status = "withdrawn";
+  await drawer.poll("current");
+  await expect(page.getByTestId("offer-status")).toHaveAttribute("data-status", "withdrawn");
+  // The new offer arrives in a later read.
+  drawer.server.replacement = true;
+  await drawer.poll("current");
+
+  await expect(page.getByTestId("offer-replaced")).toBeVisible();
+  await expect(comment).toHaveValue("The salary is too low");
+  await expect(page.getByTestId("offer-confirm-submit")).toBeDisabled();
+  await page.getByTestId("offer-confirm-cancel").click();
+  await expect(page.getByTestId("offer-summary")).toHaveAttribute("data-offer", replacementId);
+});
 
 test("a replaced offer with nothing open gives way at once", async ({ page }) => {
   const drawer = await openDrawer(page, "sent_to_candidate");

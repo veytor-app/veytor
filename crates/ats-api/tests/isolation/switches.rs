@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 108] = [
+pub const SWITCH_STEPS: [(&str, &str); 110] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -77,6 +77,14 @@ pub const SWITCH_STEPS: [(&str, &str); 108] = [
     (
         "post",
         "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/export",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/talent-pool/search",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/talent-pool/lookup",
     ),
     (
         "post",
@@ -1199,6 +1207,16 @@ async fn switch(
         ("patch", "/v1/business-units/{business_unit_id}") => (
             Auth::Staff,
             Some(json!({ "name": format!("Switched unit {n} {}", caller.index) })),
+            200,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/talent-pool/lookup") => (
+            Auth::Staff,
+            Some(json!({ "key": "nobody@example.test" })),
+            200,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/talent-pool/search") => (
+            Auth::Staff,
+            Some(json!({ "semantic_text": "engineer", "filter": {} })),
             200,
         ),
         ("post", "/v1/business-units/{business_unit_id}/archive")
@@ -2436,6 +2454,20 @@ async fn switch(
             may_be_gone = true;
             stored = Some(("sessions", "user_id", caller.owner.to_string()));
         }
+        ("post", "/v1/business-units/{business_unit_id}/talent-pool/search") => {
+            // The pass's candidate holds no talent-pool consent, so the unit's pool is empty:
+            // anyone listed or counted would be someone the caller's search may not reach.
+            assert_eq!(json["total"], 0, "{what}");
+            assert_eq!(json["items"], json!([]), "{what}");
+            assert_eq!(json["next_cursor"], Value::Null, "{what}");
+            stored = Some(("audit_logs", "business_unit_id", caller.unit()));
+        }
+        ("post", "/v1/business-units/{business_unit_id}/talent-pool/lookup") => {
+            // Nobody holds the key, and the unit's pool is empty.
+            assert_eq!(json["key_kinds"], json!(["email"]), "{what}");
+            assert_eq!(json["items"], json!([]), "{what}");
+            stored = Some(("audit_logs", "business_unit_id", caller.unit()));
+        }
         _ => unreachable!(),
     }
     let mut others: BTreeSet<String> = tenants
@@ -2463,6 +2495,48 @@ async fn switch(
     // deletion or revocation, the new message and its stored token, or the ended session no
     // longer authenticating. A step that only returned the right status fails here.
     match (method, path) {
+        ("post", "/v1/business-units/{business_unit_id}/talent-pool/lookup") => {
+            let unit = caller.unit();
+            let looked_up: Vec<Value> =
+                rows_where(&app.pool, "audit_logs", "business_unit_id", &unit)
+                    .await
+                    .into_iter()
+                    .filter(|row| row["action"] == "talent_pool.key_looked_up")
+                    .collect();
+            assert_eq!(looked_up.len(), 1, "{what}");
+            assert_eq!(looked_up[0]["organization_id"], own_id.as_str(), "{what}");
+            assert_eq!(looked_up[0]["subject"]["id"], unit.as_str(), "{what}");
+            assert_eq!(
+                looked_up[0]["details"]["candidate_ids"],
+                json!([]),
+                "{what}"
+            );
+        }
+        ("post", "/v1/business-units/{business_unit_id}/talent-pool/search") => {
+            let unit = caller.unit();
+            let searched: Vec<Value> =
+                rows_where(&app.pool, "audit_logs", "business_unit_id", &unit)
+                    .await
+                    .into_iter()
+                    .filter(|row| row["action"] == "talent_pool.searched")
+                    .collect();
+            assert_eq!(searched.len(), 1, "{what}");
+            assert_eq!(searched[0]["organization_id"], own_id.as_str(), "{what}");
+            assert_eq!(searched[0]["subject"]["id"], unit.as_str(), "{what}");
+            assert_eq!(searched[0]["details"]["total"], 0, "{what}");
+            assert_eq!(searched[0]["details"]["candidate_ids"], json!([]), "{what}");
+            // A query embedding the search cached for this unit is the caller's too.
+            for organization in stored_organizations(
+                &app.pool,
+                "talent_query_embeddings",
+                "business_unit_id",
+                &unit,
+            )
+            .await
+            {
+                assert_eq!(organization, own_id, "{what}");
+            }
+        }
         (
             "put",
             "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/scorecard-template",

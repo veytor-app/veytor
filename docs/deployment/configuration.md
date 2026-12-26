@@ -6,6 +6,8 @@ the features below. An empty value counts as unset. When a setting is missing or
 stops and names the variable, without printing its value. Database roles and connection limits are
 on [database.md](database.md).
 
+Before you install or update, read the [v1 release notes](../releases/v1.md).
+
 ## Always required
 
 | Variable | Format | Details |
@@ -14,6 +16,7 @@ on [database.md](database.md).
 | `IDENTITY_DIGEST_KEY` | 32 random bytes in standard base64, with padding | [Identity digest key](#identity-digest-key) |
 | `PIPELINE_CURSOR_KEY` | 32 random bytes in base64url, without padding | [Pipeline cursor key](#pipeline-cursor-key) |
 | `OFFER_LINK_KEY` | 32 random bytes in base64url, without padding | [Offer link key](#offer-link-key) |
+| `TALENT_SEARCH_CURSOR_KEY` | 32 random bytes in base64url, without padding | [Talent pool](#talent-pool) |
 
 `PUBLIC_ORIGIN` does not stop the startup when it is unset, but a deployment needs it: set it to
 the origin that serves the app and the API, such as `https://ats.example.com`. Without it, the API
@@ -256,7 +259,8 @@ stay pending and the sweep logs a configuration warning.
 provider on a private or loopback address, for development, end-to-end tests, and self-hosted
 internal identity providers. Without it, every URL the API fetches for SSO (discovery, JWKS,
 token, and UserInfo) must be `https` and must not resolve to a loopback, private, link-local,
-shared, or unspecified address; a host given as an IP literal goes through the same check, and
+shared, unspecified, multicast, or other special-purpose or reserved address (AS112 and 6to4
+included); a host given as an IP literal goes through the same check, and
 `http` is accepted for loopback hosts only.
 
 Set it to `true` only when the issuer is such a provider: with it on, a configured issuer can make
@@ -305,7 +309,7 @@ decides what an endpoint can reach. An unreadable value stops the process at sta
 | Variable | Default | Meaning |
 | :--- | :--- | :--- |
 | `WEBHOOK_ALLOW_HTTP` | `false` | `true` also accepts `http` endpoint URLs. |
-| `WEBHOOK_ALLOWED_CIDRS` | empty | Comma-separated blocks of non-public addresses that endpoints may use, such as intranet services. |
+| `WEBHOOK_ALLOWED_CIDRS` | empty | Comma-separated blocks of non-public addresses that endpoints may use, such as intranet services. A 6to4 (`2002::/16`) or AS112 (`192.31.196.0/24`, `192.175.48.0/24`) target must be listed here. |
 | `WEBHOOK_DENIED_CIDRS` | empty | Comma-separated blocks that are always refused, even when public. It wins over the allowed list. |
 
 Veytor also refuses an endpoint on the host and port of `PUBLIC_ORIGIN`. It cannot know every
@@ -373,6 +377,15 @@ profile has an embedding only when an LLM provider with embeddings is configured
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `TALENT_REPAIR_BATCH` | `2000` | The most profiles one daily repair of an organization refreshes, and the most it purges. |
+| `TALENT_SEARCH_CURSOR_KEY` | required | Seals the page cursors of the talent search. Set the same value on every API instance. |
+| `TALENT_SEARCH_CURSOR_KEY_PREVIOUS` | unset | During a rotation, the old key: it opens cursors and never seals one. Remove it after one hour. |
+| `TALENT_SEARCH_STATEMENT_TIMEOUT_MS` | `5000` | The longest one search statement may run before the search answers `503`. |
+| `TALENT_AI_AUDIT_ENTRIES_PER_MINUTE_PER_ORG` | `6000` | The AI audit entries the searches of one organization may reserve in a minute, from 200 to 1000000. A search reserves its page size; over the budget it answers `429`. |
+
+Generate the cursor key with the command of the [pipeline cursor key](#pipeline-cursor-key), and do
+not reuse that key.
+
+**Upgrading:** `TALENT_SEARCH_CURSOR_KEY` is new and required. Set it before you start this version.
 
 ## Inbound email
 

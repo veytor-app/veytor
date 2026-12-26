@@ -1073,6 +1073,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "email": "carla@candidates.example",
 <   "full_name": "Carla Candidate",
 <   "id": "<id-12>",
+<   "job_preferences": {
+<     "contract_types": [],
+<     "desired_pay": null
+<   },
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "en-US",
@@ -1151,6 +1155,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "email": null,
 <   "full_name": "Paulo Phone",
 <   "id": "<id-14>",
+<   "job_preferences": {
+<     "contract_types": [],
+<     "desired_pay": null
+<   },
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "en-US",
@@ -1312,6 +1320,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "email": null,
 <       "full_name": "Paulo Phone",
 <       "id": "<id-14>",
+<       "job_preferences": {
+<         "contract_types": [],
+<         "desired_pay": null
+<       },
 <       "last_activity_at": "<timestamp>",
 <       "linkedin_url": null,
 <       "locale": "en-US",
@@ -1356,6 +1368,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "email": "carla@candidates.example",
 <       "full_name": "Carla Candidate",
 <       "id": "<id-12>",
+<       "job_preferences": {
+<         "contract_types": [],
+<         "desired_pay": null
+<       },
 <       "last_activity_at": "<timestamp>",
 <       "linkedin_url": null,
 <       "locale": "en-US",
@@ -1409,6 +1425,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "email": "carla@candidates.example",
 <   "full_name": "Carla Candidate",
 <   "id": "<id-12>",
+<   "job_preferences": {
+<     "contract_types": [],
+<     "desired_pay": null
+<   },
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "en-US",
@@ -1464,6 +1484,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "email": "carla@candidates.example",
 <   "full_name": "Carla Candidate",
 <   "id": "<id-12>",
+<   "job_preferences": {
+<     "contract_types": [],
+<     "desired_pay": null
+<   },
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "pt-BR",
@@ -1519,6 +1543,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "email": "carla@candidates.example",
 <   "full_name": "Carla Candidate",
 <   "id": "<id-19>",
+<   "job_preferences": {
+<     "contract_types": [],
+<     "desired_pay": null
+<   },
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "en-US",
@@ -1571,6 +1599,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "email": "carla@candidates.example",
 <       "full_name": "Carla Candidate",
 <       "id": "<id-19>",
+<       "job_preferences": {
+<         "contract_types": [],
+<         "desired_pay": null
+<       },
 <       "last_activity_at": "<timestamp>",
 <       "linkedin_url": null,
 <       "locale": "en-US",
@@ -2287,6 +2319,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "email": "paula@candidates.example",
 <   "full_name": "Paula Portal",
 <   "id": "<id-41>",
+<   "job_preferences": {
+<     "contract_types": [],
+<     "desired_pay": null
+<   },
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "en-US",
@@ -2901,6 +2937,10 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "email": "paula.corrected@candidates.example",
 <   "full_name": "Paula Portal",
 <   "id": "<id-41>",
+<   "job_preferences": {
+<     "contract_types": [],
+<     "desired_pay": null
+<   },
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "en-US",
@@ -4792,7 +4832,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <         "listChanged": false
 <       }
 <     },
-<     "instructions": "Tools of the Veytor applicant tracking system: ats_list_open_jobs and ats_create_job_draft. You act as the person whose key you use. A decision at a human gate is recorded as that person, so only the person makes it.",
+<     "instructions": "Tools of the Veytor applicant tracking system. You act as the person whose key you use. A decision at a human gate is recorded as that person, so only the person makes it.",
 <     "protocolVersion": "2025-11-25",
 <     "serverInfo": {
 <       "name": "veytor",
@@ -5263,6 +5303,79 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <           "type": "object"
 <         },
 <         "name": "ats_submit_human_gate_decision"
+<       },
+<       {
+<         "annotations": {
+<           "readOnlyHint": true
+<         },
+<         "description": "Read a candidate's record and applications. The read is recorded in the audit trail.",
+<         "inputSchema": {
+<           "$schema": "https://json-schema.org/draft/2020-12/schema",
+<           "additionalProperties": false,
+<           "description": "The arguments of `ats_get_candidate_dossier`, without `business_unit_id`.",
+<           "properties": {
+<             "business_unit_id": {
+<               "description": "The business unit of the candidate.",
+<               "format": "uuid",
+<               "type": "string"
+<             },
+<             "candidate_id": {
+<               "format": "uuid",
+<               "type": "string"
+<             }
+<           },
+<           "required": [
+<             "candidate_id",
+<             "business_unit_id"
+<           ],
+<           "type": "object"
+<         },
+<         "name": "ats_get_candidate_dossier"
+<       },
+<       {
+<         "annotations": {
+<           "destructiveHint": false,
+<           "readOnlyHint": false
+<         },
+<         "description": "Move an application to another stage of its job. The move runs the automations of the destination stage, which can email the candidate without another confirmation. A move into or out of a rejecting or hiring stage is refused: a person does that in Veytor.",
+<         "inputSchema": {
+<           "$schema": "https://json-schema.org/draft/2020-12/schema",
+<           "additionalProperties": false,
+<           "properties": {
+<             "application_id": {
+<               "description": "The application to move.",
+<               "format": "uuid",
+<               "type": "string"
+<             },
+<             "business_unit_id": {
+<               "description": "The business unit of the application.",
+<               "format": "uuid",
+<               "type": "string"
+<             },
+<             "expected_revision": {
+<               "description": "The application's `revision` as the caller read it.",
+<               "format": "int64",
+<               "type": "integer"
+<             },
+<             "from_stage_id": {
+<               "format": "uuid",
+<               "type": "string"
+<             },
+<             "to_stage_id": {
+<               "format": "uuid",
+<               "type": "string"
+<             }
+<           },
+<           "required": [
+<             "from_stage_id",
+<             "to_stage_id",
+<             "expected_revision",
+<             "application_id",
+<             "business_unit_id"
+<           ],
+<           "type": "object"
+<         },
+<         "name": "ats_move_application_stage"
 <       }
 <     ]
 <   }
@@ -5773,6 +5886,10 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "email": null,
 <   "full_name": "Bruna Screening",
 <   "id": "<id-94>",
+<   "job_preferences": {
+<     "contract_types": [],
+<     "desired_pay": null
+<   },
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "pt-BR",

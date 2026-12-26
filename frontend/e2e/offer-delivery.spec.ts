@@ -93,8 +93,20 @@ test("the drawer names a changed contact, a busy server and a link that cannot b
   await page.route(api(`applications/${application}/offers`), (route) => route.fulfill({ json: { items: [offer] } }));
   const send = api(`offers/${offerId}/send`);
   let refusal = { status: 429, wait: "30" };
+  // A busy server names itself: an untyped `503` reads as a send that may have happened.
   await page.route(send, (route) =>
-    route.fulfill({ status: refusal.status, headers: { "Retry-After": refusal.wait } }),
+    route.fulfill({
+      status: refusal.status,
+      headers: { "Retry-After": refusal.wait },
+      ...(refusal.status === 503 && {
+        contentType: "application/problem+json",
+        body: JSON.stringify({
+          type: "urn:talvoro:problem:service-unavailable",
+          title: "Service unavailable",
+          status: 503,
+        }),
+      }),
+    }),
   );
   await page.route(api(`offers/${offerId}/share`), (route) =>
     route.fulfill({ json: { url: `${origin}/offer/open#synthetic`, offer } }),
