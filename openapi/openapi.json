@@ -16219,7 +16219,7 @@
             "type": "string"
           },
           "legal_reference": {
-            "description": "Absent for the findings that follow no single law, such as\n`talent_search.experience_cap`.",
+            "description": "Absent for the findings that follow no single law, such as\n`talent_search.experience_cap` and `talent_search.protected_term`, a single word for sex\nor age that the search did not rank by.",
             "type": "string"
           },
           "pointer": {
@@ -21265,7 +21265,7 @@
                 }
               }
             },
-            "description": "Validation Failed. Codes: `candidate.identity_required` (no email, phone, tax ID, or LinkedIn profile URL), `full_name.invalid_length`, `full_name.control_characters`, `email.invalid`, `phone.invalid_format`, `phone.country_required`, `phone_country_code.unknown`, `linkedin_url.invalid`, `tax_id.unsupported_kind`, `tax_id.invalid_format`, `tax_id.invalid_checksum`, `tax_id.invalid_value`, `country_code.unknown`, `locale.unsupported`; or a field is missing, unknown, or of the wrong type."
+            "description": "Validation Failed. Codes: `candidate.identity_required` (no email, phone, tax ID, or LinkedIn profile URL), `full_name.invalid_length`, `full_name.control_characters`, `email.invalid`, `phone.invalid_format`, `phone.country_required`, `phone_country_code.unknown`, `linkedin_url.invalid`, `tax_id.unsupported_kind`, `tax_id.invalid_format`, `tax_id.invalid_checksum`, `tax_id.invalid_value`, `country_code.unknown`, `locale.unsupported`, `job_preferences.pay_invalid`, `job_preferences.contract_type_not_in_pack`; or a field is missing, unknown, or of the wrong type. `updateCandidate` also answers `job_preferences.contract_types_too_many`."
           },
           "500": {
             "content": {
@@ -30867,7 +30867,7 @@
     },
     "/v1/business-units/{business_unit_id}/talent-pool/natural-search": {
       "post": {
-        "description": "Talent pool contract preview. User session only. Requires candidates.pii.read.",
+        "description": "Needs a user session and `candidates.pii.read` in the unit. The unit's LLM provider translates\nthe words into the filter of the structured search; it receives no candidate data and no run\nof two or more digits. The server validates the answer, then runs the structured search, so\nevery candidate returned gets an AI audit entry. At most 20 searches per user per minute.",
         "operationId": "searchTalentPoolInPlainWords",
         "parameters": [
           {
@@ -30919,7 +30919,7 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "Forbidden: an API key, or no `candidates.pii.read` in the unit."
           },
           "404": {
             "content": {
@@ -31002,10 +31002,10 @@
             "description": "Retryable: service unavailable."
           }
         },
+        "summary": "Searches the talent pool of one business unit with a query in plain words.",
         "tags": [
           "talent-pool"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/talent-pool/search": {

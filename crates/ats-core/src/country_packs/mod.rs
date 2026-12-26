@@ -17,6 +17,9 @@
 //!
 //! Adding a pack is adding a directory and one line in [`PACKS`].
 
+/// The words for sex or age that a talent search does not rank by, in every country.
+pub(crate) const PROTECTED_SEARCH_TERMS: &str = include_str!("generic/protected_search_terms.tsv");
+
 mod br;
 mod currencies;
 mod disclosures;
@@ -375,6 +378,16 @@ impl CountryPackRegistry {
         input: &str,
     ) -> Result<TaxId, TaxIdError> {
         Self::for_country(country).validate_tax_id(country, kind, input)
+    }
+}
+
+/// The decimal places of the minor unit of an ISO 4217 currency.
+pub fn currency_exponent(code: &str) -> u32 {
+    match code {
+        "BIF" | "CLP" | "DJF" | "GNF" | "ISK" | "JPY" | "KMF" | "KRW" | "PYG" | "RWF" | "UGX"
+        | "UYI" | "VND" | "VUV" | "XAF" | "XOF" | "XPF" => 0,
+        "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 3,
+        _ => 2,
     }
 }
 
