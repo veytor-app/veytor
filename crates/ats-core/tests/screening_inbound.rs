@@ -5,11 +5,14 @@ mod screening_support;
 use std::time::Duration;
 
 use ats_core::country_packs::messaging::MessageKind;
-use ats_core::country_packs::{CountryCode, CountryPackRegistry, NoticeLocale};
+use ats_core::country_packs::{CountryCode, CountryPackRegistry, NoticeLocale, Purpose};
+use ats_core::ids::{BusinessUnitId, CandidateId};
 use ats_core::messaging::ChannelKind;
 use ats_core::messaging::inbound::{Account, Content, InboundEvent, Received, Services, receive};
+use ats_core::privacy::consents::ConsentAction;
 use ats_core::resumes::hooks::Hooks;
 use ats_core::secret::Secret;
+use ats_core::testing::ai_feature::append_consent;
 use ats_core::testing::resumes::RecordingResumeQueue;
 use ats_core::testing::{self, tenant_tx};
 use jiff::Timestamp;
@@ -360,6 +363,55 @@ async fn a_bound_one_from_an_enrolled_number_grants_with_our_message_as_evidence
     );
     // The grant runs the resume hooks: parses that waited, and what an older grant stored.
     assert_eq!(conversation.resumes.take_purges().len(), 1);
+}
+
+/// ADR 0012 section 5: while two versions run together, the stored minimum can be above the
+/// pack's, and the guard refuses a grant below it.
+#[tokio::test]
+async fn a_bound_one_renews_a_grant_below_the_stored_minimum() {
+    let conversation = Conversation::start(ChannelKind::Whatsapp, true).await;
+    conversation.sent(CLAIMED).await;
+    let fixture = &conversation.fixture;
+    let unit = BusinessUnitId::from_uuid(
+        fixture
+            .uuid("SELECT business_unit_id FROM messaging_sessions")
+            .await,
+    );
+    let candidate = CandidateId::from_uuid(
+        fixture
+            .uuid("SELECT candidate_id FROM messaging_sessions")
+            .await,
+    );
+    for purpose in [Purpose::AiScoring, Purpose::InterviewRecording] {
+        append_consent(
+            &fixture.pool,
+            fixture.org,
+            unit,
+            candidate,
+            purpose,
+            ConsentAction::Granted,
+            1,
+            None,
+            at("2026-01-01T00:00:00Z"),
+        )
+        .await;
+    }
+    fixture
+        .run(
+            "INSERT INTO consent_notice_minimums (country_code, purpose, min_version)
+             VALUES ('BR', 'ai_scoring', 2), ('BR', 'interview_recording', 2)
+             ON CONFLICT (country_code, purpose) DO UPDATE SET min_version = 2",
+        )
+        .await;
+    fixture
+        .run("UPDATE business_units SET country_code = 'BR'")
+        .await;
+
+    conversation
+        .receive("choice", "1", "2026-02-01T09:02:00Z", Some("opening-1"))
+        .await;
+
+    assert_eq!(conversation.count(LEDGER).await, 4);
 }
 
 #[tokio::test]

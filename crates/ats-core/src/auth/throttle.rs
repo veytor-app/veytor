@@ -274,6 +274,15 @@ impl LoginThrottle {
             .await
     }
 
+    /// Gives back one attempt that proved nothing, on both counters of its window. Earlier
+    /// failures stay.
+    pub async fn release_attempt(&self, reservation: Reservation) -> Result<(), DbError> {
+        self.release(&reservation.keys.account, reservation.window_start)
+            .await?;
+        self.release(&reservation.keys.ip, reservation.window_start)
+            .await
+    }
+
     /// Reserves one failure against the shared per-IP limit, leaving account counters untouched.
     pub async fn reserve_ip(
         &self,
