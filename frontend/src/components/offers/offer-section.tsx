@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -45,6 +45,20 @@ function Offers({ unit, job, applicationId }: { unit: string; job: string; appli
   // kept here because the summary of another offer is mounted anew.
   const [read, setRead] = useState<ReadTerms>();
   if (shown && !read) setRead({ offer: shown.id, revision: shown.revision });
+  const client = useQueryClient();
+  // Here and not in the form: the read after a stored create whose answer was lost shows the new offer
+  // and unmounts the form, and the failure must stay on screen.
+  const create = useMutation({
+    mutationFn: (opening: string) => createOffer(unit, applicationId, opening),
+    networkMode: "always",
+    // The user's own new offer is not one that took the place of what they read.
+    onSuccess: (offer) => setRead({ offer: offer.id, revision: offer.revision }),
+    onSettled: () => refreshOffers(client),
+  });
+  // Once that offer is no longer live, the failure is history.
+  const liveId = live?.id;
+  const { reset } = create;
+  useEffect(() => (liveId ? reset : undefined), [liveId, reset]);
   return (
     <section aria-labelledby="offer-section-heading" data-testid="offer-section" className="space-y-3">
       <h3 id="offer-section-heading" className="font-display text-sm font-semibold">
@@ -81,13 +95,12 @@ function Offers({ unit, job, applicationId }: { unit: string; job: string; appli
             </p>
           )}
           {!live && hasUnitPermission(me, unit, "offers.manage") ? (
-            <CreateOffer
-              unit={unit}
-              job={job}
-              applicationId={applicationId}
-              // The user's own new offer is not one that took the place of what they read.
-              created={(offer) => setRead({ offer: offer.id, revision: offer.revision })}
-            />
+            <CreateOffer unit={unit} job={job} pending={create.isPending} create={create.mutate} />
+          ) : null}
+          {create.isError ? (
+            <p role="alert" data-testid="offer-create-error" className="text-destructive text-sm font-medium">
+              {t(offerErrorKey(create.error, { rejectedStage: true }), offerErrorWait(create.error))}
+            </p>
           ) : null}
         </>
       ) : null}
@@ -98,27 +111,19 @@ function Offers({ unit, job, applicationId }: { unit: string; job: string; appli
 function CreateOffer({
   unit,
   job,
-  applicationId,
-  created,
+  pending,
+  create,
 }: {
   unit: string;
   job: string;
-  applicationId: string;
-  created: (offer: Offer) => void;
+  pending: boolean;
+  create: (opening: string) => void;
 }) {
   const { t, i18n } = useTranslation();
-  const client = useQueryClient();
   const detail = useQuery(jobQueryOptions(unit, job));
   const open = detail.data?.openings.filter((opening) => opening.status === "open") ?? [];
   const [choice, setChoice] = useState<string>();
   const opening = choice ?? open[0]?.id;
-  const create = useMutation({
-    mutationFn: (id: string) => createOffer(unit, applicationId, id),
-    networkMode: "always",
-    // Here and not on `mutate`: a live refresh may have shown the new offer and unmounted this form.
-    onSuccess: created,
-    onSettled: () => refreshOffers(client),
-  });
   if (detail.data && open.length === 0) {
     return (
       <p className="text-muted-foreground text-sm" data-testid="offer-no-opening">
@@ -152,19 +157,10 @@ function CreateOffer({
             ))}
           </SelectContent>
         </Select>
-        <Button
-          data-testid="offer-create"
-          disabled={!opening || create.isPending}
-          onClick={() => opening && create.mutate(opening)}
-        >
+        <Button data-testid="offer-create" disabled={!opening || pending} onClick={() => opening && create(opening)}>
           {t("offers.actions.create")}
         </Button>
       </div>
-      {create.isError ? (
-        <p role="alert" data-testid="offer-create-error" className="text-destructive text-sm font-medium">
-          {t(offerErrorKey(create.error, { rejectedStage: true }), offerErrorWait(create.error))}
-        </p>
-      ) : null}
     </div>
   );
 }

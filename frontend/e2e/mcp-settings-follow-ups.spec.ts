@@ -93,8 +93,10 @@ test("a delete whose answer was lost stays reported after its row is gone", asyn
     await expect(endpoint).toHaveCount(0);
     await expect(page.getByTestId("webhook-delete-unconfirmed")).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("webhook-delete-unconfirmed.png") });
-    await page.getByTestId("webhook-create-open").click();
+    const dismiss = page.getByRole("button", { name: app.t("settings.webhooks.delete.dismiss") });
+    await dismiss.press("Enter");
     await expect(page.getByTestId("webhook-delete-unconfirmed")).toHaveCount(0);
+    await expect(page.getByTestId("webhook-create-open")).toBeFocused();
   } finally {
     await owner.dispose();
   }

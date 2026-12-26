@@ -34,7 +34,7 @@ describe("the message after a cancellation", () => {
   // The server answers `204` also when the proposal was already confirmed.
   it.each(["en-US", "pt-BR"] as const)("does not claim in %s that the proposal was cancelled", (locale) => {
     const t = createI18n(locale).t;
-    const text = t("settings.mcp.decisions.cancelled", { name: "Job" });
+    const text = t("settings.mcp.decisions.noLongerWaiting", { name: "Job" });
     expect(text).toContain("Job");
     expect(text).not.toMatch(/cancel/i);
   });
