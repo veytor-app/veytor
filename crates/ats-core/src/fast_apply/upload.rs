@@ -52,14 +52,22 @@ FOR UPDATE SKIP LOCKED";
 
 const RETIRE: &str = "DELETE FROM upload_orphans WHERE id = $1";
 
-/// How long a public application waits for its upload permit.
+/// How long a request that waits for its upload permit waits.
 pub const UPLOAD_WAIT: Duration = Duration::from_secs(5);
 
-/// The requests that can wait for a permit on one replica. Each holds its file in memory.
+/// The public applications that can wait for a permit on one replica. Each holds its file in
+/// memory.
 pub const WAITING_PLACES: usize = 8;
 
-/// The waiting places one organization can take.
+/// The waiting places of public applications one organization can take.
 pub const WAITING_PLACES_PER_ORGANIZATION: usize = 4;
+
+/// The staff resume uploads and inbound email that can wait for a permit on one replica. Their
+/// places are their own, so public applications never take them.
+pub const STAFF_WAITING_PLACES: usize = 4;
+
+/// The waiting places of staff resume uploads and inbound email one organization can take.
+pub const STAFF_WAITING_PLACES_PER_ORGANIZATION: usize = 2;
 
 /// The limits of one kind of admitted work, on one replica.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,6 +135,7 @@ impl AdmissionSettings {
 pub struct Admission {
     total: Arc<Semaphore>,
     places: Semaphore,
+    staff_places: Semaphore,
     per_organization: usize,
     organizations: Mutex<HashMap<OrganizationId, Arc<Organization>>>,
 }
@@ -135,6 +144,7 @@ pub struct Admission {
 struct Organization {
     cap: Arc<Semaphore>,
     places: Semaphore,
+    staff_places: Semaphore,
 }
 
 /// Held for as long as the admitted work runs; dropping it releases both places.
@@ -149,6 +159,7 @@ impl Admission {
         Self {
             total: Arc::new(Semaphore::new(limits.total)),
             places: Semaphore::new(WAITING_PLACES),
+            staff_places: Semaphore::new(STAFF_WAITING_PLACES),
             per_organization: limits.per_organization,
             organizations: Mutex::new(HashMap::new()),
         }
@@ -166,8 +177,9 @@ impl Admission {
         })
     }
 
-    /// A permit at once, or after at most `wait` in a waiting place. `None` when no waiting
-    /// place is free or the wait ends. Dropping the future gives the place back.
+    /// The permit of a public application: at once, or after at most `wait` in a waiting
+    /// place. `None` when no waiting place is free or the wait ends. Dropping the future gives
+    /// the place back.
     ///
     /// A request first waits for its organization's cap and only then for the shared limit.
     /// So an organization at its cap is never in the way of another, and each organization
@@ -179,6 +191,27 @@ impl Admission {
         let organization = self.organization(organization);
         let _own_place = organization.places.try_acquire().ok()?;
         let _place = self.places.try_acquire().ok()?;
+        self.wait_in_line(&organization, wait).await
+    }
+
+    /// As [`Self::acquire`], for a staff resume upload or an inbound email, which wait in places
+    /// of their own. The line for the permit is the same one.
+    pub async fn acquire_staff(
+        &self,
+        organization: OrganizationId,
+        wait: Duration,
+    ) -> Option<Permit> {
+        if let Some(permit) = self.try_acquire(organization) {
+            return Some(permit);
+        }
+        let organization = self.organization(organization);
+        let _own_place = organization.staff_places.try_acquire().ok()?;
+        let _place = self.staff_places.try_acquire().ok()?;
+        self.wait_in_line(&organization, wait).await
+    }
+
+    /// The permit, first come, first served: the organization's cap, then the shared limit.
+    async fn wait_in_line(&self, organization: &Organization, wait: Duration) -> Option<Permit> {
         tokio::time::timeout(wait, async {
             let own = Arc::clone(&organization.cap).acquire_owned().await.ok()?;
             let total = Arc::clone(&self.total).acquire_owned().await.ok()?;
@@ -192,9 +225,14 @@ impl Admission {
         .flatten()
     }
 
-    /// How many requests wait for a permit.
+    /// How many public applications wait for a permit.
     pub fn waiting(&self) -> usize {
         WAITING_PLACES - self.places.available_permits()
+    }
+
+    /// How many staff resume uploads and inbound email wait for a permit.
+    pub fn waiting_staff(&self) -> usize {
+        STAFF_WAITING_PLACES - self.staff_places.available_permits()
     }
 
     fn organization(&self, id: OrganizationId) -> Arc<Organization> {
@@ -207,6 +245,7 @@ impl Admission {
                     Arc::new(Organization {
                         cap: Arc::new(Semaphore::new(self.per_organization)),
                         places: Semaphore::new(WAITING_PLACES_PER_ORGANIZATION),
+                        staff_places: Semaphore::new(STAFF_WAITING_PLACES_PER_ORGANIZATION),
                     })
                 }),
         )
