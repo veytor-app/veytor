@@ -86,6 +86,7 @@ async function candidatePage(page: Page, permissions: string[], masked: string[]
     email: "candidate@example.test",
     locale: "en-US",
     consents: { ai_scoring: none, interview_recording: none, talent_pool: none },
+    job_preferences: null,
     masked_fields: masked,
     phone_revision: 0,
     created_at: at,

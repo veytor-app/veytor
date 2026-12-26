@@ -607,6 +607,7 @@ scenario.describe("for staff", () => {
       email: "candidate@example.test",
       locale: "en-US",
       consents: { ai_scoring: none, interview_recording: none, talent_pool: none },
+      job_preferences: null,
       masked_fields: [],
       phone_revision: 0,
       created_at: "2026-01-01T09:00:00Z",
