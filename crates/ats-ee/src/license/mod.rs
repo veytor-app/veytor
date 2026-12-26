@@ -212,6 +212,7 @@ mod tests {
         for (file, source, item) in [
             ("mod.rs", include_str!("mod.rs"), "pub fn verify"),
             ("gate.rs", include_str!("gate.rs"), "impl LicenseGate for"),
+            ("issue.rs", include_str!("issue.rs"), "pub fn issue("),
             ("keys.rs", include_str!("keys.rs"), "pub fn production"),
         ] {
             let production = source.split("#[cfg(test)]").next().unwrap_or_default();

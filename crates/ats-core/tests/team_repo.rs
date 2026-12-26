@@ -14,7 +14,7 @@ use ats_core::repo;
 use ats_core::repo::invitations::NewInvitation;
 use ats_core::repo::users::UnitAccess;
 use ats_core::testing::{self, TestDatabase};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use sqlx::PgPool;
 
 fn now() -> Timestamp {
@@ -395,4 +395,55 @@ async fn an_observed_version_that_changed_matches_no_row() {
             .is_none()
     );
     tx.commit().await.unwrap();
+}
+
+/// The last sign-in time keeps the later of two sign-ins, but not a time more than 5 minutes
+/// ahead of the one being recorded: a server whose clock ran ahead stored it.
+#[tokio::test]
+async fn a_last_sign_in_time_in_the_future_is_corrected() {
+    let test_db = TestDatabase::create().await;
+    let pool = migrated(&test_db).await;
+    let (org, _) = testing::create_organization(&pool, "clock").await;
+    let (other, _) = testing::create_organization(&pool, "other").await;
+    let user =
+        testing::insert_user(&pool, org, "user@example.com", OrgRole::Owner, Some("x")).await;
+    let outsider =
+        testing::insert_user(&pool, other, "user@example.com", OrgRole::Owner, Some("x")).await;
+    let ahead = now() + SignedDuration::from_hours(1);
+    let mut tx = testing::tenant_tx(&pool, other).await;
+    assert!(
+        repo::users::record_sign_in(&mut tx, outsider, ahead, None)
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+
+    let skew = SignedDuration::from_mins(5);
+    let microsecond = SignedDuration::from_micros(1);
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    for (at, stored) in [
+        (ahead, ahead),
+        (now(), now()),
+        (now() - skew, now()),
+        (now() - skew - microsecond, now() - skew - microsecond),
+        (now(), now()),
+    ] {
+        assert!(
+            repo::users::record_sign_in(&mut tx, user, at, None)
+                .await
+                .unwrap()
+        );
+        let found = repo::users::get(&mut tx, user).await.unwrap().unwrap();
+        assert_eq!(found.last_sign_in_at, Some(stored), "sign-in at {at}");
+    }
+    assert!(
+        !repo::users::record_sign_in(&mut tx, outsider, now(), None)
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+
+    let mut tx = testing::tenant_tx(&pool, other).await;
+    let found = repo::users::get(&mut tx, outsider).await.unwrap().unwrap();
+    assert_eq!(found.last_sign_in_at, Some(ahead));
 }
