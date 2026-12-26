@@ -257,7 +257,8 @@ async fn embedding_configuration(
             .await
             .map_err(ApiError::internal)?
         {
-            EmbeddingSupport::Configured(configuration) => Some(configuration),
+            EmbeddingSupport::Configured(configuration)
+            | EmbeddingSupport::Unusable(configuration) => Some(configuration),
             EmbeddingSupport::Unsupported | EmbeddingSupport::NotConfigured => None,
         },
     )

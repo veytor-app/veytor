@@ -193,6 +193,7 @@ pub enum AuditAction {
     McpKeyRevoked,
     /// `/mcp` recorded a gate decision for a person to confirm.
     McpGateProposalCreated,
+    CandidateDossierRead,
     CareerSiteRevisionCreated,
     CareerSitePublished,
     CareerSiteAiGenerated,
@@ -307,6 +308,7 @@ impl AuditAction {
         Self::McpKeyCreated,
         Self::McpKeyRevoked,
         Self::McpGateProposalCreated,
+        Self::CandidateDossierRead,
         Self::WebhookEndpointCreated,
         Self::WebhookEndpointUpdated,
         Self::WebhookEndpointDeleted,
@@ -419,6 +421,7 @@ impl AuditAction {
             Self::McpKeyCreated => "mcp_key.created",
             Self::McpKeyRevoked => "mcp_key.revoked",
             Self::McpGateProposalCreated => "mcp_gate_proposal.created",
+            Self::CandidateDossierRead => "candidate.dossier_read",
             Self::WebhookEndpointCreated => "webhook_endpoint.created",
             Self::WebhookEndpointUpdated => "webhook_endpoint.updated",
             Self::WebhookEndpointDeleted => "webhook_endpoint.deleted",
@@ -1349,6 +1352,12 @@ pub enum AuditEvent {
         /// The MCP key that carried it; `None` for a playground session call.
         via_api_key_id: Option<ApiKeyId>,
     },
+    /// A candidate's record was handed to an agent through `/mcp`; the subject is the
+    /// candidate.
+    CandidateDossierRead {
+        /// The parts returned, by name; never a value.
+        sections: Vec<&'static str>,
+    },
     WebhookEndpointCreated,
     /// The names of the changed fields, never a value.
     WebhookEndpointUpdated {
@@ -1494,6 +1503,7 @@ impl AuditEvent {
             Self::McpKeyCreated { .. } => AuditAction::McpKeyCreated,
             Self::McpKeyRevoked { .. } => AuditAction::McpKeyRevoked,
             Self::McpGateProposalCreated { .. } => AuditAction::McpGateProposalCreated,
+            Self::CandidateDossierRead { .. } => AuditAction::CandidateDossierRead,
         }
     }
 
@@ -1726,6 +1736,7 @@ impl AuditEvent {
                 approval_id,
                 confirmation,
             } => confirmed(json!({ "approval_id": approval_id }), *confirmation),
+            Self::CandidateDossierRead { sections } => json!({ "sections": sections }),
             Self::McpGateProposalCreated {
                 proposal_id,
                 gate,

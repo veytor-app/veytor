@@ -1123,6 +1123,26 @@ where
             .await?)
     }
 
+    /// Like [`enqueue_if_absent_multi_using`](Job::enqueue_if_absent_multi_using), through
+    /// [`Queue::enqueue_unless_unstarted_multi`].
+    pub async fn enqueue_unless_unstarted_multi_using<'a, E>(
+        &self,
+        executor: E,
+        inputs: &[(I, String)],
+    ) -> Result<u64>
+    where
+        E: PgExecutor<'a>,
+    {
+        let job_inputs = inputs
+            .iter()
+            .map(|(input, key)| Ok((self.first_job_input(input)?, key.clone())))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(self
+            .queue
+            .enqueue_unless_unstarted_multi(executor, self, &job_inputs)
+            .await?)
+    }
+
     /// Enqueue the job after the given delay using a connection from the
     /// queue's pool
     ///

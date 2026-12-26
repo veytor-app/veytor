@@ -13,7 +13,7 @@ use crate::ids::{ApplicationId, BusinessUnitId, CandidateId, JobId, JobOfferId, 
 use crate::jobs::{JobStatus, accepts_applications};
 use crate::pipeline::automations::{self, StageEntryDispatch, StageEntryPurpose};
 use crate::pipeline::events::{self, EventKind, NewEvent};
-use crate::privacy::audit::{AuditEvent, NewAuditEntry, Subject, TraceId};
+use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::repo;
 use crate::repo::applications::{NewApplication, NewTransition, Transitions};
 use crate::repo::candidates::{Candidate, CreatedBy};
@@ -293,6 +293,19 @@ pub async fn move_stage(
     input: Move,
     queue: &dyn StageEntryDispatch,
 ) -> Result<Moved, ApplicationError> {
+    let audit_actor = input.moved_by.actor();
+    move_stage_audited(tx, unit, input, audit_actor, queue).await
+}
+
+/// [`move_stage`], with the actor its audit rows name. It says more than `moved_by` when a
+/// person moves through `/mcp` (ADR 0020 B6).
+pub async fn move_stage_audited(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    input: Move,
+    audit_actor: Actor,
+    queue: &dyn StageEntryDispatch,
+) -> Result<Moved, ApplicationError> {
     if !(1..=100).contains(&input.items.len()) || (input.job.is_none() && input.items.len() != 1) {
         return Err(ApplicationError::InvalidItems);
     }
@@ -440,7 +453,7 @@ pub async fn move_stage(
         .zip(&moved_candidates)
         .map(|(row, candidate)| NewAuditEntry {
             business_unit_id: Some(unit),
-            actor,
+            actor: audit_actor,
             subject: Subject::Candidate(candidate.id),
             event: AuditEvent::ApplicationStageMoved {
                 application_id: row.id,

@@ -7,7 +7,7 @@ import { refreshActive } from "@/lib/background-reads";
 import { bindToIdentity } from "@/lib/session";
 
 import { pipelineKey } from "./api";
-import { createBoardRefresh, hasPendingCard } from "./board-refresh";
+import { createBoardRefresh, readPendingCards } from "./board-refresh";
 
 /**
  * The IDs-only data of one pipeline event (spec §7.10): the job, the stages, and the applications
@@ -244,11 +244,10 @@ export function useBoardLive({
 
   useEffect(() => {
     if (checking || denied) return;
-    const timer = setInterval(() => {
-      const target = { client, unit, job };
-      if (document.visibilityState !== "visible" || holdRef.current() || !hasPendingCard(target)) return;
-      void reads.cards(target);
-    }, PENDING_CARDS_MS);
+    const timer = setInterval(
+      () => readPendingCards(reads, { client, unit, job }, () => holdRef.current()),
+      PENDING_CARDS_MS,
+    );
     return () => clearInterval(timer);
   }, [checking, client, denied, job, reads, unit]);
 

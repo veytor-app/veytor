@@ -13,7 +13,8 @@ use std::time::Duration;
 use ats_core::ai::Clock as _;
 use ats_core::auth::sessions::{self, SessionToken};
 use ats_core::extensions::pii::{FieldView, PiiField, PiiMasker, Viewer};
-use ats_core::ids::{BusinessUnitId, CandidateId};
+use ats_core::ids::{BusinessUnitId, CandidateId, JobId};
+use ats_core::jobs::testing as jobs_testing;
 use ats_core::privacy::ExportAudience;
 use ats_core::privacy::audit::Actor;
 use ats_core::privacy::export;
@@ -1221,4 +1222,85 @@ async fn a_repeat_after_a_revocation_or_an_archival_that_won_is_told_nothing() {
             );
         }
     }
+}
+
+/// The backend that waits for a lock `holder` holds or is queued for.
+async fn waiter_on(f: &Fixture, holder: i32) -> i32 {
+    sqlx::query_scalar(
+        "SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)) LIMIT 1",
+    )
+    .bind(holder)
+    .fetch_one(&f.app.pool)
+    .await
+    .unwrap()
+}
+
+/// A delivery for a new candidate reads the unit before the job, so that it closes no cycle
+/// with a retention change, a scoring commit and a job close (ADR 0008 §3).
+#[tokio::test]
+async fn a_delivery_a_retention_change_a_scoring_commit_and_a_close_all_finish() {
+    let f = fixture().await;
+    // A person posts: the relay key's deliveries also take the organization row, which a unit
+    // change holds, so they never meet one.
+    let post = |job, body| f.post_to(&f.unit, Who::Session(&f.owner), job, body);
+    ok(&post(None, verified("bea@example.com", "1@x")).await);
+    let job = JobId::from_uuid(f.job.parse().unwrap());
+    let close_uri = format!("{}/jobs/{}/close", f.unit_path(), f.job);
+    let unit_uri = f.unit_path();
+
+    // A scoring commit holds its candidate and has yet to ask for the job gate.
+    let mut scoring = testing::tenant_tx(&f.app.pool, f.organization).await;
+    testing::execute_plain(&mut scoring, "SELECT 1 FROM candidates FOR SHARE").await;
+    let scoring_pid = testing::backend_pid(&mut scoring).await;
+
+    let retention = call(
+        &f.router,
+        "PATCH",
+        &unit_uri,
+        &f.owner,
+        Some(json!({ "retention_days": 800 })),
+    );
+    tokio::pin!(retention);
+    tokio::select! {
+        r = &mut retention => panic!("the retention change did not wait: {} {}", r.status, r.text),
+        () = testing::until_someone_waits_on(&f.app.pool, scoring_pid) => {}
+    }
+    let retention_pid = waiter_on(&f, scoring_pid).await;
+
+    let delivery = post(Some(f.job.as_str()), verified("ana@example.com", "2@x"));
+    tokio::pin!(delivery);
+    tokio::select! {
+        _ = &mut delivery => panic!("the delivery did not wait"),
+        () = testing::until_someone_waits_on(&f.app.pool, retention_pid) => {}
+    }
+    let delivery_pid = waiter_on(&f, retention_pid).await;
+
+    // The close either finishes or queues behind the delivery's job lock.
+    let close = call(&f.router, "POST", &close_uri, &f.owner, None);
+    tokio::pin!(close);
+    let mut closed = None;
+    tokio::select! {
+        response = &mut close => closed = Some(response),
+        () = testing::until_someone_waits_on(&f.app.pool, delivery_pid) => {}
+    }
+
+    let commit = async {
+        jobs_testing::share_job_gate_in(&mut scoring, job).await;
+        scoring.commit().await.unwrap();
+    };
+    let close = async {
+        match closed {
+            Some(response) => response,
+            None => close.await,
+        }
+    };
+    let (retention, delivery, close, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(retention, delivery, close, commit)
+    })
+    .await
+    .expect("all four finish");
+    assert_eq!(retention.status, 200, "{}", retention.text);
+    assert_eq!(close.status, 200, "{}", close.text);
+    assert_eq!(delivery.status, 409, "{}", delivery.text);
+    assert_eq!(f.count("candidates").await, 1);
 }
