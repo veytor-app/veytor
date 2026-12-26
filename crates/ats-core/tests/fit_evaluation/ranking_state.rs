@@ -657,13 +657,7 @@ async fn two_writers_of_one_candidate_leave_the_state_of_both() {
     .unwrap();
     let second = f.run("DELETE FROM application_fit_evaluations");
     let commit = async {
-        while f
-            .count("pg_locks WHERE NOT granted AND pid <> pg_backend_pid()")
-            .await
-            == 0
-        {
-            tokio::task::yield_now().await;
-        }
+        until_a_lock_waits(&f).await;
         first.commit().await.unwrap();
     };
     tokio::join!(second, commit);
@@ -794,9 +788,10 @@ async fn lock_candidate(
     writer
 }
 
+/// Waits for a lock wait in this test's database: every test on the server has its own.
 async fn until_a_lock_waits(f: &Fixture) {
     while f
-        .count("pg_locks WHERE NOT granted AND pid <> pg_backend_pid()")
+        .count("pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")
         .await
         == 0
     {

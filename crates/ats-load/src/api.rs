@@ -106,7 +106,8 @@ fn drain(
             *runs += 1;
             *total += secs;
             // sqlx logs a slow statement as a warning, which a failed run has to show.
-            if !line.contains(" WARN sqlx::query: ") {
+            // The level stands alone: a span, for example a worker task's, comes before the target.
+            if line.split_whitespace().nth(1) != Some("WARN") {
                 continue;
             }
         }
@@ -351,13 +352,17 @@ DEBUG analytics_statement: ran widget=\"funnel\" elapsed_us=900\n";
     fn a_slow_statement_warning_is_timed_and_stays_in_the_log() {
         let slow = "2026-01-01T00:00:00Z  WARN sqlx::query: slow statement: execution time \
 exceeded alert threshold summary=\"SELECT a\" elapsed_secs=1.5 slow_threshold=1s";
+        // A worker task runs inside a span, which the log prints between the level and the target.
+        let in_task = "2026-01-01T00:00:00Z  WARN process_next_task{queue.name=\"q\" task.id=1}: \
+sqlx::query: slow statement: execution time exceeded alert threshold summary=\"SELECT c\" \
+elapsed_secs=2.5 slow_threshold=1s";
         let fast =
             "2026-01-01T00:00:00Z DEBUG sqlx::query: summary=\"SELECT b\" elapsed_secs=0.001";
         let statements = Mutex::new(Statements::new());
         let (serving, _served) = mpsc::channel();
         let mut log = Vec::new();
         drain(
-            format!("{slow}\n{fast}\n").as_bytes(),
+            format!("{slow}\n{in_task}\n{fast}\n").as_bytes(),
             &Mutex::new(Vec::new()),
             &Mutex::new(Vec::new()),
             &Mutex::new(None),
@@ -365,8 +370,11 @@ exceeded alert threshold summary=\"SELECT a\" elapsed_secs=1.5 slow_threshold=1s
             &serving,
             Some(&mut log),
         );
-        assert_eq!(String::from_utf8(log).unwrap(), format!("{slow}\n"));
-        assert_eq!(statements.into_inner().unwrap().len(), 2);
+        assert_eq!(
+            String::from_utf8(log).unwrap(),
+            format!("{slow}\n{in_task}\n")
+        );
+        assert_eq!(statements.into_inner().unwrap().len(), 3);
     }
 
     #[test]
