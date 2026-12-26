@@ -114,6 +114,8 @@ export function MatchSettingsPanel({
     },
   });
 
+  const conflict = isApiError(save.error) && save.error.type === MATCH_SETTINGS_CHANGED;
+
   // Before the paint, so that the notice, the merged values and the version to send change at once.
   // A pending save waits: its own write must not read as somebody else's.
   useLayoutEffect(() => {
@@ -131,7 +133,8 @@ export function MatchSettingsPanel({
     const stuck = lost && lost.sent.length > 1 && base.current?.version === stored.version;
     if (!stuck && lost?.sent.some((sent) => sameScoring(stored, sent))) {
       base.current = stored;
-      save.reset();
+      // A refusal of a later save still stands: only the lost send's own error is settled here.
+      if (save.error === lost.error || conflict) save.reset();
       setLost(null);
       setMovedOn(false);
       // The stored save re-scored the ranking, also when a newer edit is open.
@@ -158,7 +161,6 @@ export function MatchSettingsPanel({
       if (WEIGHT_KEYS.some((key) => merged[key] !== draft[key])) onDraft(merged);
     }
   });
-  const conflict = isApiError(save.error) && save.error.type === MATCH_SETTINGS_CHANGED;
   const failure = isNotSent(save.error)
     ? "errors.notSent"
     : lost && (conflict || save.error === lost.error)

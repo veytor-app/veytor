@@ -714,6 +714,7 @@
       "pageTitle": "Vaga",
       "back": "Todas as vagas",
       "loading": "Carregando a vaga",
+      "offline": "Você está offline. A vaga será carregada quando a conexão voltar.",
       "loadFailed": "Não foi possível carregar a vaga.",
       "description": "Um rascunho não fica visível para candidatos. Salve as alterações conforme avança.",
       "readOnlyNotDraft": "Só um rascunho pode ser editado; por isso esta vaga é somente leitura.",

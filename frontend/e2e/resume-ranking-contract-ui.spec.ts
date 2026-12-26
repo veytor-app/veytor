@@ -618,7 +618,12 @@ for (const status of [403, 422, 429]) {
     await save.click();
 
     await expect.poll(() => saves).toBe(2);
-    await expect(page.getByTestId("match-settings-error")).toHaveCount(0, { timeout: 30_000 });
+    // The read confirms the first save, so what is left to say is that the second one failed.
+    await expect(page.getByTestId("match-settings-error")).toHaveText(
+      translate(appLocale, "jobs.matching.settings.saveFailed"),
+      { timeout: 30_000 },
+    );
+    await expect(save).toBeEnabled({ timeout: 30_000 });
     await expect(page.getByTestId("match-settings-moved")).toHaveCount(0);
     await expect(page.getByTestId("match-recency")).toHaveValue("36");
     await expect(save).toBeEnabled();

@@ -714,6 +714,7 @@
       "pageTitle": "Job",
       "back": "All jobs",
       "loading": "Loading the job",
+      "offline": "You are offline. The job loads when you are back online.",
       "loadFailed": "The job could not be loaded.",
       "description": "A draft is not visible to candidates. Save your changes as you go.",
       "readOnlyNotDraft": "Only a draft can be edited, so this job is read-only.",

@@ -480,6 +480,28 @@ test.describe("Job drafts", () => {
         await page.getByTestId("job-error").getByRole("button").click();
         await expect(page.getByTestId("field-job-title")).toHaveValue(renamed);
       });
+
+      await test.step("reopened offline, the page says that the connection is missing", async () => {
+        const renamed = `${title} III`;
+        await page.getByTestId("field-job-title").fill(renamed);
+        // The API stores the save, and the connection drops before its answer.
+        await page.route(jobUrl, async (route) => {
+          if (route.request().method() !== "PATCH") return route.fallback();
+          await route.fetch();
+          await page.context().setOffline(true);
+          await route.abort();
+        });
+        await page.getByTestId("job-save").click();
+        await expect(saveError).toHaveText(app.t("jobs.editor.errors.unconfirmed"));
+        await page.unroute(jobUrl);
+        await page.getByTestId("job-back").click();
+        await page.getByTestId(`job-row-${jobId}`).getByTestId("job-row-title").click();
+        await expect(page.getByTestId("job-offline")).toHaveText(app.t("jobs.editor.offline"));
+        await expect(page.getByTestId("job-editor")).toHaveCount(0);
+        await screenshot(page, `job-reopen-offline-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
+        await page.context().setOffline(false);
+        await expect(page.getByTestId("field-job-title")).toHaveValue(renamed);
+      });
     } finally {
       await owner.archiveUnit(unitId);
       await owner.dispose();
