@@ -195,5 +195,24 @@ test.describe("Talent pool search", () => {
       await expect(page.getByTestId("talent-why-skills")).toContainText("Rust");
       await page.screenshot({ path: testInfo.outputPath("talent-pool-why.png"), fullPage: true });
     });
+
+    await test.step("a phone typed in a sentence is refused, marked and looked up", async () => {
+      await page.keyboard.press("Escape");
+      const phone = "(11) 91234-5678";
+      const sentence =
+        app.locale === "pt-BR" ? `quem atende no ${phone} e sabe rust` : `who answers at ${phone} and knows rust`;
+      app.monitor.expectErrorResponse({ url: /\/talent-pool\/natural-search$/, status: 422 });
+      const refused = answer("natural-search");
+      await searchInPlainWords(page, sentence);
+      expect((await refused).status()).toBe(422);
+      await expect(page.getByTestId("talent-key-refused")).toBeVisible();
+      await expect(page.locator("mark")).toHaveText(phone);
+      await page.getByTestId("talent-run-0-lookup").click();
+      const found = page.getByTestId("talent-lookup-run-0");
+      await expect(found.getByTestId("talent-match-link")).toHaveText(phoneOnly.name);
+      await expect(found.getByTestId("talent-match-key")).toHaveText(app.t("talentPool.lookup.foundBy.phone"));
+      expect(decodeURIComponent(new URL(page.url()).hash)).not.toMatch(/91234|answers|atende/);
+      await page.screenshot({ path: testInfo.outputPath("talent-pool-lookup.png"), fullPage: true });
+    });
   });
 });
