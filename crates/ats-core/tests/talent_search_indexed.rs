@@ -253,10 +253,23 @@ fn nodes<'a>(plan: &'a serde_json::Value, found: &mut Vec<&'a serde_json::Value>
     }
 }
 
-async fn plan_uses(w: &World, query: &SearchQuery<'_>, index: &str) -> bool {
-    let plan = explain(&mut tx(w).await, query, "FORMAT JSON")
+async fn plan(w: &World, query: &SearchQuery<'_>) -> serde_json::Value {
+    explain(&mut tx(w).await, query, "FORMAT JSON")
         .await
-        .expect("a plan");
+        .expect("a plan")
+}
+
+async fn scans_every_profile(w: &World, query: &SearchQuery<'_>) -> bool {
+    let plan = plan(w, query).await;
+    let mut found = Vec::new();
+    nodes(&plan[0]["Plan"], &mut found);
+    found
+        .iter()
+        .any(|node| node["Node Type"] == "Seq Scan" && node["Relation Name"] == "talent_profiles")
+}
+
+async fn plan_uses(w: &World, query: &SearchQuery<'_>, index: &str) -> bool {
+    let plan = plan(w, query).await;
     let mut found = Vec::new();
     nodes(&plan[0]["Plan"], &mut found);
     found.iter().any(|node| {
@@ -282,11 +295,24 @@ async fn each_form_has_its_plan_above_the_exact_scan_limit() {
         ..semantic
     };
     assert!(!plan_uses(&w, &exact_only, "talent_hnsw_").await);
+
+    // A small unit of the same table does not pay for the large one.
+    let unit = testing::create_business_unit(&w.pool, w.org, "Acme Two").await;
+    let small = World::attach(w.pool.clone(), w.org, unit, w.owner, w.at);
+    small.seeded_pool(&mut generator, 300).await;
+    execute(&w, "ANALYZE talent_profiles").await;
+    let text = SearchQuery {
+        business_unit_id: unit,
+        text: Some(talent_world::seeded::WORDS),
+        vector: None,
+        ..semantic
+    };
+    assert!(!scans_every_profile(&w, &text).await);
 }
 
-/// The statement's Top 20 through the unit's index holds the candidates of the exact Top 20 for
-/// at least 49 of 50 queries, with no repair. Their order may differ: at 3,072 dimensions the
-/// index orders in half precision.
+/// The statement's Top 20 through the unit's index equals the exact Top 20 for at least 49 of 50
+/// queries, with no repair. At 768 dimensions the order counts; at 3,072 only the candidates do,
+/// because the index orders in half precision.
 async fn recall(dimensions: usize, profiles: usize, others: usize) {
     let w = world().await;
     let mut generator = Generator::new(2, dimensions);
@@ -329,8 +355,13 @@ async fn recall(dimensions: usize, profiles: usize, others: usize) {
         }
         let found = indexed(&w, &filtered).await.expect("a ready index");
         assert_eq!(found.semantic_matches, 200);
+        let truth = exact(&w, filtered).await;
         let set = |result: &Ranked| ids(result).into_iter().collect::<HashSet<_>>();
-        equal += u32::from(set(&found) == set(&exact(&w, filtered).await));
+        equal += u32::from(if dimensions == 768 {
+            ids(&found) == ids(&truth)
+        } else {
+            set(&found) == set(&truth)
+        });
     }
     println!("{dimensions}: {equal} of 50");
     assert!(equal >= 49, "{equal} of 50");

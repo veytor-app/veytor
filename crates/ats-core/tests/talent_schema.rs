@@ -223,6 +223,21 @@ async fn another_organization_reads_and_changes_no_talent_row() {
     }
 }
 
+/// Neither `@@` nor `@>` is leakproof, so under forced row-level security no search could use a
+/// GIN index, and every profile write would maintain it for nothing.
+#[tokio::test]
+async fn talent_profiles_has_no_gin_index() {
+    let (_database, pool) = database().await;
+    let found: Vec<String> = sqlx::query_scalar(
+        "SELECT indexname::text FROM pg_indexes
+             WHERE tablename = 'talent_profiles' AND indexdef LIKE '%USING gin%'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(found, Vec::<String>::new());
+}
+
 #[tokio::test]
 async fn keys_and_checks_hold() {
     let (_database, pool) = database().await;

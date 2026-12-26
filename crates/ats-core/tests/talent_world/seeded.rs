@@ -182,7 +182,7 @@ impl World {
             }
             copy.execute(&mut *tx).await.expect("a copy");
         }
-        // In the generator's order, so the graph is built the same way each run.
+        // In the generator's order. The graph can still differ from run to run.
         sqlx::query(
             "INSERT INTO talent_profile_embeddings (organization_id, business_unit_id,
                  candidate_id, talent_profile_id, text_digest, model, dimensions,
@@ -202,7 +202,8 @@ impl World {
     }
 
     /// Registers this unit's scope, when it holds more than `limit` profiles, and builds its
-    /// index. A build with no parallel worker makes the same graph every run.
+    /// index, with no parallel worker. HNSW draws each node's level at random, so the graph is
+    /// not the same on every run.
     pub async fn ready_index(&self, limit: u32) {
         let current = configuration();
         let mut tx = testing::tenant_tx(&self.pool, self.org).await;
@@ -228,9 +229,14 @@ impl World {
             .run_once()
             .await
             .expect("an index build");
-        sqlx::query("ANALYZE")
-            .execute(&self.pool)
-            .await
-            .expect("statistics");
+        // A sample of every row, so an index's row count is exact and not an estimate.
+        let mut tx = self.pool.begin().await.expect("a transaction");
+        for statement in ["SET LOCAL default_statistics_target = 1000", "ANALYZE"] {
+            sqlx::query(statement)
+                .execute(&mut *tx)
+                .await
+                .expect("statistics");
+        }
+        tx.commit().await.expect("commit");
     }
 }
