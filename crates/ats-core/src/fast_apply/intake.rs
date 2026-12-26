@@ -74,7 +74,7 @@ pub enum Outcome {
 
 #[derive(Debug, thiserror::Error)]
 pub enum IntakeError {
-    /// The job is not open.
+    /// The job is not open, or its unit is archived.
     #[error("the job was not found")]
     NotFound,
     #[error("the application form changed")]
@@ -164,6 +164,9 @@ async fn record(
         .await?
         .filter(accepts_applications)
         .ok_or(IntakeError::NotFound)?;
+    if tx.unit_archived(new.business_unit_id).await? {
+        return Err(IntakeError::NotFound);
+    }
     let questions = &job.content.knockout_questions;
     if keys.form_revision(organization, questions) != new.form_revision {
         return Err(IntakeError::FormChanged);

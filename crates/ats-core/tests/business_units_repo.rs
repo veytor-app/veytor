@@ -251,6 +251,19 @@ async fn every_business_unit_query_filters_on_the_organization_and_the_unit() {
     }
     tx.commit().await.unwrap();
 
+    // is_archived: another organization's unit is not found, so it counts as archived.
+    let mut tx = open(a).await;
+    for (unit, expected) in [(b1, true), (a1, false)] {
+        assert_eq!(
+            repo::business_units::is_archived(&mut tx, unit)
+                .await
+                .unwrap(),
+            expected,
+            "{unit}"
+        );
+    }
+    tx.commit().await.unwrap();
+
     // career_site_slug: another organization's slug stays unread.
     for (organization, unit, slug) in [(a, a1, "site-a"), (b, b1, "site-b")] {
         let mut tx = pool.begin().await.unwrap();

@@ -524,6 +524,20 @@ async fn another_units_relay_key_finds_nothing_here() {
 }
 
 #[tokio::test]
+async fn an_archived_units_key_finds_nothing_and_stores_nothing() {
+    let f = fixture().await;
+    let relay = f.key("relay", true).await;
+    let unit = ats_core::ids::BusinessUnitId::from_uuid(f.unit.parse().unwrap());
+    testing::set_business_unit_state(&f.app.pool, unit, true, false).await;
+
+    let message = verified("ana@example.com", "1@x");
+    let response = f.deliver(&relay, Some(&f.job), message).await;
+
+    assert_eq!(response.status, 404, "{}", response.text);
+    f.nothing_stored().await;
+}
+
+#[tokio::test]
 async fn the_hourly_limit_counts_new_candidates_only() {
     let f = fixture_with_limit(1).await;
     let relay = f.key("relay", true).await;

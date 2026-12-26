@@ -109,10 +109,12 @@ Column lists are the product contract. ADR 0003 fixes the security columns (toke
 | `distance_unit` | text | `km` or `mi`. Defaults from the pack; may be changed. |
 | `is_external_client` | boolean | `true` when the unit is an RPO agency's external client. Default `false`. |
 | `branding_config` | jsonb | Typed object, every member optional with `#[serde(default)]` (REL-02): `display_name` (1 to 120 characters) and `accent_color` (`#RRGGBB`). Unknown members are rejected. Default `{}`. |
-| `archived_at` | timestamptz, nullable | Archived units are hidden from the switcher and refuse new memberships; their data is kept. |
+| `archived_at` | timestamptz, nullable | Archived units are hidden from the switcher, refuse new memberships, and are offline to the public; their data is kept. |
 | `created_at` | timestamptz | |
 
 Rules: an organization always has at least one non-archived business unit. Changing `country_code` re-validates `tax_id` under the new country and fails with `validation-failed` if it no longer passes; it does not change `currency_code` or `distance_unit`. Setting `is_external_client` to `false` while the unit has `client_reviewer` members fails with `conflict`.
+
+An archived unit is offline to the public. Archiving is allowed while the unit has open jobs, and changes no job's status. Its jobs and its career site are absent from every public read, with the answers of a job that is not open and a site that is not published, and nothing public says that a unit is archived. It takes no application: a submission is refused, and a pending one is dropped as one of a job that closed before the confirmation (career site spec §7.6). Unarchiving puts its open jobs and published career site back online at once.
 
 ### 5.3 `users` (CE)
 
