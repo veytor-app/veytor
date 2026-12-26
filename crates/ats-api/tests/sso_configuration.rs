@@ -1375,3 +1375,86 @@ async fn a_refused_sso_save_still_records_the_sessions_activity() {
     assert_ne!(testing::snapshot(&pool, "sessions").await, sessions);
     pool.close().await;
 }
+
+/// Spec §7.1 step 4: a refusal that comes after the credential was accepted is activity.
+#[tokio::test]
+async fn every_refusal_of_an_accepted_session_records_its_activity_once() {
+    let (_db, pool, owner, admin) = setup().await;
+    let clock = Arc::new(ManualClock::new(common::start_time()));
+    let app = enterprise_app_at(pool.clone(), clock.clone());
+    let valid = configuration(Some("synthetic-oidc-secret"), None);
+    let with = |field: &str, value: serde_json::Value| {
+        let mut body = valid.clone();
+        body[field] = value;
+        body
+    };
+    let refusals = [
+        ("GET", &admin, None, 403),
+        ("PUT", &admin, Some(valid.clone()), 403),
+        ("DELETE", &admin, None, 403),
+        ("PUT", &owner, Some(with("unknown", json!(1))), 422),
+        (
+            "PUT",
+            &owner,
+            Some(with("allowed_email_domains", json!([]))),
+            422,
+        ),
+        (
+            "PUT",
+            &owner,
+            Some(with("issuer", json!("https://unreachable.example.com/"))),
+            422,
+        ),
+        (
+            "PUT",
+            &owner,
+            Some(with("expected_version", json!("short"))),
+            422,
+        ),
+    ];
+
+    let mut at = common::start_time();
+    for (method, session, body, status) in refusals {
+        // Far enough apart for each extension to be due.
+        at += Duration::from_secs(600);
+        clock.set(at);
+        let before = testing::snapshot(&pool, "sessions").await;
+        let response = common::call(&app, method, PATH, session, body).await;
+        assert_eq!(response.status, status, "{method}: {}", response.text);
+        let after = testing::snapshot(&pool, "sessions").await;
+        let changed = before.iter().filter(|row| !after.contains(row)).count();
+        assert_eq!(changed, 1, "{method} {status}");
+    }
+    pool.close().await;
+}
+
+/// The owner is demoted or deactivated while the removal waits for the lock: the `403`
+/// records the activity, the `401` records nothing.
+#[tokio::test]
+async fn a_refusal_under_the_lock_records_activity_only_for_an_active_user() {
+    for (change, status) in [
+        ("UPDATE users SET org_role = 'admin'", 403),
+        ("UPDATE users SET status = 'deactivated'", 401),
+    ] {
+        let (_db, pool, owner, _) = setup().await;
+        let clock = Arc::new(ManualClock::new(common::start_time()));
+        let app = enterprise_app_at(pool.clone(), clock.clone());
+        clock.set(common::start_time() + Duration::from_secs(600));
+        let before = testing::snapshot(&pool, "sessions").await;
+
+        let (mut hold, pid) = hold_organizations(&pool).await;
+        let refused = tokio::spawn({
+            let (app, owner) = (app.clone(), owner.clone());
+            async move { common::call(&app, "DELETE", PATH, &owner, None).await }
+        });
+        testing::until_waiters_on(&pool, pid, 1).await;
+        sqlx::query(change).execute(&mut *hold).await.unwrap();
+        hold.commit().await.unwrap();
+        let response = refused.await.unwrap();
+
+        assert_eq!(response.status, status, "{}", response.text);
+        let after = testing::snapshot(&pool, "sessions").await;
+        assert_eq!(after != before, status == 403, "{status}");
+        pool.close().await;
+    }
+}
