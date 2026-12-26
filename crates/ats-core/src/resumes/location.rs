@@ -4,6 +4,7 @@
 //! shared predicate `talvoro_consent_active` (ADR 0012 §5).
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use jiff::Timestamp;
 use sqlx::postgres::PgRow;
@@ -129,27 +130,90 @@ WHERE under_previous_address IS NULL AND channel IN ('fast_apply', 'inbound_emai
 ORDER BY organization_id, business_unit_id, candidate_id
 LIMIT $1";
 
+/// The wait after the first failed check of a candidate; it doubles with each failure.
+const FIRST_WAIT: Duration = Duration::from_secs(60);
+const LONGEST_WAIT: Duration = Duration::from_secs(60 * 60);
+/// The most failing candidates a process remembers.
+const REMEMBERED: usize = 10_000;
+
+/// An organization, a unit and a candidate, in the order the check reads them.
+type Key = (Uuid, Uuid, Uuid);
+
+#[derive(Debug, Clone, Copy)]
+struct Failing {
+    wait: Duration,
+    next_try: Timestamp,
+}
+
+/// What [`record_unchecked_addresses`] keeps between its runs, in the memory of the process: the
+/// candidates whose check failed and when each is tried again, and where the next run starts. A
+/// restart forgets it, at the cost of one more try for each.
+#[derive(Debug, Default)]
+pub struct AddressBackoff {
+    failing: HashMap<Key, Failing>,
+    /// The last candidate a run tried before it stopped short of the end.
+    after: Option<Key>,
+}
+
+impl AddressBackoff {
+    fn waits(&self, key: &Key, now: Timestamp) -> bool {
+        self.failing
+            .get(key)
+            .is_some_and(|failing| now < failing.next_try)
+    }
+
+    fn failed(&mut self, key: Key, now: Timestamp) {
+        let wait = self
+            .failing
+            .get(&key)
+            .map_or(FIRST_WAIT, |failing| (failing.wait * 2).min(LONGEST_WAIT));
+        // Past the end of time there is no later try to wait for.
+        let next_try = now.checked_add(wait).unwrap_or(Timestamp::MAX);
+        self.failing.insert(key, Failing { wait, next_try });
+        if self.failing.len() > REMEMBERED {
+            // The one that would be tried soonest anyway.
+            let soonest = self
+                .failing
+                .iter()
+                .min_by_key(|(_, failing)| failing.next_try)
+                .map(|(key, _)| *key);
+            if let Some(soonest) = soonest {
+                self.failing.remove(&soonest);
+            }
+        }
+    }
+}
+
 /// Fills [`record_addresses`] for up to `limit` candidates that miss it, each in its own
 /// transaction under the candidate lock, and returns how many it filled. It reads page after page
-/// until it has filled `limit` or reached the end, so candidates whose check fails, which are
-/// logged and passed, cannot hold back the ones after them.
+/// until it has filled `limit`, failed on `limit`, or reached the end. A run that stopped short
+/// of the end leaves its place to the next one, so failing candidates cannot hold back the ones
+/// after them.
+///
+/// A candidate whose check failed is skipped until its next try: a minute after the first
+/// failure, then twice as long each time, at most an hour. A run with failures logs one error
+/// for all of them.
 ///
 /// # Errors
 ///
-/// An unreachable database ends the run at once. A run that tried candidates and filled none
-/// returns the last failure.
+/// An unreachable database ends the run at once. A failed candidate is not an error: the next
+/// scheduled run comes anyway.
 pub async fn record_unchecked_addresses(
     pool: &PgPool,
     keys: &DigestKeys,
     limit: u16,
+    backoff: &mut AddressBackoff,
+    now: Timestamp,
 ) -> Result<usize, DbError> {
     let limit = usize::from(limit);
-    let (mut filled, mut failure) = (0, None);
+    let (mut filled, mut failed, mut skipped, mut example) = (0, 0, 0, None);
     // No row has a nil ID, so every one comes after this.
-    let mut after = (Uuid::nil(), Uuid::nil(), Uuid::nil());
-    while filled < limit {
+    let mut after = backoff
+        .after
+        .unwrap_or((Uuid::nil(), Uuid::nil(), Uuid::nil()));
+    let stopped_at = 'run: loop {
         let mut tx = SystemTx::begin_read_committed(pool).await?;
-        let page: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(UNCHECKED)
+        let page: Vec<Key> = sqlx::query_as(UNCHECKED)
             .bind(limit as i64)
             .bind(after.0)
             .bind(after.1)
@@ -157,37 +221,48 @@ pub async fn record_unchecked_addresses(
             .fetch_all(tx.conn())
             .await?;
         tx.commit().await?;
-        let Some(&last) = page.last() else {
-            break;
-        };
-        after = last;
+        if page.is_empty() {
+            break None;
+        }
 
-        for (organization, unit, candidate) in page {
-            if filled == limit {
-                break;
+        for key in page {
+            if filled == limit || failed == limit {
+                break 'run Some(after);
             }
-            let organization = OrganizationId::from_uuid(organization);
-            let unit = BusinessUnitId::from_uuid(unit);
-            let candidate = CandidateId::from_uuid(candidate);
+            after = key;
+            if backoff.waits(&key, now) {
+                skipped += 1;
+                continue;
+            }
+            let organization = OrganizationId::from_uuid(key.0);
+            let unit = BusinessUnitId::from_uuid(key.1);
+            let candidate = CandidateId::from_uuid(key.2);
             match record_locked(pool, keys, organization, unit, candidate).await {
-                Ok(()) => filled += 1,
+                Ok(()) => {
+                    filled += 1;
+                    backoff.failing.remove(&key);
+                }
                 Err(error @ DbError::Unavailable(_)) => return Err(error),
                 Err(error) => {
-                    tracing::error!(
-                        %organization,
-                        %candidate,
-                        %error,
-                        "checking the resume addresses of a candidate failed"
-                    );
-                    failure = Some(error);
+                    failed += 1;
+                    backoff.failed(key, now);
+                    example = Some((organization, candidate, error));
                 }
             }
         }
+    };
+    backoff.after = stopped_at;
+    if let Some((organization, candidate, error)) = example {
+        tracing::error!(
+            failed,
+            skipped,
+            %organization,
+            %candidate,
+            %error,
+            "checking the resume addresses of some candidates failed"
+        );
     }
-    match failure {
-        Some(error) if filled == 0 => Err(error),
-        _ => Ok(filled),
-    }
+    Ok(filled)
 }
 
 /// [`record_addresses`] in a transaction of its own, under the candidate lock.
