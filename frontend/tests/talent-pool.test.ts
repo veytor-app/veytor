@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { talentSearchFixture } from "../e2e/support/talent-pool";
-import { missingTalentConsents } from "../src/lib/talent-membership";
+import { mergeJobPreferences, missingTalentConsents } from "../src/lib/talent-membership";
 import {
   chipRefs,
   contactLine,
@@ -26,7 +26,8 @@ const state: SearchState = {
 
 describe("talent pool search state", () => {
   it("round-trips through the fragment", () => {
-    expect(decodeFragment(encodeFragment(state))).toEqual(state);
+    const kept = { businessUnitId: "unit-1", state };
+    expect(decodeFragment(encodeFragment(kept))).toEqual(kept);
   });
 
   it.each([
@@ -34,8 +35,9 @@ describe("talent pool search state", () => {
     "#other",
     "#s=%",
     "#s=null",
-    '#s={"semanticText":1,"filter":{}}',
-    '#s={"semanticText":"","filter":{"skills":1}}',
+    '#s={"businessUnitId":"u","semanticText":1,"filter":{}}',
+    '#s={"businessUnitId":"u","semanticText":"","filter":{"skills":1}}',
+    '#s={"semanticText":"payments","filter":{}}',
   ])("reads no search from %s", (hash) => {
     expect(decodeFragment(hash)).toBeNull();
   });
@@ -80,5 +82,25 @@ describe("talent pool membership", () => {
   it("names the consents that are not active", () => {
     const consents = { talent_pool: { status: "withdrawn" }, ai_scoring: { status: "active" } };
     expect(missingTalentConsents({ consents } as never)).toEqual(["talent_pool"]);
+  });
+});
+
+describe("job preferences over a colleague's save", () => {
+  const pay = { min_cents: 100, currency: "USD", period: "year" } as const;
+  const loaded = { desired_pay: pay, contract_types: ["a", "b"] };
+
+  it("keeps the newest value of each part the user did not change", () => {
+    const newest = { desired_pay: { ...pay, min_cents: 200 }, contract_types: ["b", "c"] };
+    expect(mergeJobPreferences(loaded, loaded, newest)).toEqual(newest);
+  });
+
+  it("applies the user's pay as one part, and each contract type they added or removed", () => {
+    const edited = { desired_pay: { ...pay, period: "month" as const }, contract_types: ["a", "d"] };
+    const newest = { desired_pay: { ...pay, min_cents: 200 }, contract_types: ["a", "b", "c", "d"] };
+    expect(mergeJobPreferences(loaded, edited, newest)).toEqual({
+      desired_pay: edited.desired_pay,
+      contract_types: ["a", "c", "d"],
+    });
+    expect(mergeJobPreferences(loaded, { ...loaded, desired_pay: null }, newest).desired_pay).toBeNull();
   });
 });

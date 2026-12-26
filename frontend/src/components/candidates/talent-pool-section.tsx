@@ -89,6 +89,10 @@ function Membership({ unit, candidate }: { unit: MeBusinessUnit; candidate: Cand
   );
 }
 
+function payInput(pay: JobPreferences["desired_pay"]): string {
+  return pay ? minorToInput(pay.min_cents, currencyExponent(pay.currency) ?? 2) : "";
+}
+
 function JobPreferencesForm({
   unit,
   candidate,
@@ -104,14 +108,17 @@ function JobPreferencesForm({
   const labels = useJobLabels();
   const queryClient = useQueryClient();
   const profile = useQuery(jobProfileQueryOptions(candidate.country_code ?? unit.country_code));
+  /** The preferences the fields were filled from: what differs from them is the user's change. */
+  const [loaded, setLoaded] = useState(value);
   const pay = value.desired_pay;
-  const [amount, setAmount] = useState(() =>
-    pay ? minorToInput(pay.min_cents, currencyExponent(pay.currency) ?? 2) : "",
-  );
+  const [amount, setAmount] = useState(() => payInput(pay));
   const [currency, setCurrency] = useState(pay?.currency ?? unit.currency_code);
   const [period, setPeriod] = useState(pay?.period ?? "year");
   const [types, setTypes] = useState(value.contract_types);
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "invalid" | "failed">("idle");
+
+  /** A change makes the last save's line untrue. */
+  const changed = () => setStatus("idle");
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -128,7 +135,18 @@ function JobPreferencesForm({
     }
     setStatus("saving");
     try {
-      await saveJobPreferences(queryClient, candidate, { desired_pay: desired, contract_types: types });
+      const sent = await saveJobPreferences(queryClient, candidate, loaded, {
+        desired_pay: desired,
+        contract_types: types,
+      });
+      // The fields show what was saved, a colleague's parts included.
+      setLoaded(sent);
+      setAmount(payInput(sent.desired_pay));
+      if (sent.desired_pay) {
+        setCurrency(sent.desired_pay.currency);
+        setPeriod(sent.desired_pay.period);
+      }
+      setTypes(sent.contract_types);
       setStatus("saved");
     } catch {
       setStatus("failed");
@@ -145,9 +163,10 @@ function JobPreferencesForm({
       <Checkbox
         checked={types.includes(id)}
         disabled={disabled}
-        onCheckedChange={(checked) =>
-          setTypes(checked === true ? [...types, id] : types.filter((other) => other !== id))
-        }
+        onCheckedChange={(checked) => {
+          setTypes(checked === true ? [...types, id] : types.filter((other) => other !== id));
+          changed();
+        }}
         data-testid={`job-preferences-contract-${id}`}
       />
       {label}
@@ -169,7 +188,10 @@ function JobPreferencesForm({
             value={amount}
             disabled={disabled}
             aria-invalid={status === "invalid" || undefined}
-            onChange={(event) => setAmount(event.target.value)}
+            onChange={(event) => {
+              setAmount(event.target.value);
+              changed();
+            }}
             data-testid="job-preferences-pay"
           />
         </div>
@@ -180,13 +202,23 @@ function JobPreferencesForm({
             value={currency}
             maxLength={3}
             disabled={disabled}
-            onChange={(event) => setCurrency(event.target.value)}
+            onChange={(event) => {
+              setCurrency(event.target.value);
+              changed();
+            }}
             data-testid="job-preferences-currency"
           />
         </div>
         <div className="flex flex-col gap-2">
           <Label htmlFor="preference-period">{t("talentPool.preferences.period")}</Label>
-          <Select value={period} onValueChange={(next) => setPeriod(next as typeof period)} disabled={disabled}>
+          <Select
+            value={period}
+            onValueChange={(next) => {
+              setPeriod(next as typeof period);
+              changed();
+            }}
+            disabled={disabled}
+          >
             <SelectTrigger id="preference-period" className="w-full" data-testid="job-preferences-period">
               <SelectValue />
             </SelectTrigger>

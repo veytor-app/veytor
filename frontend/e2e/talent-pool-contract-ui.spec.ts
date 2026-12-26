@@ -293,7 +293,11 @@ scenario("keeps a shared link's text out of the sign-in URL", async ({ page }) =
       json: { type: "urn:talvoro:problem:unauthorized", title: "unauthorized", status: 401 },
     }),
   );
-  await page.goto(`/talent-pool#s=${encodeURIComponent('{"semanticText":"payments","filter":{}}')}`);
+  await page.goto(
+    `/talent-pool#s=${encodeURIComponent(
+      JSON.stringify({ businessUnitId: ids.businessUnit, semanticText: "payments", filter: {} }),
+    )}`,
+  );
   await expect(page).toHaveURL(/\/auth\/sign-in/);
   expect(page.url()).not.toContain("payments");
 
@@ -543,6 +547,9 @@ async function serveCandidate(page: Page, preferences: Schema["CandidateBody"]["
   };
   const path = `**/v1/business-units/${ids.businessUnit}`;
   let stored = candidate;
+  const colleagueSaves = (next: Schema["CandidateBody"]["job_preferences"]) => {
+    stored = { ...stored, job_preferences: next };
+  };
   await page.route(`${path}/candidates/${ids.candidate}`, (route) => {
     if (route.request().method() === "PATCH") {
       stored = { ...stored, ...route.request().postDataJSON() };
@@ -554,6 +561,7 @@ async function serveCandidate(page: Page, preferences: Schema["CandidateBody"]["
   );
   await page.route(`${path}/candidates/${ids.candidate}/documents`, (route) => route.fulfill({ json: { items: [] } }));
   await page.route(`${path}/privacy-requests`, (route) => route.fulfill({ json: { items: [] } }));
+  return { colleagueSaves };
 }
 
 scenario("shows why a candidate is not in the pool and saves job preferences", async ({ page, appLocale }) => {
@@ -686,4 +694,140 @@ scenario("removes the earlier rows only when a search or a next page is refused"
       await expect(page.getByTestId("talent-chip-skill-0")).toHaveCount(status === "403" ? 0 : 1);
     }
   }
+});
+
+scenario("clears the saved, invalid and failed line at the next edit", async ({ page, appLocale }) => {
+  await serveCandidate(page, { desired_pay: storedPay as Schema["DesiredPay"], contract_types: [] });
+  await open(page, appLocale, `/candidates/${ids.candidate}`);
+  const status = page.getByTestId("job-preferences-status");
+  const line = (key: string) => translate(appLocale, `talentPool.preferences.${key}`);
+  const edits = [
+    () => page.getByTestId("job-preferences-pay").fill("170000"),
+    () => page.getByTestId("job-preferences-currency").fill("EUR"),
+    async () => {
+      await page.getByTestId("job-preferences-period").click();
+      await page.getByTestId("job-preferences-period-month").click();
+    },
+    () => page.getByTestId("job-preferences-contract-full_time").click(),
+  ];
+  for (const edit of edits) {
+    await page.getByTestId("job-preferences-save").click();
+    await expect(status).toHaveText(line("saved"));
+    await edit();
+    await expect(status).toBeEmpty();
+  }
+
+  await page.getByTestId("job-preferences-pay").fill("abc");
+  await page.getByTestId("job-preferences-save").click();
+  await expect(status).toHaveText(line("invalid"));
+  await page.getByTestId("job-preferences-pay").fill("180000");
+  await expect(status).toBeEmpty();
+
+  await page.route(`**/candidates/${ids.candidate}`, (route) => route.abort());
+  await page.getByTestId("job-preferences-save").click();
+  await expect(status).toHaveText(line("failed"));
+  await page.getByTestId("job-preferences-contract-full_time").click();
+  await expect(status).toBeEmpty();
+});
+
+scenario("keeps what a colleague saved in the part the user did not change", async ({ page, appLocale }) => {
+  const pay = storedPay as Schema["DesiredPay"];
+  const { colleagueSaves } = await serveCandidate(page, { desired_pay: pay, contract_types: [] });
+  await open(page, appLocale, `/candidates/${ids.candidate}`);
+  await expect(page.getByTestId("job-preferences-pay")).toHaveValue("160000");
+
+  colleagueSaves({ desired_pay: pay, contract_types: ["full_time"] });
+  await page.getByTestId("job-preferences-pay").fill("170000");
+  const raised = { ...pay, min_cents: 17000000 };
+  expect(await savedBody(page)).toEqual({ job_preferences: { desired_pay: raised, contract_types: ["full_time"] } });
+  await expect(page.getByTestId("job-preferences-contract-full_time")).toBeChecked();
+
+  colleagueSaves({ desired_pay: { ...pay, min_cents: 18000000 }, contract_types: ["full_time"] });
+  await page.getByTestId("job-preferences-contract-full_time").click();
+  expect(await savedBody(page)).toEqual({
+    job_preferences: { desired_pay: { ...pay, min_cents: 18000000 }, contract_types: [] },
+  });
+  await expect(page.getByTestId("job-preferences-pay")).toHaveValue("180000");
+});
+
+scenario("saves nothing when the candidate cannot be read again", async ({ page, appLocale }) => {
+  await serveCandidate(page, { desired_pay: storedPay as Schema["DesiredPay"], contract_types: [] });
+  await open(page, appLocale, `/candidates/${ids.candidate}`);
+  await expect(page.getByTestId("job-preferences-pay")).toHaveValue("160000");
+  const requests = record(page);
+  await page.route(`**/candidates/${ids.candidate}`, (route) => route.abort());
+
+  await page.getByTestId("job-preferences-pay").fill("170000");
+  await page.getByTestId("job-preferences-save").click();
+
+  await expect(page.getByTestId("job-preferences-status")).toHaveText(
+    translate(appLocale, "talentPool.preferences.failed"),
+  );
+  expect(requests.filter((request) => request.method() === "PATCH")).toHaveLength(0);
+});
+
+const kmUnit = "32000000-0000-4000-8000-000000000101";
+const strangerUnit = "32000000-0000-4000-8000-000000000102";
+
+async function switchUnit(page: Page, unitId: string) {
+  await page.getByTestId("business-unit-switcher-trigger").click();
+  await page.getByTestId(`business-unit-option-${unitId}`).click();
+}
+
+scenario("runs a search only in the business unit it was accepted in", async ({ page, appLocale }, testInfo) => {
+  const [first] = me.business_units;
+  if (!first) {
+    throw new Error("no fixture unit");
+  }
+  const twoUnits: Me = {
+    ...me,
+    business_units: [first, { ...first, id: kmUnit, name: "Sales", country_code: "BR", distance_unit: "km" }],
+    permissions: {
+      ...me.permissions,
+      business_units: {
+        ...me.permissions.business_units,
+        [kmUnit]: me.permissions.business_units[ids.businessUnit] ?? [],
+      },
+    },
+  };
+  await open(page, appLocale);
+  await page.route("**/v1/me", (route) => route.fulfill({ json: twoUnits }));
+  await page.reload();
+  await search(page, "senior payments engineers");
+  await expect(page.getByTestId("talent-chip-location")).toContainText("30 mi");
+  const link = page.url();
+  const named = translate(appLocale, "talentPool.otherUnit.named").replace("{{name}}", "Engineering");
+  const requests = record(page);
+  const searches = () => requests.filter((request) => /\/talent-pool\/(natural-)?search$/.test(request.url()));
+  const expectNotRun = async (text: string) => {
+    await expect(page.getByTestId("talent-other-unit")).toHaveText(text);
+    await expect(page.getByTestId("talent-results")).toHaveCount(0);
+    await expect(page.getByTestId("talent-interpretation")).toHaveCount(0);
+    expect(searches()).toHaveLength(0);
+  };
+
+  await switchUnit(page, kmUnit);
+  await expectNotRun(named);
+  await page.screenshot({ path: testInfo.outputPath("talent-pool-other-unit.png"), fullPage: true });
+
+  await switchUnit(page, ids.businessUnit);
+  await expect(page.getByTestId("talent-chip-location")).toContainText("30 mi");
+  await expect(page.getByTestId(`talent-row-${ids.candidate}`)).toBeVisible();
+  await expect(page.getByTestId("talent-other-unit")).toHaveCount(0);
+
+  // The same link, opened while the other unit is active.
+  await switchUnit(page, kmUnit);
+  await page.goto("about:blank");
+  requests.length = 0;
+  await page.goto(link);
+  await expectNotRun(named);
+
+  // A hand-edited unit is never sent or named.
+  await page.goto("about:blank");
+  requests.length = 0;
+  await page.goto(link.replace(ids.businessUnit, strangerUnit));
+  await expectNotRun(translate(appLocale, "talentPool.otherUnit.unnamed"));
+  expect(requests.filter((request) => request.url().includes(strangerUnit) && request.url().includes("/v1/"))).toEqual(
+    [],
+  );
 });

@@ -61,11 +61,14 @@ export function TalentPoolPage() {
 function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
   const { t } = useTranslation();
   const userId = useMe()?.user?.id;
+  const { units } = useActiveBusinessUnit();
   const queryInput = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [shown, setShown] = useState<Shown | null>(null);
   const [pending, setPending] = useState<"translating" | "searching" | null>(null);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
+  /** The unit of the fragment's search, when it is not this one. */
+  const [otherUnitId, setOtherUnitId] = useState<string | null>(null);
   /** The cursors of the pages before the shown one, for "Previous". */
   const [previous, setPrevious] = useState<(string | undefined)[]>([]);
   const [lookups, setLookups] = useState<Record<string, Lookup>>({});
@@ -88,6 +91,7 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
     setPending(kind);
     setRefusal(null);
     setLookups({});
+    setOtherUnitId(null);
     return latest.current;
   }, []);
 
@@ -100,13 +104,19 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
     setRefusal(refused);
   }, []);
 
-  const clear = () => {
+  /** Takes the search and whatever it showed off the page. */
+  const reset = useCallback(() => {
     latest.current += 1;
     setPending(null);
     setRefusal(null);
     setLookups({});
     setShown(null);
     setPrevious([]);
+    setOtherUnitId(null);
+  }, []);
+
+  const clear = () => {
+    reset();
     setQuery("");
     writeFragment("", userId);
   };
@@ -142,7 +152,7 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
           countrySource: current?.countrySource,
         }));
         setPrevious(history);
-        writeFragment(encodeFragment(accepted), userId);
+        writeFragment(encodeFragment({ businessUnitId: unit.id, state: accepted }), userId);
       } catch (error) {
         if (!isStale(ticket)) {
           refuse({ error, request: state });
@@ -177,7 +187,7 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
         countrySource: result.findings.find((finding) => finding.source_text)?.source_text,
       });
       setPrevious([]);
-      writeFragment(encodeFragment(state), userId);
+      writeFragment(encodeFragment({ businessUnitId: unit.id, state }), userId);
     } catch (error) {
       if (!isStale(ticket)) {
         refuse({ error, request: { query: text } });
@@ -208,11 +218,19 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
       // remount before sign-in opens, and must leave it for later.
       // Without a user the session is ending: the kept search waits for the next sign-in.
       const hash = window.location.hash || (userId ? takePendingFragment(userId) : "");
-      const state = decodeFragment(hash);
-      if (state) {
-        setShown(null);
-        void search(state);
+      const kept = decodeFragment(hash);
+      if (!kept) {
+        return;
       }
+      if (kept.businessUnitId === unit.id) {
+        setShown(null);
+        void search(kept.state);
+        return;
+      }
+      // Another unit's search sends nothing here. It stays in the URL, so switching runs it.
+      reset();
+      setOtherUnitId(kept.businessUnitId);
+      writeFragment(hash, userId);
     };
     if (!restored.current) {
       restored.current = true;
@@ -221,7 +239,7 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
     // Another link opened in this tab changes only the fragment.
     window.addEventListener("hashchange", restore);
     return () => window.removeEventListener("hashchange", restore);
-  }, [search, userId]);
+  }, [reset, search, unit.id, userId]);
 
   /** Looks a contact key up. Neither the key nor the answer goes into the URL. */
   const lookup = async (id: string, key: string) => {
@@ -250,6 +268,8 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
       void search(state);
     }
   };
+
+  const otherUnit = units.find((other) => other.id === otherUnitId);
 
   return (
     <div data-testid="page-talent-pool" className="flex flex-col gap-4">
@@ -296,6 +316,11 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
         </p>
       ) : null}
       {refusal ? <SearchProblem refusal={refusal} lookups={lookups} onLookup={lookup} /> : null}
+      {otherUnitId ? (
+        <p role="status" className="text-sm" data-testid="talent-other-unit">
+          {otherUnit ? t("talentPool.otherUnit.named", { name: otherUnit.name }) : t("talentPool.otherUnit.unnamed")}
+        </p>
+      ) : null}
       {shown ? (
         <>
           <SearchChips
@@ -338,7 +363,7 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
             }
           />
         </>
-      ) : !pending && !refusal ? (
+      ) : !pending && !refusal && !otherUnitId ? (
         <EmptyState
           icon={UserSearch}
           title={t("talentPool.start.title")}
