@@ -255,7 +255,13 @@ pub async fn search_talent_pool_in_plain_words(
 
     let mut answer = result(&scope, &state, &filter, page);
     // A phrase that the translation repeats is reported once.
-    let words = |f: &TalentSearchFinding| f.excerpt.as_deref().map(canonical_text);
+    // The translation may differ from the query in capitals and spacing.
+    let words = |f: &TalentSearchFinding| {
+        f.excerpt.as_deref().map(|excerpt| {
+            let spaced = excerpt.split_whitespace().collect::<Vec<_>>().join(" ");
+            canonical_text(&spaced).to_lowercase()
+        })
+    };
     for warning in warnings {
         let warning = finding(warning);
         if !answer

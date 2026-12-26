@@ -291,6 +291,17 @@ async fn each_phrase_of_one_rule_is_warned_about_once() {
         "{body}"
     );
 
+    // The query writes the repeated phrase with other spacing or capitals.
+    for typed in ["young\nteam", "young  team", "Young Team"] {
+        setup.script(answer("developer, young team", json!({})));
+        let body = setup.answered(&format!("developer for a {typed}")).await;
+        assert_eq!(
+            youth(&body),
+            owned(&[("/semantic_text", "young team")]),
+            "{typed:?}: {body}"
+        );
+    }
+
     // The translation keeps neither.
     setup.script(answer("developer", json!({})));
     let body = setup
