@@ -163,6 +163,18 @@ pub struct Contact {
     pub country_code: Option<String>,
 }
 
+impl Contact {
+    pub(super) fn of(candidate: &Candidate) -> Self {
+        Self {
+            full_name: candidate.full_name.clone(),
+            email: candidate.email.clone(),
+            phone: candidate.phone.clone(),
+            linkedin_url: candidate.linkedin_url.clone(),
+            country_code: candidate.country.map(|c| c.as_str().to_owned()),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Position {
     pub title: String,
@@ -582,19 +594,37 @@ async fn guard(
     rows: &[RankedCandidate],
     now: Timestamp,
 ) -> Result<Option<HashMap<CandidateId, ConsentProof>>, SearchError> {
-    let ids: Vec<CandidateId> = rows.iter().map(|row| row.key.candidate_id).collect();
-    let purposes = [Purpose::TalentPool, Purpose::AiScoring];
-    let mut active = require_active_consents_many(tx, unit, &ids, &purposes, now).await?;
-    Ok(rows
+    let built: Vec<(CandidateId, [Uuid; 2])> = rows
         .iter()
         .map(|row| {
-            let candidate = row.key.candidate_id;
-            let proofs = active.remove(&candidate)?;
             let grants = [row.talent_pool_grant_id, row.ai_scoring_grant_id];
-            if !proofs.iter().map(|p| p.consent_id().as_uuid()).eq(grants) {
+            (row.key.candidate_id, grants)
+        })
+        .collect();
+    let in_pool = in_pool(tx, unit, &built, now).await?;
+    Ok((in_pool.len() == built.len()).then_some(in_pool))
+}
+
+/// Which of the profiles are in the talent pool at `now`: both purposes active under the grants
+/// the profile was built with (`[talent_pool, ai_scoring]`). It locks each candidate's row and
+/// answers the proof of `ai_scoring` of those in it.
+pub(super) async fn in_pool(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    profiles: &[(CandidateId, [Uuid; 2])],
+    now: Timestamp,
+) -> Result<HashMap<CandidateId, ConsentProof>, DbError> {
+    let ids: Vec<CandidateId> = profiles.iter().map(|(candidate, _)| *candidate).collect();
+    let purposes = [Purpose::TalentPool, Purpose::AiScoring];
+    let mut active = require_active_consents_many(tx, unit, &ids, &purposes, now).await?;
+    Ok(profiles
+        .iter()
+        .filter_map(|(candidate, grants)| {
+            let proofs = active.remove(candidate)?;
+            if !proofs.iter().map(|p| p.consent_id().as_uuid()).eq(*grants) {
                 return None;
             }
-            Some((candidate, proofs.into_iter().next_back()?))
+            Some((*candidate, proofs.into_iter().next_back()?))
         })
         .collect())
 }
@@ -708,13 +738,7 @@ fn hit(
             pay_stated: stored.try_get("pay_stated")?,
             contract_type_stated: stored.try_get("contract_type_stated")?,
         },
-        contact: Contact {
-            full_name: candidate.full_name,
-            email: candidate.email,
-            phone: candidate.phone,
-            linkedin_url: candidate.linkedin_url,
-            country_code: candidate.country.map(|c| c.as_str().to_owned()),
-        },
+        contact: Contact::of(&candidate),
     })
 }
 

@@ -13,18 +13,12 @@ fn talent_operations_are_documented_without_being_served() {
     let search = "/v1/business-units/{business_unit_id}/talent-pool/search";
     assert!(served["paths"][search]["post"]["responses"]["200"].is_object());
     assert!(doc["paths"][search]["post"]["x-contract-only"].is_null());
-    for operation in ["lookup", "natural-search"] {
-        let path = format!("/v1/business-units/{{business_unit_id}}/talent-pool/{operation}");
-        assert!(
-            doc["paths"][&path]["post"]["responses"]["200"].is_object(),
-            "{path}"
-        );
-        assert_eq!(
-            doc["paths"][&path]["post"]["x-contract-only"], true,
-            "{path}"
-        );
-        assert!(served["paths"][&path].is_null(), "{path}");
-    }
+    let lookup = "/v1/business-units/{business_unit_id}/talent-pool/lookup";
+    assert!(served["paths"][lookup]["post"]["responses"]["200"].is_object());
+    let path = "/v1/business-units/{business_unit_id}/talent-pool/natural-search";
+    assert!(doc["paths"][path]["post"]["responses"]["200"].is_object());
+    assert_eq!(doc["paths"][path]["post"]["x-contract-only"], true);
+    assert!(served["paths"][path].is_null());
     for schema in [
         "StructuredSearchFilter",
         "TalentSearchResult",
