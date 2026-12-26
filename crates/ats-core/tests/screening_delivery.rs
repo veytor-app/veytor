@@ -3,8 +3,9 @@
 
 mod screening_support;
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use ats_core::ids::{CandidateId, OrganizationId};
@@ -25,6 +26,9 @@ use ats_core::testing::tenant_tx;
 use jiff::Timestamp;
 use screening_support::{Fixture, PHONE, RecordingQueue, RecordingTurns};
 use sqlx::PgPool;
+use sqlx::postgres::{PgConnectOptions, PgSslMode};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::{TcpStream, UnixListener, UnixStream};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
@@ -669,6 +673,8 @@ struct ErasesDuringSend {
     pool: PgPool,
     org: OrganizationId,
     reference: CandidateRef,
+    /// Armed once the erasure has committed, so that the next commit is the result's.
+    lose_commit_answer: Option<Arc<AtomicBool>>,
 }
 
 impl MessagingChannel for ErasesDuringSend {
@@ -697,6 +703,9 @@ impl MessagingChannel for ErasesDuringSend {
                 .await
                 .unwrap();
             tx.commit().await.unwrap();
+            if let Some(armed) = &self.lose_commit_answer {
+                armed.store(true, Ordering::SeqCst);
+            }
             self.inner.send(account, message, window).await
         })
     }
@@ -710,33 +719,129 @@ impl MessagingChannel for ErasesDuringSend {
     }
 }
 
+impl World {
+    async fn erases_during_send(&self) -> ErasesDuringSend {
+        let candidate = self.fixture.uuid("SELECT id FROM candidates").await;
+        ErasesDuringSend {
+            inner: self.channel.clone(),
+            pool: self.fixture.pool.clone(),
+            org: self.fixture.org,
+            reference: CandidateRef {
+                business_unit_id: self.fixture.unit,
+                candidate_id: CandidateId::from_uuid(candidate),
+                at: Timestamp::now(),
+            },
+            lose_commit_answer: None,
+        }
+    }
+
+    async fn audited_as_sent_after_erasure(&self) -> i64 {
+        self.fixture
+            .count(
+                "SELECT count(*) FROM audit_logs WHERE action = 'messaging.message_sent'
+                     AND details::text LIKE '%sent_after_erasure%'",
+            )
+            .await
+    }
+}
+
 #[tokio::test]
 async fn a_message_erased_during_its_send_is_audited_as_sent_after_erasure() {
     let world = World::start(ChannelKind::Sms).await;
-    let reference = CandidateRef {
-        business_unit_id: world.fixture.unit,
-        candidate_id: CandidateId::from_uuid(world.fixture.uuid("SELECT id FROM candidates").await),
-        at: Timestamp::now(),
-    };
-    let channel = ErasesDuringSend {
-        inner: world.channel.clone(),
-        pool: world.fixture.pool.clone(),
-        org: world.fixture.org,
-        reference,
-    };
+    let channel = world.erases_during_send().await;
 
     world
         .deliver_over(world.opening, Arc::new(channel), &Instant::now)
         .await;
 
     assert_eq!(world.channel.sends().len(), 1);
+    assert_eq!(world.audited_as_sent_after_erasure().await, 1);
+}
+
+trait Wire: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Wire for T {}
+
+/// The server of `options`, over its Unix socket or over TCP.
+async fn database(options: &PgConnectOptions) -> Box<dyn Wire> {
+    let (host, port) = (options.get_host(), options.get_port());
+    let directory = options
+        .get_socket()
+        .cloned()
+        .or_else(|| host.starts_with('/').then(|| PathBuf::from(host)));
+    match directory {
+        Some(directory) => {
+            let socket = directory.join(format!(".s.PGSQL.{port}"));
+            Box::new(UnixStream::connect(socket).await.unwrap())
+        }
+        None => Box::new(TcpStream::connect((host, port)).await.unwrap()),
+    }
+}
+
+/// Forwards to the database from a socket in `directory`. Once `armed`, the next `COMMIT`
+/// reaches the server and the connection closes in place of its answer: the commit applies and
+/// the client cannot know.
+fn losing_proxy(directory: &Path, server: PgConnectOptions, armed: Arc<AtomicBool>) {
+    // The simple query message of sqlx's commit: tag, length, text.
+    const COMMIT: &[u8] = b"Q\0\0\0\x0bCOMMIT\0";
+    let socket = directory.join(format!(".s.PGSQL.{}", server.get_port()));
+    let listener = UnixListener::bind(socket).unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (mut client, _) = listener.accept().await.unwrap();
+            let mut server = database(&server).await;
+            let armed = Arc::clone(&armed);
+            tokio::spawn(async move {
+                let (mut up, mut down) = ([0; 8192], [0; 8192]);
+                let mut cut = false;
+                loop {
+                    tokio::select! {
+                        read = client.read(&mut up) => {
+                            let Ok(read @ 1..) = read else { break };
+                            if up[..read].windows(COMMIT.len()).any(|bytes| bytes == COMMIT) {
+                                cut = armed.swap(false, Ordering::SeqCst);
+                            }
+                            if server.write_all(&up[..read]).await.is_err() {
+                                break;
+                            }
+                        }
+                        read = server.read(&mut down) => {
+                            let Ok(read @ 1..) = read else { break };
+                            if cut || client.write_all(&down[..read]).await.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+}
+
+#[tokio::test]
+async fn a_lost_commit_answer_audits_an_erased_message_once() {
+    let mut world = World::start(ChannelKind::Sms).await;
+    let armed = Arc::new(AtomicBool::new(false));
+    let options = world.fixture.pool.connect_options().as_ref().clone();
+    let directory = tempfile::tempdir().unwrap();
+    losing_proxy(directory.path(), options.clone(), Arc::clone(&armed));
+    let mut channel = world.erases_during_send().await;
+    channel.lose_commit_answer = Some(Arc::clone(&armed));
+    // Without TLS, so that the proxy can read the queries.
+    let proxied = options
+        .socket(directory.path())
+        .ssl_mode(PgSslMode::Disable);
+    world.fixture.pool = PgPool::connect_with(proxied).await.unwrap();
+
+    world
+        .deliver_over(world.opening, Arc::new(channel), &Instant::now)
+        .await;
+
+    assert!(!armed.load(Ordering::SeqCst), "a commit's answer was lost");
+    assert_eq!(world.channel.sends().len(), 1);
+    assert_eq!(world.audited_as_sent_after_erasure().await, 1);
     assert_eq!(
-        world
-            .text("SELECT details::text FROM audit_logs WHERE action = 'messaging.message_sent'")
-            .await
-            .matches("sent_after_erasure")
-            .count(),
-        1
+        world.message(world.opening).await,
+        "skipped:candidate_erased:1"
     );
 }
 
@@ -1127,6 +1232,26 @@ async fn a_retried_acknowledgement_holds_the_first_question_until_its_result() {
     assert_eq!(world.message(question).await, "pending:0");
 
     assert_eq!(world.deliver(acknowledgement).await, Outcome::Sent);
+    assert_eq!(world.jobs(question), 1);
+}
+
+/// The window closed before the claim, and no reminder template stands in (spec §7.7).
+#[tokio::test]
+async fn a_skipped_acknowledgement_releases_the_first_question() {
+    let (world, acknowledgement, question) = World::chosen(ChannelKind::Whatsapp).await;
+    for sql in [
+        "UPDATE messaging_channel_accounts SET templates = templates - 'resume'",
+        "UPDATE messaging_sessions SET last_inbound_at = now() - interval '24 hours'",
+    ] {
+        world.fixture.run(sql).await;
+    }
+
+    assert_eq!(world.deliver(acknowledgement).await, Outcome::Skipped);
+
+    assert_eq!(
+        world.message(acknowledgement).await,
+        "skipped:window_closed:0"
+    );
     assert_eq!(world.jobs(question), 1);
 }
 

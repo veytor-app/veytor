@@ -109,10 +109,12 @@ Column lists are the product contract. ADR 0003 fixes the security columns (toke
 | `distance_unit` | text | `km` or `mi`. Defaults from the pack; may be changed. |
 | `is_external_client` | boolean | `true` when the unit is an RPO agency's external client. Default `false`. |
 | `branding_config` | jsonb | Typed object, every member optional with `#[serde(default)]` (REL-02): `display_name` (1 to 120 characters) and `accent_color` (`#RRGGBB`). Unknown members are rejected. Default `{}`. |
-| `archived_at` | timestamptz, nullable | Archived units are hidden from the switcher and refuse new memberships; their data is kept. |
+| `archived_at` | timestamptz, nullable | Archived units are hidden from the switcher, refuse new memberships, and are offline to the public; their data is kept. |
 | `created_at` | timestamptz | |
 
 Rules: an organization always has at least one non-archived business unit. Changing `country_code` re-validates `tax_id` under the new country and fails with `validation-failed` if it no longer passes; it does not change `currency_code` or `distance_unit`. Setting `is_external_client` to `false` while the unit has `client_reviewer` members fails with `conflict`.
+
+An archived unit is offline to the public. Archiving is allowed while the unit has open jobs, and changes no job's status. Its jobs and its career site are absent from every public read, with the answers of a job that is not open and a site that is not published, and nothing public says that a unit is archived. It takes no application: a submission is refused, and a pending one is dropped as one of a job that closed before the confirmation (career site spec §7.6). Unarchiving puts its open jobs and published career site back online at once.
 
 ### 5.3 `users` (CE)
 
@@ -284,7 +286,7 @@ An extractor for routes shaped `/v1/business-units/{business_unit_id}/…`. Late
 
 | Operation | Request | Success | Errors |
 | :--- | :--- | :--- | :--- |
-| `POST /v1/auth/password-reset` | `{ organization_slug, email }` | `202`, always the same body | `403 csrf-rejected`, `422`, `429 rate-limited` (per IP, 20 per hour) |
+| `POST /v1/auth/password-reset` | `{ organization_slug, email, locale? }`; `locale` is optional: `en-US` (default) or `pt-BR` | `202`, always the same body | `403 csrf-rejected`, `422`, `429 rate-limited` (per IP, 20 per hour) |
 | `POST /v1/auth/password-reset/confirm` | `{ token, new_password }` | `204`; all of the user's sessions end; the user is not signed in | `400 invalid-token`, `403 csrf-rejected`, `422` |
 
 For an active user with that slug and email, an email goes through the shared `EmailSender` with a link to `/auth/reset-password#token=…`, valid for 1 hour, single-use. Requesting a new link revokes the previous one, also when two requests overlap. A confirmed reset and a signed-in password change (§7.3) revoke every unused link of the user; a refused confirmation or change revokes none. Each link's email has its own idempotency key, never shared with an earlier link of the same user, also when the clock has not moved (§7.5, delivery identity). At most 3 emails per `(slug, email)` per hour; requests beyond that still return `202` and send nothing. For unknown slugs, unknown emails, or deactivated users nothing is sent, and the response is identical.
@@ -293,9 +295,9 @@ For an active user with that slug and email, an email goes through the shared `E
 
 | Operation | Permission | Request | Success | Errors |
 | :--- | :--- | :--- | :--- | :--- |
-| `POST /v1/invitations` | `users.manage` (`owners.manage` to invite an owner, or to replace a pending owner invitation) | `{ email, org_role, memberships: [ { business_unit_id, role } ] }` | `201` invitation (without token) | `409 conflict` (email belongs to a user of this organization; or an overlapping request for the same address committed first, below), `422` (including a membership list above its cap or naming a business unit twice, below), `403`, `403 enterprise-feature`, `503` with `Retry-After` (a lock wait timed out, below) |
+| `POST /v1/invitations` | `users.manage` (`owners.manage` to invite an owner, or to replace a pending owner invitation) | `{ email, org_role, memberships: [ { business_unit_id, role } ], locale? }`; `locale` is optional: `en-US` (default) or `pt-BR` | `201` invitation (without token) | `409 conflict` (email belongs to a user of this organization; or an overlapping request for the same address committed first, below), `422` (including a membership list above its cap or naming a business unit twice, below), `403`, `403 enterprise-feature`, `503` with `Retry-After` (a lock wait timed out, below) |
 | `GET /v1/invitations` | `users.manage` | — | `200` pending invitations | |
-| `POST /v1/invitations/{id}/resend` | `users.manage` (`owners.manage` for a pending owner invitation) | — | `200`; new token, new 7-day expiry, previous link stops working | `403 forbidden` (an admin session on a pending owner invitation; an API key on a pending owner or admin invitation, P16), `404`, `409 conflict` (an overlapping request for the same address or invitation committed first, or a revocation committed during the send, below), `503` with `Retry-After` (a lock wait timed out, below) |
+| `POST /v1/invitations/{id}/resend` | `users.manage` (`owners.manage` for a pending owner invitation) | optional body `{ locale? }`; `locale` is optional: `en-US` (default) or `pt-BR` | `200`; new token, new 7-day expiry, previous link stops working | `403 forbidden` (an admin session on a pending owner invitation; an API key on a pending owner or admin invitation, P16), `404`, `409 conflict` (an overlapping request for the same address or invitation committed first, or a revocation committed during the send, below), `503` with `Retry-After` (a lock wait timed out, below) |
 | `DELETE /v1/invitations/{id}` | `users.manage` (`owners.manage` for a pending owner invitation) | — | `204` | `403 forbidden` (an admin session on a pending owner invitation; an API key on a pending owner or admin invitation, P16), `404`, `503` with `Retry-After` (a lock wait timed out, below) |
 | `POST /v1/invitations/lookup` | public | `{ token }`, never in a query string (it would land in proxy and access logs) | `200 { organization_name, organization_slug, email }` | `400 invalid-token`, `403 csrf-rejected` |
 | `POST /v1/invitations/accept` | public | `{ token, display_name, password }` | `200` `Me`, signed in (session cookie) | `400 invalid-token`, `403 csrf-rejected`, `409 conflict` (email taken in this organization since), `422` |

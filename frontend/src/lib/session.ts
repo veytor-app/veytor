@@ -176,14 +176,15 @@ export function isSessionGone(error: ApiError): boolean {
  */
 export function watchSessionExpiry(
   queryClient: QueryClient,
-  onExpired: () => void,
+  onExpired: (ended: Me) => void,
   subscribe: (listener: (error: ApiError) => void) => () => void = onApiError,
 ): () => void {
   return subscribe((error) => {
-    if (!isSessionGone(error) || !queryClient.getQueryData<Session>(SESSION_QUERY_KEY)) {
+    const ended = queryClient.getQueryData<Session>(SESSION_QUERY_KEY);
+    if (!isSessionGone(error) || !ended) {
       return;
     }
     endSession(queryClient);
-    onExpired();
+    onExpired(ended);
   });
 }

@@ -161,13 +161,17 @@ SELECT country_code, retention_days FROM business_units
 WHERE /*tenant*/organization_id = $1 AND id = $2
 FOR SHARE";
 
+const IS_ARCHIVED: &str = "\
+SELECT archived_at IS NOT NULL FROM business_units
+WHERE /*tenant*/organization_id = $1 AND id = $2";
+
 const COUNT_ACTIVE: &str = "\
 SELECT count(*) FROM business_units
 WHERE /*tenant*/organization_id = $1 AND archived_at IS NULL";
 
 /// The queries that address one unit by its ID. The REL-01 test runs each of them through this
 /// module's functions and proves they filter on both the organization and the unit.
-pub const UNIT_QUERIES: [&str; 11] = [
+pub const UNIT_QUERIES: [&str; 12] = [
     CAREER_SITE_SLUG,
     SET_CAREER_SITE_SLUG,
     GET,
@@ -179,6 +183,7 @@ pub const UNIT_QUERIES: [&str; 11] = [
     COUNTRY,
     COUNTRY_FOR_SHARE,
     RETENTION_FOR_SHARE,
+    IS_ARCHIVED,
 ];
 
 fn read(row: PgRow) -> Result<BusinessUnit, DbError> {
@@ -317,6 +322,19 @@ pub async fn country_code(
     id: BusinessUnitId,
 ) -> Result<Option<String>, DbError> {
     fetch_country(tx, COUNTRY, id).await
+}
+
+/// Whether the unit is archived, so offline to the public; a unit that is not found counts as
+/// archived. A plain read: the unit's row is not locked, because a retention update holds it
+/// while it waits for candidates.
+pub async fn is_archived(tx: &mut TenantTx, id: BusinessUnitId) -> Result<bool, DbError> {
+    let organization_id = tx.organization_id();
+    let archived = sqlx::query_scalar(&tenant_sql(IS_ARCHIVED))
+        .bind(organization_id.as_uuid())
+        .bind(id.as_uuid())
+        .fetch_optional(tx.conn())
+        .await?;
+    Ok(archived.unwrap_or(true))
 }
 
 /// [`country_code`], with the unit's row held in `FOR SHARE` mode until the transaction ends: a

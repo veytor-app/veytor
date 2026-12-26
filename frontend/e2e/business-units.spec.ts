@@ -7,7 +7,10 @@
 
 import type { Locator, Page, Route } from "@playwright/test";
 
+import { STORAGE_KEYS } from "../src/lib/preferences";
 import { type AppDriver, expect, test } from "./support/app-test";
+import { createActiveUnit, createOpenJob } from "./support/career-journey";
+import { OwnerApi } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 
 /** A valid CNPJ from the API's published test vectors, and the same number with a wrong check digit. */
@@ -310,6 +313,49 @@ test.describe("Business units", () => {
     // Leave the organization as it was: both units archived.
     await confirmArchive(app, usRow, true, calls);
     await confirmArchive(app, brRow, true, calls);
+  });
+
+  test("archiving a unit takes its public job page offline until it is unarchived", async ({
+    app,
+    page,
+    account,
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+    const visitor = await browser.newContext({ baseURL: app.monitor.appOrigin, colorScheme: app.theme });
+    try {
+      await visitor.addInitScript(({ key, locale }) => localStorage.setItem(key, locale), {
+        key: STORAGE_KEYS.locale,
+        locale: app.locale,
+      });
+      await app.signIn();
+      const unit = await createActiveUnit(app, owner);
+      const job = await createOpenJob(app, unit, `Archived unit role ${randomUUID().slice(0, 8)}`);
+      const publicPage = await visitor.newPage();
+      const path = `/careers/${account.organizationSlug}/jobs/${job.id}`;
+      const online = publicPage.getByTestId("careers-job");
+      await publicPage.goto(path);
+      await expect(online).toBeVisible();
+
+      const calls = new ApiCalls(app);
+      await app.open("/settings/business-units");
+      const row = page.getByTestId(`business-unit-row-${unit}`);
+      await confirmArchive(app, row, true, calls);
+      await publicPage.goto(path);
+      await expect(publicPage.getByTestId("careers-not-found")).toHaveText(app.t("jobs.careers.notFoundTitle"));
+      await expect(online).toHaveCount(0);
+
+      await confirmArchive(app, row, false, calls);
+      await publicPage.goto(path);
+      await expect(online).toBeVisible();
+
+      // Leave the organization as it was.
+      await confirmArchive(app, row, true, calls);
+    } finally {
+      await visitor.close();
+      await owner.dispose();
+    }
   });
 
   test("the Roles page shows the role matrix read-only, with client reviewer marked Enterprise", async ({

@@ -26,7 +26,7 @@ use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use crate::referrals;
 use crate::repo::jobs::Job;
 use crate::repo::object_deletions::{self, DeletionReason, Due, NewDeletion};
-use crate::repo::{self, jobs, micros, record_query, tenant_sql};
+use crate::repo::{self, business_units, jobs, micros, record_query, tenant_sql};
 use crate::storage::ObjectKey;
 use crate::tenancy::{TenantScope, TenantTx};
 
@@ -106,6 +106,11 @@ impl PublicIntakeTx {
         job: JobId,
     ) -> Result<Option<Job>, DbError> {
         jobs::get_for_share(&mut self.tx, unit, job).await
+    }
+
+    /// Read after the job's row is shared.
+    pub(super) async fn unit_archived(&mut self, unit: BusinessUnitId) -> Result<bool, DbError> {
+        business_units::is_archived(&mut self.tx, unit).await
     }
 
     /// Takes one place under both limits, or neither: a dropped submission does not count.

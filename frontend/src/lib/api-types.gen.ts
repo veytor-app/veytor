@@ -10497,7 +10497,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Invalid Token: the link is unknown, expired, used, or replaced by a newer one. */
+            /** @description Invalid Token: the link is unknown, expired, used, or replaced by a newer one; it ended when another link confirmed a reset or the signed-in user changed the password; or its user is deactivated. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -19723,7 +19723,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Service Unavailable: export admission or spool storage is unavailable. Retry later or request a smaller export. */
+            /** @description Service Unavailable, in one of two cases that `detail` tells apart. Export storage is not configured on this server: only an operator can fix it. Or export admission or spool storage is unavailable: retry later or request a smaller export. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -20298,9 +20298,10 @@ export interface operations {
             };
             cookie?: never;
         };
+        /** @description Optional. Omit the body to send the email in `en-US`. */
         requestBody?: {
             content: {
-                "application/json": null | components["schemas"]["ResendInvitation"];
+                "application/json": components["schemas"]["ResendInvitation"];
             };
         };
         responses: {
@@ -20351,6 +20352,24 @@ export interface operations {
             };
             /** @description Conflict: an overlapping request for the same invitation committed first, or a revocation committed during the send. Nothing changed. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Payload Too Large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unsupported Media Type: a nonempty body must be JSON. */
+            415: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -6,6 +6,7 @@ import { SessionUnavailablePage } from "@/components/auth/session-unavailable-pa
 import { AppShell } from "@/components/shell/app-shell";
 import type { PageMeta } from "@/components/shell/page-meta";
 import { getIdentityEpoch, loadSession, subscribeIdentityEpoch } from "@/lib/session";
+import { signInRedirect } from "@/lib/talent-pool-pending";
 
 const FALLBACK_PAGE: PageMeta = { titleKey: "nav.overview", groupKey: "nav.groups.workspace" };
 
@@ -22,7 +23,7 @@ export const Route = createFileRoute("/_app")({
       return { sessionUnavailable: true };
     }
     if (!session) {
-      throw redirect({ to: "/auth/sign-in", search: { redirect: location.href }, replace: true });
+      throw redirect({ to: "/auth/sign-in", search: { redirect: signInRedirect(location) }, replace: true });
     }
     return { sessionUnavailable: false };
   },
