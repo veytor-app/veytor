@@ -64,7 +64,7 @@ export function FitBreakdown({
   // Outside the effect: a board poll resets the fit, which restarts the effect but not the count.
   const requestedReads = useRef(0);
   // The attempt that was sent, with the evaluation shown when it started: the answer, or its loss, may
-  // arrive after the result.
+  // arrive after the result. Null while nothing was sent.
   const sent = useRef<{ from: string | null } | null>(null);
   const awaitResult = () => {
     requestedReads.current = 0;
@@ -75,6 +75,7 @@ export function FitBreakdown({
   const lost = useRef<unknown>(undefined);
   const evaluate = useMutation({
     mutationFn: async () => {
+      sent.current = null;
       assertOnline(lost.current);
       sent.current = { from: evaluationOf(cited) ?? null };
       return evaluateFit(unit, applicationId);
@@ -86,7 +87,8 @@ export function FitBreakdown({
     // A lost answer may follow a queued evaluation (ADR 0022 §4), so its result is awaited too.
     // Not returned: the message must show while the drawer reads, not after.
     onError: (error) => {
-      if (!isWriteOutcomeUnknown(error)) return;
+      // An offline attempt throws the earlier lost answer again, and starts no other wait.
+      if (!sent.current || !isWriteOutcomeUnknown(error)) return;
       lost.current = error;
       void awaitResult();
     },

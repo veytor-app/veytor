@@ -382,6 +382,39 @@ scenario("frees the button when the result is shown before the answer is lost", 
   await expect(page.getByTestId("application-fit-evaluate-error")).toHaveCount(0);
 });
 
+scenario("starts no new wait for an offline attempt after a lost answer", async ({ page, appLocale, context }) => {
+  await page.clock.install();
+  // A board poll would reset the fit, which enables the button for a moment during the wait.
+  await page.addInitScript(quietStream);
+  await openBoard(page, failed, () => pendingCard);
+  if (appLocale !== "en-US") await chooseLocale(page, appLocale);
+  await page.route(evaluateUrl, (route) => route.abort("connectionreset"));
+  await followFit(page, () => failed);
+  await page.getByTestId(`application-open-${ids.application}`).click();
+  const button = page.getByTestId("application-fit-evaluate");
+  const alert = page.getByTestId("application-fit-evaluate-error");
+  const unconfirmed = translate(appLocale, "jobs.matching.breakdown.evaluateUnconfirmed");
+  await button.click();
+  await expect(alert).toHaveText(unconfirmed);
+  await expect(button).toBeDisabled();
+  await expect
+    .poll(
+      async () => {
+        await page.clock.runFor(3_000);
+        return button.isEnabled();
+      },
+      { timeout: 20_000 },
+    )
+    .toBe(true);
+
+  await context.setOffline(true);
+  await button.click();
+  // Runs the timers that deliver the attempt's end.
+  await page.clock.runFor(1_000);
+  await expect(button).toBeEnabled();
+  await expect(alert).toHaveText(unconfirmed);
+});
+
 scenario("ends the wait when a new scoring repeats the result", async ({ page }) => {
   await page.addInitScript(quietStream);
   await openBoard(page);
