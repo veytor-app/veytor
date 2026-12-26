@@ -201,6 +201,7 @@ pub trait ResumeQueue: Send + Sync {
 
     /// [`Self::evaluate_fit_if_absent`] for many tasks, each under its own key, in a number of
     /// statements that does not depend on them. Returns the applications whose task it wrote.
+    /// Do not call it inside a savepoint: a task written there is not reported as written.
     fn evaluate_fits_if_absent<'a>(
         &'a self,
         connection: &'a mut PgConnection,
