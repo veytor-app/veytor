@@ -21,7 +21,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::paced;
-use crate::report::{OperationSpec, Tally};
+use crate::report::{OperationSpec, SettleRate, Tally};
 
 pub const NAME: &str = "match-ranking";
 pub const SEED_SQL: &str = include_str!("../../scenarios/match-ranking/seed.sql");
@@ -89,9 +89,9 @@ pub async fn drop_tasks(pool: &PgPool) -> Result<(), String> {
     Ok(())
 }
 
-/// Lets the workers of a running API work for `window` and prints how many re-score children
+/// Lets the workers of a running API work for `window` and measures how many re-score children
 /// they finished per second, with the children pending before and after. No budget judges it.
-pub async fn settle_rate(pool: &PgPool, window: Duration) -> Result<(), String> {
+pub async fn settle_rate(pool: &PgPool, window: Duration) -> Result<SettleRate, String> {
     let count = || async {
         sqlx::query_as::<_, (i64, i64)>(
             "SELECT count(*) FILTER (WHERE state IN ('pending', 'in_progress')),
@@ -109,13 +109,14 @@ pub async fn settle_rate(pool: &PgPool, window: Duration) -> Result<(), String> 
     ticks.tick().await;
     let (pending_after, done_after) = count().await?;
     let finished = done_after - done_before;
-    eprintln!(
-        "re-score children after the paced saves: {finished} finished in {:.0} s ({:.1}/s), \
-         {pending_before} pending before, {pending_after} after",
-        started.elapsed().as_secs_f64(),
-        finished as f64 / started.elapsed().as_secs_f64(),
-    );
-    Ok(())
+    let secs = started.elapsed().as_secs_f64();
+    Ok(SettleRate {
+        finished,
+        secs,
+        per_second: finished as f64 / secs,
+        pending_before,
+        pending_after,
+    })
 }
 
 /// Makes every task enqueued from here on wait a day, inside the throwaway database, so the

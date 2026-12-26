@@ -1,5 +1,6 @@
 //! The pipeline board scenario (spec §7.9): 120,000 applications in the large job, 50 other jobs of
-//! 1,000, and 50 concurrent sessions that read the board and move cards.
+//! 1,000. The budgets judge 50 people at work who read the board and move cards, each with one
+//! request every 10 seconds; 50 sessions without a pause follow.
 //!
 //! The scenario, its partition rule, and its choices are in `scenarios/pipeline-board/README.md`.
 
@@ -653,14 +654,14 @@ const EVERY_TIME: (i64, i64) = (0, 4_102_444_800_000_000);
 pub async fn heap_fetches(
     connection: &mut PgConnection,
     dataset: &Dataset,
-) -> Result<Vec<HeapFetches>, String> {
+) -> Result<(Vec<HeapFetches>, Vec<String>), String> {
     system_access(connection).await?;
     sqlx::query("SET max_parallel_workers_per_gather = 0")
         .execute(&mut *connection)
         .await
         .map_err(describe)?;
     let sql = format!("EXPLAIN (ANALYZE, FORMAT JSON) {BOARD_FILTERED_SQL}");
-    let mut checks = Vec::new();
+    let (mut checks, mut failures) = (Vec::new(), Vec::new());
     for (count, index, bounds, scorecards) in [
         (
             "time bounds",
@@ -687,14 +688,17 @@ pub async fn heap_fetches(
             .fetch_one(&mut *connection)
             .await
             .map_err(describe)?;
-        let (rows_counted, heap_fetches) = parse_heap_fetches(&plan, index)?;
-        checks.push(HeapFetches {
-            count,
-            rows_counted,
-            heap_fetches,
-        });
+        match parse_heap_fetches(&plan, index) {
+            Ok((rows_counted, heap_fetches)) => checks.push(HeapFetches {
+                count,
+                rows_counted,
+                heap_fetches,
+            }),
+            // A finding about the product: the run fails and still writes its report.
+            Err(failure) => failures.push(failure),
+        }
     }
-    Ok(checks)
+    Ok((checks, failures))
 }
 
 /// The rows an `Index Only Scan` of `index` returned over all its loops, and its `Heap Fetches`,

@@ -20,7 +20,7 @@ use crate::locks;
 use crate::paced::{self, Paced};
 use crate::probe::{Probe, Sampler};
 use crate::report::{
-    HeapFetches, OperationSpec, Report, Runner, SlowestStatement, Tally, evaluate,
+    HeapFetches, OperationResult, OperationSpec, Report, Runner, SlowestStatement, Tally, evaluate,
     evaluate_unjudged,
 };
 use crate::scenario::{analytics, match_ranking, pipeline_board};
@@ -214,6 +214,7 @@ async fn measure_ranking(
     let mut elapsed = 0.0;
     let mut cpu = None;
     let mut blocking = Vec::new();
+    let mut settle_rate = None;
     for spec in &match_ranking::OPERATIONS {
         if options
             .only
@@ -276,13 +277,15 @@ async fn measure_ranking(
         if save && !options.hold_tasks {
             // Information only: how fast one save settles once the saves stop.
             let mut workers = ApiProcess::start(settings, Duration::from_secs(300))?;
-            match_ranking::settle_rate(&pool, Duration::from_secs(120)).await?;
+            let rate = match_ranking::settle_rate(&pool, Duration::from_secs(120)).await?;
+            eprintln!("re-score children after the paced saves: {rate:?}");
+            settle_rate = Some(rate);
             workers.stop();
         }
-        let (result, failed) = evaluate(specs, &only, &pass.requests, &pass.tally);
+        let (result, failed) = pass.load.judge(specs, &only);
         results.extend(result);
         failures.extend(failed);
-        failures.extend(samples(&pass.tally));
+        failures.extend(samples(&pass.load.tally));
         paced_rows.extend(pass.rows);
         if save {
             match_ranking::drop_tasks(&pool).await?;
@@ -300,10 +303,10 @@ async fn measure_ranking(
         if pass.took > elapsed {
             (elapsed, cpu) = (pass.took, Some(pass.cpu));
         }
-        let (result, failed) = evaluate_unjudged(specs, &only, &pass.requests, &pass.tally);
+        let (result, failed) = pass.load.judge(specs, &only);
         without_pause.extend(result);
         failures.extend(failed);
-        failures.extend(samples(&pass.tally));
+        failures.extend(samples(&pass.load.tally));
         probes.push(pass.probe);
         if save {
             match_ranking::drop_tasks(&pool).await?;
@@ -342,6 +345,7 @@ async fn measure_ranking(
         elapsed_secs: elapsed,
         results,
         heap_fetches: Vec::new(),
+        settle_rate,
         cpu: cpu.ok_or("no phase ran")?,
         slowest_statement: None,
         probes,
@@ -373,27 +377,57 @@ struct RankingLoad<'a> {
 /// One operation run on its own API process.
 struct Pass {
     probe: Probe,
-    tally: Tally,
-    requests: Vec<RequestLine>,
+    load: UnjudgedPass,
     cpu: Vec<CpuTime>,
     took: f64,
 }
 
-/// One operation under the paced load.
-struct PacedPass {
+/// A load whose latencies the budgets judge: people at work, or a dashboard alone.
+struct JudgedPass {
     tally: Tally,
     requests: Vec<RequestLine>,
+}
+
+impl JudgedPass {
+    fn judge(
+        &self,
+        specs: &[OperationSpec],
+        budgets: &Budgets,
+    ) -> (Vec<OperationResult>, Vec<String>) {
+        evaluate(specs, budgets, &self.requests, &self.tally)
+    }
+}
+
+/// A load without a pause: its latencies are reported and not judged.
+struct UnjudgedPass {
+    tally: Tally,
+    requests: Vec<RequestLine>,
+}
+
+impl UnjudgedPass {
+    fn judge(
+        &self,
+        specs: &[OperationSpec],
+        budgets: &Budgets,
+    ) -> (Vec<OperationResult>, Vec<String>) {
+        evaluate_unjudged(specs, budgets, &self.requests, &self.tally)
+    }
+}
+
+/// One operation under the paced load.
+struct PacedPass {
+    load: JudgedPass,
     rows: Vec<Paced>,
 }
 
 impl Pass {
     fn errors(&self) -> Vec<String> {
-        let count: u64 = self.tally.errors.values().sum();
+        let count: u64 = self.load.tally.errors.values().sum();
         (count > 0)
             .then(|| {
                 format!(
                     "{} ({}) had {count} errors: {:?}",
-                    self.probe.operation, self.probe.pass, self.tally.samples
+                    self.probe.operation, self.probe.pass, self.load.tally.samples
                 )
             })
             .into_iter()
@@ -460,8 +494,7 @@ impl RankingLoad<'_> {
         probe.set_statements(&api.statements.lock().expect("the statements"));
         Ok(Pass {
             probe,
-            tally,
-            requests,
+            load: UnjudgedPass { tally, requests },
             cpu,
             took,
         })
@@ -487,8 +520,7 @@ impl RankingLoad<'_> {
         let requests = api.stop();
         let rows = paced::results(&tally, &cpu);
         Ok(PacedPass {
-            tally,
-            requests,
+            load: JudgedPass { tally, requests },
             rows,
         })
     }
@@ -525,19 +557,16 @@ async fn measure(
     // Reload positions after the live writer's committed moves.
     let dataset = pipeline_board::Dataset::load(&mut connection).await?;
     // The paced mix, which the budgets judge.
-    let PacedBoard {
-        mut tally,
-        mut requests,
-        rows,
-    } = paced_board(options, settings, &dataset, &base, key.expose(), &runner).await?;
+    let PacedPass { mut load, rows } =
+        paced_board(options, settings, &dataset, &base, key.expose(), &runner).await?;
     crate::scenario::live::record(
         &samples_live,
         &api.commits.lock().expect("commit log"),
-        &mut requests,
-        &mut tally,
+        &mut load.requests,
+        &mut load.tally,
     )?;
-    let (results, mut failures) = evaluate(&pipeline_board::OPERATIONS, budgets, &requests, &tally);
-    failures.extend(samples(&tally));
+    let (results, mut failures) = load.judge(&pipeline_board::OPERATIONS, budgets);
+    failures.extend(samples(&load.tally));
     let (heap, failed) = board_checks(&mut connection, &dataset).await?;
     failures.extend(failed);
     // The pass without a pause: information, apart from its errors and the recounts after it.
@@ -560,10 +589,13 @@ async fn measure(
     let cpu_after = Snapshot::take(mixed.pid());
     let cpu = cpu_after.since(&cpu_before, elapsed.as_secs_f64(), runner.cpus);
     let (operations, mixed_budgets) = without_live(budgets);
-    let (without_pause, failed) =
-        evaluate_unjudged(&operations, &mixed_budgets, &mixed.stop(), &closed);
+    let closed = UnjudgedPass {
+        tally: closed,
+        requests: mixed.stop(),
+    };
+    let (without_pause, failed) = closed.judge(&operations, &mixed_budgets);
     failures.extend(failed);
-    failures.extend(samples(&closed));
+    failures.extend(samples(&closed.tally));
     failures.extend(recounts(&mut connection).await?);
     Ok(Report {
         scenario: options.scenario.clone(),
@@ -574,6 +606,7 @@ async fn measure(
         elapsed_secs: elapsed.as_secs_f64(),
         results,
         heap_fetches: heap,
+        settle_rate: None,
         cpu,
         slowest_statement: None,
         probes: Vec::new(),
@@ -591,8 +624,9 @@ pub async fn board_checks(
     connection: &mut PgConnection,
     dataset: &pipeline_board::Dataset,
 ) -> Result<(Vec<HeapFetches>, Vec<String>), String> {
-    let heap = pipeline_board::heap_fetches(connection, dataset).await?;
-    Ok((heap, recounts(connection).await?))
+    let (heap, mut failures) = pipeline_board::heap_fetches(connection, dataset).await?;
+    failures.extend(recounts(connection).await?);
+    Ok((heap, failures))
 }
 
 /// The stored counts and the card counters against a recount of their rows.
@@ -622,13 +656,6 @@ fn without_live(budgets: &Budgets) -> (Vec<OperationSpec>, Budgets) {
     (operations, budgets)
 }
 
-/// The board's mix under the paced load.
-struct PacedBoard {
-    tally: Tally,
-    requests: Vec<RequestLine>,
-    rows: Vec<Paced>,
-}
-
 /// Runs the board's paced pass on an API process of its own.
 async fn paced_board(
     options: &Options,
@@ -637,7 +664,7 @@ async fn paced_board(
     base: &str,
     key: &str,
     runner: &Runner,
-) -> Result<PacedBoard, String> {
+) -> Result<PacedPass, String> {
     let mut process = ApiProcess::start(settings, Duration::from_secs(300))?;
     let before = Snapshot::take(process.pid());
     let start = tokio::time::Instant::now();
@@ -655,9 +682,8 @@ async fn paced_board(
     let used = Snapshot::take(process.pid()).since(&before, took, runner.cpus);
     let requests = process.stop();
     let rows = paced::results(&tally, &used);
-    Ok(PacedBoard {
-        tally,
-        requests,
+    Ok(PacedPass {
+        load: JudgedPass { tally, requests },
         rows,
     })
 }
@@ -691,7 +717,8 @@ async fn measure_analytics(
         analytics::alone(operation.name, &urls, key.expose(), &mut tally).await?;
         requests.extend(analytics::relabel(operation.name, process.stop()));
     }
-    let (mut results, mut failures) = evaluate(&analytics::OPERATIONS, budgets, &requests, &tally);
+    let alone = JudgedPass { tally, requests };
+    let (mut results, mut failures) = alone.judge(&analytics::OPERATIONS, budgets);
 
     // The board's own budgets on its paced mix, while the dashboard readers stay in closed loops.
     let (board_operations, board_budgets) =
@@ -724,10 +751,12 @@ async fn measure_analytics(
             .await
             .map_err(|error| format!("the readers panicked: {error}"))??,
     );
-    let board = board?;
-    let (board_results, board_failures) =
-        evaluate(&board_operations, &board_budgets, &mixed.stop(), &board);
-    let paced_rows = paced::results(&board, &used);
+    let board = JudgedPass {
+        tally: board?,
+        requests: mixed.stop(),
+    };
+    let (board_results, board_failures) = board.judge(&board_operations, &board_budgets);
+    let paced_rows = paced::results(&board.tally, &used);
     let limit = DatabaseSettings::DEFAULT_ANALYTICS_STATEMENT_TIMEOUT;
     let slowest_statement = mixed
         .slowest_statement
@@ -741,8 +770,8 @@ async fn measure_analytics(
         });
     results.extend(board_results);
     failures.extend(board_failures);
-    failures.extend(samples(&tally));
-    failures.extend(samples(&board));
+    failures.extend(samples(&alone.tally));
+    failures.extend(samples(&board.tally));
     Ok(Report {
         scenario: options.scenario.clone(),
         runner,
@@ -752,6 +781,7 @@ async fn measure_analytics(
         elapsed_secs: started.elapsed().as_secs_f64(),
         results,
         heap_fetches: Vec::new(),
+        settle_rate: None,
         cpu: Vec::new(),
         slowest_statement,
         probes: Vec::new(),
@@ -783,6 +813,42 @@ mod tests {
         assert_eq!(options.database_url, "postgres://x/y");
         assert_eq!(options.sessions, 50);
         assert_eq!(options.seed, Options::DEFAULT_SEED);
+    }
+
+    /// One operation whose only request took twice its budget.
+    fn over_budget() -> (Vec<OperationSpec>, Budgets, Tally, Vec<RequestLine>) {
+        let spec = OperationSpec {
+            name: "read",
+            method: "GET",
+            route: "/read",
+        };
+        let budgets = Budgets::parse(r#"{"scenario":"t","p95_ms":{"read":1}}"#).unwrap();
+        let mut tally = Tally::default();
+        tally.requests.insert("read", 1);
+        let requests = vec![RequestLine {
+            method: "GET".to_owned(),
+            route: "/read".to_owned(),
+            status: 200,
+            latency_us: 2_000,
+        }];
+        (vec![spec], budgets, tally, requests)
+    }
+
+    #[test]
+    fn the_budgets_judge_a_judged_pass() {
+        let (specs, budgets, tally, requests) = over_budget();
+        let (_, failures) = JudgedPass { tally, requests }.judge(&specs, &budgets);
+        assert_eq!(
+            failures,
+            ["read p95 2.000 ms is over its budget of 1.000 ms"]
+        );
+    }
+
+    #[test]
+    fn no_budget_judges_the_pass_without_a_pause() {
+        let (specs, budgets, tally, requests) = over_budget();
+        let (_, failures) = UnjudgedPass { tally, requests }.judge(&specs, &budgets);
+        assert!(failures.is_empty(), "{failures:?}");
     }
 
     #[test]

@@ -24,6 +24,12 @@ every stored ranking state of both jobs with the full rule (ADR 0016 A11) before
 while the scores are current, and again after the load. It fails on a difference, and when the first
 comparison finds a job with no scored row.
 
+## The 120 s phase after the paced save
+
+After the paced `match_settings_save`, the API runs once more for 120 s with no request. The report
+and the summary give the re-score children its workers finished a second, and the children pending
+before and after. No budget judges it. A run with `--hold-tasks on` has no such phase.
+
 ## Where the time goes
 
 Each operation also runs with one session (50 requests, the API logging its statements), and each

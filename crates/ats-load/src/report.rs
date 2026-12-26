@@ -73,6 +73,16 @@ pub struct HeapFetches {
     pub heap_fetches: u64,
 }
 
+/// The re-score children the workers finished after the paced saves. Reported, not judged.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct SettleRate {
+    pub finished: i64,
+    pub secs: f64,
+    pub per_second: f64,
+    pub pending_before: i64,
+    pub pending_after: i64,
+}
+
 /// Where the numbers were measured: a latency means nothing without its machine.
 #[derive(Debug, Clone, Serialize)]
 pub struct Runner {
@@ -103,6 +113,8 @@ pub struct Report {
     pub elapsed_secs: f64,
     pub results: Vec<OperationResult>,
     pub heap_fetches: Vec<HeapFetches>,
+    /// `match-ranking` only, and not of a run that holds the tasks or skips the save.
+    pub settle_rate: Option<SettleRate>,
     pub cpu: Vec<CpuTime>,
     pub slowest_statement: Option<SlowestStatement>,
     /// Where the time of each operation goes, when the scenario measures it.
@@ -299,6 +311,14 @@ impl Report {
                 heap.count, heap.heap_fetches, heap.rows_counted
             );
         }
+        if let Some(rate) = &self.settle_rate {
+            let _ = writeln!(
+                out,
+                "\nRe-score children after the paced saves: {} finished in {:.0} s ({:.1}/s), \
+                 {} pending before, {} after (reported only).",
+                rate.finished, rate.secs, rate.per_second, rate.pending_before, rate.pending_after
+            );
+        }
         out.push_str(&crate::paced::markdown(&self.paced));
         if !self.without_pause.is_empty() {
             let _ = writeln!(
@@ -472,7 +492,7 @@ mod tests {
     }
 
     #[test]
-    fn heap_fetches_are_in_both_reports() {
+    fn the_figures_no_budget_judges_are_in_both_reports() {
         let report = Report {
             scenario: "t".to_owned(),
             runner: Runner::detect(),
@@ -486,6 +506,13 @@ mod tests {
                 rows_counted: 120_000,
                 heap_fetches: 95_109,
             }],
+            settle_rate: Some(SettleRate {
+                finished: 6_600,
+                secs: 120.0,
+                per_second: 55.0,
+                pending_before: 9_000,
+                pending_after: 2_400,
+            }),
             cpu: Vec::new(),
             slowest_statement: None,
             probes: Vec::new(),
@@ -499,7 +526,12 @@ mod tests {
             "Matched count of the board, time bounds: 95109 heap fetches for 120000 rows \
              counted (reported only)."
         ));
+        assert!(report.markdown().contains(
+            "Re-score children after the paced saves: 6600 finished in 120 s (55.0/s), \
+             9000 pending before, 2400 after (reported only)."
+        ));
         let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["settle_rate"]["per_second"], 55.0);
         assert_eq!(json["heap_fetches"][0]["heap_fetches"], 95_109);
         assert_eq!(json["heap_fetches"][0]["rows_counted"], 120_000);
         assert_eq!(json["passed"], true);

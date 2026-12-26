@@ -105,7 +105,10 @@ fn drain(
             let (runs, total) = statements.entry(summary.to_owned()).or_default();
             *runs += 1;
             *total += secs;
-            continue;
+            // sqlx logs a slow statement as a warning, which a failed run has to show.
+            if !line.contains(" WARN sqlx::query: ") {
+                continue;
+            }
         }
         if let Some(statement) = parse_statement_line(&line) {
             let mut slowest = slowest.lock().expect("the slowest statement");
@@ -342,6 +345,28 @@ DEBUG analytics_statement: ran widget=\"funnel\" elapsed_us=900\n";
             })
         );
         assert!(log.is_empty());
+    }
+
+    #[test]
+    fn a_slow_statement_warning_is_timed_and_stays_in_the_log() {
+        let slow = "2026-01-01T00:00:00Z  WARN sqlx::query: slow statement: execution time \
+exceeded alert threshold summary=\"SELECT a\" elapsed_secs=1.5 slow_threshold=1s";
+        let fast =
+            "2026-01-01T00:00:00Z DEBUG sqlx::query: summary=\"SELECT b\" elapsed_secs=0.001";
+        let statements = Mutex::new(Statements::new());
+        let (serving, _served) = mpsc::channel();
+        let mut log = Vec::new();
+        drain(
+            format!("{slow}\n{fast}\n").as_bytes(),
+            &Mutex::new(Vec::new()),
+            &Mutex::new(Vec::new()),
+            &Mutex::new(None),
+            &statements,
+            &serving,
+            Some(&mut log),
+        );
+        assert_eq!(String::from_utf8(log).unwrap(), format!("{slow}\n"));
+        assert_eq!(statements.into_inner().unwrap().len(), 2);
     }
 
     #[test]
