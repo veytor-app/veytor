@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 110] = [
+pub const SWITCH_STEPS: [(&str, &str); 111] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -85,6 +85,10 @@ pub const SWITCH_STEPS: [(&str, &str); 110] = [
     (
         "post",
         "/v1/business-units/{business_unit_id}/talent-pool/lookup",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/talent-pool/natural-search",
     ),
     (
         "post",
@@ -1219,6 +1223,9 @@ async fn switch(
             Some(json!({ "semantic_text": "engineer", "filter": {} })),
             200,
         ),
+        ("post", "/v1/business-units/{business_unit_id}/talent-pool/natural-search") => {
+            (Auth::Staff, Some(json!({ "query": "engineer" })), 200)
+        }
         ("post", "/v1/business-units/{business_unit_id}/archive")
         | ("post", "/v1/business-units/{business_unit_id}/unarchive")
         | ("post", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/export")
@@ -2512,7 +2519,11 @@ async fn switch(
                 "{what}"
             );
         }
-        ("post", "/v1/business-units/{business_unit_id}/talent-pool/search") => {
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/talent-pool/search"
+            | "/v1/business-units/{business_unit_id}/talent-pool/natural-search",
+        ) => {
             let unit = caller.unit();
             let searched: Vec<Value> =
                 rows_where(&app.pool, "audit_logs", "business_unit_id", &unit)

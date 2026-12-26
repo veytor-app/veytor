@@ -30867,7 +30867,7 @@
     },
     "/v1/business-units/{business_unit_id}/talent-pool/natural-search": {
       "post": {
-        "description": "Talent pool contract preview. User session only. Requires candidates.pii.read.",
+        "description": "Needs a user session and `candidates.pii.read` in the unit. The unit's LLM provider translates\nthe words into the filter of the structured search; it receives no candidate data and no run\nof two or more digits. The server validates the answer, then runs the structured search, so\nevery candidate returned gets an AI audit entry. At most 20 searches per user per minute.",
         "operationId": "searchTalentPoolInPlainWords",
         "parameters": [
           {
@@ -30919,7 +30919,7 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "Forbidden: an API key, or no `candidates.pii.read` in the unit."
           },
           "404": {
             "content": {
@@ -31002,10 +31002,10 @@
             "description": "Retryable: service unavailable."
           }
         },
+        "summary": "Searches the talent pool of one business unit with a query in plain words.",
         "tags": [
           "talent-pool"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/talent-pool/search": {

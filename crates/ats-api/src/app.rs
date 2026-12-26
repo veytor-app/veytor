@@ -1487,6 +1487,7 @@ fn served_fake() -> FakeProvider {
     ats_core::career_site::generate::register_fixtures(&fake);
     ats_core::resumes::fixtures::register_fixtures(&fake);
     ats_core::fit::explain::fixtures::register_fixtures(&fake);
+    ats_core::ai::fake::talent_search::register_fixtures(&fake);
     fake
 }
 

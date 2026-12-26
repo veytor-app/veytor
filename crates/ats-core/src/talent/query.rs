@@ -64,6 +64,26 @@ fn check(text: &str, country: CountryCode, pointer: &str) -> Vec<Finding> {
     findings
 }
 
+/// Screens the words of a natural-language search, before they are sent anywhere: the identity
+/// key check, then the guardrail. Returns the `warn` findings.
+pub fn screen_plain_words(query: &str, country: CountryCode) -> Result<Vec<Finding>, Refusal> {
+    let keys: Vec<KeyInQuery> = identity_runs(query, country)
+        .into_iter()
+        .map(|run| KeyInQuery {
+            pointer: "/query".to_owned(),
+            run,
+        })
+        .collect();
+    if !keys.is_empty() {
+        return Err(Refusal::IdentityKey(keys));
+    }
+    let findings = check(query, country, "/query");
+    if findings.iter().any(|f| f.severity == Severity::Block) {
+        return Err(Refusal::Blocked(findings));
+    }
+    Ok(findings)
+}
+
 /// Screens the semantic text and the skill chips of one search of a unit in `country`.
 pub fn screen(
     semantic_text: &str,

@@ -84,6 +84,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(files::download_file))
         .routes(routes!(talent_pool::search_talent_pool))
         .routes(routes!(talent_pool::lookup_talent_by_key))
+        .routes(routes!(talent_pool::search_talent_pool_in_plain_words))
         .routes(routes!(auth::create_session))
         .routes(routes!(auth::delete_current_session))
         .routes(routes!(auth::get_me))
