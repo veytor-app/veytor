@@ -84,18 +84,19 @@ fn check(text: &str, country: CountryCode, pointer: &str) -> Vec<Finding> {
 fn list_once(findings: &mut Vec<Finding>, finding: Finding) {
     let span = |f: &Finding| f.text.as_ref().map_or((0, 0), |t| (t.start, t.end));
     let (start, end) = span(&finding);
-    let overlapping = findings.iter().position(|listed| {
+    let overlaps = |listed: &Finding| {
         let (from, to) = span(listed);
         listed.rule_id == finding.rule_id && start < to && from < end
+    };
+    let longer_is_listed = findings.iter().any(|listed| {
+        let (from, to) = span(listed);
+        overlaps(listed) && to - from >= end - start
     });
-    match overlapping {
-        None => findings.push(finding),
-        Some(at) => {
-            let (from, to) = span(&findings[at]);
-            if end - start > to - from {
-                findings[at] = finding;
-            }
-        }
+    if !longer_is_listed {
+        let at = findings.iter().position(|listed| overlaps(listed));
+        let at = at.unwrap_or(findings.len());
+        findings.retain(|listed| !overlaps(listed));
+        findings.insert(at, finding);
     }
 }
 
