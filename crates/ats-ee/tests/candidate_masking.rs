@@ -186,6 +186,38 @@ async fn a_client_reviewer_sees_shortened_names_and_no_contact_details() {
         );
     }
 
+    // The MCP dossier tool answers each of them as REST does, and records the read.
+    for (session, desired, masked) in [
+        (&recruiter, preferences(), false),
+        (&reviewer, Value::Null, true),
+    ] {
+        let call = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {
+                "name": "ats_get_candidate_dossier",
+                "arguments": { "business_unit_id": unit.to_string(), "candidate_id": ids[1] },
+            },
+        });
+        let response = app.send("POST", "/mcp", Some(session), call).await;
+        let candidate = &response.json["result"]["structuredContent"]["candidate"];
+        assert_eq!(candidate["id"], ids[1].as_str(), "{}", response.text);
+        assert_eq!(candidate["job_preferences"], desired, "{candidate}");
+        let listed = candidate["masked_fields"].as_array().unwrap();
+        assert_eq!(
+            listed.contains(&json!("job_preferences")),
+            masked,
+            "{candidate}"
+        );
+        if masked {
+            reviewer_bodies.push(response.text);
+        }
+    }
+    let reads = testing::snapshot(&app.pool, "audit_logs").await;
+    let reads = reads
+        .iter()
+        .filter(|row| row.contains("\"candidate.dossier_read\""));
+    assert_eq!(reads.count(), 2);
+
     // An anonymized candidate: every PII field `null` for everyone, the same masked fields for
     // the reviewer.
     testing::anonymize_candidate(

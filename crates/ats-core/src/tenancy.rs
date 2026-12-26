@@ -152,6 +152,22 @@ impl TenantTx {
         Self::bind_scope(tx, scope).await
     }
 
+    /// [`Self::begin_repeatable_read`] with every lock wait bounded by `lock_timeout`, as
+    /// [`Self::begin_guarded`] bounds them: one snapshot for the parts of an answer and the row
+    /// that records it.
+    pub async fn begin_guarded_snapshot(
+        pool: &PgPool,
+        scope: &TenantScope,
+        lock_timeout: Duration,
+    ) -> Result<Self, DbError> {
+        let mut tx = Self::begin_repeatable_read(pool, scope).await?;
+        sqlx::query("SELECT set_config('lock_timeout', $1, true)")
+            .bind(lock_timeout_setting(lock_timeout))
+            .execute(&mut *tx.tx.conn)
+            .await?;
+        Ok(tx)
+    }
+
     /// Begins a write transaction whose queries see changes committed while it waited for a lock.
     pub async fn begin_read_committed(pool: &PgPool, scope: &TenantScope) -> Result<Self, DbError> {
         Self::bind_scope(begin_read_committed(pool).await?, scope).await

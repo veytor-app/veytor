@@ -10,7 +10,7 @@ use ats_core::webhooks::signing::{retry_delay, signature};
 use proptest::prelude::*;
 
 /// The blocked IPv4 ranges, restated from the spec and the IANA registry.
-const BLOCKED_V4: [&str; 15] = [
+const BLOCKED_V4: [&str; 17] = [
     "0.0.0.0/8",
     "10.0.0.0/8",
     "100.64.0.0/10",
@@ -19,8 +19,10 @@ const BLOCKED_V4: [&str; 15] = [
     "172.16.0.0/12",
     "192.0.0.0/24",
     "192.0.2.0/24",
+    "192.31.196.0/24",
     "192.88.99.0/24",
     "192.168.0.0/16",
+    "192.175.48.0/24",
     "198.18.0.0/15",
     "198.51.100.0/24",
     "203.0.113.0/24",
@@ -28,7 +30,7 @@ const BLOCKED_V4: [&str; 15] = [
     "240.0.0.0/4",
 ];
 
-const BLOCKED_V6: [&str; 7] = [
+const BLOCKED_V6: [&str; 10] = [
     "::/128",
     "::1/128",
     "fc00::/7",
@@ -36,6 +38,9 @@ const BLOCKED_V6: [&str; 7] = [
     "ff00::/8",
     "2001::/32",
     "2001:db8::/32",
+    "2002::/16",
+    "2001::/23",
+    "3fff::/20",
 ];
 
 fn cidr(text: &str) -> Cidr {
