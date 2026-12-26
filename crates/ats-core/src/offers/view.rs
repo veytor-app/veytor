@@ -371,7 +371,10 @@ pub async fn views_for_application(
 pub fn parse_cursor(cursor: &str) -> Option<(i64, Uuid)> {
     let text = String::from_utf8(URL_SAFE_NO_PAD.decode(cursor).ok()?).ok()?;
     let (at, id) = text.split_once('.')?;
-    Some((at.parse().ok()?, id.parse().ok()?))
+    // No update is older than 1970, and PostgreSQL holds every time from there that this
+    // type does.
+    let at: i64 = at.parse().ok()?;
+    (at >= 0 && Timestamp::from_microsecond(at).is_ok()).then_some((at, id.parse().ok()?))
 }
 
 fn page_of(mut rows: Vec<Row>, limit: usize) -> (Vec<Row>, Option<String>) {

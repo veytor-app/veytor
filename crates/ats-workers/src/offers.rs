@@ -123,6 +123,7 @@ pub(crate) async fn add_recovery(
             let clock = clock.clone();
             let producer = producer.clone();
             async move {
+                // The recovery logs the overdue rows it returns.
                 recovery::recover(&pool, clock.as_ref(), &producer, lock_timeout)
                     .await
                     .map_err(|_| {
