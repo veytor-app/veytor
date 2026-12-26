@@ -408,3 +408,20 @@ Only the Enterprise build (`veytor-ee`) reads a license.
 | `VEYTOR_LICENSE_KEY` | One or more license keys, separated by commas. Unset or empty: no organization has a license. |
 
 Set it in the server's environment and restart the server. **Settings > License** shows what each organization's license allows and which keys were rejected. A rejected key never stops the server from starting. Renewal, expiry, and what the check does not stop are in the [Enterprise license guide](enterprise-license.md).
+
+## Stopping the server
+
+On `SIGTERM` (or `Ctrl-C`) the server:
+
+1. stops accepting connections, ends the live board streams, and finishes the open requests;
+2. then asks the job workers to stop. Each one finishes the jobs it is running, up to the task timeout of 15 minutes. Until the open requests have finished, the workers still start jobs;
+3. then waits for the work that requests started in the background, such as sending an email.
+
+The server sets no overall limit on this. Set the stop timeout of your service manager or container (for example `TimeoutStopSec=` in systemd or `stop_grace_period` in Docker Compose) to **at least 60 seconds**.
+
+A process that is killed earlier leaves this behind:
+
+- **A running job** is picked up again about 30 seconds after its last heartbeat, while it has attempts left. What it had already committed stays, and a call to an outside service that it had already made can be made again.
+- **A privacy portal request confirmation or resolution email** that was not yet claimed is sent by the worker later. One that was claimed and had not left is lost.
+- **A privacy portal sign-in link** is not sent again. Its send is recorded as `portal.link_send_unknown` after an hour, unless it was already recorded, and the person can ask for a new link.
+- **Another email that a request started**, such as a password reset link, is held in memory. Do not count on it being sent later.
