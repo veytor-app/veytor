@@ -9,6 +9,7 @@ import { EmptyState } from "@/components/shell/empty-state";
 import { PageHeader } from "@/components/shell/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useMe } from "@/lib/access";
 import { type MeBusinessUnit, useActiveBusinessUnit } from "@/lib/active-business-unit";
 import { isApiError } from "@/lib/api-client";
 import {
@@ -68,6 +69,8 @@ function writeFragment(hash: string) {
 
 function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
   const { t } = useTranslation();
+  const userId = useMe()?.user?.id;
+  const queryInput = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [shown, setShown] = useState<Shown | null>(null);
   const [pending, setPending] = useState<"translating" | "searching" | null>(null);
@@ -85,6 +88,8 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
       mounted.current = false;
     };
   }, []);
+  /** The latest lookup of each part: an older answer never replaces a newer one. */
+  const lookupTickets = useRef<Record<string, number>>({});
   const isStale = useCallback((ticket: number) => !mounted.current || ticket !== latest.current, []);
 
   const begin = useCallback((kind: "translating" | "searching") => {
@@ -190,7 +195,8 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
     const restore = () => {
       // The kept fragment is taken only without one in the URL: as the session ends, the page can
       // remount before sign-in opens, and must leave it for later.
-      const hash = window.location.hash || takePendingFragment();
+      // Without a user the session is ending: the kept search waits for the next sign-in.
+      const hash = window.location.hash || (userId ? takePendingFragment(userId) : "");
       const state = decodeFragment(hash);
       if (state) {
         setShown(null);
@@ -204,13 +210,15 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
     // Another link opened in this tab changes only the fragment.
     window.addEventListener("hashchange", restore);
     return () => window.removeEventListener("hashchange", restore);
-  }, [search]);
+  }, [search, userId]);
 
   /** Looks a contact key up. Neither the key nor the answer goes into the URL. */
   const lookup = async (id: string, key: string) => {
     const ticket = latest.current;
+    const own = (lookupTickets.current[id] ?? 0) + 1;
+    lookupTickets.current[id] = own;
     const set = (value: Lookup) => {
-      if (!isStale(ticket)) {
+      if (!isStale(ticket) && lookupTickets.current[id] === own) {
         setLookups((current) => ({ ...current, [id]: value }));
       }
     };
@@ -224,7 +232,9 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
 
   const edit = (state: SearchState) => {
     if (isEmptySearch(state)) {
+      // The last chip takes the chip list with it: go on from the search field.
       clear();
+      queryInput.current?.focus();
     } else {
       void search(state);
     }
@@ -236,6 +246,7 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
       <search>
         <form onSubmit={(event) => void translate(event)} className="flex flex-wrap gap-2">
           <Input
+            ref={queryInput}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             maxLength={QUERY_MAX_LENGTH}
@@ -277,7 +288,6 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
       {shown ? (
         <>
           <SearchChips
-            key={encodeFragment(shown.state)}
             unit={unit}
             state={shown.state}
             findings={shown.result.findings}

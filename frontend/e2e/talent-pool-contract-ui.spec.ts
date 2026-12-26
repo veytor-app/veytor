@@ -8,6 +8,7 @@ import { translate } from "./support/locale-bundles";
 import {
   talentPoolFixtureIds as ids,
   talentKeyInQueryFixture,
+  talentLookupFixture,
   talentSearchFixture,
   useTalentPoolFixture,
 } from "./support/talent-pool";
@@ -251,24 +252,24 @@ scenario("says when a candidate has no contact key and when meaning was not sear
   await expect(page.getByTestId("talent-semantic-unavailable")).toBeVisible();
 });
 
-scenario("keeps a shared link's text out of the sign-in URL", async ({ page }) => {
-  await page.route("**/v1/me", (route) =>
-    route.fulfill({
-      status: 401,
-      contentType: "application/problem+json",
-      json: { type: "urn:talvoro:problem:unauthorized", title: "unauthorized", status: 401 },
-    }),
-  );
-  await page.goto(`/talent-pool#s=${encodeURIComponent('{"semanticText":"payments","filter":{}}')}`);
-  await expect(page).toHaveURL(/\/auth\/sign-in/);
-  expect(page.url()).not.toContain("payments");
-});
+/** Signs in on the open sign-in page; the API answers for `account` from then on. */
+async function signInAs(page: Page, account: Me) {
+  await page.route("**/v1/me", (route) => route.fulfill({ json: account }));
+  await page.route("**/v1/auth/sessions", (route) => route.fulfill({ status: 201, json: account }));
+  await page.route("**/readyz", (route) => route.fulfill({ json: { status: "ready", checks: [] } }));
+  await page.route("**/v1/countries/US/job-profile", (route) => route.fulfill({ status: 404 }));
+  // biome-ignore lint/correctness/useHookAtTopLevel: This is a Playwright HTTP fixture, not a React hook.
+  await useTalentPoolFixture(page);
+  await page.getByTestId("field-organization").fill("example");
+  await page.getByTestId("field-email").fill("r@example.test");
+  await page.getByTestId("field-password").fill("correct horse battery staple");
+  await page.getByTestId("auth-submit").click();
+}
 
-scenario("keeps the search out of the sign-in URL when the session expires", async ({ page, appLocale }) => {
-  await open(page, appLocale);
+/** Runs a search, then lets the session end on the next chip edit. */
+async function expireOnEdit(page: Page) {
   await search(page, "senior payments engineers");
   await expect(page.getByTestId("talent-chip-location")).toBeVisible();
-
   await page.route(
     "**/talent-pool/search",
     (route) =>
@@ -281,19 +282,98 @@ scenario("keeps the search out of the sign-in URL when the session expires", asy
   );
   await page.getByTestId("talent-chip-location-remove").click();
   await expect(page).toHaveURL(/\/auth\/sign-in/);
+}
+
+scenario("keeps a shared link's text out of the sign-in URL", async ({ page }) => {
+  await page.route("**/v1/me", (route) =>
+    route.fulfill({
+      status: 401,
+      contentType: "application/problem+json",
+      json: { type: "urn:talvoro:problem:unauthorized", title: "unauthorized", status: 401 },
+    }),
+  );
+  await page.goto(`/talent-pool#s=${encodeURIComponent('{"semanticText":"payments","filter":{}}')}`);
+  await expect(page).toHaveURL(/\/auth\/sign-in/);
+  expect(page.url()).not.toContain("payments");
+
+  // The link has no owner: whoever signs in gets it.
+  await signInAs(page, me);
+  await expect(page.getByTestId("talent-semantic")).toHaveValue("payments");
+});
+
+scenario("keeps the search out of the sign-in URL when the session expires", async ({ page, appLocale }) => {
+  await open(page, appLocale);
+  await expireOnEdit(page);
   const url = new URL(page.url());
   expect(url.searchParams.get("redirect")).toBe("/talent-pool");
   expect(url.hash).toBe("");
 
-  await page.route("**/v1/auth/sessions", (route) => route.fulfill({ status: 201, json: me }));
-  await page.getByTestId("field-organization").fill("example");
-  await page.getByTestId("field-email").fill("r@example.test");
-  await page.getByTestId("field-password").fill("correct horse battery staple");
-  await page.getByTestId("auth-submit").click();
+  await signInAs(page, me);
 
   await expect(page.getByTestId("talent-chip-location")).toBeVisible();
   await expect(page.getByTestId("talent-results")).toBeVisible();
   expect(fragment(page)).toContain("payments experience");
+});
+
+scenario("drops the kept search when another user signs in", async ({ page, appLocale }) => {
+  await open(page, appLocale);
+  await expireOnEdit(page);
+  const requests = record(page);
+  await signInAs(page, {
+    ...me,
+    user: { id: ids.businessUnit, org_role: "member", display_name: "Other Recruiter", email: "o@example.test" },
+  });
+
+  await expect(page.getByTestId("page-talent-pool")).toBeVisible();
+  await expect(page.getByTestId("talent-interpretation")).toHaveCount(0);
+  expect(posts(requests, "search")).toHaveLength(0);
+  expect(new URL(page.url()).hash).toBe("");
+  expect(await page.evaluate(() => sessionStorage.getItem("talent-pool.pending-fragment"))).toBeNull();
+});
+
+scenario("shows the answer of the latest lookup when an older one arrives last", async ({ page, appLocale }) => {
+  await open(page, appLocale);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/talent-pool/lookup", async (route) => {
+    if (route.request().postDataJSON().key !== "555 0100") {
+      return route.fulfill({ json: talentLookupFixture });
+    }
+    await held;
+    const stale = JSON.parse(JSON.stringify(talentLookupFixture).replaceAll("Example Candidate", "Stale Holder"));
+    return route.fulfill({ json: stale });
+  });
+  for (const key of ["555 0100", "555 0199"]) {
+    await page.getByTestId("talent-query").fill(key);
+    await page.getByTestId("talent-lookup").click();
+  }
+  const result = page.getByTestId("talent-lookup-query");
+  await expect(result).toContainText("Example Candidate");
+
+  const answered = page.waitForEvent("requestfinished", (request) => request.postDataJSON()?.key === "555 0100");
+  release();
+  await (await (await answered).response())?.finished();
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(result).toContainText("Example Candidate");
+  await expect(result).not.toContainText("Stale Holder");
+});
+
+scenario("keeps keyboard focus by the chips after an edit", async ({ page, appLocale }) => {
+  await open(page, appLocale);
+  await search(page, "senior payments engineers");
+  const chips = page.getByTestId("talent-interpretation");
+
+  await page.getByTestId("talent-chip-location-remove").press("Enter");
+  await expect(page.getByTestId("talent-chip-location")).toHaveCount(0);
+  await expect(chips.locator("li button:focus")).toHaveCount(1);
+
+  await page.getByTestId("talent-semantic").fill("ledgers");
+  await page.getByTestId("talent-semantic-update").press("Enter");
+  await expect(page.getByTestId("talent-semantic")).toBeFocused();
+  await expect.poll(() => fragment(page)).toContain("ledgers");
+  await expect(page.getByTestId("talent-semantic")).toBeFocused();
 });
 
 scenario("ignores an answer that arrives after the user left the page", async ({ page, appLocale }) => {

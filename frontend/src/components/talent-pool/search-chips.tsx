@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { useQuery } from "@tanstack/react-query";
 
@@ -53,6 +53,29 @@ export function SearchChips({
 }: Props) {
   const { t, i18n } = useTranslation();
   const [text, setText] = useState(state.semanticText);
+  const [textFor, setTextFor] = useState(state.semanticText);
+  if (textFor !== state.semanticText) {
+    setTextFor(state.semanticText);
+    setText(state.semanticText);
+  }
+  const section = useRef<HTMLElement>(null);
+  /** Where focus returns once an edit is answered: a chip's position, or the search text. */
+  const refocus = useRef<number | "text" | null>(null);
+  // A disabled or removed button drops focus to the page body.
+  useEffect(() => {
+    const target = refocus.current;
+    if (disabled || target === null) {
+      return;
+    }
+    refocus.current = null;
+    const active = document.activeElement;
+    if (active && active !== document.body && !section.current?.contains(active)) {
+      return;
+    }
+    const buttons = section.current?.querySelectorAll<HTMLButtonElement>("li button");
+    const button = typeof target === "number" ? buttons?.[Math.min(target, buttons.length - 1)] : undefined;
+    (button ?? section.current?.querySelector<HTMLInputElement>("#talent-semantic"))?.focus();
+  }, [disabled]);
   const label = useChipLabel(unit, state);
   const chips = chipRefs(state.filter);
   const { semanticText, filter } = state;
@@ -79,11 +102,13 @@ export function SearchChips({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    refocus.current = "text";
     onChange({ semanticText: text.trim(), filter });
   };
 
   return (
     <section
+      ref={section}
       aria-label={t("talentPool.readAs")}
       className="bg-card flex flex-col gap-3 rounded-md border p-3"
       data-testid="talent-interpretation"
@@ -115,7 +140,7 @@ export function SearchChips({
       </form>
       {chips.length > 0 ? (
         <ul className="flex flex-wrap items-start gap-2">
-          {chips.map((chip) => {
+          {chips.map((chip, position) => {
             const key = chipKey(chip);
             const name = label(chip);
             return (
@@ -131,7 +156,10 @@ export function SearchChips({
                     className="size-6"
                     disabled={disabled}
                     aria-label={t("talentPool.removeChip", { name })}
-                    onClick={() => onChange({ semanticText, filter: withoutChip(filter, chip) })}
+                    onClick={() => {
+                      refocus.current = position;
+                      onChange({ semanticText, filter: withoutChip(filter, chip) });
+                    }}
                     data-testid={`talent-chip-${key}-remove`}
                   >
                     <X size={16} strokeWidth={1.75} aria-hidden="true" />

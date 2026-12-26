@@ -30,10 +30,10 @@ export function getRouter() {
     watchSessionIdentity(queryClient);
     // AC 6: a session that ends while the app is open sends the user to sign-in, once, with the
     // path they were opening as `redirect`.
-    watchSessionExpiry(queryClient, () => {
+    watchSessionExpiry(queryClient, (ended) => {
       void router.navigate({
         to: "/auth/sign-in",
-        search: { redirect: signInRedirect(router.latestLocation) },
+        search: { redirect: signInRedirect(router.latestLocation, ended.user?.id) },
         replace: true,
       });
     });

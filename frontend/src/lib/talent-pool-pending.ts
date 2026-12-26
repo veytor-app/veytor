@@ -7,24 +7,37 @@ const KEY = "talent-pool.pending-fragment";
 
 export const TALENT_POOL_PATH = "/talent-pool";
 
+type Kept = { hash: string; owner?: string };
+
 /**
  * The `redirect` of a sign-in that interrupts `location` (its `hash` without the `#`). On the talent
- * pool it is the path alone, and the fragment is kept for the page to take back.
+ * pool it is the path alone, and the fragment is kept for the page to take back. `owner` is the user
+ * whose session ended there; a link opened signed out has none.
  */
-export function signInRedirect(location: { pathname: string; hash: string; href: string }): string {
+export function signInRedirect(location: { pathname: string; hash: string; href: string }, owner?: string): string {
   if (location.pathname !== TALENT_POOL_PATH || !location.hash) {
     return location.href;
   }
-  keepPendingFragment(`#${location.hash}`);
+  keepPendingFragment({ hash: `#${location.hash}`, owner });
   return location.pathname;
 }
 
-function keepPendingFragment(hash: string): void {
-  globalThis.sessionStorage?.setItem(KEY, hash);
+function readKept(): Kept | null {
+  const value = globalThis.sessionStorage?.getItem(KEY);
+  return value ? (JSON.parse(value) as Kept) : null;
 }
 
-export function takePendingFragment(): string {
-  const hash = globalThis.sessionStorage?.getItem(KEY) ?? "";
+function keepPendingFragment(kept: Kept): void {
+  // A guard that sees the same search again, already signed out, must not take its owner away.
+  if (!kept.owner && readKept()?.hash === kept.hash) {
+    return;
+  }
+  globalThis.sessionStorage?.setItem(KEY, JSON.stringify(kept));
+}
+
+/** The kept fragment for the signed-in user `userId`. Another user's search is dropped. */
+export function takePendingFragment(userId: string): string {
+  const kept = readKept();
   globalThis.sessionStorage?.removeItem(KEY);
-  return hash;
+  return kept && (!kept.owner || kept.owner === userId) ? kept.hash : "";
 }
