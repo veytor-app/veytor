@@ -1021,7 +1021,34 @@ fn ignorable() -> impl Strategy<Value = char> {
         '\u{E0001}',
         '\u{E0041}',
         '\u{E0FFF}',
+        // Controls and format characters that are not default-ignorable.
+        '\u{0}',
+        '\u{1}',
+        '\u{1F}',
+        '\u{7F}',
+        '\u{9F}',
+        '\u{6DD}',
+        '\u{FFF0}',
+        '\u{FFF9}',
+        '\u{110BD}',
     ])
+}
+
+#[test]
+fn white_space_controls_separate_words_in_job_and_question_texts() {
+    let country = CountryCode::parse("US").unwrap();
+    for c in ['\t', '\n', '\r', '\u{B}', '\u{C}', '\u{85}'] {
+        let text = format!("male{c}only");
+        let findings = JobGuardrail::check_text(&text, country, FieldKind::Text, JobLanguage::EnUs);
+        assert!(!findings.is_empty(), "job text {c:?}");
+        let fields = [CheckedField {
+            pointer: "/questions/0/text".to_owned(),
+            text: &text,
+            kind: FieldKind::KnockoutQuestion,
+        }];
+        let report = JobGuardrail::check_fields(&fields, JobLanguage::EnUs, country);
+        assert!(!report.is_empty(), "screening question {c:?}");
+    }
 }
 
 /// The rule IDs a check of `text` reports in a job of `pack` in `language`, with `text` in a

@@ -8,15 +8,19 @@ mod talent_world;
 use std::sync::Arc;
 
 use ats_api::app::{AppState, AuthConfig, LayerConfig};
-use ats_core::ai::Clock;
+use ats_core::ai::{
+    Clock, EnvCredentialResolver, FakeProvider, GatewaySettings, InMemoryUsageStore, LlmGateway,
+};
 use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::BusinessUnitRole;
 use ats_core::extensions::pii::{CommunityMasker, FieldView, PiiField, PiiMasker, Viewer};
 use ats_core::ids::BusinessUnitId;
+use ats_core::llm_credentials::{CredentialsFallback, DbCredentialResolver};
 use ats_core::storage::{
     ConfiguredStore, ContentKind, DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore, ObjectKey,
     ObjectStore,
 };
+use ats_core::talent::jobs::TalentAi;
 use ats_core::testing;
 use axum::Router;
 use common::team::{Org, assert_problem, error_codes, org};
@@ -25,6 +29,40 @@ use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, Transaction};
 use talent_world::{Profile, World};
 use uuid::Uuid;
+
+/// A router on the same database that embeds the text of a search with `fake`.
+fn router_with_embeddings(app: &AuthApp, fake: Arc<FakeProvider>) -> Router {
+    let env = EnvCredentialResolver::from_lookup(|name| match name {
+        "LLM_PROVIDER" => Some("fake".to_owned()),
+        "LLM_MODEL" => Some("fake-model".to_owned()),
+        "LLM_EMBEDDING_MODEL" => Some("fake-embed".to_owned()),
+        _ => None,
+    })
+    .expect("a fake provider");
+    let credentials = Arc::new(
+        DbCredentialResolver::new(app.pool.clone(), None)
+            .with_fallback(CredentialsFallback::Env, env),
+    );
+    let gateway = LlmGateway::new(
+        GatewaySettings::default(),
+        credentials.clone(),
+        Arc::new(InMemoryUsageStore::default()),
+        app.clock.clone() as Arc<dyn Clock>,
+    )
+    .with_provider(fake)
+    .with_authorization_pool(app.pool.clone());
+    let mut state = AppState::new(app.pool.clone(), testing::digest_keys())
+        .with_clock(app.clock.clone())
+        .with_auth(AuthConfig {
+            public_origin: Some(common::ORIGIN.to_owned()),
+            ..AuthConfig::default()
+        });
+    state.talent_ai = Some(TalentAi {
+        gateway,
+        credentials,
+    });
+    ats_api::app::router(state, LayerConfig::default())
+}
 
 async fn pool_of(count: usize) -> (AuthApp, Org) {
     let app = AuthApp::new().await;
@@ -323,6 +361,39 @@ async fn a_request_is_refused_for_its_fields_and_its_words() {
         assert_eq!(codes, ["talent_search.query_blocked"], "{text}");
         assert!(response.json()["errors"][0]["rule_id"].is_string());
     }
+}
+
+#[tokio::test]
+async fn a_hidden_character_does_not_pass_a_blocked_phrase_to_a_provider() {
+    let (app, acme) = pool_of(1).await;
+    let fake = Arc::new(FakeProvider::new());
+    let router = router_with_embeddings(&app, fake.clone());
+
+    for c in ['\u{1}', '\u{FFF9}', '\u{B}', '\u{C}', '\u{85}'] {
+        let hidden = format!("ma{c}le only");
+        for body in [
+            json!({ "semantic_text": hidden, "filter": {} }),
+            json!({ "semantic_text": "rust", "filter": { "skills": [{ "name": hidden }] } }),
+        ] {
+            let response = search_on(&router, &acme, body).await;
+            assert_eq!(response.status, 422, "{}", response.text);
+            assert_eq!(
+                error_codes(&response),
+                ["talent_search.query_blocked"],
+                "{c:?}"
+            );
+        }
+    }
+    assert!(fake.embed_requests().is_empty());
+
+    // The same router does reach the provider for a query it accepts.
+    search_on(
+        &router,
+        &acme,
+        json!({ "semantic_text": "rust", "filter": {} }),
+    )
+    .await;
+    assert_eq!(fake.embed_requests().len(), 1);
 }
 
 #[tokio::test]

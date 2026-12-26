@@ -1,11 +1,15 @@
 //! The word-token matcher of the legal guardrail (ADR 0005 §4): no regular expressions, no new
 //! dependency.
 //!
-//! 1. **Normalize** each input character: drop it when it is a default-ignorable code point
-//!    (a soft hyphen, a zero-width space or joiner, a variation selector, a tag, ...); otherwise
+//! 1. **Normalize** each input character: drop it when it does not show, that is when it is a
+//!    default-ignorable code point (a soft hyphen, a zero-width space or joiner, a variation
+//!    selector, a tag, ...), a control character other than the white space controls (tab,
+//!    line feed, vertical tab, form feed, carriage return, next line), a format character
+//!    (general category Cf), or one of U+FFF0 to U+FFF8. The white space controls separate
+//!    words. Otherwise
 //!    take its compatibility decomposition (NFKD, which also folds fullwidth and mathematical
 //!    letters and digits to their plain forms), fold a look-alike letter to its Latin letter
-//!    (step 1a), lowercase it, and drop every combining mark and default-ignorable code point.
+//!    (step 1a), lowercase it, and drop every combining mark and every character that does not show.
 //!    Each output character remembers the input character it came from, so a match maps back to
 //!    the original text.
 //!    1a. **Fold look-alike letters.** A letter from another script that looks like a Latin letter
@@ -41,6 +45,7 @@
 //!    terminator stands between it and the next word.
 
 use unicode_normalization::char::{decompose_compatible, is_combining_mark};
+use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
 /// The version of the matching rules above. Raise it whenever they change: it is part of
 /// `rules_version` (ADR 0005 §4).
@@ -60,7 +65,9 @@ use unicode_normalization::char::{decompose_compatible, is_combining_mark};
 ///   forms.
 /// - 7: the phrase token `{end}` anchors a phrase to the end of its question or sentence
 ///   (ADR 0005 §7).
-pub const MATCHER_VERSION: u32 = 7;
+/// - 8: control characters other than the white space controls, format characters and U+FFF0
+///   to U+FFF8 join a word.
+pub const MATCHER_VERSION: u32 = 8;
 
 /// The character a word carries where a character that is neither a Latin letter nor an
 /// ASCII digit stands in a word that also has a Latin letter (step 1a): a non-Latin letter
@@ -150,6 +157,14 @@ pub fn is_default_ignorable(c: char) -> bool {
             | '\u{1D173}'..='\u{1D17A}'
             | '\u{E0000}'..='\u{E0FFF}'
     )
+}
+
+/// Whether the matcher drops `c` (step 1), so that it does not split the word it is in.
+fn is_dropped(c: char) -> bool {
+    is_default_ignorable(c)
+        || (c.is_control() && !c.is_whitespace())
+        || c.general_category() == GeneralCategory::Format
+        || matches!(c, '\u{FFF0}'..='\u{FFF8}')
 }
 
 /// The look-alike letters and the Latin letter each folds to (step 1a), sorted by the letter
@@ -626,14 +641,14 @@ fn finish_word(mut word: Word, has_latin_original: bool) -> Word {
     word
 }
 
-/// Appends the normalized form of `c` to `out` (step 1): nothing for a default-ignorable code
-/// point, otherwise its compatibility decomposition with look-alike letters folded (step 1a),
-/// lowercased, without combining marks and default-ignorable code points. A combining mark
+/// Appends the normalized form of `c` to `out` (step 1): nothing for a character that is
+/// dropped ([`is_dropped`]), otherwise its compatibility decomposition with look-alike letters folded (step 1a),
+/// lowercased, without combining marks and dropped characters. A combining mark
 /// alone produces nothing. For each appended character, `latin` records whether the decomposed
 /// character it came from was a Latin letter before the fold, so [`finish_word`] can decide the
 /// mixed-script wildcard from the original word.
 fn normalize_char(c: char, out: &mut Vec<char>, latin: &mut Vec<bool>) {
-    if is_default_ignorable(c) {
+    if is_dropped(c) {
         return;
     }
     decompose_compatible(c, |d| {
@@ -643,7 +658,7 @@ fn normalize_char(c: char, out: &mut Vec<char>, latin: &mut Vec<bool>) {
             return;
         }
         for lower in d.to_lowercase() {
-            if is_combining_mark(lower) || is_default_ignorable(lower) {
+            if is_combining_mark(lower) || is_dropped(lower) {
                 continue;
             }
             // The lowercased form can be the folded one when only it is in the table (the
@@ -682,7 +697,7 @@ pub fn words(text: &str) -> Vec<Word> {
         latin.clear();
         normalize_char(c, &mut normalized, &mut latin);
         if normalized.is_empty() {
-            // A combining mark or a default-ignorable code point belongs to the word it is in,
+            // A combining mark or a dropped character belongs to the word it is in,
             // and does not split it.
             if let Some(word) = current.as_mut() {
                 word.end_utf16 = utf16;
@@ -930,6 +945,42 @@ mod tests {
         }
         for c in ['a', ' ', '-', '\u{301}', '\u{2028}', '\u{205F}'] {
             assert!(!is_default_ignorable(c), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn controls_and_format_characters_join_the_word_they_are_in() {
+        for c in [
+            '\0',
+            '\u{1}',
+            '\u{8}',
+            '\u{E}',
+            '\u{1F}',
+            '\u{7F}',
+            '\u{80}',
+            '\u{9F}',
+            '\u{600}',
+            '\u{6DD}',
+            '\u{FFF0}',
+            '\u{FFF8}',
+            '\u{FFF9}',
+            '\u{FFFB}',
+            '\u{13430}',
+        ] {
+            assert_eq!(texts(&format!("m{c}en only")), ["men", "only"], "{c:?}");
+            let end = 8 + 2 * c.len_utf16();
+            assert_eq!(
+                find("men only", &format!("m{c}en o{c}nly")),
+                [(0, end)],
+                "{c:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn white_space_controls_still_separate_words() {
+        for c in ['\t', '\n', '\r', '\u{B}', '\u{C}', '\u{85}'] {
+            assert_eq!(texts(&format!("men{c}only")), ["men", "only"], "{c:?}");
         }
     }
 
