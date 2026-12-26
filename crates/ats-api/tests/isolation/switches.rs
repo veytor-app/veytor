@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 110] = [
+pub const SWITCH_STEPS: [(&str, &str); 111] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -85,6 +85,10 @@ pub const SWITCH_STEPS: [(&str, &str); 110] = [
     (
         "post",
         "/v1/business-units/{business_unit_id}/talent-pool/lookup",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/talent-pool/natural-search",
     ),
     (
         "post",
@@ -1219,6 +1223,9 @@ async fn switch(
             Some(json!({ "semantic_text": "engineer", "filter": {} })),
             200,
         ),
+        ("post", "/v1/business-units/{business_unit_id}/talent-pool/natural-search") => {
+            (Auth::Staff, Some(json!({ "query": "engineer" })), 200)
+        }
         ("post", "/v1/business-units/{business_unit_id}/archive")
         | ("post", "/v1/business-units/{business_unit_id}/unarchive")
         | ("post", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/export")
@@ -2468,6 +2475,13 @@ async fn switch(
             assert_eq!(json["items"], json!([]), "{what}");
             stored = Some(("audit_logs", "business_unit_id", caller.unit()));
         }
+        ("post", "/v1/business-units/{business_unit_id}/talent-pool/natural-search") => {
+            // As for the structured search: the unit's pool is empty.
+            assert_eq!(json["result"]["total"], 0, "{what}");
+            assert_eq!(json["result"]["items"], json!([]), "{what}");
+            assert_eq!(json["result"]["next_cursor"], Value::Null, "{what}");
+            stored = Some(("audit_logs", "business_unit_id", caller.unit()));
+        }
         _ => unreachable!(),
     }
     let mut others: BTreeSet<String> = tenants
@@ -2512,7 +2526,11 @@ async fn switch(
                 "{what}"
             );
         }
-        ("post", "/v1/business-units/{business_unit_id}/talent-pool/search") => {
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/talent-pool/search"
+            | "/v1/business-units/{business_unit_id}/talent-pool/natural-search",
+        ) => {
             let unit = caller.unit();
             let searched: Vec<Value> =
                 rows_where(&app.pool, "audit_logs", "business_unit_id", &unit)
@@ -2520,11 +2538,19 @@ async fn switch(
                     .into_iter()
                     .filter(|row| row["action"] == "talent_pool.searched")
                     .collect();
-            assert_eq!(searched.len(), 1, "{what}");
-            assert_eq!(searched[0]["organization_id"], own_id.as_str(), "{what}");
-            assert_eq!(searched[0]["subject"]["id"], unit.as_str(), "{what}");
-            assert_eq!(searched[0]["details"]["total"], 0, "{what}");
-            assert_eq!(searched[0]["details"]["candidate_ids"], json!([]), "{what}");
+            // The structured search runs first in the pass, so natural search adds a second row.
+            let expected = if path.ends_with("/natural-search") {
+                2
+            } else {
+                1
+            };
+            assert_eq!(searched.len(), expected, "{what}");
+            for row in &searched {
+                assert_eq!(row["organization_id"], own_id.as_str(), "{what}");
+                assert_eq!(row["subject"]["id"], unit.as_str(), "{what}");
+                assert_eq!(row["details"]["total"], 0, "{what}");
+                assert_eq!(row["details"]["candidate_ids"], json!([]), "{what}");
+            }
             // A query embedding the search cached for this unit is the caller's too.
             for organization in stored_organizations(
                 &app.pool,

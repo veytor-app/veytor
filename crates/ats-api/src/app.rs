@@ -901,6 +901,11 @@ impl AppState {
         self
     }
 
+    /// The admission of uploads.
+    pub fn upload_admission(&self) -> Arc<Admission> {
+        self.upload_admission.clone()
+    }
+
     pub fn with_erasure_limits(mut self, limits: Limits) -> Self {
         self.erasure_admission = Arc::new(Admission::new(limits));
         self
@@ -1551,6 +1556,7 @@ fn served_fake() -> FakeProvider {
     ats_core::career_site::generate::register_fixtures(&fake);
     ats_core::resumes::fixtures::register_fixtures(&fake);
     ats_core::fit::explain::fixtures::register_fixtures(&fake);
+    ats_core::ai::fake::talent_search::register_fixtures(&fake);
     fake
 }
 

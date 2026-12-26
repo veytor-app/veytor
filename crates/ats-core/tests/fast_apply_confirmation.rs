@@ -46,6 +46,8 @@ const EMAIL: &str = "new@example.test";
 mod attachment;
 #[path = "fast_apply_confirmation/cutoff.rs"]
 mod cutoff;
+#[path = "fast_apply_confirmation/erasure_races.rs"]
+mod erasure_races;
 #[path = "fast_apply_confirmation/mail.rs"]
 mod mail;
 #[path = "fast_apply_confirmation/phone.rs"]

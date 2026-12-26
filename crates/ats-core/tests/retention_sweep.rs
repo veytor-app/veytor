@@ -1203,3 +1203,142 @@ async fn a_sweep_racing_a_staff_retry_commits_one_move_and_its_audit_trail() {
     );
     assert_eq!(audit_count(&pool, "erasure.scheduled", id).await, 2);
 }
+
+/// Records the order in which the sweep writes to each candidate, and pauses the write for
+/// `pause` until the advisory lock is free. `event` names the trigger's event and `id` the
+/// column of the written row that holds the candidate's ID.
+async fn record_sweep_order(pool: &PgPool, event: &str, id: &str, pause: CandidateId) {
+    sqlx::raw_sql(&format!(
+        "CREATE TABLE sweep_order (position serial PRIMARY KEY, candidate uuid NOT NULL);
+         CREATE FUNCTION record_sweep_order() RETURNS trigger LANGUAGE plpgsql
+             SECURITY DEFINER AS $$
+         BEGIN
+             IF NEW.{id} = '{pause}' THEN
+                 PERFORM pg_advisory_xact_lock(1);
+             END IF;
+             INSERT INTO sweep_order (candidate) VALUES (NEW.{id});
+             RETURN NEW;
+         END;
+         $$;
+         CREATE TRIGGER record_sweep_order {event}
+             FOR EACH ROW EXECUTE FUNCTION record_sweep_order();",
+        pause = pause.as_uuid()
+    ))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Sweeps at `now` while another transaction holds `held`'s row, and releases that row when the
+/// sweep has passed it and is paused on a later candidate. Returns the report and the order of
+/// the recorded writes.
+async fn sweep_releasing_a_held_candidate(
+    world: &World,
+    held: CandidateId,
+    now: Timestamp,
+) -> (SweepReport, Vec<CandidateId>) {
+    let mut holder = world.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(world.org.to_string())
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    sqlx::query("SELECT id FROM candidates WHERE organization_id = $1 AND id = $2 FOR UPDATE")
+        .bind(world.org.as_uuid())
+        .bind(held.as_uuid())
+        .fetch_one(&mut *holder)
+        .await
+        .unwrap();
+    let mut pause = world.pool.begin().await.unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM pg_advisory_xact_lock(1)")
+        .fetch_one(&mut *pause)
+        .await
+        .unwrap();
+
+    let release = async {
+        testing::until_someone_waits_on(&world.pool, pid).await;
+        holder.rollback().await.unwrap();
+        pause.commit().await.unwrap();
+    };
+    let (report, ()) = tokio::join!(sweep_at(world, now), release);
+
+    let order: Vec<Uuid> =
+        sqlx::query_scalar("SELECT candidate FROM sweep_order ORDER BY position")
+            .fetch_all(&world.pool)
+            .await
+            .unwrap();
+    (
+        report,
+        order.into_iter().map(CandidateId::from_uuid).collect(),
+    )
+}
+
+/// `count` due candidates in the order the sweep selects them.
+async fn due_candidates(world: &World, count: usize) -> Vec<CandidateId> {
+    let t0 = start();
+    let mut ids = Vec::with_capacity(count);
+    for _ in 0..count {
+        ids.push(plain_candidate(world, world.eu, t0, t0 + days(10)).await);
+    }
+    ids.sort_by_key(|id| id.as_uuid());
+    ids
+}
+
+/// Each selection continues after the last candidate it took, so a run does not read the
+/// finished ones again. A candidate held when its turn came is erased by the next pass of the
+/// same run.
+#[tokio::test]
+async fn an_erasure_selection_continues_after_the_last_candidate_and_returns_to_a_held_one() {
+    let (_db, pool, root) = database().await;
+    let world = World::new(&pool, "held-erasure", root).await;
+    let ids = due_candidates(&world, 3).await;
+    record_sweep_order(
+        &pool,
+        "BEFORE UPDATE OF anonymized_at ON candidates",
+        "id",
+        ids[1],
+    )
+    .await;
+
+    let (report, order) =
+        sweep_releasing_a_held_candidate(&world, ids[0], start() + days(11)).await;
+
+    assert_eq!(order, [ids[1], ids[2], ids[0]]);
+    assert_eq!(
+        (report.retention_anonymized, report.skipped_candidates),
+        (3, 0)
+    );
+}
+
+/// The same for consent expiry, whose selections take [`sweep::BATCH_SIZE`] candidates.
+#[tokio::test]
+async fn an_expiry_selection_continues_after_the_last_batch_and_returns_to_a_held_candidate() {
+    let (_db, pool, root) = database().await;
+    let world = World::new(&pool, "held-expiry", root).await;
+    let t0 = start();
+    let far = t0 + days(3650);
+    let batch = usize::try_from(sweep::BATCH_SIZE).unwrap();
+    // The held candidate, one full batch, and one for the batch after it.
+    let mut ids = Vec::with_capacity(batch + 2);
+    for _ in 0..batch + 2 {
+        ids.push(plain_candidate(&world, world.eu, t0, far).await);
+    }
+    ids.sort_by_key(|id| id.as_uuid());
+    for id in &ids {
+        grant(&world, world.eu, *id, t0, t0 + days(30)).await;
+    }
+    record_sweep_order(
+        &pool,
+        "BEFORE INSERT ON privacy_consents",
+        "candidate_id",
+        ids[1],
+    )
+    .await;
+
+    let (report, order) = sweep_releasing_a_held_candidate(&world, ids[0], t0 + days(31)).await;
+
+    let mut expected = ids[1..].to_vec();
+    expected.push(ids[0]);
+    assert_eq!(order, expected);
+    assert_eq!(report.expired_grants, (batch + 2) as u64);
+}

@@ -202,6 +202,16 @@ impl Fixture {
         fixture
     }
 
+    /// A router on a pool of one connection, for counting statements. SQLx looks types up once
+    /// per connection and the counter sees those queries, so a move on a connection the warm-up
+    /// did not prepare would count more.
+    async fn one_connection_router(&self) -> Router {
+        let mut settings = self.app.test_db.settings();
+        settings.max_connections = 1;
+        let pool = ats_core::db::connect(&settings).await.expect("connect");
+        self.app.router_on(&pool)
+    }
+
     async fn run(&self, sql: &str) {
         let mut tx = self.app.pool.begin().await.unwrap();
         sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
@@ -381,11 +391,12 @@ impl Fixture {
 #[tokio::test]
 async fn a_bulk_move_runs_as_many_statements_for_100_applications_as_for_2() {
     let f = Fixture::new(104).await;
-    // The first request of a process also prepares the queue and the pool.
-    f.move_all(&f.router, &f.ids(0..2)).await;
+    let router = f.one_connection_router().await;
+    // The first request also prepares the queue and the connection.
+    f.move_all(&router, &f.ids(0..2)).await;
 
-    let (_, two) = f.move_all(&f.router, &f.ids(2..4)).await;
-    let (items, hundred) = f.move_all(&f.router, &f.ids(4..104)).await;
+    let (_, two) = f.move_all(&router, &f.ids(2..4)).await;
+    let (items, hundred) = f.move_all(&router, &f.ids(4..104)).await;
 
     println!("statements of a bulk move: {two} for 2, {hundred} for 100");
     assert_eq!(items.len(), 100);
@@ -400,10 +411,11 @@ async fn a_keys_bulk_move_runs_as_many_statements_for_100_applications_as_for_2(
     let response = call(&f.router, "POST", "/v1/api-keys", token, Some(body)).await;
     assert_eq!(response.status, 201, "{}", response.text);
     let key = response.json()["key"].as_str().unwrap().to_owned();
-    f.move_with(&f.router, Some(&key), &f.ids(0..2)).await;
+    let router = f.one_connection_router().await;
+    f.move_with(&router, Some(&key), &f.ids(0..2)).await;
 
-    let (_, two) = f.move_with(&f.router, Some(&key), &f.ids(2..4)).await;
-    let (items, hundred) = f.move_with(&f.router, Some(&key), &f.ids(4..104)).await;
+    let (_, two) = f.move_with(&router, Some(&key), &f.ids(2..4)).await;
+    let (items, hundred) = f.move_with(&router, Some(&key), &f.ids(4..104)).await;
 
     assert_eq!(items.len(), 100);
     assert_eq!(two, hundred, "the statements grow with the applications");

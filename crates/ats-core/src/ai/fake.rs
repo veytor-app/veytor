@@ -1,6 +1,8 @@
 //! The deterministic fake provider used by every test in the repository. It needs no network
 //! and no key.
 
+pub mod talent_search;
+
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 

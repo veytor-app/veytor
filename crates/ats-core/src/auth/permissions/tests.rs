@@ -126,6 +126,26 @@ fn require_answers_forbidden_exactly_when_the_permission_is_missing() {
     );
 }
 
+/// Offers, their emails, and stage automations read stored memberships, inert ones included
+/// ([`Permissions::for_user`]). What they grant on, a reviewer does not hold.
+#[test]
+fn a_stored_reviewer_membership_gives_no_offer_and_no_automation_email() {
+    let unit = BusinessUnitId::new();
+    let stored = Permissions::for_user(
+        OrgRole::Member,
+        &BTreeMap::from([(unit, BusinessUnitRole::ClientReviewer)]),
+    );
+    // Who approves an offer, and who gets an offer email.
+    for permission in [UnitPermission::OffersApprove, UnitPermission::OffersRead] {
+        assert!(!stored.has_in(unit, permission), "{permission:?}");
+    }
+    // An archived unit's offers.
+    assert!(!stored.has(OrgPermission::BusinessUnitsManage));
+    // Automation and offer emails need this too. `applications.read` alone is held.
+    assert!(!stored.has_in(unit, UnitPermission::CandidatesPiiRead));
+    assert!(stored.has_in(unit, UnitPermission::ApplicationsRead));
+}
+
 #[test]
 fn client_reviewers_alone_lose_the_directory_and_the_roles_page() {
     let [a, b] = unit_ids(2).try_into().unwrap();

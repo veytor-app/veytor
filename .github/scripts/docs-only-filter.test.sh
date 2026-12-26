@@ -34,6 +34,28 @@ expect "directory named like docs" true $'docsite/index.md\n'
 expect "quoted unusual path" true $'"docs/caf\\303\\251.md"\n'
 expect "empty list fails closed" true ''
 expect "blank lines only fail closed" true $'\n\n'
+expect "database guide, read by tests" true $'docs/deployment/database.md\n'
+expect "messaging guide, read by tests" true $'docs/deployment/messaging.md\n'
+expect "database guide among other docs" true $'README.md\ndocs/deployment/database.md\ndocs/adr/0003-tenancy.md\n'
+expect "messaging guide among other docs" true $'docs/adr/0003-tenancy.md\ndocs/deployment/messaging.md\nREADME.md\n'
+expect "other deployment docs" false $'docs/deployment/storage.md\ndocs/deployment/database.md.bak\n'
+
+# Every file under docs/ that code under crates/ or .github/scripts/ reads must count as code.
+# In crates/, a read is a string literal that is a path into docs/ (`include_str!` and the like);
+# in .github/scripts/, any path under docs/ outside a comment. This filter and its test name docs
+# files without reading them.
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+crate_reads="$(grep -rhoIE '"/?(\.\./)*docs/[^" ]+"' "$root/crates" | tr -d '"' | sed -E 's#^/?(\.\./)*##' || true)"
+script_reads="$(grep -rhvE --exclude='docs-only-filter*' '^[[:space:]]*(#|//)' "$root/.github/scripts" \
+  | grep -oE '\bdocs/[A-Za-z0-9_./-]*[A-Za-z0-9_-]' || true)"
+# A scan that finds nothing is broken, not clean: both places read docs/ today.
+for scan in crate_reads script_reads; do
+  [ -n "${!scan}" ] || { echo "FAIL - $scan: the scan found no read of docs/"; failures=$((failures + 1)); }
+done
+while IFS= read -r path; do
+  [ -n "$path" ] || continue
+  expect "read by a test or script: $path" true "$path"
+done <<< "$(printf '%s\n%s\n' "$crate_reads" "$script_reads" | sort -u)"
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures fixture(s) failed"

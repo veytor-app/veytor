@@ -81,6 +81,28 @@ missing or invalid value below stops the startup.
 With storage on, `VEYTOR_DB_MAX_CONNECTIONS` (default 10) must be at least the upload limit plus
 the erasure limit plus the reserved connections (7 with their defaults), or the API does not start.
 
+#### Admission limits
+
+Each API process limits how many public uploads and submission erasures run at once. With more
+than one process, an organization can reach its cap on each of them.
+
+| Variable | Default | Value |
+| :--- | :--- | :--- |
+| `VEYTOR_UPLOAD_LIMIT` | `3` | Uploads that run at once, across all organizations. |
+| `VEYTOR_UPLOAD_LIMIT_PER_ORGANIZATION` | `1` | Uploads that one organization runs at once. |
+| `VEYTOR_ERASURE_LIMIT` | `3` | Submission erasures that run at once, across all organizations. |
+| `VEYTOR_ERASURE_LIMIT_PER_ORGANIZATION` | `1` | Submission erasures that one organization runs at once. |
+| `VEYTOR_DB_RESERVED_CONNECTIONS` | `1` | Database connections that uploads and erasures never use. |
+
+With storage on, the API does not start unless every value is positive, each limit is at least twice its
+per-organization cap plus one, and `VEYTOR_DB_MAX_CONNECTIONS` is at least the upload limit plus the
+erasure limit plus the reserved connections.
+
+A public application that finds no free upload permit waits up to 5 seconds for one. At most 8
+wait in a process, 4 of them for one organization. Past that, the answer is a retryable `503`.
+Staff resume uploads and inbound email wait the same way in places of their own: at most 4 in a
+process, 2 of them for one organization. Submission erasures answer `503` without a wait.
+
 ### Email
 
 `EMAIL_BACKEND` is `smtp` or `resend`.
@@ -364,7 +386,16 @@ profile has an embedding only when an LLM provider with embeddings is configured
 - **Backfill.** The first start of a version that changes how profiles are built rebuilds them in
   batches, once per organization.
 - **Daily repair.** At 03:30 UTC, the workers refresh the profiles that have no embedding of the
-  current provider configuration and purge those whose consent ended.
+  current provider configuration, oldest first and at most `TALENT_REPAIR_BATCH` (default 2,000)
+  for each organization, and purge those whose consent ended. The refreshes start after the
+  organization's backfill has finished.
+- **Pace.** With an embedding provider, the backfill and the repair together start at most half of
+  `LLM_RATE_PER_MINUTE` (at least 1) refreshes a minute for each organization. The rest of the
+  limit stays free for resume parsing and scoring. With the default of 60, 2,000 refreshes take
+  about 67 minutes. One repair starts no more than fit in a day at this pace. A consent change or
+  a new parsed resume is not paced.
+- **Rate limit.** A refresh that the rate limit refuses runs again after the current minute, plus
+  a random delay of up to 60 seconds.
 
 **What a search sends to the LLM provider.** When a provider with embeddings is configured, the
 text of a search is sent to it. A text with an email address, a phone number, a LinkedIn profile

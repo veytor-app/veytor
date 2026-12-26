@@ -211,8 +211,9 @@ impl TenantTx {
     /// Begins a guarded transaction (ADR 0007 §1): its first statement sets `READ COMMITTED`, so
     /// a role or database default of `REPEATABLE READ` cannot give it a snapshot taken before
     /// its locks, and `lock_timeout` bounds every lock wait before its first lock. A lock that is
-    /// not granted in time fails the statement with [`DbError::LockTimeout`]; dropping the
-    /// transaction then rolls it back and releases every lock it holds.
+    /// not granted in time fails the statement with [`DbError::LockTimeout`]. Dropping the
+    /// transaction only queues its `ROLLBACK`, so its locks are held until the database gets
+    /// it; [`TenantTx::rollback`] waits for their release.
     pub async fn begin_guarded(
         pool: &PgPool,
         scope: &TenantScope,
@@ -256,7 +257,9 @@ impl TenantTx {
         Ok(self.tx.commit().await?)
     }
 
-    pub(crate) async fn rollback(self) -> Result<(), DbError> {
+    /// Rolls back and waits for the database's answer, so the transaction's locks are
+    /// released on return. A drop only queues the `ROLLBACK`.
+    pub async fn rollback(self) -> Result<(), DbError> {
         Ok(self.tx.rollback().await?)
     }
 

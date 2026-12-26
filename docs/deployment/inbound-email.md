@@ -200,7 +200,15 @@ stored.
 
 ## 6. Before you roll back
 
-Before you roll back to a version without inbound email, revoke every relay key. The older version
+Before you roll back to a version without inbound email, do these two steps in this order.
+
+First, point the jobs address at the review mailbox, so that no new message goes to the pipe
+script. With a mail provider, change the provider's route to that mailbox. Messages that already
+wait in the queue need the new route too: in Postfix, `postsuper -r ALL` queues them again. If you
+revoke the keys first, the script gets `401` and keeps every message. When the queue lifetime ends,
+the mail server returns the message to its sender, and it never reaches the review mailbox.
+
+Then revoke every relay key. The older version
 does not know the restriction on a relay key and honours the role in the key's grant (`recruiter`
 in the example above), so the key could read and change candidates there.
 
