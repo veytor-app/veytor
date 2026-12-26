@@ -733,7 +733,7 @@ async function switchUnit(page: Page, unitId: string) {
   await page.getByTestId(`business-unit-option-${unitId}`).click();
 }
 
-scenario("runs a search only in the business unit it was accepted in", async ({ page, appLocale }) => {
+scenario("runs a search only in the business unit it was accepted in", async ({ page, appLocale }, testInfo) => {
   const [first] = me.business_units;
   if (!first) {
     throw new Error("no fixture unit");
@@ -767,6 +767,7 @@ scenario("runs a search only in the business unit it was accepted in", async ({ 
 
   await switchUnit(page, kmUnit);
   await expectNotRun(named);
+  await page.screenshot({ path: testInfo.outputPath("talent-pool-other-unit.png"), fullPage: true });
 
   await switchUnit(page, ids.businessUnit);
   await expect(page.getByTestId("talent-chip-location")).toContainText("30 mi");
