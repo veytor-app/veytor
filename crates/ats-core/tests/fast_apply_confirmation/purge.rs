@@ -1,5 +1,6 @@
 //! The purge of expired submissions (§5.7), on the injectable clock.
 
+use ats_core::auth::cleanup;
 use ats_core::fast_apply::purge;
 
 use super::*;
@@ -65,6 +66,94 @@ async fn a_confirmed_submission_and_one_that_is_held_stay() {
 
     assert_eq!(fixture.count("application_submissions").await, 1);
     assert_eq!(fixture.count("candidate_documents").await, 1);
+}
+
+/// Makes every `DELETE` on `table` that matches `condition` fail, until [`repair`].
+async fn break_deletes(fixture: &Fixture, table: &str, condition: &str) {
+    fixture
+        .run(
+            "CREATE OR REPLACE FUNCTION test_refuse() RETURNS trigger LANGUAGE plpgsql
+             AS $$ BEGIN RAISE EXCEPTION 'refused by the test'; END $$",
+        )
+        .await;
+    fixture
+        .run(&format!(
+            "CREATE TRIGGER test_refuse BEFORE DELETE ON {table}
+             {condition} EXECUTE FUNCTION test_refuse()"
+        ))
+        .await;
+}
+
+async fn repair(fixture: &Fixture, table: &str) {
+    fixture
+        .run(&format!("DROP TRIGGER test_refuse ON {table}"))
+        .await;
+}
+
+#[tokio::test]
+async fn an_earlier_purge_that_keeps_failing_does_not_keep_an_expired_submission() {
+    let fixture = fixture().await;
+    fixture.submit("New Person", 'a').await;
+    fixture.clock.advance(HOUR * 49);
+    fixture
+        .run("ALTER TABLE sso_sign_in_flows RENAME TO sso_flows_moved")
+        .await;
+
+    for _ in 0..2 {
+        let failed = cleanup::purge_expired(&fixture.pool, fixture.clock_now())
+            .await
+            .unwrap_err();
+        assert!(failed.others);
+        assert!(!failed.applications);
+    }
+
+    assert_eq!(fixture.count("application_submissions").await, 0);
+}
+
+#[tokio::test]
+async fn one_organization_that_fails_does_not_keep_the_submissions_of_another() {
+    let fixture = fixture().await;
+    let neighbor = fixture.neighbor().await;
+    fixture.submit("New Person", 'a').await;
+    neighbor.submit("Other Person", 'b').await;
+    fixture.clock.advance(HOUR * 49);
+    neighbor.clock.advance(HOUR * 49);
+    // The purge takes organizations in ID order: break the first one.
+    let first = fixture.org.as_uuid().min(neighbor.org.as_uuid());
+    let condition = format!("FOR EACH ROW WHEN (OLD.organization_id = '{first}')");
+    break_deletes(&fixture, "application_submissions", &condition).await;
+    let left =
+        format!("SELECT count(*) FROM application_submissions WHERE organization_id = '{first}'");
+
+    let failed = cleanup::purge_expired(&fixture.pool, fixture.clock_now())
+        .await
+        .unwrap_err();
+
+    assert!(failed.applications);
+    assert!(!failed.others);
+    assert_eq!(fixture.count("application_submissions").await, 1);
+    assert_eq!(fixture.scalar::<i64>(&left).await, 1);
+
+    repair(&fixture, "application_submissions").await;
+    assert_eq!(fixture.purge().await, 1);
+    assert_eq!(fixture.count("application_submissions").await, 0);
+}
+
+#[tokio::test]
+async fn a_failed_delete_of_ended_records_does_not_keep_an_expired_submission() {
+    let fixture = fixture().await;
+    fixture.submit("New Person", 'a').await;
+    fixture.clock.advance(HOUR * 73);
+    break_deletes(&fixture, "confirmation_email_windows", "FOR EACH STATEMENT").await;
+
+    assert!(
+        purge::expired(&fixture.pool, fixture.clock_now())
+            .await
+            .is_err()
+    );
+
+    assert_eq!(fixture.count("application_submissions").await, 0);
+    assert_eq!(fixture.count("confirmation_email_days").await, 0);
 }
 
 /// Two replicas whose batches name the same two jobs in opposite orders: the drop counters are

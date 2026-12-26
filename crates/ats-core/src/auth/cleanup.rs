@@ -26,23 +26,68 @@ pub struct PurgeReport {
     pub identity: crate::identity::cleanup::PurgeReport,
 }
 
+/// At least one purge of [`purge_expired`] failed. The others ran.
+#[derive(Debug, thiserror::Error)]
+#[error("an expiry purge failed")]
+pub struct PurgeFailed {
+    /// [`crate::fast_apply::purge::expired`] failed.
+    pub applications: bool,
+    /// Any other purge failed.
+    pub others: bool,
+    /// The first failure.
+    #[source]
+    pub source: DbError,
+}
+
 /// System scope: deletes every session that expired, every password reset token that expired
 /// or was used, every login or reset throttling window that ended before `now` (the portal link
 /// counters share the reset windows), every portal link that expired or was used, and every
 /// portal session that expired, every SSO sign-in flow that expired or was used, and the
 /// phone-proof rows that aged out ([`crate::identity::cleanup::purge_expired`]), and every
 /// expired unconfirmed application ([`crate::fast_apply::purge::expired`]).
-pub async fn purge_expired(pool: &PgPool, now: Timestamp) -> Result<PurgeReport, DbError> {
-    Ok(PurgeReport {
-        sessions: sessions::purge_expired(pool, now).await?,
-        throttle_windows: LoginThrottle::new(pool.clone()).purge_expired(now).await?,
-        reset_tokens: password_reset::purge_expired_tokens(pool, now).await?,
-        reset_windows: ResetThrottle::new(pool.clone()).purge_expired(now).await?,
-        portal_links: crate::portal::links::purge_expired(pool, now).await?,
-        portal_sessions: crate::portal::sessions::purge_expired(pool, now).await?,
-        sso_flows: purge_sso_flows(pool, now).await?,
-        submissions: crate::fast_apply::purge::expired(pool, now).await?,
-        identity: crate::identity::cleanup::purge_expired(pool, now).await?,
+///
+/// Every purge runs, also when an earlier one failed.
+pub async fn purge_expired(pool: &PgPool, now: Timestamp) -> Result<PurgeReport, PurgeFailed> {
+    let sessions = sessions::purge_expired(pool, now).await;
+    let throttle_windows = LoginThrottle::new(pool.clone()).purge_expired(now).await;
+    let reset_tokens = password_reset::purge_expired_tokens(pool, now).await;
+    let reset_windows = ResetThrottle::new(pool.clone()).purge_expired(now).await;
+    let portal_links = crate::portal::links::purge_expired(pool, now).await;
+    let portal_sessions = crate::portal::sessions::purge_expired(pool, now).await;
+    let sso_flows = purge_sso_flows(pool, now).await;
+    let submissions = crate::fast_apply::purge::expired(pool, now).await;
+    let identity = crate::identity::cleanup::purge_expired(pool, now).await;
+
+    let applications_failed = submissions.is_err();
+    let others_failed = [
+        &sessions,
+        &throttle_windows,
+        &reset_tokens,
+        &reset_windows,
+        &portal_links,
+        &portal_sessions,
+        &sso_flows,
+    ]
+    .iter()
+    .any(|purge| purge.is_err())
+        || identity.is_err();
+    let report = || -> Result<PurgeReport, DbError> {
+        Ok(PurgeReport {
+            sessions: sessions?,
+            throttle_windows: throttle_windows?,
+            reset_tokens: reset_tokens?,
+            reset_windows: reset_windows?,
+            portal_links: portal_links?,
+            portal_sessions: portal_sessions?,
+            sso_flows: sso_flows?,
+            submissions: submissions?,
+            identity: identity?,
+        })
+    };
+    report().map_err(|source| PurgeFailed {
+        applications: applications_failed,
+        others: others_failed,
+        source,
     })
 }
 

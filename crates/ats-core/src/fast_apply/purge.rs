@@ -19,7 +19,8 @@ use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 const BATCH: i64 = 50;
 
 const ORGANIZATIONS: &str = "SELECT DISTINCT organization_id FROM application_submissions
-WHERE confirmed_at IS NULL AND created_at <= to_timestamp($1::float8 / 1000000)";
+WHERE confirmed_at IS NULL AND created_at <= to_timestamp($1::float8 / 1000000)
+ORDER BY organization_id";
 
 /// A submission that a confirmation or an erasure holds is left for the next run.
 const EXPIRED: &str = "SELECT id, business_unit_id, job_id FROM application_submissions
@@ -38,33 +39,57 @@ const ENDED: [&str; 3] = [
 ];
 
 /// System scope: deletes what expired before `now`. Returns how many submissions it deleted.
+///
+/// A failure does not stop the rest: each statement of [`ENDED`] has its own transaction, and an
+/// organization whose batch fails is left for the next run while the others go on. The first
+/// failure is returned at the end.
 pub async fn expired(pool: &PgPool, now: Timestamp) -> Result<u64, DbError> {
     let oldest = now.checked_sub(CONFIRMABLE_FOR).unwrap_or(Timestamp::MIN);
+    let mut failure = None;
+    for statement in ENDED {
+        if let Err(error) = ended(pool, statement, now).await {
+            failure.get_or_insert(error);
+        }
+    }
     let mut system = SystemTx::begin(pool).await?;
     let organizations: Vec<Uuid> = sqlx::query_scalar(ORGANIZATIONS)
         .bind(micros(oldest))
         .fetch_all(system.conn())
         .await?;
-    for statement in ENDED {
-        sqlx::query(statement)
-            .bind(micros(now))
-            .execute(system.conn())
-            .await?;
-    }
     system.commit().await?;
 
     let mut deleted = 0;
     for organization in organizations {
         let scope = TenantScope::new(OrganizationId::from_uuid(organization));
         loop {
-            let batch = batch(pool, &scope, oldest, now).await?;
-            deleted += batch;
-            if batch < BATCH.unsigned_abs() {
-                break;
+            match batch(pool, &scope, oldest, now).await {
+                Ok(batch) => {
+                    deleted += batch;
+                    if batch < BATCH.unsigned_abs() {
+                        break;
+                    }
+                }
+                Err(error) => {
+                    failure.get_or_insert(error);
+                    break;
+                }
             }
         }
     }
-    Ok(deleted)
+    match failure {
+        None => Ok(deleted),
+        Some(error) => Err(error),
+    }
+}
+
+async fn ended(pool: &PgPool, statement: &'static str, now: Timestamp) -> Result<(), DbError> {
+    let mut system = SystemTx::begin(pool).await?;
+    sqlx::query(statement)
+        .bind(micros(now))
+        .execute(system.conn())
+        .await?;
+    system.commit().await?;
+    Ok(())
 }
 
 async fn batch(

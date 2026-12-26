@@ -325,6 +325,48 @@ fn the_step_error_is_fixed_text() {
     );
 }
 
+/// The answer to a person says that an unconfirmed application is deleted within 72 hours. It can
+/// be confirmed for 48, so the purge must run at least once in each following 24 hours.
+#[test]
+fn the_purge_runs_more_than_once_a_day() {
+    let schedule: underway::ZonedSchedule = PURGE_RATE_WINDOWS_SCHEDULE.parse().unwrap();
+    // More runs than one day holds at this interval.
+    let runs: Vec<Timestamp> = schedule
+        .iter()
+        .take(200)
+        .map(|run| run.timestamp())
+        .collect();
+    for pair in runs.windows(2) {
+        assert!(pair[1].duration_since(pair[0]).as_hours() < 24);
+    }
+}
+
+/// A failed application purge is named in the step error, alone and beside another failure.
+#[tokio::test]
+async fn a_failed_application_purge_is_named() {
+    let test_db = TestDatabase::create().await;
+    let pool = db::connect(&test_db.settings()).await.expect("connect");
+    db::migrate(&pool).await.expect("migrate");
+    let clock = ManualClock::new(at("22:29:00"));
+
+    rename(&pool, "confirmation_email_days", "email_days_moved").await;
+    let error = purge_expired(&pool, &clock).await.unwrap_err();
+    assert_eq!(error, PurgeExpiredFailed::Applications);
+    assert_eq!(
+        error.to_string(),
+        "purging expired applications and confirmation records failed"
+    );
+
+    rename(&pool, "sso_sign_in_flows", "sso_flows_moved").await;
+    assert_eq!(
+        purge_expired(&pool, &clock).await,
+        Err(PurgeExpiredFailed::PurgeAndApplications(Box::new(
+            PurgeExpiredFailed::AuthExpiry
+        )))
+    );
+    pool.close().await;
+}
+
 #[tokio::test]
 async fn periodic_maintenance_interrupts_abandoned_architect_calls() {
     use ats_core::{
