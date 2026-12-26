@@ -263,6 +263,10 @@ struct Plan {
     job_id: Uuid,
     job: JobFacts,
     configuration: EmbeddingConfiguration,
+    /// The run is a re-score: it scores from stored vectors and never calls the provider.
+    vectors_only: bool,
+    /// The stored key cannot be used, so nothing may be handed off to a full evaluation.
+    unusable: bool,
     /// The stored evaluation, whose revision is the value of the compare-and-set.
     stored: Option<Evaluation>,
     /// The scoring parse and its grant.
@@ -471,7 +475,7 @@ impl FitJobs {
             unit: BusinessUnitId::from_uuid(input.business_unit_id),
             application: input.application_id,
         };
-        let Some(plan) = self.check(target).await? else {
+        let Some(plan) = self.check(target, false).await? else {
             return Ok(());
         };
         let request_id = Uuid::new_v4().to_string();
@@ -594,14 +598,15 @@ impl FitJobs {
 
     /// `rescore_application_fit_job` (§6.8): the score of a stored evaluation under the settings
     /// of now, from its stored vectors and with no provider call. An evaluation of other
-    /// evidence, or one that lacks a vector, is evaluated in full instead.
+    /// evidence, or one that lacks a vector, is evaluated in full instead. A key that cannot be
+    /// used leaves such an evaluation as it is.
     pub async fn rescore(&self, input: EvaluateFitInput) -> Result<(), Retry> {
         let target = Target {
             organization: OrganizationId::from_uuid(input.organization_id),
             unit: BusinessUnitId::from_uuid(input.business_unit_id),
             application: input.application_id,
         };
-        let Some(plan) = self.check(target).await? else {
+        let Some(plan) = self.check(target, true).await? else {
             return Ok(());
         };
         // Removed since the fan-out read it: what removed it asks for a new one.
@@ -611,10 +616,10 @@ impl FitJobs {
         let same_evidence = plan.evidence == (stored.resume_parse_id, stored.consent_grant_id)
             && stored.criteria_digest == plan.job.criteria_digest;
         if !same_evidence {
-            return self.hand_off(target, &plan.job).await;
+            return self.hand_off(target, &plan).await;
         }
         if !plan.missing.is_empty() {
-            return self.hand_off(target, &plan.job).await;
+            return self.hand_off(target, &plan).await;
         }
         let Some(scoring) = self.authorize(target, &plan, false).await? else {
             return Ok(());
@@ -624,7 +629,7 @@ impl FitJobs {
             .iter()
             .any(|skill| !scoring.reused.contains_key(&skill_index(skill)))
         {
-            return self.hand_off(target, &plan.job).await;
+            return self.hand_off(target, &plan).await;
         }
         let call = Call {
             target,
@@ -639,8 +644,8 @@ impl FitJobs {
 
     /// Asks for a full evaluation of the application. While the job is not open this asks for
     /// nothing, since an evaluation can call the provider: the next opening asks.
-    async fn hand_off(&self, target: Target, job: &JobFacts) -> Result<(), Retry> {
-        if !job.open {
+    async fn hand_off(&self, target: Target, plan: &Plan) -> Result<(), Retry> {
+        if !plan.job.open || plan.unusable {
             return Ok(());
         }
         let mut tx = self.begin(target.organization).await?;
@@ -649,8 +654,9 @@ impl FitJobs {
         Ok(())
     }
 
-    /// The cheap check, which locks nothing and calls no provider.
-    async fn check(&self, target: Target) -> Result<Option<Plan>, Retry> {
+    /// The cheap check, which locks nothing and calls no provider. A key that cannot be used
+    /// ends the run, unless it scores from stored vectors only.
+    async fn check(&self, target: Target, vectors_only: bool) -> Result<Option<Plan>, Retry> {
         let mut tx = self.begin(target.organization).await?;
         let now = self.clock.now();
         let Some(subject) = subject(&mut tx, &self.keys, &target, now).await? else {
@@ -692,8 +698,10 @@ impl FitJobs {
             tx.commit().await?;
             return Ok(None);
         }
-        let EmbeddingSupport::Configured(configuration) = support else {
-            return Ok(None);
+        let (configuration, unusable) = match support {
+            EmbeddingSupport::Configured(configuration) => (configuration, false),
+            EmbeddingSupport::Unusable(configuration) if vectors_only => (configuration, true),
+            _ => return Ok(None),
         };
 
         let rows = sqlx::query(&tenant_sql(CRITERION_VECTORS))
@@ -739,6 +747,8 @@ impl FitJobs {
             job_id: subject.job,
             job,
             configuration,
+            vectors_only,
+            unusable,
             stored: evaluation,
             evidence,
             reused,
@@ -924,6 +934,8 @@ impl FitJobs {
             .embedding_support(&mut tx, true)
             .await
             .map_err(|_| DbError::Query("the embedding configuration cannot be read".into()))?;
+        // A re-score under a key that cannot be used asks for no full evaluation.
+        let hand_off = !(plan.vectors_only && matches!(support, EmbeddingSupport::Unusable(_)));
         let dispatched = end.dispatched();
         if dispatched && !claim(&mut tx, call.target, &call.attempt_key, now).await? {
             return Ok(());
@@ -936,19 +948,23 @@ impl FitJobs {
                 self.discard(&mut tx, call, end, Some(proof.as_ref()), now)
                     .await?;
                 // Under a newer grant the purge parses the resume again; this asks too.
-                if proof.is_some() {
+                if proof.is_some() && hand_off {
                     self.ask_again(&mut tx, target).await?;
                 }
             }
             End::ConsentChanged { .. } => {
                 self.discard(&mut tx, call, end, Some(proof.as_ref()), now)
                     .await?;
-                self.ask_again(&mut tx, target).await?;
+                if hand_off {
+                    self.ask_again(&mut tx, target).await?;
+                }
             }
             End::Failed { .. } => self.discard(&mut tx, call, end, None, now).await?,
             End::Superseded { .. } => {
                 self.discard(&mut tx, call, end, None, now).await?;
-                self.ask_again(&mut tx, target).await?;
+                if hand_off {
+                    self.ask_again(&mut tx, target).await?;
+                }
             }
             End::Vectors(embeddings) => {
                 let proof = same_grant.expect("checked above");
@@ -971,14 +987,18 @@ impl FitJobs {
                     }
                     Stored::Superseded => {
                         self.discard(&mut tx, call, end, None, now).await?;
-                        self.ask_again(&mut tx, target).await?;
+                        if hand_off {
+                            self.ask_again(&mut tx, target).await?;
+                        }
                     }
                     // Outside the savepoint: the next run finds no vector of the old space and
                     // embeds everything in one, so it cannot end here again.
                     Stored::StaleCache(current) => {
                         drop_vectors(&mut tx, call, current.as_deref()).await?;
                         self.discard(&mut tx, call, end, None, now).await?;
-                        self.ask_again(&mut tx, target).await?;
+                        if hand_off {
+                            self.ask_again(&mut tx, target).await?;
+                        }
                     }
                     // Asking again would pay again for a provider that does not settle.
                     Stored::Disagreement => {
@@ -1097,8 +1117,10 @@ impl FitJobs {
             scoring,
             ..
         } = call;
-        let EmbeddingSupport::Configured(configuration) = support else {
-            return Ok(Stored::Superseded);
+        let configuration = match support {
+            EmbeddingSupport::Configured(configuration) => configuration,
+            EmbeddingSupport::Unusable(configuration) if plan.vectors_only => configuration,
+            _ => return Ok(Stored::Superseded),
         };
         let grant = proof.consent_id().as_uuid();
         let parse = subject(tx, &self.keys, target, now)
