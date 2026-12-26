@@ -46,7 +46,7 @@ fn reduced(text: &str) -> String {
         .to_owned()
 }
 
-/// The guardrail's findings on one field, those both languages report listed once.
+/// The guardrail's findings on one field, those both languages or readings report listed once.
 ///
 /// [`canonical_text`] removes the white space controls vertical tab, form feed and next line,
 /// which joins the words around them, while the guardrail reads them as white space. A field
@@ -68,16 +68,31 @@ fn check(text: &str, country: CountryCode, pointer: &str) -> Vec<Finding> {
                 found.excerpt = utf16_slice(text, found.start, found.end);
             }
             finding.pointer = pointer.to_owned();
-            let span = |f: &Finding| f.text.as_ref().map(|t| (t.start, t.end));
-            let listed = findings
-                .iter()
-                .any(|f| f.rule_id == finding.rule_id && span(f) == span(&finding));
-            if !listed {
-                findings.push(finding);
-            }
+            list_once(&mut findings, finding);
         }
     }
     findings
+}
+
+/// Adds `finding` unless its rule already holds a place that overlaps and is as long; the
+/// longer of two overlapping places stays. A second reading can end a phrase later, on the
+/// control character it replaced.
+fn list_once(findings: &mut Vec<Finding>, finding: Finding) {
+    let span = |f: &Finding| f.text.as_ref().map_or((0, 0), |t| (t.start, t.end));
+    let (start, end) = span(&finding);
+    let overlapping = findings.iter().position(|listed| {
+        let (from, to) = span(listed);
+        listed.rule_id == finding.rule_id && start < to && from < end
+    });
+    match overlapping {
+        None => findings.push(finding),
+        Some(at) => {
+            let (from, to) = span(&findings[at]);
+            if end - start > to - from {
+                findings[at] = finding;
+            }
+        }
+    }
 }
 
 /// The characters of `text` between two UTF-16 offsets.
@@ -286,6 +301,22 @@ mod tests {
                 found,
                 "a finding of both languages is listed once"
             );
+        }
+    }
+
+    /// The second reading adds the hidden character to the end of the phrase.
+    #[test]
+    fn a_control_right_after_a_blocked_phrase_lists_each_rule_once() {
+        for c in ['\u{B}', '\u{C}', '\u{85}'] {
+            let text = format!("male only{c} developer");
+            let Err(Refusal::Blocked(findings)) = screen(&text, &[], br()) else {
+                panic!("accepted: {c:?}");
+            };
+            let mut rules: Vec<_> = findings.iter().map(|f| f.rule_id).collect();
+            let found = rules.len();
+            rules.sort_unstable();
+            rules.dedup();
+            assert_eq!(rules.len(), found, "{c:?}: {findings:?}");
         }
     }
 
