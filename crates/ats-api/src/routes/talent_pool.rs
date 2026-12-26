@@ -408,8 +408,18 @@ fn result(
 
 fn item(masker: &PersonMasker<'_>, unit: DistanceUnit, hit: Hit) -> TalentSearchItem {
     // A viewer who may not see where a candidate lives is a restricted one (spec §7.4): no
-    // skills, distance or preferences reach them.
+    // skills or distance reach them. Preferences follow their own field, as on the candidate.
     let restricted = !masker.reveals(PiiField::PostalAddress);
+    let preferences_hidden = !masker.reveals(PiiField::JobPreferences);
+    let masked_fields = [
+        ("matched_skills", restricted),
+        ("distance", restricted),
+        ("preferences", preferences_hidden),
+    ]
+    .into_iter()
+    .filter(|(_, hidden)| *hidden)
+    .map(|(member, _)| member.to_owned())
+    .collect();
     let justification = hit.justification;
     let distance = justification
         .distance(unit)
@@ -456,17 +466,11 @@ fn item(masker: &PersonMasker<'_>, unit: DistanceUnit, hit: Hit) -> TalentSearch
             }),
             experience_years: justification.experience_years,
             distance,
-            preferences: (!restricted).then(|| TalentPreferences {
+            preferences: (!preferences_hidden).then(|| TalentPreferences {
                 pay: stated(justification.pay_stated),
                 contract_type: stated(justification.contract_type_stated),
             }),
-            masked_fields: if restricted {
-                ["matched_skills", "distance", "preferences"]
-                    .map(str::to_owned)
-                    .to_vec()
-            } else {
-                Vec::new()
-            },
+            masked_fields,
         },
     }
 }
