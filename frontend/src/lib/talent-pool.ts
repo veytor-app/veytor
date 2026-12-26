@@ -164,6 +164,33 @@ export function lookupTalent(businessUnitId: string, key: string, client: ApiCli
   });
 }
 
+/** A finding to show, with the words it names. */
+export type FindingGroup = { finding: TalentFinding; words: string[] };
+
+/**
+ * The server reports one finding per word for sex or age, and repeats a word it finds in both the
+ * query and the text matched by meaning. They share one note, which names each word once.
+ */
+export function groupFindings(findings: TalentFinding[]): FindingGroup[] {
+  const groups: FindingGroup[] = [];
+  let protectedTerms: FindingGroup | undefined;
+  for (const finding of findings) {
+    if (finding.rule_id !== "talent_search.protected_term") {
+      groups.push({ finding, words: [] });
+      continue;
+    }
+    if (!protectedTerms) {
+      protectedTerms = { finding, words: [] };
+      groups.push(protectedTerms);
+    }
+    const word = finding.excerpt;
+    if (word && !protectedTerms.words.some((other) => other.toLowerCase() === word.toLowerCase())) {
+      protectedTerms.words.push(word);
+    }
+  }
+  return groups;
+}
+
 /** The submitted text a refused request's pointer names. */
 export function submittedText(request: { query: string } | SearchState, pointer: string): string | undefined {
   if ("query" in request) {

@@ -525,6 +525,7 @@
           }
         },
         "talent_search": {
+          "protected_term": "A busca não classifica por palavras sobre sexo ou idade, porque classificar pessoas por elas pode ser discriminação.",
           "experience_cap": "Um limite máximo de experiência pode funcionar como filtro de idade.",
           "country_without_place": "Um país sem localidade pode filtrar por nacionalidade."
         }
@@ -3093,6 +3094,7 @@
     "clear": "Limpar",
     "removeChip": "Remover filtro: {{name}}",
     "findingSource": "(de “{{source}}”)",
+    "findingWords": "Palavras:",
     "unparsed": "Não usado como filtro:",
     "notes": {
       "contract_type_unknown": "Um tipo de contrato não foi reconhecido e ficou de fora.",

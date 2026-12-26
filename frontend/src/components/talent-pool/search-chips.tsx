@@ -18,6 +18,8 @@ import {
   chipHasPointer,
   chipKey,
   chipRefs,
+  type FindingGroup,
+  groupFindings,
   QUERY_MAX_LENGTH,
   type SearchState,
   type TalentFinding,
@@ -61,8 +63,19 @@ export function SearchChips({
     const source = finding.source_text ?? (finding.rule_id.endsWith("country_without_place") ? countrySource : "");
     return source ? `${message} ${t("talentPool.findingSource", { source })}` : message;
   };
-  const findingsOf = (chip: ChipRef) => findings.filter((finding) => chipHasPointer(chip, finding.pointer));
-  const others = findings.filter((finding) => !chips.some((chip) => chipHasPointer(chip, finding.pointer)));
+  const findingsOf = (chip: ChipRef) =>
+    groupFindings(findings.filter((finding) => chipHasPointer(chip, finding.pointer)));
+  const others = groupFindings(
+    findings.filter((finding) => !chips.some((chip) => chipHasPointer(chip, finding.pointer))),
+  );
+  const note = ({ finding, words }: FindingGroup) => (
+    <FindingNote
+      key={`${finding.pointer}:${finding.rule_id}:${finding.start}`}
+      text={findingText(finding)}
+      rule={finding.rule_id}
+      words={words}
+    />
+  );
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -124,17 +137,13 @@ export function SearchChips({
                     <X size={16} strokeWidth={1.75} aria-hidden="true" />
                   </Button>
                 </span>
-                {findingsOf(chip).map((finding) => (
-                  <FindingNote key={finding.rule_id} text={findingText(finding)} rule={finding.rule_id} />
-                ))}
+                {findingsOf(chip).map(note)}
               </li>
             );
           })}
         </ul>
       ) : null}
-      {others.map((finding) => (
-        <FindingNote key={`${finding.pointer}:${finding.rule_id}`} text={findingText(finding)} rule={finding.rule_id} />
-      ))}
+      {others.map(note)}
       {unparsed.length > 0 ? (
         <p className="text-muted-foreground text-xs" data-testid="talent-unparsed">
           {t("talentPool.unparsed")} <span {...USER_CONTENT}>{unparsed.join(" · ")}</span>
@@ -149,11 +158,20 @@ export function SearchChips({
   );
 }
 
-function FindingNote({ text, rule }: { text: string; rule: string }) {
+function FindingNote({ text, rule, words }: { text: string; rule: string; words: string[] }) {
+  const { t } = useTranslation();
   return (
     <p className="text-muted-foreground flex max-w-80 items-start gap-1 text-xs" data-testid={`talent-finding-${rule}`}>
       <TriangleAlert size={16} strokeWidth={1.75} aria-hidden="true" className="text-warning shrink-0" />
-      <span>{text}</span>
+      <span>
+        {text}
+        {words.length > 0 ? (
+          <>
+            {" "}
+            {t("talentPool.findingWords")} <span {...USER_CONTENT}>{words.join(" · ")}</span>
+          </>
+        ) : null}
+      </span>
     </p>
   );
 }

@@ -125,6 +125,83 @@ scenario("reads a search as chips, edits them, and reloads without a translation
   }
 });
 
+const protectedTerm = (word: string, pointer: string, start: number): Schema["TalentSearchFinding"] => ({
+  rule_id: "talent_search.protected_term",
+  code: "talent_search.protected_term",
+  severity: "warn",
+  category: word.toLowerCase() === "jovem" ? "age" : "sex_or_gender",
+  pointer,
+  start,
+  end: start + word.length,
+  excerpt: word,
+});
+
+scenario("says once which words for sex or age do not rank the search", async ({ page, appLocale }) => {
+  await open(page, appLocale);
+  await page.route("**/talent-pool/natural-search", (route) =>
+    route.fulfill({
+      json: {
+        interpretation: {
+          semantic_text: "male jovem engineer",
+          filter: { skills: [{ name: "female founders" }] },
+          unparsed: [],
+          notes: [],
+        },
+        result: {
+          ...talentSearchFixture,
+          findings: [
+            protectedTerm("Male", "/query", 0),
+            protectedTerm("jovem", "/query", 5),
+            protectedTerm("male", "/semantic_text", 0),
+            protectedTerm("jovem", "/semantic_text", 5),
+            protectedTerm("female", "/filter/skills/0/name", 0),
+          ],
+        },
+      },
+    }),
+  );
+  await search(page, "Male jovem engineer");
+
+  const message = translate(appLocale, "jobs.workflow.rules.talent_search.protected_term");
+  const words = translate(appLocale, "talentPool.findingWords");
+  const testId = "talent-finding-talent_search.protected_term";
+  const chip = page.getByTestId("talent-chip-skill-0");
+  await expect(chip.getByTestId(testId)).toHaveText(`${message} ${words} female`);
+  await expect(page.getByTestId(testId)).toHaveCount(2);
+  await expect(page.getByTestId(testId).last()).toHaveText(`${message} ${words} Male · jovem`);
+});
+
+scenario("marks the word when words for sex or age are the whole search", async ({ page, appLocale }) => {
+  await open(page, appLocale);
+  await page.route("**/talent-pool/natural-search", (route) =>
+    route.fulfill({
+      status: 422,
+      contentType: "application/problem+json",
+      json: {
+        type: "https://example.test/problems/validation-failed",
+        title: "validation-failed",
+        status: 422,
+        errors: [
+          {
+            pointer: "/query",
+            message: "Remove the blocked words.",
+            code: "talent_search.query_blocked",
+            rule_id: "talent_search.protected_term",
+            start: 0,
+            end: 5,
+          },
+        ],
+      },
+    }),
+  );
+  await search(page, "jovem");
+  await expect(page.getByTestId("talent-blocked")).toBeVisible();
+  await expect(page.getByTestId("talent-run-0").locator("mark")).toHaveText("jovem");
+  await expect(page.getByTestId("talent-run-0")).toContainText(
+    translate(appLocale, "jobs.workflow.rules.talent_search.protected_term"),
+  );
+});
+
 scenario("marks a contact key, and looks keys up without touching the URL", async ({ page, appLocale }) => {
   const requests = record(page);
   await open(page, appLocale);

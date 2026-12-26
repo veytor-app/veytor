@@ -525,6 +525,7 @@
           }
         },
         "talent_search": {
+          "protected_term": "The search does not rank by words for sex or age, because ranking people by them can be discrimination.",
           "experience_cap": "An upper limit on experience can work as an age filter.",
           "country_without_place": "A country with no place can filter by nationality."
         }
@@ -3093,6 +3094,7 @@
     "clear": "Clear",
     "removeChip": "Remove filter: {{name}}",
     "findingSource": "(from “{{source}}”)",
+    "findingWords": "Words:",
     "unparsed": "Not used as a filter:",
     "notes": {
       "contract_type_unknown": "A contract type was not recognized and was left out.",
