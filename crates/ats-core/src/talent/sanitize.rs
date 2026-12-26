@@ -157,10 +157,49 @@ fn in_handle(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '-' | '_' | '%')
 }
 
+/// The query or fragment end that the path runs before it share, read once.
+#[derive(Default)]
+struct UrlTail {
+    end: usize,
+    /// Where a URL that ends here stops, without its trailing punctuation.
+    url_end: usize,
+    /// The last `://` and the last control character a normalizer would see after a path.
+    last_scheme: Option<usize>,
+    last_control: Option<usize>,
+}
+
+/// The run of path characters that one or more hosts share, read once.
+#[derive(Default)]
+struct PathRun {
+    end: usize,
+    /// Where the URL's part before the query ends, without trailing slashes.
+    head_end: usize,
+    /// The first `in` segment at or after the last host that looked for one.
+    in_segment: Option<Option<usize>>,
+    /// The `in` segment whose handle is already among the fragments.
+    handle_added: Option<usize>,
+}
+
+/// Where the first `in` segment of `path` begins.
+fn in_segment(path: &str) -> Option<usize> {
+    let mut at = 0;
+    for segment in path.split('/') {
+        if segment.eq_ignore_ascii_case("in") {
+            return Some(at);
+        }
+        at += segment.len() + 1;
+    }
+    None
+}
+
+/// Many hosts can share one path and one query, so each end is found once and the work stays
+/// linear in the length of the text.
 pub(super) fn linkedin_urls(text: &str) -> Vec<Contact> {
     const HOST: &str = "linkedin.com/";
     let lower = text.to_ascii_lowercase();
     let mut found = Vec::new();
+    let mut path = PathRun::default();
+    let mut tail = UrlTail::default();
     for (at, _) in lower.match_indices(HOST) {
         // The host's own start: subdomains and a scheme, but not a label glued before.
         let mut from = trailing_start(&text[..at], |c| {
@@ -170,39 +209,88 @@ pub(super) fn linkedin_urls(text: &str) -> Vec<Contact> {
             from = trailing_start(scheme, |c| c.is_ascii_alphabetic());
         }
         let path_from = at + HOST.len();
-        let mut end = path_from
-            + leading_len(&text[path_from..], |c| {
-                in_handle(c) || matches!(c, '/' | '.')
-            });
-        if text[end..].starts_with(['?', '#']) {
-            end += leading_len(&text[end..], |c| {
-                !c.is_whitespace() && !",;|<>()\"'".contains(c)
-            });
+        if path_from > path.end {
+            let path_end = path_from
+                + leading_len(&text[path_from..], |c| {
+                    in_handle(c) || matches!(c, '/' | '.')
+                });
+            let mut end = path_end;
+            if text[end..].starts_with(['?', '#']) {
+                end = if end < tail.end {
+                    tail.end
+                } else {
+                    end + leading_len(&text[end..], |c| {
+                        !c.is_whitespace() && !",;|<>()\"'".contains(c)
+                    })
+                };
+            }
+            if end != tail.end {
+                let url_end = text[..end]
+                    .trim_end_matches(|c: char| !c.is_alphanumeric() && c != '/')
+                    .len();
+                let rest = &text[path_end..url_end.max(path_end)];
+                tail = UrlTail {
+                    end,
+                    url_end,
+                    last_scheme: rest.rfind("://").map(|i| path_end + i),
+                    last_control: rest.rfind(char::is_control).map(|i| path_end + i),
+                };
+            }
+            path = PathRun {
+                end: path_end,
+                head_end: text[..tail.url_end.min(path_end)]
+                    .trim_end_matches('/')
+                    .len(),
+                ..PathRun::default()
+            };
         }
-        let url = text[from..end].trim_end_matches(|c: char| !c.is_alphanumeric() && c != '/');
-        let written = text[path_from..end]
-            .split(['?', '#'])
-            .next()
-            .unwrap_or_default()
-            .split('/')
-            .skip_while(|segment| !segment.eq_ignore_ascii_case("in"))
-            .nth(1)
-            .map(|segment| &segment[..leading_len(segment, in_handle)])
-            .filter(|handle| !handle.is_empty());
-        let with_scheme = if url.contains("://") {
-            url.to_owned()
-        } else {
-            format!("https://{url}")
+
+        // The handle as written: the segment after the first `in` segment.
+        let section = match path.in_segment {
+            Some(section) if section.is_none_or(|section| section >= path_from) => section,
+            _ => {
+                let section = in_segment(&text[path_from..path.end]).map(|i| path_from + i);
+                path.in_segment = Some(section);
+                section
+            }
         };
-        let canonical = normalize_linkedin_url(&with_scheme).ok();
+        let handle = section
+            .and_then(|section| text.get(section + "in/".len()..path.end))
+            .filter(|rest| rest.starts_with(in_handle));
+
+        // The normalizer reads only what is before the query, and a profile path has at most
+        // three segments, so a long path or query is never copied for each of its hosts.
+        let head = &text[from..path.head_end.max(from)];
+        let has_scheme = text[from..at].contains("://");
+        let after = |last: Option<usize>| last.is_some_and(|last| last >= path.end);
+        let canonical = if after(tail.last_control)
+            || (!has_scheme && after(tail.last_scheme))
+            || text[path_from..path.head_end.max(path_from)]
+                .split('/')
+                .nth(3)
+                .is_some()
+        {
+            None
+        } else if has_scheme {
+            normalize_linkedin_url(head).ok()
+        } else {
+            normalize_linkedin_url(&format!("https://{head}")).ok()
+        };
         // A profile URL goes with its handle even when it does not normalize.
-        if written.is_none() && canonical.is_none() {
+        if handle.is_none() && canonical.is_none() {
             continue;
+        }
+        // A handle that several hosts share is one fragment.
+        let written = handle
+            .filter(|_| path.handle_added != section)
+            .map(|rest| &rest[..leading_len(rest, in_handle)]);
+        if written.is_some() {
+            path.handle_added = section;
         }
         // The slug as written too, which a percent-encoded URL spells differently.
         let slug = canonical.as_deref().and_then(|url| url.rsplit('/').next());
         found.push(Contact {
-            range: from..from + url.len(),
+            range: from..tail.url_end,
             fragments: slug.into_iter().chain(written).map(fold).collect(),
         });
     }
@@ -272,6 +360,8 @@ fn without_fragments(text: &str, fragments: &HashSet<String>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use crate::resumes::{ProfileLanguage, ProfilePosition, ProfileSkill};
 
     use super::*;
@@ -399,6 +489,138 @@ mod tests {
             received(),
         );
         assert!(!all(&inputs).contains("silva"));
+    }
+
+    /// [`linkedin_urls`] as it was before it shared path and query ends between hosts: the
+    /// reference for what must be found.
+    fn linkedin_urls_rescanning(text: &str) -> Vec<Contact> {
+        const HOST: &str = "linkedin.com/";
+        let lower = text.to_ascii_lowercase();
+        let mut found = Vec::new();
+        for (at, _) in lower.match_indices(HOST) {
+            let mut from = trailing_start(&text[..at], |c| {
+                c.is_ascii_alphanumeric() || matches!(c, '.' | '-')
+            });
+            if let Some(scheme) = text[..from].strip_suffix("://") {
+                from = trailing_start(scheme, |c| c.is_ascii_alphabetic());
+            }
+            let path_from = at + HOST.len();
+            let mut end = path_from
+                + leading_len(&text[path_from..], |c| {
+                    in_handle(c) || matches!(c, '/' | '.')
+                });
+            if text[end..].starts_with(['?', '#']) {
+                end += leading_len(&text[end..], |c| {
+                    !c.is_whitespace() && !",;|<>()\"'".contains(c)
+                });
+            }
+            let url = text[from..end].trim_end_matches(|c: char| !c.is_alphanumeric() && c != '/');
+            let written = text[path_from..end]
+                .split(['?', '#'])
+                .next()
+                .unwrap_or_default()
+                .split('/')
+                .skip_while(|segment| !segment.eq_ignore_ascii_case("in"))
+                .nth(1)
+                .map(|segment| &segment[..leading_len(segment, in_handle)])
+                .filter(|handle| !handle.is_empty());
+            let with_scheme = if url.contains("://") {
+                url.to_owned()
+            } else {
+                format!("https://{url}")
+            };
+            let canonical = normalize_linkedin_url(&with_scheme).ok();
+            if written.is_none() && canonical.is_none() {
+                continue;
+            }
+            let slug = canonical.as_deref().and_then(|url| url.rsplit('/').next());
+            found.push(Contact {
+                range: from..from + url.len(),
+                fragments: slug.into_iter().chain(written).map(fold).collect(),
+            });
+        }
+        found
+    }
+
+    /// What a text loses to its LinkedIn URLs: every range, and the set of fragments.
+    fn removed(found: Vec<Contact>) -> (Vec<Range<usize>>, HashSet<String>) {
+        let ranges = found.iter().map(|c| c.range.clone()).collect();
+        let fragments = found.into_iter().flat_map(|c| c.fragments).collect();
+        (ranges, fragments)
+    }
+
+    const PIECES: [&str; 40] = [
+        "linkedin.com/",
+        "linkedin.com/",
+        "linkedin.com/in/",
+        "LinkedIn.com/",
+        "www.",
+        "br.",
+        "x",
+        "https://",
+        "http://",
+        "://",
+        "in/",
+        "IN",
+        "/",
+        "//",
+        "janeq",
+        "ab",
+        "pt-br",
+        ".",
+        "-",
+        "_",
+        "%C3%A3",
+        "%",
+        "é",
+        "e\u{301}",
+        "?",
+        "#",
+        "&",
+        "=",
+        ":",
+        "@",
+        "jane@example.test",
+        " ",
+        "\n",
+        "|",
+        ",",
+        "!",
+        "\"",
+        "(",
+        "\u{1}",
+        "\u{85}",
+    ];
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(4096))]
+
+        #[test]
+        fn the_linear_scan_removes_what_the_rescanning_one_did(
+            pieces in proptest::collection::vec(proptest::sample::select(&PIECES[..]), 0..24),
+        ) {
+            let text = pieces.concat();
+            prop_assert_eq!(
+                removed(linkedin_urls(&text)),
+                removed(linkedin_urls_rescanning(&text)),
+                "{:?}", text
+            );
+        }
+    }
+
+    #[test]
+    fn hosts_that_share_a_path_or_a_query_are_scanned_once() {
+        for (start, repeated) in [
+            ("", "linkedin.com/in/x/"),
+            ("", "linkedin.com/x/"),
+            ("linkedin.com/in/x?", "linkedin.com/in/x?"),
+        ] {
+            let text = format!("{start}{}", repeated.repeat(200_000 / repeated.len()));
+            let began = std::time::Instant::now();
+            linkedin_urls(&text);
+            let took = began.elapsed();
+            assert!(took.as_secs() < 10, "{repeated}: {took:?}");
+        }
     }
 
     #[test]

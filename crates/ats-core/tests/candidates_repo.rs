@@ -147,7 +147,7 @@ async fn every_candidate_query_filters_on_the_organization_and_the_unit() {
         tx.commit().await.unwrap();
     }
 
-    // get and get_for_update: only the named candidate of the named unit of the organization.
+    // get and its locking forms: only the named candidate of the named unit of the organization.
     let mut tx = open(w.a).await;
     for (unit, id, found) in [
         (w.a1, w.in_a1, true),
@@ -165,6 +165,14 @@ async fn every_candidate_query_filters_on_the_organization_and_the_unit() {
             locked.map(|c| c.id),
             found.then_some(id),
             "get_for_update {unit} {id}"
+        );
+        let shared = repo::candidates::get_for_share(&mut tx, unit, id)
+            .await
+            .unwrap();
+        assert_eq!(
+            shared.map(|c| c.id),
+            found.then_some(id),
+            "get_for_share {unit} {id}"
         );
         let many = repo::candidates::get_many_for_update(&mut tx, unit, &[id.as_uuid()])
             .await

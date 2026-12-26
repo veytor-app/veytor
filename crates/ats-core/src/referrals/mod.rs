@@ -290,7 +290,116 @@ pub async fn organization_slug(tx: &mut TenantTx) -> Result<String, DbError> {
 
 #[cfg(test)]
 mod tests {
+    use crate::auth::OrgRole;
+    use crate::db;
+    use crate::testing::{self, TestDatabase, pipeline::insert_application};
+
     use super::*;
+
+    /// REL-01: with row-level security open, only the explicit filters keep another
+    /// organization's and another unit's rows out.
+    #[tokio::test]
+    async fn every_referral_query_filters_on_the_organization_and_the_unit() {
+        let database = TestDatabase::create().await;
+        let pool = db::connect(&database.settings()).await.unwrap();
+        db::migrate(&pool).await.unwrap();
+        let (org, first) = testing::create_organization(&pool, "org-a").await;
+        let second = testing::create_business_unit(&pool, org, "second").await;
+        let (other, other_unit) = testing::create_organization(&pool, "org-b").await;
+        let referrer =
+            testing::insert_user(&pool, org, "referrer@example.test", OrgRole::Member, None).await;
+        let now: Timestamp = "2026-01-01T09:00:00Z".parse().unwrap();
+        let mut applications = Vec::new();
+        for (unit, email) in [(first, "one@example.test"), (second, "two@example.test")] {
+            let candidate = testing::insert_candidate(
+                &pool,
+                org,
+                unit,
+                referrer,
+                "Example Candidate",
+                email,
+                now,
+            )
+            .await;
+            applications.push(insert_application(&pool, org, unit, candidate, referrer, now).await);
+        }
+        let jobs: Vec<JobId> = applications
+            .iter()
+            .map(|a| JobId::from_uuid(a.job_id))
+            .collect();
+        testing::system_execute(&pool, "UPDATE jobs SET status = 'open'").await;
+
+        let mut tx = testing::tenant_tx_without_row_level_security(&pool, org).await;
+        let own = create(&mut tx, first, jobs[0], referrer, now)
+            .await
+            .unwrap();
+        let sibling = create(&mut tx, second, jobs[1], referrer, now)
+            .await
+            .unwrap();
+        assert!(matches!(
+            create(&mut tx, first, jobs[1], referrer, now).await,
+            Err(CreateError::NotFound)
+        ));
+        for (application, link) in applications.iter().zip([&own, &sibling]) {
+            sqlx::query(
+                "UPDATE applications SET source = 'referral', referral_link_id = $1 WHERE id = $2",
+            )
+            .bind(link.id.as_uuid())
+            .bind(application.application_id)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        }
+
+        for (unit, link) in [(first, &own), (second, &sibling)] {
+            let listed = list(&mut tx, unit, referrer, None, 10).await.unwrap();
+            let listed: Vec<_> = listed
+                .items
+                .iter()
+                .map(|item| (item.id, item.applications))
+                .collect();
+            assert!(listed == [(link.id, 1)], "the list of {unit}");
+        }
+
+        assert_eq!(
+            resolve(&mut tx, first, jobs[0], &own.code).await.unwrap(),
+            Some(own.id)
+        );
+        assert_eq!(
+            resolve(&mut tx, second, jobs[0], &own.code).await.unwrap(),
+            None
+        );
+        let asked: Vec<Uuid> = applications.iter().map(|a| a.application_id).collect();
+        let named = referrers(&mut tx, first, &asked).await.unwrap();
+        assert_eq!(named.keys().collect::<Vec<_>>(), [&asked[0]]);
+        tx.commit().await.unwrap();
+
+        let mut tx = testing::tenant_tx_without_row_level_security(&pool, other).await;
+        for unit in [first, other_unit] {
+            assert!(
+                list(&mut tx, unit, referrer, None, 10)
+                    .await
+                    .unwrap()
+                    .items
+                    .is_empty()
+            );
+            assert_eq!(
+                resolve(&mut tx, unit, jobs[0], &own.code).await.unwrap(),
+                None
+            );
+            assert!(referrers(&mut tx, unit, &asked).await.unwrap().is_empty());
+        }
+        assert!(matches!(
+            create(&mut tx, first, jobs[0], referrer, now).await,
+            Err(CreateError::NotFound)
+        ));
+        tx.commit().await.unwrap();
+
+        let ran = testing::recorded_queries();
+        for query in QUERIES {
+            assert!(ran.contains(query), "not exercised by this test:\n{query}");
+        }
+    }
 
     #[test]
     fn a_new_code_has_the_stored_form_and_is_not_repeated() {
