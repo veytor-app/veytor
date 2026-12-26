@@ -2643,7 +2643,7 @@
         "confirmFailed": "The decision was not made. Try again.",
         "cancelFailed": "The proposal was not cancelled. Try again.",
         "left": "{{proposal}} is no longer waiting for your confirmation. Check the job to see its state.",
-        "cancelled": "The proposal for “{{name}}” is no longer waiting for a decision.",
+        "noLongerWaiting": "The proposal for “{{name}}” is no longer waiting for a decision.",
         "unknownGate": "This version of the app cannot show this decision, so it cannot be confirmed here. You can cancel the proposal.",
         "notReady": "This job cannot be approved yet. Complete these items on the job:",
         "refusals": {
@@ -2708,6 +2708,7 @@
         "confirm": "Rotate secret"
       },
       "delete": {
+        "dismiss": "Dismiss message",
         "title": "Delete this endpoint?",
         "description": "Its delivery log is deleted, and pending deliveries are never sent.",
         "confirm": "Delete"

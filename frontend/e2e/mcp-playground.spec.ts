@@ -307,7 +307,7 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
       await actOffline(page, cancel, notice, app.t("errors.notSent"));
       await cancel();
       await expect(rows).toHaveCount(2);
-      await expect(notice).toHaveText(app.t("settings.mcp.decisions.cancelled", { name: cancelled.title }));
+      await expect(notice).toHaveText(app.t("settings.mcp.decisions.noLongerWaiting", { name: cancelled.title }));
       // The list is newest first, so the row that took its place is the one before it.
       await expect(row(confirmed.title)).toBeFocused();
       await notice.getByRole("button").click();
@@ -352,14 +352,14 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
       await expect(notReady).toContainText(app.t("settings.mcp.decisions.notReady"));
       await expect(notReady.getByRole("listitem")).toContainText(app.t("jobs.editor.fields.description"));
       await expect(page.getByTestId("mcp-decision-dialog-error")).toHaveCount(0);
-      await page.screenshot({ path: testInfo.outputPath("decision-not-ready.png") });
+      await page.screenshot({ path: testInfo.outputPath("decision-not-ready.png"), animations: "disabled" });
       // On a very short screen the dialog scrolls, and both answers stay reachable.
       await page.setViewportSize({ width: 390, height: 320 });
       for (const button of ["mcp-decision-dialog-confirm", "mcp-decision-dialog-cancel"]) {
         await page.getByTestId(button).scrollIntoViewIfNeeded();
         await expect(page.getByTestId(button)).toBeInViewport({ ratio: 1 });
       }
-      await page.screenshot({ path: testInfo.outputPath("decision-not-ready-short.png") });
+      await page.screenshot({ path: testInfo.outputPath("decision-not-ready-short.png"), animations: "disabled" });
       await page.getByTestId("mcp-decision-dialog-cancel").click();
       await page.setViewportSize({ width: 1440, height: 900 });
     });
@@ -429,11 +429,11 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
       await expect(
         content.getByTestId("mcp-decision-dialog-job-title").locator("~ *").getByTestId("mcp-decision-dialog-comment"),
       ).toHaveCount(1);
-      await page.screenshot({ path: testInfo.outputPath("decision-dialog.png") });
+      await page.screenshot({ path: testInfo.outputPath("decision-dialog.png"), animations: "disabled" });
       for (const width of [1024, 768, 390]) {
         await page.setViewportSize({ width, height: 900 });
         await expect(page.getByTestId("mcp-decision-dialog-confirm")).toBeInViewport();
-        await page.screenshot({ path: testInfo.outputPath(`decision-dialog-${width}.png`) });
+        await page.screenshot({ path: testInfo.outputPath(`decision-dialog-${width}.png`), animations: "disabled" });
       }
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.getByTestId("mcp-decision-dialog-confirm").click();
