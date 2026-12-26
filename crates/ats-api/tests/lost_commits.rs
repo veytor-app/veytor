@@ -6,6 +6,8 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ats_api::app::{AppState, AuthConfig, LayerConfig};
+use ats_api::live::LiveHub;
 use ats_core::ai::clock::{Clock, ManualClock};
 use ats_core::email::{EmailError, EmailSender, OutboundEmail, RecordingEmailSender, SentEmail};
 use ats_core::ids::CandidateId;
@@ -587,7 +589,7 @@ async fn a_sweep_out_of_time_leaves_the_rest_unclaimed_for_the_next_run() {
     let slow = SlowSender {
         inner: p.sender.as_ref(),
         clock: &clock,
-        takes: Duration::from_secs(5 * 60),
+        takes: Duration::from_secs(20),
     };
     let with = Confirmations {
         keys: &keys,
@@ -604,4 +606,91 @@ async fn a_sweep_out_of_time_leaves_the_rest_unclaimed_for_the_next_run() {
     assert_eq!(p.intents().await, ["request_confirmation"]);
     p.sweep(SignedDuration::from_mins(10)).await;
     assert_eq!(p.sender.sent().len(), before + 2);
+}
+
+impl Portal {
+    /// A router of this app and the hub whose shutdown the server signals on `SIGTERM`.
+    fn server(&self) -> (axum::Router, Arc<LiveHub>) {
+        let mut state = AppState::new(self.app.pool.clone(), testing::digest_keys())
+            .with_clock(self.app.clock.clone())
+            .with_auth(AuthConfig {
+                public_origin: Some(common::ORIGIN.to_owned()),
+                ..AuthConfig::default()
+            });
+        state.email = self.app.email.clone();
+        state.background = self.app.background.clone();
+        let hub = state.live.clone();
+        (ats_api::app::router(state, LayerConfig::default()), hub)
+    }
+
+    /// Makes the database refuse every `portal.link_sent` row, counting the refusals.
+    async fn refuse_link_records(&self) {
+        sqlx::raw_sql(
+            "CREATE SEQUENCE refused_link_records;
+             CREATE FUNCTION refuse_link_record() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN PERFORM nextval('refused_link_records'); RAISE EXCEPTION 'refused'; END $$;
+             CREATE TRIGGER refuse_link_record BEFORE INSERT ON audit_logs FOR EACH ROW
+             WHEN (NEW.action = 'portal.link_sent') EXECUTE FUNCTION refuse_link_record();",
+        )
+        .execute(&self.app.pool)
+        .await
+        .unwrap();
+    }
+
+    async fn refused_link_records(&self) -> i64 {
+        sqlx::query_scalar(
+            "SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM refused_link_records",
+        )
+        .fetch_one(&self.app.pool)
+        .await
+        .unwrap()
+    }
+
+    /// Far less than the 63 seconds the retry waits add up to.
+    async fn finish_background_work(&self) {
+        tokio::time::timeout(Duration::from_secs(20), self.app.background.idle())
+            .await
+            .expect("shutdown does not wait for the remaining retries");
+    }
+}
+
+async fn ask_for_a_link(router: &axum::Router) {
+    let body: Value = json!({ "organization_slug": "acme", "email": "ana@example.com" });
+    let request = portal_request("POST", "/v1/portal/links", None, Some(&body), common::PEER);
+    assert_eq!(common::send(router, request).await.status, 202);
+}
+
+#[tokio::test]
+async fn shutdown_ends_the_wait_of_a_refused_link_record_and_leaves_it_to_the_sweep() {
+    let p = portal().await;
+    let (router, hub) = p.server();
+    let before = p.link_rows().await;
+    p.refuse_link_records().await;
+    ask_for_a_link(&router).await;
+    while p.refused_link_records().await == 0 {
+        tokio::task::yield_now().await;
+    }
+
+    hub.shutdown();
+    p.finish_background_work().await;
+
+    // The first attempt, one more on the request, and one more only if a wait had ended first.
+    assert!((2..=3).contains(&p.refused_link_records().await));
+    assert_eq!(p.intents().await, ["sign_in_link"]);
+    p.sweep(SignedDuration::from_hours(1)).await;
+    assert_eq!(p.link_rows().await, [before[0], before[1] + 1]);
+}
+
+#[tokio::test]
+async fn a_link_record_that_begins_after_shutdown_is_tried_once() {
+    let p = portal().await;
+    let (router, hub) = p.server();
+    p.refuse_link_records().await;
+
+    hub.shutdown();
+    ask_for_a_link(&router).await;
+    p.finish_background_work().await;
+
+    assert_eq!(p.refused_link_records().await, 1);
+    assert_eq!(p.intents().await, ["sign_in_link"]);
 }

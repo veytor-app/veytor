@@ -30,10 +30,11 @@ use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 pub const LINK_SEND_UNKNOWN_AFTER: SignedDuration = SignedDuration::from_hours(1);
 /// How long a request's email waits for the call that owes it before the sweep sends it.
 pub const REVIEW_EMAIL_DUE_AFTER: SignedDuration = SignedDuration::from_mins(1);
-/// How long after its start a sweep run of the worker still starts a send. It leaves the job's
-/// time limit room for the last one to reach the provider's timeout.
-pub const SWEEP_SENDS_FOR: SignedDuration = SignedDuration::from_mins(5);
-/// The most intents of one kind one sweep settles.
+/// How long after its start a sweep run of the worker still starts a send. It is shorter than
+/// the provider's timeout, so a slow provider normally costs the every-minute job one run.
+pub const SWEEP_SENDS_FOR: SignedDuration = SignedDuration::from_secs(20);
+/// The most sign-in links one sweep settles, and the most request emails of both kinds
+/// together.
 const SWEEP_BATCH: i64 = 500;
 
 const SIGN_IN_LINK: &str = "sign_in_link";
