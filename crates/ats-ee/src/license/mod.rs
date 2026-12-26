@@ -205,30 +205,36 @@ fn rfc3339(value: &str) -> Result<Timestamp, LicenseError> {
 
 #[cfg(test)]
 mod tests {
-    /// Spec §6.2: the verifier is pure. This file names no network, file, or clock API.
+    /// Spec §6.2: the verifier is pure. The license module's production code, the gate and the
+    /// trusted keys included, names no network, file, or clock API.
     #[test]
     fn the_verifier_names_no_network_file_or_clock_api() {
-        let source = include_str!("mod.rs");
-        let production = source.split("#[cfg(test)]").next().unwrap_or_default();
-        assert!(production.contains("pub fn verify"));
-        for forbidden in [
-            "std::net",
-            "std::fs",
-            "std::env",
-            "std::time",
-            "std::io",
-            "std::process",
-            "tokio",
-            "reqwest",
-            "File::",
-            "Timestamp::now",
-            "Zoned",
-            "SystemTime",
-            "Instant",
-            "Clock",
-            "include_",
+        for (file, source, item) in [
+            ("mod.rs", include_str!("mod.rs"), "pub fn verify"),
+            ("gate.rs", include_str!("gate.rs"), "impl LicenseGate for"),
+            ("keys.rs", include_str!("keys.rs"), "pub fn production"),
         ] {
-            assert!(!production.contains(forbidden), "{forbidden}");
+            let production = source.split("#[cfg(test)]").next().unwrap_or_default();
+            assert!(production.contains(item), "{file}");
+            for forbidden in [
+                "std::net",
+                "std::fs",
+                "std::env",
+                "std::time",
+                "std::io",
+                "std::process",
+                "tokio",
+                "reqwest",
+                "File::",
+                "Timestamp::now",
+                "Zoned",
+                "SystemTime",
+                "Instant",
+                "Clock",
+                "include_",
+            ] {
+                assert!(!production.contains(forbidden), "{file}: {forbidden}");
+            }
         }
     }
 }

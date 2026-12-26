@@ -2036,7 +2036,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Talent pool contract preview. User session only. Requires candidates.pii.read. */
+        /**
+         * Finds the candidate of the talent pool who holds an identity key.
+         * @description Needs a user session and `candidates.pii.read` in the unit. An exact lookup: a part of a key
+         *     finds nothing. A key the caller sees masked finds nothing either. Lookups and searches share
+         *     the limit of 60 per user per minute.
+         */
         post: operations["lookupTalentByKey"];
         delete?: never;
         options?: never;
@@ -19271,6 +19276,15 @@ export interface operations {
                     "application/json": components["schemas"]["TalentKeyLookupResult"];
                 };
             };
+            /** @description Malformed Request: the body is not JSON. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Unauthenticated. */
             401: {
                 headers: {
@@ -19280,7 +19294,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden. */
+            /** @description Forbidden: an API key, or no `candidates.pii.read` in the unit. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -19318,6 +19332,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable: service unavailable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

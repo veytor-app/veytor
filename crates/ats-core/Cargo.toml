@@ -61,6 +61,8 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 ats-core = { path = ".", version = "0.1.0", features = ["test-support"] }
+# The reference searcher of the talent search proofs.
+ats-diff-oracle = { path = "../ats-diff-oracle", version = "0.1.0" }
 # The loopback mock provider server in the contract tests.
 axum = { workspace = true }
 proptest = { workspace = true }

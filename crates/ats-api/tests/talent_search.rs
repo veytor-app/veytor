@@ -518,6 +518,61 @@ async fn a_restricted_viewer_gets_no_contact_no_skills_and_no_distance() {
     assert!(!response.text.contains("linkedin.com") && !response.text.contains("@acme.test"));
 }
 
+/// Hides one field and nothing else.
+#[derive(Debug)]
+struct Hides(PiiField);
+
+impl PiiMasker for Hides {
+    fn mask(
+        &self,
+        _viewer: Viewer<'_>,
+        _business_unit: BusinessUnitId,
+        field: PiiField,
+        value: &str,
+    ) -> FieldView {
+        if field == self.0 {
+            FieldView::Masked
+        } else {
+            FieldView::Visible(value.to_owned())
+        }
+    }
+}
+
+#[tokio::test]
+async fn preferences_follow_their_own_field_and_skills_and_distance_the_address() {
+    let (app, acme) = pool_of(1).await;
+    let mut tx = app.pool.begin().await.expect("begin");
+    system_access(&mut tx).await;
+    sqlx::query(
+        "UPDATE talent_profiles SET country_code = 'US', latitude = 37.78, longitude = -122.41,
+             location_source = 'candidate'",
+    )
+    .execute(&mut *tx)
+    .await
+    .expect("a place");
+    tx.commit().await.expect("commit");
+
+    for (field, withheld) in [
+        (PiiField::JobPreferences, vec!["preferences"]),
+        (PiiField::PostalAddress, vec!["matched_skills", "distance"]),
+    ] {
+        let router = app.router_with_masker(Arc::new(Hides(field)));
+
+        let response = search_on(&router, &acme, placed_body()).await;
+
+        assert_eq!(response.status, 200, "{}", response.text);
+        let justification = &response.json()["items"][0]["justification"];
+        for member in ["matched_skills", "distance", "preferences"] {
+            assert_eq!(
+                justification[member].is_null(),
+                withheld.contains(&member),
+                "{field:?} {member}: {justification}"
+            );
+        }
+        assert_eq!(justification["masked_fields"], json!(withheld), "{field:?}");
+    }
+}
+
 fn placed_body() -> Value {
     json!({
         "semantic_text": "",
