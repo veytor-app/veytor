@@ -166,6 +166,11 @@ async fn a_waiting_request_holds_no_pool_connection_and_is_refused_after_five_se
     );
     tokio::time::pause();
     tokio::time::advance(Duration::from_millis(4_999)).await;
+    // A wait that ended by now woke the request: let it run, so that it shows.
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(gate.places.available_permits(), PLACES - 1, "still waiting");
     assert!(!request.is_finished());
     tokio::time::advance(Duration::from_millis(2)).await;
     let response = request.await.unwrap();

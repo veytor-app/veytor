@@ -74,6 +74,7 @@ async fn saved_with_an_unusable_key(model: &'static str) -> (Scored, Vec<Evaluat
         .expect("the fan-out");
     let children = f.queue.take_rescored_applications();
     assert_eq!(children.len(), 2);
+    assert!(children.iter().all(|child| child.in_bulk));
     (f, children)
 }
 
@@ -394,6 +395,7 @@ async fn a_pass_under_an_unusable_key_charges_only_what_the_stored_vectors_can_s
 
     let (children, evaluations) = pass(&f).await;
     assert_eq!((children.len(), evaluations.len()), (1, 0));
+    assert!(children[0].in_bulk);
     assert_eq!(f.number(SPENT).await, 1);
     run(&f, &children).await;
     assert_eq!(f.number(AT_NEW_SETTINGS).await, 1);
