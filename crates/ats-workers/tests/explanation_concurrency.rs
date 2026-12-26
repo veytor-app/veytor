@@ -14,7 +14,7 @@ use ats_core::ai::{
 use ats_core::auth::OrgRole;
 use ats_core::country_packs::Purpose;
 use ats_core::db;
-use ats_core::fit::job::FitJobs;
+use ats_core::fit::job::{FitJobs, reset_claims};
 use ats_core::ids::{BusinessUnitId, OrganizationId, UserId};
 use ats_core::privacy::consents::ConsentAction;
 use ats_core::queue::{EXPLAIN_FIT_QUEUE, EvaluateFitInput, ExplainFitInput, ResumeQueue};
@@ -190,6 +190,26 @@ async fn listening(pool: &PgPool, workers: usize) {
     .expect("the workers listen");
 }
 
+/// Waits until `tasks` explanation tasks run, on what the database reports.
+async fn running(pool: &PgPool, tasks: i64) {
+    tokio::time::timeout(WAIT, async {
+        while sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM underway.task
+             WHERE task_queue_name = $1 AND state = 'in_progress'",
+        )
+        .bind(EXPLAIN_FIT_QUEUE)
+        .fetch_one(pool)
+        .await
+        .expect("the tasks")
+            < tasks
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the tasks run");
+}
+
 #[tokio::test]
 async fn three_applications_are_explained_at_once_and_a_fourth_waits() {
     assert_eq!(EXPLANATION_CONCURRENCY, 3);
@@ -284,6 +304,119 @@ async fn three_applications_are_explained_at_once_and_a_fourth_waits() {
             format!("{EXPLAIN_FIT_QUEUE}:succeeded")
         );
     }
+    workers.shutdown().await.expect("workers stop");
+    pool.close().await;
+}
+
+/// A request by staff deletes the claim of a call in flight, so only the turns of the worker
+/// keep the task that follows it from paying again.
+#[tokio::test]
+async fn a_second_task_of_an_application_waits_for_the_call_of_the_first() {
+    let database = TestDatabase::create().await;
+    let pool = db::connect(&database.settings()).await.expect("connect");
+    db::migrate(&pool).await.expect("migrate");
+    sqlx::raw_sql(common::DONE_TRIGGER)
+        .execute(&pool)
+        .await
+        .expect("the completion trigger");
+    let mut done = PgListener::connect_with(&pool).await.expect("listener");
+    done.listen(common::DONE_CHANNEL).await.expect("listen");
+
+    let now = Timestamp::now();
+    let clock = Arc::new(ManualClock::new(now).holding(Duration::from_secs(60)));
+    let fake = Arc::new(FakeProvider::new());
+    let gateway = gateway(&pool, fake.clone(), clock.clone());
+    let fit = FitJobs {
+        pool: pool.clone(),
+        keys: testing::digest_keys(),
+        gateway: gateway.clone(),
+        queue: Arc::new(RecordingResumeQueue::default()),
+        clock,
+        lock_timeout: Duration::from_secs(10),
+    };
+    let (org, unit) = testing::create_organization(&pool, "acme").await;
+    let owner = testing::insert_user(&pool, org, "owner@acme.test", OrgRole::Owner, None).await;
+    let held = scored(&fit, org, unit, owner, 0, now).await;
+    let other = scored(&fit, org, unit, owner, 1, now).await;
+    // One more than the calls expected, for the one a second task would make.
+    let calls: Vec<(Arc<Notify>, Arc<Notify>)> = (0..3)
+        .map(|_| {
+            let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+            fake.script(FakeStep::Gated {
+                output: r#"{"items":[]}"#.to_owned(),
+                started: started.clone(),
+                release: release.clone(),
+            });
+            (started, release)
+        })
+        .collect();
+
+    let mut settings = WorkerSettings::new(testing::digest_keys());
+    settings.resumes = Some(ResumeSettings {
+        gateway,
+        extractor: Arc::new(Unused),
+        images: Arc::new(Unused),
+        lock_timeout: Duration::from_secs(10),
+    });
+    let workers = Workers::start_with(pool.clone(), settings)
+        .await
+        .expect("start workers");
+    listening(&pool, workers.jobs().len()).await;
+    let queues = workers.resumes().expect("the resume workers").queues();
+    let mut connection = pool.acquire().await.expect("a connection");
+    queues
+        .explain_fit(&mut connection, &held)
+        .await
+        .expect("enqueue");
+    tokio::time::timeout(WAIT, calls[0].0.notified())
+        .await
+        .expect("the first call starts");
+
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    reset_claims(&mut tx, held.application_id)
+        .await
+        .expect("the request by staff");
+    tx.commit().await.expect("commit");
+    queues
+        .explain_fit(&mut connection, &held)
+        .await
+        .expect("enqueue");
+    running(&pool, 2).await;
+    // The call of another application shows that a task had the time to reach the provider.
+    queues
+        .explain_fit(&mut connection, &other)
+        .await
+        .expect("enqueue");
+    drop(connection);
+    tokio::time::timeout(WAIT, calls[1].0.notified())
+        .await
+        .expect("the call of the other application starts");
+
+    for (_, release) in &calls {
+        release.notify_one();
+    }
+    for _ in 0..3 {
+        assert_eq!(
+            common::done_of(&mut done, EXPLAIN_FIT_QUEUE).await,
+            format!("{EXPLAIN_FIT_QUEUE}:succeeded")
+        );
+    }
+    let requests = fake.requests();
+    let explanations = requests.iter().filter(|r| r.purpose == "fit.explain");
+    assert_eq!(explanations.count(), 2);
+    let mut tx = pool.begin().await.expect("begin");
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .expect("system access");
+    let stored: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM fit_explanations WHERE application_id = $1")
+            .bind(held.application_id)
+            .fetch_one(&mut *tx)
+            .await
+            .expect("the explanations");
+    assert_eq!(stored, 1);
+    tx.commit().await.expect("commit");
     workers.shutdown().await.expect("workers stop");
     pool.close().await;
 }
