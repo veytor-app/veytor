@@ -16,6 +16,7 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use super::audit_budget;
+use super::protected::ProtectedTerm;
 use super::query::{self, KeyInQuery, Refusal, ScreenedQuery};
 use super::query_embedding::{QueryEmbedding, QueryEmbeddings, QueryRequest};
 use super::search::{
@@ -76,7 +77,7 @@ pub struct PayFilter {
 }
 
 impl SearchFilter {
-    fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.skills.is_empty()
             && self.min_years.is_none()
             && self.max_years.is_none()
@@ -111,6 +112,8 @@ pub enum SearchError {
     IdentityKey(Vec<KeyInQuery>),
     #[error("the query holds a blocked phrase")]
     Blocked(Vec<Finding>),
+    #[error("the query holds only words for sex or age")]
+    OnlyProtectedTerms(Vec<ProtectedTerm>),
     #[error("the search has neither text nor a filter")]
     EmptyQuery,
     #[error("the postal code is not known")]
@@ -299,6 +302,8 @@ pub struct Page {
     pub semantic: SemanticUse,
     /// The guardrail's `warn` findings.
     pub warnings: Vec<Finding>,
+    /// The words for sex or age the search did not rank by.
+    pub protected: Vec<ProtectedTerm>,
     pub total: u32,
     pub hits: Vec<Hit>,
     pub next_cursor: Option<String>,
@@ -312,6 +317,9 @@ struct CursorKey {
     candidate: Uuid,
 }
 
+/// The natural-language searches one user may run in a minute.
+pub const NATURAL_SEARCHES_PER_MINUTE: i32 = 20;
+
 /// Counts one search of `actor` in the minute of `now`, or returns how long until it ends. The
 /// lookup by identity key counts here too.
 pub async fn take_search(
@@ -320,14 +328,38 @@ pub async fn take_search(
     actor: Actor,
     now: Timestamp,
 ) -> Result<Result<(), Duration>, DbError> {
+    let scope = b"talent.search.rate:";
+    take_slot(pool, scope, SEARCHES_PER_MINUTE, organization, actor, now).await
+}
+
+/// [`take_search`] for the natural-language search, which spends the unit's LLM budget.
+pub async fn take_natural_search(
+    pool: &PgPool,
+    organization: OrganizationId,
+    actor: Actor,
+    now: Timestamp,
+) -> Result<Result<(), Duration>, DbError> {
+    let scope = b"talent.natural_search.rate:";
+    let limit = NATURAL_SEARCHES_PER_MINUTE;
+    take_slot(pool, scope, limit, organization, actor, now).await
+}
+
+async fn take_slot(
+    pool: &PgPool,
+    scope: &[u8],
+    limit: i32,
+    organization: OrganizationId,
+    actor: Actor,
+    now: Timestamp,
+) -> Result<Result<(), Duration>, DbError> {
     let mut hasher = Sha256::new();
-    hasher.update(b"talent.search.rate:");
+    hasher.update(scope);
     hasher.update(organization.as_uuid().as_bytes());
     hasher.update(actor.kind().as_bytes());
     hasher.update(actor.to_json()["id"].to_string().as_bytes());
     let key: [u8; 32] = hasher.finalize().into();
     let start = window_start_of(now);
-    if take_window(pool, &key, start, SEARCHES_PER_MINUTE).await? {
+    if take_window(pool, &key, start, limit).await? {
         return Ok(Ok(()));
     }
     let end = clock::add(start, Duration::from_secs(60));
@@ -353,6 +385,7 @@ pub struct TalentSearch {
 /// What every attempt of one request shares.
 struct Prepared<'a> {
     request: &'a PageRequest<'a>,
+    kind: TalentSearchKind,
     screened: ScreenedQuery,
     centre: Option<(LatLon, f64)>,
     embedding: Option<QueryEmbedding>,
@@ -367,6 +400,17 @@ impl TalentSearch {
         take_search(&self.pool, request.organization_id, request.actor, now)
             .await?
             .map_err(SearchError::RateLimited)?;
+        self.run(request, TalentSearchKind::Structured).await
+    }
+
+    /// The search after its caller took a rate slot: a natural-language search counts in a
+    /// window of its own ([`take_natural_search`]).
+    pub async fn run(
+        &self,
+        request: PageRequest<'_>,
+        kind: TalentSearchKind,
+    ) -> Result<Page, SearchError> {
+        let now = self.clock.now();
 
         let chips: Vec<&str> = request.filter.skills.iter().map(String::as_str).collect();
         let screened =
@@ -378,6 +422,12 @@ impl TalentSearch {
             })?;
         if request.semantic_text.trim().is_empty() && request.filter.is_empty() {
             return Err(SearchError::EmptyQuery);
+        }
+        if !screened.protected.is_empty()
+            && screened.text_query.is_none()
+            && request.filter.is_empty()
+        {
+            return Err(SearchError::OnlyProtectedTerms(screened.protected));
         }
         let centre = self.centre(request.filter)?;
 
@@ -429,6 +479,7 @@ impl TalentSearch {
 
         let prepared = Prepared {
             request: &request,
+            kind,
             screened,
             centre,
             embedding,
@@ -579,6 +630,7 @@ impl TalentSearch {
         Ok(Some(Page {
             semantic,
             warnings: prepared.screened.warnings.clone(),
+            protected: prepared.screened.protected.clone(),
             total: ranked.total,
             hits,
             next_cursor,
@@ -818,7 +870,7 @@ async fn record(
             actor: request.actor,
             subject: Subject::BusinessUnit(request.business_unit_id),
             event: AuditEvent::TalentPoolSearched {
-                kind: TalentSearchKind::Structured,
+                kind: prepared.kind,
                 total,
                 candidate_ids: hits.iter().map(|hit| hit.candidate_id).collect(),
             },
@@ -830,7 +882,7 @@ async fn record(
 
     let weights = Weights {
         talent_search: Some(TalentSearchWeights {
-            kind: Some(TalentSearchKind::Structured),
+            kind: Some(prepared.kind),
             rrf_k: u32::try_from(RRF_K).ok(),
         }),
         ..Weights::default()
