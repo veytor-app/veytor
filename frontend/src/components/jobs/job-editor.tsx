@@ -102,7 +102,8 @@ export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, wo
       const content = updateJobBody(values, baseline, unconfirmed.current);
       const openings = openingsBody(values, baseline, openingsUnconfirmed.current);
       try {
-        return await saveJob(queryClient, businessUnitId, job.id, content, openings);
+        const saved = await saveJob(queryClient, businessUnitId, job.id, content, openings);
+        return { saved, sentCurrency: content.currency };
       } catch (error) {
         if (error instanceof JobSaveError && error.step === "openings" && isCandidateWriteOutcomeUnknown(error.cause)) {
           openingsUnconfirmed.current = true;
@@ -116,11 +117,11 @@ export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, wo
         throw error;
       }
     },
-    onSuccess: (saved, values) => {
+    onSuccess: ({ saved, sentCurrency }, values) => {
       unconfirmed.current.clear();
       openingsUnconfirmed.current = false;
-      // Without a salary the job body states no currency: the job keeps the one it had.
-      const next = jobFormValues(saved, saved.salary ? unitCurrency : baseline.currency);
+      // Without a salary the job body states no currency: the job has the one sent, or keeps its own.
+      const next = jobFormValues(saved, saved.salary ? unitCurrency : (sentCurrency ?? baseline.currency));
       setBaseline(next);
       form.reset(next);
       setAiApplied(false);
