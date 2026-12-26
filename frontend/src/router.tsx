@@ -4,6 +4,7 @@ import { createRouter } from "@tanstack/react-router";
 import { parseSearch, stringifySearch } from "@/lib/attribution";
 import { createQueryClient } from "@/lib/query-client";
 import { watchSessionExpiry, watchSessionIdentity } from "@/lib/session";
+import { signInRedirect } from "@/lib/talent-pool-pending";
 
 import { routeTree } from "./routeTree.gen";
 
@@ -29,10 +30,10 @@ export function getRouter() {
     watchSessionIdentity(queryClient);
     // AC 6: a session that ends while the app is open sends the user to sign-in, once, with the
     // path they were opening as `redirect`.
-    watchSessionExpiry(queryClient, () => {
+    watchSessionExpiry(queryClient, (ended) => {
       void router.navigate({
         to: "/auth/sign-in",
-        search: { redirect: router.latestLocation.href },
+        search: { redirect: signInRedirect(router.latestLocation, ended.user?.id) },
         replace: true,
       });
     });

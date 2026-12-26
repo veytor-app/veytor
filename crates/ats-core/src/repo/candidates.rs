@@ -384,12 +384,13 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
 
 /// The queries of this module. The REL-01 test runs each of them through this module's
 /// functions and proves they filter on both the organization and the unit.
-pub const UNIT_QUERIES: [&str; 12] = [
+pub const UNIT_QUERIES: [&str; 13] = [
     GET_MANY,
     CONFLICTS_OF,
     GET,
     GET_FOR_UPDATE,
     GET_MANY_FOR_UPDATE,
+    GET_FOR_SHARE,
     LIST,
     INSERT,
     UPDATE,

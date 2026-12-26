@@ -46,13 +46,18 @@ pub struct ScreenedQuery {
 
 /// Canonical, without any number run, a comma decimal included (spec §6.2), and without single
 /// words for sex or age (spec §7.2). Taking a word out can join two digits into a run, so both
-/// are taken out until nothing changes.
+/// are taken out until nothing changes. Empty when no letter and no digit is left: such a text
+/// has nothing to search.
 fn reduced(text: &str) -> String {
-    until_stable(canonical_text(text), |text| {
+    let left = until_stable(canonical_text(text), |text| {
         without_protected_terms(&without(text, &number_runs(text, true)))
             .trim()
             .to_owned()
-    })
+    });
+    if !left.chars().any(char::is_alphanumeric) {
+        return String::new();
+    }
+    left
 }
 
 /// [`reduced`] with every removed character left as a space, so that a place in it is a place in
@@ -599,10 +604,20 @@ mod tests {
 
     #[test]
     fn an_empty_query_has_neither_branch() {
-        for text in ["", "   ", "2019"] {
+        for text in ["", "   ", "2019", "\u{200B}", "!!!", "2019 - !"] {
+            for query in [accepted(text, &[]), accepted("", &[text])] {
+                assert_eq!(query.embed_text, None, "{text:?}");
+                assert_eq!(query.text_query, None, "{text:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_letter_or_a_digit_is_still_text() {
+        for text in ["C++", "C#", "5"] {
             let query = accepted(text, &[]);
-            assert_eq!(query.embed_text, None, "{text:?}");
-            assert_eq!(query.text_query, None, "{text:?}");
+            assert_eq!(query.embed_text.as_deref(), Some(text));
+            assert_eq!(query.text_query.as_deref(), Some(text));
         }
     }
 
