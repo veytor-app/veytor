@@ -1397,6 +1397,8 @@ async fn every_refusal_of_an_accepted_session_records_its_activity_once() {
         body
     };
     let refusals = [
+        // Nothing is stored: every `PUT` below is refused.
+        ("GET", &owner, None, 404),
         ("GET", &admin, None, 403),
         ("PUT", &admin, Some(valid.clone()), 403),
         ("DELETE", &admin, None, 403),
