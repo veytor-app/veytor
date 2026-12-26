@@ -118,7 +118,7 @@ WHERE c.id = ANY($1)
     = (SELECT count(*) FROM (SELECT 1 FROM identity_deliveries
         WHERE challenge_id = c.id FOR UPDATE SKIP LOCKED) held)";
     let at = micros(expired);
-    let mut tx = SystemTx::begin(pool).await?;
+    let mut tx = SystemTx::begin_read_committed(pool).await?;
     let selections = sqlx::query(SELECTIONS)
         .bind(at)
         .execute(tx.conn())

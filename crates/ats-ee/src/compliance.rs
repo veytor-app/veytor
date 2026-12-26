@@ -91,7 +91,7 @@ impl ComplianceExporter for EnterpriseExporter {
         if !self.unset.is_empty() {
             tracing::warn!(
                 variables = %self.unset.join(", "),
-                "compliance export storage is not configured: exports answer 503 until these variables are set to valid values"
+                "compliance export storage is not configured: exports cannot run until these variables are set to valid values"
             );
         }
     }
