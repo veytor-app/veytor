@@ -85,6 +85,14 @@ pub struct SettleRate {
     pub pending_end: i64,
 }
 
+/// The settle rate, or why a run that looked for it has none.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum SettleOutcome {
+    Measured(SettleRate),
+    NotMeasured { not_measured: String },
+}
+
 /// Where the numbers were measured: a latency means nothing without its machine.
 #[derive(Debug, Clone, Serialize)]
 pub struct Runner {
@@ -116,7 +124,7 @@ pub struct Report {
     pub results: Vec<OperationResult>,
     pub heap_fetches: Vec<HeapFetches>,
     /// `match-ranking` only, and not of a run of one operation or whose fan-out did not finish.
-    pub settle_rate: Option<SettleRate>,
+    pub settle_rate: Option<SettleOutcome>,
     pub cpu: Vec<CpuTime>,
     pub slowest_statement: Option<SlowestStatement>,
     /// Where the time of each operation goes, when the scenario measures it.
@@ -313,7 +321,13 @@ impl Report {
                 heap.count, heap.heap_fetches, heap.rows_counted
             );
         }
-        if let Some(rate) = &self.settle_rate {
+        if let Some(SettleOutcome::NotMeasured { not_measured }) = &self.settle_rate {
+            let _ = writeln!(
+                out,
+                "\nRe-score children after one save: not measured: {not_measured} (reported only)."
+            );
+        }
+        if let Some(SettleOutcome::Measured(rate)) = &self.settle_rate {
             let minutes: Vec<String> = rate.rates.iter().map(|r| format!("{r:.1}")).collect();
             let _ = writeln!(
                 out,
@@ -513,12 +527,12 @@ mod tests {
                 rows_counted: 120_000,
                 heap_fetches: 95_109,
             }],
-            settle_rate: Some(SettleRate {
+            settle_rate: Some(SettleOutcome::Measured(SettleRate {
                 rates: vec![51.0, 52.0, 55.0, 56.0, 57.0],
                 mean: 54.2,
                 pending_start: 119_000,
                 pending_end: 102_740,
-            }),
+            })),
             cpu: Vec::new(),
             slowest_statement: None,
             probes: Vec::new(),
@@ -542,6 +556,22 @@ mod tests {
         assert_eq!(json["heap_fetches"][0]["heap_fetches"], 95_109);
         assert_eq!(json["heap_fetches"][0]["rows_counted"], 120_000);
         assert_eq!(json["passed"], true);
+
+        let report = Report {
+            settle_rate: Some(SettleOutcome::NotMeasured {
+                not_measured: "cannot count the re-score children: closed".to_owned(),
+            }),
+            ..report
+        };
+        assert!(report.markdown().contains(
+            "Re-score children after one save: not measured: cannot count the re-score \
+             children: closed (reported only)."
+        ));
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(
+            json["settle_rate"]["not_measured"],
+            "cannot count the re-score children: closed"
+        );
     }
 
     #[test]

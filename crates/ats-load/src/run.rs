@@ -323,7 +323,7 @@ async fn measure_ranking(
             Ok(took) => {
                 eprintln!("fan-out finished after {:.1} s", took.as_secs_f64());
                 // Information only: the children of this save, on a queue that held no others.
-                settle_rate = Some(match_ranking::settle_rate(&pool).await?);
+                settle_rate = Some(match_ranking::settle_rate(&pool).await);
             }
             Err(failure) => failures.push(failure),
         }

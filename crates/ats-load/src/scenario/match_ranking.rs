@@ -21,7 +21,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::paced;
-use crate::report::{OperationSpec, SettleRate, Tally};
+use crate::report::{OperationSpec, SettleOutcome, SettleRate, Tally};
 
 pub const NAME: &str = "match-ranking";
 pub const SEED_SQL: &str = include_str!("../../scenarios/match-ranking/seed.sql");
@@ -232,9 +232,10 @@ const SETTLE_WINDOW: Duration = Duration::from_secs(60);
 
 /// Lets the workers of a running API work through the re-score children that the fan-out of one
 /// save left, and prints and returns how many they finished per second in each window and on average, with
-/// the children pending at the start and at the end. No budget judges it.
-pub async fn settle_rate(pool: &PgPool) -> Result<SettleRate, String> {
-    let settled = settle(async || {
+/// the children pending at the start and at the end. No budget judges it, and a count that fails
+/// leaves it not measured instead of failing the run.
+pub async fn settle_rate(pool: &PgPool) -> SettleOutcome {
+    let counted = settle(async || {
         sqlx::query_as::<_, (i64, i64)>(
             "SELECT count(*) FILTER (WHERE state IN ('pending', 'in_progress')),
                  count(*) FILTER (WHERE state = 'succeeded')
@@ -244,7 +245,14 @@ pub async fn settle_rate(pool: &PgPool) -> Result<SettleRate, String> {
         .await
         .map_err(|error| format!("cannot count the re-score children: {error}"))
     })
-    .await?;
+    .await;
+    let settled = match counted {
+        Ok(settled) => settled,
+        Err(not_measured) => {
+            eprintln!("re-score children after one save: not measured: {not_measured}");
+            return SettleOutcome::NotMeasured { not_measured };
+        }
+    };
     for (window, rate) in (1..).zip(&settled.rates) {
         eprintln!("re-score children after one save, minute {window}: {rate:.1}/s");
     }
@@ -253,7 +261,7 @@ pub async fn settle_rate(pool: &PgPool) -> Result<SettleRate, String> {
          {} pending at the start, {} at the end",
         settled.mean, settled.pending_start, settled.pending_end,
     );
-    Ok(settled)
+    SettleOutcome::Measured(settled)
 }
 
 /// Reads `count`, the pending and the finished children, at the edges of each window.
@@ -658,6 +666,18 @@ mod tests {
         assert_eq!(settled.rates, [1.0, 2.0, 2.0, 2.0, 2.0]);
         assert_eq!(settled.mean, 1.8);
         assert_eq!((settled.pending_start, settled.pending_end), (1_000, 460));
+    }
+
+    #[tokio::test]
+    async fn a_count_that_fails_leaves_the_settle_rate_not_measured_with_its_error() {
+        let pool = PgPool::connect_lazy("postgres://localhost/unused").expect("a URL");
+        pool.close().await;
+        let outcome = serde_json::to_value(settle_rate(&pool).await).expect("JSON");
+        let error = outcome["not_measured"].as_str().expect("an error");
+        assert!(
+            error.starts_with("cannot count the re-score children: "),
+            "{error}"
+        );
     }
 
     #[test]
