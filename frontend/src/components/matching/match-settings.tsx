@@ -133,8 +133,10 @@ export function MatchSettingsPanel({
     const stuck = lost && lost.sent.length > 1 && base.current?.version === stored.version;
     if (!stuck && lost?.sent.some((sent) => sameScoring(stored, sent))) {
       base.current = stored;
-      // A refusal of a later save still stands: only the lost send's own error is settled here.
-      if (save.error === lost.error || conflict) save.reset();
+      // A later save keeps its failure: one refused, or one lost and not stored, which names a version
+      // that the server can no longer accept.
+      const latest = lost.sent.at(-1);
+      if (conflict || (save.error === lost.error && latest && sameScoring(stored, latest))) save.reset();
       setLost(null);
       setMovedOn(false);
       // The stored save re-scored the ranking, also when a newer edit is open.
