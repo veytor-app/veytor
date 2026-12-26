@@ -80,6 +80,7 @@ impl World {
             moved_by: CreatedBy::User(self.user),
             trace_id: None,
             at: later(),
+            candidate_message_provenance: None,
         }
     }
 
@@ -457,6 +458,7 @@ async fn close_and_intake_order_on_the_same_job_lock() {
             by: CreatedBy::User(world.user),
             trace_id: None,
             now: later(),
+            confirmed: None,
         };
         let intake = Intake {
             job,
@@ -1810,6 +1812,7 @@ async fn held_bulk_moves_leave_no_runs_for_delivery_or_recovery() {
             moved_by: CreatedBy::User(world.user),
             trace_id: None,
             at: later(),
+            candidate_message_provenance: None,
         },
         &world.queue,
     )

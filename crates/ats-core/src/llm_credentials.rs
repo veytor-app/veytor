@@ -11,12 +11,14 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use sqlx::PgPool;
 
+use crate::ai::EmbeddingSupport;
 use crate::ai::{
     BoxFuture, CredentialResolver, EndpointSource, EnvCredentialResolver, LlmError, ProviderConfig,
     ProviderKind,
 };
 use crate::business_units::FieldIssue;
 use crate::config::{ConfigError, env_lookup, lookup_var, parse_base_url};
+use crate::config_version;
 use crate::db::DbError;
 use crate::ids::{OrganizationId, UserId};
 use crate::repo;
@@ -174,6 +176,9 @@ pub enum SaveError {
     /// The provider needs a key, and none is submitted or stored.
     #[error("the configuration is invalid")]
     Invalid(Vec<FieldIssue>),
+    /// The stored configuration is not the one the caller expected.
+    #[error("the configuration changed since the caller read it")]
+    Changed,
     #[error(transparent)]
     Encrypt(#[from] EncryptError),
     #[error(transparent)]
@@ -224,10 +229,24 @@ pub fn omitted_key(stored: Option<&StoredLlmCredentials>, new: &ValidCredentials
     }
 }
 
-/// Saves the transaction's organization's configuration. A submitted key is encrypted for this
-/// organization first; without `keys` that fails with [`SaveError::EncryptionNotConfigured`]
-/// before anything is written. Without a submitted key, [`omitted_key`] decides: the stored key
-/// is kept only while the endpoint stays the same.
+/// A save that committed nothing or something.
+#[derive(Debug)]
+pub enum Saved {
+    Written(StoredLlmCredentials),
+    /// A resend of what is already stored, with an outdated expected version: nothing written.
+    Unchanged(StoredLlmCredentials),
+}
+
+/// Whether saving `new` would change nothing: no key is submitted and every member equals the
+/// stored one.
+fn leaves_unchanged(stored: &StoredLlmCredentials, new: &ValidCredentials) -> bool {
+    new.api_key.is_none()
+        && !endpoint_changes(stored, new)
+        && stored.model == new.model
+        && stored.embedding_model == new.embedding_model
+}
+
+/// [`save_expecting`] over whatever is stored.
 pub async fn save(
     tx: &mut TenantTx,
     keys: Option<&SecretKeys>,
@@ -235,6 +254,25 @@ pub async fn save(
     updated_by: UserId,
     now: Timestamp,
 ) -> Result<StoredLlmCredentials, SaveError> {
+    match save_expecting(tx, keys, credentials, updated_by, now, None).await? {
+        Saved::Written(stored) | Saved::Unchanged(stored) => Ok(stored),
+    }
+}
+
+/// Saves the transaction's organization's configuration. `expected` names the version the
+/// caller saw (`Some(None)`: no configuration); another stored state is
+/// [`SaveError::Changed`], unless the save would change nothing. A submitted key is encrypted for this
+/// organization first; without `keys` that fails with [`SaveError::EncryptionNotConfigured`]
+/// before anything is written. Without a submitted key, [`omitted_key`] decides: the stored key
+/// is kept only while the endpoint stays the same.
+pub async fn save_expecting(
+    tx: &mut TenantTx,
+    keys: Option<&SecretKeys>,
+    credentials: ValidCredentials,
+    updated_by: UserId,
+    now: Timestamp,
+    expected: Option<Option<&str>>,
+) -> Result<Saved, SaveError> {
     let api_key = match &credentials.api_key {
         Some(key) => {
             let keys = keys.ok_or(SaveError::EncryptionNotConfigured)?;
@@ -247,17 +285,22 @@ pub async fn save(
     // Serializes saves of one organization, so the stored row read below cannot change before
     // the write.
     repo::organizations::lock(tx).await?;
+    let stored = repo::llm_credentials::get(tx).await?;
+    let current = stored.as_ref().map(StoredLlmCredentials::version);
+    if config_version::is_stale(expected, current.as_deref()) {
+        return match stored {
+            Some(stored) if leaves_unchanged(&stored, &credentials) => Ok(Saved::Unchanged(stored)),
+            _ => Err(SaveError::Changed),
+        };
+    }
     let api_key = match api_key {
-        KeyChange::Keep => {
-            let stored = repo::llm_credentials::get(tx).await?;
-            match omitted_key(stored.as_ref(), &credentials) {
-                OmittedKey::Keep => KeyChange::Keep,
-                OmittedKey::Remove => KeyChange::Remove,
-                OmittedKey::Required => {
-                    return Err(SaveError::Invalid(vec![key_required_issue()]));
-                }
+        KeyChange::Keep => match omitted_key(stored.as_ref(), &credentials) {
+            OmittedKey::Keep => KeyChange::Keep,
+            OmittedKey::Remove => KeyChange::Remove,
+            OmittedKey::Required => {
+                return Err(SaveError::Invalid(vec![key_required_issue()]));
             }
-        }
+        },
         change => change,
     };
     let new = NewLlmCredentials {
@@ -267,7 +310,8 @@ pub async fn save(
         embedding_model: credentials.embedding_model,
         api_key,
     };
-    Ok(repo::llm_credentials::save(tx, &new, updated_by, now).await?)
+    let saved = repo::llm_credentials::save(tx, &new, updated_by, now).await?;
+    Ok(Saved::Written(saved))
 }
 
 /// `LLM_CREDENTIALS_FALLBACK`: what an organization without stored credentials uses.
@@ -485,6 +529,33 @@ impl CredentialResolver for DbCredentialResolver {
         organization_id: uuid::Uuid,
     ) -> BoxFuture<'_, Result<Option<ProviderConfig>, LlmError>> {
         Box::pin(self.resolve_stored(OrganizationId::from_uuid(organization_id)))
+    }
+
+    fn embedding_support<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        lock: bool,
+    ) -> BoxFuture<'a, Result<EmbeddingSupport, LlmError>> {
+        Box::pin(async move {
+            let stored = if lock {
+                repo::llm_credentials::get_for_share(tx).await?
+            } else {
+                repo::llm_credentials::get(tx).await?
+            };
+            let configured = stored.is_some()
+                || match &self.fallback {
+                    Some(env) => env.resolve(tx.organization_id().as_uuid()).await?.is_some(),
+                    None => false,
+                };
+            let effective = self
+                .effective_embedding(tx.organization_id(), stored)
+                .await?;
+            Ok(match effective {
+                Some(configuration) => EmbeddingSupport::Configured(configuration),
+                None if configured => EmbeddingSupport::Unsupported,
+                None => EmbeddingSupport::NotConfigured,
+            })
+        })
     }
 }
 

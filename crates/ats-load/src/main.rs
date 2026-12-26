@@ -6,8 +6,9 @@ use ats_load::run::{Options, run};
 
 const USAGE: &str = "usage: ats-load run <scenario> --api-bin <path> [--database-url <url>] \
 [--report <json path>] [--summary <markdown path>] [--operations <n>] [--sessions <n>] \
-[--seed <n>] [--listen-addr <host:port>] [--db-connections <n>]\n\
-scenarios: pipeline-board\n\
+[--seed <n>] [--listen-addr <host:port>] [--db-connections <n>] \
+[--only <operation>] [--hold-tasks on]\n\
+scenarios: pipeline-board, match-ranking, analytics\n\
 The database must be empty and migratable: the run seeds it, so use a new one for every run.";
 
 #[tokio::main]

@@ -105,3 +105,37 @@ export function mergeStages(previous: ApplicationScorecards | undefined, next: A
   const added = next.stages.filter(({ stage_id }) => !previous.stages.some((stage) => stage.stage_id === stage_id));
   return { ...previous, stages: [...kept, ...added] };
 }
+
+export const NOT_ASSESSED = "not_assessed";
+export type RatingChoice = Recommendation | typeof NOT_ASSESSED;
+/** One attribute as typed. `name` is kept: a stored scorecard's template may no longer have it. */
+export type RatingDraft = { rating: RatingChoice | undefined; note: string; name: string };
+
+const chosen = (rating: RatingChoice | undefined) => (rating && rating !== NOT_ASSESSED ? rating : null);
+
+/** Whether something was typed that the stored scorecard does not hold. */
+export function differs(
+  draft: { recommendation?: Recommendation; notes: string; drafts: Record<string, RatingDraft> },
+  stored: Pick<VisibleSubmission, "recommendation" | "notes" | "ratings">,
+): boolean {
+  if (draft.recommendation && draft.recommendation !== stored.recommendation) return true;
+  if (draft.notes.trim() && draft.notes.trim() !== stored.notes) return true;
+  return Object.entries(draft.drafts).some(([id, { rating, note }]) => {
+    const saved = stored.ratings.find(({ attribute_id }) => attribute_id === id);
+    // "Not assessed" is a choice too: it differs from a stored rating.
+    return (
+      (rating !== undefined && chosen(rating) !== (saved?.rating ?? null)) ||
+      (note.trim() !== "" && note.trim() !== saved?.note)
+    );
+  });
+}
+
+/** The stored template's attributes, then those that were typed and it does not have. */
+export function typedAttributes(
+  snapshot: readonly Pick<ScorecardAttribute, "id" | "name">[],
+  drafts: Record<string, RatingDraft>,
+): Pick<ScorecardAttribute, "id" | "name">[] {
+  const known = new Set(snapshot.map(({ id }) => id));
+  const typedOnly = Object.entries(drafts).filter(([id]) => !known.has(id));
+  return [...snapshot, ...typedOnly.map(([id, { name }]) => ({ id, name }))];
+}

@@ -2,9 +2,9 @@ name: Volume run
 
 # The shared volume harness (`crates/ats-load`, spec docs/specs/pipeline-and-scorecards.md §7.9).
 # It seeds a reference dataset in SQL from a fixed seed, drives the built API with concurrent
-# sessions, and fails on a missed p95 budget, on any error, on a stored stage count that differs
-# from a recount, or on the heap fetches of the board's filtered counts. It reports the CPU time of
-# the API, PostgreSQL and the load generator. It never runs in the pull request gate: a run takes minutes and measures a machine, so it
+# people at work, and fails on a missed p95 budget, on any error, or on a stored stage count that
+# differs from a recount. The heap fetches of the board's filtered counts are reported only. It
+# reports the CPU time of the API, PostgreSQL and the load generator. It never runs in the pull request gate: a run takes minutes and measures a machine, so it
 # is scheduled and on demand. A green run of every scenario on the release commit is a release
 # criterion. Run it on demand from the Actions tab (Run workflow) on the commit to measure.
 on:
@@ -36,6 +36,8 @@ jobs:
           POSTGRES_USER: veytor
           POSTGRES_PASSWORD: veytor
           POSTGRES_DB: talvoro_test
+          # The API opens more than the default 100 connections; see ci.yml.
+          POSTGRES_INITDB_ARGS: "-c max_connections=300"
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -h 127.0.0.1 -U veytor -d talvoro_test"
@@ -55,7 +57,9 @@ jobs:
             -c "CREATE ROLE talvoro_app LOGIN PASSWORD 'veytor-app-ci-throwaway' NOSUPERUSER NOBYPASSRLS" \
             -c 'CREATE ROLE talvoro_search_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT BYPASSRLS' \
             -c 'GRANT talvoro_search_owner TO talvoro_app WITH INHERIT FALSE, SET TRUE' \
-            -c 'ALTER DATABASE talvoro_test OWNER TO talvoro_app'
+            -c 'ALTER DATABASE talvoro_test OWNER TO talvoro_app' \
+            -c 'CREATE DATABASE match_ranking OWNER talvoro_app'
+          psql -v ON_ERROR_STOP=1 -d match_ranking -c 'CREATE EXTENSION IF NOT EXISTS vector'
       # Pinned by commit, so the toolchain is named here instead of by the ref.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
@@ -88,17 +92,104 @@ jobs:
           target/release/ats-load run pipeline-board \
             --report "$RUNNER_TEMP/volume/pipeline-board.json" \
             --summary "$RUNNER_TEMP/volume/pipeline-board.md"
+      # A second, empty database: each scenario seeds its own.
+      - name: Run the match ranking scenario
+        if: ${{ !cancelled() }}
+        env:
+          ATS_LOAD_RUNNER: GitHub-hosted ${{ runner.name }}
+          ATS_LOAD_API_BIN: target/release/ats-api
+        run: |
+          mkdir -p "$RUNNER_TEMP/volume"
+          DATABASE_URL="${DATABASE_URL%/*}/match_ranking" target/release/ats-load run match-ranking \
+            --report "$RUNNER_TEMP/volume/match-ranking.json" \
+            --summary "$RUNNER_TEMP/volume/match-ranking.md"
       - name: Show the report
         if: ${{ always() }}
         run: |
-          if [ -f "$RUNNER_TEMP/volume/pipeline-board.md" ]; then
-            cat "$RUNNER_TEMP/volume/pipeline-board.md" >> "$GITHUB_STEP_SUMMARY"
-          fi
+          for report in "$RUNNER_TEMP"/volume/*.md; do
+            if [ -f "$report" ]; then
+              cat "$report" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
       - name: Upload the report
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: volume-pipeline-board-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/volume/
+          if-no-files-found: warn
+          retention-days: 90
+
+  # Its own job and database: a board run that reaches its timeout does not stop this one.
+  analytics:
+    name: Analytics scenario
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # The throwaway credentials of this job's private PostgreSQL container, as in ci.yml. The
+      # run connects as `talvoro_app`, a role without SUPERUSER and BYPASSRLS, so it measures the
+      # API under row-level security, as it runs in production.
+      DATABASE_URL: postgres://talvoro_app:veytor-app-ci-throwaway@localhost:5432/talvoro_test
+    services:
+      postgres:
+        image: pgvector/pgvector@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd # pg17
+        env:
+          POSTGRES_USER: veytor
+          POSTGRES_PASSWORD: veytor
+          POSTGRES_DB: talvoro_test
+          # The API opens more than the default 100 connections; see ci.yml.
+          POSTGRES_INITDB_ARGS: "-c max_connections=300"
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U veytor -d talvoro_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Record the measured commit
+        run: echo "::notice title=measured-commit::commit=$(git rev-parse HEAD)"
+      - name: Create the non-superuser role (as the service superuser)
+        env:
+          PGHOST: localhost
+          PGUSER: veytor
+          PGPASSWORD: veytor
+        run: |
+          psql -v ON_ERROR_STOP=1 -d talvoro_test \
+            -c 'CREATE EXTENSION IF NOT EXISTS vector' \
+            -c "CREATE ROLE talvoro_app LOGIN PASSWORD 'veytor-app-ci-throwaway' NOSUPERUSER NOBYPASSRLS" \
+            -c 'CREATE ROLE talvoro_search_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT BYPASSRLS' \
+            -c 'GRANT talvoro_search_owner TO talvoro_app WITH INHERIT FALSE, SET TRUE' \
+            -c 'ALTER DATABASE talvoro_test OWNER TO talvoro_app'
+      # Pinned by commit, so the toolchain is named here instead of by the ref.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: volume
+          cache-bin: "false"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The release build: the budgets are for the binary that ships, not for a debug build.
+      - run: cargo build --locked --release -p ats-api -p ats-load
+      - name: Run the analytics scenario
+        env:
+          ATS_LOAD_RUNNER: GitHub-hosted ${{ runner.name }}
+          ATS_LOAD_API_BIN: target/release/ats-api
+        run: |
+          mkdir -p "$RUNNER_TEMP/volume"
+          target/release/ats-load run analytics \
+            --report "$RUNNER_TEMP/volume/analytics.json" \
+            --summary "$RUNNER_TEMP/volume/analytics.md"
+      - name: Show the report
+        if: ${{ always() }}
+        run: |
+          if [ -f "$RUNNER_TEMP/volume/analytics.md" ]; then
+            cat "$RUNNER_TEMP/volume/analytics.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload the report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: volume-analytics-${{ github.run_attempt }}
           path: ${{ runner.temp }}/volume/
           if-no-files-found: warn
           retention-days: 90

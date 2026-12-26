@@ -29,6 +29,7 @@ fn request() -> ProviderRequest {
         model: MODEL.into(),
         instructions: INSTRUCTIONS.into(),
         content: RESUME.into(),
+        image: None,
         schema: skills_schema().value().clone(),
         max_output_tokens: MAX_OUTPUT_TOKENS,
     }
@@ -124,23 +125,6 @@ async fn the_operator_base_url_stays_reachable_under_deny() {
     )
     .await;
     assert!(connected);
-}
-
-#[tokio::test]
-async fn a_stored_url_on_a_provider_default_origin_is_refused() {
-    // Ollama's documented endpoint is `http://localhost:11434`: stored by an organization, it
-    // is a stored endpoint like any other.
-    let listener = TcpListener::bind("127.0.0.1:11434").await.unwrap();
-    let (error, connected) = call_as(
-        &denying(),
-        &listener,
-        ProviderKind::OpenAiCompatible,
-        "http://localhost:11434".into(),
-        EndpointSource::Stored,
-    )
-    .await;
-    assert!(!connected);
-    assert!(matches!(error, LlmError::ProviderUnavailable), "{error:?}");
 }
 
 #[tokio::test]

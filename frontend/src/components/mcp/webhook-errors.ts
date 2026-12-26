@@ -1,10 +1,12 @@
 import type { TFunction } from "i18next";
 
-import { isApiError } from "@/lib/api-client";
+import { isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
+import { isNotSent } from "@/lib/not-sent";
 import { ENCRYPTION_NOT_CONFIGURED_TYPE } from "@/lib/webhooks";
 
 /** The message for a refused webhook action that no form field explains. */
 export function webhookErrorMessage(t: TFunction, error: unknown): string {
+  if (isNotSent(error)) return t("errors.notSent");
   if (isApiError(error)) {
     if (error.type === ENCRYPTION_NOT_CONFIGURED_TYPE) {
       return t("settings.webhooks.errors.encryption");
@@ -19,5 +21,6 @@ export function webhookErrorMessage(t: TFunction, error: unknown): string {
       return t("settings.webhooks.errors.stillPending");
     }
   }
+  if (isWriteOutcomeUnknown(error)) return t("settings.webhooks.errors.unconfirmed");
   return t("settings.webhooks.errors.failed");
 }

@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ats_core::ai::{
-    Clock, EnvCredentialResolver, FakeProvider, GatewaySettings, InMemoryUsageStore, LlmGateway,
-    ManualClock, ProviderKind,
+    Clock, EmbedStep, EnvCredentialResolver, FakeProvider, GatewaySettings, InMemoryUsageStore,
+    LlmGateway, ManualClock, ProviderKind,
 };
 use ats_core::auth::{OrgRole, sessions};
 
@@ -401,7 +401,10 @@ async fn a_withdrawal_during_the_call_stores_nothing_and_is_audited() {
     let w = world().await;
     w.join_pool().await;
     let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
-    w.fake.gate_embed(started.clone(), release.clone());
+    w.fake.script_embed(EmbedStep::Gated {
+        started: started.clone(),
+        release: release.clone(),
+    });
 
     let withdraw = async {
         arrived(&started).await;
@@ -484,7 +487,10 @@ async fn two_refreshes_of_identical_input_pay_for_one_provider_call() {
     let w = world().await;
     w.join_pool().await;
     let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
-    w.fake.gate_embed(started.clone(), release.clone());
+    w.fake.script_embed(EmbedStep::Gated {
+        started: started.clone(),
+        release: release.clone(),
+    });
 
     let second = async {
         arrived(&started).await;
@@ -610,7 +616,10 @@ async fn an_older_refresh_that_finishes_last_is_discarded_and_runs_again() {
     let w = world().await;
     w.join_pool().await;
     let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
-    w.fake.gate_embed(started.clone(), release.clone());
+    w.fake.script_embed(EmbedStep::Gated {
+        started: started.clone(),
+        release: release.clone(),
+    });
     let refreshes = w.tasks(REFRESH_QUEUE).await;
 
     let newer = async {
@@ -665,7 +674,10 @@ async fn an_account_change_during_the_call_stores_no_embedding_of_the_old_accoun
     w.save_account(&keys, "first-account").await;
     w.join_pool().await;
     let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
-    w.fake.gate_embed(started.clone(), release.clone());
+    w.fake.script_embed(EmbedStep::Gated {
+        started: started.clone(),
+        release: release.clone(),
+    });
     let refreshes = w.tasks(REFRESH_QUEUE).await;
 
     let change = async {

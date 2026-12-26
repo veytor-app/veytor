@@ -243,6 +243,89 @@ test("too many attempts are named", async ({ app, appLocale, page }) => {
   await expect(page.getByTestId("offer-expires-at")).toContainText("UTC");
 });
 
+test("a 429 on the retry of a lost accept shows the stored answer", async ({ app, appLocale, page }) => {
+  await useOfferPageFixture(page, { language: appLocale, lostAnswers: 1 });
+  app.monitor.expectFailedRequest(api(app, "/accept"));
+  app.monitor.expectErrorResponse({ url: api(app, "/accept"), status: 429 });
+  await openLink(app, offerPageTokens.open);
+  let attempts = 0;
+  await intercept(page, "POST", (route) => {
+    attempts += 1;
+    return attempts === 1 ? route.fallback() : refuse(429, "rate-limited")(route);
+  });
+  await sign(page);
+  await page.getByTestId("offer-accept").click();
+  await expect(page.getByTestId("offer-accepted")).toBeVisible();
+  await expect(page.getByTestId("offer-answer")).toHaveCount(0);
+  expect(attempts).toBe(2);
+});
+
+test("an unconfirmed answer stays unconfirmed through a 429, the decline toggle and an offline send", async ({
+  app,
+  appLocale,
+  context,
+  page,
+}) => {
+  await useOfferPageFixture(page, { language: appLocale });
+  app.monitor.expectFailedRequest(api(app, "/accept"));
+  app.monitor.expectFailedRequest(api(app, "/decline"));
+  app.monitor.expectErrorResponse({ url: api(app, "/accept"), status: 429 });
+  await openLink(app, offerPageTokens.open);
+  await intercept(page, "POST", lose);
+  await sign(page);
+  await page.getByTestId("offer-accept").click();
+  await expectAnswerProblem(page, unconfirmed(app));
+
+  await intercept(page, "POST", refuse(429, "rate-limited"));
+  const refused = page.waitForResponse(api(app, "/accept"));
+  const read = page.waitForResponse(api(app, ""));
+  await page.getByTestId("offer-accept").click();
+  await refused;
+  await read;
+  await expectAnswerProblem(page, unconfirmed(app));
+
+  await page.getByTestId("offer-decline-toggle").click();
+  await expect(page.getByTestId("offer-answer-error")).toHaveText(unconfirmed(app));
+  await page.getByTestId("offer-decline-reason").click();
+  await page.getByTestId("offer-reason-compensation").click();
+  await intercept(page, "POST", (route) => route.abort("internetdisconnected"));
+  await context.setOffline(true);
+  const dropped = page.waitForEvent("requestfailed");
+  await page.getByTestId("offer-decline-confirm").click();
+  await dropped;
+  await expect(page.getByTestId("offer-decline-confirm")).toBeEnabled();
+  await expect(page.getByTestId("offer-answer-error")).toHaveText(unconfirmed(app));
+  await context.setOffline(false);
+});
+
+test("a refused name after a lost accept keeps the unconfirmed message", async ({ app, appLocale, page }) => {
+  await useOfferPageFixture(page, { language: appLocale });
+  app.monitor.expectFailedRequest(api(app, "/accept"));
+  app.monitor.expectErrorResponse({ url: api(app, "/accept"), status: 422 });
+  await openLink(app, offerPageTokens.open);
+  await intercept(page, "POST", lose);
+  await sign(page);
+  await page.getByTestId("offer-accept").click();
+  await expectAnswerProblem(page, unconfirmed(app));
+
+  await intercept(page, "POST", (route) =>
+    route.fulfill({
+      status: 422,
+      contentType: "application/problem+json",
+      body: JSON.stringify({
+        type: "urn:talvoro:problem:validation-failed",
+        title: "Validation failed",
+        status: 422,
+        errors: [{ pointer: "/signature_name", code: "invalid", message: "invalid" }],
+      }),
+    }),
+  );
+  await page.getByTestId("offer-signature").fill("Another Name");
+  await page.getByTestId("offer-accept").click();
+  await expect(page.locator("#offer-signature-error")).toBeVisible();
+  await expect(page.getByTestId("offer-answer-error")).toHaveText(unconfirmed(app));
+});
+
 test("offline, the answer fails at once and is not sent on reconnect", async ({ app, appLocale, context, page }) => {
   await useOfferPageFixture(page, { language: appLocale });
   app.monitor.expectFailedRequest(api(app, "/accept"));

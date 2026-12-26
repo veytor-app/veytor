@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 
@@ -10,7 +12,9 @@ import { Button } from "@/components/ui/button";
 import { acceptInvitation, isInvalidLink, lookUpInvitation } from "@/lib/account-links";
 import { isApiError } from "@/lib/api-client";
 import { CONFLICT_TYPE } from "@/lib/business-units";
+import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
 import { useLinkToken } from "@/lib/link-token";
+import { isNotSent, onlineWrites } from "@/lib/not-sent";
 import { STORAGE_KEYS, writePreference } from "@/lib/preferences";
 import { serverFieldErrors } from "@/lib/server-errors";
 
@@ -114,15 +118,21 @@ function AcceptInvitationForm({
   });
   const { errors } = form.formState;
 
+  const [write] = useState(() => onlineWrites(isCandidateWriteOutcomeUnknown));
+  // An answer was lost: whatever a later attempt is told, the account may already exist.
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const mutation = useMutation({
     mutationFn: (values: AcceptInvitationValues) =>
-      acceptInvitation(queryClient, { token, display_name: values.displayName, password: values.password }),
+      write(() =>
+        acceptInvitation(queryClient, { token, display_name: values.displayName, password: values.password }),
+      ),
     onSuccess: (me) => {
       writePreference(STORAGE_KEYS.organization, me.organization.slug);
       void navigate({ to: "/", replace: true });
     },
     onError: (error) => {
       form.resetField("password");
+      if (isCandidateWriteOutcomeUnknown(error)) setUnconfirmed(true);
       if (!isApiError(error)) {
         return;
       }
@@ -135,7 +145,7 @@ function AcceptInvitationForm({
   });
 
   if (mutation.isError && isInvalidLink(mutation.error)) {
-    return <InvalidLinkCard kind="invitation" />;
+    return <InvalidLinkCard kind="invitation" unconfirmed={unconfirmed} />;
   }
 
   const onSubmit = form.handleSubmit((values) => mutation.mutate(values));
@@ -146,6 +156,12 @@ function AcceptInvitationForm({
     const error = mutation.error;
     if (isApiError(error) && serverFieldErrors(error, ["password"], { "/display_name": "displayName" }).length > 0) {
       return null;
+    }
+    if (unconfirmed) {
+      return t("auth.acceptInvitation.unconfirmed");
+    }
+    if (isNotSent(error)) {
+      return t("errors.notSent");
     }
     if (isApiError(error) && error.type === CONFLICT_TYPE) {
       return t("auth.acceptInvitation.emailTaken");
@@ -159,9 +175,12 @@ function AcceptInvitationForm({
       title={t("auth.acceptInvitation.title")}
       description={t("auth.acceptInvitation.description")}
       footer={
-        <AuthLink to="/auth/sign-in" testId="auth-link-sign-in">
-          {t("auth.acceptInvitation.haveAccount")}
-        </AuthLink>
+        // Only while the notice below carries its own sign-in link.
+        failure && unconfirmed ? null : (
+          <AuthLink to="/auth/sign-in" testId="auth-link-sign-in">
+            {t("auth.acceptInvitation.haveAccount")}
+          </AuthLink>
+        )
       }
     >
       <dl data-testid="invitation-details" className="bg-muted/40 grid gap-3 rounded-md border p-3 text-sm">
@@ -212,6 +231,11 @@ function AcceptInvitationForm({
           {failure ? (
             <AuthNotice testId="auth-error" tone="error">
               <p>{failure}</p>
+              {unconfirmed ? (
+                <AuthLink to="/auth/sign-in" testId="auth-link-sign-in">
+                  {t("auth.invalidLink.signIn")}
+                </AuthLink>
+              ) : null}
             </AuthNotice>
           ) : null}
         </div>

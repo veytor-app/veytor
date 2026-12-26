@@ -71,6 +71,17 @@ macro_rules! row_columns {
     };
 }
 
+/// The erasable names of a `fit.score` or `fit.explain` entry `l`'s criteria, by ID, as stored JSON. Every read
+/// that shows weights selects it, for [`crate::privacy::ai_audit::AiAuditEntry`].
+macro_rules! criterion_names {
+    () => {
+        "(SELECT (p.outcome::jsonb -> 'criteria')::text FROM ai_audit_payloads p
+        WHERE p.organization_id = l.organization_id AND p.entry_id = l.id
+          AND l.feature IN ('fit.score', 'fit.explain')) AS criterion_names"
+    };
+}
+pub(crate) use criterion_names;
+
 /// One batch of the chain in `chain_seq` order, with what verification needs to know about each
 /// row's payload.
 const CHAIN_BATCH: &str = concat!(
@@ -99,7 +110,10 @@ const LIST: &str = concat!(
     row_columns!(),
     ",
        EXISTS (SELECT 1 FROM ai_audit_payloads p
-               WHERE p.organization_id = l.organization_id AND p.entry_id = l.id) AS has_payload
+               WHERE p.organization_id = l.organization_id AND p.entry_id = l.id) AS has_payload,
+       ",
+    criterion_names!(),
+    "
 FROM ai_scoring_audit_logs l
 WHERE /*tenant*/l.organization_id = $1
   AND ($2::uuid IS NULL OR l.business_unit_id = $2)
@@ -109,14 +123,29 @@ ORDER BY l.chain_seq DESC
 LIMIT $5"
 );
 
-/// One candidate's entries, newest first (the portal).
+/// One candidate's latest entries, newest first (the portal).
 const FOR_CANDIDATE: &str = concat!(
     "SELECT ",
     row_columns!(),
     "
 FROM ai_scoring_audit_logs l
 WHERE /*tenant*/l.organization_id = $1 AND l.business_unit_id = $2 AND l.candidate_id = $3
-ORDER BY l.chain_seq DESC"
+ORDER BY l.occurred_at DESC, l.id
+LIMIT $4"
+);
+
+/// The same after one entry's key. The first bound on `occurred_at` is what starts the index
+/// scan at that key; the second condition only settles ties.
+const FOR_CANDIDATE_AFTER: &str = concat!(
+    "SELECT ",
+    row_columns!(),
+    "
+FROM ai_scoring_audit_logs l
+WHERE /*tenant*/l.organization_id = $1 AND l.business_unit_id = $2 AND l.candidate_id = $3
+  AND l.occurred_at <= timestamptz 'epoch' + $5::bigint * interval '1 microsecond'
+  AND (l.occurred_at < timestamptz 'epoch' + $5::bigint * interval '1 microsecond' OR l.id > $6)
+ORDER BY l.occurred_at DESC, l.id
+LIMIT $4"
 );
 
 /// One entry's input digest and its payload's salt, if the payload exists.
@@ -129,7 +158,7 @@ WHERE /*tenant*/l.organization_id = $1 AND l.id = $2";
 /// The queries of this module. The REL-01 test runs each of them through this module's
 /// functions and proves they filter on the organization, and on the unit and the candidate
 /// where they address one.
-pub const QUERIES: [&str; 12] = [
+pub const QUERIES: [&str; 13] = [
     LOCK_CANDIDATE,
     ENSURE_HEAD,
     LOCK_HEAD,
@@ -141,6 +170,7 @@ pub const QUERIES: [&str; 12] = [
     FIRST_SEQ_AFTER,
     LIST,
     FOR_CANDIDATE,
+    FOR_CANDIDATE_AFTER,
     DIGEST_AND_SALT,
 ];
 
@@ -394,6 +424,8 @@ pub struct ListedRow {
     pub row: ChainRow,
     /// `false` once the payload was erased with the candidate.
     pub has_payload: bool,
+    /// The erasable names of a score's criteria, by ID, as stored JSON.
+    pub criterion_names: Option<String>,
 }
 
 /// Up to `limit` rows of the organization, newest first, optionally of one unit and one
@@ -419,24 +451,36 @@ pub async fn list(
             Ok(ListedRow {
                 row: read_row(row)?,
                 has_payload: row.try_get("has_payload")?,
+                criterion_names: row.try_get("criterion_names")?,
             })
         })
         .collect()
 }
 
-/// Every row of one candidate of `unit`, newest first.
+/// Up to `limit` rows of one candidate of `unit`, newest first, then by ID, after the entry
+/// whose time (in microseconds) and ID `after` holds.
 pub async fn for_candidate(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     candidate: CandidateId,
+    after: Option<(i64, uuid::Uuid)>,
+    limit: i64,
 ) -> Result<Vec<ChainRow>, DbError> {
     let organization_id = tx.organization_id();
-    let rows = sqlx::query(&tenant_sql(FOR_CANDIDATE))
+    let sql = tenant_sql(if after.is_some() {
+        FOR_CANDIDATE_AFTER
+    } else {
+        FOR_CANDIDATE
+    });
+    let mut query = sqlx::query(&sql)
         .bind(organization_id.as_uuid())
         .bind(unit.as_uuid())
         .bind(candidate.as_uuid())
-        .fetch_all(tx.conn())
-        .await?;
+        .bind(limit);
+    if let Some((micros, id)) = after {
+        query = query.bind(micros).bind(id);
+    }
+    let rows = query.fetch_all(tx.conn()).await?;
     rows.iter().map(read_row).collect()
 }
 
@@ -464,32 +508,6 @@ pub async fn digest_and_salt(
 /// The UUID form of an entry ID, for callers that hold a [`ChainRow`].
 pub fn entry_id(row: &ChainRow) -> AiAuditEntryId {
     AiAuditEntryId::from_uuid(row.id)
-}
-
-/// The candidate's evaluation records and the original JSON outcomes where they still exist.
-pub(crate) async fn export_evaluations(
-    tx: &mut TenantTx,
-    unit: BusinessUnitId,
-    candidate: CandidateId,
-) -> Result<Vec<(ChainRow, Option<String>)>, DbError> {
-    const EVALUATIONS: &str = concat!(
-        "SELECT ", row_columns!(),
-        ", p.outcome
-         FROM ai_scoring_audit_logs l
-         LEFT JOIN ai_audit_payloads p ON p.entry_id = l.id AND p.organization_id = l.organization_id
-              AND p.business_unit_id = l.business_unit_id AND p.candidate_id = l.candidate_id
-         WHERE /*tenant*/l.organization_id = $1 AND l.business_unit_id = $2 AND l.candidate_id = $3
-         ORDER BY l.chain_seq DESC"
-    );
-    let rows = sqlx::query(&tenant_sql(EVALUATIONS))
-        .bind(tx.organization_id().as_uuid())
-        .bind(unit.as_uuid())
-        .bind(candidate.as_uuid())
-        .fetch_all(tx.conn())
-        .await?;
-    rows.iter()
-        .map(|row| Ok((read_row(row)?, row.try_get("outcome")?)))
-        .collect()
 }
 
 /// Deletes erasable outcomes and their salts. The chained rows stay intact.

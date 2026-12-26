@@ -10,11 +10,13 @@
 
 use std::collections::BTreeMap;
 
+use ats_core::auth::access_version::{access_version, is_well_formed};
 use ats_core::auth::mcp_keys;
-use ats_core::auth::permissions::{BusinessUnitFilter, BusinessUnitRole, OrgPermission};
+use ats_core::auth::permissions::{BusinessUnitRole, OrgPermission};
 use ats_core::auth::team::{self, Standing};
 use ats_core::auth::{OrgRole, UserStatus, validate};
 use ats_core::extensions::license::EnterpriseModule;
+use ats_core::gate_proposals;
 use ats_core::ids::{BusinessUnitId, UserId};
 use ats_core::privacy::audit::{self, TraceId};
 use ats_core::repo;
@@ -28,7 +30,7 @@ use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::auth::{AuthContext, DeferredSession};
-use crate::error::{ApiError, ApiJson, ProblemDetails};
+use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::{OrgRoleName, trace_id};
 use crate::routes::roles::{org_role, org_role_name};
@@ -69,6 +71,10 @@ pub struct UserBody {
     /// The user's memberships in the business units the caller can read. Empty for owners and
     /// admins, who act in every unit.
     pub memberships: Vec<MembershipBody>,
+    /// The version of the stored organization role and memberships. Send it back as
+    /// `expected_access_version` to refuse a change made since this read. Opaque. `null` for a
+    /// caller without `users.manage`.
+    pub access_version: Option<String>,
     #[schema(format = "date-time")]
     pub last_sign_in_at: Option<String>,
     #[schema(format = "date-time")]
@@ -103,6 +109,18 @@ pub struct ListUsersQuery {
     pub status: Option<UserStatusName>,
 }
 
+/// Query parameters of the membership replacement.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ReplaceMembershipsQuery {
+    /// The `access_version` the caller saw. When the user's stored access has another version,
+    /// the answer is `409 user-access-changed` and nothing is written, unless the requested set
+    /// is already the stored one of a `member`.
+    #[serde(default)]
+    #[param(nullable = false)]
+    pub expected_access_version: Option<String>,
+}
+
 /// Changes to a user. A missing member keeps its value.
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -116,6 +134,12 @@ pub struct UpdateUser {
     #[serde(default)]
     #[schema(nullable = false)]
     pub org_role: Option<OrgRoleName>,
+    /// The `access_version` the caller saw. When the user's stored access has another version,
+    /// the answer is `409 user-access-changed` and nothing changes, also when the requested
+    /// role is already stored.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub expected_access_version: Option<String>,
 }
 
 impl std::fmt::Debug for UpdateUser {
@@ -126,15 +150,47 @@ impl std::fmt::Debug for UpdateUser {
                 &self.display_name.as_ref().map(|_| "[REDACTED]"),
             )
             .field("org_role", &self.org_role)
+            .field("expected_access_version", &self.expected_access_version)
             .finish()
     }
+}
+
+/// An `expected_access_version` that no read can have given is `422`, before any lock.
+fn check_version_form(expected: Option<&str>) -> Result<(), ApiError> {
+    match expected {
+        Some(value) if !is_well_formed(value) => {
+            Err(ApiError::Validation(vec![FieldError::with_code(
+                "/expected_access_version",
+                "expected_access_version.invalid_format",
+                "The access version is 64 lower-case hexadecimal characters.",
+            )]))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Whether the caller saw another state than the stored one. A caller that names no version
+/// accepts any state.
+fn is_stale(
+    expected: Option<&str>,
+    org_role: OrgRole,
+    held: &BTreeMap<BusinessUnitId, BusinessUnitRole>,
+) -> bool {
+    expected.is_some_and(|expected| expected != access_version(org_role, held))
 }
 
 fn body(
     user: User,
     memberships: &BTreeMap<BusinessUnitId, BusinessUnitRole>,
-    visible: &BusinessUnitFilter,
+    ctx: &AuthContext,
 ) -> UserBody {
+    let visible = ctx.visible_business_units();
+    // Over every stored membership, so only for a caller who manages users: for another one
+    // memberships can be hidden, and the version would reveal a change of them.
+    let version = ctx
+        .require(OrgPermission::UsersManage)
+        .is_ok()
+        .then(|| access_version(user.org_role, memberships));
     let shown: BTreeMap<_, _> = memberships
         .iter()
         .filter(|(unit, _)| visible.contains(**unit))
@@ -147,6 +203,7 @@ fn body(
         org_role: org_role_name(user.org_role),
         status: status_name(user.status),
         memberships: membership_bodies(&shown),
+        access_version: version,
         last_sign_in_at: user.last_sign_in_at.map(|at| at.to_string()),
         created_at: user.created_at.to_string(),
     }
@@ -156,7 +213,7 @@ fn body(
 async fn user_body(ctx: &AuthContext, tx: &mut TenantTx, id: UserId) -> Result<UserBody, ApiError> {
     let user = repo::users::get(tx, id).await?.ok_or(ApiError::NotFound)?;
     let memberships = repo::memberships::for_user(tx, id).await?;
-    Ok(body(user, &memberships, &ctx.visible_business_units()))
+    Ok(body(user, &memberships, ctx))
 }
 
 /// What the stored rows say the caller may do to a user of this role (spec §6.2, §7.5, P16):
@@ -244,14 +301,13 @@ pub async fn list_users(
     let users = repo::users::list(&mut tx, status).await?;
     let memberships = repo::memberships::all(&mut tx).await?;
     tx.commit().await?;
-    let visible = ctx.visible_business_units();
     let none = BTreeMap::new();
     Ok(Json(UserList {
         users: users
             .into_iter()
             .map(|user| {
                 let held = memberships.get(&user.id).unwrap_or(&none);
-                body(user, held, &visible)
+                body(user, held, &ctx)
             })
             .collect(),
     }))
@@ -261,7 +317,8 @@ pub async fn list_users(
 ///
 /// The display name and the organization role. Needs `users.manage`, and `owners.manage` when
 /// the user is or becomes an owner. Promoting a member to `admin` or `owner` removes their
-/// memberships; demoting to `member` leaves them with none until they are set.
+/// memberships; demoting to `member` leaves them with none until they are set. With
+/// `expected_access_version`, a user whose access changed since that read is left as it is.
 ///
 /// Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
 #[utoipa::path(
@@ -276,8 +333,8 @@ pub async fn list_users(
         (status = 401, description = "Unauthenticated: no session or API key, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; an API key on an owner or an admin, or promoting anyone to `admin` or `owner`; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no such user in the caller's organization.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Conflict: the change would leave the organization without an active owner.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation Failed. Codes: `display_name.invalid_length`, `display_name.control_characters`; or a field is unknown or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Conflict: the change would leave the organization without an active owner; or User Access Changed: `expected_access_version` is out of date.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed. Codes: `display_name.invalid_length`, `display_name.control_characters`, `expected_access_version.invalid_format`; or a field is unknown or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -326,6 +383,8 @@ async fn change_user(
                 "The name",
             )])
         })?;
+    let expected = request.expected_access_version.as_deref();
+    check_version_form(expected)?;
 
     // The authorization lock comes before the organization row (ADR 0014 A1): a role change
     // reduces or changes the user's authorization.
@@ -337,6 +396,14 @@ async fn change_user(
     permit_target(&standing, user.org_role)?;
     let new_role = requested_role.unwrap_or(user.org_role);
     permit_target(&standing, new_role)?;
+    // Also when the role is already stored: a success would hand the caller the new version,
+    // and its membership write would then replace a set it has not seen.
+    if expected.is_some() {
+        let held = repo::memberships::for_user(&mut tx, user.id).await?;
+        if is_stale(expected, user.org_role, &held) {
+            return Err(ApiError::UserAccessChanged);
+        }
+    }
     let display_name = display_name.unwrap_or_else(|| user.display_name.clone());
     if new_role != OrgRole::Owner {
         keep_an_owner(&mut tx, &user).await?;
@@ -387,6 +454,7 @@ async fn change_user(
 /// The body is the complete new set: one role per business unit. Only `member` users have
 /// memberships. Needs `users.manage`. Every business unit is looked up in the caller's
 /// organization first: a unit of another organization is `404`. At most 100 entries, one per unit.
+/// With `expected_access_version`, a set chosen from an out-of-date read is refused.
 ///
 /// Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
 #[utoipa::path(
@@ -394,14 +462,16 @@ async fn change_user(
     path = "/v1/users/{user_id}/memberships",
     tag = "team",
     operation_id = "replaceUserMemberships",
-    params(("user_id" = String, Path, format = "uuid", description = "The user's ID.")),
+    params(("user_id" = String, Path, format = "uuid", description = "The user's ID."), ReplaceMembershipsQuery),
     request_body = Vec<MembershipBody>,
     responses(
         (status = 200, description = "The user with the new memberships.", body = UserBody),
+        (status = 400, description = "Malformed Request: a query parameter has the wrong value.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, description = "Unauthenticated: no session or API key, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; an API key on an owner or an admin (checked before the `422`); Enterprise Feature: `client_reviewer` in the Community Edition; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: the user or a business unit is not in the caller's organization.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation Failed. Codes: `memberships.not_member` (an owner or admin), `memberships.duplicate_unit`, `memberships.archived_unit`, `memberships.client_reviewer_not_external`; a list above 100 entries is `memberships.too_many`; or the body is not an array of memberships.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "User Access Changed: `expected_access_version` is out of date. Nothing changed.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed. Codes: `expected_access_version.invalid_format`, `memberships.not_member` (an owner or admin), `memberships.duplicate_unit`, `memberships.archived_unit`, `memberships.client_reviewer_not_external`; a list above 100 entries is `memberships.too_many`; or the body is not an array of memberships.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -410,10 +480,18 @@ pub async fn replace_user_memberships(
     request_id: Option<Extension<RequestId>>,
     caller: DeferredSession,
     Path(raw_id): Path<String>,
+    Query(query): Query<ReplaceMembershipsQuery>,
     ApiJson(request): ApiJson<Vec<MembershipBody>>,
 ) -> Result<Json<UserBody>, ApiError> {
-    let result =
-        replace_memberships(&state, &caller.0, &raw_id, request, trace_id(&request_id)).await;
+    let result = replace_memberships(
+        &state,
+        &caller.0,
+        &raw_id,
+        query.expected_access_version.as_deref(),
+        request,
+        trace_id(&request_id),
+    )
+    .await;
     if credential_accepted(&result) {
         caller.record_accepted(&state).await;
     }
@@ -424,6 +502,7 @@ async fn replace_memberships(
     state: &AppState,
     ctx: &AuthContext,
     raw_id: &str,
+    expected: Option<&str>,
     request: Vec<MembershipBody>,
     trace_id: &str,
 ) -> Result<Json<UserBody>, ApiError> {
@@ -432,6 +511,7 @@ async fn replace_memberships(
     // The size and shape of the list are checked before any transaction, with no lock
     // (ADR 0007 §2 step 1).
     check_membership_list(&request, "")?;
+    check_version_form(expected)?;
     let (mut tx, standing) = begin_user_write(state, ctx, Some(id)).await?;
     let user = repo::users::get(&mut tx, id)
         .await?
@@ -441,6 +521,13 @@ async fn replace_memberships(
     permit_target(&standing, user.org_role)?;
     // Compared with the stored rows, in this transaction: `AuthContext` drops inert ones.
     let held = repo::memberships::for_user(&mut tx, user.id).await?;
+    // A set that is already stored is a resend after a lost answer: it takes nothing from
+    // another write, so it goes on.
+    if is_stale(expected, user.org_role, &held)
+        && !(user.org_role == OrgRole::Member && memberships.requests(&held))
+    {
+        return Err(ApiError::UserAccessChanged);
+    }
     memberships.check_license(
         ctx.enterprise_module(EnterpriseModule::WhiteLabelRpo),
         &held,
@@ -537,6 +624,8 @@ async fn deactivate(
     repo::users::set_status(&mut tx, user.id, UserStatus::Deactivated).await?;
     let sessions_ended =
         repo::sessions::revoke_for_user(&mut tx, user.id, None, standing.now).await?;
+    // Proposal rows come after session rows in the lock order (ADR 0020 B1).
+    gate_proposals::cancel_for_user(&mut tx, user.id, standing.now).await?;
     let updated = user_body(ctx, &mut tx, user.id).await?;
     tx.commit().await?;
     let actor = actor_fields(standing.actor);

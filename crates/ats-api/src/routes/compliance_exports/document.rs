@@ -224,6 +224,11 @@ pub struct ComplianceAiAuditEntry {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct CriterionWeight {
+    /// The criterion's ID on an entry that records it by ID; null on one that recorded only a
+    /// name.
+    #[schema(value_type = Option<String>, format = "uuid")]
+    pub criterion_id: Option<Uuid>,
+    /// The job's name for the criterion. The ID once the evaluation was erased.
     pub name: String,
     pub weight: u32,
 }

@@ -130,12 +130,55 @@ export const portalClient = createApiClient({ baseUrl: import.meta.env.VITE_API_
 /** The signed-in candidate's overview. Its key is the same for every organization slug. */
 export const PORTAL_ME_QUERY_KEY = ["portal", "me"] as const;
 
+/**
+ * Under the overview's key, so invalidating or resetting the overview reaches the applications too.
+ * Writing the overview's data does not: whoever does that after a change that can withdraw an
+ * evaluation resets this prefix.
+ */
+export const PORTAL_APPLICATIONS_QUERY_KEY = [...PORTAL_ME_QUERY_KEY, "applications"] as const;
+
 // A locale switch may have started its first read before the write committed.
 // Invalidation alone would reuse that in-flight read when it has no data yet.
 export async function refreshPhoneOverview(client: QueryClient) {
   const filters = { queryKey: PORTAL_ME_QUERY_KEY };
   await client.cancelQueries(filters);
   await client.invalidateQueries(filters);
+}
+
+/**
+ * Writes a decision's result into the email-link overview on screen. It is not a read of the
+ * server, so the overview keeps the time of its last read, which a card with a lost answer waits
+ * to pass. A failed read is left alone: the page shows it, and only a new read replaces it.
+ * A read in flight may have been answered before the decision was saved, so it is cancelled
+ * first, and read again after the write.
+ * Returns whether the overview of that session took the write.
+ */
+export async function recordPortalConsent(
+  client: QueryClient,
+  sessionReference: string,
+  purpose: ConsentPurpose,
+  consent: PortalConsentState,
+): Promise<boolean> {
+  // Exact: the applications under this key have a reset of their own.
+  const filters = { queryKey: PORTAL_ME_QUERY_KEY, exact: true };
+  const reading = client.isFetching(filters) > 0;
+  if (reading) {
+    await client.cancelQueries(filters);
+  }
+  const read = client.getQueryState<ApiPortalMe>(PORTAL_ME_QUERY_KEY);
+  const taken = read?.status === "success" && read.data?.session_reference === sessionReference;
+  if (taken) {
+    client.setQueryData<ApiPortalMe>(
+      PORTAL_ME_QUERY_KEY,
+      (me) => (me ? { ...me, consents: { ...me.consents, [purpose]: consent } } : me),
+      { updatedAt: read.dataUpdatedAt },
+    );
+  }
+  if (reading) {
+    // Not awaited: the decision is done, and the card shows it while the overview is read.
+    void client.invalidateQueries(filters);
+  }
+  return taken;
 }
 
 export function portalRequestQueryKey(requestId: string) {
@@ -304,6 +347,35 @@ export function lastPortalMe(
   return query.dataUpdatedAt >= mountedAt ? query.data : undefined;
 }
 
+/** The sign-in of the browser is no longer the one of the overview that the page shows. */
+export class PortalSessionReplaced extends Error {}
+
+export function portalEvaluationsQueryKey(sessionReference: string, cursor: string | null) {
+  return ["portal", "evaluations", sessionReference, cursor] as const;
+}
+
+/**
+ * `GET /v1/portal/ai-evaluations`: one page of the evaluations older than the ones the overview
+ * holds. The route names no session, and another sign-in in this browser replaces the cookie. So the
+ * overview is read again after the page: a page of another session is never shown.
+ */
+export async function fetchOlderEvaluations(
+  sessionReference: string,
+  cursor: string,
+  signal?: AbortSignal,
+  client: ApiClient = portalClient,
+): Promise<components["schemas"]["PortalAiEvaluationList"]> {
+  const page = await client.GET("/v1/portal/ai-evaluations", {
+    params: { query: { cursor } },
+    ...(signal ? { signal } : {}),
+  });
+  const me = await fetchPortalOverview(signal, client);
+  if (me.session_reference !== sessionReference) {
+    throw new PortalSessionReplaced();
+  }
+  return page;
+}
+
 /** `GET /v1/portal/requests/{id}`: the request itself, the one source of its `execute_after` date. */
 export async function fetchPortalRequest(
   requestId: string,
@@ -427,9 +499,42 @@ export function fetchPortalExport(
     .then((data) => ({ data, fileName: exportFileName(disposition) ?? EXPORT_FALLBACK_FILE_NAME }));
 }
 
-/** `DELETE /v1/portal/sessions/current`, then forgets everything the portal loaded. */
+/**
+ * The keys of the reads the portal home starts. The applications are under the overview's key;
+ * the two others are the applications to confirm and the older evaluations.
+ */
+const PORTAL_HOME_READ_KEYS = [PORTAL_ME_QUERY_KEY, ["portal", "application-submissions"], ["portal", "evaluations"]];
+
+/**
+ * Cancels the portal home's reads in flight. Returns how to run them again: each with its own
+ * options, and a next page of a list as a next page.
+ */
+async function cancelPortalHomeReads(queryClient: QueryClient): Promise<() => void> {
+  const reading = PORTAL_HOME_READ_KEYS.flatMap((queryKey) =>
+    queryClient.getQueryCache().findAll({ queryKey, predicate: (query) => query.state.fetchStatus !== "idle" }),
+  ).map((query) => ({ query, meta: query.state.fetchMeta }));
+  await Promise.all(PORTAL_HOME_READ_KEYS.map((queryKey) => queryClient.cancelQueries({ queryKey })));
+  return () => {
+    for (const { query, meta } of reading) {
+      // A failure is kept in the query, where its section shows it.
+      query.fetch(undefined, { meta: meta ?? undefined }).catch(() => {});
+    }
+  };
+}
+
+/**
+ * `DELETE /v1/portal/sessions/current`, then forgets everything the portal loaded. The reads in
+ * flight are cancelled first: one still running when the session ends answers `401`. They run
+ * again when the sign-out fails.
+ */
 export async function signOutOfPortal(queryClient: QueryClient, client: ApiClient = portalClient): Promise<void> {
-  await client.DELETE("/v1/portal/sessions/current");
+  const readAgain = await cancelPortalHomeReads(queryClient);
+  try {
+    await client.DELETE("/v1/portal/sessions/current");
+  } catch (error) {
+    readAgain();
+    throw error;
+  }
   clearPortalSessionRecord();
   endPortalSession(queryClient);
 }
@@ -442,6 +547,10 @@ export async function signOutOfPortal(queryClient: QueryClient, client: ApiClien
 export function endPortalSession(queryClient: QueryClient): void {
   queryClient.removeQueries({ queryKey: ["portal", "receipt"] });
   queryClient.removeQueries({ queryKey: ["portal", "request"] });
+  queryClient.removeQueries({ queryKey: ["portal", "evaluations"] });
+  // Removed, not reset with the overview: a reset reads an applications list that is still on
+  // screen again, with the session that just ended.
+  queryClient.removeQueries({ queryKey: PORTAL_APPLICATIONS_QUERY_KEY });
   void queryClient.resetQueries({ queryKey: PORTAL_ME_QUERY_KEY });
 }
 
@@ -477,6 +586,14 @@ const exportMembers = {
   screenings: rows,
   application_submissions: rows,
   resume_parses: rows,
+  inbound_email_receipts: rows,
+  application_fit_evaluations: rows,
+  fit_explanations: rows,
+  talent_pool: z.object({
+    in_talent_pool: z.boolean(),
+    desired_pay: z.record(z.string(), z.unknown()).nullable(),
+    desired_contract_types: z.array(z.string()),
+  }),
   status: z.enum(["complete", "partial"]),
   omitted: rows,
 } satisfies Record<keyof CandidateExport, z.ZodType>;

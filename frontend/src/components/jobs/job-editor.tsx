@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -23,8 +23,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { isApiError } from "@/lib/api-client";
+import { isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
 import { countriesQueryOptions } from "@/lib/business-units";
+import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
 import {
   DISQUALIFYING_ANSWERS,
   JOB_LANGUAGES,
@@ -35,6 +36,7 @@ import {
   jobProfileQueryOptions,
   SALARY_PERIODS,
   saveJob,
+  type UpdateJob,
   WORKPLACE_TYPES,
 } from "@/lib/jobs/api";
 import { CURRENCY_CODES, subdivisionsOf } from "@/lib/jobs/reference-data";
@@ -77,22 +79,56 @@ export type JobEditorProps = {
 export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, workflow }: JobEditorProps) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
-  const form = useForm<JobFormValues>({
-    resolver: zodResolver(jobFormSchema),
-    defaultValues: jobFormValues(job, unitCurrency),
-  });
+  // The values the edit started from: a save sends what differs from them, never from a later read.
+  const [baseline, setBaseline] = useState(() => jobFormValues(job, unitCurrency));
+  // Members of a save that failed after the server may have stored them.
+  const unconfirmed = useRef(new Set<keyof UpdateJob>());
+  // The openings were sent and the answer was lost.
+  const openingsUnconfirmed = useRef(false);
+  const form = useForm<JobFormValues>({ resolver: zodResolver(jobFormSchema), defaultValues: baseline });
   const [savedAt, setSavedAt] = useState<string | null>(null);
   // Set when parts of an AI proposal went into the form; cleared by the next save.
   const [aiApplied, setAiApplied] = useState(false);
 
+  // A job without a salary stores no currency, so this choice stays in the form, unsaved.
+  function keepUnsavedCurrency(currency: string) {
+    setSavedAt(null);
+    form.setValue("currency", currency, { shouldDirty: true });
+    form.setError("currency", { type: "manual", message: "jobs.editor.errors.currencyNeedsSalary" });
+  }
+
   const mutation = useMutation({
-    mutationFn: (values: JobFormValues) =>
-      saveJob(queryClient, businessUnitId, job.id, updateJobBody(values, job), openingsBody(values, job)),
+    mutationFn: async (values: JobFormValues) => {
+      const content = updateJobBody(values, baseline, unconfirmed.current);
+      const openings = openingsBody(values, baseline, openingsUnconfirmed.current);
+      try {
+        return await saveJob(queryClient, businessUnitId, job.id, content, openings);
+      } catch (error) {
+        if (error instanceof JobSaveError && error.step === "openings" && isCandidateWriteOutcomeUnknown(error.cause)) {
+          openingsUnconfirmed.current = true;
+        }
+        if (
+          error instanceof JobSaveError &&
+          (error.step === "openings" || isCandidateWriteOutcomeUnknown(error.cause))
+        ) {
+          for (const name of Object.keys(content)) unconfirmed.current.add(name as keyof UpdateJob);
+        }
+        throw error;
+      }
+    },
     onSuccess: (saved, values) => {
-      // Without a salary the job body states no currency: keep the one the person chose.
-      form.reset(jobFormValues(saved, saved.salary ? unitCurrency : values.currency));
-      setSavedAt(saved.updated_at);
+      unconfirmed.current.clear();
+      openingsUnconfirmed.current = false;
+      // Without a salary the job body states no currency: the job keeps the one it had.
+      const next = jobFormValues(saved, saved.salary ? unitCurrency : baseline.currency);
+      setBaseline(next);
+      form.reset(next);
       setAiApplied(false);
+      if (!saved.salary && values.currency !== next.currency) {
+        keepUnsavedCurrency(values.currency);
+        return;
+      }
+      setSavedAt(saved.updated_at);
     },
     onError: (error) => {
       if (!(error instanceof JobSaveError) || !isApiError(error.cause)) {
@@ -121,15 +157,29 @@ export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, wo
     if (isApiError(cause) && error instanceof JobSaveError && jobFieldErrors(cause, error.step).length > 0) {
       return t("jobs.editor.errors.invalid");
     }
+    if (isWriteOutcomeUnknown(cause)) {
+      return t("jobs.editor.errors.unconfirmed");
+    }
     return t("jobs.editor.errors.failed");
   })();
 
   const onSubmit = form.handleSubmit(
     (values) => {
-      if (!transitioning && !mutation.isPending) {
-        setSavedAt(null);
-        mutation.mutate(values);
+      if (transitioning || mutation.isPending) return;
+      const content = updateJobBody(values, baseline, unconfirmed.current);
+      if (Object.keys(content).length === 0 && !openingsBody(values, baseline, openingsUnconfirmed.current)) {
+        mutation.reset();
+        if (values.currency !== baseline.currency) {
+          keepUnsavedCurrency(values.currency);
+          return;
+        }
+        // Nothing to send: the form goes back to the values it started from.
+        form.reset(baseline);
+        setSavedAt(job.updated_at);
+        return;
       }
+      setSavedAt(null);
+      mutation.mutate(values);
     },
     () => setSavedAt(null),
   );
@@ -344,7 +394,7 @@ function LocationSection() {
       title={t("jobs.editor.sections.location")}
       description={t("jobs.editor.sections.locationHint")}
     >
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <FieldShell
           testId="job-country"
           label={t("jobs.editor.fields.country")}
@@ -416,6 +466,21 @@ function LocationSection() {
         >
           {(props) => (
             <Input {...props} data-testid="field-job-city" autoComplete="off" {...register("location_city")} />
+          )}
+        </FieldShell>
+        <FieldShell
+          testId="job-postal-code"
+          label={t("jobs.editor.fields.postalCode")}
+          error={errorText(errors.location_postal_code?.message)}
+        >
+          {(props) => (
+            <Input
+              {...props}
+              className="font-mono"
+              data-testid="field-job-postal-code"
+              autoComplete="off"
+              {...register("location_postal_code")}
+            />
           )}
         </FieldShell>
       </div>

@@ -1,4 +1,4 @@
-import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { InfiniteQueryObserver, QueryClient, QueryObserver } from "@tanstack/react-query";
 
 import { describe, expect, it } from "vitest";
 
@@ -8,8 +8,10 @@ import {
   createReviewRequest,
   currentPortalMe,
   EXPORT_FALLBACK_FILE_NAME,
+  endPortalSession,
   eraseMyData,
   exportFileName,
+  fetchOlderEvaluations,
   fetchPortalExport,
   fetchPortalRequest,
   isErasureRefused,
@@ -19,9 +21,14 @@ import {
   isRetryablePortalFailure,
   lastPortalMe,
   newIdempotencyKey,
+  PORTAL_APPLICATIONS_QUERY_KEY,
   PORTAL_ME_QUERY_KEY,
   type PortalMe,
+  PortalSessionReplaced,
+  portalEvaluationsQueryKey,
+  recordPortalConsent,
   refreshPhoneOverview,
+  signOutOfPortal,
 } from "./portal";
 
 function problem(type: string, status: number) {
@@ -210,6 +217,10 @@ describe("email-link confirmation", () => {
     screenings: [],
     application_submissions: [{ reference: "A1B2C3" }],
     resume_parses: [{ status: "awaiting_consent" }],
+    inbound_email_receipts: [],
+    application_fit_evaluations: [{ score_100: 70 }],
+    fit_explanations: [{ downgraded_count: 0 }],
+    talent_pool: { in_talent_pool: false, desired_pay: null, desired_contract_types: [] },
     status: "partial",
     omitted: [{ section: "application_submissions", count: 1, reason: "confirmed_under_previous_address" }],
   };
@@ -300,4 +311,186 @@ it("replaces an unfinished locale read when a phone write commits", async () => 
     unsubscribe();
     client.clear();
   }
+});
+
+describe("older AI evaluations", () => {
+  const page = { items: [], next_cursor: null };
+  const answering = (sessionReference: string) =>
+    ({
+      GET: async (path: string) =>
+        path === "/v1/portal/me" ? { signed_in_with: "phone_code", session_reference: sessionReference } : page,
+    }) as unknown as ApiClient;
+
+  it("answers with the page of the session the page shows", async () => {
+    await expect(fetchOlderEvaluations("shown", "cursor", undefined, answering("shown"))).resolves.toBe(page);
+  });
+
+  it("refuses the page of another session", async () => {
+    await expect(fetchOlderEvaluations("shown", "cursor", undefined, answering("other"))).rejects.toBeInstanceOf(
+      PortalSessionReplaced,
+    );
+  });
+});
+
+it("drops the applications list at the end of a session, without reading it again", async () => {
+  const client = new QueryClient();
+  const queryKey = [...PORTAL_APPLICATIONS_QUERY_KEY, "shown"];
+  let reads = 0;
+  const observer = new QueryObserver(client, { queryKey, queryFn: () => Promise.resolve(++reads) });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    await client.refetchQueries({ queryKey });
+    const before = reads;
+    endPortalSession(client);
+    expect(reads).toBe(before);
+    expect(client.getQueryData(queryKey)).toBeUndefined();
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
+});
+
+describe("sign-out with reads in flight", () => {
+  /** The older evaluations with one page read and the next one in flight, never answered. */
+  async function readingNextPage() {
+    const client = new QueryClient();
+    const signals: AbortSignal[] = [];
+    const observer = new InfiniteQueryObserver(client, {
+      queryKey: portalEvaluationsQueryKey("shown", "first"),
+      initialPageParam: "first",
+      getNextPageParam: (_page: string, pages: string[]) => `after-${pages.length}`,
+      queryFn: ({ pageParam, signal }) => {
+        signals.push(signal);
+        return signals.length === 2 ? new Promise<string>(() => {}) : Promise.resolve(pageParam as string);
+      },
+      enabled: false,
+      retry: false,
+    });
+    const unsubscribe = observer.subscribe(() => {});
+    await observer.fetchNextPage();
+    void observer.fetchNextPage();
+    const close = () => {
+      unsubscribe();
+      client.clear();
+    };
+    return { client, observer, signals, close };
+  }
+
+  it("cancels them before it ends the session", async () => {
+    const { client, signals, close } = await readingNextPage();
+    let cancelled: boolean | undefined;
+    const api = {
+      DELETE: async () => {
+        cancelled = signals[1]?.aborted;
+      },
+    } as unknown as ApiClient;
+    try {
+      await signOutOfPortal(client, api);
+      expect(cancelled).toBe(true);
+      expect(signals).toHaveLength(2);
+    } finally {
+      close();
+    }
+  });
+
+  it("reads the next page again when the sign-out fails", async () => {
+    const { client, observer, close } = await readingNextPage();
+    const api = { DELETE: () => Promise.reject(new Error("offline")) } as unknown as ApiClient;
+    try {
+      await expect(signOutOfPortal(client, api)).rejects.toThrow("offline");
+      await expect.poll(() => observer.getCurrentResult().data?.pages).toEqual(["first", "after-1"]);
+    } finally {
+      close();
+    }
+  });
+});
+
+describe("a consent decision written into the overview", () => {
+  const overview = { session_reference: "shown", consents: {} };
+  const granted = { status: "active", since: null, expires_at: null, receipt_id: null } as const;
+  const loaded = () => {
+    const client = new QueryClient();
+    client.setQueryData(PORTAL_ME_QUERY_KEY, overview, { updatedAt: 1 });
+    return client;
+  };
+
+  it("keeps the time of the last read", async () => {
+    const client = loaded();
+    expect(await recordPortalConsent(client, "shown", "talent_pool", granted)).toBe(true);
+    expect(client.getQueryState(PORTAL_ME_QUERY_KEY)).toMatchObject({
+      dataUpdatedAt: 1,
+      data: { consents: { talent_pool: granted } },
+    });
+  });
+
+  it("leaves a failed read alone", async () => {
+    const client = loaded();
+    await client
+      .fetchQuery({ queryKey: PORTAL_ME_QUERY_KEY, queryFn: () => Promise.reject(new Error("down")), retry: false })
+      .catch(() => {});
+    expect(await recordPortalConsent(client, "shown", "talent_pool", granted)).toBe(false);
+    expect(client.getQueryState(PORTAL_ME_QUERY_KEY)).toMatchObject({ status: "error", data: overview });
+  });
+
+  it("leaves the overview of another session alone", async () => {
+    const client = loaded();
+    expect(await recordPortalConsent(client, "replaced", "talent_pool", granted)).toBe(false);
+    expect(client.getQueryData(PORTAL_ME_QUERY_KEY)).toBe(overview);
+  });
+
+  // An overview on screen whose reads are answered by the test, one at a time.
+  const observed = () => {
+    const client = loaded();
+    const answers: ((value: typeof overview) => void)[] = [];
+    const observer = new QueryObserver(client, {
+      queryKey: PORTAL_ME_QUERY_KEY,
+      queryFn: () => new Promise<typeof overview>((resolve) => answers.push(resolve)),
+      staleTime: Number.POSITIVE_INFINITY,
+    });
+    const unsubscribe = observer.subscribe(() => {});
+    const close = () => {
+      unsubscribe();
+      client.clear();
+    };
+    return { client, answers, close };
+  };
+
+  it("is not replaced by a read that was in flight", async () => {
+    const { client, answers, close } = observed();
+    try {
+      void client.refetchQueries({ queryKey: PORTAL_ME_QUERY_KEY });
+      expect(await recordPortalConsent(client, "shown", "talent_pool", granted)).toBe(true);
+      answers[0]?.(overview);
+      // Every microtask of the old answer has run by the next turn of the event loop.
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(client.getQueryData(PORTAL_ME_QUERY_KEY)).toMatchObject({ consents: { talent_pool: granted } });
+    } finally {
+      close();
+    }
+  });
+
+  it("starts the cancelled read again, and only its answer counts as a read", async () => {
+    const { client, answers, close } = observed();
+    try {
+      void client.invalidateQueries({ queryKey: PORTAL_ME_QUERY_KEY });
+      await recordPortalConsent(client, "shown", "talent_pool", granted);
+      expect(answers).toHaveLength(2);
+      expect(client.getQueryState(PORTAL_ME_QUERY_KEY)).toMatchObject({ dataUpdatedAt: 1, fetchStatus: "fetching" });
+      answers[1]?.(overview);
+      await expect.poll(() => client.getQueryState(PORTAL_ME_QUERY_KEY)?.fetchStatus).toBe("idle");
+      expect(client.getQueryState(PORTAL_ME_QUERY_KEY)?.dataUpdatedAt).toBeGreaterThan(1);
+    } finally {
+      close();
+    }
+  });
+
+  it("sends no read when none was in flight", async () => {
+    const { client, answers, close } = observed();
+    try {
+      await recordPortalConsent(client, "shown", "talent_pool", granted);
+      expect(answers).toHaveLength(0);
+    } finally {
+      close();
+    }
+  });
 });

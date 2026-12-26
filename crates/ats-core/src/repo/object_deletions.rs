@@ -144,6 +144,10 @@ impl From<ScheduleError> for DbError {
     }
 }
 
+/// Object keys are never reused: a writer queues the deletion of a key it built for one object.
+/// [`settle_deadline`] relies on that, because it settles every row of a key and due time once
+/// the object is gone, also one committed after the bytes were deleted.
+///
 /// Queues `deletion` in `tx`, written at `now`. Repeating the same key, due time, and optional
 /// request keeps one row. Separate requests and separate due times keep their own rows. A key
 /// outside the transaction's organization is refused.
@@ -319,7 +323,8 @@ FOR UPDATE SKIP LOCKED";
 }
 
 /// Records a failed attempt to delete `deletion`'s object: one more attempt, and the next one
-/// [`retry_delay`] after `clock`'s time, so the row stops coming first among the due rows.
+/// [`retry_delay`] after `clock`'s time, so the row stops coming first among the due rows. The
+/// database clock is read now, after the storage call, not at the start of the transaction.
 pub(crate) async fn record_failure(
     tx: &mut TenantTx,
     deletion: &PendingDeletion,
@@ -327,7 +332,7 @@ pub(crate) async fn record_failure(
 ) -> Result<(), DbError> {
     const FAILED: &str = "UPDATE object_deletions
 SET attempts = $3,
-    next_attempt_at = COALESCE(to_timestamp($4::float8 / 1000000), now())
+    next_attempt_at = COALESCE(to_timestamp($4::float8 / 1000000), clock_timestamp())
         + make_interval(secs => $5::float8 / 1000000)
 WHERE /*tenant*/organization_id = $1 AND id = $2";
     let attempts = deletion.attempts.saturating_add(1);

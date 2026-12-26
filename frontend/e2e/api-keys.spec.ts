@@ -15,6 +15,7 @@ import { type APIRequestContext, type Locator, type Page, request } from "@playw
 
 import { otherAccountFor } from "./support/accounts";
 import { type AppDriver, expect, test } from "./support/app-test";
+import { actOffline } from "./support/offline";
 import { signInThroughApi } from "./support/session";
 import { OwnerApi } from "./support/team-api";
 import { randomUUID } from "node:crypto";
@@ -584,6 +585,9 @@ test.describe("API keys page", () => {
         await page.getByTestId("api-keys-create-open").click();
         await expect(page.getByTestId("api-key-create-dialog")).toBeVisible();
         await page.getByTestId("field-name").fill(name);
+        const create = () => page.getByTestId("api-key-create-submit").click();
+        await actOffline(page, create, page.getByTestId("api-key-form-error"), app.t("errors.notSent"));
+        await expect(page.getByTestId("api-key-unknown-outcome")).toHaveCount(0);
         holdingPosts = true;
         await page.getByTestId("api-key-create-submit").click();
         await postHeld.promise;

@@ -9,12 +9,14 @@ import { USER_CONTENT } from "@/components/jobs/user-content";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
 import { isApiError } from "@/lib/api-client";
+import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
 import {
   type ApplicationConfirmation,
   confirmSubmission,
   type UnconfirmedSubmission,
   unconfirmedSubmissionsQueryOptions,
 } from "@/lib/fast-apply";
+import { isNotSent, onlineWrites } from "@/lib/not-sent";
 import { PORTAL_ME_QUERY_KEY } from "@/lib/portal";
 
 import { MONO_CLASSES, useFormatDateTime } from "./portal-format";
@@ -127,11 +129,14 @@ function Submission({
   const { t } = useTranslation();
   const formatDateTime = useFormatDateTime();
   const { id, job, document } = submission;
+  // A confirmation whose answer was lost stays unknown, whatever a later offline attempt does.
+  const [write] = useState(() => onlineWrites(isCandidateWriteOutcomeUnknown));
   const confirm = useMutation({
     gcTime: 0,
-    mutationFn: () => confirmSubmission(id),
+    mutationFn: () => write(() => confirmSubmission(id)),
     onSuccess: (confirmation) => onSettled({ id, jobTitle: job.title, confirmation }),
     onError: (error) => {
+      if (isNotSent(error)) return;
       // A 404: the submission waited more than 48 hours and is gone.
       const failure = isApiError(error) && error.status === 404 ? "gone" : confirmationFailure(error);
       // A closed job deleted the submission; a full application never takes it.
@@ -197,7 +202,13 @@ function Submission({
       </dl>
       {confirm.isError ? (
         <p role="alert" className="text-destructive text-sm" data-testid="submission-error">
-          {t("jobs.fastApply.toConfirm.failed")}
+          {t(
+            isNotSent(confirm.error)
+              ? "errors.notSent"
+              : isCandidateWriteOutcomeUnknown(confirm.error)
+                ? "jobs.fastApply.toConfirm.unconfirmed"
+                : "jobs.fastApply.toConfirm.failed",
+          )}
         </p>
       ) : null}
       <Button

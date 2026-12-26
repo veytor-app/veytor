@@ -125,6 +125,8 @@ pub struct ApiConfig {
     /// `TALENT_SEARCH_STATEMENT_TIMEOUT_MS` and `TALENT_AI_AUDIT_ENTRIES_PER_MINUTE_PER_ORG`
     /// (ADR 0012 section 10). The cursor key is required.
     pub talent_search: SearchSettings,
+    /// `INBOUND_EMAIL_AUTHSERV_ID` and `INBOUND_EMAIL_NEW_CANDIDATES_PER_HOUR`.
+    pub inbound_email: InboundEmailSettings,
     /// Sign-in, sessions, and the CSRF check.
     pub auth: AuthConfig,
     /// `DATABASE_ALLOW_RLS_BYPASS` (`true` or `false`), default `false`. When `true`, the API
@@ -152,6 +154,26 @@ pub struct ApiConfig {
     /// `OFFER_LINK_KEY`: 32 bytes, base64url, shared by every API instance (offers spec §7.6).
     /// Required: the API refuses to start without it.
     pub offer_link_key: Secret<String>,
+}
+
+/// Settings of inbound email (resume matching spec §7.4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InboundEmailSettings {
+    /// `INBOUND_EMAIL_AUTHSERV_ID`: the `authserv-id` the relay writes its report under. When
+    /// unset, every message of a relay key is refused.
+    pub authserv_id: Option<String>,
+    /// `INBOUND_EMAIL_NEW_CANDIDATES_PER_HOUR`, default 100: candidates one business unit may
+    /// get from inbound email in a rolling hour.
+    pub new_candidates_per_hour: u32,
+}
+
+impl Default for InboundEmailSettings {
+    fn default() -> Self {
+        Self {
+            authserv_id: None,
+            new_candidates_per_hour: 100,
+        }
+    }
 }
 
 /// Settings of authentication and its HTTP checks (spec §7.1, §7.3).
@@ -274,6 +296,14 @@ impl ApiConfig {
                 batch
             },
             talent_search: SearchSettings::from_lookup(&lookup)?,
+            inbound_email: InboundEmailSettings {
+                authserv_id: lookup_var(&lookup, "INBOUND_EMAIL_AUTHSERV_ID"),
+                new_candidates_per_hour: parse_var(
+                    &lookup,
+                    "INBOUND_EMAIL_NEW_CANDIDATES_PER_HOUR",
+                    InboundEmailSettings::default().new_candidates_per_hour,
+                )?,
+            },
             email: EmailSettings::from_lookup(&lookup)?,
             email_send_deadline: {
                 let secs: u64 = parse_var(
@@ -399,14 +429,56 @@ impl Default for LayerConfig {
     }
 }
 
+/// The longest the work of a portal link request waits for its capacity.
+const DEFAULT_LINK_WORK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The longest a portal request waits for a permit of the public portal gate.
+const DEFAULT_PORTAL_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The most portal requests that wait for the public portal gate at once, in one API process.
+const PORTAL_WAITING_PLACES: usize = 64;
+
+/// The dashboards and drill-downs that run at once, in one API process (ADR 0021 A1): readers
+/// must not take every CPU of the database from the board.
+const ANALYTICS_PERMITS: usize = 2;
+
+/// The most analytics requests that wait for a permit at once, in one API process.
+const ANALYTICS_WAITING_PLACES: usize = 64;
+
+/// The longest an analytics request waits for a permit.
+pub(crate) const ANALYTICS_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The permits of the public portal gate and of the link work, for a pool of `max_connections`.
+/// Together they are at most half of a pool of 4 or more; a smaller pool gets one of each.
+fn portal_capacity(max_connections: u32) -> (usize, usize) {
+    let half = (max_connections as usize / 2).max(1);
+    let link_work = (half / 3).max(1);
+    ((half - link_work).max(1), link_work)
+}
+
 /// Shared handler state.
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
     pub(crate) portal_admission: Arc<Semaphore>,
+    /// The places of the requests that wait for `portal_admission`.
+    pub(crate) portal_waiting: Arc<Semaphore>,
+    /// How long such a request waits before it is refused.
+    pub(crate) portal_wait: std::time::Duration,
+    /// The work a portal link request leaves for after its response. Separate from
+    /// `portal_admission`, so what that work does for one account never changes the answer to
+    /// another request.
+    pub(crate) link_work_admission: Arc<Semaphore>,
+    /// How long that work waits for `link_work_admission` before it gives up.
+    pub(crate) link_work_wait: std::time::Duration,
     pub(crate) compliance_export_admission: Arc<Semaphore>,
+    /// The dashboards and drill-downs that run at once.
+    pub(crate) analytics_admission: Arc<Semaphore>,
+    /// The places of the requests that wait for `analytics_admission`.
+    pub(crate) analytics_waiting: Arc<Semaphore>,
     /// Public resume uploads (ADR 0014 A5).
     pub(crate) upload_admission: Arc<Admission>,
+    pub(crate) inbound_email: Arc<InboundEmailSettings>,
     /// Staff erasures of submissions (ADR 0014 A5).
     pub(crate) erasure_admission: Arc<Admission>,
     pub readiness: ReadinessConfig,
@@ -452,6 +524,10 @@ pub struct AppState {
     /// `VEYTOR_DB_LOCK_TIMEOUT_MS`: how long a guarded write waits for each lock before it
     /// answers a retryable `503` (ADR 0007 §1).
     pub lock_timeout: std::time::Duration,
+    /// `ANALYTICS_STATEMENT_TIMEOUT_MS`: the ceiling on each analytics statement.
+    pub analytics_statement_timeout: std::time::Duration,
+    /// The statement ceiling of a ranking read (resume matching spec §6.8). Not configurable.
+    pub ranking_statement_timeout: std::time::Duration,
     /// The identity digest keys (ADR 0010 section 2), loaded and checked against the database
     /// at startup. Every digest the API computes (a tax ID, a portal credential's binding) comes
     /// from here.
@@ -503,18 +579,23 @@ impl AppState {
             Arc::new(SystemClock),
             pool.clone(),
         );
+        let (portal, link_work) = portal_capacity(pool.options().get_max_connections());
         Self {
             erasure: Erasure::new(pool.clone(), digest_keys.clone()),
             digest_keys,
-            // Portal sign-in and signed-in requests share at most half of a multi-connection pool.
-            portal_admission: Arc::new(Semaphore::new(
-                (pool.options().get_max_connections() as usize / 2).max(1),
-            )),
+            portal_admission: Arc::new(Semaphore::new(portal)),
+            portal_waiting: Arc::new(Semaphore::new(PORTAL_WAITING_PLACES)),
+            portal_wait: DEFAULT_PORTAL_WAIT,
+            link_work_admission: Arc::new(Semaphore::new(link_work)),
+            link_work_wait: DEFAULT_LINK_WORK_WAIT,
             // Keep export transactions and temporary downloads bounded per API process.
+            analytics_admission: Arc::new(Semaphore::new(ANALYTICS_PERMITS)),
+            analytics_waiting: Arc::new(Semaphore::new(ANALYTICS_WAITING_PLACES)),
             compliance_export_admission: Arc::new(Semaphore::new(
                 (pool.options().get_max_connections() as usize / 2).clamp(1, 2),
             )),
             upload_admission: Arc::new(Admission::new(DEFAULT_ADMISSION.upload)),
+            inbound_email: Arc::default(),
             erasure_admission: Arc::new(Admission::new(DEFAULT_ADMISSION.erasure)),
             pool,
             readiness: ReadinessConfig::default(),
@@ -543,6 +624,8 @@ impl AppState {
             geocoder: Arc::new(TsvPostalGeocoder::default()),
             resume_queues: Arc::new(OnceCell::new()),
             lock_timeout: DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
+            analytics_statement_timeout: DatabaseSettings::DEFAULT_ANALYTICS_STATEMENT_TIMEOUT,
+            ranking_statement_timeout: crate::routes::match_settings::RANKING_STATEMENT_TIMEOUT,
             email_send_deadline: DEFAULT_EMAIL_SEND_DEADLINE,
             llm_gateway: None,
             account_validators: ats_core::messaging::accounts::AccountValidators::default(),
@@ -683,6 +766,8 @@ impl AppState {
             link_key: self.offer_link_key.clone(),
             digest_keys: self.digest_keys.clone(),
             lock_timeout: self.lock_timeout,
+            monotonic: Arc::new(std::time::Instant::now),
+            clock: self.clock.clone(),
         })
     }
 
@@ -729,6 +814,16 @@ impl AppState {
         self
     }
 
+    pub fn with_inbound_email(mut self, settings: InboundEmailSettings) -> Self {
+        self.inbound_email = Arc::new(settings);
+        self
+    }
+
+    pub fn with_ranking_statement_timeout(mut self, limit: std::time::Duration) -> Self {
+        self.ranking_statement_timeout = limit;
+        self
+    }
+
     pub fn with_upload_limits(mut self, limits: Limits) -> Self {
         self.upload_admission = Arc::new(Admission::new(limits));
         self
@@ -736,6 +831,41 @@ impl AppState {
 
     pub fn with_erasure_limits(mut self, limits: Limits) -> Self {
         self.erasure_admission = Arc::new(Admission::new(limits));
+        self
+    }
+
+    /// The capacity of the analytics gate.
+    pub fn analytics_admission(&self) -> Arc<Semaphore> {
+        self.analytics_admission.clone()
+    }
+
+    /// The free places for requests that wait for the analytics gate.
+    pub fn analytics_waiting_places(&self) -> Arc<Semaphore> {
+        self.analytics_waiting.clone()
+    }
+
+    /// The capacity of the public portal gate.
+    pub fn portal_admission(&self) -> Arc<Semaphore> {
+        self.portal_admission.clone()
+    }
+
+    /// The free places for requests that wait for the public portal gate.
+    pub fn portal_waiting_places(&self) -> Arc<Semaphore> {
+        self.portal_waiting.clone()
+    }
+
+    pub fn with_portal_wait(mut self, wait: std::time::Duration) -> Self {
+        self.portal_wait = wait;
+        self
+    }
+
+    /// The capacity of the work that portal link requests leave for after their response.
+    pub fn link_work_admission(&self) -> Arc<Semaphore> {
+        self.link_work_admission.clone()
+    }
+
+    pub fn with_link_work_wait(mut self, wait: std::time::Duration) -> Self {
+        self.link_work_wait = wait;
         self
     }
 
@@ -1008,6 +1138,31 @@ pub async fn check_append_only_privileges(pool: &PgPool) -> Result<(), StartupEr
     Ok(())
 }
 
+/// Warns once when the pools of this process (the API's own of `api_connections`, the live
+/// board's poller, and the job workers') can open more connections than the database server
+/// gives an ordinary role. It does not stop the API, which may run with little traffic for a
+/// long time before a connection is refused.
+async fn check_connection_limit(pool: &PgPool, api_connections: u32) -> Result<(), StartupError> {
+    let available: i32 = sqlx::query_scalar(
+        "SELECT current_setting('max_connections')::int
+              - current_setting('superuser_reserved_connections')::int
+              - COALESCE(current_setting('reserved_connections', true)::int, 0)",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(DbError::from)?;
+    let opens = i64::from(api_connections) + 1 + i64::from(ats_workers::POOL_CONNECTIONS);
+    if opens > i64::from(available) {
+        tracing::warn!(
+            opens,
+            available,
+            "this process can open more database connections than the server gives it; raise \
+             max_connections or lower VEYTOR_DB_MAX_CONNECTIONS (docs/deployment/database.md)"
+        );
+    }
+    Ok(())
+}
+
 /// A connected, migrated API that has not bound its listener yet.
 #[derive(Debug)]
 pub struct PreparedApi {
@@ -1056,6 +1211,7 @@ impl PreparedApi {
             return Err(err.into());
         }
         check_append_only_privileges(&pool).await?;
+        check_connection_limit(&pool, config.database.max_connections).await?;
         let digest_keys = {
             let raw = config.identity_digest_key.clone();
             match DigestKeys::load_with(&pool, |name| {
@@ -1099,7 +1255,9 @@ impl PreparedApi {
             .with_lock_timeout(config.database.lock_timeout)
             .with_email_send_deadline(config.email_send_deadline)
             .with_upload_limits(config.admission.upload)
+            .with_inbound_email(config.inbound_email.clone())
             .with_erasure_limits(config.admission.erasure);
+        state.analytics_statement_timeout = config.database.analytics_statement_timeout;
         state.privacy_notice_trusted_origins = config.privacy_notice_trusted_origins.clone();
         state.privacy_notice_recovery_origin = config.privacy_notice_recovery_origin.clone();
         state.storage = storage;
@@ -1205,13 +1363,17 @@ impl PreparedApi {
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> Result<(), StartupError> {
         let resumes = match &self.state.llm_gateway {
-            Some(gateway) => Some(ResumeSettings {
-                gateway: gateway.clone(),
-                extractor: Arc::new(SandboxExtractor::of_server(
+            Some(gateway) => {
+                let sandbox = Arc::new(SandboxExtractor::of_server(
                     std::env::current_exe().map_err(StartupError::Executable)?,
-                )),
-                lock_timeout: self.state.lock_timeout,
-            }),
+                ));
+                Some(ResumeSettings {
+                    gateway: gateway.clone(),
+                    extractor: sandbox.clone(),
+                    images: sandbox,
+                    lock_timeout: self.state.lock_timeout,
+                })
+            }
             None => None,
         };
         let settings = WorkerSettings {
@@ -1228,6 +1390,7 @@ impl PreparedApi {
             screening: self.state.screening_settings(),
             confirmation_mail: self.state.confirmation_mail(),
             offer_mail: self.state.offer_mail_settings(),
+            restart: ats_workers::RestartPolicy::default(),
             webhooks: Some(WebhookWorkerSettings {
                 keys: self.state.secrets.clone(),
                 settings: self.state.webhooks.clone(),
@@ -1313,6 +1476,7 @@ fn served_fake() -> FakeProvider {
     architect::register_fixtures(&fake);
     ats_core::career_site::generate::register_fixtures(&fake);
     ats_core::resumes::fixtures::register_fixtures(&fake);
+    ats_core::fit::explain::fixtures::register_fixtures(&fake);
     fake
 }
 
@@ -1334,6 +1498,7 @@ async fn served_fake_discards_prompts_and_embeddings() {
         model: config.model.clone(),
         instructions: "fixture".into(),
         content: "brief-canary".into(),
+        image: None,
         schema: serde_json::json!({"type":"object"}),
         max_output_tokens: 500,
     };
@@ -1350,4 +1515,19 @@ async fn served_fake_discards_prompts_and_embeddings() {
     .unwrap();
     assert!(fake.requests().is_empty());
     assert!(fake.embed_requests().is_empty());
+}
+
+#[cfg(test)]
+mod portal_capacity_tests {
+    #[test]
+    fn portal_requests_and_link_work_take_at_most_half_of_the_pool() {
+        for max in 4..=1_000 {
+            let (portal, link_work) = super::portal_capacity(max);
+            assert!(portal >= 1 && link_work >= 1, "{max}");
+            assert!(portal + link_work <= max as usize / 2, "{max}");
+        }
+        for max in 1..4 {
+            assert_eq!(super::portal_capacity(max), (1, 1), "{max}");
+        }
+    }
 }

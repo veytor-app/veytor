@@ -9,16 +9,18 @@
 use std::fmt;
 
 use jiff::Timestamp;
+use jiff::civil::Date;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::country_packs::Purpose;
 use crate::extensions::compliance::Pack;
+use crate::gate_proposals::{Decision, Gate};
 use crate::ids::{
     AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, CareerSiteRevisionId,
     ChannelAccountId, ConsentId, JobApprovalId, JobId, JobOfferId, JobOpeningId, LinkShareGrantId,
-    OfferEmailId, OrganizationId, PortalLinkId, PortalSessionId, StageAutomationRunId, UserId,
-    WebhookDeliveryId, WebhookEndpointId,
+    McpGateProposalId, OfferEmailId, OrganizationId, PortalLinkId, PortalSessionId,
+    StageAutomationRunId, UserId, WebhookDeliveryId, WebhookEndpointId,
 };
 use crate::jobs::JobStatus;
 use crate::privacy::ai_audit::TalentSearchKind;
@@ -59,7 +61,11 @@ pub enum AuditAction {
     ConsentExpired,
     PortalLinkSent,
     PortalSignedIn,
+    /// The first part of a candidate export was released to its caller.
+    ExportStarted,
     ExportGenerated,
+    /// A completed export was downloaded again.
+    ExportRedelivered,
     ComplianceExportGenerated,
     PrivacyRequestCreated,
     /// A user with `privacy.manage` recorded that they checked the person of a request filed in
@@ -99,6 +105,8 @@ pub enum AuditAction {
     MessagingAccountDisabled,
     /// A job's screening questions were saved (async screening spec §7.4).
     ScreeningQuestionsUpdated,
+    /// A job's match settings were saved (resume matching spec §7.5).
+    JobMatchSettingsUpdated,
     /// Staff started a screening session (async screening spec §7.5).
     ScreeningStarted,
     /// A screening session moved to another status (spec §6.1).
@@ -160,6 +168,11 @@ pub enum AuditAction {
     OfferEmailSent,
     /// `offer.viewed` (offers spec §7.6): the candidate's first read of a link version.
     OfferViewed,
+    /// `offer.accepted` (offers spec §7.7): IDs, the link version and what authorized it. Never
+    /// the signature or a digest.
+    OfferAccepted,
+    /// `offer.declined` (offers spec §7.7): as `offer.accepted`, never the reason or the note.
+    OfferDeclined,
     /// The first confirmation email of a day refused at the organization's ceiling
     /// (career-site spec §7.6).
     ConfirmationEmailCeilingReached,
@@ -168,10 +181,18 @@ pub enum AuditAction {
     CandidateDocumentDownloaded,
     CandidateDocumentUploaded,
     ApplicationResumeDocumentSelected,
+    ResumeParseRequested,
+    /// A mailed-in message was stored for review (resume matching spec §7.4).
+    InboundEmailReceived,
+    InboundEmailRefused,
+    /// A person accepted or rejected a `pending_review` document.
+    CandidateDocumentReviewed,
     /// A user created an MCP key (MCP spec §7.3).
     McpKeyCreated,
     /// An MCP key was revoked: by its user, an administrator, or an account recovery.
     McpKeyRevoked,
+    /// `/mcp` recorded a gate decision for a person to confirm.
+    McpGateProposalCreated,
     CareerSiteRevisionCreated,
     CareerSitePublished,
     CareerSiteAiGenerated,
@@ -184,7 +205,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 97] = [
+    pub const ALL: [Self; 107] = [
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
@@ -205,7 +226,9 @@ impl AuditAction {
         Self::ConsentExpired,
         Self::PortalLinkSent,
         Self::PortalSignedIn,
+        Self::ExportStarted,
         Self::ExportGenerated,
+        Self::ExportRedelivered,
         Self::ComplianceExportGenerated,
         Self::PrivacyRequestCreated,
         Self::PrivacyRequestIdentityChecked,
@@ -238,6 +261,7 @@ impl AuditAction {
         Self::MessagingAccountUpdated,
         Self::MessagingAccountDisabled,
         Self::ScreeningQuestionsUpdated,
+        Self::JobMatchSettingsUpdated,
         Self::ScreeningStarted,
         Self::ScreeningStatusChanged,
         Self::MessagingMessageSent,
@@ -269,13 +293,20 @@ impl AuditAction {
         Self::OfferShared,
         Self::OfferEmailSent,
         Self::OfferViewed,
+        Self::OfferAccepted,
+        Self::OfferDeclined,
         Self::ConfirmationEmailCeilingReached,
         Self::ConfirmationEmailCeilingChanged,
         Self::CandidateDocumentDownloaded,
         Self::CandidateDocumentUploaded,
         Self::ApplicationResumeDocumentSelected,
+        Self::ResumeParseRequested,
+        Self::InboundEmailReceived,
+        Self::InboundEmailRefused,
+        Self::CandidateDocumentReviewed,
         Self::McpKeyCreated,
         Self::McpKeyRevoked,
+        Self::McpGateProposalCreated,
         Self::WebhookEndpointCreated,
         Self::WebhookEndpointUpdated,
         Self::WebhookEndpointDeleted,
@@ -305,7 +336,9 @@ impl AuditAction {
             Self::ConsentExpired => "consent.expired",
             Self::PortalLinkSent => "portal.link_sent",
             Self::PortalSignedIn => "portal.signed_in",
+            Self::ExportStarted => "export.started",
             Self::ExportGenerated => "export.generated",
+            Self::ExportRedelivered => "export.redelivered",
             Self::ComplianceExportGenerated => "compliance_export.generated",
             Self::PrivacyRequestCreated => "privacy_request.created",
             Self::PrivacyRequestIdentityChecked => "privacy_request.identity_checked",
@@ -338,6 +371,7 @@ impl AuditAction {
             Self::MessagingAccountUpdated => "messaging.account_updated",
             Self::MessagingAccountDisabled => "messaging.account_disabled",
             Self::ScreeningQuestionsUpdated => "screening.questions_updated",
+            Self::JobMatchSettingsUpdated => "job.match_settings_updated",
             Self::ScreeningStarted => "screening.started",
             Self::ScreeningStatusChanged => "screening.status_changed",
             Self::MessagingMessageSent => "messaging.message_sent",
@@ -371,13 +405,20 @@ impl AuditAction {
             Self::OfferShared => "offer.shared",
             Self::OfferEmailSent => "offer.email_sent",
             Self::OfferViewed => "offer.viewed",
+            Self::OfferAccepted => "offer.accepted",
+            Self::OfferDeclined => "offer.declined",
             Self::ConfirmationEmailCeilingReached => "confirmation_email.ceiling_reached",
             Self::ConfirmationEmailCeilingChanged => "confirmation_email.ceiling_changed",
             Self::CandidateDocumentDownloaded => "candidate_document.downloaded",
             Self::CandidateDocumentUploaded => "candidate_document.uploaded",
             Self::ApplicationResumeDocumentSelected => "application.resume_document_selected",
+            Self::ResumeParseRequested => "resume_parse.requested",
+            Self::InboundEmailReceived => "inbound_email.received",
+            Self::InboundEmailRefused => "inbound_email.refused",
+            Self::CandidateDocumentReviewed => "candidate_document.reviewed",
             Self::McpKeyCreated => "mcp_key.created",
             Self::McpKeyRevoked => "mcp_key.revoked",
+            Self::McpGateProposalCreated => "mcp_gate_proposal.created",
             Self::WebhookEndpointCreated => "webhook_endpoint.created",
             Self::WebhookEndpointUpdated => "webhook_endpoint.updated",
             Self::WebhookEndpointDeleted => "webhook_endpoint.deleted",
@@ -538,6 +579,24 @@ impl LinkReason {
             Self::PrivacyNotice => "privacy_notice",
         }
     }
+}
+
+/// The proposal of `/mcp` whose confirmation closed a gate. The actor of the gate's row is the
+/// person whose session confirmed it; the key only carried the proposal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProposalConfirmation {
+    pub proposal_id: McpGateProposalId,
+    pub via_api_key_id: Option<ApiKeyId>,
+}
+
+fn confirmed(mut details: Value, confirmation: Option<ProposalConfirmation>) -> Value {
+    if let Some(confirmation) = confirmation {
+        details["confirmed_proposal_id"] = json!(confirmation.proposal_id.as_uuid());
+        if let Some(key) = confirmation.via_api_key_id {
+            details["via_api_key_id"] = json!(key.as_uuid());
+        }
+    }
+    details
 }
 
 /// A field of a candidate record, named in `candidate.updated` without its value.
@@ -701,6 +760,17 @@ pub struct DispatchedCall {
     pub attempt_key: String,
     /// The committed usage records of the requests sent, in dispatch order.
     pub usage_record_ids: Vec<Uuid>,
+    /// Set on the call of an evaluation, which has no parse of its own.
+    pub evaluation: Option<EvaluatedInputs>,
+}
+
+/// The application of an evaluation call and what it was computed from, as a digest: a failed
+/// call is shown only while the application still has the same inputs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvaluatedInputs {
+    pub application_id: Uuid,
+    /// Lowercase hex SHA-256 over IDs and versions only.
+    pub inputs: String,
 }
 
 impl DispatchedCall {
@@ -708,6 +778,10 @@ impl DispatchedCall {
         details["parse_id"] = json!(self.parse_id);
         details["call_attempt_key"] = json!(self.attempt_key);
         details["usage_record_ids"] = json!(self.usage_record_ids);
+        if let Some(evaluation) = &self.evaluation {
+            details["application_id"] = json!(evaluation.application_id);
+            details["inputs"] = json!(evaluation.inputs);
+        }
     }
 }
 
@@ -730,6 +804,12 @@ pub enum AuditEvent {
     ScreeningQuestionsUpdated {
         job_id: JobId,
         questions: u64,
+    },
+    /// A job's match settings before and after a save: they describe the job, not a person.
+    JobMatchSettingsUpdated {
+        job_id: JobId,
+        old: serde_json::Value,
+        new: serde_json::Value,
     },
     /// Staff started a screening. `contact_permission` is the attested permission to message
     /// the number (basis, attesting principal, and text identity), never the number.
@@ -880,10 +960,13 @@ pub enum AuditEvent {
         rules_version: String,
         warning_rule_ids: Vec<String>,
         self_approved: bool,
+        /// Set when a proposal of `/mcp` was confirmed (MCP spec §6.3a).
+        confirmation: Option<ProposalConfirmation>,
     },
     /// A submission was rejected. The comment is staff free text and never appears.
     JobRejected {
         approval_id: JobApprovalId,
+        confirmation: Option<ProposalConfirmation>,
     },
     /// An open job went back to draft.
     JobUnpublished,
@@ -962,6 +1045,16 @@ pub enum AuditEvent {
         offer_id: JobOfferId,
         link_version: i32,
     },
+    OfferAccepted {
+        offer_id: JobOfferId,
+        link_version: i32,
+        answer_proof: &'static str,
+    },
+    OfferDeclined {
+        offer_id: JobOfferId,
+        link_version: i32,
+        answer_proof: &'static str,
+    },
     /// The names of the fields that changed, never their values.
     CandidateUpdated {
         fields: Vec<CandidateField>,
@@ -990,11 +1083,14 @@ pub enum AuditEvent {
     },
     CandidatePhoneEnrolled {
         received_via: ReceivedVia,
+        /// The date staff entered; `None` when the statement carries none.
+        received_on: Option<Date>,
     },
     /// Staff sent a recovery code to the candidate's phone (ADR 0010 section 5). Never the number,
     /// the code or the handle.
     PortalRecoveryCodeSent {
         received_via: ReceivedVia,
+        received_on: Date,
     },
     KeyNoticeSent {
         key: ContactKey,
@@ -1086,6 +1182,11 @@ pub enum AuditEvent {
         broken_reason: Option<&'static str>,
         first_broken_entry_id: Option<AiAuditEntryId>,
     },
+    ExportStarted {
+        request_id: Uuid,
+        /// The portal or staff session that asked.
+        session_id: Uuid,
+    },
     /// A page of a talent search shown to a person (talent pool search spec §7.2): how it was
     /// asked, the size of the result, and the candidates of the page. Never the query or a
     /// fingerprint of it.
@@ -1095,6 +1196,9 @@ pub enum AuditEvent {
         candidate_ids: Vec<CandidateId>,
     },
     ExportGenerated {
+        request_id: Uuid,
+    },
+    ExportRedelivered {
         request_id: Uuid,
     },
     /// A generated compliance pack, identified by its kind and requested time window.
@@ -1169,6 +1273,7 @@ pub enum AuditEvent {
         consent_id: ConsentId,
         notice_version: u32,
         received_via: ReceivedVia,
+        received_on: Date,
     },
     /// The confirmation email ceiling changed: the old and the new value.
     ConfirmationEmailCeilingChanged {
@@ -1183,10 +1288,34 @@ pub enum AuditEvent {
     CandidateDocumentUploaded {
         document_id: Uuid,
     },
+    /// A mailed-in message was stored for review. IDs and the relay's result, never the sender.
+    InboundEmailReceived {
+        receipt_id: Uuid,
+        job_id: Option<JobId>,
+        document_ids: Vec<Uuid>,
+        /// The relay reported an aligned DMARC pass.
+        relay_verified: bool,
+    },
+    /// A mailed-in message was refused: the reason code and nothing else.
+    InboundEmailRefused {
+        reason: &'static str,
+    },
+    CandidateDocumentReviewed {
+        document_id: Uuid,
+        decision: &'static str,
+        /// The application an accept created or linked.
+        application_id: Option<Uuid>,
+    },
     /// Staff chose the resume document of an application.
     ApplicationResumeDocumentSelected {
         application_id: Uuid,
         document_id: Uuid,
+    },
+    /// Staff or an API key asked to parse a resume again: a new parse, or the one that already
+    /// waits for consent.
+    ResumeParseRequested {
+        document_id: Uuid,
+        parse_id: Uuid,
     },
     /// The daily code send ceiling changed (consent spec §7.13): the old and the new value.
     CodeChannelCeilingChanged {
@@ -1210,6 +1339,15 @@ pub enum AuditEvent {
     McpKeyRevoked {
         api_key_id: ApiKeyId,
         revoked_by: Option<UserId>,
+    },
+    /// `/mcp` recorded a gate decision for a person to confirm. Never the comment.
+    McpGateProposalCreated {
+        proposal_id: McpGateProposalId,
+        gate: Gate,
+        subject_id: Uuid,
+        decision: Decision,
+        /// The MCP key that carried it; `None` for a playground session call.
+        via_api_key_id: Option<ApiKeyId>,
     },
     WebhookEndpointCreated,
     /// The names of the changed fields, never a value.
@@ -1242,6 +1380,7 @@ impl AuditEvent {
             Self::MessagingAccountUpdated { .. } => AuditAction::MessagingAccountUpdated,
             Self::MessagingAccountDisabled => AuditAction::MessagingAccountDisabled,
             Self::ScreeningQuestionsUpdated { .. } => AuditAction::ScreeningQuestionsUpdated,
+            Self::JobMatchSettingsUpdated { .. } => AuditAction::JobMatchSettingsUpdated,
             Self::ScreeningStarted { .. } => AuditAction::ScreeningStarted,
             Self::CareerSiteRevisionCreated { .. } => AuditAction::CareerSiteRevisionCreated,
             Self::CareerSitePublished { .. } => AuditAction::CareerSitePublished,
@@ -1285,6 +1424,8 @@ impl AuditEvent {
             Self::OfferShared { .. } => AuditAction::OfferShared,
             Self::OfferEmailSent { .. } => AuditAction::OfferEmailSent,
             Self::OfferViewed { .. } => AuditAction::OfferViewed,
+            Self::OfferAccepted { .. } => AuditAction::OfferAccepted,
+            Self::OfferDeclined { .. } => AuditAction::OfferDeclined,
             Self::CandidateUpdated { .. } => AuditAction::CandidateUpdated,
             Self::CandidateContactKeyChanged { .. } => AuditAction::CandidateContactKeyChanged,
             Self::PrivacyNoticeSent { .. } => AuditAction::PrivacyNoticeSent,
@@ -1316,8 +1457,10 @@ impl AuditEvent {
             Self::AiDiscardedSuperseded { .. } => AuditAction::AiDiscardedSuperseded,
             Self::AiFailedAfterCall { .. } => AuditAction::AiFailedAfterCall,
             Self::AiAuditChainVerified { .. } => AuditAction::AiAuditChainVerified,
+            Self::ExportStarted { .. } => AuditAction::ExportStarted,
             Self::TalentPoolSearched { .. } => AuditAction::TalentPoolSearched,
             Self::ExportGenerated { .. } => AuditAction::ExportGenerated,
+            Self::ExportRedelivered { .. } => AuditAction::ExportRedelivered,
             Self::ComplianceExportGenerated { .. } => AuditAction::ComplianceExportGenerated,
             Self::PrivacyRequestCreated { .. } | Self::PrivacyRequestRecorded { .. } => {
                 AuditAction::PrivacyRequestCreated
@@ -1344,8 +1487,13 @@ impl AuditEvent {
             Self::ApplicationResumeDocumentSelected { .. } => {
                 AuditAction::ApplicationResumeDocumentSelected
             }
+            Self::ResumeParseRequested { .. } => AuditAction::ResumeParseRequested,
+            Self::InboundEmailReceived { .. } => AuditAction::InboundEmailReceived,
+            Self::InboundEmailRefused { .. } => AuditAction::InboundEmailRefused,
+            Self::CandidateDocumentReviewed { .. } => AuditAction::CandidateDocumentReviewed,
             Self::McpKeyCreated { .. } => AuditAction::McpKeyCreated,
             Self::McpKeyRevoked { .. } => AuditAction::McpKeyRevoked,
+            Self::McpGateProposalCreated { .. } => AuditAction::McpGateProposalCreated,
         }
     }
 
@@ -1368,6 +1516,9 @@ impl AuditEvent {
             Self::MessagingAccountUpdated { fields } => json!({ "fields": fields }),
             Self::ScreeningQuestionsUpdated { job_id, questions } => {
                 json!({ "job_id": job_id, "questions": questions })
+            }
+            Self::JobMatchSettingsUpdated { job_id, old, new } => {
+                json!({ "job_id": job_id, "old": old, "new": new })
             }
             Self::ScreeningStarted {
                 session_id,
@@ -1570,8 +1721,29 @@ impl AuditEvent {
                 "rules_version": rules_version,
                 "warning_rule_ids": warning_rule_ids,
             }),
-            Self::JobWithdrawn { approval_id } | Self::JobRejected { approval_id } => {
-                json!({ "approval_id": approval_id })
+            Self::JobWithdrawn { approval_id } => json!({ "approval_id": approval_id }),
+            Self::JobRejected {
+                approval_id,
+                confirmation,
+            } => confirmed(json!({ "approval_id": approval_id }), *confirmation),
+            Self::McpGateProposalCreated {
+                proposal_id,
+                gate,
+                subject_id,
+                decision,
+                via_api_key_id,
+            } => {
+                let mut details = json!({
+                    "proposal_id": proposal_id.as_uuid(),
+                    "gate": gate.as_str(),
+                    "subject_id": subject_id,
+                    "decision": decision.as_str(),
+                });
+                match via_api_key_id {
+                    Some(key) => details["via_api_key_id"] = json!(key.as_uuid()),
+                    None => details["via"] = json!("mcp"),
+                }
+                details
             }
             Self::JobApproved {
                 approval_id,
@@ -1579,13 +1751,17 @@ impl AuditEvent {
                 rules_version,
                 warning_rule_ids,
                 self_approved,
-            } => json!({
-                "approval_id": approval_id,
-                "headcount": headcount,
-                "rules_version": rules_version,
-                "warning_rule_ids": warning_rule_ids,
-                "self_approved": self_approved,
-            }),
+                confirmation,
+            } => confirmed(
+                json!({
+                    "approval_id": approval_id,
+                    "headcount": headcount,
+                    "rules_version": rules_version,
+                    "warning_rule_ids": warning_rule_ids,
+                    "self_approved": self_approved,
+                }),
+                *confirmation,
+            ),
             Self::JobClosed {
                 previous_status,
                 cancelled_openings,
@@ -1649,6 +1825,18 @@ impl AuditEvent {
                 offer_id,
                 link_version,
             } => json!({ "offer_id": offer_id, "link_version": link_version }),
+            Self::OfferAccepted {
+                offer_id,
+                link_version,
+                answer_proof,
+            }
+            | Self::OfferDeclined {
+                offer_id,
+                link_version,
+                answer_proof,
+            } => json!({
+                "offer_id": offer_id, "link_version": link_version, "answer_proof": answer_proof
+            }),
             Self::CandidateUpdated { fields } => {
                 let mut detail =
                     json!({ "fields": fields.iter().map(|f| f.as_str()).collect::<Vec<_>>() });
@@ -1667,10 +1855,21 @@ impl AuditEvent {
             Self::PrivacyNoticeUndelivered { outcome } => json!({ "outcome": outcome.as_str() }),
             Self::PrivacyNoticeReopened { address } => json!({ "address": address.as_str() }),
             Self::PrivacyNoticeRecorded { received_via }
-            | Self::CandidatePhoneEnrolled { received_via }
-            | Self::PortalRecoveryCodeSent { received_via } => {
-                json!({ "received_via": received_via.as_str() })
+            | Self::CandidatePhoneEnrolled {
+                received_via,
+                received_on: None,
+            } => json!({ "received_via": received_via.as_str() }),
+            Self::CandidatePhoneEnrolled {
+                received_via,
+                received_on: Some(received_on),
             }
+            | Self::PortalRecoveryCodeSent {
+                received_via,
+                received_on,
+            } => json!({
+                "received_via": received_via.as_str(),
+                "received_on": received_on.to_string(),
+            }),
             Self::KeyNoticeSent { key, channel } => {
                 json!({ "key": key.as_str(), "channel": channel })
             }
@@ -1772,6 +1971,13 @@ impl AuditEvent {
                 "broken_reason": broken_reason,
                 "first_broken_entry_id": first_broken_entry_id,
             }),
+            Self::ExportStarted {
+                request_id,
+                session_id,
+            } => json!({ "request_id": request_id, "session_id": session_id }),
+            Self::ExportGenerated { request_id } | Self::ExportRedelivered { request_id } => {
+                json!({ "request_id": request_id })
+            }
             Self::TalentPoolSearched {
                 kind,
                 total,
@@ -1781,7 +1987,6 @@ impl AuditEvent {
                 "total": total,
                 "candidate_ids": candidate_ids,
             }),
-            Self::ExportGenerated { request_id } => json!({ "request_id": request_id }),
             Self::ComplianceExportGenerated { pack, from, to } => json!({
                 "pack": pack.as_str(),
                 "from": from.to_string(),
@@ -1839,11 +2044,13 @@ impl AuditEvent {
                 consent_id,
                 notice_version,
                 received_via,
+                received_on,
             } => json!({
                 "purpose": purpose.as_str(),
                 "consent_id": consent_id,
                 "notice_version": notice_version,
                 "received_via": received_via.as_str(),
+                "received_on": received_on.to_string(),
                 "identity_checked": true,
             }),
             Self::ConfirmationEmailCeilingReached => json!({}),
@@ -1858,6 +2065,32 @@ impl AuditEvent {
                 application_id,
                 document_id,
             } => json!({ "application_id": application_id, "document_id": document_id }),
+            Self::ResumeParseRequested {
+                document_id,
+                parse_id,
+            } => json!({ "document_id": document_id, "parse_id": parse_id }),
+            Self::InboundEmailReceived {
+                receipt_id,
+                job_id,
+                document_ids,
+                relay_verified,
+            } => json!({
+                "receipt_id": receipt_id,
+                "job_id": job_id,
+                "document_ids": document_ids,
+                "review_status": "pending_review",
+                "dmarc": relay_verified.then_some("pass"),
+            }),
+            Self::InboundEmailRefused { reason } => json!({ "reason": reason }),
+            Self::CandidateDocumentReviewed {
+                document_id,
+                decision,
+                application_id,
+            } => json!({
+                "document_id": document_id,
+                "decision": decision,
+                "application_id": application_id,
+            }),
             Self::CodeChannelCeilingChanged { previous, ceiling } => {
                 json!({ "previous": previous, "ceiling": ceiling })
             }
@@ -2055,8 +2288,9 @@ mod tests {
                 AuditEvent::PrivacyNoticeUndelivered { outcome: Undelivered::NoAddress },
                 AuditEvent::PrivacyNoticeReopened { address: ContactKey::Email },
                 AuditEvent::PrivacyNoticeRecorded { received_via: ReceivedVia::PhoneCall },
-                AuditEvent::CandidatePhoneEnrolled { received_via: ReceivedVia::InPerson },
-                AuditEvent::PortalRecoveryCodeSent { received_via: ReceivedVia::PhoneCall },
+                AuditEvent::CandidatePhoneEnrolled { received_via: ReceivedVia::InPerson, received_on: None },
+                AuditEvent::CandidatePhoneEnrolled { received_via: ReceivedVia::InPerson, received_on: Some(Date::constant(2026, 3, 2)) },
+                AuditEvent::PortalRecoveryCodeSent { received_via: ReceivedVia::PhoneCall, received_on: Date::constant(2026, 3, 2) },
                 AuditEvent::KeyNoticeSent { key: ContactKey::Phone, channel: "email" },
                 AuditEvent::KeyNoticeUndelivered { key: ContactKey::Email, reason: Undelivered::ChannelUnavailable },
                 AuditEvent::KeyNoticeAmbiguous { key: ContactKey::Email },
@@ -2070,7 +2304,9 @@ mod tests {
                 AuditEvent::BusinessUnitRetentionChanged { previous_days: None, retention_days: Some(version), candidates: u64::from(version) },
                 AuditEvent::PortalLinkSent { link_id: PortalLinkId::new(), reason: LinkReason::SignIn },
                 AuditEvent::PortalSignedIn { portal_session_id: PortalSessionId::new(), link_id: PortalLinkId::new() },
+                AuditEvent::ExportStarted { request_id: Uuid::new_v4(), session_id: Uuid::new_v4() },
                 AuditEvent::ExportGenerated { request_id: Uuid::new_v4() },
+                AuditEvent::ExportRedelivered { request_id: Uuid::new_v4() },
                 AuditEvent::ComplianceExportGenerated {
                     pack,
                     from: Timestamp::UNIX_EPOCH,
@@ -2080,7 +2316,7 @@ mod tests {
                 AuditEvent::PrivacyRequestRecorded { request_id: Uuid::new_v4(), kind: RequestKind::Erasure, received_via: ReceivedVia::Letter },
                 AuditEvent::PrivacyRequestIdentityChecked { request_id: Uuid::new_v4(), via: IdentityConfirmedVia::StaffCheck },
                 AuditEvent::PrivacyRequestResolved { request_id: Uuid::new_v4() },
-                AuditEvent::ConsentWithdrawnByStaff { purpose, consent_id: ConsentId::new(), notice_version: version, received_via: ReceivedVia::InPerson },
+                AuditEvent::ConsentWithdrawnByStaff { purpose, consent_id: ConsentId::new(), notice_version: version, received_via: ReceivedVia::InPerson, received_on: Date::constant(2026, 3, 2) },
                 AuditEvent::CodeChannelCeilingChanged { previous: i64::from(version), ceiling: i64::from(version) },
                 AuditEvent::CodeChannelCeilingRaisedToday { previous: i64::from(version), today_ceiling: i64::from(version) },
                 AuditEvent::ConfirmationEmailCeilingReached,
@@ -2088,12 +2324,14 @@ mod tests {
                 AuditEvent::CandidateDocumentDownloaded { document_id: Uuid::new_v4() },
                 AuditEvent::CandidateDocumentUploaded { document_id: Uuid::new_v4() },
                 AuditEvent::ApplicationResumeDocumentSelected { application_id: Uuid::new_v4(), document_id: Uuid::new_v4() },
+                AuditEvent::ResumeParseRequested { document_id: Uuid::new_v4(), parse_id: Uuid::new_v4() },
             ];
             let allowed = |text: &str| {
                 Uuid::try_parse(text).is_ok()
                     || Purpose::parse(text).is_some()
                     || Pack::parse(text).is_some()
                     || text.parse::<Timestamp>().is_ok()
+                    || text.parse::<Date>().is_ok()
                     || ["full_name", "email", "phone", "country_code", "locale", "sign_in", "privacy_notice", "changed", "email", "no_address", "channel_unavailable", "phone_call", "erasure", "letter", "staff", "staff_check", "in_person", "refine", "fake", "fake-model", "success", crate::career_site::generate::PURPOSE].contains(&text)
             };
             for event in events {

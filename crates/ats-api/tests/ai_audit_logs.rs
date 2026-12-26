@@ -24,6 +24,7 @@ use ats_core::country_packs::Purpose;
 use ats_core::ids::CandidateId;
 use ats_core::privacy::audit::Actor;
 use ats_core::privacy::consents::ConsentAction;
+use ats_core::privacy::guard::require_active_consent;
 use ats_core::testing::ai_feature::{
     self, ScoreOutcome, ScoringFeature, append_consent, fake_gateway, tamper_with_ai_audit_log,
 };
@@ -110,6 +111,59 @@ async fn chain_verified_rows(app: &AuthApp, org: &Org) -> usize {
         .count()
 }
 
+/// The criteria of the listed entry `id`.
+async fn listed_criteria(app: &AuthApp, token: &str, id: &str) -> Value {
+    let listed = common::call(&app.router, "GET", "/v1/ai-audit-logs", token, None).await;
+    assert_eq!(listed.status, 200, "{}", listed.text);
+    let listed = listed.json();
+    let items = listed["items"].as_array().expect("items");
+    let entry = items.iter().find(|entry| entry["id"] == id).expect("entry");
+    entry["weights"]["criteria"].clone()
+}
+
+#[tokio::test]
+async fn a_criterion_is_never_shown_empty() {
+    let app = AuthApp::new().await;
+    let org = org(&app, "criteria").await;
+    let candidate = consenting_candidate(&app, &org, "ana@criteria.test").await;
+    let now = app.clock.now();
+    let mut tx = ats_core::testing::tenant_tx(&app.pool, org.id).await;
+    let consent = require_active_consent(&mut tx, org.unit, candidate, Purpose::AiScoring, now)
+        .await
+        .expect("consent")
+        .consent_id();
+    tx.commit().await.expect("commit");
+    let v1 = ai_feature::append_version_1_row(&app.pool, org.id, org.unit, candidate, consent, now)
+        .await
+        .to_string();
+    let criterion = uuid::Uuid::from_u128(1);
+    let score = ai_feature::append_score_of_criterion(
+        &app.pool,
+        org.id,
+        org.unit,
+        candidate,
+        (criterion, "Rust"),
+        now,
+    )
+    .await;
+
+    let token = &org.owner_token;
+    assert_eq!(
+        listed_criteria(&app, token, &score.to_string()).await,
+        json!([{ "criterion_id": criterion, "name": "Rust", "weight": 100 }])
+    );
+    assert_eq!(
+        listed_criteria(&app, token, &v1).await,
+        json!([{ "criterion_id": null, "name": "rust", "weight": 3 }])
+    );
+
+    ai_feature::erase_payload(&app.pool, org.id, score).await;
+    assert_eq!(
+        listed_criteria(&app, token, &score.to_string()).await,
+        json!([{ "criterion_id": criterion, "name": criterion.to_string(), "weight": 100 }])
+    );
+}
+
 #[tokio::test]
 async fn the_log_lists_entries_and_an_intact_chain_verifies() {
     let app = AuthApp::new().await;
@@ -139,7 +193,10 @@ async fn the_log_lists_entries_and_an_intact_chain_verifies() {
     assert_eq!(items[0]["model"], ai_feature::FAKE_MODEL);
     assert_eq!(
         items[0]["weights"],
-        json!({ "criteria": [{ "name": "experience", "weight": 2 }, { "name": "location", "weight": 1 }] })
+        json!({ "criteria": [
+            { "criterion_id": null, "name": "experience", "weight": 2 },
+            { "criterion_id": null, "name": "location", "weight": 1 }
+        ] })
     );
     assert_eq!(items[0]["payload_erased"], false);
     assert_eq!(items[0]["input_digest"].as_str().unwrap().len(), 64);
@@ -216,6 +273,62 @@ async fn the_log_lists_entries_and_an_intact_chain_verifies() {
     assert_eq!(evaluations[0]["feature"], ai_feature::FEATURE);
     assert_eq!(evaluations[0]["provider"], "fake");
     assert_eq!(evaluations[0]["model"], ai_feature::FAKE_MODEL);
+}
+
+#[tokio::test]
+async fn the_overview_holds_the_latest_fifty_and_the_older_ones_are_paged() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let s = scorer(&app);
+    let ana = consenting_candidate(&app, &acme, "ana@example.com").await;
+    let mut newest_first = score(&app, &s, &acme, ana, 53).await;
+    newest_first.reverse();
+    let (_, token) = common::portal::insert_portal_session(
+        &app.pool,
+        acme.id,
+        acme.unit,
+        ana,
+        "evidence@ats.veytor.test",
+        app.clock.now(),
+    )
+    .await;
+    let get = async |path: &str| {
+        common::portal::portal_call(&app.router, "GET", path, token.cookie_value(), None).await
+    };
+    let ids = |items: &Value| -> Vec<String> {
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    let me = get("/v1/portal/me").await;
+    assert_eq!(me.status, 200, "{}", me.text);
+    assert_eq!(ids(&me.json()["ai_evaluations"]), newest_first[..50]);
+    let mut cursor = me.json()["ai_evaluations_next_cursor"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let page = get(&format!(
+        "/v1/portal/ai-evaluations?limit=2&cursor={cursor}"
+    ))
+    .await;
+    assert_eq!(page.status, 200, "{}", page.text);
+    assert_eq!(ids(&page.json()["items"]), newest_first[50..52]);
+    cursor = page.json()["next_cursor"].as_str().unwrap().to_owned();
+    let last = get(&format!(
+        "/v1/portal/ai-evaluations?limit=2&cursor={cursor}"
+    ))
+    .await;
+    assert_eq!(ids(&last.json()["items"]), newest_first[52..]);
+    assert_eq!(last.json()["next_cursor"], Value::Null);
+
+    for bad in ["limit=0", "limit=101", "cursor=nope"] {
+        let refused = get(&format!("/v1/portal/ai-evaluations?{bad}")).await;
+        assert_eq!(refused.status, 400, "{bad}: {}", refused.text);
+    }
 }
 
 /// Builds an organization with five entries, applies `tamper`, and returns the verification.

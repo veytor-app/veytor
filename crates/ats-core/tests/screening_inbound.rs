@@ -301,7 +301,8 @@ async fn a_text_session_takes_the_choice_and_then_answers() {
     let turns = conversation.turns.enqueued.lock().unwrap().clone();
     assert_eq!(turns.len(), 1);
     assert_eq!(turns[0].turn, 2);
-    assert_eq!(conversation.delivery.enqueued.lock().unwrap().len(), 3);
+    // The opening and the acknowledgement: the delivery of the latter enqueues the question.
+    assert_eq!(conversation.delivery.enqueued.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -518,17 +519,28 @@ async fn a_lapsed_enrollment_grants_nothing() {
 #[tokio::test]
 async fn a_shared_number_grants_nothing() {
     // Another candidate of the organization, in another unit, holds the number.
+    // The copy names its columns: PostgreSQL refuses a value for a generated one.
     refused_grant(
-        "WITH other AS (
+        "DO $$
+         DECLARE other uuid; columns text;
+         BEGIN
              INSERT INTO business_units
              SELECT (jsonb_populate_record(u, jsonb_build_object('id', gen_random_uuid(),
                  'name', 'Second'))).*
              FROM business_units u
-             RETURNING id)
-         INSERT INTO candidates
-         SELECT (jsonb_populate_record(c, jsonb_build_object('id', gen_random_uuid(),
-             'business_unit_id', other.id))).*
-         FROM candidates c, other",
+             RETURNING id INTO STRICT other;
+             SELECT string_agg(quote_ident(column_name), ', ' ORDER BY ordinal_position)
+             INTO columns
+             FROM information_schema.columns
+             WHERE table_schema = 'public' AND table_name = 'candidates'
+                 AND is_generated = 'NEVER';
+             EXECUTE format(
+                 'INSERT INTO candidates (%1$s) SELECT %1$s FROM (
+                      SELECT (jsonb_populate_record(c, jsonb_build_object(
+                          ''id'', gen_random_uuid(), ''business_unit_id'', $1))).*
+                      FROM candidates c) AS copy',
+                 columns) USING other;
+         END $$",
     )
     .await;
 }

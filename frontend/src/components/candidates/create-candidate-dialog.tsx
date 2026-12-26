@@ -29,6 +29,7 @@ import {
   isCandidateWriteOutcomeUnknown,
   updateCandidate,
 } from "@/lib/candidates";
+import { isNotSent, onlineWrites } from "@/lib/not-sent";
 import { fieldErrorKey, serverErrorCodes } from "@/lib/server-errors";
 import { bindToIdentity } from "@/lib/session";
 
@@ -58,6 +59,7 @@ const candidateSchema = z.object({
     }),
   linkedin_url: z.string().trim(),
   tax_id: z.string().trim(),
+  postal_code: z.string().trim(),
   remove_tax_id: z.boolean(),
   locale: z.enum(CANDIDATE_LOCALES),
 });
@@ -113,10 +115,13 @@ function CandidateForm({
     linkedin_url: candidate?.linkedin_url ?? "",
     tax_id: "",
     remove_tax_id: false,
+    postal_code: candidate?.postal_code ?? "",
     locale: candidate?.locale ?? CANDIDATE_LOCALES.find((locale) => locale === i18n.language) ?? "en-US",
   }));
   const form = useForm<CandidateValues>({ resolver: zodResolver(candidateSchema), defaultValues: defaults });
   const removingTaxId = form.watch("remove_tax_id");
+  // A candidate whose answer was lost stays unknown, whatever a later offline attempt does.
+  const [write] = useState(() => onlineWrites(isCandidateWriteOutcomeUnknown));
   const mutation = useMutation({
     mutationKey: candidate ? candidateWriteMutationKey(candidate.business_unit_id, candidate.id) : undefined,
     mutationFn: async ({
@@ -126,32 +131,36 @@ function CandidateForm({
       values: CandidateValues;
       identity: ReturnType<typeof bindToIdentity>;
     }) =>
-      identity(async () => {
-        const phoneCountry = values.phone && values.phone_country_code ? values.phone_country_code : undefined;
-        const taxId =
-          taxKind && values.tax_id && !values.remove_tax_id ? { kind: taxKind, value: values.tax_id } : null;
-        if (!candidate) {
-          return createCandidate(queryClient, unit.id, {
-            full_name: values.full_name,
-            email: values.email || null,
-            phone: values.phone || null,
+      identity(() =>
+        write(async () => {
+          const phoneCountry = values.phone && values.phone_country_code ? values.phone_country_code : undefined;
+          const taxId =
+            taxKind && values.tax_id && !values.remove_tax_id ? { kind: taxKind, value: values.tax_id } : null;
+          if (!candidate) {
+            return createCandidate(queryClient, unit.id, {
+              full_name: values.full_name,
+              email: values.email || null,
+              phone: values.phone || null,
+              ...(phoneCountry ? { phone_country_code: phoneCountry } : {}),
+              ...(values.linkedin_url ? { linkedin_url: values.linkedin_url } : {}),
+              ...(taxId ? { tax_id: taxId } : {}),
+              ...(values.postal_code ? { postal_code: values.postal_code } : {}),
+              locale: values.locale,
+            });
+          }
+          const changes = {
+            ...(values.full_name !== defaults.full_name ? { full_name: values.full_name } : {}),
+            ...(values.email !== defaults.email ? { email: values.email || null } : {}),
+            ...(values.phone !== defaults.phone ? { phone: values.phone || null } : {}),
             ...(phoneCountry ? { phone_country_code: phoneCountry } : {}),
-            ...(values.linkedin_url ? { linkedin_url: values.linkedin_url } : {}),
-            ...(taxId ? { tax_id: taxId } : {}),
-            locale: values.locale,
-          });
-        }
-        const changes = {
-          ...(values.full_name !== defaults.full_name ? { full_name: values.full_name } : {}),
-          ...(values.email !== defaults.email ? { email: values.email || null } : {}),
-          ...(values.phone !== defaults.phone ? { phone: values.phone || null } : {}),
-          ...(phoneCountry ? { phone_country_code: phoneCountry } : {}),
-          ...(values.linkedin_url !== defaults.linkedin_url ? { linkedin_url: values.linkedin_url || null } : {}),
-          ...(taxId || values.remove_tax_id ? { tax_id: taxId } : {}),
-          ...(values.locale !== defaults.locale ? { locale: values.locale } : {}),
-        };
-        if (Object.keys(changes).length) await updateCandidate(queryClient, candidate, changes);
-      }),
+            ...(values.linkedin_url !== defaults.linkedin_url ? { linkedin_url: values.linkedin_url || null } : {}),
+            ...(taxId || values.remove_tax_id ? { tax_id: taxId } : {}),
+            ...(values.postal_code !== defaults.postal_code ? { postal_code: values.postal_code || null } : {}),
+            ...(values.locale !== defaults.locale ? { locale: values.locale } : {}),
+          };
+          if (Object.keys(changes).length) await updateCandidate(queryClient, candidate, changes);
+        }),
+      ),
     onSuccess: (created, { identity }) => {
       identity(() => {
         onClose();
@@ -202,9 +211,13 @@ function CandidateForm({
     ? t("candidates.writeOutcomeUnknown")
     : errors.root?.identity
       ? t(IDENTITY_REQUIRED)
-      : mutation.isError && (!apiError || (!conflicts.length && !candidateFieldErrors(apiError).length))
-        ? t(`candidates.${mode}.failed`)
-        : null;
+      : isNotSent(mutation.error)
+        ? t("errors.notSent")
+        : !candidate && isCandidateWriteOutcomeUnknown(mutation.error)
+          ? t("candidates.create.unconfirmed")
+          : mutation.isError && (!apiError || (!conflicts.length && !candidateFieldErrors(apiError).length))
+            ? t(`candidates.${mode}.failed`)
+            : null;
   const errorText = (field: CandidateField) => {
     const message = errors[field]?.message;
     return message ? t(message as ParseKeys) : undefined;
@@ -318,6 +331,21 @@ function CandidateForm({
             </label>
           ) : null}
         </fieldset>
+        <FieldShell
+          testId="candidate-postal-code"
+          label={t("candidates.create.fields.postalCode")}
+          error={errorText("postal_code")}
+        >
+          {(control) => (
+            <Input
+              {...control}
+              className="font-mono"
+              data-testid="field-candidate-postal-code"
+              autoComplete="off"
+              {...form.register("postal_code")}
+            />
+          )}
+        </FieldShell>
         <FieldShell
           testId="candidate-locale"
           label={t("candidates.create.fields.locale")}

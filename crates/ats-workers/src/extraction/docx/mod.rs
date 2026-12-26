@@ -1,7 +1,7 @@
 //! DOCX extraction (spec §6.2, ADR 0016 A1). Package parts are read only from memory: internal
 //! relationships alone are followed, and a document type declaration is refused.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ats_core::resumes::{
     HiddenTextLimit, MIN_CONTRAST_RATIO, MIN_COVERED_OPACITY, MIN_EFFECTIVE_SIZE_PT,
@@ -14,13 +14,15 @@ mod drawing;
 mod layout;
 mod package;
 mod paint;
+mod parts;
 mod table;
 
 use compat::elements;
 use drawing::{Drawing, Fill, TextBox};
-use layout::{Align, Backing, Depth, Flow, Item, Line, Lines, Piece, Section, Shape};
+use layout::{Align, BODY_LAYERS, Backing, Depth, Flow, Item, Line, Lines, Piece, Section, Shape};
 use package::{Package, has_lookalike, target};
-use paint::{BLACK, Effect, Paint, Rgb, Shade, Stop, Theme, WHITE};
+use paint::{BLACK, Effect, Font, Paint, Rgb, Shade, Stop, Theme, WHITE};
+use parts::{Note, Part, Reference, Sheet, Shown};
 use table::{Condition, Look, TableShading};
 
 use super::ExtractError;
@@ -122,8 +124,10 @@ pub fn extract(bytes: &[u8]) -> Result<Extraction, ExtractError> {
     };
 
     let body = child(document.root_element(), "body").ok_or(ExtractError::Unreadable)?;
-    let sections = sections(body);
-    let mut flow = Flow::body(sections[0]);
+    let (sections, sheets) = sections(body);
+    let even_and_odd = settings
+        .as_ref()
+        .is_some_and(|settings| is_on(settings.root_element(), "evenAndOddHeaders"));
     let mut reader = Reader {
         styles,
         theme,
@@ -134,6 +138,11 @@ pub fn extract(bytes: &[u8]) -> Result<Extraction, ExtractError> {
         sections,
         section: 0,
         frame: None,
+        starts: vec![0],
+        parts: Vec::new(),
+        notes: Vec::new(),
+        notes_read: [false; 2],
+        layered: picture_page,
         items: Vec::new(),
         shapes: Vec::new(),
         boxes: 0,
@@ -143,7 +152,29 @@ pub fn extract(bytes: &[u8]) -> Result<Extraction, ExtractError> {
     if has_lookalike(&roots) || has_lookalike(&related) {
         reader.unread();
     }
+    let shown = Shown::read(&sheets, even_and_odd);
+    let headers = reader.load(&mut package, &related, &shown, "header")?;
+    let mut first_start = None;
+    for part in &headers {
+        first_start = reader.header(part)?.or(first_start);
+    }
+    let mut flow = Flow::body(reader.sections[0]);
+    // A title page without a header of its own starts at its margin.
+    flow.y = first_start.unwrap_or(if shown.has_title_page() {
+        reader.sections[0].top
+    } else {
+        flow.y
+    });
     reader.blocks(body, &mut flow, None, 0)?;
+    let last_page = flow.page;
+    for kind in [Note::Footnote, Note::Endnote] {
+        reader.read_notes(&mut package, &related, kind)?;
+    }
+    let footers = reader.load(&mut package, &related, &shown, "footer")?;
+    for part in &footers {
+        reader.footer(part)?;
+    }
+    let pages = shown.pages(&reader.starts, last_page, &reader.parts);
     if fonts
         .as_deref()
         .is_some_and(|fonts| fonts.contains(":embed"))
@@ -159,7 +190,19 @@ pub fn extract(bytes: &[u8]) -> Result<Extraction, ExtractError> {
     {
         note(&mut reader.unchecked, HiddenTextLimit::PictureBackground);
     }
-    emit(&reader.items, &reader.shapes, page, reader.unchecked)
+    let stack = Stack {
+        shapes: &reader.shapes,
+        parts: &reader.parts,
+        pages,
+        page,
+        layered: reader.layered,
+    };
+    emit(&reader.items, &stack, reader.unchecked)
+}
+
+/// A toggle of a properties element that is set.
+fn is_on(node: Node<'_, '_>, name: &str) -> bool {
+    child(node, name).is_some_and(|node| !matches!(value(node, "val"), Some("0" | "false" | "off")))
 }
 
 fn note(limits: &mut Vec<HiddenTextLimit>, limit: HiddenTextLimit) {
@@ -193,9 +236,9 @@ fn is_pattern(node: Node<'_, '_>) -> bool {
         )
 }
 
-/// The sections of the body in order: each ends at the paragraph that holds its properties,
-/// and the last one's sit at the end of the body.
-fn sections(body: Node<'_, '_>) -> Vec<Section> {
+/// The sections of the body in order, each with the headers and footers it names: each ends
+/// at the paragraph that holds its properties, and the last one's sit at the end of the body.
+fn sections<'a, 'input>(body: Node<'a, 'input>) -> (Vec<Section>, Vec<Sheet<'a>>) {
     let read = |properties: Node<'_, '_>| {
         let mut section = Section::default();
         let of = |element, name| {
@@ -205,50 +248,88 @@ fn sections(body: Node<'_, '_>) -> Vec<Section> {
         };
         section.width = of("pgSz", "w").unwrap_or(section.width);
         section.height = of("pgSz", "h").unwrap_or(section.height);
+        section.overlapped = of("pgMar", "top").is_some_and(|top| top < 0.0);
         for (name, margin) in [
             ("top", &mut section.top),
             ("bottom", &mut section.bottom),
             ("left", &mut section.left),
             ("right", &mut section.right),
+            ("header", &mut section.header),
+            ("footer", &mut section.footer),
         ] {
             // A negative margin means the same distance, with the header allowed over it.
             *margin = of("pgMar", name).map_or(*margin, f64::abs);
         }
+        section.start = section.top;
         section
     };
-    let mut sections: Vec<Section> = body
-        .descendants()
-        .filter(|node| is_w(*node, "sectPr"))
-        .map(read)
-        .collect();
+    let mut found = Vec::new();
+    section_properties(body, 0, &mut found);
+    let (mut sections, mut sheets): (Vec<_>, Vec<_>) = found
+        .into_iter()
+        .map(|node| (read(node), Sheet::read(node)))
+        .unzip();
     if sections.is_empty() {
         sections.push(Section::default());
+        sheets.push(Sheet::default());
     }
-    sections
+    (sections, sheets)
+}
+
+/// The section properties the body walk passes, in order: those that end a paragraph, and the
+/// last section's at the end of the body. What the walk skips, as an unread branch of alternate
+/// content or a text box, holds no section.
+fn section_properties<'a, 'input>(
+    node: Node<'a, 'input>,
+    depth: usize,
+    found: &mut Vec<Node<'a, 'input>>,
+) {
+    // The walk refuses a document nested deeper.
+    if depth > MAX_DEPTH {
+        return;
+    }
+    for node in elements(node) {
+        if is_w(node, "p") {
+            found.extend(child(node, "pPr").and_then(|properties| child(properties, "sectPr")));
+        } else if is_w(node, "sectPr") {
+            if depth == 0 {
+                found.push(node);
+            }
+        } else if is_w(node, "tr") {
+            for cell in cells(node) {
+                section_properties(cell, depth + 1, found);
+            }
+        } else {
+            section_properties(node, depth + 1, found);
+        }
+    }
+}
+
+/// Whether a paragraph is in a frame placed by coordinates.
+fn is_positioned_frame(paragraph: Node<'_, '_>) -> bool {
+    child(paragraph, "pPr")
+        .and_then(|properties| child(properties, "framePr"))
+        .is_some_and(|frame| {
+            ["x", "y", "xAlign", "yAlign"]
+                .iter()
+                .any(|name| value(frame, name).is_some())
+        })
 }
 
 /// The second pass: with every line and shape placed, judges what lies under and over each
 /// piece and collects the text.
 fn emit(
     items: &[Item],
-    shapes: &[Shape],
-    page: Backing,
+    stack: &Stack<'_>,
     mut unchecked: Vec<HiddenTextLimit>,
 ) -> Result<Extraction, ExtractError> {
     let mut text = Collector::default();
     for item in items {
         match item {
             Item::Piece(piece) => {
-                let background = background(piece, shapes, page);
-                let shown = shows(piece, shapes, background);
+                let (shown, limits) = stack.judge(piece);
                 if shown && !piece.text.trim().is_empty() {
-                    if piece.unread || background == Backing::Unread {
-                        note(&mut unchecked, HiddenTextLimit::UnreadConstruct);
-                    }
-                    if background == Backing::Mixed {
-                        note(&mut unchecked, HiddenTextLimit::PictureBackground);
-                    }
-                    for limit in limits_at(piece, shapes) {
+                    for limit in limits {
                         note(&mut unchecked, limit);
                     }
                 }
@@ -271,99 +352,287 @@ fn emit(
     Ok(extraction)
 }
 
-/// The shapes that `piece`'s line meets. Body text flows around a wrapped shape, which
-/// therefore neither covers it nor lies under it; the text of a box does not.
-fn meeting<'a>(piece: &'a Piece, shapes: &'a [Shape]) -> impl Iterator<Item = &'a Shape> {
-    shapes.iter().filter(|shape| {
-        shape.page == piece.page
-            && shape.area.overlaps(piece.line)
-            && (piece.boxed || !shape.wrapped)
-    })
+/// What the pieces are judged against.
+struct Stack<'a> {
+    shapes: &'a [Shape],
+    parts: &'a [Part],
+    /// The pages each part's shapes are on.
+    pages: Vec<parts::Pages>,
+    page: Backing,
+    /// Whether the document has a shape or picture that could lie under text.
+    layered: bool,
 }
 
-/// The limits the shapes around a visible line bring.
-fn limits_at(piece: &Piece, shapes: &[Shape]) -> impl Iterator<Item = HiddenTextLimit> {
-    let above = || meeting(piece, shapes).filter(|shape| shape.level > piece.level);
-    let picture = above().any(|shape| !shape.unread && shape.color.is_none());
-    let unread = above().any(|shape| shape.unread);
-    let buried = piece.line.buried(
-        above()
-            .filter(|shape| !shape.unread && shape.alpha >= COVERS)
-            .map(|shape| shape.area),
-    );
-    [
-        picture.then_some(HiddenTextLimit::PictureBackground),
-        buried.then_some(HiddenTextLimit::MultiShapeCover),
-        unread.then_some(HiddenTextLimit::UnreadConstruct),
-    ]
-    .into_iter()
-    .flatten()
-}
+impl Stack<'_> {
+    fn is_on(&self, shape: &Shape, page: usize) -> bool {
+        shape
+            .part
+            .map_or(shape.page == page, |part| self.pages[part].has(page))
+    }
 
-/// What `piece` is drawn on: the page, then every shape under it in z order, then the fill of
-/// its text box, then its highlight or shading.
-fn background(piece: &Piece, shapes: &[Shape], page: Backing) -> Backing {
-    if let Some(shade) = piece.shade {
-        return match shade {
-            Shade::Color(color) => Backing::Uniform(color),
-            Shade::Pattern => Backing::Mixed,
-            Shade::Unread => Backing::Unread,
-        };
-    }
-    if matches!(piece.fill, Backing::Unjudged | Backing::Unread) {
-        return piece.fill;
-    }
-    let of_page = match page {
-        Backing::Uniform(color) => Some(color),
-        _ => None,
-    };
-    let mut under: Vec<&Shape> = meeting(piece, shapes)
-        .filter(|shape| shape.level < piece.level)
-        .collect();
-    under.sort_by_key(|shape| shape.level);
-    let below = under
-        .into_iter()
-        .fold(of_page, |below, shape| match shape.color {
-            None => None,
-            Some(color) if shape.area.contains(piece.line) => {
-                if shape.alpha >= 1.0 {
-                    Some(color)
-                } else {
-                    below.map(|below| color.over(below, shape.alpha))
-                }
+    /// Whether `shape` is of the other placed header or footer, on a page that shows `piece`'s.
+    fn is_beside(&self, shape: &Shape, piece: &Piece) -> bool {
+        match (piece.part, shape.part) {
+            (Some(own), Some(other)) => {
+                own != other
+                    && self.parts[other].placed
+                    && self.pages[other].meets(&self.pages[own])
             }
-            _ => below,
+            _ => false,
+        }
+    }
+
+    /// The shapes that `piece`'s line meets. Body text flows around a wrapped shape of the
+    /// body, which therefore neither covers it nor lies under it; the text of a box does not.
+    /// A header or footer meets its own shapes, and those of the other one that lie behind it.
+    fn meeting<'a>(&'a self, piece: &'a Piece) -> impl Iterator<Item = &'a Shape> {
+        self.shapes.iter().filter(move |shape| {
+            let near = match piece.part {
+                None => self.is_on(shape, piece.page),
+                part => {
+                    shape.part == part
+                        || (shape.level < piece.level && self.is_beside(shape, piece))
+                }
+            };
+            near && shape.area.overlaps(piece.line)
+                && (piece.boxed || !shape.wrapped || shape.part != piece.part)
+        })
+    }
+
+    /// Whether a reader sees `piece`, and the limits that leave this open.
+    fn judge(&self, piece: &Piece) -> (bool, Vec<HiddenTextLimit>) {
+        if piece.unplaced {
+            return self.judge_unplaced(piece);
+        }
+        // Where a moved run lies among the shapes of its pages is not known.
+        let around = || {
+            self.shapes.iter().filter(|shape| {
+                piece.raise != 0.0
+                    && (self.is_on(shape, piece.page)
+                        || piece
+                            .part
+                            .is_some_and(|part| self.pages[part].has(shape.page)))
+            })
+        };
+        // A shape in front that does not hold all the run can reach leaves a cover uncertain.
+        // One that may lie under the run may give it a contrast that its line does not have.
+        let displaced = around().any(|shape| {
+            shape.level > piece.level
+                && shape.area.overlaps(piece.reach())
+                && !shape.area.contains(piece.reach())
         });
-    // An unread page shows wherever nothing opaque lies on it.
-    if page == Backing::Unread && below.is_none() && piece.fill == Backing::None {
-        return Backing::Unread;
+        let unread = piece.unread
+            || around().any(|shape| shape.level < piece.level || self.is_beside(shape, piece));
+        if piece.part.is_some() {
+            // The body lies over a header or footer. It hides a line only when it covers it
+            // from the front on every page that shows the part.
+            let pages = piece.part.map(|part| &self.pages[part]);
+            let over = || {
+                self.shapes.iter().filter(|shape| {
+                    shape.part.is_none()
+                        && pages.is_some_and(|pages| pages.has(shape.page))
+                        && shape.area.overlaps(piece.line)
+                })
+            };
+            let covered: HashSet<usize> = over()
+                .filter(|shape| {
+                    shape.level.0 == BODY_LAYERS + 2
+                        && !shape.unread
+                        && shape.alpha >= COVERS
+                        && shape.area.contains(piece.reach())
+                })
+                .map(|shape| shape.page)
+                .collect();
+            let every_page = piece.part.is_some_and(|part| !self.parts[part].more_pages);
+            if every_page && pages.is_some_and(|pages| covered.len() == pages.count()) {
+                return (false, Vec::new());
+            }
+            // Whether the header or the footer lies in front of the other is not certain.
+            let crossed = self.shapes.iter().any(|shape| {
+                self.is_beside(shape, piece)
+                    && shape.level > piece.level
+                    && shape.area.overlaps(piece.line)
+            });
+            if (crossed || over().next().is_some()) && self.may_show(piece, unread) {
+                let mut limits = vec![HiddenTextLimit::UnplacedLine];
+                if displaced {
+                    limits.push(HiddenTextLimit::UnreadConstruct);
+                }
+                return (true, limits);
+            }
+        }
+        let meeting: Vec<&Shape> = self.meeting(piece).collect();
+        let background = self.background(piece, under(piece, &meeting));
+        let shown = shows(piece, meeting, background, unread);
+        // The other part's shape is no reason to remove the line where it may be missing.
+        let elsewhere = piece.part.is_some_and(|own| {
+            self.meeting(piece).any(|shape| {
+                self.is_beside(shape, piece)
+                    && shape.part.is_some_and(|other| {
+                        self.parts[own].more_pages || !self.pages[other].includes(&self.pages[own])
+                    })
+            })
+        });
+        if !shown && elsewhere && self.may_show(piece, unread) {
+            let mut limits = vec![HiddenTextLimit::UnplacedLine];
+            if displaced {
+                limits.push(HiddenTextLimit::UnreadConstruct);
+            }
+            return (true, limits);
+        }
+        let mut limits = Vec::new();
+        if unread || displaced || background == Backing::Unread {
+            limits.push(HiddenTextLimit::UnreadConstruct);
+        }
+        if background == Backing::Mixed {
+            limits.push(HiddenTextLimit::PictureBackground);
+        }
+        limits.extend(self.limits_at(piece));
+        (shown, limits)
     }
-    match piece.fill {
-        Backing::Uniform(color) => Backing::Uniform(color),
-        Backing::Translucent(color, alpha) => below.map_or(Backing::Mixed, |below| {
-            Backing::Uniform(color.over(below, alpha))
-        }),
-        Backing::None => below.map_or(Backing::Mixed, Backing::Uniform),
-        other => other,
+
+    /// Whether a reader may see a header or footer line: with the shapes of the other placed
+    /// part, or without them, since on which pages and in which order the two meet is not
+    /// certain.
+    fn may_show(&self, piece: &Piece, unread: bool) -> bool {
+        if piece.hidden {
+            return false;
+        }
+        let meeting: Vec<&Shape> = self.meeting(piece).collect();
+        let alone: Vec<&Shape> = meeting
+            .iter()
+            .copied()
+            .filter(|shape| !self.is_beside(shape, piece))
+            .collect();
+        // A shape of the other part in front of the line may as well lie behind it.
+        let mut behind = under(piece, &meeting);
+        behind.extend(self.shapes.iter().filter(|shape| {
+            self.is_beside(shape, piece)
+                && shape.level > piece.level
+                && shape.area.overlaps(piece.line)
+        }));
+        [under(piece, &alone), under(piece, &meeting), behind]
+            .into_iter()
+            .any(|under| {
+                let background = self.background(piece, under);
+                shows(piece, alone.clone(), background, unread)
+            })
     }
+
+    /// Without a place, only what the text has of its own is judged, and the page when
+    /// nothing can lie between the two.
+    fn judge_unplaced(&self, piece: &Piece) -> (bool, Vec<HiddenTextLimit>) {
+        let background = match (piece.shade, piece.fill) {
+            (Some(Shade::Color(color)), _) | (None, Backing::Uniform(color)) => {
+                Backing::Uniform(color)
+            }
+            (None, Backing::None) if !self.layered => self.page,
+            _ => Backing::Unjudged,
+        };
+        let unread = piece.unread || matches!(piece.shade, Some(Shade::Unread));
+        let shown = shows(piece, Vec::new(), background, unread);
+        let mut limits = vec![HiddenTextLimit::UnplacedLine];
+        if unread {
+            limits.push(HiddenTextLimit::UnreadConstruct);
+        }
+        (shown, limits)
+    }
+
+    /// The limits the shapes around a visible line bring.
+    fn limits_at(&self, piece: &Piece) -> impl Iterator<Item = HiddenTextLimit> {
+        let above = || {
+            self.meeting(piece)
+                .filter(|shape| shape.level > piece.level)
+        };
+        let picture = above().any(|shape| !shape.unread && shape.color.is_none());
+        let unread = above().any(|shape| shape.unread);
+        let buried = piece.line.buried(
+            above()
+                .filter(|shape| !shape.unread && shape.alpha >= COVERS)
+                .map(|shape| shape.area),
+        );
+        [
+            picture.then_some(HiddenTextLimit::PictureBackground),
+            buried.then_some(HiddenTextLimit::MultiShapeCover),
+            unread.then_some(HiddenTextLimit::UnreadConstruct),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    /// What `piece` is drawn on: the page, then every shape `under` it in z order, then the fill of
+    /// its text box, then its highlight or shading.
+    fn background(&self, piece: &Piece, mut under: Vec<&Shape>) -> Backing {
+        let page = self.page;
+        if let Some(shade) = piece.shade {
+            return match shade {
+                Shade::Color(color) => Backing::Uniform(color),
+                Shade::Pattern => Backing::Mixed,
+                Shade::Unread => Backing::Unread,
+            };
+        }
+        if matches!(piece.fill, Backing::Unjudged | Backing::Unread) {
+            return piece.fill;
+        }
+        let of_page = match page {
+            Backing::Uniform(color) => Some(color),
+            _ => None,
+        };
+        under.sort_by_key(|shape| shape.level);
+        let below = under
+            .into_iter()
+            .fold(of_page, |below, shape| match shape.color {
+                None => None,
+                Some(color) if shape.area.contains(piece.line) => {
+                    if shape.alpha >= 1.0 {
+                        Some(color)
+                    } else {
+                        below.map(|below| color.over(below, shape.alpha))
+                    }
+                }
+                _ => below,
+            });
+        // An unread page shows wherever nothing opaque lies on it.
+        if page == Backing::Unread && below.is_none() && piece.fill == Backing::None {
+            return Backing::Unread;
+        }
+        match piece.fill {
+            Backing::Uniform(color) => Backing::Uniform(color),
+            Backing::Translucent(color, alpha) => below.map_or(Backing::Mixed, |below| {
+                Backing::Uniform(color.over(below, alpha))
+            }),
+            Backing::None => below.map_or(Backing::Mixed, Backing::Uniform),
+            other => other,
+        }
+    }
+}
+
+/// The shapes of `meeting` that lie under `piece`.
+fn under<'a>(piece: &Piece, meeting: &[&'a Shape]) -> Vec<&'a Shape> {
+    meeting
+        .iter()
+        .copied()
+        .filter(|shape| shape.level < piece.level)
+        .collect()
 }
 
 /// Whether a reader sees `piece`: not covered, and in contrast with what is under it.
 /// Contrast is judged only on one uniform colour (spec §6.2).
-fn shows(piece: &Piece, shapes: &[Shape], background: Backing) -> bool {
+fn shows(piece: &Piece, meeting: Vec<&Shape>, background: Backing, unread: bool) -> bool {
     if piece.hidden {
         return false;
     }
-    let mut veils: Vec<&Shape> = meeting(piece, shapes)
+    let mut veils: Vec<&Shape> = meeting
+        .into_iter()
         .filter(|shape| {
-            !shape.unread && shape.level > piece.level && shape.area.contains(piece.line)
+            !shape.unread && shape.level > piece.level && shape.area.contains(piece.reach())
         })
         .collect();
     if veils.iter().any(|shape| shape.alpha >= COVERS) {
         return false;
     }
     veils.sort_by_key(|shape| shape.level);
-    if piece.unread {
+    if unread {
         return true;
     }
     let Backing::Uniform(background) = background else {
@@ -398,6 +667,29 @@ fn shows(piece: &Piece, shapes: &[Shape], background: Backing) -> bool {
             && veil(stop.color.over(background, stop.alpha)).contrast(veil(background))
                 >= MIN_CONTRAST_RATIO
     })
+}
+
+/// The distance of a `w:position`, in twips: half-points, or a number with a unit. A value
+/// that is neither moves nothing.
+fn raise_in_twips(position: &str) -> f64 {
+    const UNITS: [(&str, f64); 6] = [
+        ("pt", 20.0),
+        ("pc", 240.0),
+        ("pi", 240.0),
+        ("in", 1440.0),
+        ("cm", 1440.0 / 2.54),
+        ("mm", 1440.0 / 25.4),
+    ];
+    let (number, twips) = UNITS
+        .iter()
+        .find_map(|(unit, twips)| Some((position.strip_suffix(unit)?, *twips)))
+        .unwrap_or((position, 10.0));
+    number
+        .parse::<f64>()
+        .ok()
+        .map(|number| number * twips)
+        .filter(|raise| raise.is_finite())
+        .unwrap_or_default()
 }
 
 fn page_background(root: Node<'_, '_>, theme: &Theme) -> Option<Rgb> {
@@ -530,6 +822,44 @@ const EFFECT_PROPERTIES: &[&str] = &[
     "cntxtAlts",
 ];
 
+/// The font slots of a run, each with its theme attribute. A theme font wins over the named
+/// one.
+const SLOTS: [(&str, &str); 4] = [
+    ("ascii", "asciiTheme"),
+    ("hAnsi", "hAnsiTheme"),
+    ("eastAsia", "eastAsiaTheme"),
+    ("cs", "cstheme"),
+];
+const ASCII: usize = 0;
+const H_ANSI: usize = 1;
+const EAST_ASIA: usize = 2;
+const COMPLEX: usize = 3;
+
+/// The slots Word may draw `c` in (ECMA-376 17.3.2.26): one, or each it may be when that is
+/// not certain. `complex` is a `w:rtl` or `w:cs` run, `east_asian_hint` its `w:hint`.
+fn slots(c: char, complex: bool, east_asian_hint: bool) -> &'static [usize] {
+    if complex {
+        return &[COMPLEX];
+    }
+    match u32::from(c) {
+        0..=0x7F => &[ASCII],
+        // Hebrew, Arabic, Syriac, the Indic and South-East Asian scripts.
+        0x0590..=0x109F | 0x1780..=0x17FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF => &[H_ANSI, COMPLEX],
+        0x1100..=0x11FF
+        | 0x2E80..=0xD7AF
+        | 0xF900..=0xFAFF
+        | 0xFE30..=0xFE6F
+        | 0xFF00..=0xFFEF
+        | 0x20000..=0x3FFFF => &[EAST_ASIA],
+        _ if east_asian_hint => &[H_ANSI, EAST_ASIA],
+        _ => &[H_ANSI],
+    }
+}
+
+/// The unhandled run properties that leave the colour of the glyphs and what is under them as
+/// they are, so that contrast is still judged.
+const UNPAINTING: &[&str] = &["position", "bdr", "effect"];
+
 /// Whether a properties element holds something that can change how text is seen and is not
 /// handled.
 fn is_unhandled(property: Node<'_, '_>) -> bool {
@@ -565,8 +895,14 @@ struct RunProperties {
     text_outline: Option<Paint>,
     /// Whether some level paints in a way that is not read.
     unread: bool,
-    /// The fonts of Latin and of other text: `w:ascii` and `w:hAnsi`.
-    fonts: [Option<String>; 2],
+    /// Whether some level holds a property that is not handled and decides no paint.
+    unhandled: bool,
+    /// The font of each slot, in the order of [`SLOTS`].
+    fonts: [Option<Font>; 4],
+    /// Whether `w:hint` gives the characters of two slots to the East Asian one.
+    east_asian_hint: Option<bool>,
+    /// How far `w:position` raises the run, in twips.
+    raise: Option<f64>,
     /// `w:spacing`, in twips.
     spacing: Option<f64>,
 }
@@ -584,7 +920,14 @@ impl RunProperties {
         let number = |name| of(name).and_then(|v| v.trim_end_matches('%').parse::<f64>().ok());
         let text_fill = text_effect(properties, "textFill", theme);
         let text_outline = text_effect(properties, "textOutline", theme);
-        let unread = elements(properties).into_iter().any(is_unhandled)
+        let (unpainting, painting): (Vec<_>, Vec<_>) = elements(properties)
+            .into_iter()
+            .filter(|property| is_unhandled(*property))
+            .partition(|property| {
+                property.tag_name().namespace() == Some(W)
+                    && UNPAINTING.contains(&property.tag_name().name())
+            });
+        let unread = !painting.is_empty()
             || ["sz", "szCs", "w", "spacing"]
                 .into_iter()
                 .any(|name| of(name).is_some() && number(name).is_none())
@@ -599,6 +942,7 @@ impl RunProperties {
                 .any(|effect| effect.unread);
         Self {
             unread,
+            unhandled: !unpainting.is_empty(),
             vanish: toggle("vanish"),
             spec_vanish: toggle("specVanish"),
             color: child(properties, "color").map(|color| {
@@ -619,10 +963,16 @@ impl RunProperties {
             shade: shading(Some(properties), theme),
             text_fill: text_fill.and_then(|effect| effect.paint),
             text_outline: text_outline.and_then(|effect| effect.paint),
-            fonts: ["ascii", "hAnsi"].map(|slot| {
-                child(properties, "rFonts")
-                    .and_then(|fonts| value(fonts, slot))
-                    .map(str::to_owned)
+            east_asian_hint: child(properties, "rFonts")
+                .and_then(|fonts| value(fonts, "hint"))
+                .map(|hint| hint == "eastAsia"),
+            raise: of("position").map(raise_in_twips),
+            fonts: SLOTS.map(|(slot, theme_slot)| {
+                let fonts = child(properties, "rFonts")?;
+                if let Some(name) = value(fonts, theme_slot) {
+                    return Some(theme.font(name));
+                }
+                value(fonts, slot).map(|name| Font::Named(name.to_owned()))
             }),
             spacing: number("spacing"),
         }
@@ -632,6 +982,7 @@ impl RunProperties {
     fn then(self, over: &Self) -> Self {
         Self {
             unread: self.unread || over.unread,
+            unhandled: self.unhandled || over.unhandled,
             vanish: over.vanish.or(self.vanish),
             spec_vanish: over.spec_vanish.or(self.spec_vanish),
             color: over.color.or(self.color),
@@ -645,12 +996,16 @@ impl RunProperties {
             text_fill: over.text_fill.clone().or(self.text_fill),
             text_outline: over.text_outline.clone().or(self.text_outline),
             fonts: {
-                let [ascii, h_ansi] = self.fonts;
-                [
-                    over.fonts[0].clone().or(ascii),
-                    over.fonts[1].clone().or(h_ansi),
-                ]
+                let mut fonts = self.fonts;
+                for (font, over) in fonts.iter_mut().zip(&over.fonts) {
+                    if over.is_some() {
+                        font.clone_from(over);
+                    }
+                }
+                fonts
             },
+            east_asian_hint: over.east_asian_hint.or(self.east_asian_hint),
+            raise: over.raise.or(self.raise),
             spacing: over.spacing.or(self.spacing),
         }
     }
@@ -924,6 +1279,16 @@ struct Reader<'a> {
     sections: Vec<Section>,
     section: usize,
     frame: Option<Frame>,
+    /// The page each section of the body starts on.
+    starts: Vec<usize>,
+    /// The headers, footers and notes laid out, by the number their pieces carry.
+    parts: Vec<Part>,
+    /// The notes the text read refers to, in the order of the references.
+    notes: Vec<Reference>,
+    /// Whether the footnotes and the endnotes have been laid out.
+    notes_read: [bool; 2],
+    /// Whether the document has a shape or picture that could lie under text.
+    layered: bool,
     items: Vec<Item>,
     shapes: Vec<Shape>,
     /// The text boxes being read, one inside another.
@@ -1006,7 +1371,14 @@ impl Reader<'_> {
         if depth > MAX_DEPTH {
             return Err(ExtractError::Unreadable);
         }
+        // Where the text stood before the positioned frames of a header.
+        let mut beside = None;
         for node in elements(node) {
+            if flow.floats_aside && is_w(node, "p") && is_positioned_frame(node) {
+                beside.get_or_insert(flow.y);
+            } else if let Some(y) = beside.take() {
+                flow.y = y;
+            }
             if is_pattern(node) {
                 note(&mut self.unchecked, HiddenTextLimit::PictureBackground);
             }
@@ -1021,11 +1393,21 @@ impl Reader<'_> {
             } else if is_w(node, "tbl") {
                 let table = (self.table_style(node), 0);
                 let outer = self.table.replace(table);
+                let floating = flow.floats_aside
+                    && child(node, "tblPr")
+                        .is_some_and(|properties| child(properties, "tblpPr").is_some());
+                let y = flow.y;
                 self.blocks(node, flow, cell, depth + 1)?;
+                if floating {
+                    flow.y = y;
+                }
                 self.table = outer;
             } else {
                 self.blocks(node, flow, cell, depth + 1)?;
             }
+        }
+        if let Some(y) = beside {
+            flow.y = y;
         }
         Ok(())
     }
@@ -1167,11 +1549,7 @@ impl Reader<'_> {
                 note(&mut self.unchecked, HiddenTextLimit::PictureBackground);
             }
             // A frame placed by coordinates is not where the flow puts it.
-            if child(properties, "framePr").is_some_and(|frame| {
-                ["x", "y", "xAlign", "yAlign"]
-                    .iter()
-                    .any(|name| value(frame, name).is_some())
-            }) {
+            if is_positioned_frame(node) {
                 note(&mut self.unchecked, HiddenTextLimit::UnplacedLine);
             }
         }
@@ -1217,7 +1595,8 @@ impl Reader<'_> {
         for (text_box, level, fill) in open.boxes {
             self.text_box(&text_box, flow, level, fill, depth + 1)?;
         }
-        if ends_section {
+        if ends_section && flow.part.is_none() && !flow.boxed {
+            self.starts.push(flow.page);
             self.section = (self.section + 1).min(self.sections.len() - 1);
             flow.section = self.sections[self.section];
             flow.left = flow.section.left;
@@ -1279,7 +1658,7 @@ impl Reader<'_> {
         }
         for node in elements(node) {
             if is_w(node, "r") {
-                self.run(node, open, flow)?;
+                self.run(node, open, flow, depth)?;
             } else if !["pPr", "del", "moveFrom"]
                 .iter()
                 .any(|name| is_w(node, name))
@@ -1366,6 +1745,7 @@ impl Reader<'_> {
         node: Node<'n, 'input>,
         open: &mut Open<'n, 'input>,
         flow: &mut Flow,
+        depth: usize,
     ) -> Result<(), ExtractError> {
         if child(node, "rPr")
             .and_then(|properties| child(properties, "shd"))
@@ -1380,13 +1760,28 @@ impl Reader<'_> {
                 let id = value(fit, "id").unwrap_or_default();
                 self.squeezed.iter().any(|region| region == id)
             });
-        let hidden = squeezed
-            || effective.illegible()
-            || effective
-                .fonts
-                .iter()
-                .flatten()
-                .any(|font| self.is_symbol_font(font));
+        let hidden = squeezed || effective.illegible();
+        let symbols = [ASCII, H_ANSI, EAST_ASIA, COMPLEX].map(|slot| {
+            matches!(&effective.fonts[slot], Some(Font::Named(name)) if self.is_symbol_font(name))
+        });
+        // The slots of a theme font that does not resolve to one readable typeface.
+        let unresolved = [ASCII, H_ANSI, EAST_ASIA, COMPLEX].map(|slot| {
+            matches!(&effective.fonts[slot], Some(Font::Scripts(names))
+                if names.is_empty() || names.iter().any(|name| self.is_symbol_font(name)))
+        });
+        let complex = effective.rtl == Some(true) || effective.complex_script == Some(true);
+        let hint = effective.east_asian_hint == Some(true);
+        let in_symbol_font = |c: char| {
+            // A symbol font's own characters are private use, whatever slot holds the font.
+            if ('\u{f000}'..='\u{f0ff}').contains(&c) {
+                symbols.contains(&true)
+            } else {
+                slots(c, complex, hint).iter().all(|slot| symbols[*slot])
+            }
+        };
+        if effective.unhandled {
+            self.unread();
+        }
         let shade = effective
             .highlight
             .flatten()
@@ -1395,6 +1790,7 @@ impl Reader<'_> {
             .or(open.paragraph.shade);
         let paint = effective.paint();
         let unread = effective.unread;
+        let raise = effective.raise.unwrap_or_default();
         let (level, boxed, fill) = (flow.level, flow.boxed, flow.fill);
         let piece = |hidden: bool| {
             let paint = paint.clone();
@@ -1404,6 +1800,7 @@ impl Reader<'_> {
                 boxed,
                 hidden,
                 unread,
+                raise,
                 paint: paint.clone(),
                 shade,
                 fill,
@@ -1414,8 +1811,10 @@ impl Reader<'_> {
             let mut buffer = [0; 4];
             let (text, symbol) = if is_w(content, "t") {
                 (content.text().unwrap_or_default(), false)
-            } else if is_w(content, "tab") {
+            } else if is_w(content, "tab") || is_w(content, "ptab") {
                 ("\t", false)
+            } else if is_w(content, "noBreakHyphen") {
+                ("-", false)
             } else if is_w(content, "br") && value(content, "type") == Some("page") {
                 open.lines.end(flow, &mut self.items, &mut open.line);
                 flow.new_page();
@@ -1429,6 +1828,16 @@ impl Reader<'_> {
                     .and_then(char::from_u32)
                     .unwrap_or(char::REPLACEMENT_CHARACTER);
                 (&*symbol.encode_utf8(&mut buffer), true)
+            } else if is_w(content, "ruby") {
+                if hidden {
+                    // Whether the base is hidden with the run is not known.
+                    self.unread();
+                }
+                self.ruby(content, open, flow, depth + 1)?;
+                continue;
+            } else if is_w(content, "footnoteReference") || is_w(content, "endnoteReference") {
+                self.refer(content, flow.concealed || effective.vanished());
+                continue;
             } else {
                 // What else a run holds paints nothing over text.
                 let silent = [
@@ -1438,10 +1847,7 @@ impl Reader<'_> {
                     "delText",
                     "fldChar",
                     "lastRenderedPageBreak",
-                    "noBreakHyphen",
                     "softHyphen",
-                    "footnoteReference",
-                    "endnoteReference",
                     "footnoteRef",
                     "endnoteRef",
                     "annotationRef",
@@ -1449,7 +1855,6 @@ impl Reader<'_> {
                     "separator",
                     "continuationSeparator",
                     "pgNum",
-                    "ptab",
                     "dayShort",
                     "dayLong",
                     "monthShort",
@@ -1462,10 +1867,12 @@ impl Reader<'_> {
                     && !is_w(content, "pict")
                 {
                     self.unread();
+                    self.layered |= is_w(content, "object");
                 }
                 if is_w(content, "drawing") {
                     self.drawing(content, open, flow);
                 } else if is_w(content, "pict") {
+                    self.layered = true;
                     // A VML text box is read where it is met.
                     note(&mut self.unchecked, HiddenTextLimit::VmlShape);
                     open.boxes.extend(
@@ -1494,14 +1901,33 @@ impl Reader<'_> {
             if self.characters > MAX_CHARACTERS {
                 return Err(ExtractError::TooLarge);
             }
-            open.lines.add(
-                flow,
-                &mut self.items,
-                &mut open.line,
-                text,
-                effective.extent(),
-                &piece(hidden || symbol),
-            );
+            // Split only where the characters are judged differently.
+            let mut rest = text;
+            while let Some(first) = rest.chars().next() {
+                let symbol_part = in_symbol_font(first);
+                let end = rest
+                    .find(|c| in_symbol_font(c) != symbol_part)
+                    .unwrap_or(rest.len());
+                let (part, after) = rest.split_at(end);
+                if !hidden
+                    && !symbol
+                    && !symbol_part
+                    && part.chars().any(|c| {
+                        !c.is_whitespace() && slots(c, complex, hint).iter().any(|s| unresolved[*s])
+                    })
+                {
+                    self.unread();
+                }
+                open.lines.add(
+                    flow,
+                    &mut self.items,
+                    &mut open.line,
+                    part,
+                    effective.extent(),
+                    &piece(hidden || symbol || symbol_part),
+                );
+                rest = after;
+            }
         }
         Ok(())
     }
@@ -1525,23 +1951,45 @@ impl Reader<'_> {
             if unplaced {
                 note(&mut self.unchecked, HiddenTextLimit::UnplacedLine);
             }
-            if let (Some(anchor), Some(fill)) = (anchor, fill) {
+            self.layered |= anchor.is_some();
+            if flow.unplaced {
+                if let Some(anchor) =
+                    anchor.filter(|anchor| fill.is_some() || unread || grouped && anchor.behind)
+                {
+                    // Where it lies is not known, so it deletes nothing.
+                    self.shapes.push(Shape {
+                        page: flow.page,
+                        part: flow.part,
+                        area: self.unplaced_area(flow, area),
+                        level: anchor.level(flow.layers),
+                        wrapped: false,
+                        color: None,
+                        alpha: 1.0,
+                        unread: true,
+                    });
+                }
+            } else if let (Some(anchor), Some(fill)) = (anchor, fill) {
                 self.shapes.push(Shape {
                     page: flow.page,
+                    part: flow.part,
                     area,
-                    level: anchor.level(),
+                    level: anchor.level(flow.layers),
                     wrapped: !anchor.overlaps,
                     color: fill.color,
                     alpha: fill.alpha,
                     unread: false,
                 });
             }
-            if let Some(anchor) = anchor.filter(|anchor| unread && anchor.overlaps) {
-                // Behind the text it is a background of no one colour, as a picture is.
+            if let Some(anchor) = anchor.filter(|anchor| {
+                !flow.unplaced && (unread && anchor.overlaps || grouped && anchor.behind)
+            }) {
+                // Behind the text it is a background of no one colour, as a picture is. So is
+                // a group there, whose shapes are not placed.
                 self.shapes.push(Shape {
                     page: flow.page,
+                    part: flow.part,
                     area,
-                    level: anchor.level(),
+                    level: anchor.level(flow.layers),
                     wrapped: false,
                     color: None,
                     alpha: 1.0,
@@ -1549,7 +1997,7 @@ impl Reader<'_> {
                 });
             }
             // An anchored box is a layer of its own; an inline one stays in the text's.
-            let level = anchor.map_or(flow.level, drawing::Anchor::level);
+            let level = anchor.map_or(flow.level, |anchor| anchor.level(flow.layers));
             let fill = match fill {
                 _ if grouped => Backing::Unjudged,
                 Some(Fill {

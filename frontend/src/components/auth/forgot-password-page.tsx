@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import { requestPasswordReset } from "@/lib/account-links";
+import { assertOnline } from "@/lib/not-sent";
 import { readPreference, resolveLocale, STORAGE_KEYS } from "@/lib/preferences";
 
 import { AuthCard, AuthNotice } from "./auth-card";
@@ -27,12 +28,15 @@ export function ForgotPasswordPage() {
   });
   const { errors } = form.formState;
   const mutation = useMutation({
-    mutationFn: (values: ForgotPasswordValues) =>
-      requestPasswordReset({
+    // The request never rejects, so offline it would show the confirmation for a request never sent.
+    mutationFn: async (values: ForgotPasswordValues) => {
+      assertOnline();
+      await requestPasswordReset({
         organization_slug: values.organization,
         email: values.email,
         locale: resolveLocale(i18n.resolvedLanguage ?? null),
-      }),
+      });
+    },
   });
   const onSubmit = form.handleSubmit((values) => mutation.mutate(values));
   const sent = mutation.isSuccess;
@@ -54,6 +58,13 @@ export function ForgotPasswordPage() {
           <AuthNotice testId="forgot-password-confirmation">
             <p className="font-medium">{t("auth.forgotPassword.sentTitle")}</p>
             <p>{t("auth.forgotPassword.sentDescription")}</p>
+          </AuthNotice>
+        ) : null}
+      </div>
+      <div className="empty:hidden" role="alert">
+        {mutation.isError ? (
+          <AuthNotice testId="forgot-password-offline" tone="error">
+            <p>{t("auth.forgotPassword.offline")}</p>
           </AuthNotice>
         ) : null}
       </div>

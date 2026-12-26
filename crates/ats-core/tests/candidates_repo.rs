@@ -19,7 +19,7 @@ use ats_core::country_packs::CountryCode;
 use ats_core::db;
 use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId, UserId};
 use ats_core::repo;
-use ats_core::repo::candidates::{CreatedBy, KeyHolder, KeySet, WriteError};
+use ats_core::repo::candidates::{CreatedBy, HolderKeys, KeyHolder, KeySet, WriteError};
 use ats_core::testing::{self, TestDatabase};
 use jiff::Timestamp;
 use sqlx::PgPool;
@@ -174,6 +174,14 @@ async fn every_candidate_query_filters_on_the_organization_and_the_unit() {
             found.then_some(id),
             "get_many_for_update {unit} {id}"
         );
+        let unlocked = repo::candidates::get_many(&mut tx, unit, &[id.as_uuid()])
+            .await
+            .unwrap();
+        assert_eq!(
+            unlocked.first().map(|c| c.id),
+            found.then_some(id),
+            "get_many {unit} {id}"
+        );
     }
     tx.commit().await.unwrap();
 
@@ -324,7 +332,50 @@ async fn every_candidate_query_filters_on_the_organization_and_the_unit() {
     )
     .await
     .unwrap();
+    // conflicts_of answers each key set as conflicts does, and a set with no key with nobody.
+    let asked = |except, linkedin_url| HolderKeys {
+        except,
+        phone: None,
+        tax_id_digest: None,
+        linkedin_url,
+    };
+    repo::candidates::update(
+        &mut tx,
+        &ats_core::testing::digest_keys(),
+        w.a1,
+        w.in_a1,
+        &ValidCandidate {
+            linkedin_url: Some("https://www.linkedin.com/in/held".to_owned()),
+            ..candidate("Renamed", "renamed@example.com", Some("DE"))
+        },
+        later(),
+        later(),
+    )
+    .await
+    .unwrap();
+    let held = Some("https://www.linkedin.com/in/held");
+    let sets = repo::candidates::conflicts_of(
+        &mut tx,
+        w.a1,
+        &[
+            asked(w.in_a2, held),
+            asked(w.in_a2, None),
+            asked(w.in_a1, held),
+            asked(w.in_b1, held),
+        ],
+    )
+    .await
+    .unwrap();
+    let elsewhere = repo::candidates::conflicts_of(&mut tx, w.b1, &[asked(w.in_a2, held)])
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
+    let holder = vec![KeyHolder {
+        key: KeyKind::LinkedinUrl,
+        candidate_id: w.in_a1,
+    }];
+    assert_eq!(sets, [holder.clone(), Vec::new(), Vec::new(), holder]);
+    assert_eq!(elsewhere, [Vec::new()]);
     assert_eq!(
         found,
         vec![KeyHolder {

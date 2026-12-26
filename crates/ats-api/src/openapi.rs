@@ -28,14 +28,14 @@ use utoipa_axum::router::UtoipaMethodRouterExt;
 use crate::error::{PROBLEM_JSON, ProblemDetails};
 use crate::health;
 use crate::routes::{
-    ai_audit_logs, api_keys, application_submissions, audit_logs, auth, business_units,
+    ai_audit_logs, analytics, api_keys, application_submissions, audit_logs, auth, business_units,
     candidate_exports, candidates, career_site, code_channel, compliance_exports, countries,
-    erasure, fast_apply, files, invitations, job_workflow, jobs, license, llm_credentials,
-    mcp_keys, messaging_accounts, offer_page, offers, organization, password_reset,
-    phone_enrollment, pipeline, portal, portal_codes, privacy_requests, public_jobs,
-    recorded_requests, recovery_code, referral_links, resumes, roles, scorecards,
-    screening_questions, screening_sessions, screening_webhooks, sso, staff_intake,
-    submission_erasure, talent_pool, users, webhooks,
+    erasure, fast_apply, files, fit, gate_proposals, inbound_email, invitations, job_workflow,
+    jobs, license, llm_credentials, match_settings, mcp_keys, messaging_accounts, offer_page,
+    offers, organization, password_reset, phone_enrollment, pipeline, portal, portal_applications,
+    portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, referral_links,
+    resumes, roles, scorecards, screening_questions, screening_sessions, screening_webhooks, sso,
+    staff_intake, submission_erasure, talent_pool, users, webhooks,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -126,12 +126,19 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(candidates::record_privacy_notice))
         .routes(routes!(phone_enrollment::enroll_candidate_phone))
         .routes(routes!(recovery_code::send_candidate_recovery_code))
+        .routes(routes!(analytics::get_analytics_dashboard))
+        .routes(routes!(analytics::get_analytics_drilldown))
         .routes(routes!(jobs::list_jobs, jobs::create_job))
         .routes(routes!(jobs::get_job, jobs::update_job))
         .routes(routes!(
             pipeline::list_pipeline_stages,
             pipeline::create_pipeline_stage
         ))
+        .routes(routes!(
+            match_settings::get_match_settings,
+            match_settings::update_match_settings
+        ))
+        .routes(routes!(match_settings::get_job_ranking))
         .routes(routes!(pipeline::update_pipeline_stage))
         .routes(routes!(pipeline::archive_pipeline_stage))
         .routes(routes!(pipeline::get_pipeline_board))
@@ -141,6 +148,8 @@ fn documented_routes() -> OpenApiRouter<AppState> {
             pipeline::create_pipeline_application
         ))
         .routes(routes!(pipeline::get_pipeline_application))
+        .routes(routes!(fit::get_application_fit))
+        .routes(routes!(fit::evaluate_application_fit))
         .routes(routes!(pipeline::list_candidate_applications))
         .routes(routes!(pipeline::move_pipeline_application))
         .routes(routes!(pipeline::move_pipeline_applications))
@@ -182,6 +191,8 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(offers::resend_offer))
         .routes(routes!(offers::share_offer))
         .routes(routes!(offer_page::get_current_offer))
+        .routes(routes!(offer_page::accept_current_offer))
+        .routes(routes!(offer_page::decline_current_offer))
         .routes(routes!(offers::list_my_offer_approvals))
         .routes(routes!(public_jobs::get_job_feed))
         .routes(routes!(referral_links::create_referral_link))
@@ -223,6 +234,9 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(mcp_keys::list_mcp_keys))
         .routes(routes!(mcp_keys::revoke_mcp_key))
         .routes(routes!(crate::mcp::transport::mcp))
+        .routes(routes!(gate_proposals::list_my_gate_proposals))
+        .routes(routes!(gate_proposals::confirm_gate_proposal))
+        .routes(routes!(gate_proposals::cancel_gate_proposal))
         .routes(routes!(
             webhooks::list_webhook_endpoints,
             webhooks::create_webhook_endpoint
@@ -259,6 +273,8 @@ fn documented_routes() -> OpenApiRouter<AppState> {
             application_submissions::confirm_application_submission
         ))
         .routes(routes!(portal::get_portal_me))
+        .routes(routes!(portal::list_portal_ai_evaluations))
+        .routes(routes!(portal_applications::list_portal_applications))
         .routes(routes!(portal::put_portal_consent))
         .routes(routes!(portal::get_portal_consent_receipt))
         .routes(routes!(audit_logs::list_audit_logs))
@@ -283,6 +299,11 @@ fn documented_routes() -> OpenApiRouter<AppState> {
                 .layer(DefaultBodyLimit::max(resumes::MAX_UPLOAD_BODY_BYTES)),
         )
         .routes(routes!(resumes::select_resume_document))
+        .routes(routes!(inbound_email::review_candidate_document))
+        .routes(
+            routes!(inbound_email::receive_inbound_email)
+                .layer(DefaultBodyLimit::max(inbound_email::MAX_MESSAGE_BYTES)),
+        )
         .routes(routes!(
             resumes::list_resume_parses,
             resumes::create_resume_parse

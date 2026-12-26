@@ -30,6 +30,7 @@ const EXEMPT: [&str; 4] = [
 ];
 
 const PASSWORD: &str = "correct horse battery staple";
+const LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 fn now() -> Timestamp {
     "2026-11-30T10:00:00Z".parse().unwrap()
@@ -107,6 +108,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "api_keys",
             "application_confirmation_sessions",
             "application_fit_evaluations",
+            "application_ranking_states",
             "application_submissions",
             "applications",
             "audit_logs",
@@ -119,6 +121,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "confirmation_email_days",
             "confirmation_email_outbox",
             "confirmation_email_windows",
+            "fit_explanations",
             "identity_challenges",
             "identity_deliveries",
             "identity_delivery_holders",
@@ -143,6 +146,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "key_notice_outcomes",
             "link_share_grants",
             "llm_credentials",
+            "mcp_gate_proposals",
             "messaging_channel_accounts",
             "messaging_messages",
             "messaging_sessions",
@@ -531,7 +535,7 @@ async fn cleanup_deletes_expired_reset_tokens_and_windows() {
     let [(acme, _), (globex, _)] = two_tenants(&pool).await;
     // A reset link for each owner at 10:00; acme's is used at once.
     for slug in ["acme", "globex"] {
-        let link = password_reset::prepare(&pool, slug, "owner@example.com", now())
+        let link = password_reset::prepare(&pool, slug, "owner@example.com", now(), LOCK_TIMEOUT)
             .await
             .unwrap()
             .expect("an active owner gets a link");

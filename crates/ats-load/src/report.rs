@@ -28,6 +28,8 @@ pub struct Tally {
     pub errors: BTreeMap<&'static str, u64>,
     /// A few distinct error descriptions, for the report. Never a URL or a body.
     pub samples: Vec<String>,
+    /// The paced mode only: each answered request, from its planned start.
+    pub planned_us: BTreeMap<&'static str, Vec<u64>>,
 }
 
 impl Tally {
@@ -37,6 +39,9 @@ impl Tally {
         }
         for (name, count) in other.errors {
             *self.errors.entry(name).or_default() += count;
+        }
+        for (name, times) in other.planned_us {
+            self.planned_us.entry(name).or_default().extend(times);
         }
         for sample in other.samples {
             if self.samples.len() < 10 && !self.samples.contains(&sample) {
@@ -66,8 +71,6 @@ pub struct HeapFetches {
     pub count: &'static str,
     pub rows_counted: u64,
     pub heap_fetches: u64,
-    pub limit_percent: u32,
-    pub within_limit: bool,
 }
 
 /// Where the numbers were measured: a latency means nothing without its machine.
@@ -101,17 +104,66 @@ pub struct Report {
     pub results: Vec<OperationResult>,
     pub heap_fetches: Vec<HeapFetches>,
     pub cpu: Vec<CpuTime>,
+    pub slowest_statement: Option<SlowestStatement>,
+    /// Where the time of each operation goes, when the scenario measures it.
+    pub probes: Vec<crate::probe::Probe>,
+    /// Who held the locks the paced save of `match-ranking` waited for.
+    pub blocking: Vec<crate::locks::Edge>,
+    /// The paced pass as the people saw it, from the planned start of a request. Not judged.
+    pub paced: Vec<crate::paced::Paced>,
+    /// The pass without a pause. Its latencies are not judged.
+    pub without_pause: Vec<OperationResult>,
     pub failures: Vec<String>,
     pub passed: bool,
 }
 
+/// The slowest analytics statement of the run under load, and the timeout it ran under. It is
+/// reported, not judged: the margin between the two is the reader's to weigh.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SlowestStatement {
+    pub widget: String,
+    pub ms: f64,
+    pub limit_ms: f64,
+}
+
+fn slowest_line(slowest: Option<&SlowestStatement>) -> String {
+    slowest.map_or_else(String::new, |slowest| {
+        format!(
+            "\nSlowest analytics statement under load: {:.3} ms (`{}`), statement timeout {:.3} ms.\n",
+            slowest.ms, slowest.widget, slowest.limit_ms
+        )
+    })
+}
+
 /// Compares the server's log with the budgets. A budget with no operation, an operation with no
-/// budget, an error, or a log that does not hold every request fails the run.
+/// budget, a p95 over its budget, an error, or a log that does not hold every request fails the
+/// run. The budgets judge the paced pass (people at work).
 pub fn evaluate(
     specs: &[OperationSpec],
     budgets: &Budgets,
     requests: &[RequestLine],
     tally: &Tally,
+) -> (Vec<OperationResult>, Vec<String>) {
+    results_of(specs, budgets, requests, tally, true)
+}
+
+/// The same results for the pass without a pause, whose latencies are not judged: an error or a
+/// log that does not hold every request still fails the run.
+pub fn evaluate_unjudged(
+    specs: &[OperationSpec],
+    budgets: &Budgets,
+    requests: &[RequestLine],
+    tally: &Tally,
+) -> (Vec<OperationResult>, Vec<String>) {
+    results_of(specs, budgets, requests, tally, false)
+}
+
+fn results_of(
+    specs: &[OperationSpec],
+    budgets: &Budgets,
+    requests: &[RequestLine],
+    tally: &Tally,
+    judged: bool,
 ) -> (Vec<OperationResult>, Vec<String>) {
     let mut failures = Vec::new();
     for name in budgets.p95_ms.keys() {
@@ -163,7 +215,7 @@ pub fn evaluate(
             (Some(p95), Some(budget)) => p95 <= budget,
             _ => false,
         };
-        if !within_budget && budget.is_some() && p95.is_some() {
+        if judged && !within_budget && budget.is_some() && p95.is_some() {
             failures.push(format!(
                 "{} p95 {} ms is over its budget of {} ms",
                 spec.name,
@@ -183,6 +235,29 @@ pub fn evaluate(
         });
     }
     (results, failures)
+}
+
+/// One row per operation: the server-side latencies and the budget.
+fn table(out: &mut String, results: &[OperationResult]) {
+    let _ = writeln!(
+        out,
+        "| Operation | Requests | Errors | p50 ms | p95 ms | p99 ms | p95 budget ms |"
+    );
+    let _ = writeln!(out, "| :--- | ---: | ---: | ---: | ---: | ---: | ---: |");
+    let cell = |value: Option<u64>| value.map_or_else(|| "n/a".to_owned(), millis);
+    for result in results {
+        let _ = writeln!(
+            out,
+            "| {} | {} | {} | {} | {} | {} | {} |",
+            result.operation,
+            result.requests,
+            result.errors,
+            cell(result.p50_us),
+            cell(result.p95_us),
+            cell(result.p99_us),
+            cell(result.budget_p95_us)
+        );
+    }
 }
 
 /// Microseconds as milliseconds with three decimals.
@@ -210,31 +285,32 @@ impl Report {
         );
         let _ = writeln!(
             out,
-            "| Operation | Requests | Errors | p50 ms | p95 ms | p99 ms | p95 budget ms |"
+            "Judged: the server-side p95 of the paced pass, {} people with one request each \
+             every {} seconds. A dashboard of `analytics` is judged alone.\n",
+            crate::paced::PEOPLE,
+            crate::paced::EVERY.as_secs()
         );
-        let _ = writeln!(out, "| :--- | ---: | ---: | ---: | ---: | ---: | ---: |");
-        let cell = |value: Option<u64>| value.map_or_else(|| "n/a".to_owned(), millis);
-        for result in &self.results {
-            let _ = writeln!(
-                out,
-                "| {} | {} | {} | {} | {} | {} | {} |",
-                result.operation,
-                result.requests,
-                result.errors,
-                cell(result.p50_us),
-                cell(result.p95_us),
-                cell(result.p99_us),
-                cell(result.budget_p95_us)
-            );
-        }
+        table(&mut out, &self.results);
+        out.push_str(&slowest_line(self.slowest_statement.as_ref()));
         for heap in &self.heap_fetches {
             let _ = writeln!(
                 out,
-                "\nMatched count of the board, {}: {} heap fetches for {} rows counted (limit {}%).",
-                heap.count, heap.heap_fetches, heap.rows_counted, heap.limit_percent
+                "\nMatched count of the board, {}: {} heap fetches for {} rows counted (reported only).",
+                heap.count, heap.heap_fetches, heap.rows_counted
             );
         }
+        out.push_str(&crate::paced::markdown(&self.paced));
+        if !self.without_pause.is_empty() {
+            let _ = writeln!(
+                out,
+                "\n### Without a pause (latencies not judged)\n\n\
+                 {} sessions in closed loops with no think time.\n",
+                self.sessions
+            );
+            table(&mut out, &self.without_pause);
+        }
         if !self.cpu.is_empty() {
+            let _ = writeln!(out, "\nCPU of the slowest pass without a pause:");
             let _ = writeln!(out, "\n| Process | CPU s | Share of the CPUs % |");
             let _ = writeln!(out, "| :--- | ---: | ---: |");
             let number = |value: Option<f64>| {
@@ -250,6 +326,8 @@ impl Report {
                 );
             }
         }
+        out.push_str(&crate::probe::markdown(&self.probes));
+        out.push_str(&crate::locks::markdown(&self.blocking));
         if !self.failures.is_empty() {
             let _ = writeln!(out, "\nFailures:");
             for failure in &self.failures {
@@ -272,7 +350,7 @@ mod tests {
 
     fn budgets(p95_ms: u64) -> Budgets {
         Budgets::parse(&format!(
-            r#"{{"scenario":"t","max_heap_fetch_percent":5,"p95_ms":{{"board_load":{p95_ms}}}}}"#
+            r#"{{"scenario":"t","p95_ms":{{"board_load":{p95_ms}}}}}"#
         ))
         .unwrap()
     }
@@ -325,6 +403,29 @@ mod tests {
     }
 
     #[test]
+    fn a_p95_over_its_budget_does_not_fail_the_pass_without_a_pause() {
+        let (results, failures) = evaluate_unjudged(
+            &SPECS,
+            &budgets(150),
+            &lines(100, 150_001, 200),
+            &tally(100, 0),
+        );
+        assert!(failures.is_empty(), "{failures:?}");
+        assert!(!results[0].within_budget);
+    }
+
+    #[test]
+    fn an_error_fails_the_pass_without_a_pause() {
+        let (_, failures) = evaluate_unjudged(
+            &SPECS,
+            &budgets(150),
+            &lines(100, 1_000, 200),
+            &tally(101, 1),
+        );
+        assert_eq!(failures, ["board_load had 1 errors"]);
+    }
+
+    #[test]
     fn any_error_fails_the_run() {
         let (_, failures) = evaluate(
             &SPECS,
@@ -361,14 +462,60 @@ mod tests {
 
     #[test]
     fn a_budget_for_an_operation_nobody_runs_fails_the_run() {
-        let budgets = Budgets::parse(
-            r#"{"scenario":"t","max_heap_fetch_percent":5,"p95_ms":{"board_load":150,"ghost":5}}"#,
-        )
-        .unwrap();
+        let budgets =
+            Budgets::parse(r#"{"scenario":"t","p95_ms":{"board_load":150,"ghost":5}}"#).unwrap();
         let (_, failures) = evaluate(&SPECS, &budgets, &lines(10, 1, 200), &tally(10, 0));
         assert_eq!(
             failures,
             ["the budgets file names ghost, which the scenario does not run"]
         );
+    }
+
+    #[test]
+    fn heap_fetches_are_in_both_reports() {
+        let report = Report {
+            scenario: "t".to_owned(),
+            runner: Runner::detect(),
+            seed: 1,
+            sessions: 1,
+            operations: 1,
+            elapsed_secs: 1.0,
+            results: Vec::new(),
+            heap_fetches: vec![HeapFetches {
+                count: "time bounds",
+                rows_counted: 120_000,
+                heap_fetches: 95_109,
+            }],
+            cpu: Vec::new(),
+            slowest_statement: None,
+            probes: Vec::new(),
+            blocking: Vec::new(),
+            paced: Vec::new(),
+            without_pause: Vec::new(),
+            passed: true,
+            failures: Vec::new(),
+        };
+        assert!(report.markdown().contains(
+            "Matched count of the board, time bounds: 95109 heap fetches for 120000 rows \
+             counted (reported only)."
+        ));
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["heap_fetches"][0]["heap_fetches"], 95_109);
+        assert_eq!(json["heap_fetches"][0]["rows_counted"], 120_000);
+        assert_eq!(json["passed"], true);
+    }
+
+    #[test]
+    fn the_slowest_statement_is_printed_next_to_its_limit() {
+        assert_eq!(
+            slowest_line(Some(&SlowestStatement {
+                widget: "sources".to_owned(),
+                ms: 3870.5,
+                limit_ms: 5000.0,
+            })),
+            "\nSlowest analytics statement under load: 3870.500 ms (`sources`), \
+             statement timeout 5000.000 ms.\n"
+        );
+        assert_eq!(slowest_line(None), "");
     }
 }

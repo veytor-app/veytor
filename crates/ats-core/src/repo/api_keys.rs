@@ -27,6 +27,8 @@ pub struct ApiKey {
     pub last_used_at: Option<Timestamp>,
     pub expires_at: Option<Timestamp>,
     pub revoked_at: Option<Timestamp>,
+    /// The unit's inbound relay key (resume matching spec §7.4). Set at creation only.
+    pub inbound_email_relay: bool,
 }
 
 /// A key to store. `name` is already validated; the unit of `grant` is already known to belong
@@ -45,7 +47,7 @@ pub struct NewApiKey<'a> {
 macro_rules! select_key {
     ($rest:literal) => {
         concat!(
-            "SELECT id, name, key_id, grant_role, business_unit_id, created_by,
+            "SELECT id, name, key_id, grant_role, business_unit_id, created_by, inbound_email_relay,
        (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
        (extract(epoch FROM last_used_at) * 1000000)::bigint AS last_used_at,
        (extract(epoch FROM expires_at) * 1000000)::bigint AS expires_at,
@@ -85,16 +87,23 @@ SELECT EXISTS (
 const INSERT: &str = "\
 INSERT INTO api_keys (
     id, organization_id, key_id, secret_hash, name, grant_role, business_unit_id, created_by,
-    created_at, expires_at
+    created_at, expires_at, inbound_email_relay
 ) VALUES (
     $2, $1, $3, $4, $5, $6, $7, $8, to_timestamp($9::float8 / 1000000),
-    to_timestamp($10::float8 / 1000000)
+    to_timestamp($10::float8 / 1000000), $11
 )";
 
 const REVOKE: &str = "\
 UPDATE api_keys SET revoked_at = to_timestamp($3::float8 / 1000000)
 WHERE /*tenant*/organization_id = $1 AND id = $2 AND revoked_at IS NULL
   AND kind = 'organization'";
+
+const RELAY_TAKEN: &str = "\
+SELECT EXISTS (
+    SELECT 1 FROM api_keys
+    WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND revoked_at IS NULL
+      AND inbound_email_relay
+)";
 
 fn read(row: &PgRow) -> Result<ApiKey, DbError> {
     let optional = |column: &str| -> Result<Option<Timestamp>, DbError> {
@@ -117,6 +126,7 @@ fn read(row: &PgRow) -> Result<ApiKey, DbError> {
         last_used_at: optional("last_used_at")?,
         expires_at: optional("expires_at")?,
         revoked_at: optional("revoked_at")?,
+        inbound_email_relay: row.try_get("inbound_email_relay")?,
     })
 }
 
@@ -181,8 +191,27 @@ pub async fn name_taken(tx: &mut TenantTx, name: &str) -> Result<bool, DbError> 
         .await?)
 }
 
+/// Whether the unit has a relay key that is not revoked.
+pub async fn relay_taken(tx: &mut TenantTx, unit: BusinessUnitId) -> Result<bool, DbError> {
+    let organization_id = tx.organization_id();
+    Ok(sqlx::query_scalar(&tenant_sql(RELAY_TAKEN))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .fetch_one(tx.conn())
+        .await?)
+}
+
 /// Stores a new key: its key ID and the SHA-256 of its secret, never the secret.
 pub async fn create(tx: &mut TenantTx, new: &NewApiKey<'_>) -> Result<ApiKey, DbError> {
+    insert(tx, new, false).await
+}
+
+/// [`create`] for a unit's inbound relay key. Only a creation sets the flag.
+pub async fn create_relay(tx: &mut TenantTx, new: &NewApiKey<'_>) -> Result<ApiKey, DbError> {
+    insert(tx, new, true).await
+}
+
+async fn insert(tx: &mut TenantTx, new: &NewApiKey<'_>, relay: bool) -> Result<ApiKey, DbError> {
     let organization_id = tx.organization_id();
     let grant = StoredGrant::from(new.grant);
     sqlx::query(INSERT)
@@ -196,6 +225,7 @@ pub async fn create(tx: &mut TenantTx, new: &NewApiKey<'_>) -> Result<ApiKey, Db
         .bind(new.created_by.as_uuid())
         .bind(micros(new.now))
         .bind(new.expires_at.map(micros))
+        .bind(relay)
         .execute(tx.conn())
         .await?;
     get(tx, new.id).await?.ok_or_else(|| unknown("id"))

@@ -3,10 +3,11 @@
  * business unit and live under its path; React Query keeps them per unit, and every write refreshes
  * the unit's list and the job.
  */
-import { type QueryClient, queryOptions } from "@tanstack/react-query";
+import { onlineManager, type QueryClient, queryOptions } from "@tanstack/react-query";
 
-import { type ApiClient, type ApiError, apiClient } from "../api-client";
+import { type ApiClient, type ApiError, apiClient, isWriteOutcomeUnknown } from "../api-client";
 import type { components } from "../api-types.gen";
+import { backgroundHeaders, liveReads } from "../background-reads";
 import { VALIDATION_FAILED_TYPE } from "../business-units";
 import { bindToIdentity } from "../session";
 
@@ -41,7 +42,8 @@ export const JOBS_PAGE_SIZE = 100;
 export function jobsQueryOptions(businessUnitId: string, status: JobStatus | undefined, client: ApiClient = apiClient) {
   return queryOptions({
     queryKey: [...JOBS_QUERY_KEY, businessUnitId, "list", status ?? "all"],
-    queryFn: async ({ signal }) => {
+    ...liveReads,
+    queryFn: async (context) => {
       const items: Job[] = [];
       let cursor: string | undefined;
       do {
@@ -50,7 +52,8 @@ export function jobsQueryOptions(businessUnitId: string, status: JobStatus | und
             path: { business_unit_id: businessUnitId },
             query: { ...(status ? { status } : {}), limit: JOBS_PAGE_SIZE, ...(cursor ? { cursor } : {}) },
           },
-          signal,
+          signal: context.signal,
+          ...backgroundHeaders(context),
         });
         items.push(...page.items);
         cursor = page.next_cursor ?? undefined;
@@ -113,8 +116,8 @@ export async function createJob(
 }
 
 /**
- * Saves a draft: its content with `PATCH`, then its openings with `PUT …/openings` when they
- * changed. A failure of either rejects with the API's error, tagged with the step that failed, so
+ * Saves a draft: its changed content with `PATCH`, then its openings with `PUT …/openings` when
+ * they changed. A save with neither must not be asked for. A failure of either rejects with the API's error, tagged with the step that failed, so
  * the editor maps the field errors of each to the right fields.
  */
 export async function saveJob(
@@ -127,14 +130,22 @@ export async function saveJob(
 ): Promise<Job> {
   const sameIdentity = bindToIdentity();
   const path = { business_unit_id: businessUnitId, job_id: jobId };
-  let job: Job;
-  try {
-    job = await client.PATCH("/v1/business-units/{business_unit_id}/jobs/{job_id}", {
-      params: { path },
-      body: content,
-    });
-  } catch (error) {
-    throw new JobSaveError("content", error);
+  let job: Job | undefined;
+  if (Object.keys(content).length > 0) {
+    try {
+      job = await client.PATCH("/v1/business-units/{business_unit_id}/jobs/{job_id}", {
+        params: { path },
+        body: content,
+      });
+    } catch (error) {
+      // An unanswered save may still have been stored: a reopened editor must not start from the cache.
+      if (isWriteOutcomeUnknown(error)) {
+        const read = sameIdentity(() => invalidateJob(queryClient, businessUnitId, jobId));
+        // Offline, the read waits for the reconnect. The error must not wait with it.
+        if (onlineManager.isOnline()) await read;
+      }
+      throw new JobSaveError("content", error);
+    }
   }
   if (openings) {
     try {
@@ -144,17 +155,21 @@ export async function saveJob(
       });
     } catch (error) {
       // The content was saved: the editor shows it, with the openings' errors.
-      await sameIdentity(() =>
-        Promise.all([
-          queryClient.invalidateQueries({ queryKey: jobQueryOptions(businessUnitId, jobId).queryKey }),
-          queryClient.invalidateQueries({ queryKey: [...JOBS_QUERY_KEY, businessUnitId, "list"] }),
-        ]),
-      );
+      const read = sameIdentity(() => invalidateJob(queryClient, businessUnitId, jobId));
+      if (onlineManager.isOnline()) await read;
       throw new JobSaveError("openings", error);
     }
   }
+  if (!job) throw new Error("A save needs changed content or openings");
   await refreshJob(queryClient, businessUnitId, job, sameIdentity);
   return job;
+}
+
+function invalidateJob(queryClient: QueryClient, businessUnitId: string, jobId: string) {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: jobQueryOptions(businessUnitId, jobId).queryKey }),
+    queryClient.invalidateQueries({ queryKey: [...JOBS_QUERY_KEY, businessUnitId, "list"] }),
+  ]);
 }
 
 /** Which request of a save failed, and its error. */
@@ -182,6 +197,7 @@ const DIRECT_FIELDS = new Set([
   "location_country_code",
   "location_subdivision_code",
   "location_city",
+  "location_postal_code",
   "currency",
   "salary_period",
   "description",

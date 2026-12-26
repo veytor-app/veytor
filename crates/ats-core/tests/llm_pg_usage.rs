@@ -587,6 +587,8 @@ async fn no_migration_adds_another_vector_column_or_stores_provider_keys() {
         // ADR 0010 section 6: the keyed digest of the email or phone a portal credential proved.
         "portal_links.proof_key_digest",
         "portal_sessions.proof_key_digest",
+        // The same digest, of the session that filed a review or dispute request.
+        "privacy_requests.proof_key_digest",
         "password_reset_windows.key_hash",
         "sessions.token_hash",
         // ATS-001 S11a: the domain-separated hash of an OIDC sign-in cookie, which finds a
@@ -626,6 +628,10 @@ async fn no_migration_adds_another_vector_column_or_stores_provider_keys() {
     let notice_key_kind = "key_notice_outcomes.key_kind";
     // Names one outbound AI call of a parse, so its outcome is written once.
     let call_attempt_key = "ai_call_finalizations.call_attempt_key";
+    // The normalized name and email that the candidate search matches, not key material.
+    let search_key = "candidates.search_key";
+    // Which API key record a gate proposal came through: its row ID, never the token.
+    let proposal_key_reference = "mcp_gate_proposals.via_api_key_id";
     let allowed_notice_kinds: String = sqlx::query_scalar(
         "SELECT pg_get_constraintdef(oid) FROM pg_constraint
          WHERE conrelid = 'key_notice_outcomes'::regclass
@@ -648,9 +654,20 @@ async fn no_migration_adds_another_vector_column_or_stores_provider_keys() {
                 && column.as_str() != default_stage_key
                 && column.as_str() != notice_key_kind
                 && column.as_str() != call_attempt_key
+                && column.as_str() != search_key
+                && column.as_str() != proposal_key_reference
         })
         .collect();
     assert!(key_columns.is_empty(), "{key_columns:?}");
+    let proposal_key_reference_type: String = sqlx::query_scalar(
+        "SELECT data_type FROM information_schema.columns
+         WHERE table_schema = 'public' AND table_name = 'mcp_gate_proposals'
+           AND column_name = 'via_api_key_id'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(proposal_key_reference_type, "uuid");
     let ciphertext_type: String = sqlx::query_scalar(
         "SELECT data_type FROM information_schema.columns
          WHERE table_schema = 'public' AND table_name = 'llm_credentials'

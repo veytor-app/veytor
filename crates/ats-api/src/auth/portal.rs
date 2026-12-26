@@ -20,6 +20,7 @@ use serde::{Deserialize, Deserializer};
 use sqlx::PgPool;
 use tokio::sync::OwnedSemaphorePermit;
 
+use crate::admission::wait_for_permit;
 use crate::app::AppState;
 use crate::error::{ApiError, FieldError};
 
@@ -93,7 +94,7 @@ pub struct PortalContext {
     pool: PgPool,
     clock: Arc<dyn Clock>,
     // Hold admission through the guarded handler transaction as well as authentication.
-    _admission: Arc<OwnedSemaphorePermit>,
+    admission: Option<Arc<OwnedSemaphorePermit>>,
 }
 
 impl fmt::Debug for PortalContext {
@@ -121,6 +122,12 @@ where
 }
 
 impl PortalContext {
+    /// Gives the admission back, for a response that outlives the handler's transaction: a slow
+    /// client must not hold it. Later transactions take their own.
+    pub(crate) fn release_admission(&mut self) {
+        self.admission = None;
+    }
+
     /// Check the reference from the displayed overview after revalidating the principal
     /// under the candidate lock, before any action effects.
     pub fn check_session_reference(&self, reference: Option<&str>) -> Result<(), ApiError> {
@@ -210,7 +217,7 @@ async fn authenticate_token(
     token: SessionToken,
     state: &AppState,
 ) -> Result<Option<PortalContext>, ApiError> {
-    let admission = admit_portal_request(state)?;
+    let admission = admit_portal_request(state).await?;
     let principal = portal::sessions::authenticate(
         &state.pool,
         &state.digest_keys,
@@ -222,17 +229,21 @@ async fn authenticate_token(
         principal,
         pool: state.pool.clone(),
         clock: state.clock.clone(),
-        _admission: Arc::new(admission),
+        admission: Some(Arc::new(admission)),
     }))
 }
 
-/// Reserves capacity for portal work before it can acquire a shared pool connection.
-pub(crate) fn admit_portal_request(state: &AppState) -> Result<OwnedSemaphorePermit, ApiError> {
-    state
-        .portal_admission
-        .clone()
-        .try_acquire_owned()
-        .map_err(ApiError::service_unavailable)
+/// Reserves capacity for portal work before it can acquire a shared pool connection. Call it
+/// before the handler reads the clock: it can wait.
+pub(crate) async fn admit_portal_request(
+    state: &AppState,
+) -> Result<OwnedSemaphorePermit, ApiError> {
+    wait_for_permit(
+        &state.portal_admission,
+        &state.portal_waiting,
+        state.portal_wait,
+    )
+    .await
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { ParseKeys } from "i18next";
@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { isApiError } from "@/lib/api-client";
+import { assertOnline, isNotSent } from "@/lib/not-sent";
 import {
   createReviewRequest,
   isPortalSessionChanged,
@@ -29,6 +30,7 @@ import {
 } from "@/lib/portal";
 import { serverFieldErrors } from "@/lib/server-errors";
 
+import { OlderEvaluationsControl, useOlderEvaluations } from "./older-evaluations";
 import { MONO_CLASSES, USER_CONTENT, useFormatDateTime } from "./portal-format";
 import { PortalMeGate } from "./portal-me-gate";
 import { PortalBackLink, PortalPageHeader } from "./portal-section";
@@ -91,14 +93,29 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
   // Set when a reply is lost and cleared only by leaving the page: the submission it holds is the
   // only one the form can send again.
   const [locked, setLocked] = useState(false);
-  const evaluations = me.ai_evaluations;
+  // The list is the one of the overview the form opened with, so a choice stays in it.
+  const [opened] = useState({ latest: me.ai_evaluations, olderCursor: me.ai_evaluations_next_cursor ?? null });
+  const older = useOlderEvaluations(sessionReference, opened.olderCursor);
+  const evaluations = [...opened.latest, ...older.items];
+  const evaluationSelect = useRef<HTMLButtonElement | null>(null);
+  // The last page removes the button that had the focus: it goes to the list the page added to.
+  useEffect(() => {
+    if (older.loaded > 0 && !older.hasMore && document.activeElement === document.body) {
+      evaluationSelect.current?.focus();
+    }
+  }, [older.loaded, older.hasMore]);
+  const { evaluation: asked } = useSearch({ from: "/privacy/$organizationSlug/requests/new" });
+  // An application's evaluation that the overview does not list is still offered, so it stays named.
+  const unlisted = asked && !evaluations.some((evaluation) => evaluation.id === asked) ? asked : undefined;
   const form = useForm<ReviewValues>({
     resolver: zodResolver(reviewSchema),
-    defaultValues: { kind: "human_review", evaluation: NO_EVALUATION, message: "" },
+    defaultValues: { kind: "human_review", evaluation: asked ?? NO_EVALUATION, message: "" },
   });
   const kind = useWatch({ control: form.control, name: "kind" });
   const mutation = useMutation({
-    mutationFn: (body: ReviewBody) => {
+    mutationFn: async (body: ReviewBody) => {
+      // A locked form stays locked, with its message: the lock does not depend on this error.
+      assertOnline();
       // The same submission keeps its key on every retry; a changed one is a new submission.
       const fingerprint = JSON.stringify(body);
       if (submission.current?.fingerprint !== fingerprint) {
@@ -115,6 +132,9 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
       });
     },
     onError: (error) => {
+      if (isNotSent(error)) {
+        return;
+      }
       if (isReviewOutcomeUncertain(error)) {
         setLocked(true);
       }
@@ -203,7 +223,7 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
               />
             )}
           </FieldShell>
-          {kind === "human_review" && evaluations.length > 0 ? (
+          {kind === "human_review" && (evaluations.length > 0 || unlisted) ? (
             <FieldShell
               testId="review-evaluation"
               label={t("privacy.review.evaluationLabel")}
@@ -217,7 +237,10 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
                     <Select value={field.value} onValueChange={field.onChange} disabled={frozen}>
                       <SelectTrigger
                         {...control}
-                        ref={field.ref}
+                        ref={(element) => {
+                          field.ref(element);
+                          evaluationSelect.current = element;
+                        }}
                         className={`w-full ${LOCKED_CLASSES}`}
                         data-testid="field-review-evaluation"
                       >
@@ -227,6 +250,11 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
                         <SelectItem value={NO_EVALUATION} data-testid="review-evaluation-option-none">
                           {t("privacy.review.anyEvaluation")}
                         </SelectItem>
+                        {unlisted ? (
+                          <SelectItem value={unlisted} data-testid={`review-evaluation-option-${unlisted}`}>
+                            {t("privacy.review.applicationEvaluation")}
+                          </SelectItem>
+                        ) : null}
                         {evaluations.map((evaluation) => (
                           <SelectItem
                             key={evaluation.id}
@@ -246,7 +274,8 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
               )}
             </FieldShell>
           ) : null}
-          {kind === "human_review" && evaluations.length === 0 ? (
+          {kind === "human_review" && opened.olderCursor ? <OlderEvaluationsControl older={older} /> : null}
+          {kind === "human_review" && evaluations.length === 0 && !unlisted ? (
             <p className="text-muted-foreground text-sm" data-testid="privacy-review-no-evaluations">
               {t("privacy.review.noEvaluations")}
             </p>
@@ -277,7 +306,11 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
               className="text-destructive flex items-start gap-2 text-sm font-medium"
             >
               <CircleAlert size={16} strokeWidth={1.75} aria-hidden="true" className="mt-0.5 shrink-0" />
-              {unconfirmed ? t("privacy.review.unconfirmed") : t("privacy.review.failed")}
+              {unconfirmed
+                ? t("privacy.review.unconfirmed")
+                : isNotSent(mutation.error)
+                  ? t("errors.notSent")
+                  : t("privacy.review.failed")}
             </p>
           ) : null}
         </div>

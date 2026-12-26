@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::db::DbError;
 use crate::fast_apply::ExportCompleteness;
-use crate::ids::{AiAuditEntryId, BusinessUnitId, CandidateId, UserId};
+use crate::ids::{AiAuditEntryId, BusinessUnitId, CandidateId, PortalSessionId, UserId};
 use crate::privacy::audit::ReceivedVia;
 use crate::privacy::requests::{
     IdentityConfirmedVia, Intake, PrivacyRequest, RequestKind, RequestStatus, RequestedBy,
@@ -37,6 +37,7 @@ const LIST: &str = concat!(
         AND ($3::uuid IS NULL OR candidate_id = $3)
         AND ($4::text IS NULL OR status = $4)
         AND ($5::text IS NULL OR kind = $5)
+        AND (status <> 'open' OR origin IS DISTINCT FROM 'portal_export')
         AND ($7::boolean IS NULL OR $7 =
              (status IN ('awaiting_identity_check', 'open', 'scheduled') AND due_at < to_timestamp($6::float8 / 1000000)))
       ORDER BY (status IN ('awaiting_identity_check', 'open', 'scheduled') AND due_at < to_timestamp($6::float8 / 1000000)) DESC,
@@ -286,13 +287,38 @@ pub async fn resolve(
         .transpose()
 }
 
+/// Records on request `id` the key that the filing portal session `session` proved. A session
+/// that is gone leaves none, and such a request is withheld from the candidate.
+pub async fn bind_proof(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: Uuid,
+    session: PortalSessionId,
+) -> Result<(), DbError> {
+    const BIND_PROOF: &str = "UPDATE privacy_requests r
+SET proof_kind = s.proof_kind, proof_key_digest = s.proof_key_digest
+FROM portal_sessions s
+WHERE /*tenant*/r.organization_id = $1 AND r.business_unit_id = $2 AND r.id = $3
+  AND s.organization_id = r.organization_id AND s.business_unit_id = r.business_unit_id
+  AND s.candidate_id = r.candidate_id AND s.id = $4";
+    sqlx::query(&tenant_sql(BIND_PROOF))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(id)
+        .bind(session.as_uuid())
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
 /// Erasure keeps counts and dispositions and clears both free-text fields.
 pub(crate) async fn erase_text(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     candidate: CandidateId,
 ) -> Result<(), DbError> {
-    const ERASE_TEXT: &str = "UPDATE privacy_requests SET message = NULL, response = NULL
+    const ERASE_TEXT: &str = "UPDATE privacy_requests
+SET message = NULL, response = NULL, proof_kind = NULL, proof_key_digest = NULL
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3";
     sqlx::query(&tenant_sql(ERASE_TEXT))
         .bind(tx.organization_id().as_uuid())

@@ -43,8 +43,11 @@ use ats_core::privacy::ai_audit::{
 use ats_core::privacy::ai_inputs;
 use ats_core::privacy::audit::{Actor, AuditAction, AuditFilter};
 use ats_core::privacy::consents::ConsentAction;
+use ats_core::privacy::export::{Caller, ExportFor};
 use ats_core::privacy::guard::{ConsentError, ConsentProof, require_active_consent};
-use ats_core::privacy::registry::{CandidateDataProvider, CandidateRef, CurrentKeys, PROVIDERS};
+use ats_core::privacy::registry::{
+    CandidateDataProvider, CandidateRef, CurrentKeys, ExportContext, PROVIDERS,
+};
 use ats_core::repo;
 use ats_core::tenancy::TenantTx;
 use ats_core::testing::ai_feature::{
@@ -387,6 +390,7 @@ async fn a_proof_is_refused_in_another_transaction() {
             CandidateRequest {
                 instructions: "Score.".to_owned(),
                 inputs: vec![input],
+                image: None,
                 schema: ai_feature::schema(),
                 max_output_tokens: 100,
             },
@@ -446,6 +450,7 @@ async fn a_ticket_of_another_organization_or_candidate_is_refused_before_any_cal
     let request = |inputs| CandidateRequest {
         instructions: "Score.".to_owned(),
         inputs,
+        image: None,
         schema: ai_feature::schema(),
         max_output_tokens: 100,
     };
@@ -767,6 +772,7 @@ async fn append_in_flight(w: &World, candidate: CandidateId) -> TenantTx {
             CandidateRequest {
                 instructions: "Score.".to_owned(),
                 inputs: vec![input],
+                image: None,
                 schema: ai_feature::schema(),
                 max_output_tokens: 100,
             },
@@ -992,39 +998,8 @@ async fn stored_rows(pool: &PgPool, org: OrganizationId) -> Value {
 
 /// Appends a row as the version 1 writer does.
 async fn append_v1(w: &World, consent: ConsentId) {
-    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
-    let head = repo::ai_audit::lock_head(&mut tx).await.unwrap();
-    let id = AiAuditEntryId::new();
-    let (salt, outcome) = ([9; 32], r#"{"score":80}"#);
-    let mut row = ChainRow {
-        id: id.as_uuid(),
-        organization_id: w.org.as_uuid(),
-        business_unit_id: w.unit.as_uuid(),
-        candidate_id: w.candidate.as_uuid(),
-        purpose: "ai_scoring".to_owned(),
-        consent_id: consent.as_uuid(),
-        feature: "resume.parse".to_owned(),
-        llm_purpose: "resume.extract".to_owned(),
-        provider: "fake".to_owned(),
-        model: "fake-model".to_owned(),
-        prompt_version: "1".to_owned(),
-        weights: r#"{"criteria":[{"name":"rust","weight":3}]}"#.to_owned(),
-        input_digest: [7; 32],
-        payload_digest: ai_audit::keyed_digest(&salt, outcome.as_bytes()),
-        usage_record_id: Some(uuid::Uuid::new_v4()),
-        request_id: String::new(),
-        occurred_at_micros: w.clock.now().as_microsecond(),
-        chain_version: 1,
-        chain_seq: head.chain_seq + 1,
-        prev_hash: head.row_hash,
-        row_hash: [0; 32],
-    };
-    row.row_hash = row.compute_hash().unwrap();
-    repo::ai_audit::append(&mut tx, &row).await.unwrap();
-    repo::ai_audit::insert_payload(&mut tx, w.unit, w.candidate, id, outcome, &salt)
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
+    ai_feature::append_version_1_row(&w.pool, w.org, w.unit, w.candidate, consent, w.clock.now())
+        .await;
 }
 
 /// Records a score computed from stored embeddings.
@@ -1157,6 +1132,56 @@ async fn a_score_outcome_that_cannot_hold_the_resume_parse_is_refused() {
             "{outcome}: {result:?}"
         );
     }
+    assert!(w.entries().await.is_empty());
+}
+
+/// A criterion's name is recruiter text, which a score never puts on the chain (spec §4).
+#[tokio::test]
+async fn a_score_whose_weights_name_a_criterion_is_refused() {
+    let w = world().await;
+    w.consent(w.candidate, ConsentAction::Granted).await;
+    let weights = Weights {
+        criteria: vec![ai_audit::WeightedCriterion {
+            criterion_id: Some(PARSE_ID),
+            name: "Ten years of Rust".to_owned(),
+            weight: 5,
+        }],
+        components: None,
+        talent_search: None,
+    };
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    let proof = require_active_consent(
+        &mut tx,
+        w.unit,
+        w.candidate,
+        Purpose::AiScoring,
+        w.clock.now(),
+    )
+    .await
+    .unwrap();
+    let result = ai_audit::append_score(
+        &mut tx,
+        &proof,
+        NewScoreEntry {
+            embeddings: ScoreEmbeddings::Stored {
+                provider: ProviderKind::Fake,
+                model: "fake-embed",
+                inputs: &[("criteria", "digests")],
+                request_id: "",
+            },
+            prompt_version: "1",
+            weights: &weights,
+            resume_parse_id: PARSE_ID,
+            outcome: &json!({ "score_100": 80 }),
+        },
+        w.clock.now(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(ai_audit::AppendError::NamedScoreCriterion)),
+        "{result:?}"
+    );
+    tx.commit().await.unwrap();
     assert!(w.entries().await.is_empty());
 }
 
@@ -1379,23 +1404,36 @@ async fn ai_audit_queries_filter_on_the_organization_the_unit_and_the_candidate(
         .is_empty()
     );
     assert!(
-        repo::ai_audit::for_candidate(&mut tx, globex_unit, globex_candidate)
+        repo::ai_audit::for_candidate(&mut tx, globex_unit, globex_candidate, None, 100)
             .await
             .unwrap()
             .is_empty()
     );
     assert!(
-        repo::ai_audit::for_candidate(&mut tx, second_unit, w.candidate)
+        repo::ai_audit::for_candidate(&mut tx, second_unit, w.candidate, None, 100)
             .await
             .unwrap()
             .is_empty()
     );
     assert_eq!(
-        repo::ai_audit::for_candidate(&mut tx, w.unit, w.candidate)
+        repo::ai_audit::for_candidate(&mut tx, w.unit, w.candidate, None, 100)
             .await
             .unwrap()
             .len(),
         1
+    );
+    // A later page, after a key.
+    assert!(
+        repo::ai_audit::for_candidate(
+            &mut tx,
+            globex_unit,
+            globex_candidate,
+            Some((0, uuid::Uuid::nil())),
+            100
+        )
+        .await
+        .unwrap()
+        .is_empty()
     );
     assert!(
         repo::ai_audit::digest_and_salt(&mut tx, foreign)
@@ -1802,14 +1840,40 @@ async fn both_exports_of_a_computed_entry_show_the_search_kind_and_rrf_k() {
         ExportAudience::Candidate(candidate),
         ExportAudience::Staff(staff),
     ] {
-        let mut tx = testing::tenant_tx(&w.pool, w.org).await;
-        let section = ai_audit_provider()
-            .export(&mut tx, &reference, &audience, &CurrentKeys::default())
-            .await
-            .expect("export");
+        let mut tx = match &audience {
+            ExportAudience::Candidate(principal) => principal
+                .begin(&w.pool, portal::PortalAccess::Write, w.clock.as_ref())
+                .await
+                .unwrap()
+                .unwrap(),
+            ExportAudience::Staff(_) => testing::tenant_tx(&w.pool, w.org).await,
+        };
+        let actor = match &audience {
+            ExportAudience::Candidate(_) => Actor::Candidate(w.candidate),
+            ExportAudience::Staff(_) => Actor::User(user),
+        };
+        let document = testing::export_document(
+            &mut tx,
+            &reference,
+            &Caller {
+                audience: &audience,
+                actor,
+                trace_id: None,
+            },
+            ExportFor::NewRequest,
+            &ExportContext {
+                keys: &testing::digest_keys(),
+                store: None,
+                clock: w.clock.as_ref(),
+                white_label_rpo: false,
+                share_grant: None,
+            },
+        )
+        .await
+        .expect("export");
         tx.commit().await.unwrap();
         assert_eq!(
-            section["ai_evaluations"][0]["weights"]["talent_search"],
+            document["ai_evaluations"][0]["weights"]["talent_search"],
             json!({ "kind": "structured", "rrf_k": 60 })
         );
     }
