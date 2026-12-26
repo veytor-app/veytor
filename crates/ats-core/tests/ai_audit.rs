@@ -1191,6 +1191,8 @@ async fn rows_of_version_1_keep_their_bytes_and_verify_in_a_mixed_chain() {
     .run(&pool)
     .await
     .expect("the schema before version 2");
+    // A consent change enqueues its jobs, so the queue tables must exist.
+    underway::run_migrations(&pool).await.expect("the queue");
     let w = world_on(test_db, pool).await;
     let grant = w.consent(w.candidate, ConsentAction::Granted).await;
     append_v1(&w, grant.id).await;

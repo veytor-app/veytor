@@ -2233,6 +2233,9 @@
             "description": "`complete`, or `partial` when `omitted` or `offers_status` says that something was left out.",
             "type": "string"
           },
+          "talent_pool": {
+            "$ref": "#/components/schemas/ExportTalentPool"
+          },
           "version": {
             "format": "int32",
             "minimum": 0,
@@ -2258,6 +2261,7 @@
           "inbound_email_receipts",
           "application_fit_evaluations",
           "fit_explanations",
+          "talent_pool",
           "application_submissions",
           "status",
           "omitted"
@@ -6384,6 +6388,37 @@
         },
         "required": [
           "full_name"
+        ],
+        "type": "object"
+      },
+      "ExportTalentPool": {
+        "description": "The candidate's job preferences, and whether they are in the talent pool.",
+        "properties": {
+          "desired_contract_types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "desired_pay": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DesiredPay"
+              }
+            ]
+          },
+          "in_talent_pool": {
+            "description": "Both consents that the pool needs are active.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "in_talent_pool",
+          "desired_pay",
+          "desired_contract_types"
         ],
         "type": "object"
       },

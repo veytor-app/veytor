@@ -167,6 +167,17 @@ pub async fn append(tx: &mut TenantTx, record: &ConsentRecord) -> Result<(), DbE
         .bind(micros(record.occurred_at))
         .execute(tx.conn())
         .await?;
+    // The talent pool follows both purposes, so the ledger's one writer tells it (ADR 0012
+    // sections 1 and 5).
+    if matches!(record.purpose, Purpose::AiScoring | Purpose::TalentPool) {
+        let (unit, candidate) = (record.business_unit_id, record.candidate_id);
+        match record.action {
+            ConsentAction::Granted => crate::talent::enqueue_refresh(tx, unit, candidate).await?,
+            ConsentAction::Withdrawn | ConsentAction::Expired => {
+                crate::talent::enqueue_purge(tx, unit, candidate).await?;
+            }
+        }
+    }
     Ok(())
 }
 
