@@ -69,7 +69,8 @@ export function SearchChips({
     }
     refocus.current = null;
     const active = document.activeElement;
-    if (active && active !== document.body && !section.current?.contains(active)) {
+    // Only lost focus is put back: never take it from where the user moved it meanwhile.
+    if (active && active !== document.body && !active.matches(":disabled")) {
       return;
     }
     const buttons = section.current?.querySelectorAll<HTMLButtonElement>("li button");

@@ -22,6 +22,14 @@ export function signInRedirect(location: { pathname: string; hash: string; href:
   return location.pathname;
 }
 
+/** Drops the search in the address bar: another account took over this tab, and never chose to run it. */
+export function dropAddressSearch(): void {
+  const { pathname, search, hash } = window.location;
+  if (pathname === TALENT_POOL_PATH && hash) {
+    window.history.replaceState(window.history.state, "", `${pathname}${search}`);
+  }
+}
+
 function readKept(): Kept | null {
   const value = globalThis.sessionStorage?.getItem(KEY);
   return value ? (JSON.parse(value) as Kept) : null;

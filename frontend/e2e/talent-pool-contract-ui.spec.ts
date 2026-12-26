@@ -331,6 +331,52 @@ scenario("drops the kept search when another user signs in", async ({ page, appL
   expect(await page.evaluate(() => sessionStorage.getItem("talent-pool.pending-fragment"))).toBeNull();
 });
 
+scenario("drops the search when another account signs in from a second tab", async ({ page, appLocale }) => {
+  await open(page, appLocale);
+  await search(page, "senior payments engineers");
+  await expect(page.getByTestId("talent-chip-location")).toBeVisible();
+  const requests = record(page);
+  await page.route("**/v1/me", (route) =>
+    route.fulfill({
+      json: {
+        ...me,
+        user: { id: ids.businessUnit, org_role: "member", display_name: "Other Recruiter", email: "o@example.test" },
+      },
+    }),
+  );
+  // The window-focus check of the session is how this tab learns of the other sign-in.
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+
+  await expect(page.getByTestId("talent-interpretation")).toHaveCount(0);
+  await expect(page.getByTestId("page-talent-pool")).toBeVisible();
+  await expect(page.getByTestId("talent-query")).toHaveValue("");
+  expect(new URL(page.url()).hash).toBe("");
+  expect(posts(requests, "search")).toHaveLength(0);
+});
+
+scenario("leaves focus where the user moved it while a chip removal was in flight", async ({ page, appLocale }) => {
+  await open(page, appLocale);
+  await search(page, "senior payments engineers");
+  await expect(page.getByTestId("talent-chip-location")).toBeVisible();
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/talent-pool/search", async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await page.getByTestId("talent-chip-location-remove").press("Enter");
+  await expect(page.getByTestId("talent-searching")).toBeVisible();
+  await page.getByTestId("talent-semantic").focus();
+  release();
+
+  await expect(page.getByTestId("talent-chip-location")).toHaveCount(0);
+  await expect(page.getByTestId("talent-chip-skill-0-remove")).toBeEnabled();
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(page.getByTestId("talent-semantic")).toBeFocused();
+});
+
 scenario("shows the answer of the latest lookup when an older one arrives last", async ({ page, appLocale }) => {
   await open(page, appLocale);
   let release = () => {};
