@@ -2,8 +2,9 @@
 
 use ats_core::auth::permissions::{OrgPermission, UnitPermission};
 use ats_core::email::OutboundEmail;
-use ats_core::ids::{AiAuditEntryId, BusinessUnitId};
+use ats_core::ids::{AiAuditEntryId, BusinessUnitId, OrganizationId};
 use ats_core::portal::PortalAccess;
+use ats_core::portal::email_intents;
 use ats_core::portal::emails::{self, ReviewNotification};
 use ats_core::portal::overview;
 use ats_core::privacy::audit::{Actor, AuditEvent, TraceId};
@@ -336,6 +337,38 @@ fn notify(state: &AppState, id: Uuid, notification: Option<OutboundEmail>) {
     }
 }
 
+/// Sends the confirmation the request is still owed, after the response. The intent committed
+/// with the request, so a replay after a lost acknowledgment sends what the first attempt could
+/// not, and the request is confirmed once.
+fn confirm(state: &AppState, organization: OrganizationId, id: Uuid) {
+    let (Some(sender), Some(origin)) = (state.email.clone(), state.auth.public_origin.clone())
+    else {
+        return;
+    };
+    let (pool, keys, now) = (
+        state.pool.clone(),
+        state.digest_keys.clone(),
+        state.clock.now(),
+    );
+    state.background.spawn(async move {
+        let with = email_intents::Confirmations {
+            keys: &keys,
+            sender: sender.as_ref(),
+            public_origin: &origin,
+        };
+        if email_intents::deliver_confirmation(&pool, &with, organization, id, now)
+            .await
+            .is_err()
+        {
+            tracing::warn!(
+                request_id = %id,
+                outcome = "database_error",
+                "privacy request email failed"
+            );
+        }
+    });
+}
+
 /// The `Idempotency-Key` of a portal request write: a UUID the browser generates once per
 /// submission and reuses on every retry. Without one the request gets a fresh ID and a retry
 /// is a new request, so every client that retries sends it.
@@ -438,6 +471,7 @@ pub async fn create_portal_request(
             return Err(ApiError::NotFound);
         }
         tx.commit().await.map_err(ApiError::commit_failed)?;
+        confirm(&state, ctx.principal.organization_id(), stored.id);
         return Ok((StatusCode::OK, no_store(portal_body(stored, now, phone))).into_response());
     }
     if waits {
@@ -537,20 +571,11 @@ pub async fn create_portal_request(
         .await?;
     // An export or an erasure sends no message: a phone-only candidate has no mailbox, and the
     // portal shows the request's status.
-    let email = if waits {
-        None
-    } else {
-        prepare_notification(
-            &mut tx,
-            &state,
-            &candidate,
-            ReviewNotification::Received,
-            id,
-        )
-        .await?
-    };
+    if !waits && state.email.is_some() && candidate.email.is_some() {
+        email_intents::expect_confirmation(&mut tx, id, unit, candidate_id, now).await?;
+    }
     tx.commit().await.map_err(ApiError::commit_failed)?;
-    notify(&state, id, email);
+    confirm(&state, ctx.principal.organization_id(), id);
     Ok((
         StatusCode::CREATED,
         no_store(portal_body(request, now, phone)),

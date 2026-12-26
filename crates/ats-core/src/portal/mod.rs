@@ -19,6 +19,7 @@
 
 pub mod applications;
 pub mod consents;
+pub mod email_intents;
 pub mod emails;
 pub mod links;
 pub mod overview;

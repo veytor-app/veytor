@@ -354,9 +354,13 @@ async fn live_board_scheduled_job_samples_the_quiet_horizon() {
     let test_db = TestDatabase::create().await;
     let pool = db::connect(&test_db.settings()).await.unwrap();
     db::migrate(&pool).await.unwrap();
-    let job = ats_workers::sweep_pipeline_events_job(pool.clone())
-        .await
-        .unwrap();
+    let job = ats_workers::sweep_pipeline_events_job(
+        pool.clone(),
+        Arc::new(ats_core::ai::SystemClock),
+        None,
+    )
+    .await
+    .unwrap();
     job.enqueue(&ats_workers::SweepPipelineEvents {})
         .await
         .unwrap();

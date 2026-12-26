@@ -59,6 +59,7 @@ pub enum AuditAction {
     ConsentWithdrawn,
     ConsentExpired,
     PortalLinkSent,
+    PortalLinkSendUnknown,
     PortalSignedIn,
     /// The first part of a candidate export was released to its caller.
     ExportStarted,
@@ -204,7 +205,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 107] = [
+    pub const ALL: [Self; 108] = [
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
@@ -224,6 +225,7 @@ impl AuditAction {
         Self::ConsentWithdrawn,
         Self::ConsentExpired,
         Self::PortalLinkSent,
+        Self::PortalLinkSendUnknown,
         Self::PortalSignedIn,
         Self::ExportStarted,
         Self::ExportGenerated,
@@ -334,6 +336,7 @@ impl AuditAction {
             Self::ConsentWithdrawn => "consent.withdrawn",
             Self::ConsentExpired => "consent.expired",
             Self::PortalLinkSent => "portal.link_sent",
+            Self::PortalLinkSendUnknown => "portal.link_send_unknown",
             Self::PortalSignedIn => "portal.signed_in",
             Self::ExportStarted => "export.started",
             Self::ExportGenerated => "export.generated",
@@ -1129,6 +1132,12 @@ pub enum AuditEvent {
         link_id: PortalLinkId,
         reason: LinkReason,
     },
+    /// The sender stopped before it recorded what the provider answered: the email may or may
+    /// not have left.
+    PortalLinkSendUnknown {
+        link_id: PortalLinkId,
+        reason: LinkReason,
+    },
     PortalSignedIn {
         portal_session_id: PortalSessionId,
         link_id: PortalLinkId,
@@ -1446,6 +1455,7 @@ impl AuditEvent {
             Self::ConsentWithdrawn { .. } => AuditAction::ConsentWithdrawn,
             Self::ConsentExpired { .. } => AuditAction::ConsentExpired,
             Self::PortalLinkSent { .. } => AuditAction::PortalLinkSent,
+            Self::PortalLinkSendUnknown { .. } => AuditAction::PortalLinkSendUnknown,
             Self::PortalSignedIn { .. } | Self::PortalSignedInByCode { .. } => {
                 AuditAction::PortalSignedIn
             }
@@ -1897,7 +1907,8 @@ impl AuditEvent {
                 "notice_version": notice_version,
                 "portal_session_id": portal_session_id,
             }),
-            Self::PortalLinkSent { link_id, reason } => {
+            Self::PortalLinkSent { link_id, reason }
+            | Self::PortalLinkSendUnknown { link_id, reason } => {
                 json!({ "link_id": link_id, "reason": reason.as_str() })
             }
             Self::PortalSignedIn {
@@ -2292,6 +2303,7 @@ mod tests {
                 AuditEvent::RetentionAnonymized { request_id: Uuid::new_v4(), objects: u64::from(version) },
                 AuditEvent::BusinessUnitRetentionChanged { previous_days: None, retention_days: Some(version), candidates: u64::from(version) },
                 AuditEvent::PortalLinkSent { link_id: PortalLinkId::new(), reason: LinkReason::SignIn },
+                AuditEvent::PortalLinkSendUnknown { link_id: PortalLinkId::new(), reason: LinkReason::SignIn },
                 AuditEvent::PortalSignedIn { portal_session_id: PortalSessionId::new(), link_id: PortalLinkId::new() },
                 AuditEvent::ExportStarted { request_id: Uuid::new_v4(), session_id: Uuid::new_v4() },
                 AuditEvent::ExportGenerated { request_id: Uuid::new_v4() },

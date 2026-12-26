@@ -5,13 +5,17 @@ mod common;
 
 use std::sync::Arc;
 
-use ats_core::email::RecordingEmailSender;
+use ats_core::email::{EmailError, RecordingEmailSender};
 use ats_core::ids::CandidateId;
+use ats_core::portal::email_intents::{self, Confirmations};
 use ats_core::testing;
-use common::portal::{create_candidate, insert_portal_session, portal_call};
+use common::portal::{
+    create_candidate, insert_portal_session, portal_call, portal_request, request_link,
+};
 use common::team::{CommitFault, Org, assert_problem, org};
 use common::{AuthApp, call};
-use serde_json::json;
+use jiff::SignedDuration;
+use serde_json::{Value, json};
 
 struct Portal {
     app: AuthApp,
@@ -33,6 +37,7 @@ async fn portal() -> Portal {
     )
     .await;
     assert_eq!(created.status, 201, "{}", created.text);
+    app.background.idle().await;
     let id = created.json()["id"].as_str().unwrap().to_owned();
     let candidate = CandidateId::from_uuid(uuid::Uuid::parse_str(&id).unwrap());
     let (_, token) = insert_portal_session(
@@ -94,4 +99,132 @@ async fn a_staff_export_with_a_lost_acknowledgment_reports_an_unknown_outcome() 
     assert!(fault.spent());
     assert_problem(&lost, 503, "outcome-unknown");
     assert_eq!(p.rows("privacy_requests", "export").await, 1);
+}
+
+const KEY: &str = "7f9c2ba4-e88f-4a2b-9f1d-0c6b5a3d2e11";
+
+async fn request_review(router: &axum::Router, cookie: &str) -> common::TestResponse {
+    let body = json!({ "kind": "human_review", "message": "Please look again." });
+    let mut request = portal_request(
+        "POST",
+        "/v1/portal/requests",
+        Some(cookie),
+        Some(&body),
+        common::PEER,
+    );
+    request
+        .headers_mut()
+        .insert("idempotency-key", KEY.parse().unwrap());
+    common::send(router, request).await
+}
+
+impl Portal {
+    /// What the worker runs every minute, `later` after now.
+    async fn sweep(&self, later: SignedDuration) {
+        let keys = testing::digest_keys();
+        let with = Confirmations {
+            keys: &keys,
+            sender: self.sender.as_ref(),
+            public_origin: common::ORIGIN,
+        };
+        let now = common::start_time().checked_add(later).unwrap();
+        email_intents::sweep(&self.app.pool, Some(&with), now)
+            .await
+            .unwrap();
+    }
+
+    /// A review request whose acknowledgment is lost after it committed.
+    async fn lose_a_review_request(&self) {
+        let fault =
+            CommitFault::targeted(&self.app, "INSERT INTO privacy_requests", false, None).await;
+        fault.arm();
+        let lost = request_review(&fault.router, &self.cookie).await;
+        assert!(fault.spent());
+        assert_problem(&lost, 503, "outcome-unknown");
+        self.app.background.idle().await;
+    }
+}
+
+#[tokio::test]
+async fn the_retry_of_a_request_with_a_lost_acknowledgment_confirms_it_once() {
+    let p = portal().await;
+    let before = p.sender.sent().len();
+    p.lose_a_review_request().await;
+    assert_eq!(p.sender.sent().len(), before);
+
+    for _ in 0..2 {
+        let retried = request_review(&p.app.router, &p.cookie).await;
+        assert_eq!(retried.status, 200, "{}", retried.text);
+        p.app.background.idle().await;
+    }
+    p.sweep(SignedDuration::from_hours(2)).await;
+
+    assert_eq!(p.sender.sent().len(), before + 1);
+    assert_eq!(p.rows("privacy_requests", "human_review").await, 1);
+    assert_eq!(p.rows("audit_logs", "privacy_request.created").await, 1);
+}
+
+#[tokio::test]
+async fn a_request_nobody_retries_is_confirmed_by_the_sweep() {
+    let p = portal().await;
+    let before = p.sender.sent().len();
+    p.lose_a_review_request().await;
+
+    p.sweep(SignedDuration::from_mins(1)).await;
+    p.sweep(SignedDuration::from_mins(2)).await;
+
+    assert_eq!(p.sender.sent().len(), before + 1);
+}
+
+impl Portal {
+    async fn link_rows(&self) -> [usize; 2] {
+        [
+            self.rows("audit_logs", "\"portal.link_sent\"").await,
+            self.rows("audit_logs", "\"portal.link_send_unknown\"")
+                .await,
+        ]
+    }
+}
+
+#[tokio::test]
+async fn a_link_whose_provider_reply_was_lost_is_recorded_as_unknown_never_as_sent() {
+    let p = portal().await;
+    let before = p.link_rows().await;
+    p.sender.fail_next(EmailError::Unavailable);
+    request_link(&p.app, "acme", "ana@example.com", common::PEER).await;
+
+    p.sweep(SignedDuration::from_mins(59)).await;
+    assert_eq!(p.link_rows().await, before);
+    p.sweep(SignedDuration::from_hours(1)).await;
+    p.sweep(SignedDuration::from_hours(2)).await;
+
+    assert_eq!(p.link_rows().await, [before[0], before[1] + 1]);
+}
+
+#[tokio::test]
+async fn a_link_the_provider_refused_is_not_recorded() {
+    let p = portal().await;
+    let before = p.link_rows().await;
+    p.sender.fail_next(EmailError::Rejected { permanent: true });
+    request_link(&p.app, "acme", "ana@example.com", common::PEER).await;
+
+    p.sweep(SignedDuration::from_hours(2)).await;
+
+    assert_eq!(p.link_rows().await, before);
+}
+
+#[tokio::test]
+async fn a_sent_record_with_a_lost_acknowledgment_is_written_once() {
+    let p = portal().await;
+    let before = p.link_rows().await;
+    let fault =
+        CommitFault::targeted(&p.app, "DELETE FROM portal_email_intents", false, None).await;
+    fault.arm();
+    let body: Value = json!({ "organization_slug": "acme", "email": "ana@example.com" });
+    let request = portal_request("POST", "/v1/portal/links", None, Some(&body), common::PEER);
+    assert_eq!(common::send(&fault.router, request).await.status, 202);
+    p.app.background.idle().await;
+
+    assert!(fault.spent());
+    assert_eq!(p.link_rows().await, [before[0] + 1, before[1]]);
 }
