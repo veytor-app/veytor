@@ -89,18 +89,22 @@ pub(crate) async fn lock(
 }
 
 /// Lets the next claim pass at once, keeping the count: for a run that asks for itself again.
+/// With `input_hash`, only the claim of those inputs: another one may be of a call in flight.
 pub(crate) async fn no_wait(
     tx: &mut TenantTx,
     application: Uuid,
     purpose: &str,
+    input_hash: Option<[u8; 32]>,
 ) -> Result<(), DbError> {
     sqlx::query(&tenant_sql(
         "UPDATE ai_fit_call_claims SET claimed_at = NULL
-         WHERE /*tenant*/organization_id = $1 AND application_id = $2 AND purpose = $3",
+         WHERE /*tenant*/organization_id = $1 AND application_id = $2 AND purpose = $3
+           AND ($4::bytea IS NULL OR input_hash = $4)",
     ))
     .bind(tx.organization_id().as_uuid())
     .bind(application)
     .bind(purpose)
+    .bind(input_hash.map(|hash| hash.to_vec()))
     .execute(tx.conn())
     .await?;
     Ok(())

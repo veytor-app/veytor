@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use ats_core::ai::{BoxFuture, Clock, ImageFailure, ImageFormat, ImageSanitizer, LlmGateway};
 use ats_core::db::DbError;
-use ats_core::fit::job::FitJobs;
+use ats_core::fit::job::{ExplanationTurns, FitJobs};
 use ats_core::queue::{
     EVALUATE_FIT_QUEUE, EXPLAIN_FIT_QUEUE, Enqueued, EnqueuedIfAbsent, EvaluateFitInput,
     ExplainFitInput, Liveness, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE, ParseResumeInput,
@@ -59,9 +59,9 @@ pub struct ResumeSettings {
 /// workers' pool across its provider call, and the two limits share the pool's spare ones.
 pub const EVALUATION_CONCURRENCY: usize = 2;
 
-/// The explanations a process runs at once: one, so that two tasks of one application do not
-/// both pay for the call.
-pub const EXPLANATION_CONCURRENCY: usize = 1;
+/// The explanations a process runs at once. Two tasks of one application still make one call:
+/// they take turns (`ExplanationTurns`).
+pub const EXPLANATION_CONCURRENCY: usize = 3;
 
 /// The re-evaluations of a job a process runs at once.
 pub const REEVALUATION_CONCURRENCY: usize = 1;
@@ -660,11 +660,12 @@ impl ResumeWorkers {
             .build()
             .await?;
         let step = fit.clone();
+        let turns = Arc::new(ExplanationTurns::default());
         let explain = Job::builder()
             .step(move |_, input: ExplainFitInput| {
-                let fit = step.clone();
+                let (fit, turns) = (step.clone(), turns.clone());
                 async move {
-                    fit.explain(input)
+                    fit.explain_in_turn(&turns, input)
                         .await
                         .map_err(|error| underway::task::Error::Retryable(error.to_string()))?;
                     To::done()

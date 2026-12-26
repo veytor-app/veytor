@@ -8,7 +8,7 @@
 
 mod explain;
 
-pub use explain::request_explanation;
+pub use explain::{ExplanationTurns, request_explanation};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -996,7 +996,7 @@ impl FitJobs {
 
     /// A run that asks for itself again does not wait for the spacing of its claims.
     async fn ask_again(&self, tx: &mut TenantTx, target: &Target) -> Result<(), DbError> {
-        claims::no_wait(tx, target.application, PURPOSE_FIT_EMBED).await?;
+        claims::no_wait(tx, target.application, PURPOSE_FIT_EMBED, None).await?;
         self.enqueue(tx, target).await
     }
 

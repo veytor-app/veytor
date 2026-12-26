@@ -5,10 +5,12 @@
 //! is still the one the call was made from.
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use jiff::Timestamp;
 use sqlx::Row;
+use tokio::sync::OwnedMutexGuard;
 use uuid::Uuid;
 
 use super::{FINALIZE_TRIES, FitJobs, Retry, Target, active_grant, claim, sent_nothing, subject};
@@ -162,7 +164,43 @@ impl AttemptCheck for StillCurrent<'_> {
     }
 }
 
+/// The turns of the applications a process is explaining: one run at a time for each. The claim
+/// of a call does not do this alone, because a request by staff deletes it while the call may
+/// be in flight. The run that waited then finds the explanation stored.
+#[derive(Default)]
+pub struct ExplanationTurns(Mutex<HashMap<Uuid, Weak<Turn>>>);
+
+type Turn = tokio::sync::Mutex<()>;
+
+impl ExplanationTurns {
+    async fn wait(&self, application: Uuid) -> OwnedMutexGuard<()> {
+        let turn = {
+            let mut turns = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            turns.retain(|_, turn| turn.strong_count() > 0);
+            turns
+                .get(&application)
+                .and_then(Weak::upgrade)
+                .unwrap_or_else(|| {
+                    let turn = Arc::new(Turn::default());
+                    turns.insert(application, Arc::downgrade(&turn));
+                    turn
+                })
+        };
+        turn.lock_owned().await
+    }
+}
+
 impl FitJobs {
+    /// [`Self::explain`], after any other run of the application that has the same `turns`.
+    pub async fn explain_in_turn(
+        &self,
+        turns: &ExplanationTurns,
+        input: ExplainFitInput,
+    ) -> Result<(), Retry> {
+        let _turn = turns.wait(input.application_id).await;
+        self.explain(input).await
+    }
+
     /// Explains the current score of one application. With no current evaluation, no active
     /// grant, an explanation of the current inputs, or a job that is not open, it calls no
     /// provider. A refusal before anything is sent either ends the run, for the hourly sweep
@@ -548,7 +586,8 @@ impl FitJobs {
             .await?;
         }
         if again {
-            claims::no_wait(&mut tx, target.application, PURPOSE_EXPLAIN).await?;
+            let own = Some(inputs.hash);
+            claims::no_wait(&mut tx, target.application, PURPOSE_EXPLAIN, own).await?;
             request_explanation(&*self.queue, &mut tx, target.unit, target.application).await?;
         }
         tx.commit().await

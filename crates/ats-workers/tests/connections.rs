@@ -27,7 +27,9 @@ use ats_workers::screening::ScreeningSettings;
 use ats_workers::stage_entry::StageEntrySettings;
 use ats_workers::webhook_transport::HttpWebhookTransport;
 use ats_workers::webhooks::WebhookWorkerSettings;
-use ats_workers::{IDLE_CONNECTIONS, JOB_WORKERS, SCHEDULERS, WorkerSettings, Workers};
+use ats_workers::{
+    IDLE_CONNECTIONS, JOB_WORKERS, POOL_CONNECTIONS, SCHEDULERS, WorkerSettings, Workers,
+};
 use screening_support::Fixture;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -148,6 +150,12 @@ async fn held(observer: &PgPool) -> Held {
     .fetch_one(observer)
     .await
     .expect("pg_stat_activity")
+}
+
+/// The number `docs/deployment/database.md` states.
+#[test]
+fn the_workers_pool_has_the_documented_size() {
+    assert_eq!(POOL_CONNECTIONS, 111);
 }
 
 #[tokio::test]
