@@ -256,7 +256,9 @@ impl TenantTx {
         Ok(self.tx.commit().await?)
     }
 
-    pub(crate) async fn rollback(self) -> Result<(), DbError> {
+    /// Rolls back and waits for the database's answer, so the transaction's locks are
+    /// released on return. A drop only queues the `ROLLBACK`.
+    pub async fn rollback(self) -> Result<(), DbError> {
         Ok(self.tx.rollback().await?)
     }
 
