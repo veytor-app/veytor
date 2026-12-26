@@ -116,6 +116,7 @@ async function candidatePage(page: Page, canDownload: boolean, canManage = false
     email: "candidate@example.test",
     locale: "en-US",
     consents: { ai_scoring: none, interview_recording: none, talent_pool: none },
+    job_preferences: null,
     masked_fields: [],
     phone_revision: 0,
     created_at: at,
@@ -441,6 +442,10 @@ scenario(
         marks.push(request.headers()["x-talvoro-background"]);
       }
     });
+    let documentReads = 0;
+    page.on("request", (request) => {
+      if (request.method() === "GET" && new URL(request.url()).pathname.endsWith("/documents")) documentReads += 1;
+    });
     await page.goto(`/candidates/${ids.candidate}`);
     await expect(page.getByTestId("resume-latest")).toBeVisible();
     await localize(page, appLocale);
@@ -453,11 +458,15 @@ scenario(
       });
     const failure = page.getByTestId("resume-upload-error");
     await actOffline(page, upload, failure, translate(appLocale, "errors.notSent"));
+    const documentsBefore = documentReads;
     await upload();
     await expect(page.getByTestId("resume-upload-error")).toHaveText(
       translate(appLocale, "candidates.resume.upload.unknownOutcome"),
     );
     await expect.poll(() => marks.length).toBeGreaterThan(before);
+    // Once: a second request would mean that the first one was cancelled and sent again.
+    await expect.poll(() => documentReads).toBeGreaterThan(documentsBefore);
+    expect(documentReads - documentsBefore).toBe(1);
     // The app reads again, not the user: it must not extend an idle session.
     expect(marks.slice(before)).not.toContain(undefined);
     // A later offline attempt settles nothing about the lost one.

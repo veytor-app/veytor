@@ -4,7 +4,7 @@ import type { components } from "../src/lib/api-types.gen";
 import { analyticsAccountFor } from "./support/accounts";
 import { test as base, expect } from "./support/app-test";
 import { animationsFinished, expectLocalizedStrings, findContrastFailures } from "./support/audits";
-import { batchIntersections } from "./support/batched-intersections";
+import { batchIntersections, heldIntersections } from "./support/batched-intersections";
 import { holdRequest } from "./support/held-request";
 import { openJob } from "./support/pipeline-job";
 import { seedSources } from "./support/pipeline-seed";
@@ -106,8 +106,10 @@ async function expectDrilldownMarks(page: Page, opener: Locator) {
 
   // "Out of view" and "in view" arrive in one report: the newest one counts.
   await page.evaluate(batchIntersections);
+  const heldBefore = await page.evaluate(heldIntersections);
   await opener.click();
   await expect(more).toBeVisible();
+  await expect.poll(() => page.evaluate(heldIntersections)).toBeGreaterThan(heldBefore);
   reads = [];
   await scrollToEnd();
   await expect.poll(() => reads).toEqual([["next", "1"]]);

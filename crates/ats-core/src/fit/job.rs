@@ -1276,6 +1276,7 @@ impl FitJobs {
                     weight: u32::from(criterion.weight),
                 })
                 .collect(),
+            talent_search: None,
             components: Some(ScoreComponents {
                 overall_skill: u32::from(settings.weights.overall_skill),
                 recent_skill: u32::from(settings.weights.recent_skill),

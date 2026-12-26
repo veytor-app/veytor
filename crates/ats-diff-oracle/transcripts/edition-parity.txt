@@ -1073,6 +1073,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "email": "carla@candidates.example",
 <   "full_name": "Carla Candidate",
 <   "id": "<id-12>",
+<   "job_preferences": {
+<     "contract_types": [],
+<     "desired_pay": null
+<   },
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "en-US",
@@ -1151,6 +1155,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "email": null,
 <   "full_name": "Paulo Phone",
 <   "id": "<id-14>",
+<   "job_preferences": {
+<     "contract_types": [],
+<     "desired_pay": null
+<   },
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "en-US",
@@ -1312,6 +1320,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "email": null,
 <       "full_name": "Paulo Phone",
 <       "id": "<id-14>",
+<       "job_preferences": {
+<         "contract_types": [],
+<         "desired_pay": null
+<       },
 <       "last_activity_at": "<timestamp>",
 <       "linkedin_url": null,
 <       "locale": "en-US",
@@ -1356,6 +1368,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "email": "carla@candidates.example",
 <       "full_name": "Carla Candidate",
 <       "id": "<id-12>",
+<       "job_preferences": {
+<         "contract_types": [],
+<         "desired_pay": null
+<       },
 <       "last_activity_at": "<timestamp>",
 <       "linkedin_url": null,
 <       "locale": "en-US",
@@ -1409,6 +1425,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "email": "carla@candidates.example",
 <   "full_name": "Carla Candidate",
 <   "id": "<id-12>",
+<   "job_preferences": {
+<     "contract_types": [],
+<     "desired_pay": null
+<   },
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "en-US",
@@ -1464,6 +1484,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "email": "carla@candidates.example",
 <   "full_name": "Carla Candidate",
 <   "id": "<id-12>",
+<   "job_preferences": {
+<     "contract_types": [],
+<     "desired_pay": null
+<   },
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "pt-BR",
@@ -1519,6 +1543,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "email": "carla@candidates.example",
 <   "full_name": "Carla Candidate",
 <   "id": "<id-19>",
+<   "job_preferences": {
+<     "contract_types": [],
+<     "desired_pay": null
+<   },
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "en-US",
@@ -1571,6 +1599,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "email": "carla@candidates.example",
 <       "full_name": "Carla Candidate",
 <       "id": "<id-19>",
+<       "job_preferences": {
+<         "contract_types": [],
+<         "desired_pay": null
+<       },
 <       "last_activity_at": "<timestamp>",
 <       "linkedin_url": null,
 <       "locale": "en-US",
@@ -2287,6 +2319,10 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "email": "paula@candidates.example",
 <   "full_name": "Paula Portal",
 <   "id": "<id-41>",
+<   "job_preferences": {
+<     "contract_types": [],
+<     "desired_pay": null
+<   },
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "en-US",
@@ -2901,6 +2937,10 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "email": "paula.corrected@candidates.example",
 <   "full_name": "Paula Portal",
 <   "id": "<id-41>",
+<   "job_preferences": {
+<     "contract_types": [],
+<     "desired_pay": null
+<   },
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "en-US",
@@ -5846,6 +5886,10 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "email": null,
 <   "full_name": "Bruna Screening",
 <   "id": "<id-94>",
+<   "job_preferences": {
+<     "contract_types": [],
+<     "desired_pay": null
+<   },
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "pt-BR",

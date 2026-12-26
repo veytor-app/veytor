@@ -10,7 +10,6 @@ import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { isApiError } from "@/lib/api-client";
-import { refreshActive } from "@/lib/background-reads";
 import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
 import { onlineWrites } from "@/lib/not-sent";
 import { pipelineKey } from "@/lib/pipeline/api";
@@ -94,9 +93,7 @@ export function ResumeSection({
     onError: (error) => {
       if (!isCandidateWriteOutcomeUnknown(error)) return;
       // A failed read shows in the section itself.
-      void Promise.all([rereadResume(client, unit, candidateId), refreshActive(client, pipelineKey(unit))]).catch(
-        () => undefined,
-      );
+      void rereadResume(client, unit, candidateId, pipelineKey(unit)).catch(() => undefined);
     },
   });
   const reparse = useMutation({

@@ -69,6 +69,16 @@ const CANDIDATES: [(&str, &str, &str, Option<&str>); 3] = [
     ("Zuri", "Zuri", "zuri@candidates.example", None),
 ];
 
+/// The pay staff record for every candidate: a value no reviewer may receive.
+const PAY_CENTS: i64 = 7_654_321;
+
+fn preferences() -> Value {
+    json!({
+        "desired_pay": { "min_cents": PAY_CENTS, "currency": "USD", "period": "month" },
+        "contract_types": ["freelance"],
+    })
+}
+
 /// The words a shortened name drops.
 const DROPPED: [&str; 3] = ["Maria", "Bittencourt", "Ogilvie"];
 
@@ -114,7 +124,7 @@ async fn a_client_reviewer_sees_shortened_names_and_no_contact_details() {
                 Some(&recruiter),
                 json!({
                     "full_name": full_name, "email": email, "phone": phone,
-                    "postal_code": "PSTL 12",
+                    "postal_code": "PSTL 12", "job_preferences": preferences(),
                 }),
             )
             .await;
@@ -135,6 +145,7 @@ async fn a_client_reviewer_sees_shortened_names_and_no_contact_details() {
             assert_eq!(candidate["full_name"], full_name, "{candidate}");
             assert_eq!(candidate["email"], email, "{candidate}");
             assert_eq!(candidate["phone"], json!(phone), "{candidate}");
+            assert_eq!(candidate["job_preferences"], preferences(), "{candidate}");
             assert_eq!(candidate["masked_fields"], json!([]), "{candidate}");
             let read = app
                 .send("GET", &format!("{list}/{id}"), Some(session), Value::Null)
@@ -160,9 +171,17 @@ async fn a_client_reviewer_sees_shortened_names_and_no_contact_details() {
         assert_eq!(candidate["email"], Value::Null, "{candidate}");
         assert_eq!(candidate["phone"], Value::Null, "{candidate}");
         assert_eq!(candidate["postal_code"], Value::Null, "{candidate}");
+        assert_eq!(candidate["job_preferences"], Value::Null, "{candidate}");
         assert_eq!(
             candidate["masked_fields"],
-            json!(["email", "phone", "tax_id", "linkedin_url", "postal_code"]),
+            json!([
+                "email",
+                "phone",
+                "tax_id",
+                "linkedin_url",
+                "postal_code",
+                "job_preferences"
+            ]),
             "{candidate}"
         );
     }
@@ -182,7 +201,14 @@ async fn a_client_reviewer_sees_shortened_names_and_no_contact_details() {
     assert_eq!(seen_by_reviewer.json["full_name"], Value::Null);
     assert_eq!(
         seen_by_reviewer.json["masked_fields"],
-        json!(["email", "phone", "tax_id", "linkedin_url", "postal_code"])
+        json!([
+            "email",
+            "phone",
+            "tax_id",
+            "linkedin_url",
+            "postal_code",
+            "job_preferences"
+        ])
     );
     let seen_by_owner = app
         .send("GET", &anonymized, Some(&app.owner_session), Value::Null)
@@ -204,6 +230,8 @@ async fn a_client_reviewer_sees_shortened_names_and_no_contact_details() {
 
     for body in &reviewer_bodies {
         assert!(!body.contains("PSTL 12"), "{body}");
+        assert!(!body.contains(&PAY_CENTS.to_string()), "{body}");
+        assert!(!body.contains("freelance"), "{body}");
         for (_, _, email, phone) in CANDIDATES {
             assert!(!body.contains(email), "{body}");
             if let Some(phone) = phone {
@@ -216,8 +244,9 @@ async fn a_client_reviewer_sees_shortened_names_and_no_contact_details() {
         }
     }
 
-    // No log line of the whole test carries a name, an email, or a phone.
+    // No log line of the whole test carries a name, an email, a phone, or a pay.
     let logs = logs.contents();
+    assert!(!logs.contains(&PAY_CENTS.to_string()), "{logs}");
     assert!(
         logs.contains("candidate created"),
         "the subscriber captured the requests: {logs}"

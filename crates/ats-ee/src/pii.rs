@@ -36,7 +36,8 @@ impl PiiMasker for ExternalClientMasker {
             | PiiField::PostalAddress
             | PiiField::PersonalTaxId
             | PiiField::BirthDate
-            | PiiField::ProfileUrl => FieldView::Masked,
+            | PiiField::ProfileUrl
+            | PiiField::JobPreferences => FieldView::Masked,
         }
     }
 
