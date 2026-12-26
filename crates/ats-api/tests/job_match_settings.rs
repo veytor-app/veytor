@@ -4,6 +4,8 @@
 mod common;
 #[path = "job_match_settings/job_gate.rs"]
 mod job_gate;
+#[path = "job_match_settings/rescore_absorb.rs"]
+mod rescore_absorb;
 #[path = "job_match_settings/rescore_races.rs"]
 mod rescore_races;
 #[path = "job_match_settings/stale_save.rs"]

@@ -334,6 +334,10 @@ fn clamp(usage: TokenUsage) -> TokenUsage {
     }
 }
 
+/// The error a type gives when it refuses a text for a control character, so that the repair
+/// attempt can name the rule.
+pub(crate) const CONTROL_CHARACTER: &str = "a control character";
+
 fn decode_answer<T: DeserializeOwned>(output: &str, schema: &JsonSchema) -> Result<T, Vec<String>> {
     let value = serde_json::from_str(output)
         .map_err(|_| vec!["- the answer is not valid JSON".to_owned()])?;
@@ -341,8 +345,16 @@ fn decode_answer<T: DeserializeOwned>(output: &str, schema: &JsonSchema) -> Resu
     if !violations.is_empty() {
         return Err(violations);
     }
-    serde_json::from_value(value)
-        .map_err(|_| vec!["- the answer satisfies the schema but not the expected type".to_owned()])
+    serde_json::from_value(value).map_err(|error| {
+        // The error can quote the answer, so only this fixed text is matched, never sent on.
+        let problem = if error.to_string() == CONTROL_CHARACTER {
+            "- a text holds a control character: remove every control character (only a \
+             transcript may keep tabs and line breaks)"
+        } else {
+            "- the answer satisfies the schema but not the expected type"
+        };
+        vec![problem.to_owned()]
+    })
 }
 
 /// Why a run ended before it had an answer.

@@ -173,6 +173,16 @@ const QUEUE_INDEX: &str = "DO $$ BEGIN
        END IF;
      END $$;";
 
+/// A re-score fan-out writes no child for an application whose child was never started (ADR 0011
+/// section 5). This finds that child by the first part of its concurrency key, the application.
+const UNSTARTED_INDEX: &str = "DO $$ BEGIN
+       IF to_regclass('underway.veytor_task_unstarted_idx') IS NULL THEN
+         CREATE INDEX veytor_task_unstarted_idx
+           ON underway.task (task_queue_name, split_part(concurrency_key, ':', 1))
+           WHERE state = 'pending' AND last_attempt_at IS NULL AND concurrency_key IS NOT NULL;
+       END IF;
+     END $$;";
+
 /// Applies pending migrations: first `migrations/`, then the Underway job queue's migrations
 /// (schema `underway`).
 ///
@@ -214,6 +224,7 @@ async fn migrate_locked(conn: &mut sqlx::PgConnection) -> Result<MigrationReport
     .execute(&mut *conn)
     .await?;
     sqlx::raw_sql(QUEUE_INDEX).execute(&mut *conn).await?;
+    sqlx::raw_sql(UNSTARTED_INDEX).execute(&mut *conn).await?;
     conn.unlock().await?;
     Ok(MigrationReport {
         applied: after.difference(&before).copied().collect(),
