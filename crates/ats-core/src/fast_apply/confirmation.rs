@@ -19,8 +19,8 @@ use crate::ids::ReferralLinkId;
 
 pub mod phone;
 use crate::candidates::{self, ValidCandidate};
-use crate::country_packs::CountryCode;
-use crate::country_packs::privacy::{NoticeKind, NoticeLocale, Purpose};
+use crate::country_packs::privacy::{NoticeKind, NoticeLocale, PrivacyProfile, Purpose};
+use crate::country_packs::{CountryCode, CountryPackRegistry};
 use crate::db::DbError;
 use crate::fast_apply::codes::CONFIRMABLE_FOR;
 use crate::fast_apply::session::EmailProof;
@@ -763,8 +763,7 @@ impl Confirming<'_> {
         let granted = if refused.is_some() {
             Vec::new()
         } else {
-            self.grant(tx, proven, candidate.id, submission, now)
-                .await?
+            self.grant(tx, proven, candidate, submission, now).await?
         };
         Ok(Consent { granted, refused })
     }
@@ -774,11 +773,13 @@ impl Confirming<'_> {
         &self,
         tx: &mut TenantTx,
         proven: &Proven,
-        candidate: CandidateId,
+        candidate: &Candidate,
         submission: &Submission,
         now: Timestamp,
     ) -> Result<Vec<Purpose>, ConfirmError> {
         let unit = proven.unit;
+        let residence = candidate.country;
+        let candidate = candidate.id;
         if submission.pending.is_empty()
             || repo::privacy_requests::erasure_scheduled(tx, unit, candidate).await?
         {
@@ -790,6 +791,8 @@ impl Confirming<'_> {
         let country = CountryCode::parse(&controller.country_code)
             .ok_or_else(|| DbError::Query("invalid business-unit country".into()))?;
         let profile = candidates::effective_profile(country, None);
+        let validity_months =
+            talent_pool_months(country, residence, CountryPackRegistry::privacy_profile);
         let mut granted = Vec::new();
         for pending in &submission.pending {
             let current = profile
@@ -817,11 +820,7 @@ impl Confirming<'_> {
                 },
                 source: ConsentSource::ApplicationForm,
                 evidence_message_id: Some(proven.evidence_message_id.clone()),
-                expires_at: grant_expiry(
-                    pending.purpose,
-                    occurred_at,
-                    profile.talent_pool_validity_months,
-                ),
+                expires_at: grant_expiry(pending.purpose, occurred_at, validity_months),
                 occurred_at,
             };
             repo::privacy_consents::append(tx, &record).await?;
@@ -1065,4 +1064,46 @@ async fn replay(
         .filter(|purpose| names.iter().any(|name| name == purpose.as_str()))
         .collect();
     Ok(confirmation(confirmed_at, granted))
+}
+
+/// The months a talent-pool grant lasts. As in the portal, the pack of the candidate's country
+/// counts too; the notices stay the unit's, which the form showed.
+fn talent_pool_months(
+    unit_country: CountryCode,
+    candidate_country: Option<CountryCode>,
+    profile: fn(CountryCode) -> PrivacyProfile,
+) -> u32 {
+    candidates::effective_profile_with(unit_country, candidate_country, profile)
+        .talent_pool_validity_months
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every pack holds 24 months today, so Brazil's is shortened here.
+    fn shorter_in_brazil(country: CountryCode) -> PrivacyProfile {
+        let mut profile = CountryPackRegistry::privacy_profile(country);
+        if country.as_str() == "BR" {
+            profile.talent_pool_validity_months = 6;
+        }
+        profile
+    }
+
+    #[test]
+    fn the_shorter_talent_pool_validity_of_unit_and_candidate_country_wins() {
+        let us = CountryCode::parse("US").unwrap();
+        let br = CountryCode::parse("BR").unwrap();
+        for (unit, candidate, months) in [
+            (us, Some(br), 6),
+            (br, Some(us), 6),
+            (us, Some(us), 24),
+            (us, None, 24),
+        ] {
+            assert_eq!(
+                talent_pool_months(unit, candidate, shorter_in_brazil),
+                months
+            );
+        }
+    }
 }

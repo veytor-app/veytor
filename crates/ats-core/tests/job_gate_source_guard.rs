@@ -22,7 +22,7 @@ const SHARE: &str = "jobs::get_for_share(";
 const SHARE_USERS: [&str; 11] = [
     "fast_apply/confirmation.rs",
     "fast_apply/confirmation/phone.rs",
-    "fast_apply/intake.rs",
+    "fast_apply/intake/tx.rs",
     "messaging/inbound.rs",
     "messaging/start.rs",
     "offers/transitions.rs",
