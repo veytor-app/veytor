@@ -2176,16 +2176,18 @@ async fn last_used_at_writes_once_a_minute_and_never_before_acceptance() {
 async fn logs_of_a_key_authenticated_request_never_contain_the_secret() {
     let app = AuthApp::new().await;
     let logs = common::CapturedLogs::default();
-    let _guard = logs.install();
-    // Under parallel `cargo test` the handler can run on a thread the thread-local
-    // subscriber does not cover; the process-wide default captures its events too.
-    let _ = tracing::subscriber::set_global_default(
+    // The handler can run on a thread the thread-local subscriber does not cover; the
+    // process-wide default captures its events too. It is set before `install`, which would
+    // otherwise make its own sink the process-wide default.
+    tracing::subscriber::set_global_default(
         tracing_subscriber::fmt()
             .with_writer(logs.clone())
             .with_ansi(false)
             .with_max_level(tracing::Level::DEBUG)
             .finish(),
-    );
+    )
+    .expect("one global subscriber");
+    let _guard = logs.install();
     let acme = org(&app, "acme-bearer-logs").await;
     let before = logs.contents().len();
     let (_, key) = created(&app, &acme.owner_token, json!({ "role": "admin" })).await;
@@ -2202,7 +2204,15 @@ async fn logs_of_a_key_authenticated_request_never_contain_the_secret() {
     )
     .await;
     assert_eq!(made.status, 201, "{}", made.text);
+    // Proves the capture still reaches threads other than this one.
+    std::thread::spawn(|| tracing::info!("off-thread capture probe"))
+        .join()
+        .expect("probe thread");
     let events = &logs.contents()[before..];
+    assert!(
+        events.contains("off-thread capture probe"),
+        "events from other threads are not captured: {events}"
+    );
     // Positive check: the window proves capture saw the key creation event, so the
     // negative assertions below are not vacuous.
     assert!(

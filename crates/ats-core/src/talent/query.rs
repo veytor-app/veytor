@@ -1,0 +1,251 @@
+//! What a search reads of the recruiter's own words, before the embedding cache, any provider and
+//! the statement (talent pool search spec §7.2; ADR 0012 section 8). The order is fixed: the
+//! identity-key check, the query guardrail, then the reduced text.
+
+use crate::country_packs::{CountryCode, FieldKind, Severity};
+use crate::jobs::JobLanguage;
+use crate::jobs::guardrail::{Finding, JobGuardrail};
+
+use super::identity_runs::{IdentityRun, identity_runs};
+use super::skills::skill_key;
+use super::text::{canonical_text, number_runs, without};
+
+/// One identity key in the query: where it is, never what it says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyInQuery {
+    /// The JSON pointer of the field that holds it.
+    pub pointer: String,
+    pub run: IdentityRun,
+}
+
+/// Why a query is not run. Neither case holds the recruiter's text in its `Debug`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    IdentityKey(Vec<KeyInQuery>),
+    /// Every finding of the query, at least one of them `block`.
+    Blocked(Vec<Finding>),
+}
+
+/// An accepted query. It holds recruiter text, so it has no `Debug`.
+pub struct ScreenedQuery {
+    /// What may reach the provider and the cache digest; `None` asks for no embedding.
+    pub embed_text: Option<String>,
+    /// The words of the full-text branch; `None` has no such branch.
+    pub text_query: Option<String>,
+    /// One per chip. The empty key, which no profile holds, stands for a chip without one.
+    pub chip_keys: Vec<String>,
+    /// The `warn` findings, to return with the results.
+    pub warnings: Vec<Finding>,
+}
+
+/// Canonical, without any number run, a comma decimal included (spec §6.2).
+fn reduced(text: &str) -> String {
+    let canonical = canonical_text(text);
+    without(&canonical, &number_runs(&canonical, true))
+        .trim()
+        .to_owned()
+}
+
+/// The guardrail's findings on one field, those both languages report listed once.
+fn check(text: &str, country: CountryCode, pointer: &str) -> Vec<Finding> {
+    let mut findings: Vec<Finding> = Vec::new();
+    for language in [JobLanguage::EnUs, JobLanguage::PtBr] {
+        for mut finding in JobGuardrail::check_text(text, country, FieldKind::Text, language) {
+            finding.pointer = pointer.to_owned();
+            let span = |f: &Finding| f.text.as_ref().map(|t| (t.start, t.end));
+            let listed = findings
+                .iter()
+                .any(|f| f.rule_id == finding.rule_id && span(f) == span(&finding));
+            if !listed {
+                findings.push(finding);
+            }
+        }
+    }
+    findings
+}
+
+/// Screens the semantic text and the skill chips of one search of a unit in `country`.
+pub fn screen(
+    semantic_text: &str,
+    chips: &[&str],
+    country: CountryCode,
+) -> Result<ScreenedQuery, Refusal> {
+    let fields: Vec<(String, &str)> = std::iter::once(("/semantic_text".to_owned(), semantic_text))
+        .chain(
+            chips
+                .iter()
+                .enumerate()
+                .map(|(i, chip)| (format!("/filter/skills/{i}/name"), *chip)),
+        )
+        .collect();
+
+    let keys: Vec<KeyInQuery> = fields
+        .iter()
+        .flat_map(|(pointer, text)| {
+            identity_runs(text, country)
+                .into_iter()
+                .map(|run| KeyInQuery {
+                    pointer: pointer.clone(),
+                    run,
+                })
+        })
+        .collect();
+    if !keys.is_empty() {
+        return Err(Refusal::IdentityKey(keys));
+    }
+
+    let findings: Vec<Finding> = fields
+        .iter()
+        .flat_map(|(pointer, text)| check(text, country, pointer))
+        .collect();
+    if findings.iter().any(|f| f.severity == Severity::Block) {
+        return Err(Refusal::Blocked(findings));
+    }
+
+    let semantic = reduced(semantic_text);
+    let words = std::iter::once(semantic.clone())
+        .chain(chips.iter().map(|chip| reduced(chip)))
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    Ok(ScreenedQuery {
+        embed_text: (!semantic.is_empty()).then_some(semantic),
+        text_query: (!words.is_empty()).then_some(words),
+        chip_keys: chips
+            .iter()
+            .map(|chip| skill_key(chip).unwrap_or_default())
+            .collect(),
+        warnings: findings,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::candidates::identity::KeyKind;
+
+    fn br() -> CountryCode {
+        CountryCode::parse("BR").unwrap()
+    }
+
+    fn accepted(text: &str, chips: &[&str]) -> ScreenedQuery {
+        match screen(text, chips, br()) {
+            Ok(query) => query,
+            Err(refusal) => panic!("refused: {refusal:?}"),
+        }
+    }
+
+    #[test]
+    fn a_key_in_the_text_or_a_chip_refuses_with_its_place_and_no_text() {
+        let Err(Refusal::IdentityKey(found)) = screen(
+            "java jane@example.test",
+            &["rust", "call +55 11 98765-4321"],
+            br(),
+        ) else {
+            panic!("accepted");
+        };
+        let places: Vec<(&str, KeyKind)> = found
+            .iter()
+            .map(|key| (key.pointer.as_str(), key.run.kind))
+            .collect();
+        assert_eq!(
+            places,
+            [
+                ("/semantic_text", KeyKind::Email),
+                ("/filter/skills/1/name", KeyKind::Phone),
+            ]
+        );
+        assert_eq!((found[0].run.start, found[0].run.end), (5, 22));
+    }
+
+    #[test]
+    fn a_key_is_refused_before_the_guardrail_reads_the_text() {
+        assert!(matches!(
+            screen("young jane@example.test", &[], br()),
+            Err(Refusal::IdentityKey(_))
+        ));
+    }
+
+    #[test]
+    fn a_blocked_phrase_in_either_language_refuses_with_its_pointer() {
+        for (text, chips, pointer) in [
+            ("developer, male only", &[][..], "/semantic_text"),
+            (
+                "developer",
+                &["male candidates only"][..],
+                "/filter/skills/0/name",
+            ),
+            ("desenvolvedor, somente homens", &[][..], "/semantic_text"),
+        ] {
+            let Err(Refusal::Blocked(findings)) = screen(text, chips, br()) else {
+                panic!("accepted: {text} {chips:?}");
+            };
+            assert!(
+                findings.iter().all(|f| f.pointer == pointer),
+                "{findings:?}"
+            );
+            let mut places: Vec<_> = findings
+                .iter()
+                .map(|f| (f.rule_id, f.text.as_ref().map(|t| (t.start, t.end))))
+                .collect();
+            let found = places.len();
+            places.dedup();
+            assert_eq!(
+                places.len(),
+                found,
+                "a finding of both languages is listed once"
+            );
+        }
+    }
+
+    #[test]
+    fn a_warning_runs_the_search_and_is_returned() {
+        let query = accepted("developer for a young team", &[]);
+
+        let rules: Vec<_> = query.warnings.iter().map(|f| f.rule_id).collect();
+        assert_eq!(rules, ["generic.age.youth_preference"]);
+        assert!(query.embed_text.is_some());
+    }
+
+    #[test]
+    fn numbers_leave_the_text_to_embed_and_the_text_query() {
+        let query = accepted("Java 17 since 2019, level 1,5", &["Kubernetes"]);
+
+        let embed = query.embed_text.unwrap();
+        assert!(embed.starts_with("Java"), "{embed}");
+        assert!(!embed.chars().any(|c| c.is_ascii_digit()), "{embed}");
+        let words = query.text_query.unwrap();
+        assert!(words.ends_with("Kubernetes"), "{words}");
+        assert!(!words.chars().any(|c| c.is_ascii_digit()), "{words}");
+        assert_eq!(query.chip_keys, ["kubernetes"]);
+    }
+
+    #[test]
+    fn an_empty_query_has_neither_branch() {
+        for text in ["", "   ", "2019"] {
+            let query = accepted(text, &[]);
+            assert_eq!(query.embed_text, None, "{text:?}");
+            assert_eq!(query.text_query, None, "{text:?}");
+        }
+    }
+
+    /// A chip that is all number has no key, and must not widen the search by being dropped.
+    #[test]
+    fn a_chip_without_a_key_matches_no_profile() {
+        let query = accepted("", &["4321"]);
+
+        assert_eq!(query.chip_keys, [""]);
+    }
+
+    proptest! {
+        #[test]
+        fn no_run_of_two_digits_reaches_a_provider(text in "[a-z0-9 ,.+()-]{0,60}") {
+            if let Ok(query) = screen(&text, &[], br()) {
+                let embed = query.embed_text.unwrap_or_default();
+                prop_assert!(number_runs(&embed, true).is_empty(), "{embed}");
+            }
+        }
+    }
+}

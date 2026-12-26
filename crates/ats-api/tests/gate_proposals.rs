@@ -379,26 +379,37 @@ async fn a_proposal_the_route_would_refuse_is_refused_the_same_way() {
             "{result}"
         );
     }
-    // The reject route refuses a body without `comment` before it looks at the permission.
-    let mut arguments = world.arguments(&job, &approval, "reject");
-    arguments.as_object_mut().unwrap().remove("comment");
-    let result = tool(
-        &world.app,
-        &world.recruiter.key,
-        "ats_submit_human_gate_decision",
-        arguments,
-    )
-    .await;
+    // The reject route refuses a body without a usable `comment` before it looks at the
+    // permission, and a `null` one is not the same error as a missing one.
     let uri = format!("{}/reject", world.job_uri(&job));
-    let body = json!({ "approval_id": approval });
-    let route = world.post(&world.recruiter.session, &uri, Some(body)).await;
-    assert_eq!(route.status, 422, "{}", route.text);
-    for member in ["status", "type", "errors"] {
-        assert_eq!(
-            result["structuredContent"][member],
-            route.json()[member],
-            "{result}"
-        );
+    for comment in [None, Some(Value::Null)] {
+        let mut arguments = world.arguments(&job, &approval, "reject");
+        let mut body = json!({ "approval_id": approval });
+        match comment {
+            Some(comment) => {
+                arguments["comment"] = comment.clone();
+                body["comment"] = comment;
+            }
+            None => {
+                arguments.as_object_mut().unwrap().remove("comment");
+            }
+        }
+        let result = tool(
+            &world.app,
+            &world.recruiter.key,
+            "ats_submit_human_gate_decision",
+            arguments,
+        )
+        .await;
+        let route = world.post(&world.recruiter.session, &uri, Some(body)).await;
+        assert_eq!(route.status, 422, "{}", route.text);
+        for member in ["status", "type", "errors"] {
+            assert_eq!(
+                result["structuredContent"][member],
+                route.json()[member],
+                "{result}"
+            );
+        }
     }
     assert!(world.audit("mcp_gate_proposal.created").await.is_empty());
 }

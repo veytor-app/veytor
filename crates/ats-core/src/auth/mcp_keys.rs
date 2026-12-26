@@ -19,7 +19,7 @@ use sqlx::{PgPool, Row};
 
 use crate::ai::clock;
 use crate::auth::api_keys::{self, ApiKeyToken, Guard, KeyWriteError, secret_matches};
-use crate::auth::permissions::{OrgPermission, Permissions};
+use crate::auth::permissions::{BusinessUnitFilter, OrgPermission, Permissions};
 use crate::auth::sessions::SessionPrincipal;
 use crate::auth::{OrgRole, UserStatus};
 use crate::db::DbError;
@@ -180,16 +180,14 @@ pub async fn may_manage_own(
 ) -> Result<bool, DbError> {
     let mut memberships = repo::memberships::for_user(tx, user_id).await?;
     if org_role == OrgRole::Member && !memberships.is_empty() {
-        let mut active = std::collections::BTreeMap::new();
-        for (unit, role) in memberships {
-            if repo::business_units::get(tx, unit)
-                .await?
-                .is_some_and(|unit| !unit.is_archived())
-            {
-                active.insert(unit, role);
-            }
-        }
-        memberships = active;
+        // One read however long the list is: this runs under the organization lock too.
+        let held = BusinessUnitFilter::Only(memberships.keys().copied().collect());
+        let active: std::collections::BTreeSet<_> = repo::business_units::list(tx, &held, false)
+            .await?
+            .into_iter()
+            .map(|unit| unit.id)
+            .collect();
+        memberships.retain(|unit, _| active.contains(unit));
     }
     Ok(Permissions::for_user(org_role, &memberships).has(OrgPermission::McpKeysManageOwn))
 }
@@ -237,35 +235,75 @@ pub struct Issued {
     pub token: ApiKeyToken,
 }
 
+/// Why [`issue`] created no key, and how far it got with the caller's password.
+#[derive(Debug)]
+pub enum IssueError {
+    /// It ended before it compared the verified hash with the stored one, so nothing shows that
+    /// the password was still the caller's.
+    BeforeComparison(McpKeyError),
+    /// The stored hash is no longer the verified one.
+    PasswordChanged,
+    /// The hashes matched, and the write ended afterwards.
+    AfterMatch(McpKeyError),
+}
+
 /// Creates a key for `caller`, who just proved their password.
 pub async fn issue(
     pool: &PgPool,
     caller: &SessionPrincipal,
     request: IssueRequest<'_>,
     guard: Guard<'_>,
-) -> Result<Issued, McpKeyError> {
+) -> Result<Issued, IssueError> {
+    let (mut tx, now, stored) = read_for_issue(pool, caller, guard)
+        .await
+        .map_err(IssueError::BeforeComparison)?;
+    if stored.as_deref() != Some(request.verified_hash) {
+        return Err(IssueError::PasswordChanged);
+    }
+    let issued = write_key(&mut tx, caller.user_id(), request, now)
+        .await
+        .map_err(IssueError::AfterMatch)?;
+    tx.commit()
+        .await
+        .map_err(|error| IssueError::AfterMatch(error.into()))?;
+    Ok(issued)
+}
+
+/// Locks and rechecks the caller, and reads the password hash they hold now.
+async fn read_for_issue(
+    pool: &PgPool,
+    caller: &SessionPrincipal,
+    guard: Guard<'_>,
+) -> Result<(TenantTx, Timestamp, Option<String>), McpKeyError> {
     let user_id = caller.user_id();
     let mut tx = TenantTx::begin_guarded(pool, caller.scope(), guard.lock_timeout).await?;
     repo::authorization::lock_user(&mut tx, user_id).await?;
     repo::organizations::lock(&mut tx).await?;
     let now = recheck_owner(&mut tx, caller, guard).await?;
     let stored = repo::users::password_hash(&mut tx, user_id).await?;
-    if stored.flatten().as_deref() != Some(request.verified_hash) {
-        return Err(McpKeyError::PasswordChanged);
-    }
+    Ok((tx, now, stored.flatten()))
+}
+
+/// Inserts the key and its audit row, within the limits. The caller commits.
+async fn write_key(
+    tx: &mut TenantTx,
+    user_id: UserId,
+    request: IssueRequest<'_>,
+    now: Timestamp,
+) -> Result<Issued, McpKeyError> {
     if request.expires_at <= now {
         return Err(McpKeyError::ExpiryPassed);
     }
     if request.expires_at > latest_expiry(now) {
         return Err(McpKeyError::ExpiryTooFar);
     }
-    if repo::mcp_keys::count_live(&mut tx, user_id, now).await? >= MAX_LIVE_KEYS {
+    if repo::mcp_keys::count_live(tx, user_id, now).await? >= MAX_LIVE_KEYS {
         return Err(McpKeyError::Limit);
     }
     let token = ApiKeyToken::generate();
     let id = ApiKeyId::new();
     repo::mcp_keys::create(
-        &mut tx,
+        tx,
         id,
         &token,
         request.name,
@@ -274,11 +312,11 @@ pub async fn issue(
         request.expires_at,
     )
     .await?;
-    let key = repo::mcp_keys::get(&mut tx, id)
+    let key = repo::mcp_keys::get(tx, id)
         .await?
         .ok_or(McpKeyError::NotFound)?;
     repo::audit_logs::append(
-        &mut tx,
+        tx,
         &NewAuditEntry {
             business_unit_id: None,
             actor: Actor::User(user_id),
@@ -289,7 +327,6 @@ pub async fn issue(
         },
     )
     .await?;
-    tx.commit().await?;
     Ok(Issued { key, token })
 }
 

@@ -14,6 +14,9 @@ fn config_for(test_db: &TestDatabase, migrate_on_start: bool) -> ApiConfig {
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
+        "TALENT_SEARCH_CURSOR_KEY" => {
+            Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
+        }
         "DATABASE_URL" => Some(test_db.url()),
         "VEYTOR_MIGRATE_ON_START" => Some(migrate_on_start.to_string()),
         _ => None,
@@ -35,6 +38,10 @@ fn api_binary(envs: &[(&str, &str)], args: &[&str]) -> Output {
         ats_core::testing::TEST_PIPELINE_CURSOR_KEY,
     );
     command.env("OFFER_LINK_KEY", ats_core::testing::TEST_OFFER_LINK_KEY);
+    command.env(
+        "TALENT_SEARCH_CURSOR_KEY",
+        ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY,
+    );
     if let Ok(path) = std::env::var("PATH") {
         command.env("PATH", path);
     }
@@ -149,6 +156,7 @@ async fn serving_runs_the_job_workers_and_stops_them_on_shutdown() {
             ats_core::privacy::jobs::RECOVER_KEY_NOTICES_JOB.to_owned(),
             ats_core::privacy::jobs::RETENTION_SWEEP_JOB.to_owned(),
             ats_core::privacy::jobs::SWEEP_ORGANIZATION_JOB.to_owned(),
+            "queue.upkeep".to_owned(),
             ats_core::queue::PARSE_RESUME_QUEUE.to_owned(),
             ats_core::queue::PURGE_AI_DERIVED_QUEUE.to_owned(),
             ats_core::queue::RECOVER_RESUMES_QUEUE.to_owned(),
@@ -293,6 +301,9 @@ fn llm_settings_are_part_of_the_typed_configuration() {
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
+        "TALENT_SEARCH_CURSOR_KEY" => {
+            Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
+        }
         "DATABASE_URL" => Some("postgres://user:pw@127.0.0.1:9/db".to_owned()),
         _ => None,
     };
@@ -327,6 +338,9 @@ fn email_settings_are_part_of_the_typed_configuration() {
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
+        "TALENT_SEARCH_CURSOR_KEY" => {
+            Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
+        }
         "DATABASE_URL" => Some("postgres://user:pw@127.0.0.1:9/db".to_owned()),
         _ => None,
     };
@@ -403,6 +417,9 @@ fn storage_settings_are_part_of_the_typed_configuration() {
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
+        "TALENT_SEARCH_CURSOR_KEY" => {
+            Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
+        }
         "DATABASE_URL" => Some("postgres://user:pw@127.0.0.1:9/db".to_owned()),
         _ => None,
     };
@@ -588,6 +605,9 @@ fn screening_key_configuration_rejects_malformed_values_without_echoing_them() {
             "DATABASE_URL" => Some("postgres://localhost/veytor".to_owned()),
             "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
             "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
+            "TALENT_SEARCH_CURSOR_KEY" => {
+                Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
+            }
             "SCREENING_HASH_KEY" => raw.map(str::to_owned),
             _ => None,
         })
@@ -609,6 +629,10 @@ fn live_board_requires_a_cursor_key_before_serving() {
             "IDENTITY_DIGEST_KEY",
             ats_core::testing::TEST_IDENTITY_DIGEST_KEY,
         )
+        .env(
+            "TALENT_SEARCH_CURSOR_KEY",
+            ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY,
+        )
         .arg("serve")
         .output()
         .unwrap();
@@ -625,6 +649,9 @@ fn a_missing_or_short_offer_link_key_stops_the_start() {
             "DATABASE_URL" => Some("postgres://localhost/veytor".to_owned()),
             "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
             "OFFER_LINK_KEY" => raw.map(str::to_owned),
+            "TALENT_SEARCH_CURSOR_KEY" => {
+                Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
+            }
             _ => None,
         })
     };
@@ -636,4 +663,21 @@ fn a_missing_or_short_offer_link_key_stops_the_start() {
             assert!(!format!("{error:?}").contains(value));
         }
     }
+}
+
+/// The consent predicate reads the minimums from the table (ADR 0012 section 5): the API
+/// installs its Country Pack's before it serves.
+#[tokio::test]
+async fn the_api_installs_the_consent_notice_minimums() {
+    let test_db = TestDatabase::create().await;
+    PreparedApi::prepare(&config_for(&test_db, true))
+        .await
+        .expect("prepare");
+    let pool = db::connect(&test_db.settings()).await.expect("connect");
+    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM consent_notice_minimums")
+        .fetch_one(&pool)
+        .await
+        .expect("read the minimums");
+    let pack = ats_core::privacy::notice_minimums::country_pack_minimums().len();
+    assert_eq!(usize::try_from(stored).unwrap(), pack);
 }

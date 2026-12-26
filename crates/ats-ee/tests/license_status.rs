@@ -170,6 +170,10 @@ async fn the_shipped_binary_rejects_a_test_signed_key() {
             "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI",
         )
         .env(
+            "TALENT_SEARCH_CURSOR_KEY",
+            "MzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzM",
+        )
+        .env(
             "IDENTITY_DIGEST_KEY",
             "dGFsdm9yby10ZXN0LWlkZW50aXR5LWRpZ2VzdC1rZXk=",
         )

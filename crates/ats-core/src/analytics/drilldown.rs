@@ -229,37 +229,40 @@ async fn job_thresholds(
         .collect())
 }
 
-async fn selection(
-    snapshot: &mut AnalyticsSnapshot,
-    scope: &Scope,
-    request: &DrilldownRequest,
-) -> Result<Selection, AnalyticsError> {
-    let dashboard = request.filters.dashboard;
-    let bar = request.bar.as_str();
-    match (dashboard, request.widget.as_str()) {
+/// The measures of a funnel bar.
+fn funnel_measure(measure: Option<Measure>) -> Result<Measure, AnalyticsError> {
+    match measure.unwrap_or(Measure::Reached) {
+        measure @ (Measure::Reached | Measure::MovedOn | Measure::DidNotMoveOn) => Ok(measure),
+        _ => Err(AnalyticsError::NotDrillable),
+    }
+}
+
+/// The selection that the fixed sets decide alone. `None` for the funnel of one job, whose bars
+/// are that job's stages and need the database.
+fn fixed_selection(
+    dashboard: Dashboard,
+    widget: &str,
+    bar: &str,
+    measure: Option<Measure>,
+    job: Option<JobId>,
+) -> Result<Option<Selection>, AnalyticsError> {
+    match (dashboard, widget) {
         (Dashboard::Executive | Dashboard::JobsFunnel, "funnel") => {
-            let measure = request.measure.unwrap_or(Measure::Reached);
-            match request.filters.job {
-                Some(job) if dashboard == Dashboard::JobsFunnel => funnel_selection(
-                    job_thresholds(snapshot, scope, job).await?.into_iter(),
-                    bar,
-                    measure,
-                    Some(job.as_uuid()),
-                ),
-                _ => funnel_selection(
-                    ORGANIZATION_BARS
-                        .into_iter()
-                        .zip(1..)
-                        .map(|(key, rank)| (key.to_owned(), Threshold::Rank(rank))),
-                    bar,
-                    measure,
-                    None,
-                )
-                .map(|mut selection| {
-                    selection.at_hire = bar == "hired";
-                    selection
-                }),
+            let measure = funnel_measure(measure)?;
+            if dashboard == Dashboard::JobsFunnel && job.is_some() {
+                return Ok(None);
             }
+            let mut selection = funnel_selection(
+                ORGANIZATION_BARS
+                    .into_iter()
+                    .zip(1..)
+                    .map(|(key, rank)| (key.to_owned(), Threshold::Rank(rank))),
+                bar,
+                measure,
+                None,
+            )?;
+            selection.at_hire = bar == "hired";
+            Ok(Some(selection))
         }
         (Dashboard::JobsFunnel, "jobs") => {
             let job = Uuid::parse_str(bar).map_err(|_| AnalyticsError::NotDrillable)?;
@@ -267,7 +270,7 @@ async fn selection(
                 job: Some(job),
                 ..Selection::default()
             };
-            match request.measure {
+            match measure {
                 Some(Measure::Applications) => {}
                 Some(Measure::Hires) => {
                     selection.hired = true;
@@ -275,7 +278,7 @@ async fn selection(
                 }
                 _ => return Err(AnalyticsError::NotDrillable),
             }
-            Ok(selection)
+            Ok(Some(selection))
         }
         (Dashboard::Sourcing, widget @ ("sources" | "hires_by_source")) => {
             if !SOURCES.contains(&bar) {
@@ -285,7 +288,7 @@ async fn selection(
                 source: Some(bar.to_owned()),
                 ..Selection::default()
             };
-            let measure = match (widget, request.measure) {
+            let measure = match (widget, measure) {
                 ("hires_by_source", None) => Some(Measure::Hires),
                 (_, measure) => measure,
             };
@@ -300,9 +303,51 @@ async fn selection(
                 }
                 _ => return Err(AnalyticsError::NotDrillable),
             }
-            Ok(selection)
+            Ok(Some(selection))
         }
         _ => Err(AnalyticsError::NotDrillable),
+    }
+}
+
+/// Refuses, without the database, a widget that does not exist or a bar or measure that does not
+/// fit it. What it accepts can still be refused by [`drilldown`], which reads a job's stages.
+///
+/// # Errors
+///
+/// [`AnalyticsError::NotDrillable`].
+pub fn check_drilldown(
+    dashboard: Dashboard,
+    widget: &str,
+    bar: &str,
+    measure: Option<Measure>,
+    job: Option<JobId>,
+) -> Result<(), AnalyticsError> {
+    fixed_selection(dashboard, widget, bar, measure, job).map(drop)
+}
+
+async fn selection(
+    snapshot: &mut AnalyticsSnapshot,
+    scope: &Scope,
+    request: &DrilldownRequest,
+) -> Result<Selection, AnalyticsError> {
+    let (bar, measure, job) = (request.bar.as_str(), request.measure, request.filters.job);
+    let fixed = fixed_selection(
+        request.filters.dashboard,
+        &request.widget,
+        bar,
+        measure,
+        job,
+    )?;
+    match (fixed, job) {
+        (Some(selection), _) => Ok(selection),
+        (None, Some(job)) => funnel_selection(
+            job_thresholds(snapshot, scope, job).await?.into_iter(),
+            bar,
+            funnel_measure(measure)?,
+            Some(job.as_uuid()),
+        ),
+        // Only the funnel of one job is left to the database.
+        (None, None) => Err(AnalyticsError::NotDrillable),
     }
 }
 

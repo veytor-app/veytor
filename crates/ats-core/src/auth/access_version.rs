@@ -30,20 +30,13 @@ pub fn access_version(
     hex::encode(hash.finalize())
 }
 
-/// Whether `value` has the form of an access version.
-pub fn is_well_formed(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
     use uuid::Uuid;
 
     use super::*;
+    use crate::config_version::is_well_formed;
 
     fn org_roles() -> impl Strategy<Value = OrgRole> {
         prop_oneof![
@@ -80,18 +73,17 @@ mod tests {
         }
     }
 
+    /// An open page sends the version back, so its value must not change between releases.
     #[test]
-    fn only_64_lower_case_hex_characters_are_well_formed() {
-        assert!(is_well_formed(&"0a".repeat(32)));
-        for bad in [
-            String::new(),
-            "a".repeat(63),
-            "a".repeat(65),
-            "A".repeat(64),
-            "g".repeat(64),
-            "é".repeat(32),
-        ] {
-            assert!(!is_well_formed(&bad), "{bad:?}");
-        }
+    fn the_version_of_a_state_is_fixed() {
+        let unit = |n| BusinessUnitId::from_uuid(Uuid::from_u128(n));
+        let memberships = BTreeMap::from([
+            (unit(1), BusinessUnitRole::Recruiter),
+            (unit(2), BusinessUnitRole::HiringManager),
+        ]);
+        assert_eq!(
+            access_version(OrgRole::Admin, &memberships),
+            "dcd0b78476f6846d190e67f25f1b59dae449d780f199f2283e776b082e39d5e3"
+        );
     }
 }

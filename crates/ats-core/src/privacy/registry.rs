@@ -9,6 +9,7 @@ use crate::ai::Clock;
 use crate::candidates::identity::{DigestKeys, ProofKind};
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId, OrganizationId};
+use crate::portal::email_intents;
 use crate::privacy::ExportAudience;
 use crate::privacy::audit::{Actor, AuditEvent};
 use crate::repo;
@@ -483,7 +484,7 @@ struct PortalSignIn;
 
 impl CandidateDataProvider for PortalSignIn {
     fn tables(&self) -> &'static [&'static str] {
-        &["portal_links", "portal_sessions"]
+        &["portal_email_intents", "portal_links", "portal_sessions"]
     }
 
     fn export<'a>(
@@ -505,6 +506,8 @@ impl CandidateDataProvider for PortalSignIn {
     ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>> {
         Box::pin(async move {
             repo::portal::revoke_sign_in(tx, reference.business_unit_id, reference.candidate_id)
+                .await?;
+            email_intents::forget_candidate(tx, reference.business_unit_id, reference.candidate_id)
                 .await?;
             Ok(Vec::new())
         })

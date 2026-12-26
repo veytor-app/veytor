@@ -35,6 +35,11 @@ pub fn distance(a: LatLon, b: LatLon, unit: DistanceUnit) -> f64 {
                 .powi(2);
     // Rounding can push the value of antipodal points past 1.
     let km = 2.0 * EARTH_RADIUS_KM * half_chord.clamp(0.0, 1.0).sqrt().asin();
+    from_km(km, unit)
+}
+
+/// `km` kilometres in `unit`.
+pub fn from_km(km: f64, unit: DistanceUnit) -> f64 {
     match unit {
         DistanceUnit::Km => km,
         DistanceUnit::Mi => km / KM_PER_MILE,

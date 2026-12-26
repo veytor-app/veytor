@@ -40,7 +40,7 @@ use crate::auth::{AuthContext, DeferredSession};
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
-use crate::routes::team::credential_accepted;
+use crate::routes::team::{credential_accepted, end_guarded};
 
 /// The kind of channel an account serves. The email channel needs no account.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -533,34 +533,38 @@ async fn create_account(
         templates: valid.templates,
     };
     let mut tx = begin_account_write(ctx, state).await?;
-    let checked = guard::recheck(&mut tx, caller, state.clock.as_ref())
-        .await
-        .map_err(|e| guard_error(e, state))?;
-    if !checked.permissions.has(OrgPermission::MessagingManage) {
-        return Err(ApiError::Forbidden);
+    let outcome = async {
+        let checked = guard::recheck(&mut tx, caller, state.clock.as_ref())
+            .await
+            .map_err(|e| guard_error(e, state))?;
+        if !checked.permissions.has(OrgPermission::MessagingManage) {
+            return Err(ApiError::Forbidden);
+        }
+        let existing = repo::messaging_accounts::list(&mut tx).await?;
+        if existing
+            .iter()
+            .any(|a| a.kind == new.kind && a.status == AccountStatus::Active)
+        {
+            return Err(write_error(AccountWriteError::ActiveExists, state));
+        }
+        let stored = repo::messaging_accounts::insert(&mut tx, &new, checked.now)
+            .await
+            .map_err(|e| write_error(e, state))?;
+        append_audit(
+            &mut tx,
+            ctx,
+            &request_id,
+            Subject::MessagingAccount(stored.id),
+            AuditEvent::MessagingAccountCreated {
+                kind: stored.kind.as_str(),
+            },
+            checked.now,
+        )
+        .await?;
+        Ok::<_, ApiError>(stored)
     }
-    let existing = repo::messaging_accounts::list(&mut tx).await?;
-    if existing
-        .iter()
-        .any(|a| a.kind == new.kind && a.status == AccountStatus::Active)
-    {
-        return Err(write_error(AccountWriteError::ActiveExists, state));
-    }
-    let stored = repo::messaging_accounts::insert(&mut tx, &new, checked.now)
-        .await
-        .map_err(|e| write_error(e, state))?;
-    append_audit(
-        &mut tx,
-        ctx,
-        &request_id,
-        Subject::MessagingAccount(stored.id),
-        AuditEvent::MessagingAccountCreated {
-            kind: stored.kind.as_str(),
-        },
-        checked.now,
-    )
-    .await?;
-    tx.commit().await?;
+    .await;
+    let stored = end_guarded(tx, outcome, state.lock_timeout).await?;
     tracing::info!(
         event = "messaging.account_created",
         outcome = "success",
@@ -742,73 +746,78 @@ async fn update_account(
         })
         .transpose()?;
     let mut tx = begin_account_write(ctx, state).await?;
-    let locked = repo::messaging_accounts::get_for_update(&mut tx, id)
-        .await
-        .map_err(|e| guard_error(e.into(), state))?;
-    let checked = guard::recheck(&mut tx, caller, state.clock.as_ref())
-        .await
-        .map_err(|e| guard_error(e, state))?;
-    if !checked.permissions.has(OrgPermission::MessagingManage) {
-        return Err(ApiError::Forbidden);
+    let outcome = async {
+        let locked = repo::messaging_accounts::get_for_update(&mut tx, id)
+            .await
+            .map_err(|e| guard_error(e.into(), state))?;
+        let checked = guard::recheck(&mut tx, caller, state.clock.as_ref())
+            .await
+            .map_err(|e| guard_error(e, state))?;
+        if !checked.permissions.has(OrgPermission::MessagingManage) {
+            return Err(ApiError::Forbidden);
+        }
+        let locked = locked.ok_or(ApiError::NotFound)?;
+        // The provider checked the account as it read it: write only while it is still that account.
+        if locked.verification_revision != read.verification_revision
+            || locked.templates != read.templates
+            || locked.status != read.status
+            || locked.display_name != read.display_name
+        {
+            return Err(ApiError::Conflict {
+                detail: "The account changed while the request ran. Read it again and retry.",
+            });
+        }
+        if locked.status == AccountStatus::Disabled {
+            return Err(ApiError::Conflict {
+                detail: "A disabled account cannot be changed.",
+            });
+        }
+        if changed.is_empty() {
+            return Ok((locked, false));
+        }
+        let held = accounts::open_session_issues(&changed);
+        if !held.is_empty() && repo::messaging_accounts::has_open_session(&mut tx, id).await? {
+            return Err(validation(held));
+        }
+        let changes = AccountChanges {
+            display_name: patch.display_name,
+            sender_id: patch.sender_id,
+            provider_account_id: patch.provider_account_id,
+            access_secret,
+            webhook_secret,
+            templates: patch.templates,
+            bump_revision: changed.iter().any(|f| f.is_verification_material()),
+        };
+        let stored = repo::messaging_accounts::update(&mut tx, id, &changes, checked.now)
+            .await
+            .map_err(|e| write_error(e, state))?
+            .ok_or(ApiError::NotFound)?;
+        let fields: BTreeSet<AccountField> = changed;
+        append_audit(
+            &mut tx,
+            ctx,
+            &request_id,
+            Subject::MessagingAccount(stored.id),
+            AuditEvent::MessagingAccountUpdated {
+                fields: fields.iter().map(|f| f.as_str()).collect(),
+            },
+            checked.now,
+        )
+        .await?;
+        Ok::<_, ApiError>((stored, true))
     }
-    let locked = locked.ok_or(ApiError::NotFound)?;
-    // The provider checked the account as it read it: write only while it is still that account.
-    if locked.verification_revision != read.verification_revision
-        || locked.templates != read.templates
-        || locked.status != read.status
-        || locked.display_name != read.display_name
-    {
-        return Err(ApiError::Conflict {
-            detail: "The account changed while the request ran. Read it again and retry.",
-        });
+    .await;
+    let (stored, written) = end_guarded(tx, outcome, state.lock_timeout).await?;
+    if written {
+        tracing::info!(
+            event = "messaging.account_updated",
+            outcome = "success",
+            organization_id = %organization_id,
+            account_id = %stored.id,
+            trace_id = trace_id(&request_id),
+            "security event"
+        );
     }
-    if locked.status == AccountStatus::Disabled {
-        return Err(ApiError::Conflict {
-            detail: "A disabled account cannot be changed.",
-        });
-    }
-    if changed.is_empty() {
-        tx.commit().await?;
-        return Ok(Json(body(state, locked)?));
-    }
-    let held = accounts::open_session_issues(&changed);
-    if !held.is_empty() && repo::messaging_accounts::has_open_session(&mut tx, id).await? {
-        return Err(validation(held));
-    }
-    let changes = AccountChanges {
-        display_name: patch.display_name,
-        sender_id: patch.sender_id,
-        provider_account_id: patch.provider_account_id,
-        access_secret,
-        webhook_secret,
-        templates: patch.templates,
-        bump_revision: changed.iter().any(|f| f.is_verification_material()),
-    };
-    let stored = repo::messaging_accounts::update(&mut tx, id, &changes, checked.now)
-        .await
-        .map_err(|e| write_error(e, state))?
-        .ok_or(ApiError::NotFound)?;
-    let fields: BTreeSet<AccountField> = changed;
-    append_audit(
-        &mut tx,
-        ctx,
-        &request_id,
-        Subject::MessagingAccount(stored.id),
-        AuditEvent::MessagingAccountUpdated {
-            fields: fields.iter().map(|f| f.as_str()).collect(),
-        },
-        checked.now,
-    )
-    .await?;
-    tx.commit().await?;
-    tracing::info!(
-        event = "messaging.account_updated",
-        outcome = "success",
-        organization_id = %organization_id,
-        account_id = %stored.id,
-        trace_id = trace_id(&request_id),
-        "security event"
-    );
     Ok(Json(body(state, stored)?))
 }
 
@@ -860,40 +869,45 @@ async fn disable_account(
     ctx.require(OrgPermission::MessagingManage)?;
     let caller = caller(ctx)?;
     let mut tx = begin_account_write(ctx, state).await?;
-    let locked = repo::messaging_accounts::get_for_update(&mut tx, id)
-        .await
-        .map_err(|e| guard_error(e.into(), state))?;
-    let checked = guard::recheck(&mut tx, caller, state.clock.as_ref())
-        .await
-        .map_err(|e| guard_error(e, state))?;
-    if !checked.permissions.has(OrgPermission::MessagingManage) {
-        return Err(ApiError::Forbidden);
+    let outcome = async {
+        let locked = repo::messaging_accounts::get_for_update(&mut tx, id)
+            .await
+            .map_err(|e| guard_error(e.into(), state))?;
+        let checked = guard::recheck(&mut tx, caller, state.clock.as_ref())
+            .await
+            .map_err(|e| guard_error(e, state))?;
+        if !checked.permissions.has(OrgPermission::MessagingManage) {
+            return Err(ApiError::Forbidden);
+        }
+        let locked = locked.ok_or(ApiError::NotFound)?;
+        if locked.status == AccountStatus::Disabled {
+            return Ok((locked, false));
+        }
+        let stored = repo::messaging_accounts::disable(&mut tx, id, checked.now)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        append_audit(
+            &mut tx,
+            ctx,
+            &request_id,
+            Subject::MessagingAccount(stored.id),
+            AuditEvent::MessagingAccountDisabled,
+            checked.now,
+        )
+        .await?;
+        Ok::<_, ApiError>((stored, true))
     }
-    let locked = locked.ok_or(ApiError::NotFound)?;
-    if locked.status == AccountStatus::Disabled {
-        tx.commit().await?;
-        return Ok(Json(body(state, locked)?));
+    .await;
+    let (stored, written) = end_guarded(tx, outcome, state.lock_timeout).await?;
+    if written {
+        tracing::info!(
+            event = "messaging.account_disabled",
+            outcome = "success",
+            organization_id = %organization_id,
+            account_id = %stored.id,
+            trace_id = trace_id(&request_id),
+            "security event"
+        );
     }
-    let stored = repo::messaging_accounts::disable(&mut tx, id, checked.now)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    append_audit(
-        &mut tx,
-        ctx,
-        &request_id,
-        Subject::MessagingAccount(stored.id),
-        AuditEvent::MessagingAccountDisabled,
-        checked.now,
-    )
-    .await?;
-    tx.commit().await?;
-    tracing::info!(
-        event = "messaging.account_disabled",
-        outcome = "success",
-        organization_id = %organization_id,
-        account_id = %stored.id,
-        trace_id = trace_id(&request_id),
-        "security event"
-    );
     Ok(Json(body(state, stored)?))
 }

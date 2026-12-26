@@ -11,6 +11,9 @@ fn config(deadline: Option<&'static str>) -> Result<ApiConfig, ats_core::config:
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
+        "TALENT_SEARCH_CURSOR_KEY" => {
+            Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
+        }
         "VEYTOR_EMAIL_SEND_DEADLINE_SECS" => deadline.map(str::to_owned),
         _ => None,
     })

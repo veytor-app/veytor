@@ -1,0 +1,773 @@
+//! `POST …/talent-pool/search` (talent pool search spec §§7.1 and 7.2): who may search, what a
+//! request is refused for, and what a result shows.
+
+mod common;
+#[path = "../../ats-core/tests/talent_world/mod.rs"]
+mod talent_world;
+
+use std::sync::Arc;
+
+use ats_api::app::{AppState, AuthConfig, LayerConfig};
+use ats_core::ai::Clock;
+use ats_core::auth::OrgRole;
+use ats_core::auth::permissions::BusinessUnitRole;
+use ats_core::extensions::pii::{CommunityMasker, FieldView, PiiField, PiiMasker, Viewer};
+use ats_core::ids::BusinessUnitId;
+use ats_core::storage::{
+    ConfiguredStore, ContentKind, DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore, ObjectKey,
+    ObjectStore,
+};
+use ats_core::testing;
+use axum::Router;
+use common::team::{Org, assert_problem, error_codes, org};
+use common::{AuthApp, TestResponse, call, session_for, start_time};
+use serde_json::{Value, json};
+use sqlx::{PgPool, Postgres, Transaction};
+use talent_world::{Profile, World};
+use uuid::Uuid;
+
+async fn pool_of(count: usize) -> (AuthApp, Org) {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let world = World::attach(
+        app.pool.clone(),
+        acme.id,
+        acme.unit,
+        acme.owner,
+        start_time(),
+    );
+    for months in 0..count {
+        world
+            .profile(Profile {
+                words: "rust engineer",
+                months: 24 + i32::try_from(months).expect("small"),
+                ..Profile::default()
+            })
+            .await;
+    }
+    (app, acme)
+}
+
+async fn search(app: &AuthApp, acme: &Org, token: &str, body: Value) -> TestResponse {
+    let uri = format!(
+        "/v1/business-units/{}/talent-pool/search",
+        acme.unit.as_uuid()
+    );
+    call(&app.router, "POST", &uri, token, Some(body)).await
+}
+
+/// A router on the same database whose object store holds every seeded resume.
+async fn router_with_files(app: &AuthApp, directory: &std::path::Path) -> Router {
+    let store = Arc::new(LocalFsObjectStore::new(
+        directory.to_path_buf(),
+        b"0123456789abcdef0123456789abcdef".to_vec().into(),
+        DEFAULT_MAX_OBJECT_BYTES,
+        app.clock.clone(),
+    ));
+    let mut tx = app.pool.begin().await.expect("begin");
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .expect("system access");
+    let documents: Vec<(Uuid, Uuid)> =
+        sqlx::query_as("SELECT organization_id, id FROM candidate_documents")
+            .fetch_all(&mut *tx)
+            .await
+            .expect("the documents");
+    for (organization, id) in documents {
+        let key = ObjectKey::for_organization(organization, "resumes", &id.to_string())
+            .expect("an object key");
+        store
+            .put(&key, b"%PDF-1.4\n%%EOF\n", ContentKind::Pdf)
+            .await
+            .expect("put");
+        sqlx::query("UPDATE candidate_documents SET object_key = $2 WHERE id = $1")
+            .bind(id)
+            .bind(key.as_str())
+            .execute(&mut *tx)
+            .await
+            .expect("the key");
+    }
+    tx.commit().await.expect("commit");
+    let state = AppState::new(app.pool.clone(), testing::digest_keys())
+        .with_clock(app.clock.clone())
+        .with_auth(AuthConfig {
+            public_origin: Some(common::ORIGIN.to_owned()),
+            ..AuthConfig::default()
+        })
+        .with_storage(ConfiguredStore::Local(store));
+    ats_api::app::router(state, LayerConfig::default())
+}
+
+#[tokio::test]
+async fn a_search_returns_ranked_candidates_and_its_warnings() {
+    let (app, acme) = pool_of(3).await;
+
+    let response = search(
+        &app,
+        &acme,
+        &acme.owner_token,
+        json!({
+            "semantic_text": "engineer",
+            "filter": { "experience": { "max_years": 40 } },
+            "limit": 2,
+        }),
+    )
+    .await;
+
+    assert_eq!(response.status, 200, "{}", response.text);
+    let body = response.json();
+    assert_eq!(body["total"], 3);
+    assert_eq!(body["semantic"], "unavailable");
+    assert_eq!(body["findings"][0]["code"], "talent_search.experience_cap");
+    assert!(body["next_cursor"].is_string());
+    let item = &body["items"][0];
+    assert_eq!(item["rank"], 1);
+    assert_eq!(item["candidate"]["full_name"], "Ana Souza");
+    assert_eq!(item["candidate"]["masked_fields"], json!([]));
+    assert_eq!(item["justification"]["text"]["rank"], 1);
+    assert_eq!(item["justification"]["preferences"]["pay"], "not_stated");
+
+    let next = search(
+        &app,
+        &acme,
+        &acme.owner_token,
+        json!({
+            "semantic_text": "engineer",
+            "filter": { "experience": { "max_years": 40 } },
+            "cursor": body["next_cursor"],
+        }),
+    )
+    .await;
+    assert_eq!(next.json()["items"][0]["rank"], 3, "{}", next.text);
+
+    let other = search(
+        &app,
+        &acme,
+        &acme.owner_token,
+        json!({ "semantic_text": "rust", "filter": {}, "cursor": body["next_cursor"] }),
+    )
+    .await;
+    assert_problem(&other, 400, "malformed-request");
+}
+
+#[tokio::test]
+async fn a_country_without_a_place_is_warned_about() {
+    let (app, acme) = pool_of(0).await;
+
+    let response = search(
+        &app,
+        &acme,
+        &acme.owner_token,
+        json!({ "semantic_text": "", "filter": { "location": { "country_code": "US" } } }),
+    )
+    .await;
+
+    assert_eq!(response.status, 200, "{}", response.text);
+    assert_eq!(
+        response.json()["findings"][0]["code"],
+        "talent_search.country_without_place"
+    );
+
+    // A router that knows the postal codes of the tests.
+    let router = app.router_with_masker(Arc::new(CommunityMasker));
+    let placed = search_on(&router, &acme, placed_body()).await;
+    assert_eq!(placed.status, 200, "{}", placed.text);
+    assert_eq!(placed.json()["findings"], json!([]));
+}
+
+#[tokio::test]
+async fn a_postal_code_without_a_radius_searches_the_country_alone() {
+    let (app, acme) = pool_of(0).await;
+    World::attach(
+        app.pool.clone(),
+        acme.id,
+        acme.unit,
+        acme.owner,
+        start_time(),
+    )
+    .profile(Profile {
+        country: Some("US"),
+        ..Profile::default()
+    })
+    .await;
+    let router = app.router_with_masker(Arc::new(CommunityMasker));
+    let located =
+        |location: Value| json!({ "semantic_text": "", "filter": { "location": location } });
+    let alone = search_on(&router, &acme, located(json!({ "country_code": "US" }))).await;
+    assert_eq!(alone.status, 200, "{}", alone.text);
+    assert_eq!(alone.json()["total"], 1, "{}", alone.text);
+    let known = placed_body()["filter"]["location"]["postal_code"].clone();
+
+    for postal_code in [known, json!("00000")] {
+        let response = search_on(
+            &router,
+            &acme,
+            located(json!({ "country_code": "US", "postal_code": postal_code })),
+        )
+        .await;
+
+        assert_eq!(response.status, 200, "{}", response.text);
+        let (body, expected) = (response.json(), alone.json());
+        assert_eq!(body["total"], expected["total"], "{body}");
+        assert_eq!(body["findings"], expected["findings"], "{body}");
+        assert_eq!(
+            body["findings"][0]["code"],
+            "talent_search.country_without_place"
+        );
+    }
+}
+
+#[tokio::test]
+async fn only_a_user_with_the_pii_permission_may_search() {
+    let (app, acme) = pool_of(1).await;
+    let body = json!({ "semantic_text": "engineer", "filter": {} });
+
+    let interviewer = testing::insert_user(
+        &app.pool,
+        acme.id,
+        "interviewer@acme.test",
+        OrgRole::Member,
+        None,
+    )
+    .await;
+    testing::insert_membership(
+        &app.pool,
+        acme.id,
+        interviewer,
+        acme.unit,
+        BusinessUnitRole::Interviewer,
+    )
+    .await;
+    let token = session_for(&app.pool, acme.id, interviewer).await;
+    assert_problem(
+        &search(&app, &acme, &token, body.clone()).await,
+        403,
+        "forbidden",
+    );
+
+    let key = call(
+        &app.router,
+        "POST",
+        "/v1/api-keys",
+        &acme.owner_token,
+        Some(json!({ "name": "CI", "grant": { "role": "admin" } })),
+    )
+    .await;
+    assert_eq!(key.status, 201, "{}", key.text);
+    let key = key.json()["key"].as_str().expect("a key").to_owned();
+    let request = axum::http::Request::post(format!(
+        "/v1/business-units/{}/talent-pool/search",
+        acme.unit.as_uuid()
+    ))
+    .header("authorization", format!("Bearer {key}"))
+    .header("content-type", "application/json")
+    .body(axum::body::Body::from(body.to_string()))
+    .expect("a request");
+    assert_problem(&common::send(&app.router, request).await, 403, "forbidden");
+}
+
+#[tokio::test]
+async fn a_request_is_refused_for_its_fields_and_its_words() {
+    let (app, acme) = pool_of(1).await;
+    let refused = async |body: Value| {
+        let response = search(&app, &acme, &acme.owner_token, body).await;
+        (error_codes(&response), response)
+    };
+
+    let (_, response) = refused(json!({
+        "semantic_text": "x".repeat(501),
+        "limit": 51,
+        "filter": {
+            "experience": { "min_years": 5, "max_years": 1 },
+            "location": { "country_code": "US", "radius": 10 },
+            "contract_types": ["nothing"],
+        },
+    }))
+    .await;
+    let pointers: Vec<String> = response.json()["errors"]
+        .as_array()
+        .expect("errors")
+        .iter()
+        .map(|e| e["pointer"].as_str().expect("a pointer").to_owned())
+        .collect();
+    assert_eq!(
+        pointers,
+        [
+            "/semantic_text",
+            "/limit",
+            "/filter/experience",
+            "/filter/location/radius",
+            "/filter/contract_types/0",
+        ]
+    );
+
+    let (codes, _) = refused(json!({ "semantic_text": " ", "filter": {} })).await;
+    assert_eq!(codes, ["talent_search.empty_query"]);
+
+    let (codes, response) = refused(json!({
+        "semantic_text": "java jane@example.test",
+        "filter": {},
+    }))
+    .await;
+    assert_eq!(codes, ["talent_search.query_holds_identity_key"]);
+    let error = &response.json()["errors"][0];
+    assert_eq!(
+        (&error["key_kind"], &error["start"], &error["end"]),
+        (&json!("email"), &json!(5), &json!(22))
+    );
+    assert!(!response.text.contains("jane@"));
+
+    for text in ["male only", "applicants under 30"] {
+        let (codes, response) = refused(json!({ "semantic_text": text, "filter": {} })).await;
+        assert_eq!(codes, ["talent_search.query_blocked"], "{text}");
+        assert!(response.json()["errors"][0]["rule_id"].is_string());
+    }
+}
+
+#[tokio::test]
+async fn the_sixty_first_search_of_a_minute_is_rate_limited() {
+    let (app, acme) = pool_of(0).await;
+    let body = json!({ "semantic_text": "engineer", "filter": {} });
+    for _ in 0..60 {
+        let response = search(&app, &acme, &acme.owner_token, body.clone()).await;
+        assert_eq!(response.status, 200, "{}", response.text);
+    }
+
+    let response = search(&app, &acme, &acme.owner_token, body).await;
+
+    assert_problem(&response, 429, "rate-limited");
+}
+
+#[tokio::test]
+async fn the_entries_of_a_search_show_their_ranking_settings_and_none_of_its_words() {
+    let (app, acme) = pool_of(1).await;
+    let found = search(
+        &app,
+        &acme,
+        &acme.owner_token,
+        json!({
+            "semantic_text": "engineer canaryword",
+            "filter": { "experience": { "min_years": 1, "max_years": 47 } },
+        }),
+    )
+    .await;
+    assert_eq!(found.status, 200, "{}", found.text);
+    let candidate = found.json()["items"][0]["candidate"]["id"]
+        .as_str()
+        .expect("a candidate")
+        .to_owned();
+
+    let logs = call(
+        &app.router,
+        "GET",
+        "/v1/ai-audit-logs",
+        &acme.owner_token,
+        None,
+    )
+    .await;
+    assert_eq!(logs.status, 200, "{}", logs.text);
+    let entry = &logs.json()["items"][0];
+    let settings = json!({ "kind": "structured", "rrf_k": 60 });
+    assert_eq!(entry["weights"]["talent_search"], settings);
+    assert_eq!(entry["usage_record_id"], Value::Null);
+
+    // The export signs the candidate's resume, so it needs an object store.
+    let files = tempfile::tempdir().expect("temp dir");
+    let router = router_with_files(&app, files.path()).await;
+
+    let staff = call(
+        &router,
+        "POST",
+        &format!(
+            "/v1/business-units/{}/candidates/{candidate}/export",
+            acme.unit.as_uuid()
+        ),
+        &acme.owner_token,
+        None,
+    )
+    .await;
+    let (_, session) = testing::insert_portal_session(
+        &app.pool,
+        acme.id,
+        acme.unit,
+        ats_core::ids::CandidateId::from_uuid(candidate.parse().expect("an id")),
+        "search-export@acme.test",
+        app.clock.now(),
+    )
+    .await;
+    let cookie = session.cookie_value();
+    let me = common::portal::portal_call(&router, "GET", "/v1/portal/me", cookie, None).await;
+    let mut request = common::portal::unbound_portal_request(
+        "GET",
+        "/v1/portal/export",
+        Some(cookie),
+        None,
+        common::PEER,
+    );
+    request.headers_mut().insert(
+        "talvoro-portal-session-reference",
+        me.json()["session_reference"]
+            .as_str()
+            .expect("a reference")
+            .parse()
+            .expect("a header"),
+    );
+    let portal = common::send(&router, request).await;
+
+    for export in [staff, portal] {
+        assert_eq!(export.status, 200, "{}", export.text);
+        let evaluation = &export.json()["ai_evaluations"][0];
+        assert_eq!(evaluation["feature"], "talent.search", "{}", export.text);
+        assert_eq!(evaluation["weights"]["talent_search"], settings);
+        assert!(!export.text.contains("canaryword"));
+        assert!(!export.text.contains("max_years"));
+    }
+}
+
+#[tokio::test]
+async fn an_unset_contact_key_is_null_and_not_masked() {
+    let (app, acme) = pool_of(1).await;
+    let mut tx = app.pool.begin().await.expect("begin");
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .expect("system access");
+    sqlx::query(
+        "UPDATE candidates SET email = NULL, linkedin_url = 'https://www.linkedin.com/in/ana'",
+    )
+    .execute(&mut *tx)
+    .await
+    .expect("a LinkedIn URL only");
+    tx.commit().await.expect("commit");
+
+    let response = search(
+        &app,
+        &acme,
+        &acme.owner_token,
+        json!({ "semantic_text": "engineer", "filter": {} }),
+    )
+    .await;
+
+    assert_eq!(response.status, 200, "{}", response.text);
+    let candidate = &response.json()["items"][0]["candidate"];
+    assert_eq!(candidate["email"], Value::Null);
+    assert_eq!(candidate["phone"], Value::Null);
+    assert_eq!(candidate["linkedin_url"], "https://www.linkedin.com/in/ana");
+    assert_eq!(candidate["masked_fields"], json!([]));
+    assert!(candidate.get("tax_id").is_none());
+}
+
+/// Hides every contact field and where a person lives.
+#[derive(Debug)]
+struct HidesContact;
+
+impl PiiMasker for HidesContact {
+    fn mask(
+        &self,
+        _viewer: Viewer<'_>,
+        _business_unit: BusinessUnitId,
+        field: PiiField,
+        value: &str,
+    ) -> FieldView {
+        match field {
+            PiiField::FullName => FieldView::Visible(value.to_owned()),
+            _ => FieldView::Masked,
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_restricted_viewer_gets_no_contact_no_skills_and_no_distance() {
+    let (app, acme) = pool_of(1).await;
+    let mut tx = app.pool.begin().await.expect("begin");
+    system_access(&mut tx).await;
+    sqlx::query("UPDATE candidates SET linkedin_url = 'https://www.linkedin.com/in/ana'")
+        .execute(&mut *tx)
+        .await
+        .expect("a profile URL");
+    sqlx::query(
+        "UPDATE talent_profiles SET country_code = 'US', latitude = 37.78, longitude = -122.41,
+             location_source = 'candidate'",
+    )
+    .execute(&mut *tx)
+    .await
+    .expect("a place");
+    tx.commit().await.expect("commit");
+    let router = app.router_with_masker(Arc::new(HidesContact));
+
+    let response = search_on(&router, &acme, placed_body()).await;
+
+    assert_eq!(response.status, 200, "{}", response.text);
+    let item = &response.json()["items"][0];
+    assert_eq!(item["candidate"]["email"], Value::Null);
+    assert_eq!(item["candidate"]["linkedin_url"], Value::Null);
+    assert_eq!(item["candidate"]["phone"], Value::Null);
+    assert_eq!(
+        item["candidate"]["masked_fields"],
+        json!(["email", "phone", "linkedin_url"])
+    );
+    let justification = &item["justification"];
+    for member in ["matched_skills", "distance", "preferences"] {
+        assert_eq!(justification[member], Value::Null, "{member}");
+    }
+    assert_eq!(
+        justification["masked_fields"],
+        json!(["matched_skills", "distance", "preferences"])
+    );
+    assert!(!response.text.contains("linkedin.com") && !response.text.contains("@acme.test"));
+}
+
+/// Hides one field and nothing else.
+#[derive(Debug)]
+struct Hides(PiiField);
+
+impl PiiMasker for Hides {
+    fn mask(
+        &self,
+        _viewer: Viewer<'_>,
+        _business_unit: BusinessUnitId,
+        field: PiiField,
+        value: &str,
+    ) -> FieldView {
+        if field == self.0 {
+            FieldView::Masked
+        } else {
+            FieldView::Visible(value.to_owned())
+        }
+    }
+}
+
+#[tokio::test]
+async fn preferences_follow_their_own_field_and_skills_and_distance_the_address() {
+    let (app, acme) = pool_of(1).await;
+    let mut tx = app.pool.begin().await.expect("begin");
+    system_access(&mut tx).await;
+    sqlx::query(
+        "UPDATE talent_profiles SET country_code = 'US', latitude = 37.78, longitude = -122.41,
+             location_source = 'candidate'",
+    )
+    .execute(&mut *tx)
+    .await
+    .expect("a place");
+    tx.commit().await.expect("commit");
+
+    for (field, withheld) in [
+        (PiiField::JobPreferences, vec!["preferences"]),
+        (PiiField::PostalAddress, vec!["matched_skills", "distance"]),
+    ] {
+        let router = app.router_with_masker(Arc::new(Hides(field)));
+
+        let response = search_on(&router, &acme, placed_body()).await;
+
+        assert_eq!(response.status, 200, "{}", response.text);
+        let justification = &response.json()["items"][0]["justification"];
+        for member in ["matched_skills", "distance", "preferences"] {
+            assert_eq!(
+                justification[member].is_null(),
+                withheld.contains(&member),
+                "{field:?} {member}: {justification}"
+            );
+        }
+        assert_eq!(justification["masked_fields"], json!(withheld), "{field:?}");
+    }
+}
+
+fn placed_body() -> Value {
+    json!({
+        "semantic_text": "",
+        "filter": {
+            "location": { "country_code": "US", "postal_code": "94103", "radius": 10 },
+        },
+    })
+}
+
+async fn search_on(router: &Router, acme: &Org, body: Value) -> TestResponse {
+    let uri = format!(
+        "/v1/business-units/{}/talent-pool/search",
+        acme.unit.as_uuid()
+    );
+    call(router, "POST", &uri, &acme.owner_token, Some(body)).await
+}
+
+async fn system_access(tx: &mut Transaction<'_, Postgres>) {
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut **tx)
+        .await
+        .expect("system access");
+}
+
+/// The AI audit rows and the `talent_pool.searched` rows.
+async fn written(app: &AuthApp) -> (i64, i64) {
+    let mut tx = app.pool.begin().await.expect("begin");
+    system_access(&mut tx).await;
+    sqlx::query_as(
+        "SELECT (SELECT count(*) FROM ai_scoring_audit_logs),
+                (SELECT count(*) FROM audit_logs WHERE action = 'talent_pool.searched')",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .expect("counts")
+}
+
+#[tokio::test]
+async fn a_busy_audit_chain_is_a_retryable_503_that_writes_nothing() {
+    let (app, acme) = pool_of(1).await;
+    let body = json!({ "semantic_text": "engineer", "filter": {} });
+    let first = search(&app, &acme, &acme.owner_token, body.clone()).await;
+    assert_eq!(first.status, 200, "{}", first.text);
+    let mut holder = app.pool.begin().await.expect("begin");
+    system_access(&mut holder).await;
+    sqlx::query("SELECT 1 FROM ai_audit_chain_heads FOR UPDATE")
+        .execute(&mut *holder)
+        .await
+        .expect("the chain head");
+
+    let response = search(&app, &acme, &acme.owner_token, body).await;
+
+    assert_problem(&response, 503, "service-unavailable");
+    assert!(response.headers.contains_key("retry-after"));
+    holder.rollback().await.expect("release");
+    assert_eq!(written(&app).await, (1, 1));
+}
+
+/// Waits until `count` backends of this database wait for a lock.
+async fn lock_waiters(app: &AuthApp, count: i64) {
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(&app.pool)
+        .await
+        .expect("activity");
+        if waiting == count {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
+/// A transaction that holds a candidate's row, so the guard of a page waits for it.
+async fn hold(pool: PgPool, candidate: Uuid) -> Transaction<'static, Postgres> {
+    let mut tx = pool.begin().await.expect("begin");
+    system_access(&mut tx).await;
+    sqlx::query("SELECT 1 FROM candidates WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(candidate)
+        .execute(&mut *tx)
+        .await
+        .expect("a lock");
+    tx
+}
+
+async fn withdraw(mut tx: Transaction<'static, Postgres>, candidate: Uuid) {
+    sqlx::query(
+        "INSERT INTO privacy_consents
+         SELECT (jsonb_populate_record(g, jsonb_build_object('id', gen_random_uuid(),
+             'action', 'withdrawn', 'expires_at', NULL,
+             'occurred_at', g.occurred_at + interval '1 second'))).*
+         FROM privacy_consents g WHERE g.candidate_id = $1 AND g.purpose = 'ai_scoring'",
+    )
+    .bind(candidate)
+    .execute(&mut *tx)
+    .await
+    .expect("a withdrawal");
+    tx.commit().await.expect("release");
+}
+
+#[tokio::test]
+async fn three_dropped_attempts_show_nothing_and_keep_the_cursor() {
+    let (app, acme) = pool_of(5).await;
+    let body = json!({ "semantic_text": "", "filter": { "experience": { "max_years": 40 } } });
+    let mut first_body = body.clone();
+    first_body["limit"] = json!(1);
+    let first = search(&app, &acme, &acme.owner_token, first_body).await;
+    let cursor = first.json()["next_cursor"].clone();
+    let shown = first.json()["items"][0]["candidate"]["id"].clone();
+    let mut second_body = body;
+    second_body["cursor"] = cursor;
+    let mut tx = app.pool.begin().await.expect("begin");
+    system_access(&mut tx).await;
+    // The guard locks in ascending order, so each attempt reaches the next of these in turn.
+    let ids: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM candidates WHERE id::text <> $1 ORDER BY id DESC")
+            .bind(shown.as_str().expect("an id"))
+            .fetch_all(&mut *tx)
+            .await
+            .expect("the others");
+    drop(tx);
+
+    let mut held = hold(app.pool.clone(), ids[0]).await;
+    let release = async {
+        for attempt in 0..3 {
+            lock_waiters(&app, 1).await;
+            if attempt == 2 {
+                withdraw(held, ids[attempt]).await;
+                break;
+            }
+            let next = tokio::spawn(hold(app.pool.clone(), ids[attempt + 1]));
+            lock_waiters(&app, 2).await;
+            withdraw(held, ids[attempt]).await;
+            held = next.await.expect("the next lock");
+        }
+    };
+
+    let (response, ()) = tokio::join!(
+        search(&app, &acme, &acme.owner_token, second_body.clone()),
+        release
+    );
+
+    assert_problem(&response, 503, "service-unavailable");
+    assert_eq!(response.headers["retry-after"], "1");
+    for id in &ids {
+        assert!(!response.text.contains(&id.to_string()));
+    }
+    assert!(!response.text.contains("rrf"));
+    assert_eq!(written(&app).await, (1, 1));
+    let retried = search(&app, &acme, &acme.owner_token, second_body).await;
+    assert_eq!(retried.status, 200, "{}", retried.text);
+    assert_eq!(retried.json()["items"][0]["candidate"]["id"], json!(ids[3]));
+}
+
+#[tokio::test]
+async fn a_page_beside_a_bulk_move_does_not_deadlock() {
+    let (app, acme) = pool_of(2).await;
+    let mut tx = app.pool.begin().await.expect("begin");
+    system_access(&mut tx).await;
+    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM candidates ORDER BY id")
+        .fetch_all(&mut *tx)
+        .await
+        .expect("the candidates");
+    drop(tx);
+    // As a bulk move does (ADR 0008 section 3): `FOR UPDATE`, ascending.
+    let mut mover = app.pool.begin().await.expect("begin");
+    system_access(&mut mover).await;
+    let lock = "SELECT 1 FROM candidates WHERE id = $1 FOR UPDATE";
+    sqlx::query(lock)
+        .bind(ids[0])
+        .execute(&mut *mover)
+        .await
+        .expect("the lower");
+    let advance = async {
+        lock_waiters(&app, 1).await;
+        sqlx::query(lock)
+            .bind(ids[1])
+            .execute(&mut *mover)
+            .await
+            .expect("the higher, with no deadlock");
+        mover.commit().await.expect("commit");
+    };
+
+    let (response, ()) = tokio::join!(
+        search(
+            &app,
+            &acme,
+            &acme.owner_token,
+            json!({ "semantic_text": "engineer", "filter": {} })
+        ),
+        advance
+    );
+
+    assert_eq!(response.status, 200, "{}", response.text);
+    assert_eq!(response.json()["total"], 2);
+}

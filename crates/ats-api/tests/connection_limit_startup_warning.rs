@@ -19,6 +19,9 @@ async fn warnings_with(test_db: &TestDatabase, api_connections: u32) -> Vec<Stri
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
+        "TALENT_SEARCH_CURSOR_KEY" => {
+            Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
+        }
         "DATABASE_URL" => Some(test_db.url()),
         "VEYTOR_MIGRATE_ON_START" => Some("true".to_owned()),
         _ => None,

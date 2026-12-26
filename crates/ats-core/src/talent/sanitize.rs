@@ -121,8 +121,8 @@ pub fn profile(parse: &ParsedProfile, source_text: &str, received: Month) -> Pro
 
 /// An email address or a LinkedIn profile URL written in a text, and the parts of it that must
 /// not be indexed on their own.
-struct Contact {
-    range: Range<usize>,
+pub(super) struct Contact {
+    pub(super) range: Range<usize>,
     fragments: Vec<String>,
 }
 
@@ -157,7 +157,7 @@ fn in_handle(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '-' | '_' | '%')
 }
 
-fn linkedin_urls(text: &str) -> Vec<Contact> {
+pub(super) fn linkedin_urls(text: &str) -> Vec<Contact> {
     const HOST: &str = "linkedin.com/";
     let lower = text.to_ascii_lowercase();
     let mut found = Vec::new();
@@ -209,7 +209,7 @@ fn linkedin_urls(text: &str) -> Vec<Contact> {
     found
 }
 
-fn emails(text: &str) -> Vec<Contact> {
+pub(super) fn emails(text: &str) -> Vec<Contact> {
     let mut found = Vec::new();
     for (at, _) in text.match_indices('@') {
         let from = trailing_start(&text[..at], |c| c.is_alphanumeric() || "._%+-".contains(c));

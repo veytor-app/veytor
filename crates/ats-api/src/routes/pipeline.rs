@@ -1250,7 +1250,7 @@ fn bulk_move_error(error: ApplicationError, lock_timeout: std::time::Duration) -
 #[utoipa::path(
     post, path = "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage", tag = "pipeline",
     operation_id = "movePipelineApplication",
-    description = "Move one application. Requires applications.manage.",
+    description = "Move one application. Requires applications.manage. An API key never moves an application into or out of a stage of category rejected or hired: 422 validation-failed, code gate-required.",
     params(("business_unit_id" = String, Path, format = "uuid"), ("application_id" = String, Path, format = "uuid")),
     request_body = MovePipelineApplication,
     responses(
@@ -1261,7 +1261,7 @@ fn bulk_move_error(error: ApplicationError, lock_timeout: std::time::Duration) -
         (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "stage-conflict with current_stage_id, or pipeline-conflict.", body = PipelineMoveConflict, content_type = "application/problem+json"),
         (status = 410, description = "Candidate anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "The target belongs to a different job or equals the source stage.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "The target belongs to a different job or equals the source stage, or gate-required: an API key named a rejected or hired stage.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -1283,13 +1283,55 @@ pub async fn move_pipeline_application(
         .map(Json)
 }
 
-/// Whether a move may enter a stage of category `rejected` or `hired`.
+/// Whether the route lets a move enter or leave a stage of category `rejected` or `hired`. An
+/// API key never may, whatever the route says (pipeline spec §7.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DecisionStages {
-    /// The REST route: the person decides.
+    /// The REST route: a person with a session decides.
     Open,
     /// `/mcp`, with a key or from the playground (MCP spec §6.3): the person decides in Veytor.
     Closed,
+}
+
+/// `422 gate-required` when the move goes into or out of a decision stage, with one error for the
+/// destination and one for each pointer of `from`. The move itself refuses a `from` stage that is
+/// no longer the current one, under the application's row lock, so the named stages are enough.
+async fn refuse_decision_stages(
+    tx: &mut TenantTx,
+    state: &AppState,
+    unit: BusinessUnitId,
+    to: Uuid,
+    from: &[(String, Uuid)],
+) -> Result<(), ApiError> {
+    let stages: Vec<Uuid> = std::iter::once(to)
+        .chain(from.iter().map(|(_, stage)| *stage))
+        .collect();
+    let decided = repo::applications::decision_stages(tx, unit, &stages)
+        .await
+        .map_err(|error| database_error(error, state.lock_timeout))?;
+    if decided.is_empty() {
+        return Ok(());
+    }
+    let into = decided.contains(&to).then(|| {
+        FieldError::with_code(
+            "/to_stage_id",
+            "gate-required",
+            "Only a person in Veytor moves an application into this stage.",
+        )
+    });
+    let out_of = from
+        .iter()
+        .filter(|(_, stage)| decided.contains(stage))
+        .map(|(pointer, _)| {
+            FieldError::with_code(
+                pointer.clone(),
+                "gate-required",
+                "Only a person in Veytor moves an application out of this stage.",
+            )
+        });
+    Err(ApiError::Validation(
+        into.into_iter().chain(out_of).collect(),
+    ))
 }
 
 /// The single move, for the REST route and `ats_move_application_stage` (ADR 0020 B2).
@@ -1308,23 +1350,17 @@ pub(crate) async fn move_one(
     let queue = state.stage_entry_queue().await?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let to_stage = PipelineStageId::from_uuid(request.to_stage_id);
-    if decisions == DecisionStages::Closed
-        && repo::applications::is_decision_stage(&mut tx, unit, to_stage)
-            .await
-            .map_err(|error| database_error(error, state.lock_timeout))?
-    {
-        return Err(ApiError::Validation(vec![FieldError::with_code(
-            "/to_stage_id",
-            "gate-required",
-            "Only a person in Veytor moves an application into this stage.",
-        )]));
+    let from_stage = PipelineStageId::from_uuid(request.from_stage_id);
+    if decisions == DecisionStages::Closed || scope.ctx.is_api_key() {
+        let from = [("/from_stage_id".to_owned(), request.from_stage_id)];
+        refuse_decision_stages(&mut tx, state, unit, request.to_stage_id, &from).await?;
     }
     let input = Move {
         job: None,
         to_stage,
         items: vec![MoveItem {
             application,
-            from_stage: PipelineStageId::from_uuid(request.from_stage_id),
+            from_stage,
             expected_revision: request.expected_revision,
         }],
         moved_by: created_by(&scope.ctx),
@@ -1351,7 +1387,7 @@ pub(crate) async fn move_one(
 #[utoipa::path(
     post, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications/move-stage", tag = "pipeline",
     operation_id = "movePipelineApplications",
-    description = "Move applications in one transaction. Requires applications.manage.",
+    description = "Move applications in one transaction. Requires applications.manage. An API key never moves an application into or out of a stage of category rejected or hired: 422 validation-failed, code gate-required. One such item refuses the whole request.",
     params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid")),
     request_body = MovePipelineApplications,
     responses(
@@ -1362,7 +1398,7 @@ pub(crate) async fn move_one(
         (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "stage-conflict with each stale application_id and current_stage_id, or pipeline-conflict.", body = BulkPipelineMoveConflict, content_type = "application/problem+json"),
         (status = 410, description = "Candidate anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Invalid or duplicate items, or a target or application from another job.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid or duplicate items, a target or application from another job, or gate-required: an API key named a rejected or hired stage.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -1381,6 +1417,15 @@ pub async fn move_pipeline_applications(
         .require_in(unit, UnitPermission::ApplicationsManage)?;
     let queue = state.stage_entry_queue().await?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    if scope.ctx.is_api_key() {
+        let from: Vec<(String, Uuid)> = request
+            .items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| (format!("/items/{index}/from_stage_id"), item.from_stage_id))
+            .collect();
+        refuse_decision_stages(&mut tx, &state, unit, request.to_stage_id, &from).await?;
+    }
     let input = Move {
         job: Some(job),
         to_stage: PipelineStageId::from_uuid(request.to_stage_id),

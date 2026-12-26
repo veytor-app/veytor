@@ -10,6 +10,7 @@ pub mod career_site;
 pub mod config;
 pub mod config_version;
 pub mod country_packs;
+pub mod cursor;
 pub mod db;
 pub mod email;
 pub mod extensions;

@@ -228,7 +228,7 @@ async fn providers_clear_personal_data_and_keep_the_counted_records() {
     use ats_core::ai::{FakeProvider, ManualClock};
     use ats_core::auth::OrgRole;
     use ats_core::country_packs::Purpose;
-    use ats_core::portal::sessions;
+    use ats_core::portal::{email_intents, sessions};
     use ats_core::privacy::audit::Actor;
     use ats_core::privacy::consents::ConsentAction;
     use ats_core::privacy::registry::CandidateRef;
@@ -312,6 +312,9 @@ async fn providers_clear_personal_data_and_keep_the_counted_records() {
         .await
         .unwrap()
         .unwrap();
+    email_intents::expect_confirmation(&mut tx, request_id, unit, id, at)
+        .await
+        .unwrap();
     for provider in PROVIDERS {
         assert!(
             provider
@@ -322,6 +325,11 @@ async fn providers_clear_personal_data_and_keep_the_counted_records() {
         );
     }
     tx.commit().await.unwrap();
+    assert!(
+        testing::snapshot(&pool, "portal_email_intents")
+            .await
+            .is_empty()
+    );
 
     let mut tx = testing::tenant_tx(&pool, org).await;
     let candidate = repo::candidates::get(&mut tx, unit, id)

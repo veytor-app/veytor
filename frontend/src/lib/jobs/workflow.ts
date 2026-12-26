@@ -1,6 +1,6 @@
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
 
-import { apiClient, isApiError } from "../api-client";
+import { apiClient, isApiError, isWriteOutcomeUnknown } from "../api-client";
 import type { components } from "../api-types.gen";
 import { bindToIdentity } from "../session";
 import { JOB_STATE_CONFLICT_TYPE, JOBS_QUERY_KEY, jobQueryOptions, refreshJob } from "./api";
@@ -71,7 +71,7 @@ export async function transitionJob(
       await sameIdentity(() => queryClient.invalidateQueries({ queryKey: jobKey }));
     }
     // A conflict or lost response can mean another state is already committed on the server.
-    if (isApiError(error) && (error.type === JOB_STATE_CONFLICT_TYPE || error.status === 0 || error.status >= 500)) {
+    if (isApiError(error) && (error.type === JOB_STATE_CONFLICT_TYPE || isWriteOutcomeUnknown(error))) {
       await sameIdentity(() =>
         Promise.all([
           queryClient.invalidateQueries({ queryKey: jobKey }),

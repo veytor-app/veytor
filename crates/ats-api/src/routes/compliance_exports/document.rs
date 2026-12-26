@@ -201,10 +201,14 @@ pub struct ComplianceAiAuditEntry {
     pub model: String,
     pub prompt_version: String,
     pub weights: Vec<CriterionWeight>,
+    /// The ranking settings of a talent pool entry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub talent_search: Option<crate::routes::ai_audit_logs::TalentSearchWeightsBody>,
     /// A keyed digest for comparison only. The verifier cannot recompute it from stored data.
     pub input_digest_comparison_only: String,
     pub payload_digest: String,
-    /// Null on a score computed from stored embeddings.
+    /// Null on a score computed from stored embeddings and on a `talent.search` entry.
     #[schema(required = true, value_type = Option<String>, format = "uuid")]
     pub usage_record_id: Option<Uuid>,
     #[schema(required = true)]

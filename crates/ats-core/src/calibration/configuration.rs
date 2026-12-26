@@ -220,6 +220,7 @@ pub async fn rescore_organization(
                     organization_id: input.organization_id,
                     business_unit_id: unit_id,
                     application_id: subject.application,
+                    in_bulk: true,
                 };
                 let key = format!("{}:{digest}", subject.application);
                 jobs.queue

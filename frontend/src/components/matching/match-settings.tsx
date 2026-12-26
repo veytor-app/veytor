@@ -103,8 +103,7 @@ export function MatchSettingsPanel({
       clearEdit();
     },
     onError: async (error, sent) => {
-      // A `408` can follow a save that was stored, as in the visibility save.
-      const unknown = isCandidateWriteOutcomeUnknown(error) || (isApiError(error) && error.status === 408);
+      const unknown = isCandidateWriteOutcomeUnknown(error);
       const refused = isApiError(error) && error.type === MATCH_SETTINGS_CHANGED;
       // Offline after a lost answer, the same error is thrown again and nothing left: the earlier send stays.
       // A refusal keeps it too: it says nothing about the earlier save, which only a read can settle.

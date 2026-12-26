@@ -9,6 +9,7 @@ use ats_core::auth::OrgRole;
 use ats_core::auth::password::PasswordHasher;
 use ats_core::auth::permissions::BusinessUnitRole;
 use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId, UserId};
+use ats_core::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use ats_core::testing;
 use ats_core::testing::pipeline::PipelineApplicationFixture;
 use proptest::prelude::*;
@@ -185,6 +186,61 @@ async fn the_dossier_is_what_rest_reads_and_leaves_one_audit_row() {
     assert_eq!(rows[0]["actor"], acme.actor());
 }
 
+#[tokio::test]
+async fn the_dossier_reads_the_candidate_and_the_applications_in_one_snapshot() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme-snapshot").await;
+    let fixture = acme.application(&app, "ada@example.com").await;
+    let candidate = fixture.candidate_id.as_uuid();
+    let before = acme
+        .get(&app, &format!("/candidates/{candidate}/applications"))
+        .await;
+    // Stops the tool between its two reads: only the second one reads `applications`.
+    let mut holder = testing::tenant_tx(&app.pool, acme.id).await;
+    testing::execute_plain(
+        &mut holder,
+        "LOCK TABLE applications IN ACCESS EXCLUSIVE MODE",
+    )
+    .await;
+    let pid = testing::backend_pid(&mut holder).await;
+
+    let pool = app.pool.clone();
+    let entry = NewAuditEntry {
+        business_unit_id: Some(acme.unit),
+        actor: Actor::System,
+        subject: Subject::Candidate(fixture.candidate_id),
+        event: AuditEvent::CandidateDossierRead {
+            sections: Vec::new(),
+        },
+        trace_id: None,
+        occurred_at: ats_core::ai::Clock::now(app.clock.as_ref()),
+    };
+    let change = async move {
+        testing::until_waiters_on(&pool, pid, 1).await;
+        testing::execute_plain(
+            &mut holder,
+            "UPDATE applications SET revision = revision + 1",
+        )
+        .await;
+        // Neither another append nor a change of the unit the row points at fails the tool's.
+        testing::execute_plain(&mut holder, "UPDATE business_units SET name = 'Renamed'").await;
+        ats_core::repo::audit_logs::append(&mut holder, &entry)
+            .await
+            .unwrap();
+        holder.commit().await.unwrap();
+    };
+    let arguments = acme.dossier(fixture.candidate_id);
+    let (result, ()) = tokio::join!(tool(&app, &acme.key, DOSSIER, arguments), change);
+
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(result["structuredContent"]["applications"], before);
+    let after = acme
+        .get(&app, &format!("/candidates/{candidate}/applications"))
+        .await;
+    assert_ne!(after, before, "the change committed");
+    assert_eq!(audit_rows(&app, "candidate.dossier_read").await.len(), 2);
+}
+
 /// A masker like the Enterprise one for an external-client reviewer: only the name is visible.
 #[derive(Debug)]
 struct MaskEveryKey;
@@ -290,17 +346,18 @@ async fn a_move_answers_the_rest_application_and_the_rest_errors() {
 }
 
 #[tokio::test]
-async fn no_key_and_no_playground_call_moves_into_a_rejected_or_hired_stage() {
+async fn no_key_and_no_playground_call_moves_into_or_out_of_a_rejected_or_hired_stage() {
     let app = AuthApp::new().await;
     let acme = org(&app, "acme-gated").await;
     for (number, category) in ["rejected", "hired"].into_iter().enumerate() {
         let fixture = acme
             .application(&app, &format!("ada{number}@example.com"))
             .await;
-        let (id, job, applied) = (
+        let (id, job, applied, interview) = (
             fixture.application_id,
             fixture.job_id,
             fixture.applied_stage_id,
+            fixture.interview_stage_id,
         );
         let target = acme.stage(&app, job, category).await;
         let revision = acme.card(&app, id).await["revision"].clone();
@@ -333,6 +390,46 @@ async fn no_key_and_no_playground_call_moves_into_a_rejected_or_hired_stage() {
         let uri = acme.path(&format!("/applications/{id}/move-stage"));
         let body = json!({
             "from_stage_id": applied, "to_stage_id": target, "expected_revision": revision,
+        });
+        let response = call(&app.router, "POST", &uri, &acme.session, Some(body)).await;
+        assert_eq!(response.status, 200, "{category} {}", response.text);
+
+        // Moving the application back out would undo that person's decision.
+        let before = acme.card(&app, id).await;
+        // A request that still names the active stage it left is stale, not refused at a gate.
+        let stale = acme.movement(id, applied, interview, &before["revision"]);
+        let result = tool(&app, &acme.key, MOVE, stale).await;
+        let problem = &result["structuredContent"];
+        assert_eq!(problem["status"], 409, "{category} {result}");
+        assert_eq!(
+            problem["type"], "urn:talvoro:problem:stage-conflict",
+            "{result}"
+        );
+        assert_eq!(acme.card(&app, id).await, before);
+
+        let arguments = acme.movement(id, target, applied, &before["revision"]);
+        let body = message(
+            "tools/call",
+            json!({ "name": MOVE, "arguments": arguments }),
+        );
+        let session = with_session(&app, &acme.session, &body).await.json();
+        for result in [
+            tool(&app, &acme.key, MOVE, arguments.clone()).await,
+            session["result"].clone(),
+        ] {
+            let problem = &result["structuredContent"];
+            assert_eq!(problem["status"], 422, "{category} {result}");
+            assert_eq!(
+                problem["errors"][0]["pointer"], "/from_stage_id",
+                "{result}"
+            );
+            assert_eq!(problem["errors"][0]["code"], "gate-required", "{result}");
+        }
+        assert_eq!(acme.card(&app, id).await, before);
+
+        let body = json!({
+            "from_stage_id": target, "to_stage_id": applied,
+            "expected_revision": before["revision"],
         });
         let response = call(&app.router, "POST", &uri, &acme.session, Some(body)).await;
         assert_eq!(response.status, 200, "{category} {}", response.text);

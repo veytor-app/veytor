@@ -104,18 +104,29 @@ export function mayApproveOffers(member: Pick<Schema["MemberBody"], "access">): 
   return member.access === "organization" || member.access === "hiring_manager";
 }
 
+/** Offline, a write sends nothing: a request without a response reads as an unknown outcome. */
+function offline() {
+  return onlineManager.isOnline() ? undefined : Promise.reject(new Error("Offline: nothing was sent"));
+}
+
 export function createOffer(unit: string, application: string, opening: string) {
-  return apiClient.POST("/v1/business-units/{business_unit_id}/applications/{application_id}/offers", {
-    params: { path: { business_unit_id: unit, application_id: application } },
-    body: { job_opening_id: opening },
-  });
+  return (
+    offline() ??
+    apiClient.POST("/v1/business-units/{business_unit_id}/applications/{application_id}/offers", {
+      params: { path: { business_unit_id: unit, application_id: application } },
+      body: { job_opening_id: opening },
+    })
+  );
 }
 
 export function updateOffer(unit: string, offer: string, body: OfferFields) {
-  return apiClient.PATCH("/v1/business-units/{business_unit_id}/offers/{offer_id}", {
-    params: { path: { business_unit_id: unit, offer_id: offer } },
-    body,
-  });
+  return (
+    offline() ??
+    apiClient.PATCH("/v1/business-units/{business_unit_id}/offers/{offer_id}", {
+      params: { path: { business_unit_id: unit, offer_id: offer } },
+      body,
+    })
+  );
 }
 
 export type OfferAction =
@@ -128,8 +139,8 @@ export function runOfferAction(
   offer: Pick<Offer, "id" | "revision">,
   request: OfferAction,
 ): Promise<Offer | Schema["SharedOffer"]> {
-  // Offline, send nothing: a request without a response reads as an unknown outcome.
-  if (!onlineManager.isOnline()) return Promise.reject(new Error("Offline: nothing was sent"));
+  const refused = offline();
+  if (refused) return refused;
   const params = { path: { business_unit_id: unit, offer_id: offer.id } };
   switch (request.action) {
     case "approve":

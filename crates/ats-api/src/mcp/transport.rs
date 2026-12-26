@@ -35,9 +35,9 @@ const VERSIONS: [&str; 2] = ["2025-06-18", "2025-11-25"];
 const VERSION_HEADER: &str = "mcp-protocol-version";
 /// The largest body of `/mcp`.
 const MAX_BODY_BYTES: usize = 1024 * 1024;
-const INSTRUCTIONS: &str = "Tools of the Veytor applicant tracking system: \
-    ats_list_open_jobs and ats_create_job_draft. You act as the person whose key you use. A \
-    decision at a human gate is recorded as that person, so only the person makes it.";
+const INSTRUCTIONS: &str = "Tools of the Veytor applicant tracking system. You act as the \
+    person whose key you use. A decision at a human gate is recorded as that person, so only the \
+    person makes it.";
 
 /// A JSON-RPC 2.0 message from the client.
 #[derive(Deserialize, ToSchema)]

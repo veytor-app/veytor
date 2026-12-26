@@ -718,11 +718,18 @@ async fn run_startup_order(first: u32, second: u32) {
     let (candidate, grant) =
         candidate_with_grant(&pool, org, unit, 2, "mixed@startup.test", at).await;
 
-    install_notice_minimums(&pool, &[(us(), Purpose::AiScoring, first)])
-        .await
-        .expect("the first process starts");
-    if first <= 2 {
-        assert!(
+    for (version, stored) in [(first, first), (second, first.max(second))] {
+        install_notice_minimums(&pool, &[(us(), Purpose::AiScoring, version)])
+            .await
+            .expect("a process starts");
+        let step = format!("{first} then {second}, after installing {version}");
+        assert_eq!(
+            stored_minimum(&pool, us(), Purpose::AiScoring).await,
+            i32::try_from(stored).ok(),
+            "{step}"
+        );
+        let accepted = stored <= 2;
+        assert_eq!(
             sql_active(
                 &pool,
                 org,
@@ -733,36 +740,17 @@ async fn run_startup_order(first: u32, second: u32) {
                 at
             )
             .await,
-            "a minimum of {first} accepts a version-2 grant"
+            accepted,
+            "{step}: the predicate on a version-2 grant"
+        );
+        assert_eq!(
+            guard_active(&pool, org, unit, candidate, Purpose::AiScoring, at)
+                .await
+                .is_ok(),
+            accepted,
+            "{step}: the guard on a version-2 grant"
         );
     }
-    install_notice_minimums(&pool, &[(us(), Purpose::AiScoring, second)])
-        .await
-        .expect("the second process starts");
-    assert_eq!(
-        stored_minimum(&pool, us(), Purpose::AiScoring).await,
-        Some(3),
-        "{first} then {second}"
-    );
-    assert!(
-        !sql_active(
-            &pool,
-            org,
-            unit,
-            candidate,
-            Purpose::AiScoring,
-            Some(grant),
-            at
-        )
-        .await,
-        "{first} then {second}: the predicate rejects version 2"
-    );
-    assert!(
-        guard_active(&pool, org, unit, candidate, Purpose::AiScoring, at)
-            .await
-            .is_err(),
-        "{first} then {second}: the guard rejects version 2"
-    );
 }
 
 #[tokio::test]

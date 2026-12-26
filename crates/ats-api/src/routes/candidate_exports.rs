@@ -629,7 +629,7 @@ pub(crate) fn export_context<'a>(
         (status = 403, description = "The request comes from another site (`Sec-Fetch-Site` or `Origin`); or Identity Check Required: the session was opened by a phone code, which never exports directly.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Portal Session Changed: the reference belongs to a different session.", body = ProblemDetails, content_type = "application/problem+json", headers(("Cache-Control" = String, description = "private, no-store"))),
         (status = 422, description = "Validation Failed: the session reference header is missing or empty.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable. For `service-unavailable` the candidate's record stayed locked by another change, or too many portal requests are in progress: nothing was done; retry the request. For `outcome-unknown` the connection was lost while saving: the export may be recorded. Do not repeat the request blindly; read the requests (`GET /v1/portal/me`) first.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn portal_export(
@@ -672,7 +672,8 @@ pub async fn portal_export(
     )
     .await
     .map_err(portal_export_error)?;
-    tx.commit().await?;
+    // A retry would record a second export, so a lost acknowledgment is not "try again".
+    tx.commit().await.map_err(ApiError::commit_failed)?;
     attachment(
         ExportStream {
             state,
@@ -737,6 +738,7 @@ pub struct StaffExportRequest {
         (status = 404, description = "The unit or candidate was not found.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 410, description = "The candidate's personal data has been erased.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed: `share_grant_id` is not a share of this candidate under their current contact. Nothing was written.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable. For `service-unavailable` the candidate's record stayed locked by another change: nothing was done; retry the request. For `outcome-unknown` the connection was lost while saving: the export may be recorded. Do not repeat the request blindly; read the privacy request register first.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn staff_export(
@@ -822,7 +824,7 @@ pub async fn staff_export(
         ExportError::Forbidden => ApiError::Forbidden,
         ExportError::Privacy(PrivacyError::Database(error)) => error.into(),
     })?;
-    tx.commit().await?;
+    tx.commit().await.map_err(ApiError::commit_failed)?;
     attachment(
         ExportStream {
             state,

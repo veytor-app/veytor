@@ -4,12 +4,15 @@
 mod common;
 #[path = "common/inbound_email.rs"]
 mod mail;
+#[path = "common/staff_admission.rs"]
+mod staff_admission;
 #[path = "common/fast_apply.rs"]
 mod support;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ats_api::app::InboundEmailSettings;
 use ats_core::ai::Clock as _;
 use ats_core::auth::sessions::{self, SessionToken};
 use ats_core::extensions::pii::{FieldView, PiiField, PiiMasker, Viewer};
@@ -35,7 +38,7 @@ use common::{PEER, call, from_peer, send};
 use mail::{
     AUTHSERV, Who, fixture, fixture_with_limit, fixture_with_outbox, message, ok, pass, verified,
 };
-use support::{Fixture, assert_field};
+use support::{Fixture, assert_field, fixture_built};
 
 #[derive(Debug)]
 struct HidesContact;
@@ -1303,4 +1306,30 @@ async fn a_delivery_a_retention_change_a_scoring_commit_and_a_close_all_finish()
     assert_eq!(close.status, 200, "{}", close.text);
     assert_eq!(delivery.status, 409, "{}", delivery.text);
     assert_eq!(f.count("candidates").await, 1);
+}
+
+#[tokio::test]
+async fn an_inbound_email_takes_its_turn_behind_public_applications() {
+    let mut admission = None;
+    let f = fixture_built(ats_core::extensions::Extensions::community(), |state| {
+        admission = Some(state.upload_admission());
+        state.with_inbound_email(InboundEmailSettings {
+            authserv_id: Some(AUTHSERV.into()),
+            new_candidates_per_hour: 100,
+        })
+    })
+    .await;
+    let relay = f.key("relay", true).await;
+    let uri = format!("{}/inbound-email?job_id={}", f.unit_path(), f.job);
+    let request = || {
+        let builder = Request::builder()
+            .method("POST")
+            .uri(&uri)
+            .header("content-type", "message/rfc822")
+            .header("authorization", format!("Bearer {relay}"));
+        let body = Body::from(verified("ana@example.com", "1@x"));
+        from_peer(builder.body(body).unwrap(), PEER)
+    };
+
+    staff_admission::assert_takes_its_turn(&f, &admission.unwrap(), request, 201).await;
 }

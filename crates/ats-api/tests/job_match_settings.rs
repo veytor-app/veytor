@@ -4,6 +4,8 @@
 mod common;
 #[path = "job_match_settings/job_gate.rs"]
 mod job_gate;
+#[path = "job_match_settings/recovery_gaps.rs"]
+mod recovery_gaps;
 #[path = "job_match_settings/rescore_absorb.rs"]
 mod rescore_absorb;
 #[path = "job_match_settings/rescore_races.rs"]
@@ -326,6 +328,7 @@ impl Scored {
                 organization_id: org.as_uuid(),
                 business_unit_id: unit.as_uuid(),
                 application_id: row["id"].as_str().unwrap().parse().unwrap(),
+                in_bulk: false,
             })
             .await
             .expect("the job");
@@ -460,6 +463,7 @@ async fn a_save_scores_the_job_again_from_the_stored_vectors() {
                 organization_id: task.organization_id,
                 business_unit_id: task.business_unit_id,
                 application_id: row["application_id"].as_str().unwrap().parse().unwrap(),
+                in_bulk: false,
             })
             .await
             .expect("the re-score");
@@ -802,7 +806,10 @@ async fn a_recovery_enqueues_the_same_evidence_three_times_then_gives_up() {
         let due = f.due().await;
         assert_eq!(due.len(), 1, "pass {pass}");
         recover(&f.jobs, due[0]).await.expect("the pass");
-        assert_eq!(f.queue.take_evaluations().len(), 2, "pass {pass}");
+        let asked = f.queue.take_evaluations();
+        assert_eq!(asked.len(), 2, "pass {pass}");
+        // A board learns of no score of a pass over a whole job.
+        assert!(asked.iter().all(|one| one.in_bulk), "pass {pass}");
         assert_eq!(f.run_row().await["outstanding_count"], 2);
     }
     // No task of the third attempt is live, so that pass gave the run up.
@@ -1026,6 +1033,7 @@ async fn an_evaluation_commit_a_settings_save_and_a_move_finish_together() {
         organization_id: task.organization_id,
         business_unit_id: task.business_unit_id,
         application_id: application,
+        in_bulk: false,
     };
     let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
     f.fake.script_embed(EmbedStep::Gated {
