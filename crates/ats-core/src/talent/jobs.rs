@@ -46,9 +46,24 @@ const MAX_DISCARDS: u8 = 3;
 /// The candidates one backfill batch enqueues, and the shortest pause before the next one.
 pub const BACKFILL_BATCH: i64 = 200;
 pub const BACKFILL_DELAY: Duration = Duration::from_secs(30);
-/// The most a refresh the rate limit refused waits beyond `retry_after`, at random, so refused
-/// refreshes do not all come back in the same second.
+/// The most a refresh the rate limit refused the first time waits beyond `retry_after`, at random,
+/// so refused refreshes do not all come back in the same second. It doubles with each refusal, up
+/// to [`RATE_RETRY_MAX`], so that many of them spread out and leave calls to parsing and scoring.
 const RATE_RETRY_JITTER: Duration = Duration::from_secs(60);
+const RATE_RETRY_MAX: Duration = Duration::from_secs(3600);
+/// The most the random part is after `refused` earlier refusals.
+fn rate_retry_window(refused: u8) -> Duration {
+    let doubled = 2_u32.saturating_pow(u32::from(refused));
+    RATE_RETRY_JITTER
+        .saturating_mul(doubled)
+        .min(RATE_RETRY_MAX)
+}
+
+fn rate_retry_delay(retry_after: Duration, refused: u8, random: u128) -> Duration {
+    let jitter = random % rate_retry_window(refused).as_micros();
+    retry_after + Duration::from_micros(jitter as u64)
+}
+
 /// A backfill that enqueued nothing for this long has lost its task and is started again.
 const BACKFILL_STALE: Duration = Duration::from_secs(24 * 3600);
 /// How long a provider call may take before another refresh may make it again.
@@ -776,9 +791,12 @@ impl TalentJobs {
             record(&mut tx, unit, candidate, event, now).await?;
         }
         if let Answer::RateLimited(retry_after) = answer {
-            let jitter = Uuid::new_v4().as_u128() % RATE_RETRY_JITTER.as_micros();
-            let delay = *retry_after + Duration::from_micros(jitter as u64);
-            queue::enqueue(tx.conn(), REFRESH_QUEUE, &input, delay).await?;
+            let delay = rate_retry_delay(*retry_after, input.refused, Uuid::new_v4().as_u128());
+            let next = RefreshInput {
+                refused: input.refused.saturating_add(1),
+                ..input
+            };
+            queue::enqueue(tx.conn(), REFRESH_QUEUE, &next, delay).await?;
         }
         if let Answer::Embedded(embeddings, digest) = answer {
             store_embedding(
@@ -899,10 +917,17 @@ impl TalentJobs {
 
     /// One batch of a backfill: a refresh for each of the next candidates in the pool with a
     /// succeeded parse, then the next batch, or the version on the marker. A batch that is not
-    /// the one the marker expects changes nothing.
+    /// the one the marker expects changes nothing. A batch of a newer [`INDEX_VERSION`] than this
+    /// process's, met in a rolling deployment, is enqueued again for a process that has it: this
+    /// one would build profiles of the old version under the new version's marker.
     pub async fn backfill(&self, input: BackfillInput) -> Result<(), Retry> {
         let organization = OrganizationId::from_uuid(input.organization_id);
         let mut tx = self.begin(organization).await?;
+        if input.index_version > INDEX_VERSION {
+            queue::enqueue(tx.conn(), BACKFILL_QUEUE, &input, BACKFILL_DELAY).await?;
+            tx.commit().await?;
+            return Ok(());
+        }
         let state = sqlx::query(
             "SELECT index_version, claimed_version, cursor FROM talent_index_state
              WHERE organization_id = $1 FOR UPDATE",
@@ -952,6 +977,7 @@ impl TalentJobs {
                 business_unit_id: row.try_get("business_unit_id")?,
                 candidate_id: candidate,
                 attempt: 0,
+                refused: 0,
             };
             queue::enqueue(tx.conn(), REFRESH_QUEUE, &refresh, spread).await?;
             spread += pace.unwrap_or_default();
@@ -986,13 +1012,14 @@ impl TalentJobs {
         Ok(())
     }
 
-    /// The daily sweep: one repair for every organization that has profiles, and the backfills
-    /// that are still owed.
+    /// The daily sweep: one repair for every organization that has profiles, cached query
+    /// embeddings or claims, and the backfills that are still owed.
     pub async fn sweep(&self) -> Result<(), Retry> {
         let mut tx = SystemTx::begin(&self.pool).await?;
         let organizations: Vec<Uuid> = sqlx::query_scalar(
             "SELECT DISTINCT organization_id FROM talent_profiles
-             UNION SELECT organization_id FROM talent_query_embeddings",
+             UNION SELECT organization_id FROM talent_query_embeddings
+             UNION SELECT organization_id FROM talent_refresh_claims",
         )
         .fetch_all(tx.conn())
         .await?;
@@ -1005,9 +1032,9 @@ impl TalentJobs {
         Ok(())
     }
 
-    /// One organization's repair: refreshes the profiles that miss an embedding of the current
-    /// configuration, drops unused query embeddings, and purges the profiles whose candidate no
-    /// longer satisfies the consent predicate.
+    /// One organization's repair: refreshes the profiles of an older [`INDEX_VERSION`] or that
+    /// miss an embedding of the current configuration, drops unused query embeddings and expired
+    /// claims, and purges the profiles whose candidate no longer satisfies the consent predicate.
     pub async fn maintain(&self, input: MaintainInput) -> Result<(), Retry> {
         let organization = OrganizationId::from_uuid(input.organization_id);
         let now = self.clock.now().as_microsecond();
@@ -1033,41 +1060,50 @@ impl TalentJobs {
         .bind(now as f64)
         .fetch_one(tx.conn())
         .await?;
-        if let Some(configuration) = configuration.filter(|_| backfilled) {
-            let pace = self.pace(&mut tx).await?.unwrap_or_default();
+        if backfilled {
+            let pace = match configuration {
+                Some(_) => self.pace(&mut tx).await?.unwrap_or_default(),
+                None => Duration::ZERO,
+            };
             // No more than the pace starts before the next daily repair.
             let a_day = (24 * 3600 * 1_000_000_u128)
                 .checked_div(pace.as_micros())
                 .map_or(batch, |fits| {
                     batch.min(i64::try_from(fits).unwrap_or(batch))
                 });
-            let held = sqlx::query(&tenant_sql(
-                "SELECT DISTINCT config_digest, dimensions FROM talent_profile_embeddings
-                 WHERE /*tenant*/organization_id = $1",
-            ))
-            .bind(organization.as_uuid())
-            .fetch_all(tx.conn())
-            .await?;
             let mut current = Vec::new();
-            for row in held {
-                let digest: String = row.try_get("config_digest")?;
-                let dimensions: i32 = row.try_get("dimensions")?;
-                if usize::try_from(dimensions).is_ok_and(|d| configuration.digest(d) == digest) {
-                    current.push(digest);
+            if let Some(configuration) = &configuration {
+                let held = sqlx::query(&tenant_sql(
+                    "SELECT DISTINCT config_digest, dimensions FROM talent_profile_embeddings
+                     WHERE /*tenant*/organization_id = $1",
+                ))
+                .bind(organization.as_uuid())
+                .fetch_all(tx.conn())
+                .await?;
+                for row in held {
+                    let digest: String = row.try_get("config_digest")?;
+                    let dimensions: i32 = row.try_get("dimensions")?;
+                    if usize::try_from(dimensions).is_ok_and(|d| configuration.digest(d) == digest)
+                    {
+                        current.push(digest);
+                    }
                 }
             }
             let stale = sqlx::query(&tenant_sql(
                 "SELECT p.business_unit_id, p.candidate_id FROM talent_profiles p
                  WHERE /*tenant*/p.organization_id = $1
-                   AND NOT EXISTS (SELECT 1 FROM talent_profile_embeddings e
+                   AND (p.index_version < $4
+                        OR $5 AND NOT EXISTS (SELECT 1 FROM talent_profile_embeddings e
                                    WHERE e.organization_id = $1 AND e.talent_profile_id = p.id
-                                     AND e.config_digest = ANY($2))
+                                     AND e.config_digest = ANY($2)))
                  ORDER BY p.refreshed_at, p.id
                  LIMIT $3",
             ))
             .bind(organization.as_uuid())
             .bind(&current)
             .bind(a_day)
+            .bind(INDEX_VERSION)
+            .bind(configuration.is_some())
             .fetch_all(tx.conn())
             .await?;
             let mut delay = Duration::ZERO;
@@ -1077,6 +1113,7 @@ impl TalentJobs {
                     business_unit_id: row.try_get("business_unit_id")?,
                     candidate_id: row.try_get("candidate_id")?,
                     attempt: 0,
+                    refused: 0,
                 };
                 queue::enqueue(tx.conn(), REFRESH_QUEUE, &refresh, delay).await?;
                 delay += pace;
@@ -1131,6 +1168,17 @@ impl TalentJobs {
             )
             .await?;
         }
+        // A claim that expired is of a refresh whose worker died. Last, so that a commit that
+        // still names one waits for the shortest time.
+        sqlx::query(&tenant_sql(
+            "DELETE FROM talent_refresh_claims
+             WHERE /*tenant*/organization_id = $1
+               AND claimed_until <= to_timestamp($2::float8 / 1000000)",
+        ))
+        .bind(organization.as_uuid())
+        .bind(now as f64)
+        .execute(tx.conn())
+        .await?;
         tx.commit().await?;
         Ok(())
     }
@@ -1430,4 +1478,34 @@ async fn store_embedding(
 /// The text of a profile's embedding, as the audit payload names it.
 pub(crate) fn text_digest_hex(digest: &[u8; 32]) -> String {
     hex(digest)
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    #[test]
+    fn the_random_part_of_a_refused_refresh_doubles_up_to_one_hour() {
+        let windows: Vec<u64> = [0, 1, 2, 5, 6, u8::MAX]
+            .map(|refused| rate_retry_window(refused).as_secs())
+            .to_vec();
+        assert_eq!(windows, [60, 120, 240, 1920, 3600, 3600]);
+    }
+
+    proptest! {
+        #[test]
+        fn a_refused_refresh_waits_from_retry_after_to_at_most_its_window(
+            retry_after in 0..86_400_u64,
+            refused in any::<u8>(),
+            random in any::<u128>(),
+        ) {
+            let retry_after = Duration::from_secs(retry_after);
+            let delay = rate_retry_delay(retry_after, refused, random);
+            prop_assert!(delay >= retry_after);
+            prop_assert!(delay < retry_after + rate_retry_window(refused));
+            prop_assert!(delay <= retry_after + Duration::from_secs(3600));
+        }
+    }
 }

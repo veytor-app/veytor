@@ -24,7 +24,8 @@ pub const BACKFILL_QUEUE: &str = "talent.backfill";
 /// Underway queue of one organization's daily repair.
 pub const MAINTAIN_QUEUE: &str = "talent.maintain_organization";
 
-/// The candidate whose profile to rebuild. `attempt` counts the results this chain discarded.
+/// The candidate whose profile to rebuild. `attempt` counts the results this chain discarded, and
+/// `refused` the times the rate limit refused it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefreshInput {
     pub organization_id: Uuid,
@@ -32,6 +33,8 @@ pub struct RefreshInput {
     pub candidate_id: Uuid,
     #[serde(default)]
     pub attempt: u8,
+    #[serde(default)]
+    pub refused: u8,
 }
 
 /// The candidate whose talent data a purge checks.
@@ -109,6 +112,7 @@ pub async fn enqueue_refresh(
         business_unit_id: unit.as_uuid(),
         candidate_id: candidate.as_uuid(),
         attempt: 0,
+        refused: 0,
     };
     enqueue(tx.conn(), REFRESH_QUEUE, &input, Duration::ZERO).await
 }

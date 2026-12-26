@@ -363,17 +363,18 @@ profile has an embedding only when an LLM provider with embeddings is configured
 
 - **Backfill.** The first start of a version that changes how profiles are built rebuilds them in
   batches, once per organization.
-- **Daily repair.** At 03:30 UTC, the workers refresh the profiles that have no embedding of the
-  current provider configuration, oldest first and at most `TALENT_REPAIR_BATCH` (default 2,000)
-  for each organization, and purge those whose consent ended. The refreshes start after the
-  organization's backfill has finished.
+- **Daily repair.** At 03:30 UTC, the workers refresh the profiles that an earlier version built
+  or that have no embedding of the current provider configuration, oldest first and at most
+  `TALENT_REPAIR_BATCH` (default 2,000) for each organization, and purge those whose consent ended.
+  The refreshes start after the organization's backfill has finished.
 - **Pace.** With an embedding provider, the backfill and the repair together start at most half of
   `LLM_RATE_PER_MINUTE` (at least 1) refreshes a minute for each organization. The rest of the
   limit stays free for resume parsing and scoring. With the default of 60, 2,000 refreshes take
   about 67 minutes. One repair starts no more than fit in a day at this pace. A consent change or
   a new parsed resume is not paced.
 - **Rate limit.** A refresh that the rate limit refuses runs again after the current minute, plus
-  a random delay of up to 60 seconds.
+  a random delay of up to 60 seconds. The largest delay doubles with each further refusal, up to
+  one hour.
 
 **What a search sends to the LLM provider.** When a provider with embeddings is configured, the
 text of a search is sent to it. A text with an email address, a phone number, a LinkedIn profile

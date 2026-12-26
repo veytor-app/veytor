@@ -215,6 +215,7 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
                 business_unit_id: id,
                 candidate_id: id,
                 attempt: 0,
+                refused: 0,
             })),
         ),
         (
