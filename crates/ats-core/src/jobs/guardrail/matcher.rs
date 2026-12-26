@@ -30,8 +30,13 @@
 //!    is a phrase word run, as an ordinary wholly Cyrillic sentence is not.
 //! 2. **Tokenize** into words: maximal runs of alphanumeric output characters. Everything else
 //!    separates words. An input character that normalizes to nothing (a combining mark or a
-//!    default-ignorable code point) joins the word it is in instead of splitting it, so
+//!    character that is dropped) joins the word it is in instead of splitting it, so
 //!    `m<U+00AD>en` is the word `men`.
+//!    2a. **Read twice where a dropped character can also separate.** A control or format
+//!    character that is not default-ignorable, or one of U+FFF0 to U+FFF8, can stand inside a
+//!    word or between two, and some are visible. A text that holds one is read with all of them
+//!    joining, with all of them separating, and with only the visible format characters
+//!    separating ([`readings`]). A phrase found in any reading is found.
 //! 3. A **phrase** is normalized and tokenized the same way. It matches a run of consecutive
 //!    words equal to its words, so matching is whole-word, case-insensitive, accent-insensitive,
 //!    and blind to the spaces, hyphens and punctuation between words.
@@ -66,7 +71,7 @@ use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 /// - 7: the phrase token `{end}` anchors a phrase to the end of its question or sentence
 ///   (ADR 0005 §7).
 /// - 8: control characters other than the white space controls, format characters and U+FFF0
-///   to U+FFF8 join a word.
+///   to U+FFF8 join a word, and are also read as a word boundary.
 pub const MATCHER_VERSION: u32 = 8;
 
 /// The character a word carries where a character that is neither a Latin letter nor an
@@ -165,6 +170,30 @@ pub(crate) fn is_dropped(c: char) -> bool {
         || (c.is_control() && !c.is_whitespace())
         || c.general_category() == GeneralCategory::Format
         || matches!(c, '\u{FFF0}'..='\u{FFF8}')
+}
+
+/// Whether `c` is dropped although it ended a word before matcher version 8: a control or
+/// format character that is not default-ignorable, or one of U+FFF0 to U+FFF8. A text that holds
+/// one is also read with it as a word boundary ([`readings`]).
+fn is_boundary_too(c: char) -> bool {
+    is_dropped(c) && !is_default_ignorable(c)
+}
+
+/// Whether `c` is a format character a reader can see: the Arabic number and end-of-ayah
+/// signs, the Syriac abbreviation mark, the Kaithi number signs and the interlinear annotation
+/// characters.
+fn is_visible_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0600}'..='\u{0605}'
+            | '\u{06DD}'
+            | '\u{070F}'
+            | '\u{0890}'..='\u{0891}'
+            | '\u{08E2}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{110BD}'
+            | '\u{110CD}'
+    )
 }
 
 /// The look-alike letters and the Latin letter each folds to (step 1a), sorted by the letter
@@ -679,8 +708,28 @@ fn is_terminator(c: char) -> bool {
     )
 }
 
-/// The words of `text`, in order (steps 1 and 2).
+/// The words of `text`, in order (steps 1 and 2), every dropped character joining its word.
 pub fn words(text: &str) -> Vec<Word> {
+    read(text, |_| false)
+}
+
+/// Every way to read `text` (step 2a), [`words`] first. A caller that looks for a phrase looks
+/// in each of them.
+pub fn readings(text: &str) -> Vec<Vec<Word>> {
+    let mut readings = vec![words(text)];
+    if text.chars().any(is_boundary_too) {
+        for boundary in [is_boundary_too as fn(char) -> bool, is_visible_format] {
+            let reading = read(text, boundary);
+            if !readings.contains(&reading) {
+                readings.push(reading);
+            }
+        }
+    }
+    readings
+}
+
+/// The words of `text` with the characters `boundary` accepts read as a space.
+fn read(text: &str, boundary: fn(char) -> bool) -> Vec<Word> {
     let mut words: Vec<Word> = Vec::new();
     // The word being built, if the last output character was alphanumeric, and whether it held
     // a Latin letter in the original text, before the fold (step 1a).
@@ -695,7 +744,12 @@ pub fn words(text: &str) -> Vec<Word> {
         let end_byte = byte + c.len_utf8();
         normalized.clear();
         latin.clear();
-        normalize_char(c, &mut normalized, &mut latin);
+        if boundary(c) {
+            normalized.push(' ');
+            latin.push(false);
+        } else {
+            normalize_char(c, &mut normalized, &mut latin);
+        }
         if normalized.is_empty() {
             // A combining mark or a dropped character belongs to the word it is in,
             // and does not split it.

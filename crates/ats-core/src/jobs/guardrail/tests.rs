@@ -1051,6 +1051,46 @@ fn white_space_controls_separate_words_in_job_and_question_texts() {
     }
 }
 
+/// Characters that join a word when inside it can still stand between two words, and some of
+/// them are visible there. A phrase is found both ways.
+#[test]
+fn a_dropped_character_between_two_words_does_not_hide_a_phrase() {
+    let country = CountryCode::parse("US").unwrap();
+    let found = |text: &str| {
+        JobGuardrail::check_text(text, country, FieldKind::Text, JobLanguage::EnUs)
+            .into_iter()
+            .map(|f| f.rule_id)
+            .collect::<Vec<_>>()
+    };
+    let plain = found("male only");
+    assert!(!plain.is_empty());
+    for c in [
+        '\u{600}',
+        '\u{601}',
+        '\u{602}',
+        '\u{603}',
+        '\u{604}',
+        '\u{605}',
+        '\u{6DD}',
+        '\u{70F}',
+        '\u{890}',
+        '\u{891}',
+        '\u{8E2}',
+        '\u{110BD}',
+        '\u{110CD}',
+        '\u{FFF9}',
+        '\u{FFFA}',
+        '\u{FFFB}',
+    ] {
+        assert_eq!(found(&format!("male{c}only")), plain, "{c:?}");
+        // An invisible character inside a word and a visible one between the words.
+        assert_eq!(found(&format!("ma\u{1}le{c}only")), plain, "{c:?}");
+    }
+    for c in ['\u{1}', '\u{9F}', '\u{FFF0}', '\u{13430}'] {
+        assert_eq!(found(&format!("male{c}only")), plain, "{c:?}");
+    }
+}
+
 /// The rule IDs a check of `text` reports in a job of `pack` in `language`, with `text` in a
 /// field `rule_id` checks ([`job_with_text_for`]).
 fn field_rules(
@@ -1076,7 +1116,9 @@ proptest! {
     })]
 
     /// Inserting default-ignorable code points anywhere in any rule phrase changes neither which
-    /// rules match nor whether the offsets cover the text, invisible characters included.
+    /// rules match nor whether the offsets cover the text, invisible characters included. A
+    /// control or format character is also read as a word boundary, so it loses no rule but
+    /// its fragments can match another.
     #[test]
     fn invisible_characters_never_change_which_rule_matches(
         phrase_choice in any::<prop::sample::Index>(),
@@ -1086,6 +1128,7 @@ proptest! {
         let (pack, language, rule_id, phrase) = *phrase_choice.get(&phrases);
         let plain = written(phrase);
         let mut hidden: Vec<char> = plain.chars().collect();
+        let only_ignorable = inserts.iter().all(|(_, c)| matcher::is_default_ignorable(*c));
         for (at, c) in inserts {
             let at = at.index(hidden.len() + 1);
             hidden.insert(at, c);
@@ -1093,7 +1136,12 @@ proptest! {
         let hidden: String = hidden.into_iter().collect();
         let expected = field_rules(pack, language, rule_id, &plain);
         prop_assert!(expected.contains(&rule_id));
-        prop_assert_eq!(field_rules(pack, language, rule_id, &hidden), expected, "{:?}", hidden);
+        let found = field_rules(pack, language, rule_id, &hidden);
+        if only_ignorable {
+            prop_assert_eq!(found, expected, "{:?}", hidden);
+        } else {
+            prop_assert!(expected.iter().all(|id| found.contains(id)), "{:?}", hidden);
+        }
     }
 }
 

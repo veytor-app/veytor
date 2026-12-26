@@ -291,8 +291,13 @@ async fn each_phrase_of_one_rule_is_warned_about_once() {
         "{body}"
     );
 
-    // The query writes the repeated phrase with other spacing or capitals.
-    for typed in ["young\nteam", "young  team", "Young Team"] {
+    // The query writes the repeated phrase with other spacing, capitals or hidden characters.
+    for typed in [
+        "young\nteam",
+        "young  team",
+        "Young Team",
+        "young \u{200B} team",
+    ] {
         setup.script(answer("developer, young team", json!({})));
         let body = setup.answered(&format!("developer for a {typed}")).await;
         assert_eq!(

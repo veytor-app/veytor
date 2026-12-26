@@ -191,6 +191,10 @@ UPDATE webhook_deliveries SET status = 'failed', next_attempt_at = NULL,
     claim_token = NULL, claimed_until = NULL
 WHERE /*tenant*/organization_id = $1 AND id = $2";
 
+const POSTPONE: &str = "\
+UPDATE webhook_deliveries SET next_attempt_at = to_timestamp($3::float8 / 1000000)
+WHERE /*tenant*/organization_id = $1 AND id = $2";
+
 /// The fenced result write: a delivery cancelled or claimed again is left as it is.
 const WRITE_RESULT: &str = "\
 UPDATE webhook_deliveries SET status = $4,
@@ -481,6 +485,22 @@ pub async fn exhaust(tx: &mut TenantTx, id: WebhookDeliveryId) -> Result<(), DbE
     sqlx::query(&tenant_sql(EXHAUST))
         .bind(organization)
         .bind(id.as_uuid())
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+/// Moves the time a waiting delivery is due, and changes nothing else.
+pub async fn postpone(
+    tx: &mut TenantTx,
+    id: WebhookDeliveryId,
+    until: Timestamp,
+) -> Result<(), DbError> {
+    let organization = tx.organization_id().as_uuid();
+    sqlx::query(&tenant_sql(POSTPONE))
+        .bind(organization)
+        .bind(id.as_uuid())
+        .bind(micros(until))
         .execute(tx.conn())
         .await?;
     Ok(())
