@@ -13,6 +13,7 @@ use tracing::instrument;
 
 use crate::{
     queue::{shutdown_channel, try_acquire_advisory_lock, Error as QueueError},
+    worker::ErrorBackoff,
     Queue, Task,
 };
 
@@ -32,6 +33,10 @@ pub enum Error {
     #[error(transparent)]
     Cron(#[from] jiff_cron::error::Error),
 }
+
+/// How far a lock holder's clock may have run ahead without its last tick being enqueued again.
+/// It must stay well under the shortest schedule period.
+const CLOCK_TOLERANCE: SignedDuration = SignedDuration::from_secs(2);
 
 /// The connection of the scheduler lock. While it holds the lock it is closed, not returned to
 /// the pool, so that a run that ends without a release, or is dropped during one, frees the lock.
@@ -306,29 +311,44 @@ impl<T: Task> Scheduler<T> {
             self.process_next_schedule(&input).await?;
         }
 
-        for next in zoned_schedule.schedule.after(&started) {
+        let mut listener_backoff = ErrorBackoff::new();
+        // A listener that failed is not read again before this.
+        let mut listen_at = Instant::now();
+        'ticks: for next in zoned_schedule.schedule.after(&started) {
             tracing::debug!(?next, "Waiting until next scheduled task enqueue");
 
-            tokio::select! {
-                notify_shutdown = shutdown_listener.recv() => {
-                    match notify_shutdown {
-                        Ok(_) => {
-                            self.shutdown_token.cancel();
-                        },
-                        Err(err) => {
-                            tracing::error!(%err, "Postgres shutdown notification error");
+            let tick = wait_until(&next);
+            tokio::pin!(tick);
+            loop {
+                tokio::select! {
+                    // The pause is part of this branch, so it delays no tick and no shutdown.
+                    notify_shutdown = async {
+                        tokio::time::sleep_until(listen_at).await;
+                        shutdown_listener.recv().await
+                    } => {
+                        match notify_shutdown {
+                            Ok(_) => {
+                                self.shutdown_token.cancel();
+                            },
+                            Err(err) => {
+                                tracing::error!(%err, "Postgres shutdown notification error");
+                                listen_at = Instant::now() + listener_backoff.next_pause();
+                            }
                         }
                     }
-                }
 
-                _ = self.shutdown_token.cancelled() => {
-                    guard.release_now().await?;
-                    lock.locked = false;
-                    break
-                }
+                    _ = self.shutdown_token.cancelled() => {
+                        guard.release_now().await?;
+                        lock.locked = false;
+                        break 'ticks;
+                    }
 
-                _ = wait_until(&next) => {
-                    self.process_next_schedule(&input).await?
+                    _ = &mut tick => {
+                        self.process_next_schedule(&input).await?;
+                        // The listener gives no other sign that the database answers again.
+                        listener_backoff.reset();
+                        break;
+                    }
                 }
             }
         }
@@ -338,6 +358,10 @@ impl<T: Task> Scheduler<T> {
 
     /// Whether a tick fell after the queue's last enqueue and not after `now`. A queue that never
     /// ran has missed nothing.
+    ///
+    /// A holder whose clock was fast enqueued its tick early, so a tick at most
+    /// [`CLOCK_TOLERANCE`] after the last enqueue counts as enqueued. A larger skew can still
+    /// give one extra run, which is accepted: a scheduled job can run twice.
     async fn missed_tick(&self, schedule: &ZonedSchedule, now: &Zoned) -> Result<bool> {
         let (last, database_now): (Option<i64>, i64) = sqlx::query_as(
             "select (extract(epoch from max(created_at)) * 1000000)::bigint,
@@ -355,6 +379,7 @@ impl<T: Task> Scheduler<T> {
         let ahead = Timestamp::now().as_microsecond() - database_now;
         let last = Timestamp::from_microsecond(last)?
             .checked_add(SignedDuration::from_micros(ahead))?
+            .checked_add(CLOCK_TOLERANCE)?
             .to_zoned(schedule.timezone.clone());
 
         Ok(schedule
