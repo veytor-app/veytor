@@ -89,6 +89,83 @@ async fn a_run_enqueues_once_for_all_the_ticks_missed_since_the_last_one() {
     assert_eq!(tasks(&pool, QUEUE).await, 2, "the ticks are covered now");
 }
 
+/// Records `queue`'s last enqueue as stamped at `at`.
+async fn stamp_tasks(pool: &PgPool, queue: &str, at: Timestamp) {
+    sqlx::query(
+        "UPDATE underway.task SET created_at = to_timestamp($2::float8 / 1000000)
+         WHERE task_queue_name = $1",
+    )
+    .bind(queue)
+    .bind(at.as_microsecond())
+    .execute(pool)
+    .await
+    .expect("stamp the tasks");
+}
+
+/// What a run of `queue`'s scheduler does on its start, after its last enqueue was stamped at
+/// `last`: the number of tasks it adds.
+async fn caught_up(pool: &PgPool, queue: &'static str, schedule: &str, last: Timestamp) -> i64 {
+    let job = Job::<(), ()>::builder()
+        .step(|_cx, ()| async move { To::done() })
+        .name(queue)
+        .pool(pool.clone())
+        .build()
+        .await
+        .expect("build the job");
+    job.schedule(&schedule.parse().expect("schedule"), &())
+        .await
+        .expect("record the schedule");
+    sqlx::query("DELETE FROM underway.task WHERE task_queue_name = $1")
+        .bind(queue)
+        .execute(pool)
+        .await
+        .expect("clear the queue");
+    job.enqueue(&()).await.expect("enqueue");
+    stamp_tasks(pool, queue, last).await;
+    let scheduler = job.scheduler();
+    scheduler.shutdown();
+    scheduler.run().await.expect("scheduler run");
+    tasks(pool, queue).await - 1
+}
+
+/// The last multiple of `seconds` that is not after `at`.
+fn floor(at: Timestamp, seconds: i64) -> Timestamp {
+    Timestamp::from_second(at.as_second() - at.as_second().rem_euclid(seconds)).expect("time")
+}
+
+/// A holder whose clock was fast enqueued a tick early, so the database stamped it before the
+/// tick. The next holder must not enqueue that tick a second time.
+#[tokio::test]
+async fn an_enqueue_stamped_shortly_before_its_tick_is_not_repeated() {
+    let (_db, pool) = database().await;
+    // A daily tick one hour ago.
+    let tick = floor(Timestamp::now().checked_sub(1.hour()).expect("time"), 60);
+    let at = tick.to_zoned(TimeZone::UTC);
+    let daily = format!("0 {} {} * * *[UTC]", at.minute(), at.hour());
+
+    for (early, added) in [(1, 0), (2, 0), (3, 1)] {
+        let last = tick.checked_sub(early.seconds()).expect("time");
+        assert_eq!(
+            caught_up(&pool, QUEUE, &daily, last).await,
+            added,
+            "stamped {early} s before the tick"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_missed_tick_of_a_ten_second_schedule_is_still_enqueued() {
+    let (_db, pool) = database().await;
+    // The enqueue of the tick before the latest one: the latest one was missed.
+    let last = floor(Timestamp::now(), 10)
+        .checked_sub(10.seconds())
+        .expect("time");
+    assert_eq!(
+        caught_up(&pool, QUEUE, "*/10 * * * * *[UTC]", last).await,
+        1
+    );
+}
+
 #[tokio::test]
 async fn two_sets_of_workers_catch_up_a_missed_run_once() {
     let (_db, pool) = database().await;
