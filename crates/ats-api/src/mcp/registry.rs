@@ -163,8 +163,11 @@ pub fn catalog() -> Value {
             },
             {
                 "name": MOVE_APPLICATION_STAGE,
-                "description": "Move an application to another stage of its job. A stage that \
-                                rejects or hires is refused: a person does that in Veytor.",
+                "description": "Move an application to another stage of its job. The move runs \
+                                the automations of the destination stage, which can email the \
+                                candidate without another confirmation. A move into or out of a \
+                                rejecting or hiring stage is refused: a person does that in \
+                                Veytor.",
                 "inputSchema": move_stage_schema(),
                 "annotations": { "readOnlyHint": false, "destructiveHint": false },
             },
@@ -344,11 +347,16 @@ async fn submit_gate_decision(
 ) -> Result<Value, ApiError> {
     let unit = take_unit(&mut arguments)?;
     let scope = BusinessUnitScope::for_unit(ctx.clone(), BusinessUnitId::from_uuid(unit)).await?;
+    // `GateDecision` reads a `null` comment as a missing one; the reject route tells them apart.
+    let null_comment = arguments.get("comment").is_some_and(Value::is_null);
     let args: GateDecision = read(arguments)?;
     let GateArgument::JobApproval = args.gate;
-    // The reject route refuses a body without `comment` before it looks at the permission.
+    // The reject route refuses a body without a string `comment` before it looks at the permission.
     if let (DecisionArgument::Reject, None) = (&args.decision, &args.comment) {
-        let body = Map::from_iter([("approval_id".to_owned(), json!(args.approval_id))]);
+        let mut body = Map::from_iter([("approval_id".to_owned(), json!(args.approval_id))]);
+        if null_comment {
+            body.insert("comment".to_owned(), Value::Null);
+        }
         read::<RejectRequest>(body)?;
     }
     let decision = JobDecision {
