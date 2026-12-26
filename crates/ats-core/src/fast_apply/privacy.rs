@@ -60,14 +60,15 @@ WHERE /*tenant*/d.organization_id = $1 AND d.business_unit_id = $2 AND d.candida
   AND d.channel = 'inbound_email'
 ORDER BY d.created_at, d.id";
 
-const UNCONFIRMED_BY_EMAIL: &str = "SELECT id FROM application_submissions
-WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND confirmed_at IS NULL
-  AND contact_key_kind = 'email' AND contact_key_digest = $3
-ORDER BY id
-FOR UPDATE";
-
-const OF_CANDIDATE: &str = "SELECT id FROM application_submissions
-WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+/// The unconfirmed submissions of the email and the candidate's own, locked in one ascending
+/// order (ADR 0014 A11). Without an email, `$4` is null and only the own ones match.
+const TO_ERASE: &str = "SELECT id,
+    COALESCE(confirmed_at IS NULL AND contact_key_kind = 'email' AND contact_key_digest = $4,
+        FALSE) AS unconfirmed
+FROM application_submissions
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
+  AND (candidate_id = $3
+    OR (confirmed_at IS NULL AND contact_key_kind = 'email' AND contact_key_digest = $4))
 ORDER BY id
 FOR UPDATE";
 
@@ -236,24 +237,21 @@ async fn erase(
     if let Some(email) = current.email {
         // Intake that commits after this lock makes a new submission (ADR 0014 A1).
         intake::lock_cutoff(tx, ContactKeyKind::Email, &email).await?;
-        let unconfirmed: Vec<Uuid> = sqlx::query_scalar(&tenant_sql(UNCONFIRMED_BY_EMAIL))
-            .bind(organization)
-            .bind(unit)
-            .bind(&email[..])
-            .fetch_all(tx.conn())
-            .await?;
-        for id in unconfirmed {
-            dispose::unconfirmed(tx, id, now).await?;
-        }
     }
-    let own: Vec<Uuid> = sqlx::query_scalar(&tenant_sql(OF_CANDIDATE))
+    let rows = sqlx::query(&tenant_sql(TO_ERASE))
         .bind(organization)
         .bind(unit)
         .bind(candidate.candidate_id.as_uuid())
+        .bind(current.email.as_ref().map(|email| &email[..]))
         .fetch_all(tx.conn())
         .await?;
-    for id in own {
-        dispose::credentials(tx, id).await?;
+    for row in &rows {
+        let id: Uuid = row.try_get("id")?;
+        if row.try_get("unconfirmed")? {
+            dispose::unconfirmed(tx, id, now).await?;
+        } else {
+            dispose::credentials(tx, id).await?;
+        }
     }
     sqlx::query(&tenant_sql(DELETE_SUBMISSIONS))
         .bind(organization)
