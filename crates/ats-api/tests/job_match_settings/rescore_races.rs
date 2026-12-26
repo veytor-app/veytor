@@ -213,7 +213,7 @@ const BEFORE_AN_ATTEMPT: &str = "LOCK TABLE job_rescore_recovery_attempts IN SHA
 const ATTEMPTS: &str =
     "SELECT coalesce(sum(attempts), 0)::bigint FROM job_rescore_recovery_attempts";
 
-async fn candidate_of(f: &Scored, email: &str) -> (Uuid, Uuid) {
+pub(super) async fn candidate_of(f: &Scored, email: &str) -> (Uuid, Uuid) {
     let of = |column: &str| {
         format!(
             "SELECT {column} FROM candidates c JOIN applications a ON a.candidate_id = c.id
@@ -373,7 +373,7 @@ async fn bystander(f: &Scored) -> (Uuid, String) {
     let (org, unit) = testing::create_organization(&f.app.pool, "other").await;
     let user =
         testing::insert_user(&f.app.pool, org, "other@example.com", OrgRole::Owner, None).await;
-    let job = seed(&f.app, org, unit, user).await;
+    let job = seed(&f.app, org, unit, user, 2).await;
     let (org, unit) = (org.as_uuid(), unit.as_uuid());
     execute(
         &f.app.pool,
@@ -420,7 +420,7 @@ SELECT jsonb_build_array(
      FROM applications),
     (SELECT count(*) FROM stage_transitions))::text";
 
-async fn erase(f: &Scored, candidate: Uuid) {
+pub(super) async fn erase(f: &Scored, candidate: Uuid) {
     let uri = format!(
         "/v1/business-units/{}/candidates/{candidate}/erasure",
         f.unit

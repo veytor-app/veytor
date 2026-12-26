@@ -7,9 +7,9 @@ use uuid::Uuid;
 
 use crate::candidates::identity::DigestKeys;
 use crate::queue::{
-    EVALUATE_FIT_QUEUE, Enqueued, EnqueuedIfAbsent, EvaluateFitInput, ExplainFitInput, Liveness,
-    PURGE_AI_DERIVED_QUEUE, ParseResumeInput, PurgeAiDerivedInput, ReevaluateFitInput,
-    RescoreJobInput, RescoreOrganizationInput, ResumeQueue,
+    EVALUATE_FIT_QUEUE, Enqueued, EnqueuedIfAbsent, EnqueuedOfMany, EvaluateFitInput,
+    ExplainFitInput, Liveness, PURGE_AI_DERIVED_QUEUE, ParseResumeInput, PurgeAiDerivedInput,
+    ReevaluateFitInput, RescoreJobInput, RescoreOrganizationInput, ResumeQueue,
 };
 use crate::resumes::hooks::Hooks;
 
@@ -228,6 +228,25 @@ impl ResumeQueue for RecordingResumeQueue {
                 .expect("the evaluations")
                 .push(*input);
             Ok(true)
+        })
+    }
+
+    fn evaluate_fits_if_absent<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        tasks: &'a [(EvaluateFitInput, String)],
+    ) -> EnqueuedOfMany<'a> {
+        Box::pin(async move {
+            let mut written = Vec::with_capacity(tasks.len());
+            for (input, _) in tasks {
+                self.spend()?;
+                self.evaluations
+                    .lock()
+                    .expect("the evaluations")
+                    .push(*input);
+                written.push(input.application_id);
+            }
+            Ok(written)
         })
     }
 

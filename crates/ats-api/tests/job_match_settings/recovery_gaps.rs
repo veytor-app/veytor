@@ -24,7 +24,7 @@ use uuid::Uuid;
 use super::{Scored, execute, lost_children, rescore_races, scalar, settings};
 
 /// A stored key that does not decrypt, under the embedding model named here.
-struct Undecryptable(&'static str);
+pub(super) struct Undecryptable(pub(super) &'static str);
 
 impl CredentialResolver for Undecryptable {
     fn resolve(&self, _: Uuid) -> BoxFuture<'_, Result<Option<ProviderConfig>, LlmError>> {
@@ -44,7 +44,7 @@ impl CredentialResolver for Undecryptable {
     }
 }
 
-fn gateway(f: &Scored, resolver: impl CredentialResolver + 'static) -> LlmGateway {
+pub(super) fn gateway(f: &Scored, resolver: impl CredentialResolver + 'static) -> LlmGateway {
     LlmGateway::new(
         GatewaySettings::default(),
         Arc::new(resolver),

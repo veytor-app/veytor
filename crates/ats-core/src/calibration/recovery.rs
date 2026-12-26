@@ -463,90 +463,141 @@ async fn charge_page(
     let support = embedding_support(&mut tx, jobs).await?;
     let still = outstanding(&mut tx, jobs, input, &support, &discovered).await?;
     let running = covered(&mut tx, input, &discovered).await?;
+    let mut eligible: Vec<&Outstanding> = still
+        .iter()
+        .filter(|one| locked.contains(&one.candidate))
+        .collect();
     // Under a key that cannot be read an evaluation ends without a call (§6.7).
-    let unreadable = match &support {
-        EmbeddingSupport::Unusable(configuration) => Some(configuration),
-        _ => None,
+    let unreadable = if let EmbeddingSupport::Unusable(configuration) = &support {
+        let ids: Vec<Uuid> = eligible.iter().map(|one| one.application).collect();
+        let unit = BusinessUnitId::from_uuid(input.business_unit_id);
+        let scorable = jobs
+            .scores_from_vectors(&mut tx, unit, input.job_id, &ids, configuration)
+            .await?;
+        eligible.retain(|one| scorable.contains(&one.application));
+        true
+    } else {
+        false
     };
-    let unit = BusinessUnitId::from_uuid(input.business_unit_id);
-    for one in still.iter().filter(|one| locked.contains(&one.candidate)) {
-        if let Some(configuration) = &unreadable
-            && !jobs
-                .scores_from_vectors(&mut tx, unit, one.application, configuration)
-                .await?
-        {
-            continue;
-        }
-        sqlx::query(
-            "INSERT INTO job_rescore_recovery_attempts (organization_id, business_unit_id,
-                 job_id, calibration_version, match_settings_version, application_id,
-                 evidence_key)
-             VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING",
-        )
-        .bind(input.organization_id)
-        .bind(input.business_unit_id)
-        .bind(input.job_id)
-        .bind(input.calibration_version)
-        .bind(input.match_settings_version)
-        .bind(one.application)
-        .bind(&one.evidence[..])
-        .execute(tx.conn())
-        .await?;
-        let attempts: i16 = sqlx::query_scalar(&tenant_sql(
-            "SELECT attempts FROM job_rescore_recovery_attempts
-             WHERE /*tenant*/organization_id = $1 AND job_id = $2 AND calibration_version = $3
-               AND match_settings_version = $4 AND application_id = $5 AND evidence_key = $6
-             FOR UPDATE",
-        ))
-        .bind(input.organization_id)
-        .bind(input.job_id)
-        .bind(input.calibration_version)
-        .bind(input.match_settings_version)
-        .bind(one.application)
-        .bind(&one.evidence[..])
-        .fetch_one(tx.conn())
-        .await?;
-        if attempts >= ATTEMPTS || running.contains(&one.application) {
-            continue;
-        }
-        let task = EvaluateFitInput {
-            organization_id: input.organization_id,
-            business_unit_id: input.business_unit_id,
-            application_id: one.application,
-            in_bulk: true,
-        };
-        let key = child_key(one.application, input);
-        let enqueued = if unreadable.is_some() {
-            // Only a re-score scores from stored vectors. No task of its key is live: `running`
-            // holds those.
-            jobs.queue
-                .rescore_applications(tx.conn(), &[(task, key)])
-                .await?;
-            true
-        } else {
-            jobs.queue
-                .evaluate_fit_if_absent(tx.conn(), &task, &key)
-                .await?
-        };
-        if !enqueued {
-            continue;
-        }
-        sqlx::query(&tenant_sql(
-            "UPDATE job_rescore_recovery_attempts SET attempts = attempts + 1
-             WHERE /*tenant*/organization_id = $1 AND job_id = $2 AND calibration_version = $3
-               AND match_settings_version = $4 AND application_id = $5 AND evidence_key = $6",
-        ))
-        .bind(input.organization_id)
-        .bind(input.job_id)
-        .bind(input.calibration_version)
-        .bind(input.match_settings_version)
-        .bind(one.application)
-        .bind(&one.evidence[..])
-        .execute(tx.conn())
-        .await?;
-    }
+    // Every pass takes the attempt rows in this order.
+    eligible.sort_unstable_by_key(|one| one.application);
+    let chargeable = lock_attempts(&mut tx, input, &eligible).await?;
+    let tasks: Vec<(EvaluateFitInput, String)> = eligible
+        .iter()
+        .filter(|one| chargeable.contains(&one.application) && !running.contains(&one.application))
+        .map(|one| {
+            let task = EvaluateFitInput {
+                organization_id: input.organization_id,
+                business_unit_id: input.business_unit_id,
+                application_id: one.application,
+                in_bulk: true,
+            };
+            (task, child_key(one.application, input))
+        })
+        .collect();
+    let enqueued: HashSet<Uuid> = if tasks.is_empty() {
+        HashSet::new()
+    } else if unreadable {
+        // Only a re-score scores from stored vectors. No task of its key is live: `running`
+        // holds those.
+        jobs.queue.rescore_applications(tx.conn(), &tasks).await?;
+        tasks.iter().map(|(task, _)| task.application_id).collect()
+    } else {
+        jobs.queue
+            .evaluate_fits_if_absent(tx.conn(), &tasks)
+            .await?
+            .into_iter()
+            .collect()
+    };
+    let charged: Vec<&Outstanding> = eligible
+        .into_iter()
+        .filter(|one| enqueued.contains(&one.application))
+        .collect();
+    charge(&mut tx, input, &charged).await?;
     tx.commit().await?;
     Ok(true)
+}
+
+/// The applications and the evidence of `rows`, position by position.
+fn columns<'a>(rows: &[&'a Outstanding]) -> (Vec<Uuid>, Vec<&'a [u8]>) {
+    rows.iter()
+        .map(|one| (one.application, &one.evidence[..]))
+        .unzip()
+}
+
+/// Writes the attempt row of each of `rows` that has none, locks all of them in the order of
+/// `rows`, and returns the applications that have an attempt left.
+async fn lock_attempts(
+    tx: &mut TenantTx,
+    input: &RescoreJobInput,
+    rows: &[&Outstanding],
+) -> Result<HashSet<Uuid>, DbError> {
+    let (applications, evidence) = columns(rows);
+    sqlx::query(
+        "INSERT INTO job_rescore_recovery_attempts (organization_id, business_unit_id,
+             job_id, calibration_version, match_settings_version, application_id,
+             evidence_key)
+         SELECT $1, $2, $3, $4, $5, wanted.application, wanted.evidence
+         FROM unnest($6::uuid[], $7::bytea[]) AS wanted(application, evidence)
+         ORDER BY wanted.application
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(input.organization_id)
+    .bind(input.business_unit_id)
+    .bind(input.job_id)
+    .bind(input.calibration_version)
+    .bind(input.match_settings_version)
+    .bind(&applications)
+    .bind(&evidence)
+    .execute(tx.conn())
+    .await?;
+    let attempts: Vec<(Uuid, i16)> = sqlx::query_as(&tenant_sql(
+        "SELECT application_id, attempts FROM job_rescore_recovery_attempts
+         WHERE /*tenant*/organization_id = $1 AND job_id = $2 AND calibration_version = $3
+           AND match_settings_version = $4
+           AND (application_id, evidence_key) IN
+             (SELECT * FROM unnest($5::uuid[], $6::bytea[]))
+         ORDER BY application_id, evidence_key
+         FOR UPDATE",
+    ))
+    .bind(input.organization_id)
+    .bind(input.job_id)
+    .bind(input.calibration_version)
+    .bind(input.match_settings_version)
+    .bind(&applications)
+    .bind(&evidence)
+    .fetch_all(tx.conn())
+    .await?;
+    Ok(attempts
+        .into_iter()
+        .filter(|&(_, spent)| spent < ATTEMPTS)
+        .map(|(application, _)| application)
+        .collect())
+}
+
+/// Charges one attempt to each of `rows`, which [`lock_attempts`] locked.
+async fn charge(
+    tx: &mut TenantTx,
+    input: &RescoreJobInput,
+    rows: &[&Outstanding],
+) -> Result<(), DbError> {
+    let (applications, evidence) = columns(rows);
+    sqlx::query(&tenant_sql(
+        "UPDATE job_rescore_recovery_attempts SET attempts = attempts + 1
+         WHERE /*tenant*/organization_id = $1 AND job_id = $2 AND calibration_version = $3
+           AND match_settings_version = $4
+           AND (application_id, evidence_key) IN
+             (SELECT * FROM unnest($5::uuid[], $6::bytea[]))",
+    ))
+    .bind(input.organization_id)
+    .bind(input.job_id)
+    .bind(input.calibration_version)
+    .bind(input.match_settings_version)
+    .bind(&applications)
+    .bind(&evidence)
+    .execute(tx.conn())
+    .await?;
+    Ok(())
 }
 
 /// What one snapshot of the whole cohort says.

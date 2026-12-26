@@ -10,7 +10,7 @@ mod explain;
 
 pub use explain::request_explanation;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -40,7 +40,9 @@ use crate::privacy::ai_inputs::{self, SkillInput};
 use crate::privacy::audit::{
     Actor, AuditEvent, DispatchedCall, EvaluatedInputs, NewAuditEntry, Subject as AuditSubject,
 };
-use crate::privacy::guard::{ConsentError, ConsentProof, ConsentTicket, require_active_consent};
+use crate::privacy::guard::{
+    ConsentError, ConsentProof, ConsentTicket, require_active_consent, require_active_consents_many,
+};
 use crate::queue::{EvaluateFitInput, ReevaluateFitInput, ResumeQueue};
 use crate::repo::{self, tenant_sql};
 use crate::resumes::ParsedProfile;
@@ -66,11 +68,14 @@ SELECT criterion_id, text_digest, provider, model, dimensions, config_digest
 FROM job_criterion_embeddings
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3";
 
+/// The stored skill vectors of each parse, under its candidate and grant.
 const SKILL_VECTORS: &str = "\
-SELECT skill_index, text_digest, provider, model, dimensions, config_digest
-FROM candidate_skill_embeddings
-WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
-  AND resume_parse_id = $4 AND consent_grant_id = $5";
+SELECT v.resume_parse_id, v.skill_index, v.text_digest, v.provider, v.model, v.dimensions,
+  v.config_digest
+FROM unnest($3::uuid[], $4::uuid[], $5::uuid[]) AS wanted(candidate, parse, grant_id)
+JOIN candidate_skill_embeddings v ON v.candidate_id = wanted.candidate
+  AND v.resume_parse_id = wanted.parse AND v.consent_grant_id = wanted.grant_id
+WHERE /*tenant*/v.organization_id = $1 AND v.business_unit_id = $2";
 
 const STORE_CRITERION: &str = "\
 INSERT INTO job_criterion_embeddings (organization_id, business_unit_id, job_id, criterion_id,
@@ -465,14 +470,14 @@ fn vector_text(vector: &[f32]) -> String {
 /// lack one.
 async fn criterion_vectors(
     tx: &mut TenantTx,
-    target: Target,
+    unit: BusinessUnitId,
     job_id: Uuid,
     job: &JobFacts,
     configuration: &EmbeddingConfiguration,
 ) -> Result<(HashMap<Uuid, Held>, Vec<Wanted>), Retry> {
     let rows = sqlx::query(&tenant_sql(CRITERION_VECTORS))
-        .bind(target.organization.as_uuid())
-        .bind(target.unit.as_uuid())
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
         .bind(job_id)
         .fetch_all(tx.conn())
         .await?;
@@ -511,6 +516,68 @@ async fn criterion_vectors(
     Ok((reused, missing))
 }
 
+/// The stored vectors of each parse of `evidence`, by parse.
+async fn skill_vector_rows(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    evidence: &[(&ConsentProof, Uuid)],
+) -> Result<HashMap<Uuid, Vec<sqlx::postgres::PgRow>>, DbError> {
+    let candidates: Vec<Uuid> = evidence
+        .iter()
+        .map(|(proof, _)| proof.candidate_id().as_uuid())
+        .collect();
+    let parses: Vec<Uuid> = evidence.iter().map(|&(_, parse)| parse).collect();
+    let grants: Vec<Uuid> = evidence
+        .iter()
+        .map(|(proof, _)| proof.consent_id().as_uuid())
+        .collect();
+    let rows = sqlx::query(&tenant_sql(SKILL_VECTORS))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(&candidates)
+        .bind(&parses)
+        .bind(&grants)
+        .fetch_all(tx.conn())
+        .await?;
+    let mut found: HashMap<Uuid, Vec<_>> = HashMap::new();
+    for row in rows {
+        found
+            .entry(row.try_get("resume_parse_id")?)
+            .or_default()
+            .push(row);
+    }
+    Ok(found)
+}
+
+/// The vectors among `rows` that `configuration` may reuse for `skills`.
+fn reusable_skills(
+    skills: &[SkillInput],
+    rows: &[sqlx::postgres::PgRow],
+    configuration: &EmbeddingConfiguration,
+) -> Result<HashMap<u16, Held>, DbError> {
+    let mut reused = HashMap::new();
+    for row in rows {
+        let index = u16::try_from(row.try_get::<i16, _>("skill_index")?).unwrap_or_default();
+        let (digest, dimensions, held) = held(row)?;
+        let current = skills
+            .iter()
+            .any(|s| skill_index(s) == index && s.text_digest[..] == digest[..])
+            && configuration.digest(dimensions) == held.config_digest;
+        if current {
+            reused.insert(index, held);
+        }
+    }
+    Ok(reused)
+}
+
+/// The one configuration digest of the vectors of a score: `None` when there is none, or more
+/// than one.
+fn one_digest<'a>(digests: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    let mut digests = digests.into_iter();
+    let first = digests.next()?;
+    digests.all(|digest| digest == first).then_some(first)
+}
+
 /// The skills of the scoring parse, and the stored vectors of them that `configuration` may
 /// reuse.
 async fn skill_vectors(
@@ -523,26 +590,11 @@ async fn skill_vectors(
     let skills = ai_inputs::skill_names(tx, proof, parse)
         .await
         .map_err(|_| Retry)?;
-    let rows = sqlx::query(&tenant_sql(SKILL_VECTORS))
-        .bind(target.organization.as_uuid())
-        .bind(target.unit.as_uuid())
-        .bind(proof.candidate_id().as_uuid())
-        .bind(parse)
-        .bind(proof.consent_id().as_uuid())
-        .fetch_all(tx.conn())
-        .await?;
-    let mut reused = HashMap::new();
-    for row in &rows {
-        let index = u16::try_from(row.try_get::<i16, _>("skill_index")?).unwrap_or_default();
-        let (digest, dimensions, held) = held(row)?;
-        let current = skills
-            .iter()
-            .any(|s| skill_index(s) == index && s.text_digest[..] == digest[..])
-            && configuration.digest(dimensions) == held.config_digest;
-        if current {
-            reused.insert(index, held);
-        }
-    }
+    let rows = skill_vector_rows(tx, target.unit, &[(proof, parse)])
+        .await?
+        .remove(&parse)
+        .unwrap_or_default();
+    let reused = reusable_skills(&skills, &rows, configuration)?;
     Ok((skills, reused))
 }
 
@@ -738,52 +790,78 @@ impl FitJobs {
         self.finish(&call, &End::Vectors(None)).await
     }
 
-    /// Whether [`Self::rescore`] would score the application from what is stored, so with no
-    /// provider call. It reads in the caller's transaction and writes nothing.
+    /// The applications of `job_id` among `applications` that [`Self::rescore`] would score
+    /// from what is stored, so with no provider call. It reads in the caller's transaction, in
+    /// a number of statements that does not depend on the applications, and writes nothing.
     pub(crate) async fn scores_from_vectors(
         &self,
         tx: &mut TenantTx,
         unit: BusinessUnitId,
-        application: Uuid,
+        job_id: Uuid,
+        applications: &[Uuid],
         configuration: &EmbeddingConfiguration,
-    ) -> Result<bool, Retry> {
-        let target = Target {
-            organization: tx.organization_id(),
-            unit,
-            application,
-            in_bulk: true,
-        };
+    ) -> Result<HashSet<Uuid>, Retry> {
         let now = self.clock.now();
-        let Some(subject) = subject(tx, &self.keys, &target, now).await? else {
-            return Ok(false);
+        let Some(job) = read::jobs(tx, unit, &[job_id]).await?.remove(&job_id) else {
+            return Ok(HashSet::new());
         };
-        let Some(evidence) = subject.eligible() else {
-            return Ok(false);
-        };
-        let Some(job) = read::jobs(tx, unit, &[subject.job])
-            .await?
-            .remove(&subject.job)
-        else {
-            return Ok(false);
-        };
-        let evaluation = read::evaluations(tx, unit, &[application])
-            .await?
-            .remove(&application);
-        if !evaluation.is_some_and(|stored| same_evidence(&stored, evidence, &job)) {
-            return Ok(false);
+        if job.criteria.is_empty() {
+            return Ok(HashSet::new());
         }
-        let (_, missing) = criterion_vectors(tx, target, subject.job, &job, configuration).await?;
+        let (criteria, missing) = criterion_vectors(tx, unit, job_id, &job, configuration).await?;
         if !missing.is_empty() {
-            return Ok(false);
+            return Ok(HashSet::new());
         }
-        let candidate = CandidateId::from_uuid(subject.candidate);
-        let Some(proof) = active_grant(tx, unit, candidate, now).await? else {
-            return Ok(false);
-        };
-        let (skills, reused) = skill_vectors(tx, target, &proof, evidence.0, configuration).await?;
-        Ok(skills
+        let subjects = read::subjects(tx, &self.keys, unit, applications, now).await?;
+        let evaluations = read::evaluations(tx, unit, applications).await?;
+        let scored: Vec<_> = subjects
             .iter()
-            .all(|skill| reused.contains_key(&skill_index(skill))))
+            .filter(|subject| subject.job == job_id)
+            .filter_map(|subject| {
+                let evidence = subject.eligible()?;
+                let stored = evaluations.get(&subject.application)?;
+                same_evidence(stored, evidence, &job).then_some((
+                    subject.application,
+                    CandidateId::from_uuid(subject.candidate),
+                    evidence.0,
+                ))
+            })
+            .collect();
+        let candidates: Vec<CandidateId> = scored.iter().map(|one| one.1).collect();
+        let proofs =
+            require_active_consents_many(tx, unit, &candidates, &[Purpose::AiScoring], now).await?;
+        let consented: Vec<_> = scored
+            .iter()
+            .filter_map(|&(application, candidate, parse)| {
+                Some((application, proofs.get(&candidate)?.first()?, parse))
+            })
+            .collect();
+        let evidence: Vec<_> = consented
+            .iter()
+            .map(|&(_, proof, parse)| (proof, parse))
+            .collect();
+        let skills = ai_inputs::skill_names_many(tx, &evidence)
+            .await
+            .map_err(|_| Retry)?;
+        let vectors = skill_vector_rows(tx, unit, &evidence).await?;
+        let mut found = HashSet::new();
+        for (application, _, parse) in consented {
+            let skills = skills.get(&parse).ok_or(Retry)?;
+            let rows = vectors.get(&parse).map_or(&[][..], Vec::as_slice);
+            let reused = reusable_skills(skills, rows, configuration)?;
+            let digests = criteria
+                .values()
+                .chain(reused.values())
+                .map(|held| held.config_digest.as_str());
+            if skills
+                .iter()
+                .all(|skill| reused.contains_key(&skill_index(skill)))
+                && one_digest(digests).is_some()
+            {
+                found.insert(application);
+            }
+        }
+        Ok(found)
     }
 
     /// Asks for a full evaluation of the application. While the job is not open this asks for
@@ -849,7 +927,7 @@ impl FitJobs {
         };
 
         let (reused, missing) =
-            criterion_vectors(&mut tx, target, subject.job, &job, &configuration).await?;
+            criterion_vectors(&mut tx, target.unit, subject.job, &job, &configuration).await?;
         Ok(Some(Plan {
             candidate,
             job_id: subject.job,
@@ -1241,15 +1319,13 @@ impl FitJobs {
         if replies.len() > 1 {
             return Ok(Stored::Disagreement);
         }
-        let digests: BTreeSet<&str> = plan
+        let digests = plan
             .reused
             .values()
             .chain(scoring.reused.values())
             .map(|held| held.config_digest.as_str())
-            .chain(replies.iter().copied())
-            .collect();
-        let mut digests = digests.into_iter();
-        let (Some(digest), None) = (digests.next(), digests.next()) else {
+            .chain(replies.iter().copied());
+        let Some(digest) = one_digest(digests) else {
             let current = replies.first().map(|digest| (*digest).to_owned());
             return Ok(Stored::StaleCache(current));
         };

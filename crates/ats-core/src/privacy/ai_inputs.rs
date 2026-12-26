@@ -6,6 +6,8 @@
 //! functions that read candidate data for a staff screen are separate ([`crate::repo::candidates`])
 //! and return ordinary types; their values never go to [`crate::ai::LlmGateway::complete`].
 
+use std::collections::HashMap;
+
 use std::fmt;
 
 use sha2::{Digest, Sha256};
@@ -234,23 +236,61 @@ pub async fn skill_names(
     proof: &ConsentProof,
     parse: Uuid,
 ) -> Result<Vec<SkillInput>, ConsentError> {
-    proof.check(tx)?;
-    let profile: Option<String> = sqlx::query_scalar(&repo::tenant_sql(
-        "SELECT parsed_profile_json::text FROM resume_parses
-         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
-           AND id = $4 AND consent_grant_id = $5",
+    skill_names_many(tx, &[(proof, parse)])
+        .await?
+        .remove(&parse)
+        .ok_or(ConsentError::NotFound)
+}
+
+/// [`skill_names`] of many parses in one statement, by parse. Each parse is read under its own
+/// proof; one with no profile stored under that proof's grant is left out.
+pub(crate) async fn skill_names_many(
+    tx: &mut TenantTx,
+    parses: &[(&ConsentProof, Uuid)],
+) -> Result<HashMap<Uuid, Vec<SkillInput>>, ConsentError> {
+    let mut units = Vec::with_capacity(parses.len());
+    let mut candidates = Vec::with_capacity(parses.len());
+    let mut ids = Vec::with_capacity(parses.len());
+    let mut grants = Vec::with_capacity(parses.len());
+    let mut proofs: HashMap<Uuid, &ConsentProof> = HashMap::new();
+    for &(proof, parse) in parses {
+        proof.check(tx)?;
+        units.push(proof.business_unit_id().as_uuid());
+        candidates.push(proof.candidate_id().as_uuid());
+        ids.push(parse);
+        grants.push(proof.consent_id().as_uuid());
+        proofs.insert(parse, proof);
+    }
+    let rows: Vec<(Uuid, Option<String>)> = sqlx::query_as(&repo::tenant_sql(
+        "SELECT p.id, p.parsed_profile_json::text
+         FROM unnest($2::uuid[], $3::uuid[], $4::uuid[], $5::uuid[])
+           AS wanted(unit, candidate, parse, grant_id)
+         JOIN resume_parses p ON p.business_unit_id = wanted.unit
+           AND p.candidate_id = wanted.candidate AND p.id = wanted.parse
+           AND p.consent_grant_id = wanted.grant_id
+         WHERE /*tenant*/p.organization_id = $1",
     ))
-    .bind(proof.organization_id().as_uuid())
-    .bind(proof.business_unit_id().as_uuid())
-    .bind(proof.candidate_id().as_uuid())
-    .bind(parse)
-    .bind(proof.consent_id().as_uuid())
-    .fetch_optional(tx.conn())
+    .bind(tx.organization_id().as_uuid())
+    .bind(&units)
+    .bind(&candidates)
+    .bind(&ids)
+    .bind(&grants)
+    .fetch_all(tx.conn())
     .await
-    .map_err(DbError::from)?
-    .flatten();
-    let profile: ParsedProfile = serde_json::from_str(&profile.ok_or(ConsentError::NotFound)?)
-        .map_err(|err| DbError::Query(Box::new(err)))?;
+    .map_err(DbError::from)?;
+    let mut found = HashMap::new();
+    for (parse, profile) in rows {
+        let (Some(profile), Some(proof)) = (profile, proofs.get(&parse)) else {
+            continue;
+        };
+        found.insert(parse, skills_of(proof, &profile)?);
+    }
+    Ok(found)
+}
+
+fn skills_of(proof: &ConsentProof, profile: &str) -> Result<Vec<SkillInput>, ConsentError> {
+    let profile: ParsedProfile =
+        serde_json::from_str(profile).map_err(|err| DbError::Query(Box::new(err)))?;
     Ok(profile
         .skills
         .iter()
