@@ -2398,14 +2398,15 @@ The save itself answers at once, and the workers do the rest in the background. 
 application is scored again, the matches page counts it as pending and does not rank it.
 
 The time grows with the number of scored applications. Each API process re-scores two applications
-at a time. The volume run, on one machine with 4 CPUs that also ran PostgreSQL and the load
-generator, re-scored about 55 a second. These times are calculated from that rate:
+at a time. The volume runs, each on one machine with 4 CPUs that also ran PostgreSQL and the load
+generator, re-scored 51 to 57 a second (51.5 for a single save, measured over five minutes). These
+times are calculated from that rate:
 
 | Scored applications in the job | Until every score is current |
 | ---: | ---: |
 | 1,000 | about 20 seconds |
 | 10,000 | about 3 minutes |
-| 120,000 | about 35 minutes |
+| 120,000 | about 35 to 40 minutes |
 
 Expect other times on other hardware. All organizations share the queue, so a change on a very
 large job can also delay the re-score of another job. Change the settings of a very large job when
