@@ -580,7 +580,12 @@ async fn a_stated_sex_adds_nothing_to_the_text_score() {
         (
             "java developer sexo masculino",
             "java developer open source",
-            "java sexo masculino",
+            "java male",
+        ),
+        (
+            "java developer sexo masculino",
+            "java developer open source",
+            "java masculino",
         ),
     ] {
         let Ok(screened) = screen(query, &[], CountryCode::parse("BR").expect("a country")) else {
