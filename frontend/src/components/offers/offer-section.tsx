@@ -55,8 +55,9 @@ function Offers({ unit, job, applicationId }: { unit: string; job: string; appli
     onSuccess: (offer) => setRead({ offer: offer.id, revision: offer.revision }),
     onSettled: () => refreshOffers(client),
   });
-  // Once the offer read after the failure moves on (a new revision or status), the failure is history.
-  const offerState = live && `${live.id} ${live.revision} ${live.status}`;
+  // Once the offer read after the failure moves on, the failure is history. A saved draft keeps its
+  // revision and status, so the time of the last write is compared too.
+  const offerState = live && `${live.id} ${live.revision} ${live.status} ${live.updated_at}`;
   const failedState = useRef<string>(undefined);
   const { isError: createFailed, reset } = create;
   useEffect(() => {
