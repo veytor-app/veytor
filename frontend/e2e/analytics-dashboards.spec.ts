@@ -1,4 +1,4 @@
-import type { Locator, Page } from "@playwright/test";
+import type { Locator, Page, Request } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
 import { analyticsAccountFor } from "./support/accounts";
@@ -299,8 +299,61 @@ test("dashboards show the exact numbers of a known history, list the application
     await page.clock.runFor(61_000);
     await expect(page.getByTestId("analytics-reached-interview")).toHaveText("4");
 
-    // A refresh that fails keeps the last numbers and says that they are not current.
+    // A list whose total differs from its tile reads the dashboard again, once and marked.
     const executive = /\/v1\/analytics\/dashboards\/executive/;
+    const drilled = /\/v1\/analytics\/drilldown/;
+    const reads: (string | undefined)[] = [];
+    const countRead = (request: Request) => {
+      if (executive.test(request.url())) reads.push(request.headers()["x-talvoro-background"]);
+    };
+    const reached = page.getByTestId("analytics-reached-interview");
+    const listTotal = page.getByTestId("analytics-drilldown-total");
+    const closeList = page.getByTestId("analytics-drilldown-close");
+
+    // The next refresh shows an old number on the tile.
+    await page.route(executive, async (route) => {
+      const response = await route.fetch();
+      const body: Schema["AnalyticsDashboard"] = await response.json();
+      const widgets = body.widgets.map((widget) =>
+        widget.kind === "funnel"
+          ? { ...widget, bars: widget.bars.map((bar) => (bar.key === "interview" ? { ...bar, reached: 9 } : bar)) }
+          : widget,
+      );
+      await route.fulfill({ response, json: { ...body, widgets } });
+    });
+    await page.clock.runFor(61_000);
+    await expect(reached).toHaveText("9");
+    await page.unroute(executive);
+    page.on("request", countRead);
+    await interview.click();
+    await expect(listTotal).toHaveText("4");
+    await expect(reached).toHaveText("4");
+    await closeList.click();
+    expect(reads).toEqual(["1"]);
+
+    // A total that equals its tile reads nothing.
+    reads.length = 0;
+    await interview.click();
+    await expect(listTotal).toHaveText("4");
+    await closeList.click();
+    expect(reads).toEqual([]);
+
+    // A difference that stays is read once, not in a loop.
+    await page.route(drilled, async (route) => {
+      const response = await route.fetch();
+      const body: Schema["AnalyticsDrilldown"] = await response.json();
+      await route.fulfill({ response, json: { ...body, total: 99 } });
+    });
+    const again = page.waitForResponse(executive);
+    await interview.click();
+    await expect(listTotal).toHaveText("99");
+    await (await again).finished();
+    await closeList.click();
+    expect(reads).toEqual(["1"]);
+    page.off("request", countRead);
+    await page.unroute(drilled);
+
+    // A refresh that fails keeps the last numbers and says that they are not current.
     app.monitor.expectErrorResponse({ url: executive, status: 503 });
     await page.route(executive, (route) => route.fulfill({ status: 503 }));
     await expect(async () => {
