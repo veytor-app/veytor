@@ -1,7 +1,7 @@
 //! A score refused before anything was sent (resume matching spec §7.6).
 
 use ats_core::calibration::configuration::rescore_organization;
-use ats_core::queue::RescoreOrganizationInput;
+use ats_core::queue::{EvaluateFitInput, RescoreOrganizationInput};
 
 use super::*;
 
@@ -40,10 +40,11 @@ impl Fixture {
         rescore_organization(&self.jobs, input)
             .await
             .expect("the sweep");
-        assert_eq!(
-            self.queue.take_evaluations(),
-            [self.input(self.application)]
-        );
+        let swept = EvaluateFitInput {
+            in_bulk: true,
+            ..self.input(self.application)
+        };
+        assert_eq!(self.queue.take_evaluations(), [swept]);
     }
 }
 

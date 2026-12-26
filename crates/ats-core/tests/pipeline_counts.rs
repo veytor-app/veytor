@@ -559,6 +559,61 @@ async fn a_fold_that_fails_changes_nothing() {
     assert_exact(&world.pool).await;
 }
 
+/// The jobs are tried in the order of their waiting rows, so the two that cannot be folded come
+/// before the one that can.
+#[tokio::test]
+async fn a_blocked_job_and_a_failing_job_do_not_stop_the_others() {
+    let blocked = World::new().await;
+    let database = blocked._database.clone();
+    let failing = World::organization(database.clone(), blocked.pool.clone(), "failing").await;
+    let healthy = World::organization(database, blocked.pool.clone(), "healthy").await;
+    for _ in 0..2 {
+        blocked.intake().await;
+    }
+    failing.intake().await;
+    let pool = &blocked.pool;
+    sqlx::raw_sql(&format!(
+        "CREATE FUNCTION refuse_fold() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+         CREATE TRIGGER refuse_fold BEFORE INSERT ON pipeline_stage_count_entries
+             FOR EACH ROW WHEN (NEW.folded AND NEW.job_id = '{}')
+             EXECUTE FUNCTION refuse_fold();",
+        failing.job.as_uuid()
+    ))
+    .execute(pool)
+    .await
+    .unwrap();
+    // The fold's own row references the job, so it waits for this lock.
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    sqlx::query("SELECT 1 FROM jobs WHERE id = $1 FOR UPDATE")
+        .bind(blocked.job.as_uuid())
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+
+    // The bound only turns an unbounded wait into a failure.
+    let run = tokio::time::timeout(std::time::Duration::from_secs(60), counts::fold(pool))
+        .await
+        .expect("the run waits for a lock only so long");
+    assert!(run.is_err(), "{run:?}");
+
+    let unfolded = |world: &World| {
+        format!(
+            "SELECT count(*) FROM pipeline_stage_count_entries WHERE NOT folded AND job_id = '{}'",
+            world.job.as_uuid()
+        )
+    };
+    assert_eq!(number(pool, &unfolded(&healthy)).await, 0);
+    assert!(number(pool, &unfolded(&blocked)).await > 0);
+    assert!(number(pool, &unfolded(&failing)).await > 0);
+    holder.rollback().await.unwrap();
+    assert_exact(pool).await;
+}
+
 #[tokio::test]
 async fn another_organization_can_neither_read_nor_write_the_rows() {
     let world = World::new().await;

@@ -122,6 +122,7 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
                 organization_id: org,
                 business_unit_id: id,
                 application_id: id,
+                in_bulk: false,
             })),
         ),
         (
@@ -158,6 +159,7 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
                 organization_id: org,
                 business_unit_id: id,
                 application_id: id,
+                in_bulk: false,
             })),
         ),
         // The target, when a stored change sets one, is a digest of the configuration.

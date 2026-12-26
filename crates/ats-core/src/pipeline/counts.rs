@@ -7,7 +7,9 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::config::DatabaseSettings;
 use crate::db::DbError;
+use crate::portal::set_lock_timeout;
 use crate::tenancy::SystemTx;
 
 /// The jobs one run folds at most; the rest wait for the next run.
@@ -58,6 +60,11 @@ pub const RECOUNT_DIFFERENCES: &str = "SELECT count(*) FROM (
 /// System scope: folds the stored count changes of at most 1,000 jobs, one transaction per job.
 /// Returns how many jobs it folded. The counts are exact with or without it; only the board's
 /// read gets slower while it does not run.
+///
+/// # Errors
+///
+/// A job that fails, or waits too long for a lock, keeps its rows and does not stop the others:
+/// the run returns the last such failure at its end. An unreachable database ends it at once.
 pub async fn fold(pool: &PgPool) -> Result<u64, DbError> {
     let mut tx = SystemTx::begin_read_committed(pool).await?;
     let jobs: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(PENDING)
@@ -66,27 +73,38 @@ pub async fn fold(pool: &PgPool) -> Result<u64, DbError> {
         .await?;
     tx.commit().await?;
 
-    let mut folded = 0;
+    let (mut folded, mut failure) = (0, None);
     for (organization, unit, job) in jobs {
-        let mut tx = SystemTx::begin_read_committed(pool).await?;
-        fold_job(&mut tx, organization, unit, job).await?;
-        tx.commit().await?;
-        folded += 1;
+        match fold_job(pool, organization, unit, job).await {
+            Ok(()) => folded += 1,
+            Err(error @ DbError::Unavailable(_)) => return Err(error),
+            Err(error) => {
+                tracing::error!(
+                    %organization,
+                    %job,
+                    %error,
+                    "folding the stage counts of a job failed"
+                );
+                failure = Some(error);
+            }
+        }
     }
-    Ok(folded)
+    match failure {
+        Some(error) => Err(error),
+        None => Ok(folded),
+    }
 }
 
-async fn fold_job(
-    tx: &mut SystemTx,
-    organization: Uuid,
-    unit: Uuid,
-    job: Uuid,
-) -> Result<(), DbError> {
+/// Folds one job in a transaction of its own, which waits only so long for any lock.
+async fn fold_job(pool: &PgPool, organization: Uuid, unit: Uuid, job: Uuid) -> Result<(), DbError> {
+    let mut tx = SystemTx::begin_read_committed(pool).await?;
+    let wait = DatabaseSettings::DEFAULT_LOCK_TIMEOUT.as_millis();
+    set_lock_timeout(tx.conn(), &format!("{wait}ms")).await?;
     sqlx::query(FOLD)
         .bind(organization)
         .bind(unit)
         .bind(job)
         .execute(tx.conn())
         .await?;
-    Ok(())
+    tx.commit().await
 }

@@ -27,7 +27,8 @@ use serde_json::json;
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-/// One page with `content`. `/F1` is Helvetica; `/Lying` is Helvetica whose map reads `S` as `X`.
+/// One page with `content`. `/F1` is Helvetica; `/Lying` is Helvetica whose map reads `Cold` as
+/// `Rust`.
 fn resume(content: &str) -> Vec<u8> {
     let mut document = Document::with_version("1.7");
     let pages = document.new_object_id();
@@ -38,7 +39,7 @@ fn resume(content: &str) -> Vec<u8> {
     let honest = document.add_object(helvetica.clone());
     let map = document.add_object(Stream::new(
         dictionary! {},
-        b"1 beginbfchar <53> <0058> endbfchar".to_vec(),
+        b"4 beginbfchar <43> <0052> <6F> <0075> <6C> <0073> <64> <0074> endbfchar".to_vec(),
     ));
     let mut lying = helvetica;
     lying.set("ToUnicode", map);
@@ -78,8 +79,11 @@ async fn scoped(pool: &PgPool, org: OrganizationId) -> Transaction<'_, Postgres>
 
 #[tokio::test]
 async fn a_resume_with_a_lying_text_map_is_scored_as_its_visible_twin() {
-    let visible = "BT /F1 12 Tf 72 700 Td (Rust) Tj ET\n";
-    let lying = format!("{visible}BT /Lying 12 Tf 72 600 Td (S) Tj ET");
+    // The job asks for Rust: a reader that believes the map finds it where the page shows Cold.
+    let page = |font| {
+        format!("BT /F1 12 Tf 72 700 Td (Go) Tj ET\nBT /{font} 12 Tf 72 600 Td (Cold) Tj ET")
+    };
+    let (lying, visible) = (page("Lying"), page("F1"));
     let database = TestDatabase::create().await;
     let pool = db::connect(&database.settings()).await.expect("connect");
     db::migrate(&pool).await.expect("migrate");
@@ -145,8 +149,8 @@ async fn a_resume_with_a_lying_text_map_is_scored_as_its_visible_twin() {
 
     let mut scores = Vec::new();
     for (candidate, application, content) in [
-        (first, application.application_id, lying.as_str()),
-        (second, other, visible),
+        (first, application.application_id, &lying),
+        (second, other, &visible),
     ] {
         let grant = append_consent(
             &pool,
@@ -210,6 +214,7 @@ async fn a_resume_with_a_lying_text_map_is_scored_as_its_visible_twin() {
             organization_id: org.as_uuid(),
             business_unit_id: unit.as_uuid(),
             application_id: application,
+            in_bulk: false,
         })
         .await
         .expect("the job");
@@ -223,7 +228,13 @@ async fn a_resume_with_a_lying_text_map_is_scored_as_its_visible_twin() {
         .fetch_one(&mut *tx)
         .await
         .unwrap();
-        scores.push(score);
+        scores.push((text, score));
     }
-    assert_eq!(scores[0], scores[1]);
+    let [(lying_text, lying_score), (visible_text, visible_score)] = &scores[..] else {
+        panic!("two scores");
+    };
+    // What the map disagrees about is removed (§6.2), and nothing is read in its place.
+    assert_eq!(visible_text.lines().collect::<Vec<_>>(), ["Go", "Cold"]);
+    assert_eq!(lying_text.trim_end(), "Go");
+    assert_eq!(lying_score, visible_score);
 }

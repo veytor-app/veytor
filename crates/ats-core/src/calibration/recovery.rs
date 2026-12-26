@@ -11,12 +11,14 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use super::rescore::{child_key, run_key};
-use crate::ai::Clock;
+use crate::ai::{Clock, EmbeddingSupport};
 use crate::db::DbError;
 use crate::fit::job::{FitJobs, Retry};
 use crate::fit::read;
 use crate::ids::{BusinessUnitId, JobId, OrganizationId};
-use crate::queue::{EVALUATE_FIT_QUEUE, EvaluateFitInput, RescoreJobInput, ResumeQueue};
+use crate::queue::{
+    EVALUATE_FIT_QUEUE, EvaluateFitInput, RESCORE_APPLICATION_QUEUE, RescoreJobInput, ResumeQueue,
+};
 use crate::repo::{job_gate, tenant_sql};
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
@@ -46,7 +48,8 @@ WHERE r.calibration_version = 0
 
 const RUN: &str = "\
 SELECT evidence_revision, pending_recovery_revision, unsettled_recovery_passes,
-  completed_at IS NOT NULL AS fanned_out, incomplete_at IS NOT NULL AS ended
+  completed_at IS NOT NULL AS fanned_out, incomplete_at IS NOT NULL AS ended,
+  (extract(epoch FROM last_recovery_started_at) * 1000000)::bigint AS started
 FROM job_rescore_runs
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3
   AND calibration_version = $4 AND match_settings_version = $5
@@ -62,6 +65,17 @@ SELECT input -> 'step_input' ->> 'application_id' FROM underway.task
 WHERE task_queue_name = $1 AND state IN ('pending', 'in_progress')
   AND input -> 'step_input' ->> 'organization_id' = $2::uuid::text
   AND input -> 'step_input' ->> 'application_id' = ANY($3::uuid[]::text[])";
+
+/// The re-score children that cover an application of the run (ADR 0011 section 5). One that
+/// never started reads the settings of now, whatever save queued it. A started one counts only
+/// under the key of this run.
+const LIVE_RESCORES: &str = "\
+SELECT split_part(concurrency_key, ':', 1) FROM underway.task
+WHERE task_queue_name = $1 AND state = 'pending' AND last_attempt_at IS NULL
+  AND concurrency_key IS NOT NULL AND split_part(concurrency_key, ':', 1) = ANY($2::uuid[]::text[])
+UNION ALL
+SELECT split_part(concurrency_key, ':', 1) FROM underway.task
+WHERE task_queue_name = $1 AND state IN ('pending', 'in_progress') AND concurrency_key = ANY($3)";
 
 /// `reconcile_rescore_runs`: asks again for the fan-out of a run that stopped short, and for a
 /// recovery pass of each due run. A live task of the run absorbs either.
@@ -114,6 +128,25 @@ struct Run {
     failed_passes: i32,
     fanned_out: bool,
     ended: bool,
+    /// When the latest pass started, in microseconds.
+    started: Option<i64>,
+}
+
+/// One pass: the evidence it is pinned to and when it started. A later pass of the same evidence
+/// supersedes a pass whose worker stalled.
+#[derive(Clone, Copy)]
+struct Pass {
+    revision: i32,
+    started: i64,
+}
+
+impl Run {
+    /// Whether `pass` is still the pass of this run.
+    fn holds(&self, pass: Pass) -> bool {
+        self.revision == pass.revision
+            && self.pending == Some(pass.revision)
+            && self.started == Some(pass.started)
+    }
 }
 
 /// Locks the job and then the run. `None` when the job left `open` or either version moved.
@@ -152,6 +185,7 @@ async fn lock_run(tx: &mut TenantTx, input: &RescoreJobInput) -> Result<Option<R
         failed_passes: row.try_get("unsettled_recovery_passes")?,
         fanned_out: row.try_get("fanned_out")?,
         ended: row.try_get("ended")?,
+        started: row.try_get("started")?,
     }))
 }
 
@@ -166,7 +200,8 @@ const START_PASS: &str = "\
 UPDATE job_rescore_runs SET unsettled_recovery_passes = $6, pending_recovery_revision = $7,
   last_recovery_started_at = to_timestamp($8::float8 / 1000000)
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3
-  AND calibration_version = $4 AND match_settings_version = $5";
+  AND calibration_version = $4 AND match_settings_version = $5
+RETURNING (extract(epoch FROM last_recovery_started_at) * 1000000)::bigint";
 
 const FAIL_PASS: &str = "\
 UPDATE job_rescore_runs SET unsettled_recovery_passes = unsettled_recovery_passes + 1,
@@ -205,12 +240,20 @@ fn scope(input: &RescoreJobInput) -> TenantScope {
     TenantScope::new(OrganizationId::from_uuid(input.organization_id))
 }
 
+async fn embedding_support(tx: &mut TenantTx, jobs: &FitJobs) -> Result<EmbeddingSupport, Retry> {
+    jobs.gateway
+        .embedding_support(tx, false)
+        .await
+        .map_err(|_| Retry)
+}
+
 /// The outstanding applications among `applications`: eligible for scoring, with no current
 /// evaluation. Both rules are those of every read.
 async fn outstanding(
     tx: &mut TenantTx,
     jobs: &FitJobs,
     input: &RescoreJobInput,
+    support: &EmbeddingSupport,
     applications: &[Uuid],
 ) -> Result<Vec<Outstanding>, Retry> {
     let unit = BusinessUnitId::from_uuid(input.business_unit_id);
@@ -220,11 +263,6 @@ async fn outstanding(
     else {
         return Ok(Vec::new());
     };
-    let support = jobs
-        .gateway
-        .embedding_support(tx, false)
-        .await
-        .map_err(|_| Retry)?;
     let subjects = read::subjects(tx, &jobs.keys, unit, applications, jobs.clock.now()).await?;
     let evaluations = read::evaluations(tx, unit, applications).await?;
     Ok(subjects
@@ -233,7 +271,7 @@ async fn outstanding(
             let (parse, grant) = subject.eligible()?;
             let current = evaluations
                 .get(&subject.application)
-                .is_some_and(|stored| stored.is_current(subject, &job, &support));
+                .is_some_and(|stored| stored.is_current(subject, &job, support));
             let mut evidence = Sha256::new();
             evidence.update(b"talvoro.rescore-evidence.v1\0");
             evidence.update(parse.as_bytes());
@@ -279,25 +317,47 @@ pub(super) async fn live(
     Ok(found.iter().filter_map(|id| id.parse().ok()).collect())
 }
 
+/// The applications among `applications` that a queued or running task still covers: an
+/// evaluation, or a re-score child.
+async fn covered(
+    tx: &mut TenantTx,
+    input: &RescoreJobInput,
+    applications: &[Uuid],
+) -> Result<HashSet<Uuid>, DbError> {
+    let mut covered = live(tx, EVALUATE_FIT_QUEUE, input.organization_id, applications).await?;
+    let keys: Vec<String> = applications
+        .iter()
+        .map(|&application| child_key(application, input))
+        .collect();
+    let rescores: Vec<String> = sqlx::query_scalar(LIVE_RESCORES)
+        .bind(RESCORE_APPLICATION_QUEUE)
+        .bind(applications)
+        .bind(&keys)
+        .fetch_all(tx.conn())
+        .await?;
+    covered.extend(rescores.iter().filter_map(|id| id.parse::<Uuid>().ok()));
+    Ok(covered)
+}
+
 /// `recover_calibration_rescore_run`: one pass. The queue runs it once; a failed pass is counted
 /// here and only the sweep starts the next one.
 pub async fn recover(jobs: &FitJobs, input: RescoreJobInput) -> Result<(), Retry> {
-    let Some(revision) = start_pass(jobs, &input).await? else {
+    let Some(started) = start_pass(jobs, &input).await? else {
         return Ok(());
     };
     let pass = async {
-        enqueue_outstanding(jobs, &input, revision).await?;
-        settle(jobs, &input, revision).await
+        enqueue_outstanding(jobs, &input, started).await?;
+        settle(jobs, &input, started).await
     };
     let result = pass.await;
     if result.is_err() {
-        fail_pass(jobs, &input, revision).await?;
+        fail_pass(jobs, &input, started).await?;
     }
     result
 }
 
-/// Records the start of a pass and returns the evidence revision it is pinned to.
-async fn start_pass(jobs: &FitJobs, input: &RescoreJobInput) -> Result<Option<i32>, Retry> {
+/// Records the start of a pass and returns what identifies it.
+async fn start_pass(jobs: &FitJobs, input: &RescoreJobInput) -> Result<Option<Pass>, Retry> {
     let mut tx = begin(jobs, input).await?;
     let Some(run) = lock_run(&mut tx, input).await? else {
         return Ok(None);
@@ -324,21 +384,25 @@ async fn start_pass(jobs: &FitJobs, input: &RescoreJobInput) -> Result<Option<i3
         );
         return Ok(None);
     }
-    on_run(&tenant_sql(START_PASS), input)
+    let started: i64 = on_run(&tenant_sql(START_PASS), input)
         .bind(failed_passes)
         .bind(run.revision)
         .bind(now.as_microsecond() as f64)
-        .execute(tx.conn())
-        .await?;
+        .fetch_one(tx.conn())
+        .await?
+        .try_get(0)?;
     tx.commit().await?;
-    Ok(Some(run.revision))
+    Ok(Some(Pass {
+        revision: run.revision,
+        started,
+    }))
 }
 
-/// Charges one failed pass, unless newer evidence or a newer run superseded it.
-async fn fail_pass(jobs: &FitJobs, input: &RescoreJobInput, revision: i32) -> Result<(), Retry> {
+/// Charges one failed pass, unless newer evidence, a newer pass or a newer run superseded it.
+async fn fail_pass(jobs: &FitJobs, input: &RescoreJobInput, pass: Pass) -> Result<(), Retry> {
     let mut tx = begin(jobs, input).await?;
     let run = lock_run(&mut tx, input).await?;
-    if run.is_some_and(|run| run.revision == revision && run.pending == Some(revision)) {
+    if run.is_some_and(|run| run.holds(pass)) {
         on_run(&tenant_sql(FAIL_PASS), input)
             .execute(tx.conn())
             .await?;
@@ -350,7 +414,7 @@ async fn fail_pass(jobs: &FitJobs, input: &RescoreJobInput, revision: i32) -> Re
 async fn enqueue_outstanding(
     jobs: &FitJobs,
     input: &RescoreJobInput,
-    revision: i32,
+    pass: Pass,
 ) -> Result<(), Retry> {
     let mut after = Uuid::nil();
     loop {
@@ -360,9 +424,10 @@ async fn enqueue_outstanding(
             return Ok(());
         };
         after = last;
-        let found = outstanding(&mut read, jobs, input, &page).await?;
+        let support = embedding_support(&mut read, jobs).await?;
+        let found = outstanding(&mut read, jobs, input, &support, &page).await?;
         drop(read);
-        if !found.is_empty() && !charge_page(jobs, input, revision, &found).await? {
+        if !found.is_empty() && !charge_page(jobs, input, pass, &found).await? {
             return Ok(());
         }
     }
@@ -372,7 +437,7 @@ async fn enqueue_outstanding(
 async fn charge_page(
     jobs: &FitJobs,
     input: &RescoreJobInput,
-    revision: i32,
+    pass: Pass,
     found: &[Outstanding],
 ) -> Result<bool, Retry> {
     let mut tx = begin(jobs, input).await?;
@@ -391,19 +456,27 @@ async fn charge_page(
     .into_iter()
     .collect();
     let run = lock_run(&mut tx, input).await?;
-    if !run.is_some_and(|run| run.revision == revision && run.pending == Some(revision)) {
+    if !run.is_some_and(|run| run.holds(pass)) {
         return Ok(false);
     }
     let discovered: Vec<Uuid> = found.iter().map(|one| one.application).collect();
-    let still = outstanding(&mut tx, jobs, input, &discovered).await?;
-    let running = live(
-        &mut tx,
-        EVALUATE_FIT_QUEUE,
-        input.organization_id,
-        &discovered,
-    )
-    .await?;
+    let support = embedding_support(&mut tx, jobs).await?;
+    let still = outstanding(&mut tx, jobs, input, &support, &discovered).await?;
+    let running = covered(&mut tx, input, &discovered).await?;
+    // Under a key that cannot be read an evaluation ends without a call (§6.7).
+    let unreadable = match &support {
+        EmbeddingSupport::Unusable(configuration) => Some(configuration),
+        _ => None,
+    };
+    let unit = BusinessUnitId::from_uuid(input.business_unit_id);
     for one in still.iter().filter(|one| locked.contains(&one.candidate)) {
+        if let Some(configuration) = &unreadable
+            && !jobs
+                .scores_from_vectors(&mut tx, unit, one.application, configuration)
+                .await?
+        {
+            continue;
+        }
         sqlx::query(
             "INSERT INTO job_rescore_recovery_attempts (organization_id, business_unit_id,
                  job_id, calibration_version, match_settings_version, application_id,
@@ -440,13 +513,22 @@ async fn charge_page(
             organization_id: input.organization_id,
             business_unit_id: input.business_unit_id,
             application_id: one.application,
+            in_bulk: true,
         };
         let key = child_key(one.application, input);
-        if !jobs
-            .queue
-            .evaluate_fit_if_absent(tx.conn(), &task, &key)
-            .await?
-        {
+        let enqueued = if unreadable.is_some() {
+            // Only a re-score scores from stored vectors. No task of its key is live: `running`
+            // holds those.
+            jobs.queue
+                .rescore_applications(tx.conn(), &[(task, key)])
+                .await?;
+            true
+        } else {
+            jobs.queue
+                .evaluate_fit_if_absent(tx.conn(), &task, &key)
+                .await?
+        };
+        if !enqueued {
             continue;
         }
         sqlx::query(&tenant_sql(
@@ -489,7 +571,8 @@ async fn cohort(jobs: &FitJobs, input: &RescoreJobInput) -> Result<Snapshot, Ret
             return Ok(snapshot);
         };
         after = last;
-        let found = outstanding(&mut tx, jobs, input, &page).await?;
+        let support = embedding_support(&mut tx, jobs).await?;
+        let found = outstanding(&mut tx, jobs, input, &support, &page).await?;
         if found.is_empty() {
             continue;
         }
@@ -520,18 +603,17 @@ async fn cohort(jobs: &FitJobs, input: &RescoreJobInput) -> Result<Snapshot, Ret
                 .get(&(one.application, one.evidence.to_vec()))
                 .is_some_and(|&spent| spent >= ATTEMPTS)
         });
-        snapshot.running |= !live(&mut tx, EVALUATE_FIT_QUEUE, input.organization_id, &ids)
-            .await?
-            .is_empty();
+        snapshot.running |= !covered(&mut tx, input, &ids).await?.is_empty();
     }
 }
 
-/// Publishes the snapshot, unless the job, a version or the evidence moved since the pass began.
-async fn settle(jobs: &FitJobs, input: &RescoreJobInput, revision: i32) -> Result<(), Retry> {
+/// Publishes the snapshot, unless the job, a version or the evidence moved since the pass began,
+/// or a newer pass started.
+async fn settle(jobs: &FitJobs, input: &RescoreJobInput, pass: Pass) -> Result<(), Retry> {
     let snapshot = cohort(jobs, input).await?;
     let mut tx = begin(jobs, input).await?;
     let run = lock_run(&mut tx, input).await?;
-    if !run.is_some_and(|run| run.revision == revision && run.pending == Some(revision)) {
+    if !run.is_some_and(|run| run.holds(pass)) {
         return Ok(());
     }
     let gave_up = snapshot.outstanding > 0 && snapshot.exhausted && !snapshot.running;
@@ -553,4 +635,46 @@ async fn settle(jobs: &FitJobs, input: &RescoreJobInput, revision: i32) -> Resul
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use sqlx::Row;
+
+    use super::LIVE_RESCORES;
+    use crate::db;
+    use crate::testing::TestDatabase;
+
+    #[tokio::test]
+    async fn the_waiting_rescore_children_are_found_through_their_indexes() {
+        let database = TestDatabase::create().await;
+        let pool = db::connect(&database.settings()).await.expect("a pool");
+        db::migrate(&pool).await.expect("the schema");
+        sqlx::raw_sql(
+            "INSERT INTO underway.task_queue (name) VALUES ('fit.rescore_application');
+             INSERT INTO underway.task (id, task_queue_name, input, timeout, heartbeat, ttl,
+                 delay, retry_policy, concurrency_key, priority)
+             SELECT gen_random_uuid(), 'fit.rescore_application', '{}', '1 min', '1 min',
+                 '1 day', '0', (1, 1, 1.0, 1)::underway.task_retry_policy,
+                 gen_random_uuid()::text || ':1:0', 0
+             FROM generate_series(1, 5000);
+             ANALYZE underway.task;",
+        )
+        .execute(&pool)
+        .await
+        .expect("a backlog");
+        let plan: Vec<String> = sqlx::query(&format!("EXPLAIN {LIVE_RESCORES}"))
+            .bind("fit.rescore_application")
+            .bind(vec![uuid::Uuid::new_v4()])
+            .bind(vec![format!("{}:1:0", uuid::Uuid::new_v4())])
+            .fetch_all(&pool)
+            .await
+            .expect("the plan")
+            .iter()
+            .map(|row| row.get(0))
+            .collect();
+        let plan = plan.join("\n");
+        assert!(plan.contains("veytor_task_unstarted_idx"), "{plan}");
+        assert!(!plan.contains("Seq Scan"), "{plan}");
+    }
 }
