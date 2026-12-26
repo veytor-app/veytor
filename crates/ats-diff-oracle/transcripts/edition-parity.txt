@@ -4792,7 +4792,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <         "listChanged": false
 <       }
 <     },
-<     "instructions": "Tools of the Veytor applicant tracking system: ats_list_open_jobs and ats_create_job_draft. You act as the person whose key you use. A decision at a human gate is recorded as that person, so only the person makes it.",
+<     "instructions": "Tools of the Veytor applicant tracking system. You act as the person whose key you use. A decision at a human gate is recorded as that person, so only the person makes it.",
 <     "protocolVersion": "2025-11-25",
 <     "serverInfo": {
 <       "name": "veytor",
@@ -5297,7 +5297,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <           "destructiveHint": false,
 <           "readOnlyHint": false
 <         },
-<         "description": "Move an application to another stage of its job. A stage that rejects or hires is refused: a person does that in Veytor.",
+<         "description": "Move an application to another stage of its job. The move runs the automations of the destination stage, which can email the candidate without another confirmation. A move into or out of a rejecting or hiring stage is refused: a person does that in Veytor.",
 <         "inputSchema": {
 <           "$schema": "https://json-schema.org/draft/2020-12/schema",
 <           "additionalProperties": false,
