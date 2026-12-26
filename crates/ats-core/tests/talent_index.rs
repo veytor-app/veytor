@@ -1208,17 +1208,17 @@ async fn seed_profiles(w: &World, copies: i32) {
     for (table, template, changes) in [
         (
             "candidates",
-            "candidates",
+            "(SELECT * FROM candidates WHERE id = '{of}')",
             "'id', s.candidate, 'email', s.candidate || '@acme.test'",
         ),
         (
             "candidate_documents",
-            "(SELECT * FROM candidate_documents LIMIT 1)",
+            "(SELECT * FROM candidate_documents WHERE candidate_id = '{of}' LIMIT 1)",
             "'id', s.document, 'candidate_id', s.candidate, 'object_key', 'key/' || s.document",
         ),
         (
             "resume_parses",
-            "(SELECT * FROM resume_parses LIMIT 1)",
+            "(SELECT * FROM resume_parses WHERE candidate_id = '{of}' LIMIT 1)",
             "'id', s.parse, 'candidate_id', s.candidate, 'document_id', s.document",
         ),
     ] {
@@ -1232,6 +1232,7 @@ async fn seed_profiles(w: &World, copies: i32) {
         .fetch_one(&mut *tx)
         .await
         .expect("the columns");
+        let template = template.replace("{of}", &w.candidate.as_uuid().to_string());
         let picked = columns.replace(", ", ", copied.");
         sqlx::query(&format!(
             "INSERT INTO {table} ({columns})
@@ -1395,17 +1396,53 @@ async fn without_an_embedding_configuration_a_batch_is_not_spread() {
 
 #[tokio::test]
 async fn a_repair_is_paced_for_each_organization_on_its_own() {
-    let w = paced_world(60).await;
+    let mut w = paced_world(60).await;
     w.finish_backfill().await;
     seed_profiles(&w, 2_000).await;
+    let first = w.org;
+
+    let (org, unit) = testing::create_organization(&w.pool, "globex").await;
+    w.owner = testing::insert_user(&w.pool, org, "owner@globex.test", OrgRole::Owner, None).await;
+    (w.org, w.unit) = (org, unit);
+    w.candidate = testing::insert_candidate(
+        &w.pool,
+        org,
+        unit,
+        w.owner,
+        "Bo Lima",
+        "bo@globex.test",
+        start(),
+    )
+    .await;
+    w.parse().await;
+    w.join_pool().await;
+    w.finish_backfill().await;
+    seed_profiles(&w, 100).await;
     take_tasks(&w).await;
 
     w.maintain().await;
+    w.org = first;
+    w.maintain().await;
 
-    let times = delays(&w, REFRESH_QUEUE).await;
-    assert_eq!(times.len(), 2_000);
-    assert_paced(&times, 30);
-    assert_eq!(times.first(), Some(&Duration::ZERO));
+    for (organization, profiles) in [(first, 2_000), (org, 100)] {
+        let micros: Vec<i64> = sqlx::query_scalar(
+            "SELECT (extract(epoch FROM delay) * 1000000)::bigint FROM underway.task
+             WHERE task_queue_name = $1 AND input->'step_input'->>'organization_id' = $2
+             ORDER BY 1",
+        )
+        .bind(REFRESH_QUEUE)
+        .bind(organization.as_uuid().to_string())
+        .fetch_all(&w.pool)
+        .await
+        .expect("the delays");
+        let times: Vec<Duration> = micros
+            .into_iter()
+            .map(|m| Duration::from_micros(u64::try_from(m).expect("a delay")))
+            .collect();
+        assert_eq!(times.len(), profiles);
+        assert_eq!(times.first(), Some(&Duration::ZERO));
+        assert_paced(&times, 30);
+    }
 }
 
 #[tokio::test]
@@ -1451,6 +1488,8 @@ async fn profiles_without_embeddable_text_do_not_block_the_repair_of_the_others(
         w.insert_parse(grant, if last { PARSED } else { UNEMBEDDABLE })
             .await;
         w.join_pool().await;
+        // Each profile is strictly younger than the ones before it.
+        w.clock.advance(Duration::from_secs(1));
         w.refresh().await;
     }
     let third = w.candidate;
