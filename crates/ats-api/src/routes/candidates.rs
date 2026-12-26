@@ -400,6 +400,7 @@ fn validate_preferences(
     requested: JobPreferences,
     candidate: &ValidCandidate,
     controller_country: &str,
+    stored_contract_types: &[String],
 ) -> Result<preferences::JobPreferences, ApiError> {
     let country = match candidate.country {
         Some(country) => country,
@@ -414,7 +415,7 @@ fn validate_preferences(
         }),
         contract_types: requested.contract_types,
     }
-    .validate(country)
+    .validate(country, stored_contract_types)
     .map_err(|issues| ApiError::Validation(issues.into_iter().map(FieldError::from).collect()))
 }
 
@@ -977,7 +978,7 @@ pub(crate) fn body(
         (status = 403, description = "Forbidden: the caller may not read the unit or lacks `candidates.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no such unit in the caller's organization, or it is archived and the caller lacks `business_units.manage`.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Candidate Key Held (`candidate-key-held`): another candidate of this unit who is not anonymized holds a key of the request. `conflicts` lists every colliding key the caller may see unmasked, with the holder's `candidate_id`; it is empty when the caller may see none. Nothing changed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation Failed. Codes: `candidate.identity_required` (no email, phone, tax ID, or LinkedIn profile URL), `full_name.invalid_length`, `full_name.control_characters`, `email.invalid`, `phone.invalid_format`, `phone.country_required`, `phone_country_code.unknown`, `linkedin_url.invalid`, `tax_id.unsupported_kind`, `tax_id.invalid_format`, `tax_id.invalid_checksum`, `tax_id.invalid_value`, `country_code.unknown`, `locale.unsupported`; or a field is missing, unknown, or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed. Codes: `candidate.identity_required` (no email, phone, tax ID, or LinkedIn profile URL), `full_name.invalid_length`, `full_name.control_characters`, `email.invalid`, `phone.invalid_format`, `phone.country_required`, `phone_country_code.unknown`, `linkedin_url.invalid`, `tax_id.unsupported_kind`, `tax_id.invalid_format`, `tax_id.invalid_checksum`, `tax_id.invalid_value`, `country_code.unknown`, `locale.unsupported`, `job_preferences.pay_invalid`, `job_preferences.contract_type_not_in_pack`; or a field is missing, unknown, or of the wrong type. `updateCandidate` also answers `job_preferences.contract_types_too_many`.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -1023,7 +1024,7 @@ pub async fn create_candidate(
     )?;
     let preferences = request
         .job_preferences
-        .map(|requested| validate_preferences(requested, &valid, &unit_country))
+        .map(|requested| validate_preferences(requested, &valid, &unit_country, &[]))
         .transpose()?;
     let retention_until = retention_until(&unit_country, unit_days, &valid, now)?;
     // The number lock is the last lock of the transaction (ADR 0010 section 5).
@@ -1507,7 +1508,14 @@ pub async fn update_candidate(
     // Only preferences that differ from the stored ones are written.
     let preferences = request
         .job_preferences
-        .map(|requested| validate_preferences(requested, &valid, &controller.country_code))
+        .map(|requested| {
+            validate_preferences(
+                requested,
+                &valid,
+                &controller.country_code,
+                &current.job_preferences.contract_types,
+            )
+        })
         .transpose()?
         .filter(|requested| *requested != current.job_preferences);
     let now = state.clock.now();

@@ -822,3 +822,75 @@ async fn a_word_for_sex_or_age_does_not_search() {
     assert_eq!(chip.status, 200, "{}", chip.text);
     assert_eq!(chip.json()["total"], 0);
 }
+
+/// Two candidates of the pool, `stated` given `pay` through the API, and the IDs a search with a
+/// yearly USD ceiling returns.
+async fn found_under_a_usd_ceiling(pay: Value) -> (Uuid, Uuid, Vec<Value>) {
+    let (app, acme) = pool_of(0).await;
+    let world = World::attach(
+        app.pool.clone(),
+        acme.id,
+        acme.unit,
+        acme.owner,
+        start_time(),
+    );
+    let stated = world.profile(Profile::default()).await.as_uuid();
+    let unstated = world.profile(Profile::default()).await.as_uuid();
+    let uri = format!(
+        "/v1/business-units/{}/candidates/{stated}",
+        acme.unit.as_uuid()
+    );
+    let changed = call(
+        &app.router,
+        "PATCH",
+        &uri,
+        &acme.owner_token,
+        Some(json!({ "job_preferences": { "desired_pay": pay, "contract_types": [] } })),
+    )
+    .await;
+    assert_eq!(changed.status, 200, "{}", changed.text);
+
+    let response = search(
+        &app,
+        &acme,
+        &acme.owner_token,
+        json!({
+            "semantic_text": "engineer",
+            "filter": {
+                "compensation": { "max_cents": 10_000_000, "currency": "USD", "period": "year" },
+            },
+        }),
+    )
+    .await;
+
+    assert_eq!(response.status, 200, "{}", response.text);
+    let items = response.json()["items"].as_array().expect("items").clone();
+    (stated, unstated, items)
+}
+
+#[tokio::test]
+async fn a_stated_pay_in_another_currency_fails_the_compensation_filter() {
+    let (stated, unstated, items) =
+        found_under_a_usd_ceiling(json!({ "min_cents": 100, "currency": "EUR", "period": "year" }))
+            .await;
+
+    let ids: Vec<&Value> = items.iter().map(|item| &item["candidate"]["id"]).collect();
+    assert_eq!(ids, [&json!(unstated)], "{stated} states EUR");
+}
+
+#[tokio::test]
+async fn an_unstated_pay_passes_the_compensation_filter() {
+    let (stated, unstated, items) = found_under_a_usd_ceiling(
+        json!({ "min_cents": 9_000_000, "currency": "USD", "period": "year" }),
+    )
+    .await;
+
+    let pay_of = |id: Uuid| {
+        items
+            .iter()
+            .find(|item| item["candidate"]["id"] == json!(id))
+            .map(|item| item["justification"]["preferences"]["pay"].clone())
+    };
+    assert_eq!(pay_of(stated), Some(json!("match")));
+    assert_eq!(pay_of(unstated), Some(json!("not_stated")));
+}

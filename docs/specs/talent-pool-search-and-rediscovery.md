@@ -94,7 +94,7 @@ One row per candidate in the talent pool. It is derived data: rebuilt from its s
 | `desired_pay_min_cents` | bigint, nullable | Minor units of `desired_pay_currency`; `0 ≤ value ≤ 100,000,000,000` (the job salary bounds). |
 | `desired_pay_currency` | text, nullable | ISO 4217 from the committed table (job requisitions spec §5.5). |
 | `desired_pay_period` | text, nullable | `year`, `month`, `week`, `day`, or `hour`. The three pay columns are all set or all null (a `CHECK`). |
-| `desired_contract_types` | text[] | Contract type IDs of the pack of the candidate's `country_code`, else of the unit's country (job requisitions spec §6.1). 0 to 10, default empty. |
+| `desired_contract_types` | text[] | Contract type IDs of the pack of the candidate's `country_code`, else of the unit's country (job requisitions spec §6.1). A stored ID stays after a change of country (§7.4). 0 to 10, default empty. |
 
 Candidate PII: masked for `client_reviewer`, nulled on anonymization, exported (§7.7).
 
@@ -336,6 +336,7 @@ No new permission. Searching the talent pool and running a natural-language sear
 ### 7.4 Job preferences (CE, S2)
 
 - `POST`/`PATCH …/candidates` take `job_preferences: { desired_pay: { min_cents, currency, period } | null, contract_types: [ id ] }` (`candidates.manage`); the candidate response gains it, masked for `client_reviewer` (`job_preferences` in `masked_fields`). Validation: the pay bounds and currency of §5.3 (`422`, `job_preferences.pay_invalid`), contract type IDs of the candidate's pack (`422`, `job_preferences.contract_type_not_in_pack`).
+- **A change of country removes no stored contract type:** a person stated it. A `PATCH` accepts a type that is in the current pack or already stored on this candidate (the row read under the lock), so sending the returned object back always succeeds; a new type must be in the pack, and `POST` takes pack types only. A removed type of another pack cannot be added again. After repeats are dropped, more than 10 types answer `422` `job_preferences.contract_types_too_many`. The search filter does not change.
 - `audit_logs`: `candidate.updated` with the changed field names only.
 - **Restricted justification (EE).** A masked caller (`client_reviewer`, on the board's rediscovery column, §7.5, §8) receives a `MatchJustification` that holds only `semantic` (rank and similarity), `text` (rank), and `experience_years`; `matched_skills`, `distance`, and `preferences` are null, so neither the candidate's skills, location, nor job preferences reach it. `PiiMasker` applies it on the server; the response says which members it withheld in `masked_fields`.
 
