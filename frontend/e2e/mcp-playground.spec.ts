@@ -605,6 +605,37 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
       await expect(section).not.toBeFocused();
     });
 
+    await test.step("a failed read after an answer does not lose the focus that follows the row", async () => {
+      await page.unrouteAll({ behavior: "wait" });
+      const mine = proposal((await page.evaluate(() => Date.now())) + 86_400_000);
+      const other = proposal((await page.evaluate(() => Date.now())) + 86_400_000);
+      let removed = false;
+      let failures = 1;
+      await page.route(listed, (route) => {
+        if (removed && failures > 0) {
+          failures -= 1;
+          return route.fulfill({ status: 422, json: { status: 422 } });
+        }
+        return route.fulfill({ json: { items: removed ? [other] : [mine, other], next_cursor: null } });
+      });
+      await page.route(`**/v1/me/gate-proposals/${mine.id}`, async (route) => {
+        removed = true;
+        await route.fulfill({ status: 204 });
+      });
+      app.monitor.expectErrorResponse({
+        url: new URL("v1/me/gate-proposals", app.monitor.apiBase).toString(),
+        status: 422,
+      });
+      await page.reload();
+      await expect(rows).toHaveCount(2);
+      await rows.first().getByTestId("mcp-decision-cancel").press("Enter");
+      await expect(page.getByTestId("mcp-decisions-error")).toBeVisible();
+      await expect(rows).toHaveCount(2);
+      await page.getByTestId("mcp-decisions-error-retry").press("Enter");
+      await expect(rows).toHaveCount(1);
+      await expect(rows.first()).toBeFocused();
+    });
+
     await test.step("a failed read at an expiry is followed by another one", async () => {
       await page.unrouteAll({ behavior: "wait" });
       const expiring = proposal((await page.evaluate(() => Date.now())) + 600_000);

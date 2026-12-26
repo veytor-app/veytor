@@ -84,16 +84,10 @@ export function DecisionsSection() {
   const decided = useRef(new Set<string>());
   const shown = useRef<GateProposal[]>([]);
 
-  // The row this view last answered, and where it was: focus moves on from there once it is gone.
-  const answered = useRef<{ id: string; index: number } | null>(null);
+  // The row this view last answered, where it was, and when the list had last been read: focus moves
+  // on from there once the row is gone.
+  const answered = useRef<{ id: string; index: number; readAt: number } | null>(null);
   const list = useRef<HTMLUListElement>(null);
-
-  // The read after an answer kept the row: a later departure must not move focus.
-  const forgetAnswer = (id: string) => {
-    if (answered.current?.id !== id) return;
-    const listed = queryClient.getQueryData(gateProposalsQueryOptions().queryKey);
-    if (listed?.pages.some((page) => page.items.some((item) => item.id === id))) answered.current = null;
-  };
 
   const notify = useCallback(
     (id: string, text: string, problem = true, explains = false) =>
@@ -172,7 +166,14 @@ export function DecisionsSection() {
   // section. Focus that the person has moved elsewhere stays there.
   useEffect(() => {
     const target = answered.current;
-    if (!target || confirm || items.some((item) => item.id === target.id)) return;
+    if (!target) return;
+    if (items.some((item) => item.id === target.id)) {
+      // A read that succeeded since the answer kept the row: a later departure must not move focus.
+      // A read that failed or never ran says nothing about the row.
+      if (proposals.dataUpdatedAt > target.readAt) answered.current = null;
+      return;
+    }
+    if (confirm) return;
     answered.current = null;
     if (document.activeElement && document.activeElement !== document.body) return;
     const rows = list.current?.querySelectorAll<HTMLElement>("[data-proposal]");
@@ -233,9 +234,9 @@ export function DecisionsSection() {
               notify={notify}
               decided={decided.current}
               answering={() => {
-                answered.current = { id: proposal.id, index };
+                const read = queryClient.getQueryState(gateProposalsQueryOptions().queryKey);
+                answered.current = { id: proposal.id, index, readAt: read?.dataUpdatedAt ?? 0 };
               }}
-              reread={() => forgetAnswer(proposal.id)}
             />
           ))}
         </ul>
@@ -263,15 +264,12 @@ function ProposalRow({
   notify,
   decided,
   answering,
-  reread,
 }: {
   proposal: GateProposal;
   ask: (request: ConfirmRequest) => void;
   notify: (id: string, text: string, problem?: boolean, explains?: boolean) => void;
   decided: Set<string>;
   answering: () => void;
-  /** The list has been read again after the answer. */
-  reread: () => void;
 }) {
   const refusalText = useRefusalText();
   const { t, i18n } = useTranslation();
@@ -308,14 +306,13 @@ function ProposalRow({
         true,
         true,
       );
-      void refreshAfterDecision(queryClient, proposal).then(reread);
+      void refreshAfterDecision(queryClient, proposal);
       return;
     }
     decided.add(proposal.id);
     answering();
     notify(proposal.id, done, false, true);
     await refreshAfterDecision(queryClient, proposal);
-    reread();
   };
 
   const cancel = useMutation({
