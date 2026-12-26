@@ -333,6 +333,71 @@ async fn a_page_whose_every_attempt_drops_a_row_answers_busy_and_writes_nothing(
     assert_eq!(shown(&page), [candidates[3]]);
 }
 
+#[derive(Clone, Default)]
+struct Logs(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Logs {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("the logs").extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn an_attempt_after_a_repair_does_not_walk_the_index_again() {
+    let w = world().await;
+    let mut candidates = [engineer(&w, 12).await, engineer(&w, 24).await];
+    candidates.sort_by_key(|id| id.as_uuid());
+    let fake = Arc::new(FakeProvider::new().with_dimensions(768));
+    let service = search(&w, &fake);
+    // Fills the query cache, whose vector the profiles and the registry then take.
+    run(&w, &service, ask(&w, "engineer"))
+        .await
+        .expect("a page");
+    embed_profiles_as_the_cached_query(&w).await;
+    let mut tx = w.raw().await;
+    sqlx::query(
+        "INSERT INTO talent_hnsw_indexes (id, organization_id, business_unit_id, config_digest,
+             dimensions, state, created_at, state_changed_at)
+         SELECT gen_random_uuid(), organization_id, business_unit_id, config_digest, dimensions,
+             'ready', now(), now()
+         FROM talent_query_embeddings",
+    )
+    .execute(&mut *tx)
+    .await
+    .expect("a ready index");
+    tx.commit().await.expect("commit");
+
+    let logs = Logs::default();
+    let writer = logs.clone();
+    let _guard = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .finish(),
+    );
+    // Two matches are fewer than a branch holds, so the first attempt repairs. Its guard then
+    // waits for the held row, and drops it.
+    let held = hold(&w, candidates[1]).await;
+    let withdrawal = async {
+        awaited(&w, held.1).await;
+        withdraw(held.0, candidates[1]).await;
+    };
+    let (page, ()) = tokio::join!(run(&w, &service, ask(&w, "engineer")), withdrawal);
+
+    assert_eq!(shown(&page.expect("the second attempt")), [candidates[0]]);
+    let logged = String::from_utf8(logs.0.lock().expect("the logs").clone()).expect("UTF-8");
+    for metric in [
+        "talent_search_attempt_dropped_total",
+        "talent_search_exact_fallback_total",
+    ] {
+        assert_eq!(logged.matches(metric).count(), 1, "{metric}: {logged}");
+    }
+}
+
 #[tokio::test]
 async fn pages_of_a_filter_only_search_follow_the_live_result_after_the_cursor() {
     let w = world().await;
