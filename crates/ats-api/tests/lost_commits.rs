@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use ats_core::email::RecordingEmailSender;
 use ats_core::ids::CandidateId;
+use ats_core::testing;
 use common::portal::{create_candidate, insert_portal_session, portal_call};
 use common::team::{CommitFault, Org, assert_problem, org};
 use common::{AuthApp, call};
@@ -53,15 +54,15 @@ async fn portal() -> Portal {
 }
 
 impl Portal {
-    async fn count(&self, sql: &'static str) -> i64 {
-        sqlx::query_scalar(sql)
-            .fetch_one(&self.app.pool)
+    /// The candidate's rows of `table` that mention `of`.
+    async fn rows(&self, table: &str, of: &str) -> usize {
+        testing::snapshot(&self.app.pool, table)
             .await
-            .unwrap()
+            .into_iter()
+            .filter(|row| row.contains(of) && row.contains(&self.candidate.to_string()))
+            .count()
     }
 }
-
-const EXPORTS: &str = "SELECT count(*) FROM privacy_requests WHERE kind = 'export'";
 
 #[tokio::test]
 async fn a_portal_export_with_a_lost_acknowledgment_reports_an_unknown_outcome() {
@@ -74,7 +75,7 @@ async fn a_portal_export_with_a_lost_acknowledgment_reports_an_unknown_outcome()
     assert!(fault.spent());
     assert_problem(&lost, 503, "outcome-unknown");
     assert!(!lost.headers.contains_key("retry-after"));
-    assert_eq!(p.count(EXPORTS).await, 1);
+    assert_eq!(p.rows("privacy_requests", "export").await, 1);
 }
 
 #[tokio::test]
@@ -92,5 +93,5 @@ async fn a_staff_export_with_a_lost_acknowledgment_reports_an_unknown_outcome() 
 
     assert!(fault.spent());
     assert_problem(&lost, 503, "outcome-unknown");
-    assert_eq!(p.count(EXPORTS).await, 1);
+    assert_eq!(p.rows("privacy_requests", "export").await, 1);
 }
