@@ -368,7 +368,7 @@ async fn a_long_history_is_exported_whole_and_read_by_its_indexes() {
     tx.commit().await.unwrap();
     let ids: Vec<String> = page
         .iter()
-        .map(|(row, _)| format!("'{}'", row.id))
+        .map(|row| format!("'{}'", row.entry.id))
         .collect();
     let ids = format!("ARRAY[{}]::uuid[]", ids.join(","));
     let plan = explain(&testing::SCORE_ENTRIES.replace("$4", &ids), &[]).await;
