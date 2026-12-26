@@ -630,6 +630,8 @@ async fn denied_key_writes_do_not_wait_and_authorized_writes_time_out() {
     )
     .await;
     let before = logs.contents().len();
+    // An extension is due, so a recorded refusal would move the session.
+    app.clock.advance(Duration::from_secs(120));
     for write in Write::BOTH {
         for organization_lock in [false, true] {
             let mut tx = testing::tenant_tx(&app.pool, org.id).await;
@@ -661,6 +663,13 @@ async fn denied_key_writes_do_not_wait_and_authorized_writes_time_out() {
             );
             assert_eq!(response.headers["retry-after"], "2");
             tx.commit().await.unwrap();
+            let mut read = testing::tenant_tx(&app.pool, org.id).await;
+            let times = repo::sessions::lock_times(&mut read, caller.session_id())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(times.last_seen_at, common::start_time(), "{write:?}");
+            read.commit().await.unwrap();
             unchanged(&app, &org, &id).await;
         }
     }
@@ -898,37 +907,63 @@ async fn a_successful_write_records_activity_once_after_the_final_check() {
     }
 }
 
+/// Spec §7.1 step 4: a refusal that comes after the session was accepted is its activity.
 #[tokio::test]
-async fn failure_before_the_guarded_check_does_not_extend_the_session() {
-    use ats_core::{auth::sessions, repo};
+async fn every_refusal_of_an_accepted_session_records_its_activity_once() {
     use std::time::Duration;
 
     let app = AuthApp::new().await;
-    let org = org(&app, "key-early-refusal").await;
-    let start = common::start_time();
-    let token = testing::insert_session(&app.pool, org.id, org.owner, start).await;
-    let caller = sessions::resolve(&app.pool, &token, start)
-        .await
-        .unwrap()
-        .unwrap()
-        .0;
-    app.clock.advance(Duration::from_secs(120));
-    let rejected = create(
-        &app,
-        token.cookie_value(),
-        json!({
-            "name": " ", "grant": { "role": "admin" }
-        }),
+    let org = org(&app, "key-refusals").await;
+    let member = testing::insert_user(
+        &app.pool,
+        org.id,
+        "member@key-refusals.example",
+        OrgRole::Member,
+        None,
     )
     .await;
-    assert_eq!(rejected.status, 422);
-    let mut tx = testing::tenant_tx(&app.pool, org.id).await;
-    let times = repo::sessions::lock_times(&mut tx, caller.session_id())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(times.last_seen_at, start);
-    tx.commit().await.unwrap();
+    let member = session_for(&app.pool, org.id, member).await;
+    let owner = &org.owner_token;
+    let (id, _) = created(
+        &app,
+        owner,
+        json!({ "name": "Existing key", "grant": { "role": "admin" } }),
+    )
+    .await;
+    let existing = format!("/v1/api-keys/{id}");
+    let unknown = format!("/v1/api-keys/{}", uuid::Uuid::new_v4());
+    let valid = json!({ "name": "New key", "grant": { "role": "admin" } });
+    let unknown_unit = json!({
+        "name": "New key",
+        "grant": { "role": "recruiter", "business_unit_id": uuid::Uuid::new_v4() }
+    });
+    let blank_name = json!({ "name": " ", "grant": { "role": "admin" } });
+    let relay_without_unit = json!({
+        "name": "New key", "grant": { "role": "admin" }, "inbound_email_relay": true
+    });
+    let taken = json!({ "name": "Existing key", "grant": { "role": "admin" } });
+    let path = "/v1/api-keys";
+
+    for (method, uri, token, body, status) in [
+        ("POST", path, &member, Some(valid), 403),
+        ("POST", path, owner, Some(unknown_unit), 404),
+        ("POST", path, owner, Some(blank_name), 422),
+        ("POST", path, owner, Some(relay_without_unit), 422),
+        ("POST", path, owner, Some(taken), 409),
+        ("GET", path, &member, None, 403),
+        ("DELETE", existing.as_str(), &member, None, 403),
+        ("DELETE", unknown.as_str(), owner, None, 404),
+        ("DELETE", "/v1/api-keys/not-an-id", owner, None, 404),
+    ] {
+        // Far enough apart for each extension to be due.
+        app.clock.advance(Duration::from_secs(600));
+        let before = testing::snapshot(&app.pool, "sessions").await;
+        let response = call(&app.router, method, uri, token, body).await;
+        assert_eq!(response.status, status, "{method} {uri}: {}", response.text);
+        let after = testing::snapshot(&app.pool, "sessions").await;
+        let changed = before.iter().filter(|row| !after.contains(row)).count();
+        assert_eq!(changed, 1, "{method} {uri} {status}");
+    }
 }
 
 #[tokio::test]
@@ -1071,4 +1106,41 @@ async fn a_timed_out_write_releases_the_account_for_sign_in_and_recovery() {
         assert_eq!(listed["api_keys"].as_array().unwrap().len(), 1);
         assert_eq!(listed["api_keys"][0]["revoked_at"], Value::Null);
     }
+}
+
+/// Spec §7.7: these routes record no use for an API key, whatever the answer.
+#[tokio::test]
+async fn an_api_key_that_calls_the_key_routes_records_no_use() {
+    let app = AuthApp::new().await;
+    let org = org(&app, "key-as-caller").await;
+    let (id, key) = created(
+        &app,
+        &org.owner_token,
+        json!({ "name": "Caller", "grant": { "role": "admin" } }),
+    )
+    .await;
+    for (method, uri, body, status) in [
+        ("POST", "/v1/api-keys".to_owned(), "{}", 422),
+        ("POST", "/v1/api-keys".to_owned(), "{", 400),
+        (
+            "POST",
+            "/v1/api-keys".to_owned(),
+            r#"{"name":"New","grant":{"role":"admin"}}"#,
+            403,
+        ),
+        ("GET", "/v1/api-keys".to_owned(), "", 403),
+        ("DELETE", format!("/v1/api-keys/{id}"), "", 403),
+    ] {
+        let request = axum::http::Request::builder()
+            .method(method)
+            .uri(&uri)
+            .header("authorization", format!("Bearer {key}"))
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body))
+            .unwrap();
+        let response = common::send(&app.router, common::from_peer(request, common::PEER)).await;
+        assert_eq!(response.status, status, "{method} {uri}: {}", response.text);
+    }
+    let listed = call(&app.router, "GET", "/v1/api-keys", &org.owner_token, None).await;
+    assert_eq!(listed.json()["api_keys"][0]["last_used_at"], Value::Null);
 }

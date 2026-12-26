@@ -46,11 +46,16 @@ pub struct ScreenedQuery {
 }
 
 /// Canonical, without any number run, a comma decimal included (spec §6.2), and without single
-/// words for sex or age (spec §7.2).
+/// words for sex or age (spec §7.2). Empty when no letter and no digit is left: such a text has
+/// nothing to search.
 fn reduced(text: &str) -> String {
     let canonical = canonical_text(text);
     let numberless = without(&canonical, &number_runs(&canonical, true));
-    without_protected_terms(&numberless).trim().to_owned()
+    let left = without_protected_terms(&numberless);
+    if !left.chars().any(char::is_alphanumeric) {
+        return String::new();
+    }
+    left.trim().to_owned()
 }
 
 /// The guardrail's findings on one field, those both languages report listed once.
@@ -287,10 +292,20 @@ mod tests {
 
     #[test]
     fn an_empty_query_has_neither_branch() {
-        for text in ["", "   ", "2019"] {
+        for text in ["", "   ", "2019", "\u{200B}", "!!!", "2019 - !"] {
+            for query in [accepted(text, &[]), accepted("", &[text])] {
+                assert_eq!(query.embed_text, None, "{text:?}");
+                assert_eq!(query.text_query, None, "{text:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_letter_or_a_digit_is_still_text() {
+        for text in ["C++", "C#", "5"] {
             let query = accepted(text, &[]);
-            assert_eq!(query.embed_text, None, "{text:?}");
-            assert_eq!(query.text_query, None, "{text:?}");
+            assert_eq!(query.embed_text.as_deref(), Some(text));
+            assert_eq!(query.text_query.as_deref(), Some(text));
         }
     }
 

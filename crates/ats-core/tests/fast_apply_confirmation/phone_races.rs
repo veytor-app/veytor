@@ -4,6 +4,7 @@
 use ats_core::fast_apply::codes::{confirmation_token_hash, resend};
 use ats_core::fast_apply::confirmation::phone::ByCode;
 use ats_core::fast_apply::purge;
+use ats_core::identity::cleanup::purge_expired;
 use ats_core::identity::verify::prove;
 
 use super::*;
@@ -285,5 +286,71 @@ async fn a_guess_and_a_replacement_code_never_deadlock_in_either_order() {
         let replaced = replaced.unwrap_or_else(|error| panic!("{guess_first}: {error:?}"));
         assert_eq!(guessed.is_some(), guess_first, "{guess_first}");
         assert!(replaced.challenge_id().is_some(), "{guess_first}");
+    }
+}
+
+/// The erasure of a confirmed phone submission and the cleanup of its expired challenge lock the
+/// same rows. Each order stops one of them halfway and lets the other reach those rows.
+#[tokio::test]
+async fn an_erasure_and_the_cleanup_of_its_challenge_never_deadlock_in_either_order() {
+    for erasure_first in [true, false] {
+        let fixture = fixture().await;
+        let (_, token, code) = fixture.phone_submit("New Person", 'a', Vec::new()).await;
+        fixture.confirmed_by_code(&token, &code).await;
+        assert_eq!(fixture.count("identity_evidence_links").await, 1);
+        let candidate = CandidateId::from_uuid(
+            fixture
+                .scalar("SELECT candidate_id FROM identity_evidence_links")
+                .await,
+        );
+        let stop = if erasure_first {
+            // The erasure reaches the notices after the holders and the evidence, and before
+            // the challenge of the submission.
+            fixture
+                .run(&format!(
+                    "INSERT INTO privacy_notices
+                         (id, organization_id, business_unit_id, candidate_id, phone_digest,
+                          created_at, due_at, outcome, delivery)
+                     SELECT gen_random_uuid(), organization_id, business_unit_id, candidate_id,
+                            decode(repeat('01', 32), 'hex'), now(), now() + interval '1 day', 'pending', 'pending'
+                     FROM identity_evidence_links WHERE candidate_id = '{}'",
+                    candidate.as_uuid()
+                ))
+                .await;
+            "SELECT 1 FROM privacy_notices FOR UPDATE"
+        } else {
+            // The cleanup cascades into the deliveries while it deletes the challenge.
+            "LOCK TABLE identity_deliveries IN SHARE MODE"
+        };
+        let (held, pid) = hold(&fixture, stop).await;
+        // Past every expiry.
+        let at: Timestamp = "2040-01-01T00:00:00Z".parse().unwrap();
+        let (done, finished) = tokio::sync::oneshot::channel();
+        let erasure = async {
+            if !erasure_first {
+                until_waiters_on(&fixture.pool, pid, 1).await;
+            }
+            fixture.erase(candidate).await;
+        };
+        let cleanup = async {
+            if erasure_first {
+                until_waiters_on(&fixture.pool, pid, 1).await;
+            }
+            let report = purge_expired(&fixture.pool, at).await;
+            let _ = done.send(());
+            report
+        };
+
+        let ((), cleanup, ()) = tokio::join!(erasure, cleanup, async {
+            tokio::select! {
+                _ = finished, if erasure_first => {}
+                () = until_waiters_on(&fixture.pool, pid, 2) => {}
+            }
+            held.commit().await.unwrap();
+        });
+
+        cleanup.unwrap();
+        assert_eq!(fixture.count("identity_evidence_links").await, 0);
+        assert_eq!(fixture.count("identity_challenges").await, 0);
     }
 }

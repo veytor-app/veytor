@@ -160,9 +160,13 @@ async fn an_export_lists_submissions_and_files_without_digests_or_disqualificati
 #[tokio::test]
 async fn an_export_lists_the_purposes_the_confirmation_granted() {
     let fixture = fixture().await;
-    let consent = ticked(&fixture, Purpose::AiScoring).await;
+    // Ticked, and so stored, in the reverse order of `Purpose::ALL`.
+    let ticked = vec![
+        ticked(&fixture, Purpose::TalentPool).await,
+        ticked(&fixture, Purpose::AiScoring).await,
+    ];
     let submission = fixture
-        .submit_with(EMAIL, "New Person", 'a', &[], vec![consent])
+        .submit_with(EMAIL, "New Person", 'a', &[], ticked)
         .await;
     let proof = fixture.session(submission).await;
     fixture.confirm(&proof, submission).await.unwrap();
@@ -172,11 +176,21 @@ async fn an_export_lists_the_purposes_the_confirmation_granted() {
             .await,
     );
 
+    // Without the indexes on `purpose` the rows come in the order they were stored.
+    for drop in [
+        "ALTER TABLE privacy_consents
+         DROP CONSTRAINT privacy_consents_organization_id_candidate_id_purpose_occur_key",
+        "ALTER TABLE privacy_consents
+         DROP CONSTRAINT privacy_consents_organization_id_candidate_id_purpose_id_key CASCADE",
+    ] {
+        fixture.run(drop).await;
+    }
+
     let document = fixture.export(candidate, Duration::ZERO).await.unwrap();
 
     assert_eq!(
         document["application_submissions"][0]["purposes"],
-        json!(["ai_scoring"])
+        json!(["ai_scoring", "talent_pool"])
     );
 }
 

@@ -151,20 +151,21 @@ impl GatewaySettings {
 /// Local pre-admission bounds writes even when the shared gateway refuses every call.
 /// The database still enforces the shared provider rate and budget across replicas.
 #[derive(Default)]
-struct ArchitectAdmission {
+struct AuthoringAdmission {
     window: Option<Timestamp>,
-    organizations: std::collections::HashMap<Uuid, ArchitectCounts>,
+    organizations: std::collections::HashMap<Uuid, AuthoringCounts>,
 }
 
 #[derive(Default)]
-struct ArchitectCounts {
+struct AuthoringCounts {
     total: u32,
     principals: std::collections::HashMap<(&'static str, Option<Uuid>), u32>,
 }
 
 impl LlmGateway {
-    /// Admit only after job authorization, before creating any usage or audit record.
-    pub fn admit_architect(
+    /// Admits one authoring call (a job draft or a career site generation) of a person who may
+    /// make it, before any usage or audit record is written.
+    pub fn admit_authoring(
         &self,
         organization: Uuid,
         actor: crate::privacy::audit::Actor,
@@ -198,7 +199,7 @@ impl LlmGateway {
 /// The only way Veytor code calls an LLM. Cheap to clone.
 #[derive(Clone)]
 pub struct LlmGateway {
-    admission: Arc<std::sync::Mutex<ArchitectAdmission>>,
+    admission: Arc<std::sync::Mutex<AuthoringAdmission>>,
     settings: GatewaySettings,
     credentials: Arc<dyn CredentialResolver>,
     store: Arc<dyn UsageStore>,

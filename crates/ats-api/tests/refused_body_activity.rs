@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::convert::Infallible;
+
 use ats_core::auth::OrgRole;
 use ats_core::ids::{BusinessUnitId, OrganizationId, UserId};
 use ats_core::testing;
@@ -10,6 +12,7 @@ use axum::body::Body;
 use axum::http::Request;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::json;
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use common::{AuthApp, TestResponse, start_time};
@@ -21,7 +24,7 @@ struct Fx {
     owner: UserId,
 }
 
-/// One of the seven operations that take a JSON body, with a body of a wrong field type.
+/// One of the eight operations that take a JSON body, with a body of a wrong field type.
 struct Operation {
     method: &'static str,
     uri: String,
@@ -43,7 +46,7 @@ impl Fx {
         }
     }
 
-    fn operations(&self) -> [Operation; 7] {
+    fn operations(&self) -> [Operation; 8] {
         let id = Uuid::new_v4();
         let unit = self.unit;
         let op = |method, uri: String, wrong_type| Operation {
@@ -79,6 +82,7 @@ impl Fx {
                 format!("/v1/business-units/{unit}/jobs/{id}/screening-questions"),
                 r#"{"questions":5}"#,
             ),
+            op("POST", "/v1/api-keys".into(), r#"{"name":5}"#),
         ]
     }
 
@@ -279,7 +283,7 @@ async fn a_refused_body_is_the_keys_use() {
 #[tokio::test]
 async fn a_revoked_or_expired_session_with_a_bad_body_is_401_and_records_nothing() {
     let fx = Fx::new("refused-dead").await;
-    let [create_invitation, ..] = fx.operations();
+    let [create_invitation, .., create_api_key] = fx.operations();
     for (case, change) in [
         ("revoked", "revoked_at = now()"),
         (
@@ -306,11 +310,11 @@ async fn a_revoked_or_expired_session_with_a_bad_body_is_401_and_records_nothing
         .await
         .unwrap();
         tx.commit().await.unwrap();
-        let response = fx
-            .send(&create_invitation, &token, "application/json", "{")
-            .await;
-        assert_eq!(response.status, 401, "{case}: {}", response.text);
-        assert_eq!(fx.last_seen(user).await, start_time(), "{case}");
+        for operation in [&create_invitation, &create_api_key] {
+            let response = fx.send(operation, &token, "application/json", "{").await;
+            assert_eq!(response.status, 401, "{case}: {}", response.text);
+            assert_eq!(fx.last_seen(user).await, start_time(), "{case}");
+        }
     }
 }
 
@@ -325,4 +329,70 @@ async fn a_bad_body_is_refused_before_a_missing_permission() {
         .await;
     assert_eq!(response.status, 400, "{}", response.text);
     assert_eq!(fx.last_seen(member).await, later());
+}
+
+/// A session that ends while its body is still being uploaded: the refused body keeps its own
+/// answer, and the guarded write records nothing and restores nothing.
+#[tokio::test]
+async fn a_session_that_ends_during_the_upload_records_nothing() {
+    let fx = Fx::new("refused-upload").await;
+    let [create_invitation, .., create_api_key] = fx.operations();
+    for (index, operation) in [create_invitation, create_api_key].iter().enumerate() {
+        for case in ["revoked", "expired"] {
+            fx.app.clock.set(later());
+            let user = testing::insert_user(
+                &fx.app.pool,
+                fx.org,
+                &format!("{case}-{index}@example.com"),
+                OrgRole::Owner,
+                None,
+            )
+            .await;
+            let token = fx.session(user).await;
+
+            // The body is first read once the headers were accepted.
+            let (reading, started) = oneshot::channel();
+            let (finish, finished) = oneshot::channel::<()>();
+            let body = Body::from_stream(futures_util::stream::once(async move {
+                reading.send(()).unwrap();
+                finished.await.unwrap();
+                Ok::<_, Infallible>("{")
+            }));
+            let upload = fx.send(operation, &token, "application/json", body);
+            let end_session = async {
+                started.await.unwrap();
+                if case == "revoked" {
+                    let mut tx = fx.scoped().await;
+                    sqlx::query(
+                        "UPDATE sessions SET revoked_at = now()
+                         WHERE organization_id = $1 AND user_id = $2",
+                    )
+                    .bind(fx.org.as_uuid())
+                    .bind(user.as_uuid())
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+                    tx.commit().await.unwrap();
+                } else {
+                    fx.app.clock.set(
+                        start_time()
+                            .checked_add(SignedDuration::from_hours(24 * 365))
+                            .unwrap(),
+                    );
+                }
+                let ended = testing::snapshot(&fx.app.pool, "sessions").await;
+                finish.send(()).unwrap();
+                ended
+            };
+            let (response, ended) = tokio::join!(upload, end_session);
+
+            let at = format!("{} {case}", operation.uri);
+            assert_eq!(response.status, 400, "{at}: {}", response.text);
+            assert_eq!(
+                testing::snapshot(&fx.app.pool, "sessions").await,
+                ended,
+                "{at}"
+            );
+        }
+    }
 }

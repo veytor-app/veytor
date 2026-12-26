@@ -1287,6 +1287,14 @@ async fn a_save_of_a_configuration_the_owner_has_not_seen_is_refused() {
     assert_eq!(removed.status, 204);
     assert_stale(&put(&owner, configuration(Some("third"), Some(&seen))).await);
     assert!(rows().await.is_empty());
+
+    // The saves and refusals above are logged, and no line names a version of the configuration.
+    let output = logs().contents();
+    assert!(output.contains("sso.configuration.saved"), "{output}");
+    for version in [&v1, &v2, &seen] {
+        let version = version.as_str().unwrap();
+        assert!(!output.contains(version), "a version appeared in the logs");
+    }
     pool.close().await;
 }
 
@@ -1424,6 +1432,25 @@ async fn every_refusal_of_an_accepted_session_records_its_activity_once() {
         let after = testing::snapshot(&pool, "sessions").await;
         let changed = before.iter().filter(|row| !after.contains(row)).count();
         assert_eq!(changed, 1, "{method} {status}");
+    }
+    for (content_type, body, status) in [
+        ("application/json", "{".to_owned(), 400),
+        ("application/json", " ".repeat(8 << 20), 413),
+        ("text/plain", "{}".to_owned(), 415),
+    ] {
+        at += Duration::from_secs(600);
+        clock.set(at);
+        let before = testing::snapshot(&pool, "sessions").await;
+        let mut request = common::session_request("PUT", PATH, Some(&owner), None);
+        request
+            .headers_mut()
+            .insert("content-type", content_type.parse().unwrap());
+        *request.body_mut() = axum::body::Body::from(body);
+        let response = common::send(&app, request).await;
+        assert_eq!(response.status, status, "{}", response.text);
+        let after = testing::snapshot(&pool, "sessions").await;
+        let changed = before.iter().filter(|row| !after.contains(row)).count();
+        assert_eq!(changed, 1, "PUT {status}");
     }
     pool.close().await;
 }
