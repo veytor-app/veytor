@@ -257,3 +257,62 @@ async fn the_limits_and_the_closed_notices_age_out() {
     assert_eq!(world.count("identity_send_quota").await, 1);
     assert_eq!(world.count("privacy_notices").await, 2);
 }
+
+/// An erasure holds the child rows before it reaches the challenge, so a challenge with a busy row
+/// waits for the next run, and the run does not.
+#[tokio::test]
+async fn a_challenge_with_a_busy_row_waits_for_the_next_run() {
+    const CHILDREN: [(&str, &str); 3] = [
+        (
+            "identity_delivery_holders",
+            "INSERT INTO identity_delivery_holders
+                 (challenge_id, organization_id, business_unit_id, candidate_id, phone_revision)
+             VALUES ($1, $2, $3, $4, 1)",
+        ),
+        (
+            "identity_evidence_links",
+            "INSERT INTO identity_evidence_links
+                 (challenge_id, organization_id, business_unit_id, candidate_id, evidence_id)
+             VALUES ($1, $2, $3, $4, 'proof@example.test')",
+        ),
+        (
+            "identity_deliveries",
+            "INSERT INTO identity_deliveries (challenge_id, organization_id, delivery)
+             SELECT $1, $2, 'sent' WHERE $3::uuid IS NOT NULL AND $4::uuid IS NOT NULL",
+        ),
+    ];
+    for (table, insert) in CHILDREN {
+        let world = world().await;
+        world.challenge(at(10)).await;
+        let challenge = world.challenge_id().await;
+        let mut tx = world.tx().await;
+        sqlx::query(insert)
+            .bind(challenge)
+            .bind(world.org.as_uuid())
+            .bind(world.unit.as_uuid())
+            .bind(world.candidate.as_uuid())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let mut busy = world.tx().await;
+        sqlx::query(&format!("SELECT 1 FROM {table} FOR UPDATE"))
+            .execute(&mut *busy)
+            .await
+            .unwrap();
+
+        let report = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            purge_expired(&world.pool, at(71)),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("the purge waited for {table}"))
+        .unwrap();
+        assert_eq!(report.challenges, 0, "{table}");
+        busy.commit().await.unwrap();
+
+        let report = purge_expired(&world.pool, at(71)).await.unwrap();
+        assert_eq!(report.challenges, 1, "{table}");
+        assert_eq!(world.count(table).await, 0, "{table}");
+    }
+}

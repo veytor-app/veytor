@@ -1583,7 +1583,7 @@ pub async fn architect_job(
         purpose: ats_core::jobs::architect::PURPOSE,
         request_id: trace_id(&request_id).to_owned(),
     };
-    gateway.admit_architect(ctx.organization_id, actor(&scope.ctx))?;
+    gateway.admit_authoring(ctx.organization_id, actor(&scope.ctx))?;
     let gateway = gateway.clone();
     // Dropping the HTTP future detaches this task. No transaction spans provider I/O.
     tokio::spawn(async move {

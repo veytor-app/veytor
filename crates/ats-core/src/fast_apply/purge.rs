@@ -81,12 +81,21 @@ async fn batch(
         .bind(BATCH)
         .fetch_all(tx.conn())
         .await?;
-    let mut deleted = 0;
+    let mut dropped = Vec::with_capacity(rows.len());
     for row in &rows {
         let unit = BusinessUnitId::from_uuid(row.try_get("business_unit_id")?);
         let job = JobId::from_uuid(row.try_get("job_id")?);
         dispose::unconfirmed(&mut tx, row.try_get("id")?, now).await?;
+        dropped.push((unit, job));
+    }
+    // Every counter in job order, then the audit rows: two replicas lock the counters they share
+    // in one order, and none waits for one while it holds the audit chain.
+    let mut counters = dropped.clone();
+    counters.sort_by_key(|(_, job)| job.as_uuid());
+    for (unit, job) in counters {
         count_drop(&mut tx, unit, job, IntakeDropReason::Expired, now).await?;
+    }
+    for &(unit, job) in &dropped {
         repo::audit_logs::append(
             &mut tx,
             &NewAuditEntry {
@@ -102,8 +111,7 @@ async fn batch(
             },
         )
         .await?;
-        deleted += 1;
     }
     tx.commit().await?;
-    Ok(deleted)
+    Ok(dropped.len() as u64)
 }

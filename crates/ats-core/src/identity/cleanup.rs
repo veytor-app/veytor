@@ -9,9 +9,15 @@
 //!   `sends` row when its UTC day is not today, so each ages out within 25 hours of its last use;
 //! - the buckets and the sends are never touched by a challenge's deletion, a revocation or an
 //!   erasure: those rows are the memory the limits depend on.
+//!
+//! An erasure locks the same selections, holders, evidence links and challenges, so the purge of
+//! those waits for none of them: it takes each row `SKIP LOCKED`, deletes only the challenges of
+//! which it holds every row, and leaves a busy one for the next run. It commits before it goes on
+//! to the other tables, so it holds none of these rows while it can wait.
 
 use jiff::{SignedDuration, Timestamp};
 use sqlx::PgPool;
+use uuid::Uuid;
 
 use crate::db::DbError;
 use crate::identity::delivery::day_of;
@@ -36,11 +42,6 @@ pub struct PurgeReport {
 
 /// Deletes what has aged out at `now`.
 pub async fn purge_expired(pool: &PgPool, now: Timestamp) -> Result<PurgeReport, DbError> {
-    const SELECTIONS: &str = "DELETE FROM identity_selections
-WHERE expires_at <= to_timestamp($1::float8 / 1000000)";
-    const CHALLENGES: &str = "DELETE FROM identity_challenges c
-WHERE c.expires_at <= to_timestamp($1::float8 / 1000000)
-  AND NOT EXISTS (SELECT 1 FROM identity_selections s WHERE s.challenge_id = c.id)";
     const BUDGETS: &str = "DELETE FROM identity_phone_budget
 WHERE LEAST(10, guess_tokens
         + 10 * GREATEST(0, extract(epoch FROM to_timestamp($1::float8 / 1000000) - updated_at)) / 3600) >= 10
@@ -55,6 +56,7 @@ WHERE outcome <> 'pending' AND closed_at < to_timestamp($1::float8 / 1000000)";
         .checked_sub(RETAIN_CLOSED)
         .unwrap_or(Timestamp::UNIX_EPOCH);
     let today = day_of(now);
+    let (selections, challenges) = purge_proofs(pool, expired).await?;
     let mut tx = SystemTx::begin(pool).await?;
     let mut run =
         async |query: &'static str, bind_time: Option<Timestamp>| -> Result<u64, DbError> {
@@ -65,9 +67,6 @@ WHERE outcome <> 'pending' AND closed_at < to_timestamp($1::float8 / 1000000)";
             };
             Ok(statement.execute(tx.conn()).await?.rows_affected())
         };
-    // Selections first: a challenge stays while one of its selections does.
-    let selections = run(SELECTIONS, Some(expired)).await?;
-    let challenges = run(CHALLENGES, Some(expired)).await?;
     let budgets = run(BUDGETS, Some(now)).await?;
     let sends = run(SENDS, None).await?;
     let quotas = run(QUOTAS, None).await?;
@@ -81,4 +80,62 @@ WHERE outcome <> 'pending' AND closed_at < to_timestamp($1::float8 / 1000000)";
         quotas,
         notices,
     })
+}
+
+/// Deletes the selections and then the challenges that expired at `expired`, with what each
+/// challenge's deletion cascades to. Returns how many of each it deleted.
+async fn purge_proofs(pool: &PgPool, expired: Timestamp) -> Result<(u64, u64), DbError> {
+    const SELECTIONS: &str = "DELETE FROM identity_selections WHERE id IN (
+    SELECT id FROM identity_selections WHERE expires_at <= to_timestamp($1::float8 / 1000000)
+    FOR UPDATE SKIP LOCKED)";
+    // The order of the erasure: the holders, the evidence links, then the challenge.
+    const CHILDREN: [&str; 2] = [
+        "SELECT 1 FROM identity_delivery_holders h
+JOIN identity_challenges c ON c.id = h.challenge_id
+WHERE c.expires_at <= to_timestamp($1::float8 / 1000000)
+FOR UPDATE OF h SKIP LOCKED",
+        "SELECT 1 FROM identity_evidence_links e
+JOIN identity_challenges c ON c.id = e.challenge_id
+WHERE c.expires_at <= to_timestamp($1::float8 / 1000000)
+FOR UPDATE OF e SKIP LOCKED",
+    ];
+    const LOCK: &str = "SELECT id FROM identity_challenges c
+WHERE c.expires_at <= to_timestamp($1::float8 / 1000000)
+  AND NOT EXISTS (SELECT 1 FROM identity_selections s WHERE s.challenge_id = c.id)
+FOR UPDATE SKIP LOCKED";
+    // A locked challenge gains no row, so it is held whole when as many of its rows can be
+    // locked as it has. The deliveries have no lock of the erasure's to follow.
+    const DELETE: &str = "DELETE FROM identity_challenges c
+WHERE c.id = ANY($1)
+  AND NOT EXISTS (SELECT 1 FROM identity_selections s WHERE s.challenge_id = c.id)
+  AND (SELECT count(*) FROM identity_delivery_holders WHERE challenge_id = c.id)
+    = (SELECT count(*) FROM (SELECT 1 FROM identity_delivery_holders
+        WHERE challenge_id = c.id FOR UPDATE SKIP LOCKED) held)
+  AND (SELECT count(*) FROM identity_evidence_links WHERE challenge_id = c.id)
+    = (SELECT count(*) FROM (SELECT 1 FROM identity_evidence_links
+        WHERE challenge_id = c.id FOR UPDATE SKIP LOCKED) held)
+  AND (SELECT count(*) FROM identity_deliveries WHERE challenge_id = c.id)
+    = (SELECT count(*) FROM (SELECT 1 FROM identity_deliveries
+        WHERE challenge_id = c.id FOR UPDATE SKIP LOCKED) held)";
+    let at = micros(expired);
+    let mut tx = SystemTx::begin(pool).await?;
+    let selections = sqlx::query(SELECTIONS)
+        .bind(at)
+        .execute(tx.conn())
+        .await?
+        .rows_affected();
+    for statement in CHILDREN {
+        sqlx::query(statement).bind(at).execute(tx.conn()).await?;
+    }
+    let held: Vec<Uuid> = sqlx::query_scalar(LOCK)
+        .bind(at)
+        .fetch_all(tx.conn())
+        .await?;
+    let challenges = sqlx::query(DELETE)
+        .bind(held)
+        .execute(tx.conn())
+        .await?
+        .rows_affected();
+    tx.commit().await?;
+    Ok((selections, challenges))
 }

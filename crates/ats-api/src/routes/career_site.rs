@@ -422,6 +422,8 @@ pub async fn generate_career_site_revision(
         purpose: generate::PURPOSE,
         request_id: trace_id(&request_id).to_owned(),
     };
+    // A refusal here writes nothing.
+    gateway.admit_authoring(ctx.organization_id, scope.ctx.actor())?;
     // Detached, so a dropped request still records what the gateway did.
     tokio::spawn(async move {
         let language = request.language.into();

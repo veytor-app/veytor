@@ -13,8 +13,9 @@ use sqlx::Row;
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
-use super::confirmation::GRANTED_AT;
+use super::confirmation::granted_at;
 use super::{ContactKeyKind, KnockoutAnswer, dispose, intake};
+use crate::country_packs::privacy::Purpose;
 use crate::db::DbError;
 use crate::privacy::ExportAudience;
 use crate::privacy::registry::{
@@ -124,7 +125,11 @@ async fn export(
         let answers: Vec<KnockoutAnswer> = stored(row, "knockout_answers")?;
         let confirmed_at = time(row, "confirmed_at")?;
         let purposes = match row.try_get::<Option<i64>, _>("confirmed_at")? {
-            Some(at) => granted_at(tx, candidate, at).await?,
+            Some(at) => granted_at(tx, candidate.candidate_id, at)
+                .await?
+                .into_iter()
+                .map(Purpose::as_str)
+                .collect(),
             None => Vec::new(),
         };
         submissions.push(json!({
@@ -208,20 +213,6 @@ async fn export(
         ("files".into(), json!(files)),
         ("omitted".into(), Value::Array(omitted)),
     ]))
-}
-
-/// The purposes the confirmation at `confirmed_at` granted, from the ledger rows it wrote.
-async fn granted_at(
-    tx: &mut TenantTx,
-    candidate: &CandidateRef,
-    confirmed_at: i64,
-) -> Result<Vec<String>, DbError> {
-    Ok(sqlx::query_scalar(&tenant_sql(GRANTED_AT))
-        .bind(tx.organization_id().as_uuid())
-        .bind(candidate.candidate_id.as_uuid())
-        .bind(confirmed_at)
-        .fetch_all(tx.conn())
-        .await?)
 }
 
 /// Unconfirmed submissions under the current email, then everything of the candidate's own.

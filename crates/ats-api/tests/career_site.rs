@@ -596,9 +596,16 @@ async fn a_model_answer_with_a_logo_url_stores_the_parents_logo_or_none() {
 
 /// A router whose provider answers what the test scripts.
 fn scripted_router(app: &AuthApp) -> (axum::Router, Arc<FakeProvider>) {
+    router_with_settings(app, GatewaySettings::default())
+}
+
+fn router_with_settings(
+    app: &AuthApp,
+    settings: GatewaySettings,
+) -> (axum::Router, Arc<FakeProvider>) {
     let fake = Arc::new(FakeProvider::new());
     let gateway = LlmGateway::new(
-        GatewaySettings::default(),
+        settings,
         Arc::new(StaticCredentialResolver::new(ProviderConfig {
             endpoint_source: EndpointSource::Operator,
             provider: ProviderKind::Fake,
@@ -656,6 +663,66 @@ async fn a_failed_generation_stores_nothing_and_audits_without_the_prompt() {
         rows.iter()
             .all(|row| !row.contains("canary") && !row.contains("\"success\""))
     );
+}
+
+#[tokio::test]
+async fn a_generation_over_the_limit_writes_nothing_and_shares_the_counter_of_job_drafts() {
+    let app = AuthApp::new().await;
+    let org = org(&app, "acme").await;
+    let jobs = format!("/v1/business-units/{}/jobs", org.unit);
+    let content = job_content("Engineer", "Engineering");
+    let job = call(&app.router, "POST", &jobs, &org.owner, Some(content)).await;
+    assert_eq!(job.status, 201, "{}", job.text);
+    let architect = format!("{jobs}/{}/architect", job.json()["id"].as_str().unwrap());
+    let settings = GatewaySettings {
+        rate_per_minute: 1,
+        ..GatewaySettings::default()
+    };
+    let (router, fake) = router_with_settings(&app, settings);
+    let uri = format!("{}/revisions/generate", org.root());
+    let generate = async || {
+        let body = json!({ "language": "en-US", "prompt": "A warm site" });
+        call(&router, "POST", &uri, &org.owner, Some(body)).await
+    };
+    let written = async || {
+        let mut tx = app.pool.begin().await.unwrap();
+        sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+            .bind(org.id.to_string())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query_as::<_, (i64, i64, i64)>(
+            "SELECT (SELECT count(*) FROM llm_usage_records),
+                    (SELECT count(*) FROM audit_logs),
+                    (SELECT count(*) FROM career_site_revisions)",
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap()
+    };
+
+    fake.script(FakeStep::Fail(LlmError::ProviderUnavailable));
+    fake.script(FakeStep::Fail(LlmError::ProviderUnavailable));
+    fake.script(FakeStep::Fail(LlmError::ProviderUnavailable));
+    let before = written().await;
+    let failed = generate().await;
+    assert!(failed.status.is_server_error(), "{}", failed.text);
+    // An admitted call that the provider failed is still recorded.
+    let admitted = written().await;
+    assert_eq!(
+        (admitted.0, admitted.1, admitted.2),
+        (before.0 + 1, before.1 + 1, before.2)
+    );
+    let calls = fake.requests().len();
+
+    let refused = generate().await;
+    assert_eq!(refused.status, 429, "{}", refused.text);
+    assert!(refused.headers.contains_key("retry-after"));
+    let draft = json!({ "brief": "brief" });
+    let drafted = call(&router, "POST", &architect, &org.owner, Some(draft)).await;
+    assert_eq!(drafted.status, 429, "{}", drafted.text);
+    assert_eq!(written().await, admitted);
+    assert_eq!(fake.requests().len(), calls);
 }
 
 #[tokio::test]

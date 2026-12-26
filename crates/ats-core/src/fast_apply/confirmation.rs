@@ -222,7 +222,7 @@ SET candidate_id = $3, application_id = $4, document_id = $5, kind = $6,
     upload = jsonb_set(upload, '{object_key}', to_jsonb($10::text))
 WHERE /*tenant*/organization_id = $1 AND id = $2 AND confirmed_at IS NULL";
 
-pub(super) const GRANTED_AT: &str = "SELECT purpose FROM privacy_consents
+const GRANTED_AT: &str = "SELECT purpose FROM privacy_consents
 WHERE /*tenant*/organization_id = $1 AND candidate_id = $2 AND source = 'application_form'
   AND occurred_at >= to_timestamp($3::float8 / 1000000)
   AND occurred_at < to_timestamp($3::float8 / 1000000) + interval '1 millisecond'";
@@ -1054,15 +1054,25 @@ async fn replay(
     candidate: CandidateId,
     confirmed_at: Timestamp,
 ) -> Result<Confirmation, DbError> {
+    let granted = granted_at(tx, candidate, micros(confirmed_at)).await?;
+    Ok(confirmation(confirmed_at, granted))
+}
+
+/// The purposes the confirmation at `confirmed_at` (microseconds) granted, from the ledger rows
+/// it wrote, in the order of [`Purpose::ALL`].
+pub(super) async fn granted_at(
+    tx: &mut TenantTx,
+    candidate: CandidateId,
+    confirmed_at: i64,
+) -> Result<Vec<Purpose>, DbError> {
     let names: Vec<String> = sqlx::query_scalar(&tenant_sql(GRANTED_AT))
         .bind(tx.organization_id().as_uuid())
         .bind(candidate.as_uuid())
-        .bind(micros(confirmed_at))
+        .bind(confirmed_at)
         .fetch_all(tx.conn())
         .await?;
-    let granted = Purpose::ALL
+    Ok(Purpose::ALL
         .into_iter()
         .filter(|purpose| names.iter().any(|name| name == purpose.as_str()))
-        .collect();
-    Ok(confirmation(confirmed_at, granted))
+        .collect())
 }
