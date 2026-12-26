@@ -60,7 +60,7 @@ export class McpKeyCreateOutcomeUnknownError extends Error {
 }
 
 /**
- * `POST /v1/me/mcp-keys`. Hands the full key to `onCreatedKey` and resolves with nothing. A 4xx,
+ * `POST /v1/me/mcp-keys`. Hands the full key to `onCreatedKey` and resolves with nothing. A 4xx other than `408`,
  * or a `503` with `Retry-After`, is a refusal; any other failure leaves the outcome unknown.
  */
 export async function createMcpKey(
@@ -76,7 +76,8 @@ export async function createMcpKey(
   } catch (error) {
     const refused =
       isApiError(error) &&
-      ((error.status >= 400 && error.status < 500) || (error.status === 503 && error.retryAfterSeconds !== undefined));
+      ((error.status >= 400 && error.status < 500 && error.status !== 408) ||
+        (error.status === 503 && error.retryAfterSeconds !== undefined));
     if (refused) {
       throw error;
     }

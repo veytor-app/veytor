@@ -2625,15 +2625,11 @@
         "cancelLabel": "Cancelar a proposta de {{name}}",
         "dialog": {
           "approve": {
-            "title": "Aprovar “{{name}}”?",
-            "description": "Você aprova a vaga “{{name}}” em seu nome. Esta decisão é real.",
             "jobTitle": "Aprovar esta vaga?",
             "jobDescription": "Você aprova esta vaga em seu nome. Esta decisão é real.",
             "confirm": "Aprovar vaga"
           },
           "reject": {
-            "title": "Rejeitar “{{name}}”?",
-            "description": "Você rejeita a vaga “{{name}}” em seu nome. Esta decisão é real.",
             "jobTitle": "Rejeitar esta vaga?",
             "jobDescription": "Você rejeita esta vaga em seu nome. Esta decisão é real.",
             "confirm": "Rejeitar vaga"
@@ -2647,7 +2643,8 @@
         "confirmFailed": "A decisão não foi tomada. Tente novamente.",
         "cancelFailed": "A proposta não foi cancelada. Tente novamente.",
         "left": "{{proposal}} não aguarda mais a sua confirmação. Confira a vaga para ver a situação dela.",
-        "cancelled": "A proposta para “{{name}}” foi cancelada.",
+        "cancelled": "A proposta para “{{name}}” não está mais aguardando uma decisão.",
+        "unknownGate": "Esta versão do app não consegue mostrar esta decisão, por isso ela não pode ser confirmada aqui. Você pode cancelar a proposta.",
         "notReady": "Esta vaga ainda não pode ser aprovada. Complete estes itens na vaga:",
         "refusals": {
           "stale": "{{proposal}} está desatualizada: a vaga ou a chave que a propôs mudou. Nada foi decidido.",

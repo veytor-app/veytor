@@ -81,7 +81,13 @@ function Offers({ unit, job, applicationId }: { unit: string; job: string; appli
             </p>
           )}
           {!live && hasUnitPermission(me, unit, "offers.manage") ? (
-            <CreateOffer unit={unit} job={job} applicationId={applicationId} />
+            <CreateOffer
+              unit={unit}
+              job={job}
+              applicationId={applicationId}
+              // The user's own new offer is not one that took the place of what they read.
+              created={(offer) => setRead({ offer: offer.id, revision: offer.revision })}
+            />
           ) : null}
         </>
       ) : null}
@@ -89,7 +95,17 @@ function Offers({ unit, job, applicationId }: { unit: string; job: string; appli
   );
 }
 
-function CreateOffer({ unit, job, applicationId }: { unit: string; job: string; applicationId: string }) {
+function CreateOffer({
+  unit,
+  job,
+  applicationId,
+  created,
+}: {
+  unit: string;
+  job: string;
+  applicationId: string;
+  created: (offer: Offer) => void;
+}) {
   const { t, i18n } = useTranslation();
   const client = useQueryClient();
   const detail = useQuery(jobQueryOptions(unit, job));
@@ -99,6 +115,8 @@ function CreateOffer({ unit, job, applicationId }: { unit: string; job: string; 
   const create = useMutation({
     mutationFn: (id: string) => createOffer(unit, applicationId, id),
     networkMode: "always",
+    // Here and not on `mutate`: a live refresh may have shown the new offer and unmounted this form.
+    onSuccess: created,
     onSettled: () => refreshOffers(client),
   });
   if (detail.data && open.length === 0) {

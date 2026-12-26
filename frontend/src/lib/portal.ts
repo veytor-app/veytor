@@ -251,7 +251,7 @@ export function isRecentSignInRequired(error: unknown): error is ApiError {
  * unreadable answer, a timeout, or a `5xx` leaves the result unknown.
  */
 export function isErasureRefused(error: unknown): boolean {
-  return isApiError(error) && error.status >= 400 && error.status < 500;
+  return isApiError(error) && error.status >= 400 && error.status < 500 && error.status !== 408;
 }
 
 /** Whether the browser holds no portal session, or one that ended. */
