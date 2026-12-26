@@ -3,17 +3,13 @@
 
 mod common;
 
-use std::fmt::Write as _;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use ats_core::db;
 use ats_core::testing::TestDatabase;
+use common::logs;
 use tokio::sync::mpsc;
-use tracing::field::{Field, Visit};
-use tracing::span::{Attributes, Id, Record};
-use tracing::{Event, Level, Metadata, Subscriber};
 use underway::{Job, To, Worker};
 
 const QUEUE: &str = "test.processing";
@@ -22,53 +18,6 @@ const MARKER: &str = "marker-7f3a-must-not-be-logged";
 const WAIT: Duration = Duration::from_secs(60);
 /// The step panics on this input.
 const PANIC: u32 = 0;
-
-/// Sends every span and event to the test as one line of its level, name and fields.
-struct Lines {
-    sent: mpsc::UnboundedSender<String>,
-    spans: AtomicU64,
-}
-
-struct Line(String);
-
-impl Visit for Line {
-    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
-        write!(self.0, " {}={value:?}", field.name()).expect("write to a string");
-    }
-}
-
-impl Lines {
-    fn send(&self, start: String, record: impl FnOnce(&mut Line)) {
-        let mut line = Line(start);
-        record(&mut line);
-        let _ = self.sent.send(line.0);
-    }
-}
-
-impl Subscriber for Lines {
-    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        *metadata.level() <= Level::DEBUG
-    }
-
-    fn new_span(&self, span: &Attributes<'_>) -> Id {
-        let name = span.metadata().name();
-        self.send(format!("SPAN {name}"), |line| span.record(line));
-        Id::from_u64(self.spans.fetch_add(1, Ordering::Relaxed) + 1)
-    }
-
-    fn record(&self, _span: &Id, values: &Record<'_>) {
-        self.send("RECORD".to_owned(), |line| values.record(line));
-    }
-
-    fn event(&self, event: &Event<'_>) {
-        let level = event.metadata().level();
-        self.send(level.to_string(), |line| event.record(line));
-    }
-
-    fn record_follows_from(&self, _span: &Id, _follows: &Id) {}
-    fn enter(&self, _span: &Id) {}
-    fn exit(&self, _span: &Id) {}
-}
 
 struct Running {
     job: Job<u32, ()>,
@@ -87,11 +36,7 @@ async fn start() -> Running {
     let database = TestDatabase::create().await;
     let pool = db::connect(&database.settings()).await.expect("connect");
     db::migrate(&pool).await.expect("migrate");
-    let (sent, lines) = mpsc::unbounded_channel();
-    let logs = tracing::subscriber::set_default(Lines {
-        sent,
-        spans: AtomicU64::new(0),
-    });
+    let (logs, lines) = logs::capture();
     let (sent, ran) = mpsc::unbounded_channel();
     let job = Job::builder()
         .step(move |_, number: u32| {

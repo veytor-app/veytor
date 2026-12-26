@@ -8,11 +8,14 @@ use std::time::Duration;
 
 use ats_core::db;
 use ats_core::testing::TestDatabase;
+use common::logs;
 use common::proxy::Proxy;
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use sqlx::PgPool;
 use sqlx::postgres::PgListener;
+use tokio::sync::mpsc;
 use tokio::time::Instant;
+use tracing::subscriber::DefaultGuard;
 use underway::{Job, Scheduler, To};
 
 const QUEUE: &str = "test.scheduled";
@@ -28,6 +31,8 @@ struct Running {
     scheduler: Arc<Scheduler<Job<(), ()>>>,
     run: tokio::task::JoinHandle<()>,
     added: PgListener,
+    lines: mpsc::UnboundedReceiver<String>,
+    _logs: DefaultGuard,
     _database: TestDatabase,
 }
 
@@ -63,6 +68,7 @@ async fn start(seconds: i64) -> Running {
     job.schedule(&daily.parse().expect("schedule"), &())
         .await
         .expect("record the schedule");
+    let (logs, lines) = logs::capture();
     let scheduler = Arc::new(job.scheduler());
     let running = scheduler.clone();
     let run = tokio::spawn(async move { running.run().await.expect("scheduler") });
@@ -73,30 +79,23 @@ async fn start(seconds: i64) -> Running {
         scheduler,
         run,
         added,
+        lines,
+        _logs: logs,
         _database: database,
     }
 }
 
 /// Once the scheduler waits for its tick, refuses new connections and ends every connection it
 /// has but the one of its lock, so that its listener fails on every try.
-async fn lose_the_listener(running: &Running) {
+async fn lose_the_listener(running: &mut Running) {
+    // Its own log line, after its last query. `pg_stat_activity` cannot tell: a query that is only
+    // prepared already shows there as idle, and ending its connection then fails the scheduler.
     tokio::time::timeout(WAIT, async {
-        // It listens, and then looks for a missed tick: the last query before it waits.
         loop {
-            let waiting: bool = sqlx::query_scalar(
-                "SELECT count(*) = 2 FROM (VALUES ('LISTEN%underway_shutdown%'), ('select (extract(epoch from max(created_at))%'))
-                   AS expected (query)
-                 WHERE EXISTS (SELECT 1 FROM pg_stat_activity a
-                   WHERE a.datname = current_database() AND a.state = 'idle'
-                     AND a.query LIKE expected.query)",
-            )
-            .fetch_one(&running.pool)
-            .await
-            .expect("pg_stat_activity");
-            if waiting {
+            let line = running.lines.recv().await.expect("logs");
+            if line.contains("Waiting until next scheduled task enqueue") {
                 break;
             }
-            tokio::task::yield_now().await;
         }
     })
     .await
@@ -132,7 +131,7 @@ async fn a_tick_is_enqueued_once_on_time_while_the_listener_keeps_failing() {
     // Tries fail after about 0, 1, 3 and 7 seconds, and the next is at about 15: the database
     // comes back and the tick falls inside that pause.
     let mut running = start(11).await;
-    lose_the_listener(&running).await;
+    lose_the_listener(&mut running).await;
     for _ in 0..4 {
         refused(&mut running).await;
     }
@@ -169,7 +168,7 @@ async fn a_tick_is_enqueued_once_on_time_while_the_listener_keeps_failing() {
 #[tokio::test]
 async fn repeated_listener_errors_pause_and_a_shutdown_ends_the_pause_at_once() {
     let mut running = start(12 * 60 * 60).await;
-    lose_the_listener(&running).await;
+    lose_the_listener(&mut running).await;
 
     let first = refused(&mut running).await;
     let second = refused(&mut running).await;

@@ -2,6 +2,7 @@
 
 #![allow(dead_code)] // Each test binary uses its own part.
 
+pub mod logs;
 pub mod proxy;
 
 use std::time::Duration;
