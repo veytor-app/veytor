@@ -283,7 +283,10 @@ async fn a_key_in_the_query_never_reaches_the_provider() {
             "{query}"
         );
         assert_eq!(response.json()["errors"][0]["pointer"], "/query");
-        assert!(!response.text.contains("98765"), "{}", response.text);
+        // Whole numbers: a few digits also turn up in the response's random trace ID.
+        for phone in ["987654321", "98765-4321", "98765 4321"] {
+            assert!(!response.text.contains(phone), "{}", response.text);
+        }
     }
     assert!(setup.fake.requests().is_empty());
     assert!(setup.embedded().is_empty());
