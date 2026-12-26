@@ -2314,7 +2314,7 @@ short transactions, never while the lock is held (ADR 0007). Three rules follow 
 One API process opens three connection pools with the same `DATABASE_URL`:
 
 - the API's own, of `VEYTOR_DB_MAX_CONNECTIONS` (default 10);
-- the job workers', of 96;
+- the job workers', of 107;
 - one connection that polls for the live pipeline boards.
 
 The workers' pool keeps up to 75 connections while idle: one notification listener for each job
@@ -2325,7 +2325,8 @@ so they never take a connection that the API's
 requests need, and its size does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
 
 One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 108 connections: 118 with the
-default. Size the server's `max_connections` for that per API process, counting the old and the
+default. When you upgrade, note that a release with the talent pool index needs 11 more
+connections per API process than the one before it. Size the server's `max_connections` for that per API process, counting the old and the
 new processes together during a rolling deploy, plus your other clients (the owner role that
 migrates, backups, monitoring), plus the connections the server reserves
 (`superuser_reserved_connections`, 3 by default, and `reserved_connections`). For example, two
