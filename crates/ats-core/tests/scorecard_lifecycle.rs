@@ -164,6 +164,7 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
         .await
         .unwrap()
         .unwrap();
+    let reader = principal.clone();
     let mut tx = principal
         .begin(&pool, portal::PortalAccess::Write, &clock)
         .await
@@ -193,6 +194,59 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
     assert!(!serialized.contains(&first.to_string()));
     assert!(!serialized.contains("interviewer"));
     tx.commit().await.unwrap();
+
+    // A default stage is named in the candidate's language; a stage someone named keeps its name.
+    let exported_stage = async || {
+        let mut tx = testing::tenant_tx(&pool, org).await;
+        let audience = ExportAudience::Candidate(reader.clone());
+        let section = PROVIDERS
+            .iter()
+            .find(|provider| provider.tables().contains(&"scorecard_submissions"))
+            .unwrap()
+            .export(&mut tx, &reference, &audience, &Default::default())
+            .await
+            .unwrap();
+        section["scorecards"]["submissions"][0]["stage"].clone()
+    };
+    let change = async |statement: &'static str, id: Uuid| {
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+            .bind(org.as_uuid().to_string())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let changed = sqlx::query(statement)
+            .bind(org.as_uuid())
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        assert_eq!(changed.rows_affected(), 1);
+        tx.commit().await.unwrap();
+    };
+    let label = |bundle: &str| {
+        serde_json::from_str::<Value>(bundle).unwrap()["pipeline"]["stages"]["interview"].clone()
+    };
+    assert_eq!(
+        exported_stage().await,
+        label(include_str!("../../../frontend/src/locales/en-US.json"))
+    );
+    change(
+        "UPDATE candidates SET locale = 'pt-BR' WHERE organization_id = $1 AND id = $2",
+        candidate.as_uuid(),
+    )
+    .await;
+    assert_eq!(
+        exported_stage().await,
+        label(include_str!("../../../frontend/src/locales/pt-BR.json"))
+    );
+    change(
+        "UPDATE pipeline_stages SET name = 'Onsite interview'
+         WHERE organization_id = $1 AND id = $2",
+        fixture.interview_stage_id,
+    )
+    .await;
+    assert_eq!(exported_stage().await, "Onsite interview");
 
     let mut tx = testing::tenant_tx(&pool, org).await;
     assert!(matches!(

@@ -47,7 +47,7 @@ pub use privacy::{
     Notice, NoticeKind, NoticeLocale, NoticeValues, Notices, PrivacyProfile, Purpose,
     RetentionRule, RightsDeadlines, notice_sha256,
 };
-pub(crate) use stages::default_stage_label;
+pub(crate) use stages::stage_label;
 pub use tax_id::{TaxId, TaxIdError, TaxIdKind, TaxIdSubject, normalize_tax_id};
 
 use crate::messaging::ChannelKind;

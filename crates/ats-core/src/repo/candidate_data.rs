@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::candidates::identity::Digest;
-use crate::country_packs::{NoticeLocale, default_stage_label};
+use crate::country_packs::{NoticeLocale, stage_label};
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId};
 use crate::repo::{micros, phone_state, tenant_sql};
@@ -64,17 +64,13 @@ ORDER BY a.created_at, a.id, t.moved_at, t.id";
     Ok(rows.into_iter().map(named).collect())
 }
 
-/// A stage someone named keeps its name; a default stage takes the label of its key.
 fn named(row: StoredHistoryRow) -> ApplicationHistoryRow {
     let locale = NoticeLocale::parse(&row.locale).unwrap_or(NoticeLocale::EnUs);
-    let stage = |name: Option<String>, key: Option<String>| {
-        name.or_else(|| key.map(|key| default_stage_label(locale, &key).map_or(key, str::to_owned)))
-    };
     ApplicationHistoryRow {
         id: row.id,
         job_title: row.job_title,
-        from_stage: stage(row.from_name, row.from_key),
-        to_stage: stage(row.to_name, row.to_key),
+        from_stage: stage_label(locale, row.from_name, row.from_key),
+        to_stage: stage_label(locale, row.to_name, row.to_key),
         moved_at_micros: row.moved_at_micros,
     }
 }

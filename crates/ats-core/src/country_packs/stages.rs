@@ -19,6 +19,16 @@ pub(crate) fn default_stage_label(locale: NoticeLocale, key: &str) -> Option<&'s
     }
 }
 
+/// What a stage is called in `locale`: a stage someone named keeps its name, and a default stage
+/// takes the label of its key.
+pub(crate) fn stage_label(
+    locale: NoticeLocale,
+    name: Option<String>,
+    key: Option<String>,
+) -> Option<String> {
+    name.or_else(|| key.map(|key| default_stage_label(locale, &key).map_or(key, str::to_owned)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

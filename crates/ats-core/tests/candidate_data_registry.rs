@@ -218,8 +218,11 @@ async fn applications_export_includes_only_the_candidates_stage_history_and_surv
     drop(tx);
     let history = &section["applications"][0]["stage_history"];
     assert_eq!(history[0]["from_stage"], json!(null));
-    assert_eq!(history[0]["to_stage"], "Inscrição");
-    assert_eq!(history[1]["from_stage"], "Inscrição");
+    let bundle: serde_json::Value =
+        serde_json::from_str(include_str!("../../../frontend/src/locales/pt-BR.json")).unwrap();
+    let applied = &bundle["pipeline"]["stages"]["applied"];
+    assert_eq!(&history[0]["to_stage"], applied);
+    assert_eq!(&history[1]["from_stage"], applied);
     assert_eq!(history[1]["to_stage"], "Onsite interview");
 
     let before_applications = testing::snapshot(&pool, "applications").await;

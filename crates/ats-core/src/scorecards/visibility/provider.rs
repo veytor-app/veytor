@@ -7,6 +7,7 @@ use sqlx::types::Json;
 use uuid::Uuid;
 
 use crate::ai::ManualClock;
+use crate::country_packs::{NoticeLocale, stage_label};
 use crate::db::DbError;
 use crate::ids::{ApplicationId, PipelineStageId};
 use crate::portal::{PortalAccess, PortalPrincipal};
@@ -49,7 +50,9 @@ pub struct ExportedSubmission {
 struct ExportRow {
     application_id: Uuid,
     stage_id: Uuid,
-    stage: String,
+    stage_name: Option<String>,
+    stage_key: Option<String>,
+    locale: String,
     job_title: String,
     submitted_at: i64,
     ratings: Json<Vec<Rating>>,
@@ -61,10 +64,13 @@ impl TryFrom<ExportRow> for ExportedSubmission {
     type Error = DbError;
 
     fn try_from(row: ExportRow) -> Result<Self, DbError> {
+        let locale = NoticeLocale::parse(&row.locale).unwrap_or(NoticeLocale::EnUs);
+        let stage = stage_label(locale, row.stage_name, row.stage_key)
+            .ok_or_else(|| DbError::Query("a stage has neither a name nor a key".into()))?;
         Ok(Self {
             application_id: ApplicationId::from_uuid(row.application_id),
             stage_id: PipelineStageId::from_uuid(row.stage_id),
-            stage: row.stage,
+            stage,
             job_title: row.job_title,
             submitted_at: from_micros(row.submitted_at).to_string(),
             ratings: row.ratings.0,
@@ -110,7 +116,7 @@ impl CandidateViewer {
 
 const CANDIDATE_CONTENT: &str = "
 SELECT s.application_id, s.stage_id,
-    COALESCE(stage.name, initcap(stage.default_key COLLATE \"C\")) AS stage,
+    stage.name AS stage_name, stage.default_key AS stage_key, c.locale,
     j.title AS job_title,
     (extract(epoch FROM s.submitted_at) * 1000000)::bigint AS submitted_at,
     s.ratings, s.recommendation, s.notes
@@ -121,6 +127,8 @@ JOIN pipeline_stages stage ON (stage.organization_id, stage.business_unit_id, st
     (s.organization_id, s.business_unit_id, s.job_id, s.stage_id)
 JOIN jobs j ON (j.organization_id, j.business_unit_id, j.id) =
     (s.organization_id, s.business_unit_id, s.job_id)
+JOIN candidates c ON (c.organization_id, c.business_unit_id, c.id) =
+    (a.organization_id, a.business_unit_id, a.candidate_id)
 WHERE /*tenant*/s.organization_id = $1 AND s.business_unit_id = $2 AND a.candidate_id = $3
     AND s.status = 'submitted'
 ORDER BY s.application_id, s.stage_id, s.submitted_at, s.id";
