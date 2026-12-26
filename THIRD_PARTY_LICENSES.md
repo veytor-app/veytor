@@ -15,6 +15,7 @@ Runtime (shipped in the browser bundle):
 
 - **React, React DOM** — MIT
 - **TanStack Router, TanStack Start, TanStack Query (`@tanstack/react-query`, `@tanstack/query-core`)** — MIT
+- **TanStack Table (`@tanstack/react-table`, `@tanstack/table-core`)** — MIT
 - **react-hook-form, @hookform/resolvers** (with its dependency `@standard-schema/utils`) — MIT
 - **zod** — MIT
 - **Radix UI (`radix-ui`)** — MIT
