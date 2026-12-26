@@ -23,6 +23,7 @@ use crate::ids::{
     StageAutomationRunId, UserId, WebhookDeliveryId, WebhookEndpointId,
 };
 use crate::jobs::JobStatus;
+use crate::privacy::ai_audit::TalentSearchKind;
 use crate::privacy::requests::{IdentityConfirmedVia, RequestKind};
 
 /// Every action the trail records (spec §7.7). Later slices write the ones this slice does not.
@@ -59,6 +60,7 @@ pub enum AuditAction {
     ConsentWithdrawn,
     ConsentExpired,
     PortalLinkSent,
+    PortalLinkSendUnknown,
     PortalSignedIn,
     /// The first part of a candidate export was released to its caller.
     ExportStarted,
@@ -79,6 +81,7 @@ pub enum AuditAction {
     AiDiscardedSuperseded,
     AiFailedAfterCall,
     AiAuditChainVerified,
+    TalentPoolSearched,
     BusinessUnitRetentionChanged,
     JobCreated,
     PipelineStageCreated,
@@ -204,7 +207,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 107] = [
+    pub const ALL: [Self; 109] = [
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
@@ -224,6 +227,7 @@ impl AuditAction {
         Self::ConsentWithdrawn,
         Self::ConsentExpired,
         Self::PortalLinkSent,
+        Self::PortalLinkSendUnknown,
         Self::PortalSignedIn,
         Self::ExportStarted,
         Self::ExportGenerated,
@@ -240,6 +244,7 @@ impl AuditAction {
         Self::AiDiscardedSuperseded,
         Self::AiFailedAfterCall,
         Self::AiAuditChainVerified,
+        Self::TalentPoolSearched,
         Self::BusinessUnitRetentionChanged,
         Self::JobCreated,
         Self::PipelineStageCreated,
@@ -334,6 +339,7 @@ impl AuditAction {
             Self::ConsentWithdrawn => "consent.withdrawn",
             Self::ConsentExpired => "consent.expired",
             Self::PortalLinkSent => "portal.link_sent",
+            Self::PortalLinkSendUnknown => "portal.link_send_unknown",
             Self::PortalSignedIn => "portal.signed_in",
             Self::ExportStarted => "export.started",
             Self::ExportGenerated => "export.generated",
@@ -350,6 +356,7 @@ impl AuditAction {
             Self::AiDiscardedSuperseded => "ai.discarded_superseded",
             Self::AiFailedAfterCall => "ai.failed_after_call",
             Self::AiAuditChainVerified => "ai_audit.chain_verified",
+            Self::TalentPoolSearched => "talent_pool.searched",
             Self::BusinessUnitRetentionChanged => "business_unit.retention_changed",
             Self::JobCreated => "job.created",
             Self::PipelineStageCreated => "pipeline.stage_created",
@@ -609,6 +616,7 @@ pub enum CandidateField {
     TaxId,
     LinkedinUrl,
     PostalCode,
+    JobPreferences,
 }
 
 /// How the person was told, outside Veytor, that the privacy notice was given: the closed values
@@ -711,6 +719,7 @@ impl CandidateField {
             Self::TaxId => "tax_id",
             Self::LinkedinUrl => "linkedin_url",
             Self::PostalCode => "postal_code",
+            Self::JobPreferences => "job_preferences",
         }
     }
 }
@@ -1130,6 +1139,12 @@ pub enum AuditEvent {
         link_id: PortalLinkId,
         reason: LinkReason,
     },
+    /// The sender stopped before it recorded what the provider answered: the email may or may
+    /// not have left.
+    PortalLinkSendUnknown {
+        link_id: PortalLinkId,
+        reason: LinkReason,
+    },
     PortalSignedIn {
         portal_session_id: PortalSessionId,
         link_id: PortalLinkId,
@@ -1186,6 +1201,14 @@ pub enum AuditEvent {
         request_id: Uuid,
         /// The portal or staff session that asked.
         session_id: Uuid,
+    },
+    /// A page of a talent search shown to a person (talent pool search spec §7.2): how it was
+    /// asked, the size of the result, and the candidates of the page. Never the query or a
+    /// fingerprint of it.
+    TalentPoolSearched {
+        kind: TalentSearchKind,
+        total: u32,
+        candidate_ids: Vec<CandidateId>,
     },
     ExportGenerated {
         request_id: Uuid,
@@ -1448,6 +1471,7 @@ impl AuditEvent {
             Self::ConsentWithdrawn { .. } => AuditAction::ConsentWithdrawn,
             Self::ConsentExpired { .. } => AuditAction::ConsentExpired,
             Self::PortalLinkSent { .. } => AuditAction::PortalLinkSent,
+            Self::PortalLinkSendUnknown { .. } => AuditAction::PortalLinkSendUnknown,
             Self::PortalSignedIn { .. } | Self::PortalSignedInByCode { .. } => {
                 AuditAction::PortalSignedIn
             }
@@ -1457,6 +1481,7 @@ impl AuditEvent {
             Self::AiFailedAfterCall { .. } => AuditAction::AiFailedAfterCall,
             Self::AiAuditChainVerified { .. } => AuditAction::AiAuditChainVerified,
             Self::ExportStarted { .. } => AuditAction::ExportStarted,
+            Self::TalentPoolSearched { .. } => AuditAction::TalentPoolSearched,
             Self::ExportGenerated { .. } => AuditAction::ExportGenerated,
             Self::ExportRedelivered { .. } => AuditAction::ExportRedelivered,
             Self::ComplianceExportGenerated { .. } => AuditAction::ComplianceExportGenerated,
@@ -1899,7 +1924,8 @@ impl AuditEvent {
                 "notice_version": notice_version,
                 "portal_session_id": portal_session_id,
             }),
-            Self::PortalLinkSent { link_id, reason } => {
+            Self::PortalLinkSent { link_id, reason }
+            | Self::PortalLinkSendUnknown { link_id, reason } => {
                 json!({ "link_id": link_id, "reason": reason.as_str() })
             }
             Self::PortalSignedIn {
@@ -1978,6 +2004,15 @@ impl AuditEvent {
             Self::ExportGenerated { request_id } | Self::ExportRedelivered { request_id } => {
                 json!({ "request_id": request_id })
             }
+            Self::TalentPoolSearched {
+                kind,
+                total,
+                candidate_ids,
+            } => json!({
+                "kind": kind.as_str(),
+                "total": total,
+                "candidate_ids": candidate_ids,
+            }),
             Self::ComplianceExportGenerated { pack, from, to } => json!({
                 "pack": pack.as_str(),
                 "from": from.to_string(),
@@ -2296,6 +2331,7 @@ mod tests {
                 AuditEvent::RetentionAnonymized { request_id: Uuid::new_v4(), objects: u64::from(version) },
                 AuditEvent::BusinessUnitRetentionChanged { previous_days: None, retention_days: Some(version), candidates: u64::from(version) },
                 AuditEvent::PortalLinkSent { link_id: PortalLinkId::new(), reason: LinkReason::SignIn },
+                AuditEvent::PortalLinkSendUnknown { link_id: PortalLinkId::new(), reason: LinkReason::SignIn },
                 AuditEvent::PortalSignedIn { portal_session_id: PortalSessionId::new(), link_id: PortalLinkId::new() },
                 AuditEvent::ExportStarted { request_id: Uuid::new_v4(), session_id: Uuid::new_v4() },
                 AuditEvent::ExportGenerated { request_id: Uuid::new_v4() },
@@ -2373,6 +2409,11 @@ mod tests {
                     broken_reason: (!verified).then_some("row_hash_mismatch"),
                     first_broken_entry_id: (!verified).then(AiAuditEntryId::new),
                 },
+                AuditEvent::TalentPoolSearched {
+                    kind: TalentSearchKind::Natural,
+                    total: u32::try_from(entries).unwrap(),
+                    candidate_ids: vec![CandidateId::new()],
+                },
             ];
             for event in events {
                 let details = event.details();
@@ -2381,11 +2422,16 @@ mod tests {
                         Value::String(text) => prop_assert!(
                             Uuid::try_parse(text).is_ok()
                                 || Purpose::parse(text).is_some()
-                                || ["test.score", "row_hash_mismatch"].contains(&text.as_str()),
+                                || ["test.score", "row_hash_mismatch", "natural"].contains(&text.as_str()),
                             "{text}"
                         ),
                         Value::Number(n) => prop_assert!(n.as_u64().is_some()),
                         Value::Bool(_) | Value::Null => {}
+                        Value::Array(ids) => {
+                            for id in ids {
+                                prop_assert!(Uuid::try_parse(id.as_str().unwrap()).is_ok());
+                            }
+                        }
                         other => prop_assert!(false, "{other}"),
                     }
                 }

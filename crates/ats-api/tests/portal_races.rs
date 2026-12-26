@@ -480,7 +480,8 @@ async fn the_sent_audit_row_is_written_even_when_link_work_capacity_is_full() {
     // Drop the stored wake-up of the notice email; only the link email counts below.
     let _ = tokio::time::timeout(Duration::ZERO, sender.entered.notified()).await;
 
-    let (router, capacity) = router_with_link_work(&app, Duration::from_secs(60));
+    // No wait at all: the record outlasts the deadline that bounds the work before the send.
+    let (router, capacity) = router_with_link_work(&app, Duration::ZERO);
     assert_eq!(request_link_on(&router, &email).await.status, 202);
     sender.entered.notified().await;
 

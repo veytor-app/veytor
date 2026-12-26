@@ -222,6 +222,106 @@ test.describe("Privacy portal overview and erasure", () => {
     expect((await sent).request().postDataJSON()).toMatchObject({ kind: "human_review", ai_audit_entry_id: oldest.id });
   });
 
+  for (const { title, refusal } of [
+    { title: "announces it", refusal: null },
+    { title: "leaves the portal when the session has ended", refusal: { status: 401, notice: "session-ended" } },
+    { title: "leaves the portal when the session was replaced", refusal: { status: 403, notice: "session-changed" } },
+  ]) {
+    test(`a failed sign-out reads the next page of older evaluations again, then ${title}`, async ({
+      app,
+      page,
+      account,
+    }) => {
+      test.setTimeout(180_000);
+      await useOwnClientAddress(page);
+      const meUrl = apiUrl(app, "v1/portal/me");
+      const signOutUrl = apiUrl(app, "v1/portal/sessions/current");
+      await signInToPortal(app, account);
+      const evaluation = (occurredAt: string): PortalMe["ai_evaluations"][number] => ({
+        id: randomUUID(),
+        occurred_at: occurredAt,
+        purpose: "ai_scoring",
+        feature: "candidate_match",
+        provider: "fake",
+        model: "fake-model-1",
+      });
+      const older = evaluation("2026-10-30T14:03:00Z");
+      const oldest = evaluation("2026-09-30T14:03:00Z");
+      await page.route(meUrl, async (route: Route) => {
+        const response = await route.fetch();
+        const body = (await response.json()) as PortalMe;
+        await route.fulfill({
+          response,
+          json: {
+            ...body,
+            ai_evaluations: [evaluation("2026-11-30T14:03:00Z")],
+            ai_evaluations_next_cursor: "first",
+          },
+        });
+      });
+      // The second page is held twice: the read the sign-out cancels, and the one that runs again.
+      const cancelledRead = latch();
+      const resumedRead = latch();
+      let secondReads = 0;
+      await page.route(
+        (url) => url.pathname.endsWith("/v1/portal/ai-evaluations"),
+        async (route: Route) => {
+          if (new URL(route.request().url()).searchParams.get("cursor") === "first") {
+            await route.fulfill({ json: { items: [older], next_cursor: "second" } });
+            return;
+          }
+          secondReads += 1;
+          const resumed = secondReads > 1;
+          await (resumed ? resumedRead : cancelledRead).opened;
+          if (resumed && refusal) {
+            await route.fulfill({ status: refusal.status, json: {} });
+            return;
+          }
+          await route.fulfill({ json: { items: [oldest], next_cursor: null } });
+        },
+      );
+      if (refusal) {
+        app.monitor.expectErrorResponse({
+          url: apiUrl(app, "v1/portal/ai-evaluations?cursor=second"),
+          status: refusal.status,
+        });
+      }
+      const signOutAnswer = latch();
+      app.monitor.expectErrorResponse({ url: signOutUrl, status: 503 });
+      await page.route(signOutUrl, async (route: Route) => {
+        await signOutAnswer.opened;
+        await route.fulfill({ status: 503, json: {} });
+      });
+      await page.reload();
+
+      const button = page.getByTestId("privacy-evaluations-older");
+      const status = page.getByTestId("privacy-evaluations-older-status");
+      await button.press("Enter");
+      await expect(page.getByTestId(`privacy-evaluation-${older.id}`)).toBeFocused();
+      await button.press("Enter");
+      await expect.poll(() => secondReads).toBe(1);
+      await page.getByTestId("privacy-sign-out").click();
+      // The sign-out cancelled the read: the button is at rest, and nothing is announced.
+      await expect(button).toHaveText(app.t("privacy.evaluations.older.load"));
+      await expect(status).toHaveText("");
+      await expect(page.getByTestId(`privacy-evaluation-${oldest.id}`)).toHaveCount(0);
+      signOutAnswer.open();
+      await expect(page.getByTestId("privacy-sign-out-error")).toBeVisible();
+      await expect.poll(() => secondReads).toBe(2);
+      cancelledRead.open();
+      resumedRead.open();
+      if (refusal) {
+        await expect(page).toHaveURL(new RegExp(`notice=${refusal.notice}`));
+      } else {
+        await expect(page.getByTestId(`privacy-evaluation-${oldest.id}`)).toBeFocused();
+        await expect(status).toHaveText(app.t("privacy.evaluations.older.loaded_one").replace("{{count}}", "1"));
+      }
+      // Leaving the portal reads the overview again. A handler that still holds that read finishes
+      // before the page closes, or its response is disposed under it.
+      await page.unrouteAll({ behavior: "wait" });
+    });
+  }
+
   test("a candidate erases their data and keeps the receipt; the session ends and a new link sends nothing", async ({
     app,
     page,

@@ -63,6 +63,52 @@ pub struct Weights {
     /// The match settings of a score (ADR 0016 A6).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub components: Option<ScoreComponents>,
+    /// The talent pool's ranking settings (ADR 0012 section 6): `{}` on a profile embedding's
+    /// row, the kind and `RRF_K` on a search's. Constants, so they link no entry to one search.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub talent_search: Option<TalentSearchWeights>,
+}
+
+/// The `talent_search` member of [`Weights`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TalentSearchWeights {
+    /// `None` on a profile embedding's row, or when a later build stored a kind unknown here.
+    #[serde(
+        default,
+        deserialize_with = "known_or_none",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub kind: Option<TalentSearchKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rrf_k: Option<u32>,
+}
+
+/// How a talent search was asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TalentSearchKind {
+    Structured,
+    Natural,
+}
+
+impl TalentSearchKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Structured => "structured",
+            Self::Natural => "natural",
+        }
+    }
+}
+
+/// An unknown value of a closed set reads as `None`, so it does not lose the other members
+/// (REL-02).
+fn known_or_none<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
 }
 
 /// The numeric match settings a score was computed under (resume parsing spec §6.6).
@@ -104,6 +150,24 @@ impl Weights {
     /// The weights `stored` holds; unknown or missing fields fall back to their defaults.
     pub fn from_stored(stored: &str) -> Self {
         serde_json::from_str(stored).unwrap_or_default()
+    }
+
+    /// What a candidate's own export shows of these weights (talent pool search spec §7.7). The
+    /// talent member is rebuilt field by field, so a member added to it fails the build until it
+    /// is classified as candidate-safe or not.
+    #[must_use]
+    #[expect(
+        clippy::map_identity,
+        reason = "the destructuring makes a new member fail the build here"
+    )]
+    pub fn candidate_view(&self) -> Self {
+        Self {
+            criteria: self.criteria.clone(),
+            components: self.components,
+            talent_search: self
+                .talent_search
+                .map(|TalentSearchWeights { kind, rrf_k }| TalentSearchWeights { kind, rrf_k }),
+        }
     }
 }
 
@@ -169,7 +233,7 @@ pub async fn append<T>(
     let parts = RowParts {
         feature: entry.feature,
         llm_purpose: completion.llm_purpose,
-        provider: completion.provider,
+        provider: completion.provider.as_str(),
         model: &completion.model,
         prompt_version: entry.prompt_version,
         weights: entry.weights,
@@ -259,7 +323,7 @@ pub(crate) async fn append_score_as(
             }
             (
                 sent.llm_purpose,
-                sent.embeddings.provider,
+                sent.embeddings.provider.as_str(),
                 sent.embeddings.model.as_str(),
                 &sent.inputs.0,
                 Some(sent.usage_record_id),
@@ -273,7 +337,14 @@ pub(crate) async fn append_score_as(
             request_id,
         } => {
             canonical = canonical_inputs(inputs.iter().copied());
-            ("fit.embed", provider, model, &canonical, None, request_id)
+            (
+                "fit.embed",
+                provider.as_str(),
+                model,
+                &canonical,
+                None,
+                request_id,
+            )
         }
     };
     let parts = RowParts {
@@ -320,10 +391,13 @@ pub async fn append_profile_embedding(
     let parts = RowParts {
         feature: TALENT_PROFILE_FEATURE,
         llm_purpose: sent.llm_purpose,
-        provider: sent.embeddings.provider,
+        provider: sent.embeddings.provider.as_str(),
         model: &sent.embeddings.model,
         prompt_version: TALENT_PROMPT_VERSION,
-        weights: &Weights::default(),
+        weights: &Weights {
+            talent_search: Some(TalentSearchWeights::default()),
+            ..Weights::default()
+        },
         inputs: &sent.inputs.0,
         usage_record_id: Some(sent.usage_record_id),
         request_id: &sent.request_id,
@@ -338,7 +412,7 @@ pub async fn append_profile_embedding(
 struct RowParts<'a> {
     feature: &'static str,
     llm_purpose: &'static str,
-    provider: ProviderKind,
+    provider: &'a str,
     model: &'a str,
     prompt_version: &'static str,
     weights: &'a Weights,
@@ -356,6 +430,47 @@ async fn append_row(
     now: Timestamp,
 ) -> Result<(), DbError> {
     let head = repo::ai_audit::lock_head(tx).await?;
+    let linked = link(head, id, proof, entry, now);
+    repo::ai_audit::append(tx, &linked.row).await?;
+    linked.insert_payload(tx, proof).await?;
+    Ok(())
+}
+
+/// A row linked after a head, with the payload its digests cover.
+struct Linked {
+    row: ChainRow,
+    outcome: String,
+    salt: [u8; 32],
+}
+
+impl Linked {
+    async fn insert_payload(
+        &self,
+        tx: &mut TenantTx,
+        proof: &ConsentProof,
+    ) -> Result<AiAuditEntryId, DbError> {
+        let id = AiAuditEntryId::from_uuid(self.row.id);
+        repo::ai_audit::insert_payload(
+            tx,
+            proof.business_unit_id(),
+            proof.candidate_id(),
+            id,
+            &self.outcome,
+            &self.salt,
+        )
+        .await?;
+        Ok(id)
+    }
+}
+
+/// The row that follows `head`, under `proof`.
+fn link(
+    head: ChainHead,
+    id: AiAuditEntryId,
+    proof: &ConsentProof,
+    entry: RowParts<'_>,
+    now: Timestamp,
+) -> Linked {
     let salt = random_salt();
     let outcome = entry.outcome.to_string();
     let mut row = ChainRow {
@@ -367,7 +482,7 @@ async fn append_row(
         consent_id: proof.consent_id().as_uuid(),
         feature: entry.feature.to_owned(),
         llm_purpose: entry.llm_purpose.to_owned(),
-        provider: entry.provider.as_str().to_owned(),
+        provider: entry.provider.to_owned(),
         model: entry.model.to_owned(),
         prompt_version: entry.prompt_version.to_owned(),
         weights: entry.weights.to_stored(),
@@ -384,17 +499,89 @@ async fn append_row(
         row_hash: [0; 32],
     };
     row.row_hash = row.compute_hash().expect("the current version encodes");
-    repo::ai_audit::append(tx, &row).await?;
-    repo::ai_audit::insert_payload(
-        tx,
-        proof.business_unit_id(),
-        proof.candidate_id(),
-        id,
-        &outcome,
-        &salt,
-    )
-    .await?;
-    Ok(())
+    Linked { row, outcome, salt }
+}
+
+/// The `provider` and `model` of a computed row when no embedding model ranked it.
+const FULL_TEXT: (&str, &str) = ("veytor", "full-text");
+
+/// A result the server computed from a candidate's stored data, with no provider call for it,
+/// such as a place in a talent search's ranking (ADR 0012 section 6). Each row gets a request ID
+/// of its own and no usage record, so no chained column links two candidates' rows.
+#[derive(Debug, Clone, Copy)]
+pub struct ComputedEntry<'a> {
+    /// The feature's stable name, such as `talent.search`.
+    pub feature: &'static str,
+    pub llm_purpose: &'static str,
+    /// The embedding model that took part in the computation, if one did.
+    pub embedding: Option<(ProviderKind, &'a str)>,
+    pub prompt_version: &'static str,
+    pub weights: &'a Weights,
+    /// What the result was computed from, label and text, for the input digest only.
+    pub inputs: &'a [(&'a str, &'a str)],
+    /// The result for this candidate. Personal data; stored only in the payload.
+    pub outcome: &'a serde_json::Value,
+}
+
+/// [`append`] for a computed result, under `proof` of the candidate's `ai_scoring` consent.
+pub async fn append_computed(
+    tx: &mut TenantTx,
+    proof: &ConsentProof,
+    entry: ComputedEntry<'_>,
+    now: Timestamp,
+) -> Result<AiAuditEntryId, AppendError> {
+    let ids = append_computed_many(tx, &[(proof, entry)], now).await?;
+    Ok(ids[0])
+}
+
+/// [`append_computed`] for every entry of a page, in order, under one lock of the chain head,
+/// which moves once. Every proof is checked before anything is locked or written. Returns the
+/// entries' IDs in the order given.
+pub async fn append_computed_many(
+    tx: &mut TenantTx,
+    entries: &[(&ConsentProof, ComputedEntry<'_>)],
+    now: Timestamp,
+) -> Result<Vec<AiAuditEntryId>, AppendError> {
+    for (proof, _) in entries {
+        proof
+            .check(tx)
+            .map_err(|_| AppendError::ProofFromAnotherTransaction)?;
+        if proof.purpose() != Purpose::AiScoring {
+            return Err(AppendError::NotThisConsent);
+        }
+    }
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut head = repo::ai_audit::lock_head(tx).await?;
+    let mut ids = Vec::with_capacity(entries.len());
+    for (proof, entry) in entries {
+        let (provider, model) = entry
+            .embedding
+            .map_or(FULL_TEXT, |(provider, model)| (provider.as_str(), model));
+        let request_id = uuid::Uuid::new_v4().to_string();
+        let parts = RowParts {
+            feature: entry.feature,
+            llm_purpose: entry.llm_purpose,
+            provider,
+            model,
+            prompt_version: entry.prompt_version,
+            weights: entry.weights,
+            inputs: &canonical_inputs(entry.inputs.iter().copied()),
+            usage_record_id: None,
+            request_id: &request_id,
+            outcome: entry.outcome,
+        };
+        let linked = link(head, AiAuditEntryId::new(), proof, parts, now);
+        repo::ai_audit::insert_row(tx, &linked.row).await?;
+        head = ChainHead {
+            chain_seq: linked.row.chain_seq,
+            row_hash: linked.row.row_hash,
+        };
+        ids.push(linked.insert_payload(tx, proof).await?);
+    }
+    repo::ai_audit::move_head(tx, head).await?;
+    Ok(ids)
 }
 
 /// The outcome of step 3.
@@ -964,6 +1151,7 @@ mod tests {
     fn weights_round_trip_and_read_leniently() {
         let weights = Weights {
             components: None,
+            talent_search: None,
             criteria: vec![WeightedCriterion {
                 criterion_id: None,
                 name: "rust".to_owned(),
@@ -975,6 +1163,7 @@ mod tests {
             Weights::from_stored(r#"{"criteria":[{"name":"x"}],"later":1}"#),
             Weights {
                 components: None,
+                talent_search: None,
                 criteria: vec![WeightedCriterion {
                     criterion_id: None,
                     name: "x".to_owned(),
@@ -983,6 +1172,44 @@ mod tests {
             }
         );
         assert_eq!(Weights::from_stored("not json"), Weights::default());
+    }
+
+    #[test]
+    fn talent_search_weights_store_constants_and_survive_a_later_kind() {
+        let empty = Weights {
+            talent_search: Some(TalentSearchWeights::default()),
+            ..Weights::default()
+        };
+        assert_eq!(empty.to_stored(), r#"{"criteria":[],"talent_search":{}}"#);
+
+        let later = Weights::from_stored(
+            r#"{"talent_search":{"kind":"later","rrf_k":60,"filter":{"skills":[]}}}"#,
+        );
+        assert_eq!(
+            later.talent_search,
+            Some(TalentSearchWeights {
+                kind: None,
+                rrf_k: Some(60)
+            })
+        );
+    }
+
+    #[test]
+    fn the_candidate_view_keeps_the_kind_and_rrf_k_of_every_kind() {
+        for kind in [TalentSearchKind::Structured, TalentSearchKind::Natural] {
+            // A new kind fails to compile here until its candidate view is stated.
+            let stored = match kind {
+                TalentSearchKind::Structured => {
+                    r#"{"criteria":[],"talent_search":{"kind":"structured","rrf_k":60}}"#
+                }
+                TalentSearchKind::Natural => {
+                    r#"{"criteria":[],"talent_search":{"kind":"natural","rrf_k":60}}"#
+                }
+            };
+            let weights = Weights::from_stored(stored);
+            assert_eq!(weights.talent_search.and_then(|t| t.kind), Some(kind));
+            assert_eq!(weights.candidate_view().to_stored(), stored);
+        }
     }
 
     #[test]

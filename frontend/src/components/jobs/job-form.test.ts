@@ -102,6 +102,18 @@ describe("job edits", () => {
     expect(updateJobBody({ ...baseline, title: "Analyst" }, baseline)).toEqual({ title: "Analyst" });
   });
 
+  it("sends the form's currency again while it is unconfirmed, also without a salary", () => {
+    const values = { ...baseline, currency: "EUR" };
+    const resend = new Set(["currency", "salary_min_cents", "salary_max_cents", "salary_period"] as const);
+    expect(updateJobBody(values, baseline, resend)).toEqual({
+      currency: "EUR",
+      salary_min_cents: null,
+      salary_max_cents: null,
+      salary_period: null,
+    });
+    expect(updateJobBody(values, baseline)).toEqual({});
+  });
+
   it("sends the members that belong together", () => {
     const paid = { ...baseline, salary_min: "10", salary_max: "20", salary_period: "hour" as const };
     expect(updateJobBody({ ...paid, salary_max: "30" }, paid)).toEqual({

@@ -670,8 +670,8 @@ fn shows(piece: &Piece, meeting: Vec<&Shape>, background: Backing, unread: bool)
 }
 
 /// The distance of a `w:position`, in twips: half-points, or a number with a unit. A value
-/// that is neither moves nothing.
-fn raise_in_twips(position: &str) -> f64 {
+/// that is neither is no distance.
+fn raise_in_twips(position: &str) -> Option<f64> {
     const UNITS: [(&str, f64); 6] = [
         ("pt", 20.0),
         ("pc", 240.0),
@@ -689,7 +689,6 @@ fn raise_in_twips(position: &str) -> f64 {
         .ok()
         .map(|number| number * twips)
         .filter(|raise| raise.is_finite())
-        .unwrap_or_default()
 }
 
 fn page_background(root: Node<'_, '_>, theme: &Theme) -> Option<Rgb> {
@@ -942,7 +941,9 @@ impl RunProperties {
                 .any(|effect| effect.unread);
         Self {
             unread,
-            unhandled: !unpainting.is_empty(),
+            // A position that is no distance moves the run by an unknown one.
+            unhandled: !unpainting.is_empty()
+                || of("position").is_some_and(|position| raise_in_twips(position).is_none()),
             vanish: toggle("vanish"),
             spec_vanish: toggle("specVanish"),
             color: child(properties, "color").map(|color| {
@@ -966,7 +967,7 @@ impl RunProperties {
             east_asian_hint: child(properties, "rFonts")
                 .and_then(|fonts| value(fonts, "hint"))
                 .map(|hint| hint == "eastAsia"),
-            raise: of("position").map(raise_in_twips),
+            raise: of("position").map(|position| raise_in_twips(position).unwrap_or_default()),
             fonts: SLOTS.map(|(slot, theme_slot)| {
                 let fonts = child(properties, "rFonts")?;
                 if let Some(name) = value(fonts, theme_slot) {
