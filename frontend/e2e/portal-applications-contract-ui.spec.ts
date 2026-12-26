@@ -327,11 +327,57 @@ scenario(
     );
     await expect(grant).toBeDisabled();
     release();
-    await expect(card).toHaveAttribute("data-status", "withdrawn");
+    // The read does not show the grant, which may still be on its way.
     await expect(grant).toBeEnabled();
+    await expect(card).toHaveAttribute("data-status", "unconfirmed");
     expect(grants).toBe(1);
   },
 );
+
+scenario("drops the lost answer once a read shows the withdrawal", async ({ page, baseURL, appLocale }) => {
+  await openPortal(page, baseURL, appLocale);
+  let status: "active" | "withdrawn" = "active";
+  let release = () => {};
+  let held = Promise.resolve();
+  await page.route(
+    ({ pathname }) => pathname === "/v1/portal/me",
+    async (route) => {
+      await held;
+      const me = overview(appLocale, "email_link");
+      return route.fulfill({ json: { ...me, consents: { ...me.consents, ai_scoring: { status, since: at } } } });
+    },
+  );
+  // Stored, and its answer is lost.
+  await page.route(
+    ({ pathname }) => pathname === "/v1/portal/consents/ai_scoring",
+    (route) => {
+      status = "withdrawn";
+      held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return route.abort("connectionclosed");
+    },
+  );
+  await page.reload();
+  const card = page.getByTestId("consent-card-ai_scoring");
+  const error = page.getByTestId("consent-error-ai_scoring");
+  await card.getByTestId("consent-withdraw-ai_scoring").click();
+  await expect(error).toContainText(translate(appLocale, "privacy.consents.unconfirmed"));
+
+  release();
+  await expect(card).toHaveAttribute("data-status", "withdrawn");
+  await expect(error).toHaveCount(0);
+
+  // Another session grants again. The next withdrawal is never sent, and the card says that.
+  status = "active";
+  await page.context().setOffline(true);
+  await page.context().setOffline(false);
+  await expect(card).toHaveAttribute("data-status", "active");
+  await page.context().setOffline(true);
+  await card.getByTestId("consent-withdraw-ai_scoring").click();
+  await expect(error).toContainText(translate(appLocale, "errors.notSent"));
+  await page.context().setOffline(false);
+});
 
 scenario("keeps a failed read inside its section", async ({ page, baseURL, appLocale }) => {
   let failing = true;

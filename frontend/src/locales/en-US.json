@@ -1431,7 +1431,8 @@
         "unsupported": "Upload a PDF, DOCX, JPEG, or PNG file.",
         "tooLarge": "The file is larger than 10 MB.",
         "anonymized": "This candidate was anonymized, so no file can be added.",
-        "unknownOutcome": "We do not know whether the resume was uploaded. Check the resume here before you upload it again."
+        "unknownOutcome": "We do not know whether the resume was uploaded. Check the resume here before you upload it again.",
+        "keptChoice": "The file was uploaded. The resume chosen for this application is still the one in use."
       },
       "status": {
         "pending": "Parsing",
@@ -2596,7 +2597,69 @@
       },
       "decisions": {
         "title": "Decisions waiting for you",
-        "empty": "No decisions are waiting for your confirmation."
+        "empty": "No decisions are waiting for your confirmation.",
+        "loadFailed": "Your waiting decisions could not be loaded.",
+        "more": "Show more",
+        "dismiss": "Dismiss message",
+        "gate": "Gate",
+        "jobFailed": "The job could not be loaded, so this proposal cannot be confirmed yet.",
+        "jobContent": "Content of the job",
+        "gates": {
+          "job_approval": "Job approval"
+        },
+        "decision": {
+          "approve": "Approve",
+          "reject": "Reject"
+        },
+        "proposal": {
+          "approve": "The proposal to approve “{{name}}”",
+          "reject": "The proposal to reject “{{name}}”"
+        },
+        "proposedBy": "Proposed by",
+        "playground": "Playground",
+        "expires": "Expires",
+        "confirm": "Confirm",
+        "cancel": "Cancel proposal",
+        "confirmLabel": "Confirm the proposal for {{name}}",
+        "cancelLabel": "Cancel the proposal for {{name}}",
+        "dialog": {
+          "approve": {
+            "title": "Approve “{{name}}”?",
+            "description": "You approve the job “{{name}}” as yourself. This decision is real.",
+            "jobTitle": "Approve this job?",
+            "jobDescription": "You approve this job as yourself. This decision is real.",
+            "confirm": "Approve job"
+          },
+          "reject": {
+            "title": "Reject “{{name}}”?",
+            "description": "You reject the job “{{name}}” as yourself. This decision is real.",
+            "jobTitle": "Reject this job?",
+            "jobDescription": "You reject this job as yourself. This decision is real.",
+            "confirm": "Reject job"
+          }
+        },
+        "done": {
+          "approve": "You approved “{{name}}”.",
+          "reject": "You rejected “{{name}}”."
+        },
+        "unconfirmed": "The answer for “{{name}}” could not be confirmed. The list was read again: check the job before you try again.",
+        "confirmFailed": "The decision was not made. Try again.",
+        "cancelFailed": "The proposal was not cancelled. Try again.",
+        "left": "{{proposal}} is no longer waiting for your confirmation. Check the job to see its state.",
+        "cancelled": "The proposal for “{{name}}” was cancelled.",
+        "notReady": "This job cannot be approved yet. Complete these items on the job:",
+        "refusals": {
+          "stale": "{{proposal}} is out of date: the job or the key that proposed it changed. Nothing was decided.",
+          "expired": "{{proposal}} expired. Nothing was decided.",
+          "used": "{{proposal}} was already used. Check the job to see its state.",
+          "changed": "{{proposal}} could not be confirmed because the job changed. Check the job.",
+          "selfApproval": "{{proposal}} was not confirmed: you cannot approve a job that you submitted. Nothing was decided.",
+          "forbidden": "{{proposal}} is not yours to decide: you do not have permission. Nothing was decided.",
+          "gone": "{{proposal}} no longer exists. Nothing was decided."
+        },
+        "comment": "Comment",
+        "viewJob": "View job",
+        "viewJobLabel": "View the job {{name}}"
       }
     },
     "webhooks": {
@@ -3164,7 +3227,10 @@
       "send": "Text me a code",
       "error": "We couldn’t sign you in. Check your details and try again.",
       "description": "Use the phone number you applied with. If it matches our records, you’ll receive a six-digit code.",
-      "unavailable": "Phone sign-in is unavailable."
+      "unavailable": "Phone sign-in is unavailable.",
+      "unconfirmed": "We could not confirm the sign-in. The code may already be used, so ask for a new one.",
+      "recoveryUnconfirmed": "We could not confirm the sign-in. The recovery code may already be used, so you may need a new one.",
+      "again": "Ask for a new code"
     },
     "request": {
       "title": "Your privacy",
@@ -3235,7 +3301,8 @@
         "expired": "Expired",
         "none": "Not granted"
       },
-      "unconfirmed": "We could not confirm your decision. It may already be saved. Check the status shown here before you choose again."
+      "unconfirmed": "We could not confirm your decision. It may already be saved, or still be on its way. You can send it again.",
+      "statusUnconfirmed": "Not confirmed"
     },
     "purposes": {
       "ai_scoring": {
@@ -3606,6 +3673,12 @@
     "replaced": "This offer is no longer the current one. Close this window to see the current offer.",
     "revision": "Revision {{revision}}",
     "revised": "This offer has a new revision. Close this window and read it before you continue.",
+    "approveRevised": {
+      "message": "This offer changed while it was open. It is now revision {{revision}}. Read the terms above before you approve.",
+      "acknowledge": "I have read revision {{revision}}",
+      "otherOfferMessage": "This is not the offer you were reading: another one has taken its place. Read the terms above before you approve.",
+      "otherOfferAcknowledge": "I have read this offer"
+    },
     "days_one": "{{count}} day",
     "days_other": "{{count}} days",
     "history": "Earlier decisions",

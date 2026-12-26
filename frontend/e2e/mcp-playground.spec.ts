@@ -34,7 +34,9 @@ async function redactCreatedKeys(page: Page): Promise<void> {
 
 /** The API URLs this journey makes the page call. */
 function apiRequests(app: AppDriver): string[] {
-  return app.monitor.apiRequests().filter((url) => /\/(v1\/me\/mcp-keys|mcp)(\/[0-9a-f-]{36})?$/.test(url));
+  return app.monitor
+    .apiRequests()
+    .filter((url) => /\/(v1\/me\/mcp-keys|v1\/me\/gate-proposals|mcp)(\/[0-9a-f-]{36})?$/.test(url));
 }
 
 async function runTool(app: AppDriver, confirm: boolean): Promise<void> {
@@ -206,6 +208,401 @@ test("a recruiter creates an MCP key and runs the job tools in the playground", 
     await test.step("the draft is in the jobs list", async () => {
       await page.getByTestId("nav-jobs").click();
       await expect(page.getByRole("main")).toContainText(title);
+    });
+  } finally {
+    await owner.dispose();
+  }
+});
+
+test("a proposed job approval waits for the person, who confirms or cancels it", async ({
+  account,
+  app,
+  page,
+}, testInfo) => {
+  test.setTimeout(180_000);
+  const origin = app.monitor.appOrigin;
+  const owner = await OwnerApi.signIn(origin, account);
+  try {
+    const unit = await owner.createUnit(`MCP gate ${randomUUID().slice(0, 8)}`);
+    const member = (name: string, role: "recruiter" | "hiring_manager") =>
+      owner.createUser(name, "member", [{ business_unit_id: unit, role }]);
+    const recruiter = await member("gate-recruiter", "recruiter");
+    const manager = await member("gate-manager", "hiring_manager");
+    const headers = { Origin: origin };
+    const jobs = new URL(`v1/business-units/${unit}/jobs`, app.monitor.apiBase).toString();
+
+    await signInAs(page, origin, recruiter);
+    app.signedIn();
+    const submit = async (title: string) => {
+      const created = await page.request.post(jobs, {
+        headers,
+        data: {
+          title,
+          contract_type: "clt",
+          location_city: "Campinas",
+          location_subdivision_code: "BR-SP",
+          description: "Build reliable software for the recruiting team.",
+          requirements_json: { criteria: [{ name: "Software development", weight: 100 }] },
+        },
+      });
+      expect(created.status()).toBe(201);
+      const url = `${jobs}/${(await created.json()).id}`;
+      const submitted = await page.request.post(`${url}/submit`, { headers });
+      expect(submitted.status()).toBe(200);
+      const job = await submitted.json();
+      return { title, url, id: job.id as string, approvalId: job.pending_approval.id as string };
+    };
+    const confirmed = await submit(`Confirmed role ${randomUUID().slice(0, 8)}`);
+    const cancelled = await submit(`Cancelled role ${randomUUID().slice(0, 8)}`);
+    const withdrawn = await submit(`Withdrawn role ${randomUUID().slice(0, 8)}`);
+
+    await signInAs(page, origin, manager);
+    await app.open("/settings/mcp-and-webhooks");
+    const section = page.getByTestId("mcp-decisions");
+    const rows = section.getByTestId("mcp-decision-row");
+    const row = (title: string) => rows.filter({ hasText: title });
+    const status = async (url: string) => (await (await page.request.get(url)).json()).status as string;
+    const comment = "<b>Plain text</b> from an agent";
+
+    await test.step("nothing waits at first", async () => {
+      await expect(page.getByTestId("mcp-decisions-empty")).toHaveText(app.t("settings.mcp.decisions.empty"));
+      // The live region is there before anything is announced in it.
+      await expect(page.getByTestId("mcp-decision-notices")).toHaveAttribute("aria-live", "polite");
+    });
+
+    await test.step("a playground call proposes and decides nothing", async () => {
+      await page.getByTestId("mcp-tool-ats_submit_human_gate_decision").click();
+      await page.getByTestId("mcp-raw-toggle").click();
+      for (const job of [confirmed, cancelled, withdrawn]) {
+        await page.getByTestId("mcp-raw").fill(
+          JSON.stringify({
+            business_unit_id: unit,
+            gate: "job_approval",
+            job_id: job.id,
+            approval_id: job.approvalId,
+            decision: "approve",
+            comment,
+          }),
+        );
+        await page.getByTestId("mcp-run").click();
+        await page.getByTestId("mcp-run-dialog-confirm").click();
+        await expect(row(job.title)).toBeVisible();
+      }
+      await expect(page.getByTestId("mcp-result")).toContainText("pending_confirmation");
+      await expect(row(confirmed.title)).toContainText(app.t("settings.mcp.decisions.playground"));
+      await expect(row(confirmed.title).getByTestId("mcp-decision-comment")).toHaveText(comment);
+      expect(await status(confirmed.url)).toBe("pending_approval");
+      await section.screenshot({ path: testInfo.outputPath("decisions.png") });
+      for (const width of [1024, 768, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        await section.screenshot({ path: testInfo.outputPath(`decisions-${width}.png`) });
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+    });
+
+    await test.step("cancel removes the proposal and leaves the job pending", async () => {
+      const cancel = () => row(cancelled.title).getByTestId("mcp-decision-cancel").click();
+      const notice = page.getByTestId("mcp-decision-notice");
+      await actOffline(page, cancel, notice, app.t("errors.notSent"));
+      await cancel();
+      await expect(rows).toHaveCount(2);
+      await expect(notice).toHaveText(app.t("settings.mcp.decisions.cancelled", { name: cancelled.title }));
+      // The list is newest first, so the row that took its place is the one before it.
+      await expect(row(confirmed.title)).toBeFocused();
+      await notice.getByRole("button").click();
+      expect(await status(cancelled.url)).toBe("pending_approval");
+    });
+
+    await test.step("a confirmation with no answer is not confirmed", async () => {
+      const url = `**/v1/me/gate-proposals/*/confirm`;
+      const id = await row(confirmed.title).getAttribute("data-proposal");
+      app.monitor.expectFailedRequest(new URL(`v1/me/gate-proposals/${id}/confirm`, app.monitor.apiBase).toString());
+      await page.route(url, (route) => route.abort("connectionreset"), { times: 1 });
+      await row(confirmed.title).getByTestId("mcp-decision-confirm").click();
+      await page.getByTestId("mcp-decision-dialog-confirm").click();
+      await expect(page.getByTestId("mcp-decision-notice")).toHaveText(
+        app.t("settings.mcp.decisions.unconfirmed", { name: confirmed.title }),
+      );
+      await expect(rows).toHaveCount(2);
+    });
+
+    await test.step("a job that is not ready says what is missing", async () => {
+      const id = await row(confirmed.title).getAttribute("data-proposal");
+      const url = new URL(`v1/me/gate-proposals/${id}/confirm`, app.monitor.apiBase).toString();
+      app.monitor.expectErrorResponse({ url, status: 422 });
+      await page.route(
+        url,
+        (route) =>
+          route.fulfill({
+            status: 422,
+            contentType: "application/problem+json",
+            json: {
+              type: "urn:talvoro:problem:job-not-ready",
+              title: "Job Not Ready",
+              status: 422,
+              errors: [{ pointer: "/description", code: "required", message: "is required" }],
+            },
+          }),
+        { times: 1 },
+      );
+      await row(confirmed.title).getByTestId("mcp-decision-confirm").click();
+      await page.getByTestId("mcp-decision-dialog-confirm").click();
+      const notReady = page.getByTestId("mcp-decision-dialog").getByTestId("job-not-ready");
+      await expect(notReady).toContainText(app.t("settings.mcp.decisions.notReady"));
+      await expect(notReady.getByRole("listitem")).toContainText(app.t("jobs.editor.fields.description"));
+      await expect(page.getByTestId("mcp-decision-dialog-error")).toHaveCount(0);
+      await page.screenshot({ path: testInfo.outputPath("decision-not-ready.png") });
+      // On a very short screen the dialog scrolls, and both answers stay reachable.
+      await page.setViewportSize({ width: 390, height: 320 });
+      for (const button of ["mcp-decision-dialog-confirm", "mcp-decision-dialog-cancel"]) {
+        await page.getByTestId(button).scrollIntoViewIfNeeded();
+        await expect(page.getByTestId(button)).toBeInViewport({ ratio: 1 });
+      }
+      await page.screenshot({ path: testInfo.outputPath("decision-not-ready-short.png") });
+      await page.getByTestId("mcp-decision-dialog-cancel").click();
+      await page.setViewportSize({ width: 1440, height: 900 });
+    });
+
+    await test.step("a job that cannot be read cannot be confirmed until a retry reads it", async () => {
+      app.monitor.expectErrorResponse({ url: confirmed.url, status: 422 });
+      await page.route(confirmed.url, (route) => route.fulfill({ status: 422, json: { status: 422 } }), { times: 1 });
+      // The row holds the job already: the dialog reads it again.
+      await row(confirmed.title).getByTestId("mcp-decision-confirm").click();
+      const dialog = page.getByTestId("mcp-decision-dialog");
+      const failed = dialog.getByTestId("mcp-decision-dialog-job-error");
+      await expect(failed).toContainText(app.t("settings.mcp.decisions.jobFailed"));
+      await expect(dialog.getByTestId("mcp-decision-dialog-confirm")).toBeDisabled();
+      // Nothing names the job by a title this dialog has not read.
+      await expect(dialog.getByTestId("mcp-decision-dialog-job-title")).toHaveCount(0);
+      await expect(dialog).not.toContainText(confirmed.title);
+      await failed.getByRole("button", { name: app.t("settings.mcp.retry") }).click();
+      await expect(dialog.getByTestId("job-details-description-text")).toBeVisible();
+      await expect(dialog.getByTestId("mcp-decision-dialog-confirm")).toBeEnabled();
+      await dialog.getByTestId("mcp-decision-dialog-cancel").click();
+      await expect(dialog).toHaveCount(0);
+    });
+
+    await test.step("the dialog names the job as its own read returns it", async () => {
+      const renamed = `Renamed role ${randomUUID().slice(0, 8)}`;
+      await page.route(
+        confirmed.url,
+        async (route) => {
+          const response = await route.fetch();
+          await route.fulfill({ response, json: { ...(await response.json()), title: renamed } });
+        },
+        { times: 1 },
+      );
+      const dialog = page.getByTestId("mcp-decision-dialog");
+      const heading = dialog.getByTestId("mcp-decision-dialog-job-title");
+      await row(confirmed.title).getByTestId("mcp-decision-confirm").click();
+      await expect(heading).toHaveText(renamed);
+      await expect(dialog).not.toContainText(confirmed.title);
+      await expect(dialog.getByTestId("mcp-decision-dialog-body")).toHaveAccessibleName(
+        app.t("settings.mcp.decisions.jobContent"),
+      );
+      await dialog.getByTestId("mcp-decision-dialog-cancel").click();
+      await expect(dialog).toHaveCount(0);
+      // Open it once more, so the page holds the real title again.
+      await row(renamed).getByTestId("mcp-decision-confirm").click();
+      await expect(heading).toHaveText(confirmed.title);
+      await dialog.getByTestId("mcp-decision-dialog-cancel").click();
+      await expect(dialog).toHaveCount(0);
+    });
+
+    await test.step("confirm asks first, then approves the job", async () => {
+      await row(confirmed.title).getByTestId("mcp-decision-confirm").focus();
+      await page.keyboard.press("Enter");
+      const dialog = page.getByTestId("mcp-decision-dialog");
+      await expect(dialog).toContainText(app.t("settings.mcp.decisions.dialog.approve.jobTitle"));
+      await expect(dialog).toContainText(app.t("settings.mcp.decisions.dialog.approve.jobDescription"));
+      await expect(dialog.getByTestId("mcp-decision-dialog-job-title")).toHaveText(confirmed.title);
+      // The person reads the job's content, not only its title, before confirming.
+      const content = dialog.getByTestId("mcp-decision-dialog-body");
+      await expect(content.getByTestId("job-details-description-text")).toHaveText(
+        "Build reliable software for the recruiting team.",
+      );
+      await expect(content.getByTestId("job-details-criterion-0-name")).toHaveText("Software development");
+      await expect(content.getByTestId("job-details-salary")).toBeVisible();
+      await expect(content.getByTestId("mcp-decision-dialog-comment")).toHaveText(comment);
+      await page.screenshot({ path: testInfo.outputPath("decision-dialog.png") });
+      for (const width of [1024, 768, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await expect(page.getByTestId("mcp-decision-dialog-confirm")).toBeInViewport();
+        await page.screenshot({ path: testInfo.outputPath(`decision-dialog-${width}.png`) });
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.getByTestId("mcp-decision-dialog-confirm").click();
+      await expect(dialog).toHaveCount(0);
+      await expect(
+        page.getByText(app.t("settings.mcp.decisions.done.approve", { name: confirmed.title })),
+      ).toBeVisible();
+      await expect(rows).toHaveCount(1);
+      await expect(row(withdrawn.title)).toBeFocused();
+      expect(await status(confirmed.url)).toBe("open");
+    });
+
+    await test.step("the row links to the job's page", async () => {
+      await row(withdrawn.title).getByTestId("mcp-decision-job-link").click();
+      await expect(page.getByTestId("job-heading")).toHaveText(withdrawn.title);
+      await app.open("/settings/mcp-and-webhooks");
+      await expect(row(withdrawn.title)).toBeVisible();
+    });
+
+    await test.step("a stale proposal says so after it leaves the list", async () => {
+      const id = await row(withdrawn.title).getAttribute("data-proposal");
+      await signInAs(page, origin, recruiter);
+      const result = await page.request.post(`${withdrawn.url}/withdraw`, {
+        headers,
+        data: { approval_id: withdrawn.approvalId },
+      });
+      expect(result.status()).toBe(200);
+      await signInAs(page, origin, manager);
+      app.monitor.expectErrorResponse({
+        url: new URL(`v1/me/gate-proposals/${id}/confirm`, app.monitor.apiBase).toString(),
+        status: 409,
+      });
+      await row(withdrawn.title).getByTestId("mcp-decision-confirm").click();
+      await page.getByTestId("mcp-decision-dialog-confirm").click();
+      await expect(rows).toHaveCount(0);
+      await expect(
+        page.getByTestId("mcp-decision-notice").filter({
+          hasText: app.t("settings.mcp.decisions.refusals.stale", {
+            proposal: app.t("settings.mcp.decisions.proposal.approve", { name: withdrawn.title }),
+          }),
+        }),
+      ).toBeVisible();
+      await section.screenshot({ path: testInfo.outputPath("decisions-stale.png") });
+    });
+
+    // Expiry, a second page and a failed read cannot be made on demand against the real API. The
+    // page's clock is the test's to move, and the server drops a row only when the test says so.
+    const listed = /\/v1\/me\/gate-proposals(\?.*)?$/;
+    const proposal = (expiresAt: number) => ({
+      id: randomUUID(),
+      gate: "job_approval",
+      subject_id: confirmed.id,
+      business_unit_id: unit,
+      decision: "reject",
+      comment: null,
+      via_key_prefix: "tlv_abc123",
+      expires_at: new Date(expiresAt).toISOString(),
+      status: "pending",
+    });
+    const left = app.t("settings.mcp.decisions.left", {
+      proposal: app.t("settings.mcp.decisions.proposal.reject", { name: confirmed.title }),
+    });
+    const expiredText = app.t("settings.mcp.decisions.refusals.expired", {
+      proposal: app.t("settings.mcp.decisions.proposal.reject", { name: confirmed.title }),
+    });
+    const notices = page.getByTestId("mcp-decision-notice");
+    const asksExpired = (url: string) => new URL(url).searchParams.get("status") === "expired";
+    await page.clock.install();
+
+    await test.step("a second page is offered, and an expiry on screen stays said", async () => {
+      const expiring = proposal(Date.now() + 600_000);
+      const later = proposal(Date.now() + 3_600_000);
+      let expired = false;
+      const readsAfterExpiry: (string | undefined)[] = [];
+      const expiredReads: (string | undefined)[] = [];
+      await page.route(listed, async (route) => {
+        if (asksExpired(route.request().url())) {
+          expiredReads.push(route.request().headers()["x-talvoro-background"]);
+          return route.fulfill({ json: { items: [expiring], next_cursor: null } });
+        }
+        const second = route.request().url().includes("cursor=next");
+        if (expired && !second) readsAfterExpiry.push(route.request().headers()["x-talvoro-background"]);
+        await route.fulfill({
+          json: second
+            ? { items: [later], next_cursor: null }
+            : { items: expired ? [] : [expiring], next_cursor: "next" },
+        });
+      });
+      await page.reload();
+      await page.getByTestId("mcp-decisions-more").click();
+      await expect(rows).toHaveCount(2);
+      await expect(rows.first().getByTestId("mcp-decision-key")).toHaveText("tlv_abc123");
+      expired = true;
+      await page.clock.fastForward(601_000);
+      await expect(notices).toHaveText(expiredText);
+      await expect(rows).toHaveCount(1);
+      // Nobody asked for these reads, so they do not extend the session.
+      expect(readsAfterExpiry).toEqual(["1"]);
+      expect(expiredReads).toEqual(["1"]);
+    });
+
+    await test.step("a clock ahead of the server does not keep an expired row", async () => {
+      await page.unrouteAll({ behavior: "wait" });
+      // Expired for this page from the start, and still pending for the server.
+      const ahead = proposal(Date.now() - 3_600_000);
+      let expired = false;
+      const reads: (string | undefined)[] = [];
+      await page.route(listed, async (route) => {
+        const why = asksExpired(route.request().url());
+        if (!why) reads.push(route.request().headers()["x-talvoro-background"]);
+        await route.fulfill({ json: { items: expired || why ? [] : [ahead], next_cursor: null } });
+      });
+      await page.reload();
+      await expect(rows).toHaveCount(1);
+      const before = reads.length;
+      expired = true;
+      await page.clock.fastForward(61_000);
+      await expect(rows).toHaveCount(0);
+      await expect(notices).toHaveText(left);
+      expect(reads.slice(before)).toEqual(["1"]);
+    });
+
+    await test.step("a row that another answer removes is said, whatever this clock says", async () => {
+      await page.unrouteAll({ behavior: "wait" });
+      // Not expired for this page: its clock is behind the server's.
+      const gone = proposal(Date.now() + 86_400_000);
+      const mine = proposal(Date.now() + 86_400_000);
+      let items = [mine, gone];
+      await page.route(listed, (route) => route.fulfill({ json: { items, next_cursor: null } }));
+      await page.route(`**/v1/me/gate-proposals/${mine.id}`, async (route) => {
+        items = [];
+        await route.fulfill({ status: 204 });
+      });
+      await page.reload();
+      await rows.first().getByTestId("mcp-decision-cancel").click();
+      await expect(rows).toHaveCount(0);
+      await expect(notices.filter({ hasText: left })).toHaveCount(1);
+      await expect(section).toBeFocused();
+    });
+
+    await test.step("an expiry after a lost confirmation does not say that nothing was decided", async () => {
+      await page.unrouteAll({ behavior: "wait" });
+      const lost = { ...proposal(Date.now() + 600_000), decision: "approve", via_key_prefix: null };
+      let expired = false;
+      await page.route(listed, (route) => {
+        const items = asksExpired(route.request().url()) || !expired ? [lost] : [];
+        return route.fulfill({ json: { items, next_cursor: null } });
+      });
+      const url = new URL(`v1/me/gate-proposals/${lost.id}/confirm`, app.monitor.apiBase).toString();
+      app.monitor.expectFailedRequest(url);
+      await page.route(url, (route) => route.abort("connectionreset"), { times: 1 });
+      await page.reload();
+      await row(confirmed.title).getByTestId("mcp-decision-confirm").click();
+      await page.getByTestId("mcp-decision-dialog-confirm").click();
+      const unconfirmed = app.t("settings.mcp.decisions.unconfirmed", { name: confirmed.title });
+      await expect(notices).toHaveText(unconfirmed);
+      expired = true;
+      const answered = page.waitForResponse((response) => asksExpired(response.url()));
+      await page.clock.fastForward(601_000);
+      await (await answered).finished();
+      await expect(rows).toHaveCount(0);
+      await expect(page.getByTestId("mcp-decisions-empty")).toBeVisible();
+      await expect(notices).toHaveText(unconfirmed);
+    });
+
+    await test.step("a list that cannot be read offers to retry", async () => {
+      await page.unrouteAll({ behavior: "wait" });
+      const url = new URL("v1/me/gate-proposals", app.monitor.apiBase).toString();
+      app.monitor.expectErrorResponse({ url, status: 422 });
+      await page.route(url, (route) => route.fulfill({ status: 422, json: { status: 422 } }), { times: 1 });
+      await page.reload();
+      await page.getByTestId("mcp-decisions-error-retry").click();
+      await expect(page.getByTestId("mcp-decisions-empty")).toBeVisible();
     });
   } finally {
     await owner.dispose();

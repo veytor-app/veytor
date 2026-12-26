@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 
 import type { ApiPortalMe } from "../src/lib/portal";
 import { type AppDriver, expect, test } from "./support/app-test";
@@ -65,6 +65,133 @@ for (const phoneSignIn of [false, true]) {
     ]);
   });
 }
+
+for (const lostAnswer of ["no answer", "503"] as const) {
+  test(`a code whose answer was ${lostAnswer} stays unconfirmed until a new one`, async ({
+    app,
+    account,
+    page,
+  }, testInfo) => {
+    // The real server cannot lose an answer, so both calls are answered here.
+    const verify = apiUrl(app, "v1/portal/codes/verify");
+    const refuse = (route: Route, status: number, type: string) =>
+      route.fulfill({
+        status,
+        contentType: "application/problem+json",
+        json: { type: `urn:talvoro:problem:${type}`, title: type, status },
+      });
+    let answers = 0;
+    let lose = true;
+    await page.route(
+      (url) => url.pathname.endsWith("/v1/portal/codes"),
+      (route) => route.fulfill({ status: 202, json: { challenge_token: "fixture-challenge" } }),
+    );
+    await page.route(
+      (url) => url.pathname.endsWith("/v1/portal/codes/verify"),
+      (route) => {
+        answers += 1;
+        if (!lose) return refuse(route, 422, "portal-code-invalid");
+        lose = false;
+        return lostAnswer === "503" ? refuse(route, 503, "service-unavailable") : route.abort();
+      },
+    );
+    app.monitor.expectErrorResponse({ url: apiUrl(app, "v1/portal/me"), status: 401 });
+    if (lostAnswer === "503") app.monitor.expectErrorResponse({ url: verify, status: 503 });
+    else app.monitor.expectFailedRequest(verify);
+    await app.open(`/privacy/${account.organizationSlug}`, { layout: "auth" });
+    await page.getByTestId("portal-phone-option").click();
+    const askAndSend = async () => {
+      await page.getByTestId("portal-phone").fill("+5511912345678");
+      await page.getByTestId("portal-code-request").click();
+      await page.getByTestId("portal-code").fill("123456");
+      await page.getByTestId("portal-code-verify").click();
+    };
+    await askAndSend();
+    const error = page.getByTestId("portal-code-error");
+    await expect(error).toHaveText(app.t("privacy.phone.unconfirmed"));
+    await page.screenshot({ path: testInfo.outputPath("code-unconfirmed.png"), animations: "disabled" });
+
+    app.monitor.expectErrorResponse({ url: verify, status: 422 });
+    expect(await answerTo(page, "POST", verify, () => page.getByTestId("portal-code-verify").click())).toBe(422);
+    await expect(page.getByTestId("portal-code-verify")).toBeEnabled();
+    await expect(error).toHaveText(app.t("privacy.phone.unconfirmed"));
+    await page.getByTestId("portal-code-again").click();
+    // The button is gone, so the keyboard focus moves to where the person goes on.
+    await expect(page.getByTestId("portal-phone")).toBeFocused();
+    await expect(error).toHaveCount(0);
+
+    app.monitor.expectErrorResponse({ url: verify, status: 422 });
+    await askAndSend();
+    await expect(error).toHaveText(app.t("privacy.phone.error"));
+    await expect(page.getByTestId("portal-code-again")).toHaveCount(0);
+    expect(answers).toBe(3);
+  });
+}
+
+test("a recovery code whose answer was lost stays unconfirmed", async ({ app, account, page }) => {
+  const recover = apiUrl(app, "v1/portal/codes/recover");
+  let lose = true;
+  await page.route(
+    (url) => url.pathname.endsWith("/v1/portal/codes/recover"),
+    (route) => {
+      if (!lose) {
+        return route.fulfill({
+          status: 422,
+          contentType: "application/problem+json",
+          json: { type: "urn:talvoro:problem:portal-code-invalid", title: "invalid", status: 422 },
+        });
+      }
+      lose = false;
+      return route.abort();
+    },
+  );
+  app.monitor.expectFailedRequest(recover);
+  app.monitor.expectErrorResponse({ url: recover, status: 422 });
+  await app.open(`/privacy/${account.organizationSlug}/recover#fixture-handle`, { layout: "auth" });
+  await page.getByTestId("portal-code").fill("123456");
+  const send = () => page.getByTestId("portal-code-verify").click();
+  const error = page.getByTestId("portal-code-error");
+  await send();
+  await expect(error).toHaveText(app.t("privacy.phone.recoveryUnconfirmed"));
+  expect(await answerTo(page, "POST", recover, send)).toBe(422);
+  await expect(page.getByTestId("portal-code-verify")).toBeEnabled();
+  await expect(error).toHaveText(app.t("privacy.phone.recoveryUnconfirmed"));
+});
+
+test("a unit choice whose answer was lost stays unconfirmed, and a code sent offline was not sent", async ({
+  app,
+  account,
+  page,
+}) => {
+  const select = apiUrl(app, "v1/portal/codes/select");
+  await page.route(
+    (url) => url.pathname.endsWith("/v1/portal/codes"),
+    (route) => route.fulfill({ status: 202, json: { challenge_token: "fixture-challenge" } }),
+  );
+  await page.route(
+    (url) => url.pathname.endsWith("/v1/portal/codes/verify"),
+    (route) => route.fulfill({ json: { units: [{ business_unit_name: "North", selection_token: "fixture" }] } }),
+  );
+  await page.route(
+    (url) => url.pathname.endsWith("/v1/portal/codes/select"),
+    (route) => route.abort(),
+  );
+  app.monitor.expectErrorResponse({ url: apiUrl(app, "v1/portal/me"), status: 401 });
+  app.monitor.expectFailedRequest(select);
+  await app.open(`/privacy/${account.organizationSlug}`, { layout: "auth" });
+  await page.getByTestId("portal-phone-option").click();
+  await page.getByTestId("portal-phone").fill("+5511912345678");
+  await page.getByTestId("portal-code-request").click();
+  await page.getByTestId("portal-code").fill("123456");
+  const verify = () => page.getByTestId("portal-code-verify").click();
+  const error = page.getByTestId("portal-code-error");
+  await actOffline(page, verify, error, app.t("errors.notSent"));
+  await verify();
+  await page.getByTestId("portal-unit-0").click();
+  await expect(error).toHaveText(app.t("privacy.phone.unconfirmed"));
+  await page.getByTestId("portal-code-again").click();
+  await expect(page.getByTestId("portal-phone")).toBeFocused();
+});
 
 test("an unknown phone receives no message and sees the same code form and help", async ({ app, account, page }) => {
   const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);

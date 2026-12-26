@@ -11,13 +11,14 @@ use jiff::Timestamp;
 use sqlx::Row;
 use uuid::Uuid;
 
-use super::{FINALIZE_TRIES, FitJobs, Retry, Target, active_grant, claim, subject};
+use super::{FINALIZE_TRIES, FitJobs, Retry, Target, active_grant, claim, sent_nothing, subject};
 use crate::ai::{
     AiCallContext, AttemptCheck, AttemptRefusal, BoxFuture, CandidateCallError,
     CandidateCompletion, CandidateRequest, EmbeddingSupport, JsonSchema, LlmError, RefusalReason,
 };
 use crate::country_packs::Purpose;
 use crate::db::DbError;
+use crate::fit::claims;
 use crate::fit::explain::{self, Answer, PURPOSE_EXPLAIN};
 use crate::fit::verify::Source;
 use crate::fit::{
@@ -173,7 +174,7 @@ impl FitJobs {
             unit: BusinessUnitId::from_uuid(input.business_unit_id),
             application: input.application_id,
         };
-        let Some((inputs, ticket, request)) = self.prepare(target).await? else {
+        let Some((inputs, ticket, request, claim)) = self.prepare(target).await? else {
             return Ok(());
         };
         let ctx = AiCallContext {
@@ -186,11 +187,14 @@ impl FitJobs {
             inputs,
             now: self.clock.now(),
         };
-        let end = match self
+        let result = self
             .gateway
             .complete_for_candidate::<Answer>(&ctx, &ticket, request, &check)
-            .await
-        {
+            .await;
+        if result.as_ref().is_err_and(sent_nothing) {
+            self.give_back(target, inputs.candidate, claim).await;
+        }
+        let end = match result {
             Ok(completion) => End::Answer(Box::new(completion)),
             Err(CandidateCallError::AttemptRefused { reason, sent }) => match reason {
                 RefusalReason::Consent => End::ConsentChanged { sent },
@@ -200,12 +204,13 @@ impl FitJobs {
                 CandidateCallError::AuthorizationUnavailable { sent }
                 | CandidateCallError::AccountingUnavailable { sent },
             ) => End::Failed {
-                code: "provider_error",
+                code: claims::ASK_AGAIN_CODE,
                 sent,
             },
             Err(CandidateCallError::AfterDispatch { cause, sent }) => End::Failed {
                 code: match cause {
                     LlmError::SchemaViolation => "invalid_answer",
+                    _ if claims::may_ask_again(&cause) => claims::ASK_AGAIN_CODE,
                     _ => "provider_error",
                 },
                 sent,
@@ -231,7 +236,7 @@ impl FitJobs {
     async fn prepare(
         &self,
         target: Target,
-    ) -> Result<Option<(Inputs, ConsentTicket, CandidateRequest)>, Retry> {
+    ) -> Result<Option<(Inputs, ConsentTicket, CandidateRequest, Uuid)>, Retry> {
         let mut tx = self.begin(target.organization).await?;
         let now = self.clock.now();
         let Some(found) = subject(&mut tx, &self.keys, &target, now).await? else {
@@ -265,6 +270,8 @@ impl FitJobs {
         }
         // The criteria, the hash and the job's text are read under this lock.
         lock_application_and_job(&mut tx, target, found.job).await?;
+        // Before the evaluation row is locked below (ADR 0008 §3).
+        claims::lock(&mut tx, target.application, PURPOSE_EXPLAIN).await?;
         let Some(job) = read::jobs(&mut tx, target.unit, &[found.job])
             .await?
             .remove(&found.job)
@@ -329,8 +336,18 @@ impl FitJobs {
             image: None,
         };
         let ticket = proof.ticket();
+        let wanted = claims::Claimed {
+            unit: target.unit,
+            candidate: candidate.as_uuid(),
+            application: target.application,
+            purpose: PURPOSE_EXPLAIN,
+            input_hash: inputs.hash,
+        };
+        let Some(claim) = claims::take(&mut tx, &wanted, now).await? else {
+            return Ok(None);
+        };
         tx.commit().await?;
-        Ok(Some((inputs, ticket, request)))
+        Ok(Some((inputs, ticket, request, claim)))
     }
 
     /// Stores that the inputs of this call cannot be explained. Nothing was sent.
@@ -359,6 +376,7 @@ impl FitJobs {
         {
             return Ok(());
         }
+        claims::clear(&mut tx, target.application, Some(PURPOSE_EXPLAIN)).await?;
         store_explanation(
             &mut tx,
             target.unit,
@@ -452,6 +470,7 @@ impl FitJobs {
         let now = self.clock.now();
         let proof = active_grant(&mut tx, target.unit, inputs.candidate, now).await?;
         lock_application_and_job(&mut tx, target, inputs.job_id).await?;
+        claims::lock(&mut tx, target.application, PURPOSE_EXPLAIN).await?;
         let support = self
             .gateway
             .embedding_support(&mut tx, true)
@@ -508,6 +527,7 @@ impl FitJobs {
                         now,
                     )
                     .await?;
+                    claims::clear(&mut tx, target.application, Some(PURPOSE_EXPLAIN)).await?;
                     (None, false)
                 }
                 _ => (Some(superseded()), true),
@@ -528,6 +548,7 @@ impl FitJobs {
             .await?;
         }
         if again {
+            claims::no_wait(&mut tx, target.application, PURPOSE_EXPLAIN).await?;
             request_explanation(&*self.queue, &mut tx, target.unit, target.application).await?;
         }
         tx.commit().await

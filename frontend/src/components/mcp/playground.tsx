@@ -16,6 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useMe } from "@/lib/access";
 import { isApiError } from "@/lib/api-client";
 import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
+import { GATE_PROPOSALS_QUERY_KEY } from "@/lib/gate-proposals";
 import { isTranslationKey } from "@/lib/i18n";
 import {
   isObject,
@@ -152,6 +153,12 @@ function ToolRunner({ tool }: { tool: McpTool }) {
       assertOnline(settled?.state.error ?? undefined);
       const request = rpcRequest("tools/call", { name: tool.name, arguments: callArguments });
       return { request, response: await sendRpc(request) };
+    },
+    onSettled: () => {
+      // A call with no answer may also have recorded a proposal.
+      if (tool.annotations?.readOnlyHint !== true) {
+        void queryClient.invalidateQueries({ queryKey: GATE_PROPOSALS_QUERY_KEY });
+      }
     },
     onSuccess: () => {
       // A tool can change what other pages show.

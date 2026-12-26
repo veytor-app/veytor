@@ -318,11 +318,22 @@ test.describe("Privacy portal consent", () => {
       },
       { times: 1 },
     );
+    // The read is held, so that the unconfirmed answer is on screen before it settles.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(meUrl, async (route) => {
+      await held;
+      await route.continue();
+    });
     await lostWithdraw();
     await expect(consentError).toContainText(app.t("privacy.consents.unconfirmed"));
-    // Reconnecting reads the overview again, which shows the withdrawal the server applied.
-    await page.context().setOffline(true);
-    await page.context().setOffline(false);
+    // The read shows the withdrawal the server applied: nothing is left to send again.
+    release();
+    await expect(aiCard).toHaveAttribute("data-status", "withdrawn");
+    await expect(consentError).toHaveCount(0);
+    await page.unroute(meUrl);
     const grantAgain = aiCard.getByTestId("consent-grant-ai_scoring");
     expect(await answerTo(page, "PUT", consentUrl, () => grantAgain.click())).toBe(200);
     await expect(aiCard.getByTestId("consent-status-ai_scoring")).toHaveText(app.t("privacy.consents.status.active"));
@@ -660,6 +671,44 @@ test.describe("Privacy portal consent", () => {
         apiUrl(app, "v1/portal/sessions"),
         consentUrl,
         otherUrl,
+      ],
+    });
+  });
+
+  test("a read that finishes before a slow decision commits does not show the old status", async ({
+    app,
+    page,
+    account,
+  }, testInfo) => {
+    test.setTimeout(120_000);
+    const meUrl = apiUrl(app, "v1/portal/me");
+    const consentUrl = apiUrl(app, "v1/portal/consents/ai_scoring");
+    await useOwnClientAddress(page);
+    await signInToPortal(app, account);
+    const card = page.getByTestId("consent-card-ai_scoring");
+    const status = card.getByTestId("consent-status-ai_scoring");
+
+    // The answer is lost before the server saves anything, so the read that follows is an old one.
+    app.monitor.expectFailedRequest(consentUrl);
+    await page.route(consentUrl, (route) => route.abort("connectionclosed"), { times: 1 });
+    await card.getByTestId("consent-grant-ai_scoring").click();
+    await expect(card.getByTestId("consent-grant-ai_scoring")).toBeEnabled();
+    await expect(status).toHaveText(app.t("privacy.consents.statusUnconfirmed"));
+    await expect(card).toHaveAttribute("data-status", "unconfirmed");
+    await page.screenshot({ path: testInfo.outputPath("consent-unconfirmed.png"), animations: "disabled" });
+
+    expect(await answerTo(page, "PUT", consentUrl, () => card.getByTestId("consent-grant-ai_scoring").click())).toBe(
+      200,
+    );
+    await expect(status).toHaveText(app.t("privacy.consents.status.active"));
+    await app.expectGlobalCriteria("privacy.home.title", {
+      apiRequests: [
+        capabilitiesUrl(app, account.organizationSlug),
+        ...portalHomeUrls(app),
+        meUrl,
+        apiUrl(app, "v1/portal/links"),
+        apiUrl(app, "v1/portal/sessions"),
+        consentUrl,
       ],
     });
   });

@@ -86,7 +86,7 @@ macro_rules! standing {
 SELECT s.application_id, s.application_created_at AS created_at, s.overall_skill_sim,
   s.recent_skill_sim, s.seniority_fit, s.fit_raw, s.score_halves,
   CASE
-    WHEN $9 = 'configured' AND g.id IS NOT NULL AND s.parse_status = 'succeeded'
+    WHEN $9 IN ('configured', 'unusable') AND g.id IS NOT NULL AND s.parse_status = 'succeeded'
       AND s.parse_grant_id = g.id AND s.eval_parse_id = s.parse_id AND s.eval_grant_id = g.id
       AND s.eval_settings_version = $6 AND s.eval_criteria_digest = $7
       AND s.eval_config_digest = ANY($8)
@@ -104,6 +104,7 @@ SELECT s.application_id, s.application_created_at AS created_at, s.overall_skill
           || uuid_send(g.id) || int4send($6) || $7 || convert_to($11, 'UTF8')), 'hex')
           = ANY(s.failed_inputs)
       THEN 'evaluation_failed'
+    WHEN $9 = 'unusable' THEN 'ai_not_configured'
     ELSE 'stale'
   END AS unscored
 FROM application_ranking_states s
@@ -664,7 +665,9 @@ async fn inputs(
         .await?;
 
     let (mut spaces, mut configuration) = (Vec::new(), String::new());
-    if let EmbeddingSupport::Configured(configured) = support {
+    if let EmbeddingSupport::Configured(configured) | EmbeddingSupport::Unusable(configured) =
+        support
+    {
         configuration = configured.digest(0);
         for row in sqlx::query(&tenant_sql(SPACES))
             .bind(organization.as_uuid())
@@ -692,6 +695,7 @@ async fn inputs(
         spaces,
         support: match support {
             EmbeddingSupport::Configured(_) => "configured",
+            EmbeddingSupport::Unusable(_) => "unusable",
             EmbeddingSupport::NotConfigured => "not_configured",
             EmbeddingSupport::Unsupported => "unsupported",
         },
