@@ -273,12 +273,6 @@ async fn measure_ranking(
         if save && options.hold_tasks {
             match_ranking::release_tasks(&pool).await?;
         }
-        if save && !options.hold_tasks {
-            // Information only: how fast one save settles once the saves stop.
-            let mut workers = ApiProcess::start(settings, Duration::from_secs(300))?;
-            match_ranking::settle_rate(&pool, Duration::from_secs(120)).await?;
-            workers.stop();
-        }
         let (result, failed) = evaluate(specs, &only, &pass.requests, &pass.tally);
         results.extend(result);
         failures.extend(failed);
@@ -325,7 +319,11 @@ async fn measure_ranking(
             Err(failure) => Err(failure),
         };
         match saved {
-            Ok(took) => eprintln!("fan-out finished after {:.1} s", took.as_secs_f64()),
+            Ok(took) => {
+                eprintln!("fan-out finished after {:.1} s", took.as_secs_f64());
+                // Information only: the children of this save, on a queue that held no others.
+                match_ranking::settle_rate(&pool).await?;
+            }
             Err(failure) => failures.push(failure),
         }
         workers.stop();
