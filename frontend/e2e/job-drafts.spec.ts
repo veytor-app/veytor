@@ -459,6 +459,24 @@ test.describe("Job drafts", () => {
           expect(response.request().postDataJSON()).toMatchObject({ currency, salary_min_cents: null });
           await expect(page.getByTestId("job-save-status")).toBeVisible();
           await expect(page.getByTestId("field-job-currency-error")).toHaveCount(0);
+
+          // A job without a salary names no currency when read. A salary sent without one takes the
+          // stored currency, so the job read back with it shows what is stored.
+          const patchSalary = async (cents: number | null) => {
+            const written = await page.request.patch(jobUrl, {
+              headers: { Origin: app.monitor.appOrigin },
+              data: {
+                salary_min_cents: cents,
+                salary_max_cents: cents,
+                salary_period: cents === null ? null : "month",
+              },
+            });
+            expect(written.status()).toBe(200);
+          };
+          await patchSalary(10_000);
+          const read = await page.request.get(jobUrl);
+          expect(await read.json()).toMatchObject({ salary: { currency } });
+          await patchSalary(null);
         });
       }
 

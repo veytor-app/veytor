@@ -30,7 +30,7 @@ The epic's acceptance criteria (the epics pack) and nothing more. Anything beyon
 - **OAuth 2.1 authorization for MCP, server-sent event streams, server-initiated messages, MCP resources, prompts, and sampling.** v1 is stateless request and response over Streamable HTTP with API key or session authentication (§12).
 - **Webhooks for any event other than the three human gates** (and the `webhook.test` event of the settings page). Application, pipeline, and candidate events are Phase 2.
 - **Candidate PII in webhook payloads.** Events carry IDs only (P3).
-- **Changing any REST contract.** MCP tools call the same core operations; the REST routes keep their behaviour, including `403` for API keys where their specs say so (§6.3).
+- **Changing any REST contract.** MCP tools call the same core operations; the REST routes keep their behaviour, including `403` for API keys where their specs say so (§6.3) and `422 gate-required` for a key's move into or out of a `rejected` or `hired` stage (pipeline spec §7.4).
 - Everything listed in §12 (Phase 2).
 
 ## 4. Conventions for every slice
@@ -166,7 +166,7 @@ Everything else gets the existing answers: no credential, an unknown, revoked, o
 
 - Each tool runs the operation named in §7.4 as the calling user. Permissions, `BusinessUnitScope`, masking through `PiiMasker`, consent checks, rate limits, locks, and audit rows are those of the REST operation.
 - Where a REST operation is "users only, never an API key", the **read and non-gate tools** are allowed, because their principal is a user (§6.1). This amends, for `/mcp` only, ATS-007 §7.1 (talent pool search). Their REST routes are unchanged and still refuse every API key.
-- **A key never rejects or hires a candidate (P1).** Entering a stage of category `rejected` or `hired` is a decision about a candidate, and leaving one undoes it, so `ats_move_application_stage` refuses both (§7.4); the person does it in Veytor. The check is by category, not by stage name.
+- **A key never rejects or hires a candidate (P1).** Entering a stage of category `rejected` or `hired` is a decision about a candidate, and leaving one undoes it, so `ats_move_application_stage` refuses both (§7.4); the person does it in Veytor. The REST moves refuse both to an API key too (pipeline spec §7.4). The check is by category, not by stage name.
 - **A key never closes a human gate (P1).** `ats_submit_human_gate_decision` only **proposes** a decision (§6.3a). No gate (ATS-003 §7.2 `jobs.approve`, ATS-013 §7.1 `shortlist.decide`, ATS-015 §7.1 `offers.approve`) changes state until the person confirms the proposal in Veytor with their own session. This keeps the REST rule "users only, never an API key" true for every gate, and it keeps a decision about a candidate (a finalist rejection) from being made while the person is away.
 - Separation of duties holds through the tool as on REST: a person who submitted a job or an offer cannot approve it through MCP either (`403 self-approval-not-allowed` as a tool error), with the owner exception of each spec.
 - **Audit attribution (B6).** An operation called through an MCP key writes the same `audit_logs` rows as through REST, with `actor: { kind: "user", id }` of the key's user and `via_api_key_id` recording the key. A session call through the playground records `via: "mcp"` without a key ID. Nothing else in the operation's own row differs; a gate decision through MCP also leaves the proposal evidence of §6.3a.

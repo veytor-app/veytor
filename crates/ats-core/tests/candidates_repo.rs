@@ -333,6 +333,18 @@ async fn every_candidate_query_filters_on_the_organization_and_the_unit() {
     .await
     .unwrap();
     // conflicts_of answers each key set as conflicts does, and a set with no key with nobody.
+    let keys = ats_core::testing::digest_keys();
+    let phone = "+5511987654321";
+    let digest = || keys.tax_id_digest(w.a, "cpf", "39053344705");
+    let with_keys = |name: &str, email: &str, linkedin_url: Option<&str>| ValidCandidate {
+        phone: Some(phone.to_owned()),
+        tax_id: Some(ats_core::candidates::StoredTaxId {
+            kind: "cpf".to_owned(),
+            digest: digest(),
+        }),
+        linkedin_url: linkedin_url.map(str::to_owned),
+        ..candidate(name, email, Some("DE"))
+    };
     let asked = |except, linkedin_url| HolderKeys {
         except,
         phone: None,
@@ -344,15 +356,29 @@ async fn every_candidate_query_filters_on_the_organization_and_the_unit() {
         &ats_core::testing::digest_keys(),
         w.a1,
         w.in_a1,
-        &ValidCandidate {
-            linkedin_url: Some("https://www.linkedin.com/in/held".to_owned()),
-            ..candidate("Renamed", "renamed@example.com", Some("DE"))
-        },
+        &with_keys(
+            "Renamed",
+            "renamed@example.com",
+            Some("https://www.linkedin.com/in/held"),
+        ),
         later(),
         later(),
     )
     .await
     .unwrap();
+    // Another unit holds the same phone and tax ID, so a lost unit filter shows.
+    repo::candidates::update(
+        &mut tx,
+        &keys,
+        w.a2,
+        w.in_a2,
+        &with_keys("Sibling", "sibling@example.com", None),
+        later(),
+        later(),
+    )
+    .await
+    .unwrap()
+    .expect("the sibling holds the keys");
     let held = Some("https://www.linkedin.com/in/held");
     let sets = repo::candidates::conflicts_of(
         &mut tx,
@@ -362,6 +388,14 @@ async fn every_candidate_query_filters_on_the_organization_and_the_unit() {
             asked(w.in_a2, None),
             asked(w.in_a1, held),
             asked(w.in_b1, held),
+            HolderKeys {
+                phone: Some(phone),
+                ..asked(w.in_b1, None)
+            },
+            HolderKeys {
+                tax_id_digest: Some(digest()),
+                ..asked(w.in_b1, None)
+            },
         ],
     )
     .await
@@ -374,7 +408,23 @@ async fn every_candidate_query_filters_on_the_organization_and_the_unit() {
         key: KeyKind::LinkedinUrl,
         candidate_id: w.in_a1,
     }];
-    assert_eq!(sets, [holder.clone(), Vec::new(), Vec::new(), holder]);
+    let held_by = |key| {
+        vec![KeyHolder {
+            key,
+            candidate_id: w.in_a1,
+        }]
+    };
+    assert_eq!(
+        sets,
+        [
+            holder.clone(),
+            Vec::new(),
+            Vec::new(),
+            holder,
+            held_by(KeyKind::Phone),
+            held_by(KeyKind::TaxId),
+        ]
+    );
     assert_eq!(elsewhere, [Vec::new()]);
     assert_eq!(
         found,

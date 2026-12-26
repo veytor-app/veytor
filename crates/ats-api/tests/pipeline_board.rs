@@ -424,11 +424,27 @@ async fn racing_moves_have_one_winner_and_a_stale_bulk_move_changes_nothing() {
     assert_eq!(trail.status, 200, "{}", trail.text);
     assert!(!trail.text.contains("Candidate 1") && !trail.text.contains("candidate-1@example.com"));
     let trail = trail.json();
-    let event = trail["items"].as_array().unwrap().iter().find(|event| {
-        event["action"] == "application.stage_moved"
-            && event["details"]["bulk_move_id"] == body["bulk_move_id"]
-    });
-    assert!(event.is_some(), "{trail}");
+    let moved: Vec<_> = trail["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| {
+            event["action"] == "application.stage_moved"
+                && event["details"]["bulk_move_id"] == body["bulk_move_id"]
+        })
+        .collect();
+    assert_eq!(moved.len(), 2, "{trail}");
+    for (application, from_stage) in [(&second, applied), (&first, screening)] {
+        let rows: Vec<_> = moved
+            .iter()
+            .filter(|event| event["details"]["application_id"] == application["id"])
+            .collect();
+        assert_eq!(rows.len(), 1, "{trail}");
+        assert_eq!(rows[0]["subject"]["id"], application["candidate"]["id"]);
+        assert!(rows[0]["subject"]["id"].is_string(), "{trail}");
+        assert_eq!(rows[0]["details"]["from_stage_id"], *from_stage);
+        assert_eq!(rows[0]["details"]["to_stage_id"], *interview);
+    }
 }
 
 #[tokio::test]
