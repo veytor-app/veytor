@@ -21,6 +21,9 @@ const PART_TEXT: Depth = (1, 0);
 const LINE_EM: f64 = 1.15;
 /// The distance between default tab stops.
 const TAB: f64 = 720.0;
+/// How close to the edge of its page the reach of a moved run stops: a point, so that a shape
+/// over the whole page still holds it when its own size was rounded.
+const PAGE_EDGE: f64 = 20.0;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Rect {
@@ -236,6 +239,8 @@ pub(super) struct Piece {
     pub(super) unread: bool,
     /// How far `w:position` raises it off its line, in twips; negative lowers it.
     pub(super) raise: f64,
+    /// The height of the page its line is on.
+    pub(super) page_height: f64,
     /// `None` is the automatic colour.
     pub(super) paint: Option<Paint>,
     /// The highlight or shading it is drawn on.
@@ -257,6 +262,7 @@ impl Piece {
             hidden: false,
             unread: false,
             raise: 0.0,
+            page_height: 0.0,
             paint: None,
             shade: None,
             fill: Backing::None,
@@ -266,11 +272,14 @@ impl Piece {
 
 impl Piece {
     /// The line box, extended by the distance the run is moved off it. Where in it the run
-    /// is drawn is not certain, so only what holds all of it covers the run.
+    /// is drawn is not certain, so only what holds all of it covers the run. Nothing shows
+    /// past the page, so the distance ends at its edge.
     pub(super) fn reach(&self) -> Rect {
+        let top = self.line.y0.min(PAGE_EDGE);
+        let bottom = self.line.y1.max(self.page_height - PAGE_EDGE);
         Rect {
-            y0: self.line.y0 - self.raise.max(0.0),
-            y1: self.line.y1 - self.raise.min(0.0),
+            y0: (self.line.y0 - self.raise.max(0.0)).max(top),
+            y1: (self.line.y1 - self.raise.min(0.0)).min(bottom),
             ..self.line
         }
     }
@@ -411,6 +420,7 @@ impl Lines {
         for item in &mut items[line.first..] {
             if let Item::Piece(piece) = item {
                 piece.line = area;
+                piece.page_height = flow.section.height;
                 piece.page = flow.page;
                 piece.part = flow.part;
                 piece.unplaced = flow.unplaced;
