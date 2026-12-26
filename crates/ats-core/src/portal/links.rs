@@ -27,9 +27,10 @@ use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId, OrganizationId, PortalLinkId, PortalSessionId};
 use crate::portal::throttle::PortalLinkThrottle;
 use crate::portal::{
-    LINK_VALIDITY, PortalPrincipal, SESSION_ABSOLUTE_TIMEOUT, SESSION_IDLE_TIMEOUT, new_message_id,
+    LINK_VALIDITY, PortalPrincipal, SESSION_ABSOLUTE_TIMEOUT, SESSION_IDLE_TIMEOUT, email_intents,
+    new_message_id,
 };
-use crate::privacy::audit::{Actor, AuditEvent, LinkReason, NewAuditEntry, Subject, TraceId};
+use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::repo;
 use crate::repo::portal::NewLink;
 use crate::repo::{from_micros, micros};
@@ -185,6 +186,14 @@ pub async fn request(
         if !inserted {
             continue;
         }
+        email_intents::expect_link_send(
+            &mut tx,
+            link.id,
+            recipient.business_unit_id,
+            recipient.candidate_id,
+            now,
+        )
+        .await?;
         prepared.push(PreparedLink {
             link_id: link.id,
             token,
@@ -473,36 +482,6 @@ pub async fn redeem(
         token: session_token,
         link_id,
     })
-}
-
-/// Writes `portal.link_sent` for one link that was emailed, in the trail of the link's
-/// organization: the candidate's ID and the link's, never the address.
-#[allow(clippy::too_many_arguments)]
-pub async fn record_sent(
-    pool: &PgPool,
-    organization_id: OrganizationId,
-    business_unit_id: BusinessUnitId,
-    candidate_id: CandidateId,
-    link_id: PortalLinkId,
-    reason: LinkReason,
-    now: Timestamp,
-    trace_id: Option<TraceId>,
-) -> Result<(), DbError> {
-    let mut tx = TenantTx::begin(pool, &TenantScope::new(organization_id)).await?;
-    repo::audit_logs::append(
-        &mut tx,
-        &NewAuditEntry {
-            business_unit_id: Some(business_unit_id),
-            actor: Actor::System,
-            subject: Subject::Candidate(candidate_id),
-            event: AuditEvent::PortalLinkSent { link_id, reason },
-            trace_id,
-            occurred_at: now,
-        },
-    )
-    .await?;
-    tx.commit().await?;
-    Ok(())
 }
 
 /// System scope: deletes every link that expired or was used before `now`.

@@ -554,6 +554,9 @@ async fn a_real_provider_server_never_returns_the_fixture() {
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
+        "TALENT_SEARCH_CURSOR_KEY" => {
+            Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
+        }
         "DATABASE_URL" => Some(database_url.clone()),
         "LLM_PROVIDER" => Some("openai-compatible".to_owned()),
         "LLM_BASE_URL" => Some("http://127.0.0.1:9/v1".to_owned()),
@@ -598,6 +601,9 @@ async fn org_from_env(env: &'static [(&'static str, &'static str)]) -> Org {
         }
         if name == "PIPELINE_CURSOR_KEY" {
             return Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned());
+        }
+        if name == "TALENT_SEARCH_CURSOR_KEY" {
+            return Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned());
         }
         env.iter()
             .find(|(key, _)| *key == name)

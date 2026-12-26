@@ -180,7 +180,6 @@ export function OfferActions({
                 rejectedStage:
                   (action.variables?.action === "submit" && offer.status === "draft") ||
                   (action.variables?.action === "send" && offer.status === "approved"),
-                unanswered: ["send", "resend", "share"].includes(action.variables?.action ?? ""),
               }),
               { status: t(`offers.statuses.${offer.status}`), ...offerErrorWait(action.error) },
             )}

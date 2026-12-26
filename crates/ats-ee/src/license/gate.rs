@@ -104,7 +104,7 @@ impl LicenseGate for EnterpriseLicenseGate {
             tracing::warn!(
                 event = "license.expired",
                 license_id = %applying.license.details.license_id,
-                organization_id = %organization,
+                org_id = %organization,
                 "a license expired"
             );
         }

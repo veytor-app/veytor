@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use sqlx::{PgPool, Row};
@@ -50,6 +51,15 @@ LIMIT 1
 FOR UPDATE SKIP LOCKED";
 
 const RETIRE: &str = "DELETE FROM upload_orphans WHERE id = $1";
+
+/// How long a public application waits for its upload permit.
+pub const UPLOAD_WAIT: Duration = Duration::from_secs(5);
+
+/// The requests that can wait for a permit on one replica. Each holds its file in memory.
+pub const WAITING_PLACES: usize = 8;
+
+/// The waiting places one organization can take.
+pub const WAITING_PLACES_PER_ORGANIZATION: usize = 4;
 
 /// The limits of one kind of admitted work, on one replica.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,12 +122,19 @@ impl AdmissionSettings {
     }
 }
 
-/// Permits under a shared limit and a cap per organization. Nothing waits for one.
+/// Permits under a shared limit and a cap per organization.
 #[derive(Debug)]
 pub struct Admission {
     total: Arc<Semaphore>,
+    places: Semaphore,
     per_organization: usize,
-    organizations: Mutex<HashMap<OrganizationId, Arc<Semaphore>>>,
+    organizations: Mutex<HashMap<OrganizationId, Arc<Organization>>>,
+}
+
+#[derive(Debug)]
+struct Organization {
+    cap: Arc<Semaphore>,
+    places: Semaphore,
 }
 
 /// Held for as long as the admitted work runs; dropping it releases both places.
@@ -131,26 +148,68 @@ impl Admission {
     pub fn new(limits: Limits) -> Self {
         Self {
             total: Arc::new(Semaphore::new(limits.total)),
+            places: Semaphore::new(WAITING_PLACES),
             per_organization: limits.per_organization,
             organizations: Mutex::new(HashMap::new()),
         }
     }
 
-    /// A permit, or `None` when the organization's cap or the shared limit is full.
+    /// A permit at once, or `None` when the organization's cap or the shared limit is full.
     pub fn try_acquire(&self, organization: OrganizationId) -> Option<Permit> {
-        let cap = Arc::clone(
-            self.organizations
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .entry(organization)
-                .or_insert_with(|| Arc::new(Semaphore::new(self.per_organization))),
-        );
-        let own = cap.try_acquire_owned().ok()?;
+        let own = Arc::clone(&self.organization(organization).cap)
+            .try_acquire_owned()
+            .ok()?;
         let total = Arc::clone(&self.total).try_acquire_owned().ok()?;
         Some(Permit {
             _organization: own,
             _total: total,
         })
+    }
+
+    /// A permit at once, or after at most `wait` in a waiting place. `None` when no waiting
+    /// place is free or the wait ends. Dropping the future gives the place back.
+    ///
+    /// A request first waits for its organization's cap and only then for the shared limit.
+    /// So an organization at its cap is never in the way of another, and each organization
+    /// has at most its cap in the line for the shared limit.
+    pub async fn acquire(&self, organization: OrganizationId, wait: Duration) -> Option<Permit> {
+        if let Some(permit) = self.try_acquire(organization) {
+            return Some(permit);
+        }
+        let organization = self.organization(organization);
+        let _own_place = organization.places.try_acquire().ok()?;
+        let _place = self.places.try_acquire().ok()?;
+        tokio::time::timeout(wait, async {
+            let own = Arc::clone(&organization.cap).acquire_owned().await.ok()?;
+            let total = Arc::clone(&self.total).acquire_owned().await.ok()?;
+            Some(Permit {
+                _organization: own,
+                _total: total,
+            })
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    /// How many requests wait for a permit.
+    pub fn waiting(&self) -> usize {
+        WAITING_PLACES - self.places.available_permits()
+    }
+
+    fn organization(&self, id: OrganizationId) -> Arc<Organization> {
+        Arc::clone(
+            self.organizations
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(id)
+                .or_insert_with(|| {
+                    Arc::new(Organization {
+                        cap: Arc::new(Semaphore::new(self.per_organization)),
+                        places: Semaphore::new(WAITING_PLACES_PER_ORGANIZATION),
+                    })
+                }),
+        )
     }
 }
 

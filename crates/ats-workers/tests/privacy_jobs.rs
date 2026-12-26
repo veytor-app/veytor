@@ -354,9 +354,13 @@ async fn live_board_scheduled_job_samples_the_quiet_horizon() {
     let test_db = TestDatabase::create().await;
     let pool = db::connect(&test_db.settings()).await.unwrap();
     db::migrate(&pool).await.unwrap();
-    let job = ats_workers::sweep_pipeline_events_job(pool.clone())
-        .await
-        .unwrap();
+    let job = ats_workers::sweep_pipeline_events_job(
+        pool.clone(),
+        Arc::new(ats_core::ai::SystemClock),
+        None,
+    )
+    .await
+    .unwrap();
     job.enqueue(&ats_workers::SweepPipelineEvents {})
         .await
         .unwrap();
@@ -367,6 +371,51 @@ async fn live_board_scheduled_job_samples_the_quiet_horizon() {
             .await
             .unwrap();
     assert_eq!(samples, 1);
+}
+
+#[tokio::test]
+async fn the_every_minute_sweep_settles_due_portal_email_intents() {
+    let db = TestDatabase::create().await;
+    let pool = db::connect(&db.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    let now: Timestamp = "2026-12-01T12:00:00Z".parse().unwrap();
+    let (org, unit) = testing::create_organization(&pool, "intents").await;
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "INSERT INTO portal_email_intents (id, organization_id, business_unit_id,
+         candidate_id, kind, created_at)
+         VALUES ('{}', '{org}', '{unit}', '{}', 'sign_in_link', '2026-12-01T10:00:00Z')",
+            uuid::Uuid::new_v4(),
+            uuid::Uuid::new_v4(),
+        ),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let job =
+        ats_workers::sweep_pipeline_events_job(pool.clone(), Arc::new(ManualClock::new(now)), None)
+            .await
+            .unwrap();
+    job.enqueue(&ats_workers::SweepPipelineEvents {})
+        .await
+        .unwrap();
+
+    assert!(job.worker().process_next_task().await.unwrap().is_some());
+
+    assert!(
+        testing::snapshot(&pool, "portal_email_intents")
+            .await
+            .is_empty()
+    );
+    let audit = testing::snapshot(&pool, "audit_logs").await;
+    assert_eq!(
+        audit
+            .iter()
+            .filter(|row| row.contains("\"portal.link_send_unknown\""))
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -926,4 +975,23 @@ async fn a_sweep_without_skipped_candidates_completes_at_its_first_attempt() {
     assert!(world.anonymized(world.scheduled).await);
     assert!(world.anonymized(world.expired).await);
     world.assert_both_notices_sent_once();
+}
+
+/// The consent predicate reads the minimums from the table (ADR 0012 section 5): the workers
+/// install their Country Pack's before they serve.
+#[tokio::test]
+async fn the_workers_install_the_consent_notice_minimums() {
+    let test_db = TestDatabase::create().await;
+    let pool = db::connect(&test_db.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    let workers = Workers::start_with(pool.clone(), WorkerSettings::new(testing::digest_keys()))
+        .await
+        .unwrap();
+    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM consent_notice_minimums")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    workers.shutdown().await.unwrap();
+    let pack = ats_core::privacy::notice_minimums::country_pack_minimums().len();
+    assert_eq!(usize::try_from(stored).unwrap(), pack);
 }

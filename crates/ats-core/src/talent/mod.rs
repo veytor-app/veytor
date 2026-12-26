@@ -7,14 +7,22 @@
 
 pub mod audit_budget;
 mod embedding_config;
+mod identity_runs;
 pub mod jobs;
+pub mod lookup;
+pub mod page;
 pub(crate) mod privacy;
+pub mod query;
+pub mod query_embedding;
 pub mod queue;
 pub mod sanitize;
+pub mod search;
+pub mod settings;
 mod skills;
 mod text;
 
 pub use embedding_config::{EmbeddingConfiguration, embedding_config_digest};
+pub use identity_runs::{IdentityRun, identity_runs};
 pub use queue::{enqueue_purge, enqueue_refresh};
 pub use skills::{MAX_PROFILE_SKILL_KEYS, skill_key, skill_keys_of};
 pub use text::{canonical_text, number_runs};
