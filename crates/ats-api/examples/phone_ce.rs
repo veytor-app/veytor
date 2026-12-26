@@ -1,15 +1,11 @@
 mod phone;
 
-fn main() -> std::process::ExitCode {
-    let community = ats_core::extensions::Extensions::community;
-    // The API reads a resume in a child of its own binary, which here is this example. The child
-    // must isolate itself before any thread starts, so it runs before the runtime.
-    if std::env::args().nth(1).as_deref() == Some(ats_workers::resume_jobs::EXTRACT_COMMAND) {
-        return ats_api::cli::main(community());
-    }
-    let served = tokio::runtime::Runtime::new()
-        .is_ok_and(|runtime| runtime.block_on(phone::serve(community())).is_ok());
-    if served {
+#[tokio::main]
+async fn main() -> std::process::ExitCode {
+    if phone::serve(ats_core::extensions::Extensions::community())
+        .await
+        .is_ok()
+    {
         return std::process::ExitCode::SUCCESS;
     }
     eprintln!("Community phone test server failed");
