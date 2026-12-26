@@ -243,15 +243,20 @@ async fn only_a_user_with_the_pii_permission_may_search() {
     .await;
     assert_eq!(key.status, 201, "{}", key.text);
     let key = key.json()["key"].as_str().expect("a key").to_owned();
-    let request = axum::http::Request::post(format!(
-        "/v1/business-units/{}/talent-pool/search",
-        acme.unit.as_uuid()
-    ))
-    .header("authorization", format!("Bearer {key}"))
-    .header("content-type", "application/json")
-    .body(axum::body::Body::from(body.to_string()))
-    .expect("a request");
-    assert_problem(&common::send(&app.router, request).await, 403, "forbidden");
+    for (operation, body) in [
+        ("search", body),
+        ("natural-search", json!({ "query": "engineer" })),
+    ] {
+        let request = axum::http::Request::post(format!(
+            "/v1/business-units/{}/talent-pool/{operation}",
+            acme.unit.as_uuid()
+        ))
+        .header("authorization", format!("Bearer {key}"))
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(body.to_string()))
+        .expect("a request");
+        assert_problem(&common::send(&app.router, request).await, 403, "forbidden");
+    }
 }
 
 #[tokio::test]
