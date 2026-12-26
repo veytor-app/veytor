@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { History, KeyRound, Pencil, Plus, Send, Trash2, Webhook } from "lucide-react";
+import { History, KeyRound, Pencil, Plus, Send, Trash2, Webhook, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { EmptyState } from "@/components/shell/empty-state";
@@ -42,6 +42,7 @@ export function WebhooksSection() {
   const [abandoned, setAbandoned] = useState<"create" | "save" | null>(null);
   // A delete that got no answer. Held here: when it was stored, the list drops its row and dialog.
   const [lostDelete, setLostDelete] = useState<{ id: string; error: unknown } | null>(null);
+  const createButton = useRef<HTMLButtonElement>(null);
   const openDialog = (endpoint: WebhookEndpoint | null) => {
     setAbandoned(null);
     setLostDelete(null);
@@ -54,7 +55,7 @@ export function WebhooksSection() {
       title={t("settings.webhooks.title")}
       description={t("settings.webhooks.description")}
       actions={
-        <Button onClick={() => openDialog(null)} data-testid="webhook-create-open">
+        <Button ref={createButton} onClick={() => openDialog(null)} data-testid="webhook-create-open">
           <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
           {t("settings.webhooks.form.createTitle")}
         </Button>
@@ -64,7 +65,23 @@ export function WebhooksSection() {
         <ErrorText testId="webhook-unknown-outcome">{t(`settings.webhooks.abandoned.${abandoned}`)}</ErrorText>
       ) : null}
       {lostDelete && endpoints.data?.every((endpoint) => endpoint.id !== lostDelete.id) ? (
-        <ErrorText testId="webhook-delete-unconfirmed">{webhookErrorMessage(t, lostDelete.error)}</ErrorText>
+        <div className="flex items-start justify-between gap-2">
+          <ErrorText testId="webhook-delete-unconfirmed">{webhookErrorMessage(t, lostDelete.error)}</ErrorText>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="-my-1 size-7 shrink-0"
+            aria-label={t("settings.webhooks.delete.dismiss")}
+            onClick={() => {
+              // The button leaves with the notice: keep the keyboard in the section.
+              createButton.current?.focus();
+              setLostDelete(null);
+            }}
+            data-testid="webhook-delete-unconfirmed-dismiss"
+          >
+            <X size={16} strokeWidth={1.75} aria-hidden="true" />
+          </Button>
+        </div>
       ) : null}
       {endpoints.isPending ? <QueryLoading testId="webhooks-loading" label={t("settings.webhooks.loading")} /> : null}
       {endpoints.isError ? (
