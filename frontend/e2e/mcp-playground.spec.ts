@@ -307,7 +307,7 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
       await actOffline(page, cancel, notice, app.t("errors.notSent"));
       await cancel();
       await expect(rows).toHaveCount(2);
-      await expect(notice).toHaveText(app.t("settings.mcp.decisions.cancelled", { name: cancelled.title }));
+      await expect(notice).toHaveText(app.t("settings.mcp.decisions.noLongerWaiting", { name: cancelled.title }));
       // The list is newest first, so the row that took its place is the one before it.
       await expect(row(confirmed.title)).toBeFocused();
       await notice.getByRole("button").click();
