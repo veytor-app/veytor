@@ -12,6 +12,7 @@ use crate::repo::{from_micros, micros, tenant_sql};
 use crate::secret::Secret;
 use crate::secrets::{DecryptError, EncryptError, SecretKeys};
 use crate::tenancy::TenantTx;
+use zeroize::Zeroizing;
 
 /// An organization's stored OIDC provider configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,7 +57,7 @@ impl StoredConfiguration {
         &self,
         keys: &SecretKeys,
         organization_id: OrganizationId,
-    ) -> Result<Secret<Vec<u8>>, DecryptError> {
+    ) -> Result<Secret<Zeroizing<Vec<u8>>>, DecryptError> {
         keys.decrypt(
             self.client_secret_ciphertext.expose(),
             &client_secret_context(organization_id),

@@ -270,7 +270,8 @@ pub async fn summaries(
 /// row with `source: staff_recorded`, no evidence ID, and the notice of the grant it ends, under
 /// the candidate lock the caller holds. It is effective at once, because every consent check
 /// reads the pair's latest row. Idempotent when the purpose is not active (no row is written).
-/// The audit row names the user, how the person asked, and that the identity was checked.
+/// The audit row names the user, how the person asked, the date entered, and that the identity
+/// was checked.
 #[allow(clippy::too_many_arguments)]
 pub async fn withdraw_recorded(
     tx: &mut TenantTx,
