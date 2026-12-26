@@ -428,7 +428,9 @@ test("an offer the user withdraws, creates again and submits asks for no acknowl
     return route.fulfill({ json: { ...offer("pending_approver"), id: replacementId } });
   });
   await page.route(`**/jobs/${ids.job}`, (route) =>
-    route.fulfill({ json: { id: ids.job, openings: [{ id: offer("draft").job_opening_id, status: "open" }] } }),
+    route.fulfill({
+      json: { id: ids.job, location: {}, openings: [{ id: offer("draft").job_opening_id, status: "open" }] },
+    }),
   );
 
   await page.getByTestId("offer-withdraw").click();
