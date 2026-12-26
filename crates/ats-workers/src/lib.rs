@@ -246,13 +246,18 @@ pub async fn sweep_pipeline_events_job(
                     sender: notices.sender.as_ref(),
                     public_origin: &notices.public_origin,
                 });
-                email_intents::sweep(&pool, confirmations.as_ref(), clock.now())
-                    .await
-                    .map_err(|_| {
-                        underway::task::Error::Retryable(
-                            "settling portal email intents failed".to_owned(),
-                        )
-                    })?;
+                email_intents::sweep(
+                    &pool,
+                    confirmations.as_ref(),
+                    clock.as_ref(),
+                    email_intents::SWEEP_SENDS_FOR,
+                )
+                .await
+                .map_err(|_| {
+                    underway::task::Error::Retryable(
+                        "settling portal email intents failed".to_owned(),
+                    )
+                })?;
                 To::done()
             }
         })
