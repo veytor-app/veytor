@@ -468,6 +468,30 @@ async fn a_callback_that_cannot_store_still_redirects() {
 }
 
 #[tokio::test]
+async fn a_database_error_in_the_callback_logs_no_row_value() {
+    let logs = common::CapturedLogs::default();
+    let _guard = logs.install();
+    let f = fixture().await;
+    // Longer than the column's `CHECK` allows, so PostgreSQL refuses the row.
+    let email = format!("{}@mock.test", "a".repeat(320));
+    f.mock.sign_in_as(Account {
+        email: email.clone(),
+        ..Account::new("interviewer@mock.test")
+    });
+
+    assert_eq!(
+        connect(&f.router, &f.session, "google").await,
+        "exchange_failed"
+    );
+    assert_eq!(connections_stored(&f.app).await, 0);
+    let logged = logs.contents();
+    assert!(logged.contains("the calendar callback failed"));
+    assert!(!logged.contains(&email), "in a log line");
+    // Its `DETAIL` is the whole row for a role that row-level security does not restrict.
+    assert!(!logged.contains("PgDatabaseError"), "the debug form");
+}
+
+#[tokio::test]
 async fn a_request_works_once_for_the_session_that_made_it_for_ten_minutes() {
     let f = fixture().await;
     let pending = begin(&f.router, &f.session, "google").await;
