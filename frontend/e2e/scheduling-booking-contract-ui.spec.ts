@@ -140,6 +140,8 @@ test("a failed reload of the slots reads them again on retry", async ({ app, app
   // Every window is loaded, so a retry has no later one to ask for.
   await page.getByTestId("booking-slots-more").click();
   await expect(page.getByTestId(/^booking-day-/)).toHaveCount(3);
+  // The third window ends at the horizon. The click waits for the second one to have loaded.
+  await page.getByTestId("booking-slots-more").click();
   await expect(page.getByTestId("booking-slots-more")).toHaveCount(0);
   app.monitor.expectErrorResponse({ url: /\/scheduling\/current\/slots\?/, status: 503 });
   fixture.take(first);
