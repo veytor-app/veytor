@@ -51,6 +51,7 @@ function NavLink({ item }: { item: NavItem }) {
 
 export function AppSidebar() {
   const { t } = useTranslation();
+  const { setOpenMobile } = useSidebar();
   // Pages the user's permissions do not allow are not listed (spec §11 S5 AC 5).
   const canOpen = useCanOpen();
   const sections = NAV_SECTIONS.map(({ id, labelKey, testIds }) => ({
@@ -75,6 +76,7 @@ export function AppSidebar() {
           to="/"
           className="focus-visible:ring-sidebar-ring flex w-fit items-center gap-3 rounded-md outline-hidden focus-visible:ring-2"
           aria-label={t("shell.home")}
+          onClick={() => setOpenMobile(false)}
           data-testid="sidebar-home"
         >
           {/* The frame is cobalt in both themes, so it always shows the mark made for dark surfaces. */}

@@ -48,8 +48,8 @@ function UnitReferrals({ unitId }: { unitId: string }) {
             <TableHeader>
               <TableRow>
                 <TableHead>{t("referrals.columns.job")}</TableHead>
-                <TableHead className="text-right">{t("referrals.columns.applications")}</TableHead>
-                <TableHead>{t("referrals.columns.link")}</TableHead>
+                <TableHead className="text-right max-sm:px-2">{t("referrals.columns.applications")}</TableHead>
+                <TableHead className="max-sm:px-2">{t("referrals.columns.link")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -63,10 +63,14 @@ function UnitReferrals({ unitId }: { unitId: string }) {
                       <JobStatusBadge status={link.job.status} testId="referral-job-status" />
                     </span>
                   </TableCell>
-                  <TableCell className="text-right tabular-nums" data-testid="referral-applications" {...USER_CONTENT}>
+                  <TableCell
+                    className="text-right tabular-nums max-sm:px-2"
+                    data-testid="referral-applications"
+                    {...USER_CONTENT}
+                  >
                     {link.applications}
                   </TableCell>
-                  <TableCell>
+                  <TableCell className="max-sm:px-2">
                     <span className="flex items-center gap-3">
                       <span
                         className="text-muted-foreground hidden max-w-72 truncate font-mono text-xs xl:block"
