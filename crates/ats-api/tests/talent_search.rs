@@ -21,6 +21,7 @@ use ats_core::storage::{
     ObjectStore,
 };
 use ats_core::talent::jobs::TalentAi;
+use ats_core::talent::protected::without_protected_terms;
 use ats_core::testing;
 use axum::Router;
 use common::team::{Org, assert_problem, error_codes, org};
@@ -846,6 +847,109 @@ async fn a_page_beside_a_bulk_move_does_not_deadlock() {
 
     assert_eq!(response.status, 200, "{}", response.text);
     assert_eq!(response.json()["total"], 2);
+}
+
+/// Two candidates of the pool: one whose resume states "female" and "male" and lists both as
+/// skills, and one who states neither.
+async fn pool_that_states_sex() -> (AuthApp, Org) {
+    let (app, acme) = pool_of(0).await;
+    let world = World::attach(
+        app.pool.clone(),
+        acme.id,
+        acme.unit,
+        acme.owner,
+        start_time(),
+    );
+    world
+        .profile(Profile {
+            words: "rust engineer female male",
+            months: 24,
+            skill_keys: &["rust", "female", "male"],
+            parsed: r#"{"version":1,"positions":[],"languages":[],"skills":[{"name":"Rust"},
+                {"name":"female"},{"name":"male"}]}"#,
+            ..Profile::default()
+        })
+        .await;
+    world
+        .profile(Profile {
+            words: "rust engineer",
+            months: 36,
+            skill_keys: &["rust"],
+            parsed: r#"{"version":1,"positions":[],"languages":[],"skills":[{"name":"Rust"}]}"#,
+            ..Profile::default()
+        })
+        .await;
+    (app, acme)
+}
+
+#[tokio::test]
+async fn the_plural_of_a_word_for_sex_neither_ranks_nor_filters() {
+    let (app, acme) = pool_that_states_sex().await;
+    let ask = async |body: Value| {
+        let response = search(&app, &acme, &acme.owner_token, body).await;
+        assert_eq!(response.status, 200, "{}", response.text);
+        response.json()
+    };
+    let without = ask(chips("engineer", &[])).await;
+    assert_eq!(without["total"], 2);
+
+    for word in ["females", "males"] {
+        for body in [
+            chips(&format!("{word} engineer"), &[]),
+            chips("engineer", &[word]),
+        ] {
+            let with = ask(body).await;
+
+            assert_eq!(with["total"], without["total"], "{word}");
+            assert_eq!(with["items"], without["items"], "{word}");
+            assert_eq!(protected(&with["findings"]).len(), 1, "{word}");
+        }
+    }
+
+    let alone = search(&app, &acme, &acme.owner_token, chips("females", &[])).await;
+    assert_eq!(alone.status, 422, "{}", alone.text);
+    let error = &alone.json()["errors"][0];
+    assert_eq!(error["code"], "talent_search.query_blocked");
+    assert_eq!(error["rule_id"], "talent_search.protected_term");
+}
+
+/// Stemming gives some unlisted forms the lexemes of listed words, so PostgreSQL is asked.
+#[tokio::test]
+async fn no_form_that_stems_like_a_listed_word_is_left_in_a_text() {
+    let (app, _) = pool_of(0).await;
+    let listed: Vec<&str> =
+        include_str!("../../ats-core/src/country_packs/generic/protected_search_terms.tsv")
+            .lines()
+            .filter_map(|line| {
+                line.strip_prefix("sex\t")
+                    .or_else(|| line.strip_prefix("age\t"))
+            })
+            .collect();
+
+    for word in [
+        "males",
+        "females",
+        "mens",
+        "womens",
+        "masculine",
+        "feminine",
+        "younger",
+    ] {
+        let left = without_protected_terms(word);
+        for language in ["english", "portuguese"] {
+            let shares: bool = sqlx::query_scalar(
+                "SELECT tsvector_to_array(to_tsvector($1::regconfig, $2))
+                     && tsvector_to_array(to_tsvector($1::regconfig, $3))",
+            )
+            .bind(language)
+            .bind(&left)
+            .bind(listed.join(" "))
+            .fetch_one(&app.pool)
+            .await
+            .expect("lexemes");
+            assert!(!shares, "{language}: {word}");
+        }
+    }
 }
 
 #[tokio::test]

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
-import { Plus, Users } from "lucide-react";
+import { FileClock, Plus, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "@/components/privacy/portal-format";
@@ -14,7 +14,13 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { hasUnitPermission, useMe } from "@/lib/access";
 import { useActiveBusinessUnit } from "@/lib/active-business-unit";
-import { CANDIDATE_KEYS, type Candidate, candidatesQueryOptions } from "@/lib/candidates";
+import {
+  CANDIDATE_KEYS,
+  type Candidate,
+  type CandidateHistoryState,
+  candidatesQueryOptions,
+  waitingForResumeReview,
+} from "@/lib/candidates";
 
 import { CandidateContact, CandidateName, visibleCandidateKey } from "./candidate-name";
 import { ConsentSummary } from "./consent-summary";
@@ -23,9 +29,11 @@ import { CandidateDialog } from "./create-candidate-dialog";
 /**
  * `/candidates` (consent, privacy, and AI audit spec §9 S9 AC 1): the active unit's candidates,
  * newest first, with their consent per purpose and the date their data is due for anonymization,
- * and "Add candidate" for users with `candidates.manage` in the unit.
+ * and "Add candidate" for users with `candidates.manage` in the unit. Candidates with a resume that
+ * waits for review are counted above the table, marked on their row, and can be shown alone
+ * (`?review=waiting`).
  */
-export function CandidatesPage() {
+export function CandidatesPage(filter: ReviewFilter) {
   const { t } = useTranslation();
   const me = useMe();
   const { unit } = useActiveBusinessUnit();
@@ -56,15 +64,27 @@ export function CandidatesPage() {
         }
       />
       {/* One list per unit: switching units never shows the previous unit's candidates. */}
-      {unit ? <CandidatesList key={unit.id} businessUnitId={unit.id} canManage={canManage} /> : null}
+      {unit ? (
+        <CandidatesList key={`list-${unit.id}`} businessUnitId={unit.id} canManage={canManage} {...filter} />
+      ) : null}
       {unit && canManage ? (
-        <CandidateDialog key={unit.id} unit={unit} open={creating} onOpenChange={setCreating} />
+        <CandidateDialog key={`create-${unit.id}`} unit={unit} open={creating} onOpenChange={setCreating} />
       ) : null}
     </div>
   );
 }
 
-function CandidatesList({ businessUnitId, canManage }: { businessUnitId: string; canManage: boolean }) {
+type ReviewFilter = {
+  waitingOnly: boolean;
+  onWaitingOnlyChange: (waitingOnly: boolean) => void;
+};
+
+function CandidatesList({
+  businessUnitId,
+  canManage,
+  waitingOnly,
+  onWaitingOnlyChange,
+}: ReviewFilter & { businessUnitId: string; canManage: boolean }) {
   const { t } = useTranslation();
   const candidates = useQuery(candidatesQueryOptions(businessUnitId));
 
@@ -82,7 +102,8 @@ function CandidatesList({ businessUnitId, canManage }: { businessUnitId: string;
       />
     );
   }
-  if (candidates.data.items.length === 0) {
+  const waiting = waitingForResumeReview(candidates.data.items);
+  if (candidates.data.items.length === 0 && !waitingOnly) {
     return (
       <EmptyState
         icon={Users}
@@ -91,31 +112,59 @@ function CandidatesList({ businessUnitId, canManage }: { businessUnitId: string;
       />
     );
   }
+  const shown = waitingOnly ? waiting : candidates.data.items;
   return (
-    <div className="bg-card overflow-x-auto rounded-md border">
-      <Table data-testid="candidates-table">
-        <TableHeader>
-          <TableRow>
-            <TableHead scope="col">{t("candidates.columns.name")}</TableHead>
-            <TableHead scope="col">{t("candidates.columns.identity")}</TableHead>
-            <TableHead scope="col">{t("candidates.columns.consent")}</TableHead>
-            <TableHead scope="col">{t("candidates.columns.retentionUntil")}</TableHead>
-            <TableHead scope="col">{t("candidates.columns.added")}</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {candidates.data.items.map((candidate) => (
-            <CandidateRow key={candidate.id} candidate={candidate} />
-          ))}
-        </TableBody>
-      </Table>
+    <div className="flex flex-col gap-4">
+      {waiting.length > 0 || waitingOnly ? (
+        <div
+          className="bg-card flex flex-wrap items-center justify-between gap-3 rounded-md border px-4 py-3"
+          data-testid="candidates-review-notice"
+        >
+          <p className="text-sm font-medium" data-testid="candidates-review-notice-text">
+            {waiting.length > 0
+              ? t("candidates.reviewWaiting.notice", { count: waiting.length })
+              : t("candidates.reviewWaiting.none")}
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => onWaitingOnlyChange(!waitingOnly)}
+            data-testid="candidates-review-filter"
+          >
+            {waitingOnly
+              ? t("candidates.reviewWaiting.showAll")
+              : t("candidates.reviewWaiting.showOnly", { count: waiting.length })}
+          </Button>
+        </div>
+      ) : null}
+      {shown.length > 0 ? (
+        <div className="bg-card overflow-x-auto rounded-md border">
+          <Table data-testid="candidates-table">
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col">{t("candidates.columns.name")}</TableHead>
+                <TableHead scope="col">{t("candidates.columns.identity")}</TableHead>
+                <TableHead scope="col">{t("candidates.columns.consent")}</TableHead>
+                <TableHead scope="col">{t("candidates.columns.retentionUntil")}</TableHead>
+                <TableHead scope="col">{t("candidates.columns.added")}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {shown.map((candidate) => (
+                <CandidateRow key={candidate.id} candidate={candidate} waitingOnly={waitingOnly} />
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      ) : null}
     </div>
   );
 }
 
-function CandidateRow({ candidate }: { candidate: Candidate }) {
+function CandidateRow({ candidate, waitingOnly }: { candidate: Candidate; waitingOnly: boolean }) {
   const formatDate = useFormatDate();
   const { t } = useTranslation();
+  const pendingReviews = candidate.resume?.pending_review_count ?? 0;
   const keys = CANDIDATE_KEYS.filter((field) => visibleCandidateKey(candidate, field));
   return (
     <TableRow data-testid={`candidate-row-${candidate.id}`}>
@@ -123,6 +172,11 @@ function CandidateRow({ candidate }: { candidate: Candidate }) {
         <Link
           to="/candidates/$candidateId"
           params={{ candidateId: candidate.id }}
+          // The candidate page's "Back to candidates" link returns to the filtered list.
+          state={(previous) => ({
+            ...previous,
+            ...({ fromWaitingReview: waitingOnly } satisfies CandidateHistoryState),
+          })}
           className="text-foreground block truncate font-medium underline-offset-4 hover:underline"
           data-testid="candidate-row-link"
           // The cell truncates long names; the title shows the whole name on hover (FRONTEND_GUIDELINES §3.A).
@@ -131,6 +185,12 @@ function CandidateRow({ candidate }: { candidate: Candidate }) {
         >
           <CandidateName candidate={candidate} testId="candidate-row-name" />
         </Link>
+        {pendingReviews > 0 ? (
+          <p className="mt-1 flex items-start gap-1.5 text-xs font-medium" data-testid="candidate-row-review-waiting">
+            <FileClock size={16} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
+            {t("candidates.reviewWaiting.mark", { count: pendingReviews })}
+          </p>
+        ) : null}
       </TableCell>
       <TableCell className="max-w-64 align-top text-sm break-all whitespace-normal">
         <dl className="grid gap-1">

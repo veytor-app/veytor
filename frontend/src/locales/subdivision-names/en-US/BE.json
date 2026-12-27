@@ -1,0 +1,21 @@
+{
+  "source": "https://github.com/unicode-org/cldr/tree/release-49-1/common/subdivisions",
+  "version": "Unicode CLDR 49.1",
+  "license": "Unicode-3.0 (https://www.unicode.org/license.txt)",
+  "copyright": "Copyright © 1991-2026 Unicode, Inc.",
+  "names": {
+    "BE-BRU": "Brussels",
+    "BE-VAN": "Antwerp",
+    "BE-VBR": "Flemish Brabant",
+    "BE-VLG": "Flanders",
+    "BE-VLI": "Limburg",
+    "BE-VOV": "East Flanders",
+    "BE-VWV": "West Flanders",
+    "BE-WAL": "Wallonia",
+    "BE-WBR": "Walloon Brabant",
+    "BE-WHT": "Hainaut",
+    "BE-WLG": "Liège",
+    "BE-WLX": "Luxembourg",
+    "BE-WNA": "Namur"
+  }
+}

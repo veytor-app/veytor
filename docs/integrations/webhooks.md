@@ -75,6 +75,9 @@ A delivery has at most 8 attempts. The waits are 1, 4, 16, 64, and 256 minutes, 
 twice, each with up to 20% added at random. A `Retry-After` on a `429` lengthens the wait, up to
 6 hours. A lost attempt counts as one of the 8.
 
+A receiver can get the same delivery again, for example when the server stops before it stores your
+answer. Ignore an `X-Veytor-Delivery` ID that you have already handled.
+
 Events are not ordered. Disabling or deleting an endpoint cancels its pending deliveries;
 enabling it again does not resume them. The delivery log and the events are kept for 30 days, and
 you can redeliver any delivery that is no longer pending.

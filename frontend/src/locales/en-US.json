@@ -980,7 +980,7 @@
         "emailTitle": "Check your email",
         "phoneTitle": "Check your phone",
         "email": "A confirmation link is on its way. Confirm the application whose reference matches this one.",
-        "emailFallback": "If no email arrives within an hour, open the link of a confirmation email this organization sent you earlier, or sign in to its privacy portal with an email link: either lists every application made under your email in the last 48 hours, this one included. Otherwise apply again after 24 hours, or ask the organization.",
+        "emailFallback": "If no email arrives within an hour, open the link of a confirmation email this organization sent you earlier: it lists every application made under your email in the last 48 hours, this one included. If this organization already has a confirmed application from you, you can also sign in to its privacy portal with an email link. Otherwise apply again after 24 hours, or ask the organization.",
         "phone": "A code is on its way by text message. Enter it here. A code that does not arrive can be requested again later, or asked of the organization.",
         "reference": "Your reference"
       },
@@ -1024,7 +1024,7 @@
         "confirming": "Confirming…",
         "failed": "That did not work. Try again in a few minutes.",
         "invalidTitle": "This link cannot be used",
-        "invalid": "A confirmation link works once and for a limited time. Open the link of another confirmation email, or sign in to the privacy portal with an email link.",
+        "invalid": "A confirmation link works once and for a limited time. If you already confirmed your application, you do not need to do anything. If not, open the link of another confirmation email, or apply again. The privacy portal helps only if this organization already has a confirmed application from you.",
         "toPortal": "Go to the privacy portal",
         "signOut": "Sign out",
         "signOutFailed": "You could not be signed out. Try again.",
@@ -1245,6 +1245,16 @@
     }
   },
   "candidates": {
+    "reviewWaiting": {
+      "notice_one": "{{count}} candidate has a resume waiting for review.",
+      "notice_other": "{{count}} candidates have a resume waiting for review.",
+      "showOnly_one": "Show only this one",
+      "showOnly_other": "Show only these",
+      "showAll": "Show all candidates",
+      "mark_one": "Resume waiting for review",
+      "mark_other": "Resume waiting for review ({{count}})",
+      "none": "No resume is waiting for review."
+    },
     "empty": {
       "title": "No candidates yet",
       "description": "Candidates appear here when people apply to a job.",
@@ -3260,7 +3270,7 @@
       "submit": "Email me a link",
       "submitting": "Sending…",
       "sentTitle": "Check your email",
-      "sentDescription": "If this organization holds an application with that email, we sent it a link to its privacy portal. The link works once, for 24 hours.",
+      "sentDescription": "If this organization has you as a candidate with that email, we sent it a link to its privacy portal. The link works once, for 24 hours. An application you have not confirmed yet does not count: use the link in its confirmation email, or apply again.",
       "invalidLinkTitle": "This link does not work",
       "invalidLinkDescription": "The link is incomplete, has expired, or was already used. Ask for a new one below.",
       "offline": "You are offline, so nothing was sent. Try again when you are back online.",
@@ -4023,6 +4033,45 @@
     "deadline": {
       "answerBy": "Answer due by",
       "expired": "Expired on"
+    }
+  },
+  "screeningPage": {
+    "title": "Your screening",
+    "loading": "Opening your screening…",
+    "loadFailed": "We could not load this page.",
+    "retry": "Try again",
+    "invalid": {
+      "title": "This link cannot be used",
+      "body": "Open the link in the latest message again, or contact the organization."
+    },
+    "heading": "Screening with {{organization}}",
+    "open": "The screening happens in your WhatsApp chat. There is nothing to fill in here.",
+    "ended": "This screening has ended. There is nothing to fill in here.",
+    "choice": {
+      "title": "What is recorded",
+      "granted": "You allowed AI to transcribe and score your answers.",
+      "declined": "You chose that only people review your answers.",
+      "unverified": "Only people review your answers, because your number is not verified for AI review.",
+      "pending": "No choice is recorded yet. In the chat, tap button 1 or 2 under the message that asks for your choice.",
+      "none": "No choice was recorded.",
+      "peopleReview": "In this version, people review the answers. AI does not transcribe or score them."
+    },
+    "stop": {
+      "title": "How to stop",
+      "body": "To stop these messages, reply STOP in the chat."
+    },
+    "withdraw": {
+      "title": "How to withdraw the AI consents",
+      "portal": "Sign in to the privacy portal with an email link.",
+      "link": "Open the privacy portal",
+      "noEmail": "If {{organization}} has no email address of yours, ask it to withdraw them.",
+      "contact": "Privacy contact:"
+    },
+    "notices": {
+      "title": "Privacy notices",
+      "privacy": "Privacy notice",
+      "ai_scoring": "AI evaluation consent",
+      "interview_recording": "Interview recording consent"
     }
   },
   "offerPage": {

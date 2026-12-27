@@ -6,7 +6,7 @@ mod common;
 mod screening_support;
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ats_core::messaging::inbound::{Account, Content, InboundEvent, Services, receive};
 use ats_core::messaging::session::Digit;
@@ -29,6 +29,7 @@ struct World {
     application: Uuid,
     channel: FakeChannel,
     listener: Option<PgListener>,
+    turn_debounce: Duration,
 }
 
 impl World {
@@ -45,6 +46,7 @@ impl World {
             application,
             channel: FakeChannel::new(ChannelKind::Whatsapp),
             listener: None,
+            turn_debounce: Duration::ZERO,
         }
     }
 
@@ -57,7 +59,7 @@ impl World {
             secret_keys: Some(Arc::new(screening_support::secret_keys())),
             public_origin: "https://jobs.example.test".to_owned(),
             reply_days: 7,
-            turn_debounce: Duration::ZERO,
+            turn_debounce: self.turn_debounce,
             lock_timeout: Duration::from_secs(5),
         }
     }
@@ -195,6 +197,39 @@ async fn the_workers_run_a_text_screening_to_the_end() {
 
     assert_eq!(world.status().await, "completed");
     assert_eq!(world.channel.sends().len(), 4);
+    workers.shutdown().await.unwrap();
+}
+
+/// A delayed task notifies nobody when it is due, so the worker has to look for it far more often
+/// than once a minute. The bound is far below that minute.
+#[tokio::test]
+async fn a_delayed_turn_runs_within_seconds_of_becoming_due() {
+    let mut world = World::new().await;
+    world.turn_debounce = Duration::from_secs(1);
+    let workers = world.workers().await;
+    let queues = workers.screening().unwrap().queues().clone();
+    world
+        .fixture
+        .start(&queues, world.application, ChannelKind::Whatsapp, true)
+        .await
+        .unwrap();
+    world.succeeded(DELIVER_JOB).await;
+    world
+        .reply(&queues, "wamid.choice", "2", Some(Digit::Two))
+        .await;
+    world.succeeded(DELIVER_JOB).await;
+    world.succeeded(DELIVER_JOB).await;
+
+    let replied = Instant::now();
+    world.reply(&queues, "wamid.answer", "Because.", None).await;
+    tokio::time::timeout(Duration::from_secs(15), world.succeeded(TURN_JOB))
+        .await
+        .expect("the turn runs soon after it is due");
+
+    assert!(
+        replied.elapsed() >= world.turn_debounce,
+        "a turn never runs before its delay ends"
+    );
     workers.shutdown().await.unwrap();
 }
 

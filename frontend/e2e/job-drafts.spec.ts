@@ -15,12 +15,16 @@
  */
 import type { Locator, Page } from "@playwright/test";
 
+import enSubdivisions from "../src/locales/subdivision-names/en-US/BR.json" with { type: "json" };
+import ptSubdivisions from "../src/locales/subdivision-names/pt-BR/BR.json" with { type: "json" };
 import { type AppDriver, expect, test } from "./support/app-test";
 import { jobsListRequests } from "./support/jobs-list";
 import { OwnerApi, signInAs } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
+
+const SUBDIVISION_NAMES = { "en-US": enSubdivisions, "pt-BR": ptSubdivisions };
 
 /** The draft the recruiter writes. Names and texts are the organization's own content. */
 const DRAFT = {
@@ -114,7 +118,9 @@ async function expectDraftInEditor(app: AppDriver, title: string): Promise<void>
   await expect(page.getByTestId("field-job-contract-type")).toHaveAttribute("data-pack", "br");
   await expect(page.getByTestId("field-job-workplace-type")).toHaveText(app.t("jobs.workplaceTypes.hybrid"));
   await expect(page.getByTestId("field-job-country")).toHaveText(app.t("common.countries.BR"));
-  await expect(page.getByTestId("field-job-subdivision")).toHaveText(DRAFT.subdivision);
+  await expect(page.getByTestId("field-job-subdivision")).toHaveText(
+    SUBDIVISION_NAMES[app.locale].names[DRAFT.subdivision],
+  );
   await expect(page.getByTestId("field-job-city")).toHaveValue(DRAFT.city);
   await expect(page.getByTestId("field-job-salary-min")).toHaveValue(DRAFT.salaryMin);
   await expect(page.getByTestId("field-job-salary-max")).toHaveValue(DRAFT.salaryMax);
@@ -328,7 +334,9 @@ test.describe("Job drafts", () => {
         await expect(row.getByTestId("job-row-status")).toHaveText(app.t("jobs.statuses.draft"));
         await expect(row.getByTestId("job-row-headcount")).toHaveText("2");
         await expect(row.getByTestId("job-row-location-city")).toHaveText(DRAFT.city);
-        await expect(row.getByTestId("job-row-location-subdivision")).toHaveText(DRAFT.subdivision);
+        await expect(row.getByTestId("job-row-location-subdivision")).toHaveText(
+          SUBDIVISION_NAMES[app.locale].names[DRAFT.subdivision],
+        );
         await expect(row.getByTestId("job-row-location-country")).toHaveText(app.t("common.countries.BR"));
         // AC 1: the pay with `Intl`, in the job's currency and the UI locale.
         await expect(row.getByTestId("job-row-salary")).toHaveText(await expectedSalary(app));

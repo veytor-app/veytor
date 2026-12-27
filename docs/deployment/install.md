@@ -138,8 +138,8 @@ Then edit `$HOME/veytor/veytor.env`:
   [license key](enterprise-license.md#setting-the-key).
 - Set `PUBLIC_ORIGIN` to the address people type in the browser, without a path.
 
-Back up this file with the database. The identity digest key cannot be replaced, and a database
-cannot start with another one. [Configuration](configuration.md) describes every setting.
+Keep a backup of this file. The identity digest key cannot be replaced, and a database cannot
+start with another one. [Back up and restore](backup.md) says what else belongs to a backup. [Configuration](configuration.md) describes every setting.
 
 ## 5. Migrate and create the first organization
 
