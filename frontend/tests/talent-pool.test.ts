@@ -8,6 +8,7 @@ import {
   decodeFragment,
   encodeFragment,
   isEmptySearch,
+  isSearchFragment,
   type SearchState,
   submittedText,
   withoutChip,
@@ -40,6 +41,12 @@ describe("talent pool search state", () => {
     '#s={"semanticText":"payments","filter":{}}',
   ])("reads no search from %s", (hash) => {
     expect(decodeFragment(hash)).toBeNull();
+  });
+
+  it("tells a fragment that claims a search from an empty or foreign one", () => {
+    expect(isSearchFragment('#s={"semanticText":"payments","filter":{}}')).toBe(true);
+    expect(isSearchFragment("")).toBe(false);
+    expect(isSearchFragment("#other")).toBe(false);
   });
 
   it("removes exactly the chip it names", () => {

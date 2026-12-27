@@ -17,7 +17,7 @@ use ats_core::resumes::hooks::{Hooks, has_resume_data};
 use ats_core::resumes::location::record_addresses;
 use std::fmt;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use ats_core::auth::permissions::UnitPermission;
 use ats_core::candidates::identity::KeyKind;
@@ -348,6 +348,13 @@ pub struct UpdateCandidate {
     #[serde(default)]
     #[schema(nullable = false)]
     pub job_preferences: Option<JobPreferences>,
+    /// The `job_preferences` the caller last read, as a precondition of the whole request: when
+    /// the stored ones differ, the request answers `409 job-preferences-changed` and changes
+    /// nothing. Contract types compare as a set and pay exactly. A missing member checks nothing.
+    /// A caller for whom `job_preferences` is masked may not send it (`403`).
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub expected_job_preferences: Option<JobPreferences>,
 }
 
 impl fmt::Debug for UpdateCandidate {
@@ -417,6 +424,34 @@ fn validate_preferences(
     }
     .validate(country, stored_contract_types)
     .map_err(|issues| ApiError::Validation(issues.into_iter().map(FieldError::from).collect()))
+}
+
+/// The precondition of `expected_job_preferences`: the stored preferences are still the ones the
+/// caller read.
+fn require_preferences(
+    scope: &BusinessUnitScope,
+    state: &AppState,
+    expected: JobPreferences,
+    stored: &preferences::JobPreferences,
+) -> Result<(), ApiError> {
+    let masker = PersonMasker {
+        masker: state.extensions.pii_masker.as_ref(),
+        viewer: scope.ctx.viewer(),
+        business_unit: scope.business_unit.id,
+    };
+    // Refused before the comparison: its answer would reveal a masked value.
+    if !masker.reveals(PiiField::JobPreferences) {
+        return Err(ApiError::Forbidden);
+    }
+    let stored = preferences_body(stored.clone());
+    let pay = |pay: Option<DesiredPay>| pay.map(|pay| (pay.min_cents, pay.currency, pay.period));
+    let types = |types: Vec<String>| types.into_iter().collect::<BTreeSet<_>>();
+    if pay(expected.desired_pay) != pay(stored.desired_pay)
+        || types(expected.contract_types) != types(stored.contract_types)
+    {
+        return Err(ApiError::JobPreferencesChanged);
+    }
+    Ok(())
 }
 
 fn preferences_body(stored: preferences::JobPreferences) -> JobPreferences {
@@ -1415,9 +1450,9 @@ pub async fn record_privacy_notice(
     responses(
         (status = 200, description = "The candidate after the change.", body = CandidateBody),
         (status = 401, description = "Unauthenticated: no session, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden: the caller may not read the unit or lacks `candidates.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden: the caller may not read the unit or lacks `candidates.manage` in it, or sends `expected_job_preferences` while `job_preferences` is masked for them; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such candidate in the unit.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Candidate Key Held (`candidate-key-held`): see `createCandidate`. Nothing changed.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Candidate Key Held (`candidate-key-held`): see `createCandidate`. Job Preferences Changed (`job-preferences-changed`): the stored preferences are not the `expected_job_preferences` of the request; read the candidate again. Nothing changed.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 410, description = "Candidate Anonymized: the candidate's personal data was erased.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed, with the codes of `createCandidate`.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -1459,6 +1494,9 @@ pub async fn update_candidate(
     let Some(stored) = current.fields() else {
         return Err(ApiError::CandidateAnonymized);
     };
+    if let Some(expected) = request.expected_job_preferences {
+        require_preferences(&scope, &state, expected, &current.job_preferences)?;
+    }
     // The unit's country and retention setting as of now, read without a lock: a change of either that
     // locked this candidate first has committed by the time `get_for_update` returns, so this
     // reads the new country; one that comes later waits for this row and recomputes it after

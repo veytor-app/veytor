@@ -550,9 +550,23 @@ async function serveCandidate(page: Page, preferences: Schema["CandidateBody"]["
   const colleagueSaves = (next: Schema["CandidateBody"]["job_preferences"]) => {
     stored = { ...stored, job_preferences: next };
   };
+  /** What a colleague saves between the page's read and each of its next writes. */
+  const colleagueSavesBeforeWrite: Schema["CandidateBody"]["job_preferences"][] = [];
   await page.route(`${path}/candidates/${ids.candidate}`, (route) => {
     if (route.request().method() === "PATCH") {
-      stored = { ...stored, ...route.request().postDataJSON() };
+      const { expected_job_preferences: expected, ...changes } = route.request().postDataJSON();
+      const unsaved = colleagueSavesBeforeWrite.shift();
+      if (unsaved) {
+        colleagueSaves(unsaved);
+      }
+      if (expected && JSON.stringify(expected) !== JSON.stringify(stored.job_preferences)) {
+        return route.fulfill({
+          status: 409,
+          contentType: "application/problem+json",
+          json: { type: "urn:talvoro:problem:job-preferences-changed", title: "Job Preferences Changed", status: 409 },
+        });
+      }
+      stored = { ...stored, ...changes };
     }
     return route.fulfill({ json: stored });
   });
@@ -561,7 +575,7 @@ async function serveCandidate(page: Page, preferences: Schema["CandidateBody"]["
   );
   await page.route(`${path}/candidates/${ids.candidate}/documents`, (route) => route.fulfill({ json: { items: [] } }));
   await page.route(`${path}/privacy-requests`, (route) => route.fulfill({ json: { items: [] } }));
-  return { colleagueSaves };
+  return { colleagueSaves, colleagueSavesBeforeWrite };
 }
 
 scenario("shows why a candidate is not in the pool and saves job preferences", async ({ page, appLocale }) => {
@@ -582,6 +596,7 @@ scenario("shows why a candidate is not in the pool and saves job preferences", a
       desired_pay: { min_cents: 17000000, currency: "USD", period: "year" },
       contract_types: ["full_time"],
     },
+    expected_job_preferences: { desired_pay: storedPay, contract_types: [] },
   });
   await expect(page.getByTestId("job-preferences-status")).toHaveText(
     translate(appLocale, "talentPool.preferences.saved"),
@@ -739,16 +754,75 @@ scenario("keeps what a colleague saved in the part the user did not change", asy
   colleagueSaves({ desired_pay: pay, contract_types: ["full_time"] });
   await page.getByTestId("job-preferences-pay").fill("170000");
   const raised = { ...pay, min_cents: 17000000 };
-  expect(await savedBody(page)).toEqual({ job_preferences: { desired_pay: raised, contract_types: ["full_time"] } });
+  expect(await savedBody(page)).toEqual({
+    job_preferences: { desired_pay: raised, contract_types: ["full_time"] },
+    expected_job_preferences: { desired_pay: pay, contract_types: ["full_time"] },
+  });
   await expect(page.getByTestId("job-preferences-contract-full_time")).toBeChecked();
 
   colleagueSaves({ desired_pay: { ...pay, min_cents: 18000000 }, contract_types: ["full_time"] });
   await page.getByTestId("job-preferences-contract-full_time").click();
   expect(await savedBody(page)).toEqual({
     job_preferences: { desired_pay: { ...pay, min_cents: 18000000 }, contract_types: [] },
+    expected_job_preferences: { desired_pay: { ...pay, min_cents: 18000000 }, contract_types: ["full_time"] },
   });
   await expect(page.getByTestId("job-preferences-pay")).toHaveValue("180000");
 });
+
+scenario("keeps a colleague's edit made between the read and the write", async ({ page, appLocale }) => {
+  const pay = storedPay as Schema["DesiredPay"];
+  const { colleagueSavesBeforeWrite } = await serveCandidate(page, { desired_pay: pay, contract_types: [] });
+  await open(page, appLocale, `/candidates/${ids.candidate}`);
+  await expect(page.getByTestId("job-preferences-pay")).toHaveValue("160000");
+
+  colleagueSavesBeforeWrite.push({ desired_pay: pay, contract_types: ["full_time"] });
+  await page.getByTestId("job-preferences-pay").fill("170000");
+  await page.getByTestId("job-preferences-save").click();
+
+  await expect(page.getByTestId("job-preferences-status")).toHaveText(
+    translate(appLocale, "talentPool.preferences.saved"),
+  );
+  await expect(page.getByTestId("job-preferences-pay")).toHaveValue("170000");
+  await expect(page.getByTestId("job-preferences-contract-full_time")).toBeChecked();
+});
+
+scenario("keeps the edits and says so when a colleague saves twice meanwhile", async ({ page, appLocale }) => {
+  const pay = storedPay as Schema["DesiredPay"];
+  const { colleagueSavesBeforeWrite } = await serveCandidate(page, { desired_pay: pay, contract_types: [] });
+  await open(page, appLocale, `/candidates/${ids.candidate}`);
+  await expect(page.getByTestId("job-preferences-pay")).toHaveValue("160000");
+  const requests = record(page);
+
+  colleagueSavesBeforeWrite.push(
+    { desired_pay: pay, contract_types: ["full_time"] },
+    { desired_pay: pay, contract_types: [] },
+  );
+  await page.getByTestId("job-preferences-pay").fill("170000");
+  await page.getByTestId("job-preferences-save").click();
+
+  await expect(page.getByTestId("job-preferences-status")).toHaveText(
+    translate(appLocale, "talentPool.preferences.changed"),
+  );
+  await expect(page.getByTestId("job-preferences-pay")).toHaveValue("170000");
+  expect(requests.filter((request) => request.method() === "PATCH")).toHaveLength(2);
+});
+
+for (const [name, fragment] of [
+  ["an older format", { semanticText: "payments", filter: {} }],
+  ["a broken filter", { businessUnitId: ids.businessUnit, semanticText: "payments", filter: { skills: 1 } }],
+] as const) {
+  scenario(`says a search link of ${name} cannot be used`, async ({ page, appLocale }) => {
+    await open(page, appLocale);
+    const requests = record(page);
+
+    await page.goto(`/talent-pool#s=${encodeURIComponent(JSON.stringify(fragment))}`);
+
+    await expect(page.getByTestId("talent-unreadable-link")).toHaveText(
+      translate(appLocale, "talentPool.unreadableLink"),
+    );
+    expect(requests.filter((request) => request.url().includes("/talent-pool/search"))).toHaveLength(0);
+  });
+}
 
 scenario("saves nothing when the candidate cannot be read again", async ({ page, appLocale }) => {
   await serveCandidate(page, { desired_pay: storedPay as Schema["DesiredPay"], contract_types: [] });

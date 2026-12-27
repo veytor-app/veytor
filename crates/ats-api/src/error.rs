@@ -284,6 +284,10 @@ pub enum ApiError {
     /// privacy spec §4).
     #[error("notice changed")]
     NoticeChanged,
+    /// The stored job preferences are not the ones the caller read (talent pool search and
+    /// rediscovery spec §7.4). It carries no value: they are personal data.
+    #[error("job preferences changed")]
+    JobPreferencesChanged,
     /// A match settings save from a form that is out of date (resume matching spec §7.5).
     #[error("match settings changed")]
     MatchSettingsChanged,
@@ -479,6 +483,7 @@ impl ApiError {
             Self::SsoConfigurationChanged => &SSO_CONFIGURATION_CHANGED,
             Self::WebhookSignatureInvalid => &WEBHOOK_SIGNATURE_INVALID,
             Self::NoticeChanged => &NOTICE_CHANGED,
+            Self::JobPreferencesChanged => &JOB_PREFERENCES_CHANGED,
             Self::MatchSettingsChanged => &MATCH_SETTINGS_CHANGED,
             Self::FormChanged => &FORM_CHANGED,
             Self::UnsupportedFile | Self::ResumeTooLarge => &UNSUPPORTED_FILE,
@@ -826,6 +831,8 @@ kinds! {
         "The match settings changed since you read them. Read them again before saving.";
     NOTICE_CHANGED: "notice-changed", CONFLICT, "Notice Changed",
         "The notice changed since it was shown. Read the current notice and decide again.";
+    JOB_PREFERENCES_CHANGED: "job-preferences-changed", CONFLICT, "Job Preferences Changed",
+        "The job preferences changed since you read them. Read the candidate again before saving.";
     PORTAL_SESSION_CHANGED: "portal-session-changed", CONFLICT, "Portal Session Changed",
         "The portal session changed. Reload the overview and decide again.";
     ERASURE_SCHEDULED: "erasure-scheduled", CONFLICT, "Erasure Scheduled",

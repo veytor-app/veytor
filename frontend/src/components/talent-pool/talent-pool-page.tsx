@@ -16,6 +16,7 @@ import {
   decodeFragment,
   encodeFragment,
   isEmptySearch,
+  isSearchFragment,
   KEY_MAX_LENGTH,
   lookupTalent,
   naturalSearchTalent,
@@ -69,6 +70,8 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   /** The unit of the fragment's search, when it is not this one. */
   const [otherUnitId, setOtherUnitId] = useState<string | null>(null);
+  /** The fragment claims a search that cannot be read, such as a link of an older format. */
+  const [unreadable, setUnreadable] = useState(false);
   /** The cursors of the pages before the shown one, for "Previous". */
   const [previous, setPrevious] = useState<(string | undefined)[]>([]);
   const [lookups, setLookups] = useState<Record<string, Lookup>>({});
@@ -92,6 +95,7 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
     setRefusal(null);
     setLookups({});
     setOtherUnitId(null);
+    setUnreadable(false);
     return latest.current;
   }, []);
 
@@ -113,6 +117,7 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
     setShown(null);
     setPrevious([]);
     setOtherUnitId(null);
+    setUnreadable(false);
   }, []);
 
   const clear = () => {
@@ -220,6 +225,12 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
       const hash = window.location.hash || (userId ? takePendingFragment(userId) : "");
       const kept = decodeFragment(hash);
       if (!kept) {
+        if (isSearchFragment(hash)) {
+          reset();
+          setUnreadable(true);
+        } else {
+          setUnreadable(false);
+        }
         return;
       }
       if (kept.businessUnitId === unit.id) {
@@ -321,6 +332,11 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
           {otherUnit ? t("talentPool.otherUnit.named", { name: otherUnit.name }) : t("talentPool.otherUnit.unnamed")}
         </p>
       ) : null}
+      {unreadable ? (
+        <p role="status" className="text-sm" data-testid="talent-unreadable-link">
+          {t("talentPool.unreadableLink")}
+        </p>
+      ) : null}
       {shown ? (
         <>
           <SearchChips
@@ -363,7 +379,7 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
             }
           />
         </>
-      ) : !pending && !refusal && !otherUnitId ? (
+      ) : !pending && !refusal && !otherUnitId && !unreadable ? (
         <EmptyState
           icon={UserSearch}
           title={t("talentPool.start.title")}

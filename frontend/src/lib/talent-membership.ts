@@ -4,7 +4,7 @@
  */
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
 
-import { type ApiClient, apiClient } from "./api-client";
+import { type ApiClient, apiClient, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
 import { type Candidate, type UpdateCandidate, updateCandidate } from "./candidates";
 import { bindToIdentity } from "./session";
@@ -30,9 +30,15 @@ export function mergeJobPreferences(
   return { desired_pay: samePay ? newest.desired_pay : after, contract_types: [...kept, ...added] };
 }
 
+/** The save was refused: the stored preferences are no longer the ones it was merged over. */
+export function isJobPreferencesChanged(error: unknown): boolean {
+  return isApiError(error) && error.status === 409 && error.type === "urn:talvoro:problem:job-preferences-changed";
+}
+
 /**
  * Saves the user's changes over the candidate as it is now, and returns what was sent. The API
- * replaces the whole object, so it is read again first; a failed read saves nothing.
+ * replaces the whole object, so it is read again first; a failed read saves nothing. The write
+ * names what was read: when a colleague saved in between, it is read, merged, and sent once more.
  */
 export async function saveJobPreferences(
   queryClient: QueryClient,
@@ -42,17 +48,27 @@ export async function saveJobPreferences(
   client: ApiClient = apiClient,
 ): Promise<JobPreferences> {
   const sameIdentity = bindToIdentity();
-  const newest = await client.GET("/v1/business-units/{business_unit_id}/candidates/{candidate_id}", {
-    params: { path: { business_unit_id: candidate.business_unit_id, candidate_id: candidate.id } },
-  });
-  // Masked since the form was loaded, or another account signed in: nothing is saved.
-  if (!newest.job_preferences || !sameIdentity(() => true)) {
-    throw new Error("job preferences cannot be saved");
+  const save = async () => {
+    const newest = await client.GET("/v1/business-units/{business_unit_id}/candidates/{candidate_id}", {
+      params: { path: { business_unit_id: candidate.business_unit_id, candidate_id: candidate.id } },
+    });
+    // Masked since the form was loaded, or another account signed in: nothing is saved.
+    if (!newest.job_preferences || !sameIdentity(() => true)) {
+      throw new Error("job preferences cannot be saved");
+    }
+    const preferences = mergeJobPreferences(loaded, edited, newest.job_preferences);
+    const body: UpdateCandidate = { job_preferences: preferences, expected_job_preferences: newest.job_preferences };
+    await updateCandidate(queryClient, candidate, body, client);
+    return preferences;
+  };
+  try {
+    return await save();
+  } catch (error) {
+    if (!isJobPreferencesChanged(error)) {
+      throw error;
+    }
+    return save();
   }
-  const preferences = mergeJobPreferences(loaded, edited, newest.job_preferences);
-  const body: UpdateCandidate = { job_preferences: preferences };
-  await updateCandidate(queryClient, candidate, body, client);
-  return preferences;
 }
 
 /** The two purposes that put a candidate in the pool (spec §4, "Two consents, one rule"). */

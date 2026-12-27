@@ -9316,6 +9316,13 @@ export interface components {
             country_code?: string | null;
             /** @description `null` removes the email. */
             email?: string | null;
+            /**
+             * @description The `job_preferences` the caller last read, as a precondition of the whole request: when
+             *     the stored ones differ, the request answers `409 job-preferences-changed` and changes
+             *     nothing. Contract types compare as a set and pay exactly. A missing member checks nothing.
+             *     A caller for whom `job_preferences` is masked may not send it (`403`).
+             */
+            expected_job_preferences?: components["schemas"]["JobPreferences"];
             full_name?: string;
             /**
              * @description Replaces both preferences; a `null` `desired_pay` clears the pay. A missing member keeps
@@ -12442,7 +12449,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden: the caller may not read the unit or lacks `candidates.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            /** @description Forbidden: the caller may not read the unit or lacks `candidates.manage` in it, or sends `expected_job_preferences` while `job_preferences` is masked for them; or CSRF Rejected: `Origin` is missing or not the public origin. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -12460,7 +12467,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Candidate Key Held (`candidate-key-held`): see `createCandidate`. Nothing changed. */
+            /** @description Candidate Key Held (`candidate-key-held`): see `createCandidate`. Job Preferences Changed (`job-preferences-changed`): the stored preferences are not the `expected_job_preferences` of the request; read the candidate again. Nothing changed. */
             409: {
                 headers: {
                     [name: string]: unknown;

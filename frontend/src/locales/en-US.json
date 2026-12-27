@@ -3622,6 +3622,7 @@
       "forbidden": "Your role does not allow this search.",
       "failed": "The search could not be completed. Try again."
     },
+    "unreadableLink": "This link cannot be used. Enter the search again.",
     "otherUnit": {
       "named": "This search belongs to the business unit {{name}}. Switch to that unit to run it.",
       "unnamed": "This search belongs to another business unit. Switch to that unit to run it."
@@ -3645,7 +3646,8 @@
       "save": "Save preferences",
       "saved": "Preferences saved.",
       "invalid": "Enter a valid amount and currency code.",
-      "failed": "The preferences could not be saved."
+      "failed": "The preferences could not be saved.",
+      "changed": "A colleague changed the preferences meanwhile, so nothing was saved. Your edits are still here; save again to apply them."
     }
   },
   "referrals": {

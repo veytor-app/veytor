@@ -41,9 +41,14 @@ export function encodeFragment({ businessUnitId, state }: KeptSearch): string {
   return `${FRAGMENT_PREFIX}${encodeURIComponent(JSON.stringify({ businessUnitId, ...state }))}`;
 }
 
+/** Whether a fragment claims to hold a search, readable or not. */
+export function isSearchFragment(hash: string): boolean {
+  return hash.startsWith(FRAGMENT_PREFIX);
+}
+
 /** The search of a fragment, or `null` when it holds none. The server validates the filter itself. */
 export function decodeFragment(hash: string): KeptSearch | null {
-  if (!hash.startsWith(FRAGMENT_PREFIX)) {
+  if (!isSearchFragment(hash)) {
     return null;
   }
   try {

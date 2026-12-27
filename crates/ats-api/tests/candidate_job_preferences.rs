@@ -3,12 +3,17 @@
 
 mod common;
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::BusinessUnitRole;
-use ats_core::ids::{BusinessUnitId, OrganizationId};
+use ats_core::extensions::pii::{FieldView, PiiField, PiiMasker, Viewer};
+use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId};
 use ats_core::testing;
 use serde_json::{Value, json};
 use sqlx::{Postgres, Transaction};
+use tokio::sync::Barrier;
 
 use common::{AuthApp, TestResponse, call};
 
@@ -514,4 +519,162 @@ async fn more_than_ten_contract_types_are_refused() {
         org.get(&path).await["job_preferences"],
         ten["job_preferences"]
     );
+}
+
+fn saving(expected: Value, preferences: Value) -> Value {
+    json!({ "expected_job_preferences": expected, "job_preferences": preferences })
+}
+
+#[tokio::test]
+async fn a_save_over_preferences_the_caller_has_not_read_is_refused_and_changes_nothing() {
+    let org = Org::new().await;
+    let created = org
+        .created(
+            org.us_unit,
+            json!({ "full_name": "Bo", "email": "bo@example.com", "job_preferences": stated() }),
+        )
+        .await;
+    let path = uri(org.us_unit, &created);
+    let mut reordered = stated();
+    reordered["contract_types"] = json!(["full_time", "contractor"]);
+    let mut raised = stated();
+    raised["desired_pay"]["min_cents"] = json!(9_500_000);
+    // Another order of the contract types is the same value.
+    let saved = org.patch(&path, saving(reordered, raised.clone())).await;
+    assert_eq!(saved["job_preferences"], raised);
+
+    let before = org.get(&path).await;
+    let audits = org.update_audits().await.len();
+    let mut other_currency = raised.clone();
+    other_currency["desired_pay"]["currency"] = json!("USD");
+    let mut other_period = raised.clone();
+    other_period["desired_pay"]["period"] = json!("month");
+    let mut fewer = raised.clone();
+    fewer["contract_types"] = json!(["contractor"]);
+    for stale in [stated(), other_currency, other_period, fewer, nothing()] {
+        // The precondition guards the whole request, so the name stays too.
+        let mut body = saving(stale, nothing());
+        body["full_name"] = json!("Another Name");
+        let response = org.call(&org.owner, "PATCH", &path, Some(body)).await;
+        assert_eq!(response.status, 409, "{}", response.text);
+        assert_eq!(
+            response.json()["type"],
+            "urn:talvoro:problem:job-preferences-changed"
+        );
+        assert!(!response.text.contains("9500000"), "{}", response.text);
+    }
+    assert_eq!(org.get(&path).await, before);
+    assert_eq!(org.update_audits().await.len(), audits);
+
+    // Without the member the request checks nothing.
+    let cleared = org
+        .patch(&path, json!({ "job_preferences": nothing() }))
+        .await;
+    assert_eq!(cleared["job_preferences"], nothing());
+}
+
+/// Masks the job preferences of every caller, as the Enterprise masker does for a
+/// `client_reviewer`.
+#[derive(Debug)]
+struct HidesPreferences;
+
+impl PiiMasker for HidesPreferences {
+    fn mask(&self, _: Viewer<'_>, _: BusinessUnitId, field: PiiField, value: &str) -> FieldView {
+        match field {
+            PiiField::JobPreferences => FieldView::Masked,
+            _ => FieldView::Visible(value.to_owned()),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_masked_caller_learns_nothing_from_the_precondition() {
+    let org = Org::new().await;
+    let created = org
+        .created(
+            org.us_unit,
+            json!({ "full_name": "Bo", "email": "bo@example.com", "job_preferences": stated() }),
+        )
+        .await;
+    let path = uri(org.us_unit, &created);
+    let masked = org.app.router_with_masker(Arc::new(HidesPreferences));
+    for expected in [stated(), nothing()] {
+        let body = saving(expected, nothing());
+        let response = call(&masked, "PATCH", &path, &org.owner, Some(body)).await;
+        assert_eq!(response.status, 403, "{}", response.text);
+    }
+    assert_eq!(org.get(&path).await["job_preferences"], stated());
+}
+
+#[tokio::test]
+async fn an_anonymized_candidate_answers_gone_to_a_precondition() {
+    let org = Org::new().await;
+    let created = org
+        .created(
+            org.us_unit,
+            json!({ "full_name": "Bo", "email": "bo@example.com" }),
+        )
+        .await;
+    let id = CandidateId::from_uuid(created["id"].as_str().unwrap().parse().unwrap());
+    testing::anonymize_candidate(&org.app.pool, id, common::start_time()).await;
+    let path = uri(org.us_unit, &created);
+    let body = saving(stated(), nothing());
+    let response = org.call(&org.owner, "PATCH", &path, Some(body)).await;
+    assert_eq!(response.status, 410, "{}", response.text);
+}
+
+#[tokio::test]
+async fn of_two_saves_over_the_same_read_exactly_one_wins() {
+    let org = Org::new().await;
+    let created = org
+        .created(
+            org.us_unit,
+            json!({ "full_name": "Bo", "email": "bo@example.com", "job_preferences": stated() }),
+        )
+        .await;
+    let path = uri(org.us_unit, &created);
+    // Both requests wait for the candidate's row, then run one after the other.
+    let mut blocker = org.raw().await;
+    sqlx::query("SELECT id FROM candidates WHERE id = $1::uuid FOR UPDATE")
+        .bind(created["id"].as_str().unwrap())
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let start = Arc::new(Barrier::new(2));
+    let saves = ["full_time", "contractor"].map(|kept| {
+        let (router, path, token) = (org.app.router.clone(), path.clone(), org.owner.clone());
+        let start = start.clone();
+        let mut preferences = stated();
+        preferences["contract_types"] = json!([kept]);
+        tokio::spawn(async move {
+            start.wait().await;
+            let body = saving(stated(), preferences);
+            call(&router, "PATCH", &path, &token, Some(body)).await
+        })
+    });
+    tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .fetch_one(&org.app.pool)
+            .await
+            .unwrap();
+            if waiting == 2 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("both saves wait for the row");
+    blocker.rollback().await.unwrap();
+    let mut statuses = Vec::new();
+    for save in saves {
+        statuses.push(save.await.unwrap().status.as_u16());
+    }
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 409]);
+    assert_eq!(org.update_audits().await.len(), 1);
 }

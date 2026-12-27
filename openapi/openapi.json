@@ -16704,6 +16704,10 @@
               "null"
             ]
           },
+          "expected_job_preferences": {
+            "$ref": "#/components/schemas/JobPreferences",
+            "description": "The `job_preferences` the caller last read, as a precondition of the whole request: when\nthe stored ones differ, the request answers `409 job-preferences-changed` and changes\nnothing. Contract types compare as a set and pay exactly. A missing member checks nothing.\nA caller for whom `job_preferences` is masked may not send it (`403`)."
+          },
           "full_name": {
             "type": "string"
           },
@@ -21453,7 +21457,7 @@
                 }
               }
             },
-            "description": "Forbidden: the caller may not read the unit or lacks `candidates.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin."
+            "description": "Forbidden: the caller may not read the unit or lacks `candidates.manage` in it, or sends `expected_job_preferences` while `job_preferences` is masked for them; or CSRF Rejected: `Origin` is missing or not the public origin."
           },
           "404": {
             "content": {
@@ -21473,7 +21477,7 @@
                 }
               }
             },
-            "description": "Candidate Key Held (`candidate-key-held`): see `createCandidate`. Nothing changed."
+            "description": "Candidate Key Held (`candidate-key-held`): see `createCandidate`. Job Preferences Changed (`job-preferences-changed`): the stored preferences are not the `expected_job_preferences` of the request; read the candidate again. Nothing changed."
           },
           "410": {
             "content": {

@@ -3622,6 +3622,7 @@
       "forbidden": "Seu perfil não permite esta busca.",
       "failed": "Não foi possível concluir a busca. Tente novamente."
     },
+    "unreadableLink": "Este link não pode ser usado. Digite a busca novamente.",
     "otherUnit": {
       "named": "Esta busca pertence à unidade de negócio {{name}}. Mude para essa unidade para executá-la.",
       "unnamed": "Esta busca pertence a outra unidade de negócio. Mude para essa unidade para executá-la."
@@ -3645,7 +3646,8 @@
       "save": "Salvar preferências",
       "saved": "Preferências salvas.",
       "invalid": "Informe um valor e um código de moeda válidos.",
-      "failed": "Não foi possível salvar as preferências."
+      "failed": "Não foi possível salvar as preferências.",
+      "changed": "Alguém da equipe alterou as preferências nesse meio-tempo, então nada foi salvo. Suas alterações continuam aqui; salve novamente para aplicá-las."
     }
   },
   "referrals": {

@@ -17,6 +17,7 @@ import { jobProfileQueryOptions, SALARY_PERIODS } from "@/lib/jobs/api";
 import { minorToInput, parseAmount } from "@/lib/jobs/money";
 import { currencyExponent } from "@/lib/jobs/reference-data";
 import {
+  isJobPreferencesChanged,
   type JobPreferences,
   missingTalentConsents,
   resumeParsesQueryOptions,
@@ -115,7 +116,7 @@ function JobPreferencesForm({
   const [currency, setCurrency] = useState(pay?.currency ?? unit.currency_code);
   const [period, setPeriod] = useState(pay?.period ?? "year");
   const [types, setTypes] = useState(value.contract_types);
-  const [status, setStatus] = useState<"idle" | "saving" | "saved" | "invalid" | "failed">("idle");
+  const [status, setStatus] = useState<"idle" | "saving" | "saved" | "invalid" | "failed" | "changed">("idle");
 
   /** A change makes the last save's line untrue. */
   const changed = () => setStatus("idle");
@@ -148,8 +149,8 @@ function JobPreferencesForm({
       }
       setTypes(sent.contract_types);
       setStatus("saved");
-    } catch {
-      setStatus("failed");
+    } catch (error) {
+      setStatus(isJobPreferencesChanged(error) ? "changed" : "failed");
     }
   };
 
@@ -253,9 +254,7 @@ function JobPreferencesForm({
             {t("talentPool.preferences.save")}
           </Button>
           <p role="status" className="text-muted-foreground text-sm" data-testid="job-preferences-status">
-            {status === "saved" || status === "invalid" || status === "failed"
-              ? t(`talentPool.preferences.${status}`)
-              : null}
+            {status === "idle" || status === "saving" ? null : t(`talentPool.preferences.${status}`)}
           </p>
         </div>
       ) : null}
