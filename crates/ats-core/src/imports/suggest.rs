@@ -18,6 +18,8 @@ macro_rules! targets {
         }
 
         impl Target {
+            pub const ALL: &'static [Self] = &[$(Self::$variant),+];
+
             pub fn as_str(self) -> &'static str {
                 match self {
                     $(Self::$variant => $name),+

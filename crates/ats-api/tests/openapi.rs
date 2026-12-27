@@ -606,3 +606,73 @@ fn no_staff_operation_writes_a_consent_grant() {
         }
     }
 }
+
+/// Enums whose values on the wire have upper case: locale tags and date patterns.
+const UPPER_CASE_ENUMS: [(&str, &[&str]); 4] = [
+    ("CandidateLocale", &["en-US", "pt-BR"]),
+    (
+        "ImportDateFormat",
+        &["YYYY-MM-DD", "DD/MM/YYYY", "MM/DD/YYYY"],
+    ),
+    ("JobLanguageName", &["en-US", "pt-BR"]),
+    ("NoticeLocaleName", &["en-US", "pt-BR"]),
+];
+
+/// Every `enum` and `const` of the document, with where it is.
+fn closed_sets<'a>(path: String, value: &'a Value, found: &mut Vec<(String, Vec<&'a Value>)>) {
+    match value {
+        Value::Object(members) => {
+            for (name, member) in members {
+                match (name.as_str(), member) {
+                    ("enum", Value::Array(values)) => {
+                        found.push((path.clone(), values.iter().collect()));
+                    }
+                    ("const", value) => found.push((path.clone(), vec![value])),
+                    _ => closed_sets(format!("{path}/{name}"), member, found),
+                }
+            }
+        }
+        Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                closed_sets(format!("{path}/{index}"), item, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A Rust variant name in the document means a serde rename did not reach it.
+#[test]
+fn no_published_value_has_an_upper_case_letter() {
+    let doc = document();
+    let mut found = Vec::new();
+    closed_sets(String::new(), &doc, &mut found);
+    let mut unused: Vec<&str> = UPPER_CASE_ENUMS.map(|(name, _)| name).to_vec();
+    let mut wrong = Vec::new();
+    for (path, values) in found {
+        let exception = UPPER_CASE_ENUMS.iter().find(|(name, allowed)| {
+            path == format!("/components/schemas/{name}")
+                && values
+                    .iter()
+                    .map(|value| value.as_str())
+                    .eq(allowed.iter().copied().map(Some))
+        });
+        if let Some((name, _)) = exception {
+            unused.retain(|unused| unused != name);
+            continue;
+        }
+        for value in values.iter().filter_map(|value| value.as_str()) {
+            if value.chars().any(char::is_uppercase) {
+                wrong.push(format!("{path}: {value}"));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "the serde rename did not reach the document (`#[schema(rename = …)]`): {wrong:#?}"
+    );
+    assert!(
+        unused.is_empty(),
+        "exceptions that match nothing: {unused:?}"
+    );
+}
