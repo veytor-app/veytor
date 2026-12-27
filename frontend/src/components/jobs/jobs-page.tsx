@@ -15,7 +15,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { hasUnitPermission, useMe } from "@/lib/access";
 import { useActiveBusinessUnit } from "@/lib/active-business-unit";
 import { JOB_STATUSES, type Job, type JobStatus, jobsQueryOptions } from "@/lib/jobs/api";
-import { countriesWithSubdivision, useSubdivisionNames } from "@/lib/jobs/subdivision-names";
 
 import { CreateJobDialog } from "./create-job-dialog";
 import { useJobLabels } from "./job-labels";
@@ -71,13 +70,11 @@ export function JobsPage({ status, onStatusChange }: JobsPageProps) {
 function JobsList({ businessUnitId, status, onStatusChange }: JobsPageProps & { businessUnitId: string }) {
   const { t } = useTranslation();
   const jobs = useQuery(jobsQueryOptions(businessUnitId, status));
-  const subdivisions = useSubdivisionNames(countriesWithSubdivision(jobs.data?.items.map((job) => job.location) ?? []));
-  const loading = jobs.isPending || subdivisions.pending;
 
   return (
     <div className="flex flex-col gap-4">
       <StatusFilter status={status} onStatusChange={onStatusChange} />
-      {loading ? <QueryLoading testId="jobs-loading" label={t("jobs.loading")} /> : null}
+      {jobs.isPending ? <QueryLoading testId="jobs-loading" label={t("jobs.loading")} /> : null}
       {jobs.isError ? (
         <QueryError
           error={jobs.error}
@@ -98,7 +95,7 @@ function JobsList({ businessUnitId, status, onStatusChange }: JobsPageProps & { 
           <EmptyState icon={Briefcase} title={t("jobs.empty.title")} description={t("jobs.empty.description")} />
         )
       ) : null}
-      {!loading && jobs.data && jobs.data.items.length > 0 ? (
+      {jobs.data && jobs.data.items.length > 0 ? (
         <div className="bg-card rounded-md border">
           <Table data-testid="jobs-table">
             <TableHeader>

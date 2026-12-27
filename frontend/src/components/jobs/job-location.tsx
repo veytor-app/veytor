@@ -28,7 +28,7 @@ export function JobLocation({
           {location.city}
         </span>
       ) : null}
-      {subdivision && !subdivisions.pending ? (
+      {subdivision ? (
         <span
           className={subdivision === code ? "text-muted-foreground font-mono text-xs" : undefined}
           data-testid={`${testId}-subdivision`}

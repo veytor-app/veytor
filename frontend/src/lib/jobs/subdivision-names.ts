@@ -23,7 +23,10 @@ export async function loadSubdivisionNames(country: string, locale: string): Pro
 }
 
 export interface SubdivisionNames {
-  /** Names are still being read: show the loading state, so that no code is replaced by a name. */
+  /**
+   * Names are still being read. A job is never held back for them: it shows the code until the name
+   * arrives. Only the editor's subdivision picker waits.
+   */
   pending: boolean;
   /** The name of `code`, or the code. */
   nameOf: (code: string) => string;
