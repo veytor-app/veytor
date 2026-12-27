@@ -2,6 +2,8 @@
 //! §§7.3, 7.5, 7.8; slice S1 items 3, 9 and 11).
 
 mod common;
+#[path = "common/fast_apply.rs"]
+mod support;
 
 use std::sync::Arc;
 
@@ -136,6 +138,49 @@ impl World {
     }
 }
 
+impl World {
+    /// Runs the queued dry runs, as the worker does.
+    async fn dry_run(&self) {
+        for input in self.tasks(jobs::DRY_RUN_QUEUE).await {
+            let job: ImportJob = serde_json::from_value(input).unwrap();
+            let context = jobs::DryRun {
+                objects: self.store.clone(),
+                keys: ats_core::testing::digest_keys(),
+                code_channel: None,
+            };
+            jobs::dry_run(&self.app.pool, context, job, self.app.clock.now())
+                .await
+                .unwrap();
+        }
+    }
+
+    async fn previewed(&self, file: &str, fields: Value) -> String {
+        let id = self.uploaded(file.as_bytes()).await;
+        self.inspect().await;
+        let put = format!("/{id}/mapping");
+        let response = self
+            .call("PUT", &put, Some(mapping(0, json!({ "fields": fields }))))
+            .await;
+        assert_eq!(response.status, 202, "{}", response.text);
+        self.dry_run().await;
+        id
+    }
+
+    async fn errors_csv(&self, id: &str, language: &str) -> String {
+        let uri = format!("{}/{id}/errors.csv", self.base);
+        let request = Request::builder()
+            .uri(uri)
+            .header("cookie", format!("__Host-talvoro_session={}", self.owner))
+            .header("accept-language", language)
+            .body(Body::empty())
+            .unwrap();
+        let response = send(&self.router, from_peer(request, PEER)).await;
+        assert_eq!(response.status, 200, "{}", response.text);
+        assert_eq!(response.content_type(), "text/csv; charset=utf-8");
+        response.text
+    }
+}
+
 fn mapping(revision: i64, mapping: Value) -> Value {
     json!({ "expected_mapping_revision": revision, "mapping": mapping })
 }
@@ -200,6 +245,8 @@ async fn an_upload_is_inspected_mapped_and_cancelled() {
     let stale = w.call("PUT", &put, Some(mapping(0, good))).await;
     assert_eq!(stale.status, 409, "{}", stale.text);
     assert_eq!(w.tasks(jobs::DRY_RUN_QUEUE).await.len(), 1);
+    w.dry_run().await;
+    assert_eq!(w.batch(&id).await["status"], "previewed");
 
     // Another delimiter reads the file again, and maps nothing yet.
     let reread = w
@@ -368,4 +415,130 @@ async fn another_organization_or_unit_finds_no_import() {
         }
     }
     assert_eq!(w.batch(&id).await["status"], "needs_mapping");
+}
+
+#[tokio::test]
+async fn a_dry_run_previews_every_row_and_writes_nothing_else() {
+    let w = World::new().await;
+    let candidates = w.base.replace("/imports", "/candidates");
+    let body = json!({ "full_name": "Held Person", "email": "held@example.com" });
+    let held = call(&w.router, "POST", &candidates, &w.owner, Some(body)).await;
+    assert_eq!(held.status, 201, "{}", held.text);
+    let held = held.json()["id"].as_str().unwrap().to_owned();
+    let before = (
+        snapshot(&w.app.pool, "candidates").await,
+        snapshot(&w.app.pool, "audit_logs").await,
+        w.tasks("privacy.deliver_notice").await,
+    );
+
+    let file = "name,email,phone\n\
+        =cmd,new@example.com,\n\
+        Held Person,held@example.com,+55 11 91234-5678\n\
+        Held Person,held@example.com,\n\
+        Bad Mail,not-an-email,\n";
+    let fields = json!({ "full_name": 0, "email": 1, "phone": 2 });
+    let id = w.previewed(file, fields).await;
+
+    let batch = w.batch(&id).await;
+    assert_eq!(batch["status"], "previewed", "{batch}");
+    assert_eq!(batch["preview_revision"], 1);
+    let summary = &batch["summary"]["preview"];
+    for (count, expected) in [
+        ("rows", 4),
+        ("create", 1),
+        ("merge", 1),
+        ("skip", 1),
+        ("error", 1),
+        ("keys_to_add", 1),
+        ("key_change_notices", 1),
+    ] {
+        assert_eq!(summary[count], expected, "{count}: {summary}");
+    }
+    assert_eq!(summary["notices"]["email"], 1, "{summary}");
+
+    let page = w.call("GET", &format!("/{id}/rows?limit=2"), None).await;
+    assert_eq!(page.status, 200, "{}", page.text);
+    let page = page.json();
+    assert_eq!(page["next_cursor"], "3");
+    let merge = &page["items"][1];
+    assert_eq!(merge["action"], "merge", "{merge}");
+    assert_eq!(merge["candidate_id"], held.as_str());
+    assert_eq!(merge["values"]["phone"], "+5511912345678");
+    assert_eq!(merge["values"]["tax_id_present"], false);
+    assert!(merge["job_id"].is_null());
+    let errors = w
+        .call("GET", &format!("/{id}/rows?action=error"), None)
+        .await
+        .json();
+    assert_eq!(errors["items"][0]["line"], 5);
+    assert_eq!(errors["items"][0]["errors"][0]["code"], "email.invalid");
+
+    let csv = w.errors_csv(&id, "en-US").await;
+    assert!(csv.starts_with('\u{feff}'), "{csv}");
+    assert!(csv.contains("5,email,email,email.invalid,The email address is not valid."));
+    let csv = w.errors_csv(&id, "pt-BR,pt;q=0.9").await;
+    assert!(!csv.contains("The email address"), "{csv}");
+
+    let after = (
+        snapshot(&w.app.pool, "candidates").await,
+        snapshot(&w.app.pool, "audit_logs").await,
+        w.tasks("privacy.deliver_notice").await,
+    );
+    assert_eq!(before, after);
+
+    w.call("POST", &format!("/{id}/cancel"), None).await;
+    let rows = w.call("GET", &format!("/{id}/rows"), None).await.json();
+    assert_eq!(rows["items"].as_array().unwrap().len(), 4);
+    assert!(rows["items"][0]["values"].is_null());
+}
+
+#[tokio::test]
+async fn a_committed_row_names_the_job_of_its_application_after_the_purge() {
+    let w = World::new().await;
+    let unit_path = w.base.trim_end_matches("/imports").to_owned();
+    let post = |uri: String, body: Value| {
+        let (router, owner) = (w.router.clone(), w.owner.clone());
+        async move {
+            let response = call(&router, "POST", &uri, &owner, Some(body)).await;
+            assert!(response.status.is_success(), "{}", response.text);
+            response.json()["id"].as_str().unwrap().to_owned()
+        }
+    };
+    let candidate = post(
+        format!("{unit_path}/candidates"),
+        json!({ "full_name": "Ana", "email": "ana@example.com" }),
+    )
+    .await;
+    let unit = unit_path.rsplit('/').next().unwrap().parse().unwrap();
+    let unit = ats_core::ids::BusinessUnitId::from_uuid(unit);
+    // The helper's job is one of the United States.
+    ats_core::testing::system_execute(
+        &w.app.pool,
+        "UPDATE business_units SET country_code = 'US', currency_code = 'USD'",
+    )
+    .await;
+    let job = support::publish_job(&w.app, unit, &w.owner).await;
+    let application = post(
+        format!("{unit_path}/jobs/{job}/applications"),
+        json!({ "candidate_id": candidate }),
+    )
+    .await;
+    let file = "name,email\nAna,ana@example.com\nBo,bo@example.com\n";
+    let id = w
+        .previewed(file, json!({ "full_name": 0, "email": 1 }))
+        .await;
+    ats_core::testing::system_execute(
+        &w.app.pool,
+        &format!(
+            "UPDATE import_rows SET committed_action = 'merged', application_id = '{application}'
+             WHERE line = 2"
+        ),
+    )
+    .await;
+    w.call("POST", &format!("/{id}/cancel"), None).await;
+
+    let rows = w.call("GET", &format!("/{id}/rows"), None).await.json();
+    assert!(rows["items"][0]["values"].is_null());
+    assert_eq!(rows["items"][0]["job_id"], job.as_str(), "{rows}");
+    assert!(rows["items"][1]["job_id"].is_null(), "{rows}");
 }

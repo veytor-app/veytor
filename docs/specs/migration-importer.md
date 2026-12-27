@@ -218,9 +218,10 @@ The batch response is `{ id, status, format, encoding, delimiter, size_bytes, ro
 
 | Operation | Request | Success | Errors |
 | :--- | :--- | :--- | :--- |
-| `GET …/imports/{import_id}/rows` | `?action=create\|merge\|skip\|error&has_warnings&changed_since_preview&cursor&limit` (1 to 200, default 100) | `200 { items: [ { line, action, skip_reason, errors, warnings, matched_on, values, candidate_id, application_id, committed_action, changed_since_preview } ], next_cursor }`, by line. `values` is null after purge | `404`, `409` (no preview yet) |
+| `GET …/imports/{import_id}/rows` | `?action=create\|merge\|skip\|error&has_warnings&changed_since_preview&cursor&limit` (1 to 200, default 100) | `200 { items: [ { line, action, skip_reason, errors, warnings, matched_on, values, candidate_id, application_id, job_id, committed_action, changed_since_preview } ], next_cursor }`, by line. `values` is null after purge | `404`, `409` (no preview yet) |
 | `GET …/imports/{import_id}/errors.csv` | | `200 text/csv; charset=utf-8` with a byte order mark: `line, field, column, code, message`, then the row's values (empty after purge), one record per error, in the caller's locale. Commit errors once processed, preview errors before | `404`, `409` (no preview yet) |
 
+- `job_id` is the job of the row's `application_id`, `null` without one. It stays after the file content is deleted.
 - `values` carries `full_name, email, phone, linkedin_url, country_code, locale, last_activity_on, job_id, stage_id, tax_id_present`. A tax ID value or digest is never returned.
 - **Formula-inert CSV.** A cell whose first significant character (after leading whitespace, control and format characters, with equivalent characters normalized) is `=`, `+`, `-` or `@`, or that starts with tab, carriage return or line feed, is prefixed with `Text: `. Then RFC 4180 quoting applies (tests).
 

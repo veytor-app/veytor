@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use ats_core::ai::Clock;
-use ats_core::imports::jobs::{self, INSPECT_QUEUE, ImportJob, SWEEP_JOB};
+use ats_core::imports::jobs::{self, DRY_RUN_QUEUE, DryRun, INSPECT_QUEUE, ImportJob, SWEEP_JOB};
 use ats_core::storage::ObjectStore;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -50,6 +50,34 @@ pub(crate) async fn add_inspect(
         .build()
         .await?;
     supervisor.add_capped(INSPECT_QUEUE, &job, CONCURRENCY);
+    Ok(())
+}
+
+/// The preview, which reads the stored file.
+pub(crate) async fn add_dry_run(
+    supervisor: &mut Supervisor,
+    pool: PgPool,
+    context: DryRun,
+    clock: Arc<dyn Clock>,
+) -> Result<(), WorkerError> {
+    let worker_pool = pool.clone();
+    let job = Job::builder()
+        .step(move |_, input: ImportJob| {
+            let pool = worker_pool.clone();
+            let context = context.clone();
+            let now = clock.now();
+            async move {
+                jobs::dry_run(&pool, context, input, now)
+                    .await
+                    .map_err(|error| underway::task::Error::Retryable(error.to_string()))?;
+                To::done()
+            }
+        })
+        .name(DRY_RUN_QUEUE)
+        .pool(pool)
+        .build()
+        .await?;
+    supervisor.add_capped(DRY_RUN_QUEUE, &job, CONCURRENCY);
     Ok(())
 }
 

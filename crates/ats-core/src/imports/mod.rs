@@ -5,6 +5,7 @@
 //! rows ([`privacy`], §7.9). The stored rows are read and written by [`crate::repo::imports`].
 
 mod end;
+pub mod error_csv;
 pub mod intake;
 pub mod jobs;
 mod mapping;

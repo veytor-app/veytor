@@ -23,8 +23,8 @@ fn every_import_operation_is_private_and_only_the_unbuilt_ones_are_not_served() 
         ("/{import_id}/values", "get", true),
         ("/{import_id}/mapping", "put", true),
         ("/{import_id}/cancel", "post", true),
-        ("/{import_id}/rows", "get", false),
-        ("/{import_id}/errors.csv", "get", false),
+        ("/{import_id}/rows", "get", true),
+        ("/{import_id}/errors.csv", "get", true),
         ("/{import_id}/commit", "post", false),
     ] {
         let path = format!("{BASE}{path}");

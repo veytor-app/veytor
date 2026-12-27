@@ -1245,6 +1245,18 @@ fn requirement(
             "/v1/business-units/{u}/imports/00000000-0000-0000-0000-000000000000/cancel",
             None,
         ),
+        ("get", "/v1/business-units/{business_unit_id}/imports/{import_id}/rows") => (
+            Unit(UnitPermission::ImportsManage),
+            "GET",
+            "/v1/business-units/{u}/imports/00000000-0000-0000-0000-000000000000/rows",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/imports/{import_id}/errors.csv") => (
+            Unit(UnitPermission::ImportsManage),
+            "GET",
+            "/v1/business-units/{u}/imports/00000000-0000-0000-0000-000000000000/errors.csv",
+            None,
+        ),
         ("post", "/v1/business-units/{business_unit_id}/inbound-email") => (
             Unit(UnitPermission::CandidatesManage),
             "POST",
@@ -2057,7 +2069,9 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                             (
                                 "GET",
                                 "/v1/business-units/{business_unit_id}/imports/{import_id}"
-                                | "/v1/business-units/{business_unit_id}/imports/{import_id}/values",
+                                | "/v1/business-units/{business_unit_id}/imports/{import_id}/values"
+                                | "/v1/business-units/{business_unit_id}/imports/{import_id}/rows"
+                                | "/v1/business-units/{business_unit_id}/imports/{import_id}/errors.csv",
                             )
                             | (
                                 "PUT",
