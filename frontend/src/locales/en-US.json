@@ -2017,6 +2017,9 @@
             "read": "View candidate personal data"
           }
         },
+        "imports": {
+          "manage": "Manage imports"
+        },
         "interviews": {
           "feedback": {
             "write": "Write interview feedback"

@@ -11,8 +11,8 @@ use ats_core::ids::{
 };
 use ats_core::imports::finish;
 use ats_core::imports::model::{
-    BatchStatus, CommittedAction, Mapping, PreviewSummary, RowAction, RowOutcome, RowPlan,
-    RowTaxId, RowValues,
+    BatchStatus, CommittedAction, KeyConflict, KeyName, Mapping, PreviewSummary, RowAction,
+    RowError, RowErrorCode, RowOutcome, RowPlan, RowTaxId, RowValues,
 };
 use ats_core::imports::reader::Delimiter;
 use ats_core::portal::PortalAccess;
@@ -143,13 +143,17 @@ impl World {
     }
 
     async fn publish(&self, id: ImportBatchId) -> bool {
+        self.publish_plan(id, &self.plan()).await
+    }
+
+    async fn publish_plan(&self, id: ImportBatchId, plan: &[RowPlan]) -> bool {
         let mut tx = testing::tenant_tx(&self.pool, self.org).await;
         let published = imports::publish_preview(
             &mut tx,
             self.unit,
             id,
             1,
-            &self.plan(),
+            plan,
             &PreviewSummary::default(),
             self.now,
         )
@@ -185,10 +189,28 @@ impl World {
         rows.iter().map(|row| row.id).collect()
     }
 
+    /// A second candidate of the unit, whom no row targets.
+    async fn holder(&self) -> CandidateId {
+        testing::insert_candidate(
+            &self.pool,
+            self.org,
+            self.unit,
+            self.user,
+            "Bob Example",
+            "bob@example.test",
+            self.now,
+        )
+        .await
+    }
+
     fn reference(&self) -> CandidateRef {
+        self.reference_to(self.candidate)
+    }
+
+    fn reference_to(&self, candidate_id: CandidateId) -> CandidateRef {
         CandidateRef {
             business_unit_id: self.unit,
-            candidate_id: self.candidate,
+            candidate_id,
             at: self.now,
         }
     }
@@ -224,12 +246,16 @@ impl World {
     }
 
     async fn erase(&self) {
+        self.erase_candidate(self.candidate).await;
+    }
+
+    async fn erase_candidate(&self, candidate: CandidateId) {
         let erasure = Erasure::new(self.pool.clone(), testing::digest_keys());
         let mut tx = testing::tenant_tx(&self.pool, self.org).await;
         erasure
             .erase(
                 &mut tx,
-                &self.reference(),
+                &self.reference_to(candidate),
                 Requester::Staff(self.user),
                 None,
             )
@@ -338,6 +364,106 @@ async fn a_row_is_claimed_once_and_the_end_counts_it_and_deletes_the_content() {
             .text("SELECT count(*)::text FROM audit_logs WHERE action = 'import.finished'")
             .await,
         "1"
+    );
+}
+
+fn conflict_with(holder: CandidateId) -> Vec<RowError> {
+    vec![RowError {
+        code: RowErrorCode::KeyHeld,
+        field: None,
+        conflicts: vec![KeyConflict {
+            key: KeyName::Email,
+            candidate_id: Some(holder),
+            holder_line: None,
+        }],
+        candidate_id: None,
+        holder_line: None,
+    }]
+}
+
+#[tokio::test]
+async fn a_finished_batch_keeps_its_status() {
+    let world = World::new().await;
+    let id = world.committing().await;
+    let mut tx = testing::tenant_tx(&world.pool, world.org).await;
+    let batch = imports::get(&mut tx, world.unit, id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        finish(&mut tx, &batch, BatchStatus::Completed, None, world.now)
+            .await
+            .unwrap()
+    );
+    let ended = imports::get(&mut tx, world.unit, id)
+        .await
+        .unwrap()
+        .unwrap();
+    // A fresh copy matches the stored status, and still cannot end the batch again.
+    let later = world.now + jiff::SignedDuration::from_hours(1);
+    assert!(
+        !finish(&mut tx, &ended, BatchStatus::Cancelled, None, later)
+            .await
+            .unwrap()
+    );
+    let after = imports::get(&mut tx, world.unit, id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after, ended);
+}
+
+#[tokio::test]
+async fn an_erasure_of_a_holder_named_by_the_preview_ends_the_batch() {
+    let world = World::new().await;
+    let holder = world.holder().await;
+    let id = world.validating().await;
+    let mut plan = world.plan();
+    plan[1].action = RowAction::Error;
+    plan[1].errors = conflict_with(holder);
+    assert!(world.publish_plan(id, &plan).await);
+    world.erase_candidate(holder).await;
+    assert_eq!(
+        world.text("SELECT status FROM import_batches").await,
+        "cancelled"
+    );
+    world.assert_purged().await;
+}
+
+#[tokio::test]
+async fn an_erasure_of_a_holder_found_at_commit_ends_the_batch() {
+    let world = World::new().await;
+    let holder = world.holder().await;
+    let id = world.committing().await;
+    let rows = world.row_ids(id).await;
+    let mut tx = testing::tenant_tx(&world.pool, world.org).await;
+    imports::lock(&mut tx, world.unit, id).await.unwrap();
+    let outcome = RowOutcome {
+        action: CommittedAction::Error,
+        errors: conflict_with(holder),
+        warnings: Vec::new(),
+        candidate_id: None,
+        application_id: None,
+        applications_added: 0,
+        keys_added: 0,
+    };
+    assert!(
+        imports::record_outcome(&mut tx, world.unit, id, rows[1], &outcome)
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+    world.erase_candidate(holder).await;
+    assert_eq!(
+        world.text("SELECT status FROM import_batches").await,
+        "cancelled"
+    );
+    world.assert_purged().await;
+    assert_eq!(
+        world
+            .text("SELECT count(*)::text FROM import_batch_candidates")
+            .await,
+        "0"
     );
 }
 

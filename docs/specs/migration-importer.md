@@ -87,6 +87,10 @@ Column lists are the product contract. The ADR may add technical columns.
 | `committed_action`, `committed_errors`, `committed_warnings` | `created`, `merged`, `skipped` or `error`, decided at commit. |
 | `candidate_id`, `application_id` | What the row created or joined. Composite foreign keys; never cascade. |
 
+### 5.3 `import_batch_candidates` (CE, S1)
+
+One row for each batch and candidate that a row of the batch names as target, result or conflict, with the composite foreign keys and row-level security of §5.2. The erasure and the export find a candidate's batches through it. The end of a batch deletes its rows here.
+
 ## 6. The file, the mapping, and the planner
 
 ### 6.1 Formats and limits (S1)

@@ -339,23 +339,27 @@ pub struct RowPlan {
 impl RowPlan {
     /// Every candidate the row names as target or conflict.
     pub fn candidate_ids(&self) -> Vec<Uuid> {
-        let mut ids: Vec<Uuid> = self
-            .errors
-            .iter()
-            .flat_map(|error| {
-                error
-                    .conflicts
-                    .iter()
-                    .filter_map(|conflict| conflict.candidate_id)
-                    .chain(error.candidate_id)
-            })
-            .chain(self.target_candidate_id)
-            .map(CandidateId::as_uuid)
-            .collect();
-        ids.sort_unstable();
-        ids.dedup();
-        ids
+        named(&self.errors, self.target_candidate_id)
     }
+}
+
+/// The candidates that `errors` name, and `joined`, sorted and each one once.
+fn named(errors: &[RowError], joined: Option<CandidateId>) -> Vec<Uuid> {
+    let mut ids: Vec<Uuid> = errors
+        .iter()
+        .flat_map(|error| {
+            error
+                .conflicts
+                .iter()
+                .filter_map(|conflict| conflict.candidate_id)
+                .chain(error.candidate_id)
+        })
+        .chain(joined)
+        .map(CandidateId::as_uuid)
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
 }
 
 /// `summary.preview` (§7.4).
@@ -625,7 +629,7 @@ pub struct Batch {
 impl Batch {
     pub fn available_actions(&self) -> Vec<AvailableAction> {
         self.status.available_actions(
-            self.preview_revision.is_some(),
+            self.preview_revision == Some(self.mapping_revision),
             self.stop_requested_at.is_some(),
         )
     }
@@ -642,6 +646,13 @@ pub struct RowOutcome {
     pub application_id: Option<ApplicationId>,
     pub applications_added: u32,
     pub keys_added: u32,
+}
+
+impl RowOutcome {
+    /// Every candidate the outcome names as result or conflict.
+    pub fn candidate_ids(&self) -> Vec<Uuid> {
+        named(&self.errors, self.candidate_id)
+    }
 }
 
 /// A row as stored (§5.2). `values` is `None` once purged.
