@@ -1,5 +1,5 @@
-//! `import_batches`, `import_rows` and `import_batch_candidates` (migration importer spec §5), through the caller's own
-//! tenant transaction. Every status change is conditional on the status and revision the caller
+//! `import_batches`, `import_rows` and `import_batch_candidates` (migration importer spec §5),
+//! through the caller's own tenant transaction. Every status change is conditional on the status and revision the caller
 //! read, so two racing changes leave one winner. Every time comes from the caller's clock.
 //!
 //! Lock order (ADR 0024 A1): a transaction that also locks candidates locks them first and the

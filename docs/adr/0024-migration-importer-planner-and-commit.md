@@ -47,7 +47,7 @@ The guiding rule is the spec's: an import does what a staff user would do who ty
 - **Memory is bounded by admission, not by the file.** The API validates at most 2 uploads at a time per process; another one waits up to 5 seconds and then gets the retryable `503`. Each import queue runs one task at a time per worker process. Parsing runs on the blocking pool, never on an async thread.
 - **Order of an upload:** read the body under the limit, validate it, take the staff upload permit, commit the orphan row, `PUT`, and then one transaction that locks the orphan row, inserts the batch, enqueues `imports.inspect` and removes the orphan row. This is ADR 0014 A5. A file that fails the validation never reaches the store.
 - **Content kinds.** `ContentKind` gets `Csv` and `Json`. They have no signature, so the store only checks that the bytes are text without a `NUL`; the parser is the real check. No route serves an import file back.
-- **The preview is computed outside the write.** `imports.dry_run` parses and validates, looks up the keys in one read snapshot and plans. Then one transaction locks the batch, checks status and revision, and replaces the rows with set-based statements of 1,000 rows each.
+- **The preview is computed outside the write.** `imports.dry_run` parses and validates, looks up the keys in one read snapshot and plans. Then one transaction locks the candidates the plan names, then the batch, checks status and revision, and replaces the rows with set-based statements of 1,000 rows each.
 
 ### Budgets
 
