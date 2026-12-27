@@ -3114,6 +3114,89 @@
     "en-US": "English (US)",
     "pt-BR": "Português (Brasil)"
   },
+  "bookingPage": {
+    "title": "Agende sua entrevista",
+    "loading": "Abrindo sua entrevista…",
+    "loadFailed": "Não foi possível carregar esta página.",
+    "retry": "Tentar novamente",
+    "privacy": "Portal de privacidade",
+    "invalid": {
+      "title": "Este link não é válido",
+      "body": "Peça um novo link à equipe de contratação."
+    },
+    "cancelRefused": {
+      "title": "Não há mais nada a fazer com este link",
+      "body": "Esta entrevista foi cancelada ou este link não é mais válido."
+    },
+    "interview": "Entrevista",
+    "duration_one": "{{count}} minuto",
+    "duration_other": "{{count}} minutos",
+    "timeZone": "Fuso horário",
+    "slots": {
+      "title": "Horários disponíveis",
+      "loading": "Procurando horários livres…",
+      "failed": "Não foi possível ler os horários livres. Tente novamente em instantes.",
+      "days": "Dias",
+      "times": "Horários",
+      "more": "Mostrar datas posteriores",
+      "none": "Não há horários livres. Fale com a equipe de contratação.",
+      "noneYet": "Não há horários livres nestas duas semanas."
+    },
+    "form": {
+      "chosen": "Seu horário:",
+      "reminder": "Lembrete antes da entrevista",
+      "confirm": "Confirmar"
+    },
+    "channels": {
+      "email": "E-mail",
+      "whatsapp": "WhatsApp",
+      "sms": "Mensagem de texto (SMS)",
+      "none": "Sem mensagens de lembrete; vou adicionar a entrevista à minha agenda"
+    },
+    "booked": {
+      "title": "Sua entrevista está marcada",
+      "when": "Quando",
+      "interviewer": "Entrevistador(a)",
+      "video": "Link da reunião",
+      "videoPending": "O link da reunião aparecerá aqui quando estiver pronto.",
+      "addToCalendar": "Adicionar à minha agenda",
+      "reschedulesLeft_one": "Você pode reagendar mais {{count}} vez.",
+      "reschedulesLeft_other": "Você pode reagendar mais {{count}} vezes.",
+      "reschedulesLeft_zero": "Você não pode mais reagendar esta entrevista."
+    },
+    "keep": "Manter minha entrevista",
+    "reschedule": {
+      "action": "Reagendar",
+      "title": "Escolher outro horário?",
+      "body": "Seu horário atual é liberado na hora, e você escolhe um novo.",
+      "confirm": "Liberar e escolher"
+    },
+    "cancel": {
+      "action": "Cancelar entrevista",
+      "title": "Cancelar sua entrevista?",
+      "body": "Este link deixa de funcionar. Fale com a equipe de contratação se quiser marcar de novo.",
+      "confirm": "Cancelar entrevista"
+    },
+    "cancelled": {
+      "title": "Sua entrevista foi cancelada",
+      "body": "Fale com a equipe de contratação se quiser marcar de novo."
+    },
+    "notices": {
+      "slotTaken": "Este horário acabou de ser ocupado. Escolha outro.",
+      "destinationChanged": "Seu número de telefone mudou. Confira a opção de lembrete e confirme novamente.",
+      "alreadyBooked": "Este link já tem um agendamento.",
+      "bookingChanged": "Sua entrevista mudou desde que esta página foi aberta. Esta é a situação atual.",
+      "rescheduling": "Seu horário anterior foi liberado. Escolha um novo.",
+      "changeClosed": "Esta entrevista não pode mais ser alterada por aqui. Fale com a equipe de contratação.",
+      "unconfirmed": "Não foi possível confirmar a alteração. Veja abaixo a situação da sua entrevista."
+    },
+    "errors": {
+      "unavailable": "Não é possível ler as agendas agora. Tente novamente.",
+      "rateLimited": "Muitas tentativas. Aguarde um momento e tente novamente.",
+      "failed": "Não foi possível marcar este horário. Tente novamente ou escolha outro.",
+      "file": "Não foi possível obter o arquivo de agenda. Tente novamente."
+    }
+  },
   "businessUnit": {
     "title": "Unidade de negócio",
     "description": "Configurações regionais e as pessoas que podem trabalhar nesta unidade de negócio.",

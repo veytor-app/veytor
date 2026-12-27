@@ -12,6 +12,8 @@ export const IDENTICAL_TRANSLATION_ALLOWLIST: readonly string[] = [
   "settings.webhooks.title",
   "settings.businessUnits.taxIdKinds.ein",
   "settings.businessUnits.taxIdKinds.cnpj",
+  // Messaging brand name.
+  "bookingPage.channels.whatsapp",
   // LLM provider brand names.
   "settings.ai.providers.anthropic",
   "settings.ai.providers.gemini",

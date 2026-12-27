@@ -3114,6 +3114,89 @@
     "en-US": "English (US)",
     "pt-BR": "Português (Brasil)"
   },
+  "bookingPage": {
+    "title": "Schedule your interview",
+    "loading": "Opening your interview…",
+    "loadFailed": "We could not load this page.",
+    "retry": "Try again",
+    "privacy": "Privacy portal",
+    "invalid": {
+      "title": "This link is not valid",
+      "body": "Ask the hiring team for a new link."
+    },
+    "cancelRefused": {
+      "title": "Nothing more to do with this link",
+      "body": "This interview is cancelled or this link is no longer valid."
+    },
+    "interview": "Interview",
+    "duration_one": "{{count}} minute",
+    "duration_other": "{{count}} minutes",
+    "timeZone": "Time zone",
+    "slots": {
+      "title": "Available times",
+      "loading": "Looking for free times…",
+      "failed": "We could not read the free times. Try again in a moment.",
+      "days": "Days",
+      "times": "Times",
+      "more": "Show later times",
+      "none": "There are no free times. Contact the hiring team.",
+      "noneYet": "There are no free times in these two weeks."
+    },
+    "form": {
+      "chosen": "Your time:",
+      "reminder": "Reminder before the interview",
+      "confirm": "Confirm"
+    },
+    "channels": {
+      "email": "Email",
+      "whatsapp": "WhatsApp",
+      "sms": "Text message (SMS)",
+      "none": "No reminder messages; I will add the interview to my calendar"
+    },
+    "booked": {
+      "title": "Your interview is booked",
+      "when": "When",
+      "interviewer": "Interviewer",
+      "video": "Meeting link",
+      "videoPending": "The meeting link will appear here once it is ready.",
+      "addToCalendar": "Add to my calendar",
+      "reschedulesLeft_one": "You can reschedule {{count}} more time.",
+      "reschedulesLeft_other": "You can reschedule {{count}} more times.",
+      "reschedulesLeft_zero": "You cannot reschedule this interview again."
+    },
+    "keep": "Keep my interview",
+    "reschedule": {
+      "action": "Reschedule",
+      "title": "Choose another time?",
+      "body": "Your current time is released right away, and you pick a new one.",
+      "confirm": "Release and choose"
+    },
+    "cancel": {
+      "action": "Cancel interview",
+      "title": "Cancel your interview?",
+      "body": "This link stops working. Ask the hiring team if you want to book again.",
+      "confirm": "Cancel interview"
+    },
+    "cancelled": {
+      "title": "Your interview is cancelled",
+      "body": "Ask the hiring team if you want to book again."
+    },
+    "notices": {
+      "slotTaken": "This time was just taken. Choose another one.",
+      "destinationChanged": "Your phone number changed. Check the reminder choice and confirm again.",
+      "alreadyBooked": "This link already has a booking.",
+      "bookingChanged": "Your interview changed since this page was opened. This is how it stands now.",
+      "rescheduling": "Your earlier time was released. Choose a new one.",
+      "changeClosed": "This interview can no longer be changed here. Contact the hiring team.",
+      "unconfirmed": "We could not confirm the change. Check below how your interview stands."
+    },
+    "errors": {
+      "unavailable": "The calendars cannot be read right now. Try again.",
+      "rateLimited": "Too many attempts. Wait a moment and try again.",
+      "failed": "We could not book this time. Try again or choose another one.",
+      "file": "We could not get the calendar file. Try again."
+    }
+  },
   "businessUnit": {
     "title": "Business unit",
     "description": "Regional settings and the people who can work in this business unit.",

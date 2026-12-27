@@ -31,6 +31,7 @@ export const INVALID_RESPONSE_TYPE = "urn:talvoro:problem:invalid-response";
 
 /** The generated RFC 7807 Problem Details schema (`components.schemas.ProblemDetails`). */
 type GeneratedProblemDetails = components["schemas"]["ProblemDetails"];
+type SchedulingState = components["schemas"]["SchedulingState"];
 
 /** One invalid field of a `validation-failed` problem (`components.schemas.FieldError`). */
 export type FieldError = components["schemas"]["FieldError"];
@@ -71,10 +72,17 @@ export class ApiError extends Error implements ProblemDetails {
   readonly retryAfterSeconds?: number;
 
   readonly pipelineConflict?: PipelineConflict;
+  /** The booking page's current state, on the `409`s that carry it. */
+  readonly scheduling?: SchedulingState;
 
   constructor(
     problem: ProblemDetails,
-    options?: { cause?: unknown; retryAfterSeconds?: number; pipelineConflict?: PipelineConflict },
+    options?: {
+      cause?: unknown;
+      retryAfterSeconds?: number;
+      pipelineConflict?: PipelineConflict;
+      scheduling?: SchedulingState;
+    },
   ) {
     // The message carries the status and title only, never a body or a URL with query data.
     super(problem.status > 0 ? `${problem.status} ${problem.title}` : problem.title, options);
@@ -100,6 +108,7 @@ export class ApiError extends Error implements ProblemDetails {
       this.code = problem.code;
     }
     if (options?.pipelineConflict) this.pipelineConflict = options.pipelineConflict;
+    if (options?.scheduling) this.scheduling = options.scheduling;
     if (options?.retryAfterSeconds !== undefined) {
       this.retryAfterSeconds = options.retryAfterSeconds;
     }
@@ -291,6 +300,20 @@ function readPipelineConflict(status: number, body: Record<string, unknown>): Pi
   }
 }
 
+const SCHEDULING_STATE_PROBLEMS = [
+  "urn:talvoro:problem:booking-changed",
+  "urn:talvoro:problem:reminder-destination-changed",
+];
+
+function readSchedulingState(status: number, body: Record<string, unknown>): SchedulingState | undefined {
+  if (status !== 409 || !SCHEDULING_STATE_PROBLEMS.includes(body.type as string)) return;
+  const state = body.scheduling as Partial<SchedulingState> | null | undefined;
+  // Enough to tell a state from anything else; a partial one is read again from the API.
+  return state && typeof state.status === "string" && state.interview && Array.isArray(state.reminder_channels)
+    ? (state as SchedulingState)
+    : undefined;
+}
+
 function candidateConflicts(value: unknown): GeneratedProblemDetails["conflicts"] {
   if (!Array.isArray(value)) {
     return undefined;
@@ -331,6 +354,7 @@ async function toApiError(response: Response): Promise<ApiError> {
   const code = optionalString(problem.code);
   const pipelineConflict = readPipelineConflict(response.status, problem);
   const conflicts = candidateConflicts(problem.conflicts);
+  const scheduling = readSchedulingState(response.status, problem);
   return new ApiError(
     {
       type: optionalString(problem.type) || HTTP_ERROR_TYPE,
@@ -344,7 +368,7 @@ async function toApiError(response: Response): Promise<ApiError> {
       ...(conflicts === undefined ? {} : { conflicts }),
       ...(code === undefined ? {} : { code }),
     },
-    pipelineConflict ? { ...options, pipelineConflict } : options,
+    pipelineConflict || scheduling ? { ...options, pipelineConflict, scheduling } : options,
   );
 }
 
