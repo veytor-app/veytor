@@ -281,10 +281,9 @@ function LinkItem({
           <p className="font-medium break-words">
             {link.title ? <bdi {...USER_CONTENT}>{link.title}</bdi> : t("interviews.scheduling.untitled")}
           </p>
-          <p className="text-muted-foreground break-words">
+          <p className="text-muted-foreground flex flex-wrap gap-x-3 break-words">
             {person ? <InterviewerName name={person} /> : null}
-            {person ? " · " : null}
-            {t("interviews.scheduling.minutes", { count: link.duration_minutes })}
+            <span>{t("interviews.scheduling.minutes", { count: link.duration_minutes })}</span>
           </p>
         </div>
         <Badge variant="outline" data-testid="scheduling-link-status">

@@ -51,9 +51,14 @@ function Upcoming({ user }: { user: string }) {
               <p className="font-medium break-words">
                 <bdi {...USER_CONTENT}>{interview.candidate.full_name ?? t("pipeline.maskedCandidate")}</bdi>
               </p>
-              <p className="text-muted-foreground break-words">
-                {interview.title ? <bdi {...USER_CONTENT}>{interview.title}</bdi> : t("interviews.scheduling.untitled")}
-                {" · "}
+              <p className="text-muted-foreground flex flex-wrap gap-x-3 break-words">
+                <span>
+                  {interview.title ? (
+                    <bdi {...USER_CONTENT}>{interview.title}</bdi>
+                  ) : (
+                    t("interviews.scheduling.untitled")
+                  )}
+                </span>
                 <bdi {...USER_CONTENT}>{interview.job.title}</bdi>
               </p>
               <VideoLink interview={interview} />
