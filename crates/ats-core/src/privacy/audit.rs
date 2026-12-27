@@ -18,13 +18,11 @@ use crate::country_packs::Purpose;
 use crate::extensions::compliance::Pack;
 use crate::gate_proposals::{Decision, Gate};
 use crate::ids::{
-    ApplicationId,
-    SchedulingLinkId,
-    AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, CareerSiteRevisionId,
-    ChannelAccountId, ConsentId, InterviewerPoolId, JobApprovalId, JobId, JobOfferId, JobOpeningId,
-    LinkShareGrantId, McpGateProposalId, OfferEmailId, OrganizationId, PortalLinkId,
-    PortalSessionId, ScheduledEventId, StageAutomationRunId, UserId, WebhookDeliveryId,
-    WebhookEndpointId,
+    AiAuditEntryId, ApiKeyId, ApplicationId, AuditLogId, BusinessUnitId, CandidateId,
+    CareerSiteRevisionId, ChannelAccountId, ConsentId, InterviewerPoolId, JobApprovalId, JobId,
+    JobOfferId, JobOpeningId, LinkShareGrantId, McpGateProposalId, OfferEmailId, OrganizationId,
+    PortalLinkId, PortalSessionId, ScheduledEventId, SchedulingLinkId, StageAutomationRunId,
+    UserId, WebhookDeliveryId, WebhookEndpointId,
 };
 use crate::jobs::JobStatus;
 use crate::privacy::ai_audit::TalentSearchKind;

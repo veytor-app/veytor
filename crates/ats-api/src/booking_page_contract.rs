@@ -336,13 +336,7 @@ operation!(
 );
 
 #[derive(OpenApi)]
-#[openapi(paths(
-    list_slots,
-    book_slot,
-    reschedule,
-    cancel,
-    get_calendar_file,
-))]
+#[openapi(paths(list_slots, book_slot, reschedule, cancel, get_calendar_file,))]
 struct SchedulingContract;
 
 /// Adds the unserved operations, marked `x-contract-only`.

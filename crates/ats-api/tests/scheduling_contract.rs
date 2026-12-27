@@ -1,8 +1,8 @@
 //! The candidate booking page operations, published for fixture-backed clients before they are
 //! served.
 
-use ats_api::openapi;
 use ats_api::booking_page_contract as contract;
+use ats_api::openapi;
 use serde_json::{Value, json};
 
 #[test]

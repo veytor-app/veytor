@@ -511,7 +511,10 @@ pub async fn events(
         .bind(application.as_uuid())
         .fetch_all(tx.conn())
         .await?;
-    let mut events = rows.iter().map(event_record).collect::<Result<Vec<_>, _>>()?;
+    let mut events = rows
+        .iter()
+        .map(event_record)
+        .collect::<Result<Vec<_>, _>>()?;
     let ids: Vec<Uuid> = events.iter().map(|event| event.id.as_uuid()).collect();
     let reminders = sqlx::query(&tenant_sql(REMINDERS))
         .bind(organization_id.as_uuid())
@@ -724,7 +727,8 @@ pub async fn create(
         }
         Actor::Candidate(_) | Actor::System => json!({ "kind": "system" }),
     };
-    sqlx::query(&tenant_sql(INSERT))
+    repo::record_query(INSERT);
+    sqlx::query(INSERT)
         .bind(organization_id.as_uuid())
         .bind(unit.as_uuid())
         .bind(id.as_uuid())
@@ -800,10 +804,9 @@ async fn lock(
         .fetch_optional(tx.conn())
         .await?
         .ok_or(LinkError::NotFound)?;
-    let candidate =
-        repo::candidates::get_for_update(tx, unit, CandidateId::from_uuid(candidate))
-            .await?
-            .ok_or(LinkError::NotFound)?;
+    let candidate = repo::candidates::get_for_update(tx, unit, CandidateId::from_uuid(candidate))
+        .await?
+        .ok_or(LinkError::NotFound)?;
     settle(tx, unit, ApplicationId::from_uuid(application)).await?;
     let status: String = sqlx::query_scalar(&tenant_sql(LOCK_LINK))
         .bind(organization_id.as_uuid())

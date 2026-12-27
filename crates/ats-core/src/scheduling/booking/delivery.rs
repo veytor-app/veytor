@@ -275,7 +275,12 @@ async fn claim(
         expires_at: &from_micros(row.try_get("expires_at")?)
             .strftime("%Y-%m-%d %H:%M UTC")
             .to_string(),
-        link: &booking_url(&settings.public_origin, &settings.link_key, id, link_version),
+        link: &booking_url(
+            &settings.public_origin,
+            &settings.link_key,
+            id,
+            link_version,
+        ),
     });
     let key = IdempotencyKey::new(&format!(
         "scheduling-invitation.{}.{link_version}",
@@ -291,7 +296,9 @@ async fn claim(
         end(tx, id, "failed").await?;
         return done(Outcome::Failed);
     };
-    let recipient_digest = settings.link_key.recipient_digest(id, "email", &email.to_lowercase());
+    let recipient_digest = settings
+        .link_key
+        .recipient_digest(id, "email", &email.to_lowercase());
     let token = Uuid::new_v4();
     // Measured from before the claim statement, so the commit's latency counts.
     let claimed_at = (settings.monotonic)();
