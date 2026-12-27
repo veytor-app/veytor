@@ -174,22 +174,19 @@ scenario("says once which words for sex or age do not rank the search", async ({
 });
 
 scenario("says that a skill chip of only a word for sex is not used", async ({ page, appLocale }, testInfo) => {
-  const requests = record(page);
   await open(page, appLocale);
-  await page.route("**/talent-pool/natural-search", (route) =>
+  await page.route("**/talent-pool/search", (route) =>
     route.fulfill({
-      json: {
-        interpretation: {
-          semantic_text: "engineer",
-          filter: { skills: [{ name: "female" }] },
-          unparsed: [],
-          notes: [],
-        },
-        result: { ...talentSearchFixture, findings: [protectedTerm("female", "/filter/skills/0/name", 0)] },
-      },
+      json: { ...talentSearchFixture, findings: [protectedTerm("female", "/filter/skills/0/name", 0)] },
     }),
   );
-  await search(page, "engineer");
+  // Natural search drops such a chip, so only a shared link's structured search can show one.
+  const link = {
+    businessUnitId: ids.businessUnit,
+    semanticText: "engineer",
+    filter: { skills: [{ name: "female" }] },
+  };
+  await page.goto(`/talent-pool#s=${encodeURIComponent(JSON.stringify(link))}`);
 
   const chip = page.getByTestId("talent-chip-skill-0");
   await expect(chip).toContainText("female");
@@ -198,6 +195,7 @@ scenario("says that a skill chip of only a word for sex is not used", async ({ p
   );
   await page.screenshot({ path: testInfo.outputPath("talent-chip-not-used.png"), animations: "disabled" });
 
+  const requests = record(page);
   const sent = page.waitForRequest((request) => request.url().endsWith("/talent-pool/search"));
   await page.getByTestId("talent-chip-skill-0-remove").click();
   expect((await sent).postDataJSON().filter.skills).toEqual([]);
