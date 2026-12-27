@@ -32,8 +32,8 @@ use ats_core::repo;
 use ats_core::resumes::hooks::Hooks;
 use ats_core::secret::Secret;
 use ats_core::secrets::{SecretKeys, test_key_entry};
-use ats_core::talent::hnsw::IndexPolicy;
 use ats_core::storage::{ContentKind, LocalFsObjectStore, ObjectKey, ObjectStore};
+use ats_core::talent::hnsw::IndexPolicy;
 use ats_core::talent::jobs::{
     BACKFILL_BATCH, BACKFILL_DELAY, DEFAULT_REPAIR_BATCH, INDEX_VERSION, TalentAi, TalentJobs,
 };
