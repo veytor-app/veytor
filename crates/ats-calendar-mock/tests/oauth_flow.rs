@@ -142,13 +142,12 @@ async fn a_microsoft_account_without_an_email_claim_still_connects() {
 async fn the_authorization_urls_ask_for_exactly_the_spec_scopes() {
     let mock = CalendarMock::start().await.expect("mock");
     let url = |provider| {
-        let url = client(&mock, provider).authorization_url(&AuthorizationRequest {
+        client(&mock, provider).authorization_url(&AuthorizationRequest {
             state: Secret::new("s".to_owned()),
             nonce: Secret::new("n".to_owned()),
             code_challenge: "c".to_owned(),
             redirect_uri: REDIRECT.to_owned(),
-        });
-        url
+        })
     };
     let google = url(Provider::Google);
     assert_eq!(
