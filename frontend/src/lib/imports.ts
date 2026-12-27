@@ -110,6 +110,8 @@ export type RowFilter = {
   warningsOnly: boolean;
   /** Only rows the commit refused because the data changed. */
   changedOnly?: boolean;
+  /** `finished_at` of an ended commit: its rows have outcomes, so the preview's cached rows are not reused. */
+  finishedAt?: string | null;
 };
 
 export function importRowsQueryOptions(unit: string, id: string, revision: number, filter: RowFilter) {
@@ -121,6 +123,7 @@ export function importRowsQueryOptions(unit: string, id: string, revision: numbe
       filter.action ?? null,
       filter.warningsOnly,
       filter.changedOnly ?? false,
+      filter.finishedAt ?? null,
     ],
     queryFn: ({ pageParam, signal }) =>
       apiClient.GET("/v1/business-units/{business_unit_id}/imports/{import_id}/rows", {
