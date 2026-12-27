@@ -17,6 +17,7 @@ installation, follow [Install Veytor](install.md).
 | `IDENTITY_DIGEST_KEY` | 32 random bytes in standard base64, with padding | [Identity digest key](#identity-digest-key) |
 | `PIPELINE_CURSOR_KEY` | 32 random bytes in base64url, without padding | [Pipeline cursor key](#pipeline-cursor-key) |
 | `OFFER_LINK_KEY` | 32 random bytes in base64url, without padding | [Offer link key](#offer-link-key) |
+| `SCHEDULING_LINK_KEY` | 32 random bytes in base64url, without padding | [Scheduling link key](#scheduling-link-key) |
 | `TALENT_SEARCH_CURSOR_KEY` | 32 random bytes in base64url, without padding | [Talent pool](#talent-pool) |
 
 `PUBLIC_ORIGIN` does not stop the startup when it is unset, but a deployment needs it: set it to
@@ -57,6 +58,28 @@ value.
 
 Rotating this key ends every open offer link and onboarding link. There is no previous-key
 setting: after a rotation, staff send or share each open offer again.
+
+## Scheduling link key
+
+`SCHEDULING_LINK_KEY` derives the links that candidates open to see and, later, book an interview.
+It is required, even if nobody schedules one. It holds 32 random bytes encoded as base64url
+**without padding** (43 characters). Set the same value on every API instance. Generate it as the
+pipeline cursor key above, and keep it in the secret store of the deployment. Do not reuse another
+key's value.
+
+Rotating this key ends every open scheduling link. There is no previous-key setting: after a
+rotation, staff send or share each open link again.
+
+The link is never stored: the database, the logs, and the exports do not hold it. A staff share
+answers it once, and anyone who holds it can use it.
+
+The invitation email is delivered at least once: a send whose result is lost is repeated with the
+same idempotency key, which a provider that honours it uses to drop the second message. At most 5
+attempts are made for each send or resend.
+
+A correction of a candidate's email ends the links sent to the old address. It does not change a
+booked interview's calendar event, so the old address stays an attendee of that event until the
+interview is rescheduled or cancelled.
 
 ## Required by a feature
 
@@ -232,7 +255,8 @@ A database restored without its key cannot be started with another one for the r
 ## Upgrading an installation
 
 Before you start a version that requires them, set [`IDENTITY_DIGEST_KEY`](#identity-digest-key),
-[`PIPELINE_CURSOR_KEY`](#pipeline-cursor-key), [`OFFER_LINK_KEY`](#offer-link-key), and
+[`PIPELINE_CURSOR_KEY`](#pipeline-cursor-key), [`OFFER_LINK_KEY`](#offer-link-key),
+[`SCHEDULING_LINK_KEY`](#scheduling-link-key), and
 [`TALENT_SEARCH_CURSOR_KEY`](#talent-pool). An installation that lacks one of them does not start.
 See also the upgrade notes in [database.md](database.md).
 

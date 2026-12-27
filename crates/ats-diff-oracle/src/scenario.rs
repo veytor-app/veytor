@@ -537,6 +537,98 @@ async fn matching_and_talent_search(
 /// A screening session started on WhatsApp (ATS-008 S2): a Brazilian job, the messaging
 /// account, and a candidate with a phone. It comes last, because the opening is delivered in the
 /// background: nothing recorded depends on when.
+/// A scheduling link (ATS-012 S3), for a candidate without an email, so no invitation is sent
+/// while the run reads. No operation connects a calendar yet, so the owner's connection is
+/// written to the database.
+async fn scheduling_link(
+    run: &mut Run,
+    owner: As<'_>,
+    database_url: &str,
+    owner_id: &str,
+    engineering: &str,
+    job: &str,
+) {
+    let preferences = run
+        .call(
+            "the owner saves their scheduling preferences",
+            owner,
+            Method::PUT,
+            "/v1/me/scheduling-preferences",
+            Request::json(json!({
+                "time_zone": "Etc/UTC",
+                "weekly_hours": { "mon": [{ "start": "09:00", "end": "17:00" }] },
+            })),
+        )
+        .await;
+    assert_eq!(preferences.status, 200, "{}", preferences.body);
+    connect_calendar(database_url, owner_id).await;
+    let candidate = run
+        .call(
+            "the owner adds a candidate without an email",
+            owner,
+            Method::POST,
+            &format!("/v1/business-units/{engineering}/candidates"),
+            Request::json(json!({
+                "full_name": "Rui Costa",
+                "linkedin_url": "https://www.linkedin.com/in/rui-costa",
+            })),
+        )
+        .await;
+    assert_eq!(candidate.status, 201, "{}", candidate.body);
+    let application = run
+        .call(
+            "the owner adds that candidate to the job",
+            owner,
+            Method::POST,
+            &format!("{job}/applications"),
+            Request::json(json!({ "candidate_id": candidate.body["id"] })),
+        )
+        .await;
+    assert_eq!(application.status, 201, "{}", application.body);
+    let link = run
+        .call(
+            "the owner creates a scheduling link",
+            owner,
+            Method::POST,
+            &format!(
+                "/v1/business-units/{engineering}/applications/{}/scheduling-links",
+                id(&application.body["id"])
+            ),
+            Request::json(json!({
+                "interviewer_user_id": owner_id,
+                "title": "Technical interview",
+                "duration_minutes": 45,
+            })),
+        )
+        .await;
+    assert_eq!(link.status, 201, "{}", link.body);
+}
+
+async fn connect_calendar(database_url: &str, user_id: &str) {
+    use sqlx::Connection as _;
+    let mut connection = sqlx::PgConnection::connect(database_url)
+        .await
+        .expect("connect to the scenario database");
+    let mut tx = connection.begin().await.expect("begin");
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .expect("system access");
+    sqlx::query(
+        "INSERT INTO calendar_connections (id, organization_id, user_id, provider,
+             provider_account_id, refresh_token, granted_scopes, status, revision, token_version,
+             created_at, updated_at)
+         VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'google', 'parity', '\\x00', '{}',
+             'active', 1, 1, now(), now())",
+    )
+    .bind(ORGANIZATION_ID)
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await
+    .expect("connect the calendar");
+    tx.commit().await.expect("commit the connection");
+}
+
 async fn started_screening(run: &mut Run, owner: As<'_>, engineering: &str) {
     let jobs = format!("/v1/business-units/{engineering}/jobs");
     let created = run
@@ -2119,6 +2211,15 @@ pub async fn run(binary: &Binary, editions: Editions) -> String {
     )
     .await;
     started_screening(&mut run, owner, &engineering).await;
+    scheduling_link(
+        &mut run,
+        owner,
+        &binary.database_url,
+        &owner_id,
+        &engineering,
+        &job,
+    )
+    .await;
     // Last: it fills the job's opening.
     let accepted_offer = run
         .call(
