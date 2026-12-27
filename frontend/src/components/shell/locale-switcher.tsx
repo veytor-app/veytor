@@ -22,14 +22,15 @@ export function LocaleSwitcher() {
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
-          size="sm"
-          className="h-8 gap-2 px-2 font-normal"
+          size="icon"
           data-testid="locale-switcher"
           data-locale={current}
           aria-label={t("locale.switcherLabel", { locale: currentName })}
         >
-          <Languages size={16} strokeWidth={1.75} aria-hidden="true" />
-          <span lang={current}>{currentName}</span>
+          <Languages size={18} strokeWidth={1.75} aria-hidden="true" />
+          <span lang={current} className="sr-only">
+            {currentName}
+          </span>
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" data-testid="locale-menu">

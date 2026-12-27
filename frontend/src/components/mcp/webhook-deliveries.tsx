@@ -181,7 +181,7 @@ function Fact({ label, testId, children }: { label: string; testId: string; chil
   return (
     <div className="flex flex-wrap gap-x-1">
       <dt className="text-muted-foreground">{label}</dt>
-      <dd className="font-mono tabular-nums" data-testid={testId} {...USER_CONTENT}>
+      <dd className="tabular-nums" data-testid={testId} {...USER_CONTENT}>
         {children}
       </dd>
     </div>

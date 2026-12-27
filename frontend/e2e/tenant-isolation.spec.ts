@@ -15,6 +15,7 @@ import type { Page } from "@playwright/test";
 
 import { otherAccountFor } from "./support/accounts";
 import { type AppDriver, expect, test } from "./support/app-test";
+import { overviewRequests } from "./support/overview";
 import { OwnerApi, signInAs } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 
@@ -84,7 +85,7 @@ test.describe("Tenant isolation", () => {
         page.getByTestId("business-unit-members-table").locator('[data-access="organization"]').first(),
       ).toHaveText(app.t("businessUnit.members.organizationAccess"));
       await app.expectGlobalCriteria("businessUnit.title", {
-        apiRequests: [ownUrl, ownMembersUrl, apiUrl(app, "v1/users")],
+        apiRequests: [ownUrl, ownMembersUrl, apiUrl(app, "v1/users"), ...overviewRequests(app.monitor)],
       });
       await screenshot(page, `business-unit-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
 
@@ -99,7 +100,7 @@ test.describe("Tenant isolation", () => {
       // Nothing of the unit was asked for beyond the refused unit itself.
       expect(app.monitor.apiRequests()).not.toContain(apiUrl(app, `v1/business-units/${otherUnit}/members`));
       await app.expectGlobalCriteria("businessUnit.title", {
-        apiRequests: [ownUrl, ownMembersUrl, otherUrl, apiUrl(app, "v1/users")],
+        apiRequests: [ownUrl, ownMembersUrl, otherUrl, apiUrl(app, "v1/users"), ...overviewRequests(app.monitor)],
       });
       await screenshot(page, `business-unit-403-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
 
@@ -109,7 +110,7 @@ test.describe("Tenant isolation", () => {
       await expect(page.getByTestId("page-settings-business-units")).toHaveCount(0);
       expect(app.monitor.apiRequests()).not.toContain(apiUrl(app, "v1/business-units?include_archived=true"));
       await app.expectGlobalCriteria("nav.settingsBusinessUnits", {
-        apiRequests: [ownUrl, ownMembersUrl, otherUrl, apiUrl(app, "v1/users")],
+        apiRequests: [ownUrl, ownMembersUrl, otherUrl, apiUrl(app, "v1/users"), ...overviewRequests(app.monitor)],
       });
       await screenshot(page, `business-units-settings-403-${testInfo.project.name}.png`, (name) =>
         testInfo.outputPath(name),
@@ -205,7 +206,9 @@ test.describe("Tenant isolation", () => {
     await expect(page.getByTestId("page-business-unit")).toHaveCount(0);
     await expect(page.getByTestId("forbidden-page")).toHaveCount(0);
     expect(app.monitor.apiRequests()).not.toContain(apiUrl(app, `v1/business-units/${foreignUnit}/members`));
-    await app.expectGlobalCriteria("businessUnit.title", { apiRequests: [ownUrl, ownMembersUrl, foreignUrl] });
+    await app.expectGlobalCriteria("businessUnit.title", {
+      apiRequests: [ownUrl, ownMembersUrl, foreignUrl, ...overviewRequests(app.monitor)],
+    });
     await screenshot(page, `business-unit-404-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
 
     const missing = randomUUID();

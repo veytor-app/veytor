@@ -926,7 +926,7 @@ async fn export_admission_rejects_overload_and_recovers_after_failure_and_cancel
             .header("origin", common::ORIGIN)
             .header(
                 "cookie",
-                format!("__Host-talvoro_session={}", app.owner_session),
+                format!("__Host-veytor_session={}", app.owner_session),
             )
             .header("content-type", "application/json")
             .body(Body::from(body(pack).to_string()))
@@ -979,7 +979,7 @@ async fn a_finished_export_releases_the_connection_before_the_download_and_the_s
             .header("origin", common::ORIGIN)
             .header(
                 "cookie",
-                format!("__Host-talvoro_session={}", app.owner_session),
+                format!("__Host-veytor_session={}", app.owner_session),
             )
             .header("content-type", "application/json")
             .body(Body::from(body("dpo").to_string()))
@@ -1029,7 +1029,7 @@ fn dpo_request(app: &EnterpriseApp) -> Request<Body> {
         .header("origin", common::ORIGIN)
         .header(
             "cookie",
-            format!("__Host-talvoro_session={}", app.owner_session),
+            format!("__Host-veytor_session={}", app.owner_session),
         )
         .header("content-type", "application/json")
         .body(Body::from(body("dpo").to_string()))

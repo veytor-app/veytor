@@ -1,0 +1,5 @@
+# Header synonyms of the importer (migration importer spec §6.2): target, then header.
+tax_id	ssn
+tax_id	social security number
+phone	cell
+job	requisition

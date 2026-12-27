@@ -130,7 +130,7 @@ impl Fixture {
             .header("content-type", "message/rfc822");
         let builder = match who {
             Who::Session(token) => builder
-                .header("cookie", format!("__Host-talvoro_session={token}"))
+                .header("cookie", format!("__Host-veytor_session={token}"))
                 .header("origin", ORIGIN),
             Who::Key(key) => builder.header("authorization", format!("Bearer {key}")),
         };

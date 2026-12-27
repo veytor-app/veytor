@@ -1057,7 +1057,7 @@ pub enum AuditEvent {
         reason: &'static str,
     },
     SchedulingCancelled {
-        event_id: ScheduledEventId,
+        event_id: crate::ids::ScheduledEventId,
         /// `candidate`, `staff`, or `erasure`.
         by: &'static str,
     },

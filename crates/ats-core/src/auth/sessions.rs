@@ -1,7 +1,7 @@
 //! Server-side sessions (spec §7.3, ADR 0003 §3).
 //!
 //! A session token is 32 bytes from the operating system's random source, sent to the browser
-//! base64url-encoded (no padding) in the `__Host-talvoro_session` cookie. The `sessions` table
+//! base64url-encoded (no padding) in the `__Host-veytor_session` cookie. The `sessions` table
 //! stores only the token's SHA-256, looked up by indexed equality. [`resolve`] is the
 //! system-scope lookup of ADR 0003 §1: it runs before the tenant is known, writes nothing,
 //! checks the user is still active and the session has neither been revoked nor expired, and

@@ -21,7 +21,7 @@ export function ForbiddenContent() {
   return (
     <div data-testid="forbidden-page" className="flex flex-col gap-4">
       <PageHeader title={t("errors.forbidden.title")} />
-      <div className="bg-card flex items-start gap-3 rounded-md border p-4">
+      <div className="bg-card flex items-start gap-3 shadow-card rounded-xl border p-5">
         <ShieldAlert
           size={18}
           strokeWidth={1.75}
@@ -29,7 +29,7 @@ export function ForbiddenContent() {
           className="text-muted-foreground mt-0.5 shrink-0"
         />
         <div className="flex flex-col gap-1">
-          <p data-testid="forbidden-status" className="text-muted-foreground font-mono text-xs tabular-nums">
+          <p data-testid="forbidden-status" className="text-muted-foreground text-xs tabular-nums">
             {t("errors.forbidden.status")}
           </p>
           <p className="text-card-foreground text-sm">{t("errors.forbidden.description")}</p>

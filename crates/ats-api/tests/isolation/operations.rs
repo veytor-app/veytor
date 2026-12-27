@@ -914,15 +914,26 @@ fn scheduling_plans(
             format!("{root}/{pool}{action}")
         }
     };
-    let unit = readable_unit(own, caller)
-        .unwrap_or(own.units[0].id)
-        .to_string();
+    let unit_id = readable_unit(own, caller).unwrap_or(own.units[0].id);
+    let unit = unit_id.to_string();
     let mut plans: Vec<Plan> = foreign_ids(target)
         .into_iter()
         .map(|foreign| Plan::foreign(verb, uri(&foreign, target.interviewer_pool), body.clone()))
         .collect();
     if !suffix.is_empty() {
-        plans.push(Plan::foreign(
+        use ats_core::auth::permissions::{Permissions, UnitPermission};
+        let permission = if verb == "GET" {
+            UnitPermission::SchedulingRead
+        } else {
+            UnitPermission::SchedulingManage
+        };
+        let held =
+            Permissions::for_user(caller.role, &caller.memberships).has_in(unit_id, permission);
+        // A caller without the permission is refused with `403` before any lookup, whatever the
+        // pool (spec `interview-scheduling.md` §7.1 and S1 item 8): that request has to leak and
+        // change nothing, and cannot answer `404`.
+        let plan = if held { Plan::foreign } else { Plan::own };
+        plans.push(plan(
             verb,
             uri(&unit, target.interviewer_pool),
             body.clone(),
