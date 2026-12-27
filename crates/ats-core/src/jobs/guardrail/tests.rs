@@ -118,25 +118,30 @@ fn assert_offsets(content: &JobContent, report: &ComplianceReport) {
 /// Whether the normalized words of `excerpt` are exactly a phrase of `rule_id` in `language`,
 /// found through the same first-word lookup the guardrail uses
 /// ([`PackJobRules::phrases_starting_with`]), so a wildcard first word is checked the way a
-/// finding is found.
+/// finding is found. A zero-width space can join the words around it or separate them, so
+/// either reading may be the phrase.
 fn excerpt_is_a_phrase(excerpt: &str, rule_id: &str, language: JobLanguage) -> bool {
-    let words = matcher::words(excerpt);
-    let Some(first) = words.first() else {
-        return false;
-    };
     let sets: Vec<&crate::country_packs::job_rules::PackJobRules> = CountryPackRegistry::packs()
         .iter()
         .map(|pack| pack.job_rules())
         .chain([CountryPackRegistry::baseline_job_rules()])
         .collect();
-    sets.iter().any(|set| {
-        set.phrases_starting_with(language, &first.text)
-            .any(|phrase| {
-                phrase.rule_id == rule_id
-                    && matcher::word_token_count(&phrase.tokens) == words.len()
-                    && matcher::matches_at(&phrase.tokens, &words, 0)
+    [excerpt.to_owned(), excerpt.replace('\u{200B}', " ")]
+        .iter()
+        .any(|reading| {
+            let words = matcher::words(reading);
+            let Some(first) = words.first() else {
+                return false;
+            };
+            sets.iter().any(|set| {
+                set.phrases_starting_with(language, &first.text)
+                    .any(|phrase| {
+                        phrase.rule_id == rule_id
+                            && matcher::word_token_count(&phrase.tokens) == words.len()
+                            && matcher::matches_at(&phrase.tokens, &words, 0)
+                    })
             })
-    })
+        })
 }
 
 const PREFIX: &str = "About the rôle 😀.\n";

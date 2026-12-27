@@ -40,7 +40,8 @@ generic.sex.preference	\u{FF2D}\u{FF45}\u{FF4E} only.
 generic.sex.preference	\u{1D40C}\u{1D41E}\u{1D427} only.
 generic.age.limit	We hire applicants under \u{663}\u{665}.
 none	Must be at least \u{661}\u{668} years old.
-none	Men\u{200B}only is one word here.
+generic.sex.preference	Men\u{200B}only.
+none	Men\u{2060}only is one word here.
 # A city is public text too.
 generic.sex.preference	Denver - men only
 # Look-alike letters from another script, written as escapes (S2c): a Cyrillic e in "Men" and a Cyrillic o in "only" hide a block phrase. A wholly Cyrillic text is lawful text in one script and must not flag.

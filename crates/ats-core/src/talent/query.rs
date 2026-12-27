@@ -63,7 +63,8 @@ fn reduced(text: &str) -> String {
 /// [`canonical_text`] removes the white space controls vertical tab, form feed and next line,
 /// which joins the words around them, while the guardrail reads them as white space. A field
 /// that holds one is therefore read a second time with each of them replaced by a zero-width
-/// space, which the guardrail drops. Both are one UTF-16 unit, so offsets stay those of `text`.
+/// space, at which the guardrail joins or separates. Both are one UTF-16 unit, so offsets stay
+/// those of `text`.
 fn check(text: &str, country: CountryCode, pointer: &str) -> Vec<Finding> {
     let joined = text.replace(['\u{B}', '\u{C}', '\u{85}'], "\u{200B}");
     let mut readings = vec![text];
