@@ -423,7 +423,7 @@ pub async fn set_needs_reconnect(
         == 1)
 }
 
-/// Stores a rotated token, only while the row still holds the token that was used.
+/// Stores a rotated token, only while the row still holds the token that was used. Says whether it did.
 pub async fn rotate_token(
     tx: &mut TenantTx,
     id: CalendarConnectionId,
@@ -431,9 +431,9 @@ pub async fn rotate_token(
     token_version: i64,
     refresh_token: &[u8],
     now: Timestamp,
-) -> Result<(), DbError> {
+) -> Result<bool, DbError> {
     let organization_id = tx.organization_id();
-    sqlx::query(&tenant_sql(ROTATE_TOKEN))
+    let done = sqlx::query(&tenant_sql(ROTATE_TOKEN))
         .bind(organization_id.as_uuid())
         .bind(id.as_uuid())
         .bind(revision)
@@ -442,7 +442,7 @@ pub async fn rotate_token(
         .bind(micros(now))
         .execute(tx.conn())
         .await?;
-    Ok(())
+    Ok(done.rows_affected() > 0)
 }
 
 /// Whether any organization holds a connection to the account. A revocation at Google ends every
