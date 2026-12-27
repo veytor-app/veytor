@@ -5,10 +5,12 @@ mod common;
 #[path = "common/fast_apply.rs"]
 mod support;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use ats_api::app::{AppState, AuthConfig, LayerConfig};
 use ats_core::ai::Clock;
+use ats_core::extensions::pii::{FieldView, PiiField, PiiMasker, Viewer};
+use ats_core::ids::BusinessUnitId;
 use ats_core::imports::jobs::{self, INSPECT_QUEUE, ImportJob};
 use ats_core::storage::{
     ConfiguredStore, DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore, ObjectStore,
@@ -19,6 +21,7 @@ use axum::body::Body;
 use axum::http::Request;
 use jiff::SignedDuration;
 use serde_json::{Value, json};
+use std::time::Duration;
 
 use common::{AuthApp, ORIGIN, PEER, TestResponse, call, from_peer, send, session_for};
 
@@ -33,6 +36,8 @@ struct World {
     _files: tempfile::TempDir,
     owner: String,
     base: String,
+    /// The body of every Problem Details answer to `call`.
+    problems: Mutex<Vec<String>>,
 }
 
 impl World {
@@ -68,6 +73,7 @@ impl World {
             _files: files,
             owner,
             base,
+            problems: Mutex::default(),
         }
     }
 
@@ -78,6 +84,9 @@ impl World {
             response.headers["cache-control"], "private, no-store",
             "{method} {uri}"
         );
+        if !response.status.is_success() {
+            self.problems.lock().unwrap().push(response.text.clone());
+        }
         response
     }
 
@@ -248,6 +257,20 @@ async fn an_upload_is_inspected_mapped_and_cancelled() {
     w.dry_run().await;
     assert_eq!(w.batch(&id).await["status"], "previewed");
 
+    // The keys of the value maps are file values, so no pointer may go below the maps.
+    for (member, values) in [
+        ("job", json!({ "job": { "CANARYJOB": "x" } })),
+        ("stage", json!({ "stage": { "CANARYJOB": 1 } })),
+    ] {
+        let body = json!({ "fields": {}, "values": values });
+        let response = w.call("PUT", &put, Some(mapping(1, body))).await;
+        assert_eq!(response.status, 422, "{}", response.text);
+        assert_eq!(
+            response.json()["errors"][0]["pointer"],
+            format!("/mapping/values/{member}")
+        );
+    }
+
     // Another delimiter reads the file again, and maps nothing yet.
     let reread = w
         .call(
@@ -285,7 +308,7 @@ async fn an_upload_is_inspected_mapped_and_cancelled() {
     assert_eq!(deletions.len(), 1);
     assert!(deletions[0].contains("/imports/"));
 
-    // No file content in logs, audit rows or job payloads.
+    // No file content in Problem Details, logs, audit rows or job payloads.
     let payloads: Vec<String> = w
         .tasks(INSPECT_QUEUE)
         .await
@@ -295,7 +318,15 @@ async fn an_upload_is_inspected_mapped_and_cancelled() {
         .collect();
     assert!(!payloads.is_empty());
     let audit = snapshot(&w.app.pool, "audit_logs").await;
-    for text in payloads.iter().chain(&audit).chain([&logs.contents()]) {
+    let problems = w.problems.lock().unwrap().clone();
+    assert!(!problems.is_empty());
+    let logged = logs.contents();
+    for text in payloads
+        .iter()
+        .chain(&audit)
+        .chain(&problems)
+        .chain([&logged])
+    {
         assert!(!text.to_lowercase().contains("canary"), "{text}");
     }
 }
@@ -379,6 +410,132 @@ async fn the_sweep_fails_a_lost_job_and_expires_a_due_batch() {
     let batch = w.batch(&waiting).await;
     assert_eq!(batch["status"], "expired");
     assert!(batch["columns"].is_null());
+}
+
+#[tokio::test]
+async fn the_sweep_keeps_a_batch_that_was_mapped_again_after_it_was_listed() {
+    let w = World::new().await;
+    let id = w.uploaded(FILE.as_bytes()).await;
+    w.inspect().await;
+    let put = format!("/{id}/mapping");
+    let fields = json!({ "fields": { "full_name": 0, "email": 1 } });
+    w.call("PUT", &put, Some(mapping(0, fields.clone()))).await;
+    sqlx::query("DELETE FROM underway.task")
+        .execute(&w.app.pool)
+        .await
+        .unwrap();
+
+    // The sweep lists the batch as lost, and the user saves the mapping before its turn.
+    w.app.clock.advance(Duration::from_secs(20 * 60));
+    let again = w.call("PUT", &put, Some(mapping(1, fields))).await;
+    assert_eq!(again.status, 202, "{}", again.text);
+    let job: ImportJob =
+        serde_json::from_value(w.tasks(jobs::DRY_RUN_QUEUE).await.remove(0)).unwrap();
+    let ended = jobs::end_if_due(
+        &w.app.pool,
+        job.organization_id,
+        job.batch_id,
+        w.app.clock.now(),
+    )
+    .await
+    .unwrap();
+
+    assert!(!ended);
+    assert_eq!(w.batch(&id).await["status"], "validating");
+    assert!(snapshot(&w.app.pool, "object_deletions").await.is_empty());
+}
+
+#[tokio::test]
+async fn a_file_the_chosen_parser_refuses_fails_the_batch_and_drops_its_content() {
+    let w = World::new().await;
+    let fields = json!({ "full_name": 0, "email": 1 });
+    let id = w.previewed(FILE, fields).await;
+    let put = format!("/{id}/mapping");
+    let as_json = json!({ "format": "json", "fields": {} });
+    let response = w.call("PUT", &put, Some(mapping(1, as_json))).await;
+    assert_eq!(response.status, 202, "{}", response.text);
+    w.inspect().await;
+
+    let batch = w.batch(&id).await;
+    assert_eq!(batch["status"], "failed", "{batch}");
+    assert!(
+        batch["failure_code"].as_str().unwrap().starts_with("file."),
+        "{batch}"
+    );
+    assert!(batch["columns"].is_null(), "{batch}");
+    assert!(!batch["purged_at"].is_null(), "{batch}");
+    let rows = snapshot(&w.app.pool, "import_rows").await;
+    assert_eq!(rows.len(), 2);
+    assert!(!rows.concat().to_lowercase().contains("canary"), "{rows:?}");
+    let deletions = snapshot(&w.app.pool, "object_deletions").await;
+    assert_eq!(deletions.len(), 1);
+    assert!(deletions[0].contains("/imports/"));
+}
+
+#[derive(Debug)]
+struct HidesPhone;
+
+impl PiiMasker for HidesPhone {
+    fn mask(
+        &self,
+        _viewer: Viewer<'_>,
+        _business_unit: BusinessUnitId,
+        field: PiiField,
+        value: &str,
+    ) -> FieldView {
+        match field {
+            PiiField::Phone => FieldView::Masked,
+            _ => FieldView::Visible(value.to_owned()),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_holder_is_named_only_by_a_key_the_viewer_sees() {
+    let w = World::new().await;
+    let candidates = w.base.replace("/imports", "/candidates");
+    let mut held = Vec::new();
+    for body in [
+        json!({ "full_name": "Email Holder", "email": "a@example.com" }),
+        json!({ "full_name": "Phone Holder", "phone": "+5511912345678" }),
+    ] {
+        let response = call(&w.router, "POST", &candidates, &w.owner, Some(body)).await;
+        assert_eq!(response.status, 201, "{}", response.text);
+        held.push(response.json()["id"].as_str().unwrap().to_owned());
+    }
+    // Lines 2 and 3 collide with candidates, and lines 6 and 7 with earlier lines.
+    let file = "name,email,phone\n\
+        Both,a@example.com,+5511912345678\n\
+        Only Phone,new@example.com,+5511912345678\n\
+        Mail,line@example.com,\n\
+        Call,,+5511987654321\n\
+        Both Lines,line@example.com,+5511987654321\n\
+        Phone Line,other@example.com,+5511987654321\n";
+    let fields = json!({ "full_name": 0, "email": 1, "phone": 2 });
+    let id = w.previewed(file, fields).await;
+    let router = w.app.router_with_masker(Arc::new(HidesPhone));
+    let uri = format!("{}/{id}/rows?action=error", w.base);
+
+    let rows = call(&router, "GET", &uri, &w.owner, None).await;
+    assert_eq!(rows.status, 200, "{}", rows.text);
+    assert!(!rows.text.contains(&held[1]), "{}", rows.text);
+    let items = rows.json()["items"].clone();
+    let errors: Vec<&Value> = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| &item["errors"][0])
+        .collect();
+    assert_eq!(errors.len(), 4, "{items}");
+    assert_eq!(errors[0]["code"], "candidate.key_held");
+    assert_eq!(errors[0]["conflicts"].as_array().unwrap().len(), 1);
+    assert_eq!(errors[0]["conflicts"][0]["candidate_id"], held[0].as_str());
+    assert_eq!(errors[1]["code"], "candidate.phone_match_unconfirmed");
+    assert!(errors[1]["candidate_id"].is_null(), "{items}");
+    assert_eq!(errors[2]["code"], "candidate.key_held");
+    assert_eq!(errors[2]["conflicts"].as_array().unwrap().len(), 2);
+    assert_eq!(errors[3]["code"], "candidate.phone_match_unconfirmed");
+    assert_eq!(errors[3]["holder_line"], 5, "{items}");
 }
 
 #[tokio::test]
@@ -510,7 +667,7 @@ async fn a_committed_row_names_the_job_of_its_application_after_the_purge() {
     )
     .await;
     let unit = unit_path.rsplit('/').next().unwrap().parse().unwrap();
-    let unit = ats_core::ids::BusinessUnitId::from_uuid(unit);
+    let unit = BusinessUnitId::from_uuid(unit);
     // The helper's job is one of the United States.
     ats_core::testing::system_execute(
         &w.app.pool,

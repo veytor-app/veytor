@@ -28061,7 +28061,7 @@
             }
           }
         },
-        "summary": "Upload a file to import.\nThe unit's imports, newest first.\nOne import.\nThe distinct values of a column, to map jobs and stages.\nStore the mapping and compute a preview.\nCancel an import, or stop it while it commits.\nThe rows of the preview, by line, with what the commit did.\nThe errors as CSV, one record per error, in the caller's locale.\nConfirm the preview and import its rows.",
+        "summary": "Confirm the preview and import its rows.",
         "tags": [
           "imports"
         ],

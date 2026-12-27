@@ -511,14 +511,6 @@ pub struct ImportRowPage {
     pub next_cursor: Option<String>,
 }
 
-/// Upload a file to import.
-/// The unit's imports, newest first.
-/// One import.
-/// The distinct values of a column, to map jobs and stages.
-/// Store the mapping and compute a preview.
-/// Cancel an import, or stop it while it commits.
-/// The rows of the preview, by line, with what the commit did.
-/// The errors as CSV, one record per error, in the caller's locale.
 /// Confirm the preview and import its rows.
 #[utoipa::path(
     post, path = "/v1/business-units/{business_unit_id}/imports/{import_id}/commit", tag = "imports",
