@@ -1231,6 +1231,16 @@
     }
   },
   "candidates": {
+    "reviewWaiting": {
+      "notice_one": "{{count}} candidato tem um currículo aguardando revisão.",
+      "notice_other": "{{count}} candidatos têm um currículo aguardando revisão.",
+      "showOnly_one": "Mostrar só este",
+      "showOnly_other": "Mostrar só estes",
+      "showAll": "Mostrar todos os candidatos",
+      "mark_one": "Currículo aguardando revisão",
+      "mark_other": "Currículo aguardando revisão ({{count}})",
+      "none": "Nenhum currículo aguardando revisão."
+    },
     "empty": {
       "title": "Nenhum candidato ainda",
       "description": "As pessoas que se candidatarem ou forem adicionadas às suas vagas vão aparecer aqui."

@@ -6,6 +6,12 @@ message and posts it, unchanged, to the API. Veytor runs no mail server and call
 Every attached resume waits for a person's review. A message never creates an application: a
 reviewer's acceptance does.
 
+**Somebody must look at the Candidates page regularly.** Veytor sends no message about a resume
+that waits for review. Staff find waiting resumes there, in the business unit that received the
+message: a notice says how many candidates have one and can show only them, and each of their rows
+says **Resume waiting for review**. Open the candidate and accept or reject the file under
+**Documents**.
+
 ## 1. Settings
 
 | Variable | Default | Meaning |
