@@ -130,8 +130,8 @@ provider. `LLM_CREDENTIALS_FALLBACK` sets this:
 | `none` (default) | Nothing: its AI calls answer as not configured. |
 | `env` | The provider set by the variables below. It is meant for single-company self-hosting. |
 
-Any other value stops the startup. `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`, and `LLM_BASE_URL`
-serve organizations only with `env`.
+Any other value stops the startup. `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`, `LLM_BASE_URL`, and
+`LLM_EMBEDDING_MODEL` serve organizations only with `env`.
 
 `LLM_PROVIDER` is `openai-compatible`, `anthropic`, `gemini`, or `ollama`. The value `fake` is a
 test provider and is not for production.
@@ -140,6 +140,16 @@ test provider and is not for production.
 | :--- | :--- | :--- |
 | `LLM_MODEL` | `LLM_PROVIDER` is set | The model name. |
 | `LLM_API_KEY` | `LLM_PROVIDER` is `openai-compatible`, `anthropic`, or `gemini` | The API key of the provider. |
+| `LLM_EMBEDDING_MODEL` | Never: it is optional | The name of the provider's embedding model. |
+
+Without an embedding model, resumes are still read, but no application gets a match score, and
+talent search cannot rank by meaning. Anthropic offers no embeddings. The same holds for an
+organization's own configuration in **Settings > AI provider**, where the embedding model is
+optional too.
+
+After you change these variables, the applications of open jobs that wait for a score are queued
+by an hourly job, at 17 minutes past the hour. Until then they show as pending. A change in
+**Settings > AI provider** queues them at once.
 
 `LLM_BASE_URL` optionally replaces the provider's endpoint with another `http` or `https` URL.
 
@@ -216,8 +226,8 @@ so changing the key is a break-glass operation:
 - the digests of open portal links and sessions are discarded, which signs every candidate out;
 - `identity_key_check` must be cleared by the operator before the new key can start.
 
-Keep a backup of the key with the database backups. A database restored without its key cannot be
-started with another one for the reasons above.
+Keep a backup of the key too, [apart from the database backups](backup.md#what-belongs-to-one-backup).
+A database restored without its key cannot be started with another one for the reasons above.
 
 ## Upgrading an installation
 
@@ -374,7 +384,7 @@ identity digest, encryption, page-token, and provider keys.
 | :--- | :--- |
 | `SCREENING_PAGE_TOKEN_KEY` | 32 independent random bytes encoded in standard base64, for the tokens of the candidate's screening link and choice buttons. Unset: screening messaging is not configured. An invalid value is a startup configuration error. |
 | `SCREENING_REPLY_DAYS` | Days a candidate has to reply before the session expires: 1 to 30, default 7. |
-| `SCREENING_TURN_DEBOUNCE_SECONDS` | Seconds the next question waits for further messages of the same answer: 0 to 60, default 10. |
+| `SCREENING_TURN_DEBOUNCE_SECONDS` | Seconds Veytor waits at least for further messages of the same answer: 0 to 60, default 10. In 1.0.0 the next question can take [up to about a minute more](messaging.md#what-to-expect-in-100). |
 
 The WhatsApp channel and its settings `WHATSAPP_GRAPH_BASE_URL` and `WHATSAPP_MEDIA_HOSTS` are on [Screening over WhatsApp](messaging.md).
 
@@ -386,17 +396,22 @@ profile has an embedding only when an LLM provider with embeddings is configured
 
 - **Backfill.** The first start of a version that changes how profiles are built rebuilds them in
   batches, once per organization.
-- **Daily repair.** At 03:30 UTC, the workers refresh the profiles that have no embedding of the
-  current provider configuration, oldest first and at most `TALENT_REPAIR_BATCH` (default 2,000)
-  for each organization, and purge those whose consent ended. The refreshes start after the
-  organization's backfill has finished.
+- **Daily repair.** At 03:30 UTC, the workers refresh the profiles that an earlier version built
+  or that have no embedding of the current provider configuration, oldest first and at most
+  `TALENT_REPAIR_BATCH` (default 2,000) for each organization, and purge those whose consent ended.
+  The refreshes start after the organization's backfill has finished. When the first backfill
+  starts in the daily sweep, that day's repair starts no refresh, because the backfill refreshes
+  every one of them; it still purges and cleans up. A refresh that fails during the backfill waits
+  for the next daily repair.
 - **Pace.** With an embedding provider, the backfill and the repair together start at most half of
   `LLM_RATE_PER_MINUTE` (at least 1) refreshes a minute for each organization. The rest of the
   limit stays free for resume parsing and scoring. With the default of 60, 2,000 refreshes take
   about 67 minutes. One repair starts no more than fit in a day at this pace. A consent change or
   a new parsed resume is not paced.
 - **Rate limit.** A refresh that the rate limit refuses runs again after the current minute, plus
-  a random delay of up to 60 seconds.
+  a random delay of up to 60 seconds. The largest delay doubles with each further refusal, up to
+  one hour. The eighth refusal of one chain ends it, and the daily repair takes the candidate up
+  again. These retries are not part of the pace above.
 
 **What a search sends to the LLM provider.** When a provider with embeddings is configured, the
 text of a search is sent to it. A text with an email address, a phone number, a LinkedIn profile

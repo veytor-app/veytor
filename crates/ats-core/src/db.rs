@@ -33,6 +33,14 @@ pub enum DbError {
     /// The database has an applied migration that differs from (or is missing in) the embedded set.
     #[error("applied migration {version} does not match the embedded migrations")]
     Diverged { version: i64 },
+    /// The database has an applied migration that this build does not embed: a newer version has
+    /// updated it, and an older build would ignore the rules that update brought.
+    #[error(
+        "the database has migration {version}, which this version of Veytor does not know, so a \
+         newer version has updated it; start that version, or restore the backup taken before \
+         the update"
+    )]
+    NewerDatabase { version: i64 },
     /// A statement passed the transaction budget a portal transaction set (SQLSTATE `57014`).
     /// The transaction is rolled back and wrote nothing; the request may be retried.
     #[error("the transaction budget was exceeded")]
@@ -160,6 +168,26 @@ pub async fn first_unapplied_version(pool: &PgPool) -> Result<Option<i64>, DbErr
     Ok(embedded_versions().find(|version| !applied.contains(version)))
 }
 
+/// The oldest successfully applied migration that is not embedded, or `None` when there is none,
+/// also on a database that was never migrated. Read-only, so it runs before [`migrate`] and as a
+/// role that cannot create anything.
+pub async fn first_unknown_applied_version(pool: &PgPool) -> Result<Option<i64>, DbError> {
+    let exists: bool =
+        sqlx::query_scalar("SELECT to_regclass('public._sqlx_migrations') IS NOT NULL")
+            .fetch_one(pool)
+            .await?;
+    if !exists {
+        return Ok(None);
+    }
+    let embedded: Vec<i64> = embedded_versions().collect();
+    Ok(sqlx::query_scalar(
+        "SELECT min(version) FROM public._sqlx_migrations WHERE success AND version <> ALL($1)",
+    )
+    .bind(embedded)
+    .fetch_one(pool)
+    .await?)
+}
+
 /// Underway keeps finished tasks for their time to live (14 days), and none of its indexes leads
 /// with the state. This one keeps the queue's reads to the live tasks, in the order of the dequeue.
 /// The stage-entry producer reads it too, to reach the task it has just inserted. Created here,
@@ -174,12 +202,22 @@ const QUEUE_INDEX: &str = "DO $$ BEGIN
      END $$;";
 
 /// A re-score fan-out writes no child for an application whose child was never started (ADR 0011
-/// section 5). This finds that child by the first part of its concurrency key, the application.
+/// section 5). This finds that child by one key of its queue and the first part of its concurrency
+/// key, the application.
+///
+/// The state is part of the key, and a lookup compares the key alone. It then implies the predicate
+/// of no other partial index, so stale statistics cannot make PostgreSQL walk the waiting tasks of
+/// a queue for each application. It replaces `veytor_task_unstarted_idx`, dropped once it exists.
 const UNSTARTED_INDEX: &str = "DO $$ BEGIN
-       IF to_regclass('underway.veytor_task_unstarted_idx') IS NULL THEN
-         CREATE INDEX veytor_task_unstarted_idx
-           ON underway.task (task_queue_name, split_part(concurrency_key, ':', 1))
-           WHERE state = 'pending' AND last_attempt_at IS NULL AND concurrency_key IS NOT NULL;
+       IF to_regclass('underway.veytor_task_unstarted_key_idx') IS NULL THEN
+         CREATE INDEX veytor_task_unstarted_key_idx
+           ON underway.task ((CASE WHEN state = 'pending' AND last_attempt_at IS NULL
+                 THEN task_queue_name || ':' || split_part(concurrency_key, ':', 1) END))
+           WHERE (CASE WHEN state = 'pending' AND last_attempt_at IS NULL
+                 THEN task_queue_name || ':' || split_part(concurrency_key, ':', 1) END) IS NOT NULL;
+       END IF;
+       IF to_regclass('underway.veytor_task_unstarted_idx') IS NOT NULL THEN
+         DROP INDEX underway.veytor_task_unstarted_idx;
        END IF;
      END $$;";
 

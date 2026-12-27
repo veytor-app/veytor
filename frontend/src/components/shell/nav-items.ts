@@ -7,8 +7,6 @@ import {
   ChartColumn,
   Cpu,
   FileSignature,
-  FileText,
-  Inbox,
   KanbanSquare,
   KeyRound,
   LayoutGrid,
@@ -37,8 +35,6 @@ type NavLabelKey = `nav.${
   | "interviews"
   | "offers"
   | "analytics"
-  | "inbox"
-  | "documents"
   | "referrals"
   | "settings"
   | "settingsTeam"
@@ -71,7 +67,7 @@ export type NavItem = {
 /** The dashboards: `analytics.read` in any unit, or `privacy.read` for the privacy dashboard (spec §7.1). */
 export const ANALYTICS_ACCESS: PageAccess = { anyUnit: "analytics.read", orOrg: "privacy.read" };
 
-/** Workspace routes, in sidebar order (spec section 4). Overview, Inbox, and Documents need no permission yet. */
+/** Workspace routes, in sidebar order (spec section 4). The Overview needs no permission. */
 export const WORKSPACE_NAV: readonly NavItem[] = [
   { labelKey: "nav.overview", to: "/", testId: "nav-overview", icon: LayoutGrid },
   { labelKey: "nav.jobs", to: "/jobs", testId: "nav-jobs", icon: Briefcase, access: { unit: "jobs.read" } },
@@ -105,8 +101,6 @@ export const WORKSPACE_NAV: readonly NavItem[] = [
   },
   { labelKey: "nav.offers", to: "/offers", testId: "nav-offers", icon: FileSignature, access: OFFERS_PAGE_ACCESS },
   { labelKey: "nav.analytics", to: "/analytics", testId: "nav-analytics", icon: ChartColumn, access: ANALYTICS_ACCESS },
-  { labelKey: "nav.inbox", to: "/inbox", testId: "nav-inbox", icon: Inbox },
-  { labelKey: "nav.documents", to: "/documents", testId: "nav-documents", icon: FileText },
   {
     labelKey: "nav.referrals",
     to: "/referrals",

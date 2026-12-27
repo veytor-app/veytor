@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -12,13 +13,15 @@ use ats_core::ai::{
 };
 use ats_core::country_packs::Purpose;
 use ats_core::fit::{
-    Citation, ExplanationDimension, ExplanationEvidence, ExplanationItem, ExplanationOutcome,
-    ExplanationPolarity, NewExplanation, StoreResult, current_explanation_input, store_explanation,
+    Citation, CurrentInput, ExplanationDimension, ExplanationEvidence, ExplanationItem,
+    ExplanationOutcome, ExplanationPolarity, NewExplanation, StoreResult,
+    current_explanation_input, store_explanation,
 };
 use ats_core::identity::{CodeMessage, RecordingCodeChannel};
 use ats_core::ids::{CandidateId, UserId};
 use ats_core::privacy::consents::ConsentAction;
 use ats_core::secret::Secret;
+use ats_core::tenancy::TenantTx;
 use ats_core::testing;
 use ats_core::testing::ai_feature::{append_consent, try_insert_ai_audit_row};
 use axum::Router;
@@ -256,7 +259,7 @@ impl Fixture {
                 criterion_id: self.criterion,
                 dimension: ExplanationDimension::SkillRelevance,
                 polarity: ExplanationPolarity::Supporting,
-                statement: format!("{CANARY} statement"),
+                statement: format!("{CANARY} statement of {}", self.application),
                 evidence: ExplanationEvidence::Verified,
                 citation: Some(Citation::Resume {
                     page: 1,
@@ -280,20 +283,7 @@ impl Fixture {
             },
         ];
         let mut tx = testing::tenant_tx(&self.app.pool, self.org.id).await;
-        let support = resolver("fake-embed")
-            .embedding_support(&mut tx, false)
-            .await
-            .unwrap();
-        let input = current_explanation_input(
-            &mut tx,
-            &testing::digest_keys(),
-            &support,
-            self.org.unit,
-            self.application,
-        )
-        .await
-        .unwrap()
-        .expect("a current input");
+        let input = self.current_input(&mut tx).await;
         let stored = store_explanation(
             &mut tx,
             self.org.unit,
@@ -314,6 +304,81 @@ impl Fixture {
         .unwrap();
         assert_eq!(stored, StoreResult::Stored);
         tx.commit().await.unwrap();
+    }
+
+    /// Another application of the candidate, to a job that shows explanations, with a parsed
+    /// resume. It becomes the one `store` and `resume` work on.
+    async fn apply(&mut self) -> Uuid {
+        let inserted = testing::pipeline::insert_application(
+            &self.app.pool,
+            self.org.id,
+            self.org.unit,
+            self.candidate,
+            UserId::from_uuid(self.org.owner.as_uuid()),
+            self.app.clock.now(),
+        )
+        .await;
+        (self.application, self.job) = (inserted.application_id, inserted.job_id);
+        self.sql(&format!(
+            "UPDATE jobs SET status = 'open', opened_at = now(), title = 'Rust Engineer',
+                 description = 'Builds services', candidate_explanation_visible = true,
+                 requirements_json = (SELECT requirements_json FROM jobs
+                     WHERE requirements_json::text LIKE '%{}%' LIMIT 1)
+             WHERE id = '{}'",
+            self.criterion, self.job
+        ))
+        .await;
+        self.resume("Built services in Rust").await;
+        self.application
+    }
+
+    /// Stores a failed explanation of the application's current input.
+    async fn store_failed(&self) {
+        let mut tx = testing::tenant_tx(&self.app.pool, self.org.id).await;
+        let input = self.current_input(&mut tx).await;
+        let stored = store_explanation(
+            &mut tx,
+            self.org.unit,
+            &NewExplanation {
+                application_id: self.application,
+                input_hash: input.input_hash,
+                resume_parse_id: input.resume_parse_id,
+                outcome: ExplanationOutcome::Failed {
+                    failure_code: "provider_error",
+                },
+            },
+            self.app.clock.now(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(stored, StoreResult::Stored);
+        tx.commit().await.unwrap();
+    }
+
+    async fn current_input(&self, tx: &mut TenantTx) -> CurrentInput {
+        let support = resolver("fake-embed")
+            .embedding_support(tx, false)
+            .await
+            .unwrap();
+        current_explanation_input(
+            tx,
+            &testing::digest_keys(),
+            &support,
+            self.org.unit,
+            self.application,
+        )
+        .await
+        .unwrap()
+        .expect("a current input")
+    }
+
+    /// The statements one read of the list runs.
+    async fn statements_of_a_read(&self, cookie: &str) -> (u64, Value) {
+        let start = STATEMENTS.get();
+        let response = self.read(cookie).await;
+        let ran = STATEMENTS.get() - start;
+        assert_eq!(response.status, 200, "{}", response.text);
+        (ran, response.json())
     }
 
     /// An email link session, opened now.
@@ -433,6 +498,49 @@ impl Fixture {
         assert_eq!(verified.status, 200, "{}", verified.text);
         verified.portal_cookie()
     }
+}
+
+thread_local! {
+    /// The statements this test's thread has run (a test runs on one thread).
+    static STATEMENTS: Cell<u64> = const { Cell::new(0) };
+}
+
+struct StatementCounter;
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for StatementCounter {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        if event.metadata().target() == "sqlx::query" {
+            STATEMENTS.set(STATEMENTS.get() + 1);
+        }
+    }
+}
+
+/// Counts every statement sqlx runs, whichever module wrote it.
+fn count_statements() {
+    use tracing_subscriber::Layer as _;
+    use tracing_subscriber::layer::SubscriberExt as _;
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let counter = StatementCounter.with_filter(
+            tracing_subscriber::filter::Targets::new()
+                .with_target("sqlx::query", tracing::Level::DEBUG),
+        );
+        tracing::subscriber::set_global_default(tracing_subscriber::registry().with(counter))
+            .expect("one global subscriber");
+    });
+}
+
+/// The statement of the evaluation shown for `application`, or `None` without one.
+fn statement_of(list: &Value, application: Uuid) -> Option<String> {
+    let item = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == application.to_string())
+        .unwrap_or_else(|| panic!("no application {application}: {list}"));
+    item["evaluation"]["criteria"][0]["statement"]
+        .as_str()
+        .map(str::to_owned)
 }
 
 /// The one row has no evaluation, and nothing was left out.
@@ -778,4 +886,79 @@ async fn the_visibility_setting_hides_and_shows_the_stored_explanation() {
         testing::snapshot(&f.app.pool, "fit_explanations").await,
         explanations
     );
+}
+
+#[tokio::test]
+async fn the_list_runs_the_same_statements_however_many_applications_it_explains() {
+    count_statements();
+    let mut f = fixture().await;
+    f.apply().await;
+    f.store().await;
+    let cookie = f.link().await;
+    // The first read of a session may write its activity.
+    f.read(&cookie).await;
+    let (of_two, list) = f.statements_of_a_read(&cookie).await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 2, "{list}");
+    for _ in 2..10 {
+        f.apply().await;
+        f.store().await;
+    }
+    let (of_ten, list) = f.statements_of_a_read(&cookie).await;
+    let items = list["items"].as_array().unwrap();
+    assert_eq!(items.len(), 10, "{list}");
+    assert!(
+        items.iter().all(|item| item["evaluation"].is_object()),
+        "{list}"
+    );
+    assert!(of_two > 0);
+    assert_eq!(of_ten, of_two);
+}
+
+#[tokio::test]
+async fn each_application_gets_its_own_current_explanation_or_none() {
+    let mut f = unexplained().await;
+    let earlier_grant = f.application;
+    f.store().await;
+    f.consent(ConsentAction::Withdrawn).await;
+    f.consent(ConsentAction::Granted).await;
+    let current = f.apply().await;
+    f.store().await;
+    let another = f.apply().await;
+    f.store().await;
+    let stale = f.apply().await;
+    f.store().await;
+    f.sql(&format!(
+        "UPDATE jobs SET description = 'Runs services' WHERE id = '{}'",
+        f.job
+    ))
+    .await;
+    let failed = f.apply().await;
+    f.store_failed().await;
+    let hidden = f.apply().await;
+    f.store().await;
+    f.sql(&format!(
+        "UPDATE jobs SET candidate_explanation_visible = false WHERE id = '{}'",
+        f.job
+    ))
+    .await;
+
+    let list = f.list().await;
+
+    for application in [current, another] {
+        assert_eq!(
+            statement_of(&list, application),
+            Some(format!("{CANARY} statement of {application}")),
+            "{list}"
+        );
+    }
+    for application in [earlier_grant, stale, failed, hidden] {
+        assert_eq!(statement_of(&list, application), None, "{list}");
+    }
+    assert_eq!(list["status"], "complete", "{list}");
+
+    f.correct_email("ana.souza@example.com").await;
+    let list = f.list().await;
+    assert!(!list.to_string().contains(CANARY), "{list}");
+    // The four succeeded explanations of applications that show them.
+    assert_eq!(list["omitted"][0]["count"], 4, "{list}");
 }

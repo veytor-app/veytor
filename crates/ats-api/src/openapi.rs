@@ -34,8 +34,8 @@ use crate::routes::{
     jobs, license, llm_credentials, match_settings, mcp_keys, messaging_accounts, offer_page,
     offers, organization, password_reset, phone_enrollment, pipeline, portal, portal_applications,
     portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, referral_links,
-    resumes, roles, scorecards, screening_questions, screening_sessions, screening_webhooks, sso,
-    staff_intake, submission_erasure, talent_pool, users, webhooks,
+    resumes, roles, scorecards, screening_page, screening_questions, screening_sessions,
+    screening_webhooks, sso, staff_intake, submission_erasure, talent_pool, users, webhooks,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -44,7 +44,7 @@ use crate::routes::{
 #[openapi(
     info(
         title = "Veytor API",
-        version = "0.1.0",
+        version = "1.0.0",
         description = "The Veytor HTTP API. Every error response is RFC 7807 Problem Details \
                        (`application/problem+json`).",
         license(name = "AGPL-3.0-only", identifier = "AGPL-3.0-only"),
@@ -347,6 +347,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
             screening_questions::get_screening_questions,
             screening_questions::put_screening_questions
         ))
+        .routes(routes!(screening_page::get_current_screening))
         .routes(routes!(screening_sessions::list_screening_channels))
         .routes(routes!(
             screening_sessions::start_screening,

@@ -620,7 +620,9 @@ export interface paths {
         /**
          * Archive a business unit.
          * @description Needs `business_units.manage`. Archived units are hidden from the switcher and refuse new
-         *     memberships; their data is kept. Archiving an archived unit changes nothing.
+         *     memberships; their data is kept. The unit's open jobs and career site go offline, no job's
+         *     status changes, and pending applications can no longer be confirmed while the unit is
+         *     archived. Archiving an archived unit changes nothing.
          */
         post: operations["archiveBusinessUnit"];
         delete?: never;
@@ -2105,7 +2107,8 @@ export interface paths {
         put?: never;
         /**
          * Unarchive a business unit.
-         * @description Needs `business_units.manage`. Unarchiving an active unit changes nothing.
+         * @description Needs `business_units.manage`. The unit's open jobs and career site come back online, and no
+         *     job's status changes. Unarchiving an active unit changes nothing.
          */
         post: operations["unarchiveBusinessUnit"];
         delete?: never;
@@ -3589,6 +3592,23 @@ export interface paths {
          *     `enterprise`. Needs `roles.read`.
          */
         get: operations["getRoleMatrix"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/screening/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description What the screening link of a message shows: the privacy notices, the recorded choice, and whether the screening is open. Public and read only. A link stays readable after its screening has ended. */
+        get: operations["getCurrentScreening"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5465,6 +5485,23 @@ export interface components {
             weight: number;
         };
         CurrentOffer: components["schemas"]["OfferState"] | components["schemas"]["ExpiredOfferState"];
+        /** @description What the holder of a screening link reads. It names no candidate, question, or ID. */
+        CurrentScreening: {
+            /** @description `pending`, `granted`, or `declined`. */
+            ai_review: string;
+            /** @description `number_unverified`, when a choice of AI review could not be recorded. */
+            ai_review_refusal: string | null;
+            channel: string;
+            job_title: string;
+            /** @description `en-US` or `pt-BR`. */
+            locale: string;
+            notices: components["schemas"]["ScreeningPageNotice"][];
+            /** @description False once the screening has ended. */
+            open: boolean;
+            organization_name: string;
+            privacy_contact_email: string | null;
+            privacy_portal_url: string;
+        };
         DeadlineAdherence: {
             kind: string;
             /** Format: int64 */
@@ -8658,6 +8695,15 @@ export interface components {
             id?: string | null;
             /** @description What a good answer contains, 1 to 200 characters. */
             text: string;
+        };
+        /** @description A notice on the candidate's screening page. */
+        ScreeningPageNotice: {
+            /** @description `privacy`, `ai_scoring`, or `interview_recording`. */
+            kind: string;
+            /** @description Markdown, in the session's locale. */
+            text: string;
+            /** Format: int32 */
+            version: number;
         };
         /** @description One screening question. */
         ScreeningQuestionBody: {
@@ -16354,7 +16400,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Job-state-conflict: the job is not open. */
+            /** @description Job-state-conflict: the job is not open, or its business unit is archived. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -24657,6 +24703,69 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getCurrentScreening: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description `Screening <token>`, from the link. */
+                Authorization: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page of the link's screening. */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CurrentScreening"];
+                };
+            };
+            /** @description Invalid-token: one body for every refusal. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate limited. */
+            429: {
+                headers: {
+                    /** @description When the client may retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable: service unavailable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

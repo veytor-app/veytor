@@ -9,17 +9,7 @@ import { FRONTEND_ROOT, listFiles, readSource } from "./source-files";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const ROUTE_NAMESPACES = [
-  "overview",
-  "jobs",
-  "candidates",
-  "pipeline",
-  "interviews",
-  "inbox",
-  "documents",
-  "referrals",
-  "settings",
-];
+const ROUTE_NAMESPACES = ["overview", "jobs", "candidates", "pipeline", "interviews", "referrals", "settings"];
 const NAMESPACES = [
   "common",
   "nav",
@@ -29,6 +19,7 @@ const NAMESPACES = [
   "auth",
   "privacy",
   "offerPage",
+  "screeningPage",
   "errors",
   "offers",
   "locale",
@@ -38,7 +29,7 @@ const NAMESPACES = [
 ];
 
 /** Route shells and their empty-state key prefixes (spec section 4, AC-R1). */
-const EMPTY_STATE_PREFIXES = ["overview", "jobs", "candidates", "pipeline", "interviews", "inbox", "documents"];
+const EMPTY_STATE_PREFIXES = ["overview", "jobs", "candidates", "pipeline", "interviews"];
 
 /** The ISO 3166-1 codes the API knows (`GET /v1/countries`), from the committed Country Pack data. */
 const COUNTRY_CODES = readFileSync(

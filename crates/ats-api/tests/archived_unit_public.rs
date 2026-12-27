@@ -5,10 +5,12 @@ mod common;
 #[path = "common/fast_apply.rs"]
 mod support;
 
-use ats_core::ids::BusinessUnitId;
+use ats_core::ai::Clock;
+use ats_core::ids::{BusinessUnitId, CandidateId};
 use ats_core::testing;
 use serde_json::{Value, json};
 
+use common::portal::{create_candidate, insert_portal_session, portal_request};
 use common::{PEER, TestResponse, call};
 use support::*;
 
@@ -265,4 +267,96 @@ async fn a_code_entered_after_the_archive_answers_a_closed_job() {
 
     assert_closed(&refused);
     assert_eq!(f.count("candidates").await, 0);
+}
+
+/// The one submission waiting under the email that `cookie` proves, and its confirmation path.
+async fn confirmation_path(f: &Fixture, cookie: &str) -> String {
+    let submissions = "/v1/portal/application-submissions";
+    let listed = portal(f, "GET", submissions, cookie).await;
+    assert_eq!(listed.status, 200, "{}", listed.text);
+    let id = listed.json()["items"][0]["id"].as_str().unwrap().to_owned();
+    format!("{submissions}/{id}/confirmation")
+}
+
+async fn portal(f: &Fixture, method: &str, path: &str, cookie: &str) -> TestResponse {
+    let mut request = portal_request(method, path, None, None, PEER);
+    request
+        .headers_mut()
+        .insert("cookie", cookie.parse().unwrap());
+    common::send(&f.router, request).await
+}
+
+/// The cookie of the confirmation session that the emailed link opens.
+async fn open_email_link(f: &Fixture) -> String {
+    let token = json!({ "token": f.queued_token().await });
+    let request = portal_request(
+        "POST",
+        "/v1/portal/application-confirmations",
+        None,
+        Some(&token),
+        PEER,
+    );
+    let opened = common::send(&f.router, request).await;
+    assert_eq!(opened.status, 200, "{}", opened.text);
+    opened.set_cookie().split(';').next().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn an_email_link_confirmation_after_the_archive_answers_a_closed_job() {
+    let (f, a, _) = two_units().await;
+    assert_eq!(f.apply(&f.input().await).await.status, 202);
+    let cookie = open_email_link(&f).await;
+    let confirmation = confirmation_path(&f, &cookie).await;
+    set_archived(&f, &a, true).await;
+
+    let refused = portal(&f, "POST", &confirmation, &cookie).await;
+
+    assert_closed(&refused);
+    assert_eq!(f.count("candidates").await, 0);
+    assert_eq!(f.count("applications").await, 0);
+}
+
+#[tokio::test]
+async fn a_portal_session_confirmation_after_the_archive_answers_a_closed_job() {
+    let (f, a, _) = two_units().await;
+    let unit = BusinessUnitId::from_uuid(a.id.parse().unwrap());
+    let holder = json!({ "full_name": "Kate Applicant", "email": "kate@example.com" });
+    let created = create_candidate(&f.app, &f.owner, unit, holder).await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    let candidate = CandidateId::from_uuid(created.json()["id"].as_str().unwrap().parse().unwrap());
+    assert_eq!(f.apply(&f.input().await).await.status, 202);
+    let (_, token) = insert_portal_session(
+        &f.app.pool,
+        f.organization,
+        unit,
+        candidate,
+        "evidence@example.com",
+        f.app.clock.now(),
+    )
+    .await;
+    let cookie = format!("{}={}", common::portal::PORTAL_COOKIE, token.cookie_value());
+    let confirmation = confirmation_path(&f, &cookie).await;
+    set_archived(&f, &a, true).await;
+
+    let refused = portal(&f, "POST", &confirmation, &cookie).await;
+
+    assert_closed(&refused);
+    assert_eq!(f.count("candidates").await, 1);
+    assert_eq!(f.count("applications").await, 0);
+}
+
+#[tokio::test]
+async fn an_application_is_confirmed_again_once_its_unit_is_unarchived() {
+    let (f, a, _) = two_units().await;
+    set_archived(&f, &a, true).await;
+    set_archived(&f, &a, false).await;
+    assert_eq!(f.apply(&f.input().await).await.status, 202);
+    let cookie = open_email_link(&f).await;
+    let confirmation = confirmation_path(&f, &cookie).await;
+
+    let confirmed = portal(&f, "POST", &confirmation, &cookie).await;
+
+    assert_eq!(confirmed.status, 200, "{}", confirmed.text);
+    assert_eq!(f.count("candidates").await, 1);
+    assert_eq!(f.count("applications").await, 1);
 }

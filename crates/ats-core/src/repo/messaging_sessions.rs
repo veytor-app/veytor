@@ -1350,6 +1350,50 @@ ORDER BY updated_at, id LIMIT $3";
         .await?)
 }
 
+/// System scope: the organization of one session, and nothing else about it.
+pub(crate) async fn organization_of(pool: &PgPool, session: Uuid) -> Result<Option<Uuid>, DbError> {
+    const ORGANIZATION: &str = "SELECT organization_id FROM messaging_sessions WHERE id = $1";
+    let mut tx = SystemTx::begin(pool).await?;
+    record_query(ORGANIZATION);
+    let organization = sqlx::query_scalar(ORGANIZATION)
+        .bind(session)
+        .fetch_optional(tx.conn())
+        .await?;
+    tx.commit().await?;
+    Ok(organization)
+}
+
+/// What the candidate's page reads of a session.
+#[derive(sqlx::FromRow)]
+pub(crate) struct PageRow {
+    pub business_unit_id: Uuid,
+    pub job_id: Uuid,
+    pub channel: String,
+    pub status: String,
+    pub end_reason: Option<String>,
+    pub recipient_unverified: bool,
+    pub anonymized: bool,
+    pub locale: String,
+    pub ai_review: String,
+    pub ai_review_refusal: Option<String>,
+}
+
+pub(crate) async fn page(tx: &mut TenantTx, session: Uuid) -> Result<Option<PageRow>, DbError> {
+    // One statement: the session and its candidate are of one snapshot.
+    const PAGE: &str = "SELECT s.business_unit_id, s.job_id, s.channel, s.status, s.end_reason,
+    s.recipient_unverified_at IS NOT NULL AS recipient_unverified,
+    c.anonymized_at IS NOT NULL AS anonymized, s.locale, s.ai_review, s.ai_review_refusal
+FROM messaging_sessions s
+JOIN candidates c ON (c.organization_id, c.business_unit_id, c.id) =
+    (s.organization_id, s.business_unit_id, s.candidate_id)
+WHERE /*tenant*/s.organization_id = $1 AND s.id = $2";
+    Ok(sqlx::query_as(&tenant_sql(PAGE))
+        .bind(tx.organization_id().as_uuid())
+        .bind(session)
+        .fetch_optional(tx.conn())
+        .await?)
+}
+
 /// System scope: the organizations with an open session or a deliverable message, in ID order.
 pub(crate) async fn organizations_with_open_work(pool: &PgPool) -> Result<Vec<Uuid>, DbError> {
     let mut tx = SystemTx::begin(pool).await?;

@@ -18,9 +18,9 @@ use crate::candidates::identity::DigestKeys;
 use crate::country_packs::privacy::{NoticeLocale, Purpose};
 use crate::db::DbError;
 use crate::email::{EmailSender, OutboundEmail};
-use crate::fast_apply::PendingConsent;
 use crate::fast_apply::email::{self, ConfirmationEmail};
-use crate::ids::{ApplicationSubmissionId, OrganizationId};
+use crate::fast_apply::{PendingConsent, takes_applications};
+use crate::ids::{ApplicationSubmissionId, BusinessUnitId, JobId, OrganizationId};
 use crate::repo::{micros, tenant_sql};
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
@@ -219,7 +219,7 @@ impl ConfirmationMail {
     }
 
     /// Locks the submission, the mail row, and the link, and builds the message while all
-    /// three are still eligible.
+    /// three are still eligible and the job takes applications.
     async fn message(
         &self,
         tx: &mut TenantTx,
@@ -258,10 +258,15 @@ impl ConfirmationMail {
         else {
             return Ok(None);
         };
+        let job: Uuid = submission.try_get("job_id")?;
+        let unit = BusinessUnitId::from_uuid(mail.business_unit_id);
+        if !takes_applications(tx, unit, JobId::from_uuid(job)).await? {
+            return Ok(None);
+        }
         let names = sqlx::query(&tenant_sql(NAMES))
             .bind(organization)
             .bind(mail.business_unit_id)
-            .bind(submission.try_get::<Uuid, _>("job_id")?)
+            .bind(job)
             .fetch_one(tx.conn())
             .await?;
 
