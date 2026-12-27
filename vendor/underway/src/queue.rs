@@ -1464,18 +1464,22 @@ impl InProgressTask {
             return Err(Error::TaskNotFound(self.id));
         }
 
-        let result = sqlx::query!(
+        // `dequeue` counts `delay` from `created_at`, so the backoff is stored on top of the
+        // task's age. `now()` is the start of the attempt's transaction, not its end. Seconds
+        // only: a difference of timestamps has days, whose length follows the time zone.
+        let result = sqlx::query(
             r#"
             update underway.task
             set state = $3,
-                delay = $2,
+                delay = make_interval(secs => extract(epoch from clock_timestamp() - created_at))
+                    + $2,
                 updated_at = now()
             where id = $1
             "#,
-            self.id as TaskId,
-            StdDuration::try_from(delay)? as _,
-            TaskState::Pending as TaskState
         )
+        .bind(self.id)
+        .bind(StdDuration::try_from(delay)?)
+        .bind(TaskState::Pending)
         .execute(&mut *conn)
         .await?;
 
