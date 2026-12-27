@@ -1644,6 +1644,7 @@
     "unavailable": "Unavailable",
     "retry": "Try again",
     "noJobs": "No job has a board yet. A job gets its board when it is open.",
+    "noJobsTitle": "No boards yet",
     "job": "Job",
     "status": "Status",
     "applications": "Applications",

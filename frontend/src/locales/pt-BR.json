@@ -1644,6 +1644,7 @@
     "unavailable": "Indisponível",
     "retry": "Tentar novamente",
     "noJobs": "Nenhuma vaga tem quadro ainda. Uma vaga ganha o quadro quando é aberta.",
+    "noJobsTitle": "Nenhum quadro ainda",
     "job": "Vaga",
     "status": "Situação",
     "applications": "Candidaturas",

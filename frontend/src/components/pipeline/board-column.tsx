@@ -191,7 +191,7 @@ export function BoardColumn({
           ref={setHeading}
           tabIndex={-1}
           data-testid={`pipeline-column-heading-${stage}`}
-          className="font-display focus-visible:outline-ring min-w-0 flex-1 truncate text-lg font-bold tracking-tight focus-visible:outline-2"
+          className="font-display focus-visible:outline-ring min-w-0 flex-1 truncate rounded-md text-lg font-bold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-4"
           title={stageName(t, column.stage)}
         >
           {stageName(t, column.stage)}

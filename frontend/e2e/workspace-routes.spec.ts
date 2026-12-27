@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import { type AppDriver, expect, test } from "./support/app-test";
 import { focusRingUsesRingToken } from "./support/audits";
@@ -121,6 +121,17 @@ async function expectRouteShell(app: AppDriver, route: RouteCase): Promise<void>
   );
   await expect(page.getByTestId(route.sidebarNav)).toHaveAttribute("aria-current", "page");
   await expect(page.getByTestId("app-sidebar").locator('[aria-current="page"]')).toHaveCount(1);
+  await expectWholeTitle(page, root.getByRole("heading", { level: 1 }));
+}
+
+/** At a tablet width, the header's actions make room for the title instead of covering it. */
+async function expectWholeTitle(page: Page, title: Locator): Promise<void> {
+  const original = page.viewportSize();
+  await page.setViewportSize({ width: 768, height: 720 });
+  await expect
+    .poll(() => title.evaluate((element) => element.scrollWidth - element.clientWidth))
+    .toBeLessThanOrEqual(0);
+  if (original) await page.setViewportSize(original);
 }
 
 /** AC-R2: no demo data, charts, tables, or placeholder numbers in the page content. */

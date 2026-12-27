@@ -1,12 +1,15 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
+import { KanbanSquare } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { JobStatusBadge } from "@/components/jobs/job-status-badge";
 import { USER_CONTENT } from "@/components/jobs/user-content";
+import { EmptyState } from "@/components/shell/empty-state";
 import { PageHeader } from "@/components/shell/page-header";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
+import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { hasUnitPermission, useMe } from "@/lib/access";
 import { useActiveBusinessUnit } from "@/lib/active-business-unit";
@@ -47,14 +50,20 @@ function UnitPipelineIndex({ unit }: { unit: string }) {
       )}
       {jobs.isSuccess &&
         (available.length === 0 ? (
-          <div className="text-muted-foreground grid justify-items-start gap-2 text-sm">
-            <p data-testid="pipeline-no-jobs">{t("pipeline.noJobs")}</p>
-            {hasUnitPermission(me, unit, "jobs.manage") && (
-              <Link to="/jobs" data-testid="pipeline-no-jobs-action" className="text-foreground underline">
-                {t("pipeline.noJobsAction")}
-              </Link>
-            )}
-          </div>
+          <EmptyState
+            icon={KanbanSquare}
+            title={t("pipeline.noJobsTitle")}
+            description={<span data-testid="pipeline-no-jobs">{t("pipeline.noJobs")}</span>}
+            action={
+              hasUnitPermission(me, unit, "jobs.manage") && (
+                <Button variant="outline" asChild>
+                  <Link to="/jobs" data-testid="pipeline-no-jobs-action">
+                    {t("pipeline.noJobsAction")}
+                  </Link>
+                </Button>
+              )
+            }
+          />
         ) : (
           <div className="bg-card shadow-card rounded-xl border">
             <Table>

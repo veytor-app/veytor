@@ -81,7 +81,7 @@ export function LeaveDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onStay()}>
-      <DialogContent className="top-1/2 -translate-y-1/2 p-5" data-testid={testId}>
+      <DialogContent className="top-1/2 -translate-y-1/2 p-6" data-testid={testId}>
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>{description}</DialogDescription>
         <div className="mt-4 flex flex-wrap justify-end gap-2">
