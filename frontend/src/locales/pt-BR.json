@@ -2017,9 +2017,6 @@
             "read": "Ver dados pessoais de candidatos"
           }
         },
-        "imports": {
-          "manage": "Gerenciar importações"
-        },
         "interviews": {
           "feedback": {
             "write": "Registrar avaliação de entrevista"
@@ -2062,6 +2059,9 @@
           "read": "Ver propostas",
           "manage": "Gerenciar propostas",
           "approve": "Aprovar propostas"
+        },
+        "imports": {
+          "manage": "Importar candidatos"
         },
         "webhooks": {
           "manage": "Gerenciar webhooks"
