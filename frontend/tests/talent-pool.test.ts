@@ -137,8 +137,8 @@ describe("a skill chip the search does not use", () => {
   });
 
   it("counts the offsets after an accented word as the server does", () => {
-    expect(unused("jóvem female", "jóvem", "female")).toBe(true);
-    expect(unused("Sênior female", "female")).toBe(false);
+    expect(unused("j\u00f3vem female", "j\u00f3vem", "female")).toBe(true);
+    expect(unused("S\u00eanior female", "female")).toBe(false);
   });
 
   it("ignores a finding left from the chip that had this position", () => {
