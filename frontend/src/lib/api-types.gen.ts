@@ -4778,6 +4778,8 @@ export interface components {
             format: string;
             /** Format: date-time */
             generated_at: string;
+            /** @description The rows of uploaded files, still kept, that name the candidate. */
+            import_rows: components["schemas"]["ExportImportRow"][];
             inbound_email_receipts: components["schemas"]["ExportInboundEmail"][];
             /** @description The offers sent to the candidate's current contact. */
             offers: components["schemas"]["ExportOffer"][];
@@ -6005,6 +6007,15 @@ export interface components {
             /** Format: date-time */
             generated_at: string;
             items: components["schemas"]["ExplanationItem"][];
+        };
+        /** @description One row of an import that has not yet deleted its file content. */
+        ExportImportRow: {
+            /** Format: uuid */
+            import_id: string;
+            /** Format: int64 */
+            line: number;
+            /** @description The mapped values. A tax ID is shown by its kind only. */
+            values: unknown;
         };
         /** @description One mailed-in message stored for the candidate. */
         ExportInboundEmail: {

@@ -2198,6 +2198,13 @@
             "format": "date-time",
             "type": "string"
           },
+          "import_rows": {
+            "description": "The rows of uploaded files, still kept, that name the candidate.",
+            "items": {
+              "$ref": "#/components/schemas/ExportImportRow"
+            },
+            "type": "array"
+          },
           "inbound_email_receipts": {
             "items": {
               "$ref": "#/components/schemas/ExportInboundEmail"
@@ -2279,6 +2286,7 @@
           "fit_explanations",
           "talent_pool",
           "application_submissions",
+          "import_rows",
           "status",
           "omitted"
         ],
@@ -5982,6 +5990,29 @@
           "items",
           "downgraded_count",
           "generated_at"
+        ],
+        "type": "object"
+      },
+      "ExportImportRow": {
+        "description": "One row of an import that has not yet deleted its file content.",
+        "properties": {
+          "import_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "line": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "values": {
+            "description": "The mapped values. A tax ID is shown by its kind only."
+          }
+        },
+        "required": [
+          "import_id",
+          "line",
+          "values"
         ],
         "type": "object"
       },
