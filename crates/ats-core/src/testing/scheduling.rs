@@ -100,7 +100,7 @@ fn outside_bookings(calendar: &InterviewerCalendar, start: i128, end: i128) -> b
             start,
             end,
             booked.start.as_nanosecond() - buffer,
-            booked.end.as_nanosecond(),
+            booked.end.as_nanosecond() + buffer,
         )
     })
 }

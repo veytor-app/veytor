@@ -10,19 +10,13 @@ use jiff::civil::Date;
 use jiff::tz::Offset;
 
 use crate::ids::UserId;
+use crate::scheduling::Interval;
 use crate::scheduling::tz::Zone;
 
 const SECOND: i128 = 1_000_000_000;
 const MINUTE: i128 = 60 * SECOND;
 /// A slot starts on a multiple of this many nanoseconds of UTC.
 const GRID: i128 = 15 * MINUTE;
-
-/// A half-open stretch of time, `[start, end)`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Interval {
-    pub start: Timestamp,
-    pub end: Timestamp,
-}
 
 /// Wall-clock working time within one day, `[start, end)` in minutes after midnight.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -242,7 +236,7 @@ fn blocked_ranges(calendar: &InterviewerCalendar) -> Vec<Range> {
     let before = calendar.booked.iter().map(|booked| {
         (
             booked.start.as_nanosecond() - buffer,
-            booked.end.as_nanosecond(),
+            booked.end.as_nanosecond() + buffer,
         )
     });
     merged(busy.chain(held).chain(before).collect())

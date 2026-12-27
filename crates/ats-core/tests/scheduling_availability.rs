@@ -2,9 +2,9 @@
 //! the differential test against the brute force.
 
 use ats_core::ids::UserId;
+use ats_core::scheduling::Interval;
 use ats_core::scheduling::availability::{
-    AvailabilityQuery, BookedInterview, DayInterval, Interval, InterviewerCalendar, WeeklyHours,
-    solve,
+    AvailabilityQuery, BookedInterview, DayInterval, InterviewerCalendar, WeeklyHours, solve,
 };
 use ats_core::scheduling::tz;
 use ats_core::testing::scheduling::solve_brute_force;
@@ -236,13 +236,13 @@ fn a_busy_block_keeps_its_buffer_on_both_sides() {
     assert_eq!(after, Some(&at("2026-06-01T11:15:00Z")));
 }
 
-/// Spec §6.2 rule 3: before a booking the buffer of today counts; after it, the range the
-/// booking holds.
+/// Spec §6.2 rule 3: before a booking the buffer of today counts; after it, the longer of
+/// today's buffer and the one the booking was made with.
 #[test]
-fn a_booking_keeps_the_buffer_before_it_and_its_own_range_after_it() {
-    let around = |held: i64| {
+fn a_booking_keeps_the_longer_buffer_after_it_and_todays_before_it() {
+    let around = |today: u16, held: i64| {
         let mut calendar = calendar("Etc/UTC", every_day(&[(0, 24 * 60)]));
-        calendar.buffer_minutes = 30;
+        calendar.buffer_minutes = today;
         calendar.booked = vec![booked("2026-06-01T10:00:00Z", "2026-06-01T11:00:00Z", held)];
         starts(&query(
             "2026-06-01T08:00:00Z",
@@ -250,15 +250,35 @@ fn a_booking_keeps_the_buffer_before_it_and_its_own_range_after_it() {
             calendar,
         ))
     };
-    let found = around(30);
-    assert!(found.contains(&at("2026-06-01T08:30:00Z")));
-    assert!(!found.contains(&at("2026-06-01T08:45:00Z")));
-    assert!(!found.contains(&at("2026-06-01T11:15:00Z")));
-    assert!(found.contains(&at("2026-06-01T11:30:00Z")));
-    // Booked while the buffer was 0.
-    let found = around(0);
-    assert!(!found.contains(&at("2026-06-01T08:45:00Z")));
-    assert!(found.contains(&at("2026-06-01T11:00:00Z")));
+    let bounds = |found: &[Timestamp], last_before: &str, first_after: &str| {
+        let last_before = at(last_before);
+        let first_after = at(first_after);
+        assert!(found.contains(&last_before));
+        assert!(found.contains(&first_after));
+        assert!(
+            !found
+                .iter()
+                .any(|&start| start > last_before && start < first_after)
+        );
+    };
+    // Unchanged.
+    bounds(
+        &around(30, 30),
+        "2026-06-01T08:30:00Z",
+        "2026-06-01T11:30:00Z",
+    );
+    // Raised since the booking.
+    bounds(
+        &around(30, 0),
+        "2026-06-01T08:30:00Z",
+        "2026-06-01T11:30:00Z",
+    );
+    // Lowered since the booking.
+    bounds(
+        &around(15, 45),
+        "2026-06-01T08:45:00Z",
+        "2026-06-01T11:45:00Z",
+    );
 }
 
 #[test]
@@ -540,8 +560,8 @@ proptest! {
                 for event in &calendar.booked {
                     let blocked = (event.blocked.start, event.blocked.end);
                     prop_assert!(!intersects(start, shifted(end, buffer), blocked));
-                    let before = (shifted(event.start, -buffer), event.end);
-                    prop_assert!(!intersects(start, end, before));
+                    let around = (shifted(event.start, -buffer), shifted(event.end, buffer));
+                    prop_assert!(!intersects(start, end, around));
                 }
                 let date = zone.wall_clock(start).date();
                 let taken = calendar
