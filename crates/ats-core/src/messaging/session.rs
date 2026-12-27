@@ -36,13 +36,15 @@ pub enum Reply {
     Other,
 }
 
-/// Reads `text`: a stop keyword (trimmed, case-folded and accent-folded), exactly `1` or `2`
-/// (trimmed), or anything else. A word such as "yes" is never a choice.
+/// Reads `text`: a stop keyword (case-folded, accent-folded, and without the characters at
+/// either end that are not letters or digits), exactly `1` or `2` (trimmed), or anything else. A
+/// word such as "yes" is never a choice, and neither is `1.`: a choice writes a consent.
 pub fn classify_reply<'a>(text: &str, stop_keywords: impl IntoIterator<Item = &'a str>) -> Reply {
     let folded = fold(text);
+    let word = folded.trim_matches(|c: char| !c.is_alphanumeric());
     if stop_keywords
         .into_iter()
-        .any(|keyword| fold(keyword) == folded)
+        .any(|keyword| fold(keyword) == word)
     {
         return Reply::Stop;
     }
