@@ -27,10 +27,10 @@ pub const SWEEP_JOB: &str = "talent.maintenance_sweep";
 /// When the sweep runs: daily, after the privacy retention sweep.
 pub const SWEEP_SCHEDULE: &str = "0 30 3 * * *[UTC]";
 
-/// The in-process index executor of a single-role install, `TALENT_INDEX_EXECUTOR=inprocess`.
-pub const INDEX_JOB: &str = "talent_hnsw_index_job";
-/// `TALENT_INDEX_EXECUTOR_POLL_SECONDS` unless configured, and the most it can be: the job runs
-/// on a cron schedule of seconds.
+/// The supervised task of a single-role install, `TALENT_INDEX_EXECUTOR=inprocess`, in the log.
+/// It is not a queue.
+const INDEX_EXECUTOR: &str = "talent_index_executor";
+/// `TALENT_INDEX_EXECUTOR_POLL_SECONDS` unless configured, and the most it can be.
 pub const DEFAULT_INDEX_POLL_SECONDS: u32 = 30;
 pub const MAX_INDEX_POLL_SECONDS: u32 = 59;
 
@@ -85,10 +85,6 @@ impl Default for TalentSettings {
     }
 }
 
-/// Input of [`INDEX_JOB`]. It carries no data.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct IndexPass {}
-
 /// Input of [`SWEEP_JOB`]. It carries no data.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sweep {}
@@ -134,7 +130,8 @@ pub(crate) struct TalentWorkers {
     backfill: Job<BackfillInput, ()>,
     maintain: Job<MaintainInput, ()>,
     sweep: Job<Sweep, ()>,
-    index: Option<Job<IndexPass, ()>>,
+    /// `Some` with `TALENT_INDEX_EXECUTOR=inprocess`: the executor and its poll.
+    index: Option<(IndexExecutor, Duration)>,
 }
 
 impl TalentWorkers {
@@ -161,15 +158,17 @@ impl TalentWorkers {
         let purge = talent_job!(pool, jobs, PURGE_QUEUE, PurgeTalentInput, purge);
         let backfill = talent_job!(pool, jobs, BACKFILL_QUEUE, BackfillInput, backfill);
         let maintain = talent_job!(pool, jobs, MAINTAIN_QUEUE, MaintainInput, maintain);
-        let index = match settings.inprocess_index_poll_seconds {
-            Some(seconds) => index_job(pool.clone(), jobs.clock.clone(), seconds).await?,
-            None => {
-                tracing::info!(
-                    "TALENT_INDEX_EXECUTOR is off: this process builds no talent pool index"
-                );
-                None
-            }
-        };
+        // The executor opens a connection of its own for each row, never one of this pool.
+        let index = settings.inprocess_index_poll_seconds.map(|seconds| {
+            let options = Secret::new((*pool.connect_options()).clone());
+            let executor = IndexExecutor::new(options, jobs.clock.clone());
+            (executor, Duration::from_secs(seconds.into()))
+        });
+        if index.is_none() {
+            tracing::info!(
+                "TALENT_INDEX_EXECUTOR is off: this process builds no talent pool index"
+            );
+        }
         let sweeping = jobs.clone();
         let sweep = Job::builder()
             .step(move |_, Sweep {}| {
@@ -210,43 +209,12 @@ impl TalentWorkers {
         supervisor.add_capped(BACKFILL_QUEUE, &self.backfill, HOUSEKEEPING_CONCURRENCY);
         supervisor.add_capped(MAINTAIN_QUEUE, &self.maintain, HOUSEKEEPING_CONCURRENCY);
         supervisor.add(SWEEP_JOB, &self.sweep);
-        if let Some(index) = &self.index {
-            supervisor.add(INDEX_JOB, index);
+        if let Some((executor, poll)) = &self.index {
+            let (executor, poll) = (executor.clone(), *poll);
+            supervisor.add_loop(INDEX_EXECUTOR, move |stop| {
+                let executor = executor.clone();
+                async move { executor.run(poll, stop).await }
+            });
         }
     }
-}
-
-/// Builds [`INDEX_JOB`], unless the role of the process cannot build anything: then search stays
-/// on the exact form and the log says why.
-async fn index_job(
-    pool: PgPool,
-    clock: Arc<dyn Clock>,
-    seconds: u32,
-) -> Result<Option<Job<IndexPass, ()>>, WorkerError> {
-    // The executor opens a connection of its own for each row, never one of this pool.
-    let executor = IndexExecutor::new(Secret::new((*pool.connect_options()).clone()), clock);
-    if let Err(error) = executor.check_ownership().await {
-        tracing::error!(%error, "the in-process talent pool index executor did not start");
-        return Ok(None);
-    }
-    let job = Job::builder()
-        .step(move |_, IndexPass {}| {
-            let executor = executor.clone();
-            async move {
-                executor
-                    .run_once()
-                    .await
-                    .map_err(|error| underway::task::Error::Fatal(error.to_string()))?;
-                To::done()
-            }
-        })
-        .name(INDEX_JOB)
-        .pool(pool)
-        .build()
-        .await?;
-    let schedule: ZonedSchedule = format!("*/{seconds} * * * * *[UTC]")
-        .parse()
-        .map_err(|_| WorkerError::Schedule)?;
-    job.schedule(&schedule, &IndexPass {}).await?;
-    Ok(Some(job))
 }

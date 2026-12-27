@@ -8,6 +8,7 @@ use ats_api::app::{ApiConfig, PreparedApi, StartupError};
 use ats_core::db::{self, DbError};
 use ats_core::testing::TestDatabase;
 use common::get;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 fn config_for(test_db: &TestDatabase, migrate_on_start: bool) -> ApiConfig {
     let mut config = ApiConfig::from_lookup(|name| match name {
@@ -863,5 +864,141 @@ async fn a_single_role_install_builds_its_indexes_in_process() {
 
     stop.send(()).expect("server still running");
     server.await.expect("server task").expect("shutdown");
+    pool.close().await;
+}
+
+/// A serving process with the in-process executor, and one scope registered for it.
+async fn serving_in_process(
+    test_db: &TestDatabase,
+) -> (
+    PreparedApi,
+    sqlx::PgPool,
+    sqlx::Transaction<'static, sqlx::Postgres>,
+) {
+    let config = api_config_with(
+        test_db,
+        &[
+            ("TALENT_INDEX_EXECUTOR", "inprocess"),
+            ("TALENT_INDEX_EXECUTOR_POLL_SECONDS", "1"),
+        ],
+    )
+    .expect("config");
+    let pool = db::connect(&test_db.settings()).await.expect("connect");
+    db::migrate(&pool).await.expect("migrate");
+    let mut tx = pool.begin().await.expect("begin");
+    sqlx::raw_sql(
+        "SET LOCAL talvoro.system_access = 'on';
+         INSERT INTO talent_hnsw_indexes (id, organization_id, business_unit_id, config_digest,
+             dimensions, state, created_at, state_changed_at)
+         VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), repeat('a', 64), 768,
+             'building', now(), now())",
+    )
+    .execute(&mut *tx)
+    .await
+    .expect("a registered scope");
+    tx.commit().await.expect("commit");
+    // A writer whose transaction stays open: a concurrent build waits for it.
+    let mut writer = pool.begin().await.expect("begin");
+    sqlx::query("UPDATE talent_profile_embeddings SET model = model")
+        .execute(&mut *writer)
+        .await
+        .expect("write");
+    let api = PreparedApi::prepare(&config).await.expect("prepare");
+    (api, pool, writer)
+}
+
+async fn waiting_builds(pool: &sqlx::PgPool) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM pg_stat_activity
+         WHERE datname = current_database() AND wait_event_type = 'Lock'
+           AND query LIKE 'CREATE INDEX CONCURRENTLY%'",
+    )
+    .fetch_one(pool)
+    .await
+    .expect("pg_stat_activity")
+}
+
+#[tokio::test]
+async fn a_shutdown_during_an_in_process_build_returns_and_leaves_no_session() {
+    let test_db = TestDatabase::create().await;
+    let (api, pool, writer) = serving_in_process(&test_db).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(api.serve(listener, async move {
+        let _ = stopped.await;
+    }));
+    let patience = std::time::Duration::from_secs(30);
+    let waits = async { while waiting_builds(&pool).await == 0 {} };
+    tokio::time::timeout(patience, waits)
+        .await
+        .expect("a waiting build");
+
+    stop.send(()).expect("server still running");
+    tokio::time::timeout(patience, server)
+        .await
+        .expect("a prompt shutdown")
+        .expect("server task")
+        .expect("shutdown");
+    assert_eq!(waiting_builds(&pool).await, 0);
+    drop(writer);
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn a_process_whose_role_does_not_own_the_embeddings_serves_without_the_executor() {
+    let logs = common::CapturedLogs::default();
+    let _guard = logs.install();
+    let test_db = TestDatabase::create().await;
+    let (api, pool, writer) = serving_in_process(&test_db).await;
+    drop(writer);
+    let owner = format!("embeddings_owner_{}", uuid::Uuid::new_v4().simple());
+    sqlx::raw_sql(&format!(
+        "CREATE ROLE {owner} NOLOGIN;
+         GRANT {owner} TO current_user WITH INHERIT TRUE, SET TRUE;
+         GRANT CREATE ON SCHEMA public TO {owner};
+         ALTER TABLE talent_profile_embeddings OWNER TO {owner}"
+    ))
+    .execute(&pool)
+    .await
+    .expect("another owner");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let address = listener.local_addr().expect("address");
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(api.serve(listener, async move {
+        let _ = stopped.await;
+    }));
+
+    let refused = async {
+        while !logs.contents().contains("did not start") {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(30), refused)
+        .await
+        .expect("the refusal");
+    let mut client = tokio::net::TcpStream::connect(address).await.expect("up");
+    client
+        .write_all(b"GET /healthz HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n")
+        .await
+        .expect("request");
+    let mut response = String::new();
+    client
+        .read_to_string(&mut response)
+        .await
+        .expect("response");
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+
+    stop.send(()).expect("server still running");
+    server.await.expect("server task").expect("shutdown");
+    sqlx::raw_sql(&format!(
+        "REASSIGN OWNED BY {owner} TO current_user; DROP OWNED BY {owner}; DROP ROLE {owner}"
+    ))
+    .execute(&pool)
+    .await
+    .expect("drop the role");
     pool.close().await;
 }

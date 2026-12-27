@@ -9,13 +9,14 @@
 
 use std::collections::HashSet;
 use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use sqlx::PgPool;
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 use tokio::task::{JoinError, JoinHandle};
 use tokio::time::Instant;
 use underway::Job;
@@ -83,6 +84,9 @@ struct Shared {
     policy: RestartPolicy,
 }
 
+/// Resolves when a loop of [`Supervisor::add_loop`] has to return.
+pub(crate) type Stop = Pin<Box<dyn Future<Output = ()> + Send>>;
+
 type Task = JoinHandle<Result<(), Error>>;
 type Launch = Box<dyn FnOnce(&Shared, bool) -> Vec<Task> + Send>;
 
@@ -92,6 +96,7 @@ pub(crate) struct Supervisor {
     ended: Arc<watch::Sender<u64>>,
     policy: RestartPolicy,
     waiting: Vec<(&'static str, Launch)>,
+    loops: Vec<Launch>,
     running: Vec<Task>,
     jobs: Vec<(&'static str, bool)>,
 }
@@ -103,6 +108,7 @@ impl Supervisor {
             ended: Arc::new(watch::Sender::new(0)),
             policy,
             waiting: Vec::new(),
+            loops: Vec::new(),
             running: Vec::new(),
             jobs: Vec::new(),
         }
@@ -141,6 +147,40 @@ impl Supervisor {
         S: Clone + Send + Sync + 'static,
     {
         self.register(name, job, Some(limit), Some(period));
+    }
+
+    /// Registers a loop that is no queued job: it runs until the future it is given resolves,
+    /// however long its work takes, and is started again when it ends or panics before that.
+    pub(crate) fn add_loop<L, R>(&mut self, name: &'static str, run: L)
+    where
+        L: Fn(Stop) -> R + Send + 'static,
+        R: Future<Output = ()> + Send + 'static,
+    {
+        let launch = move |shared: &Shared, _| {
+            vec![tokio::spawn(supervise(
+                name,
+                Part::Worker,
+                shared.clone(),
+                move || {
+                    let (halt, halted) = oneshot::channel::<()>();
+                    let running = run(Box::pin(async move {
+                        // A dropped sender also means stop.
+                        let _ = halted.await;
+                    }));
+                    (
+                        async move {
+                            running.await;
+                            Ok(())
+                        },
+                        move || {
+                            // An error means the loop has already ended.
+                            let _ = halt.send(());
+                        },
+                    )
+                },
+            ))]
+        };
+        self.loops.push(Box::new(launch));
     }
 
     fn register<I, S>(
@@ -224,6 +264,9 @@ impl Supervisor {
             let scheduled = scheduled.contains(name);
             self.jobs.push((name, scheduled));
             self.running.extend(launch(&shared, scheduled));
+        }
+        for launch in self.loops.drain(..) {
+            self.running.extend(launch(&shared, false));
         }
         Ok(())
     }

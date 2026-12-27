@@ -4,7 +4,9 @@
 
 mod index_role;
 
-use std::sync::Arc;
+use std::io::Write;
+use std::sync::{Arc, Mutex, Once};
+use std::time::Duration;
 
 use ats_core::ai::{ManualClock, ProviderKind};
 use ats_core::auth::OrgRole;
@@ -14,7 +16,7 @@ use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId, TalentHnswIndex
 use ats_core::privacy::consents::ConsentAction;
 use ats_core::secret::Secret;
 use ats_core::talent::EmbeddingConfiguration;
-use ats_core::talent::hnsw::{self, IndexExecutor, IndexPolicy, index_name};
+use ats_core::talent::hnsw::{self, ExecutorError, IndexExecutor, IndexPolicy, index_name};
 use ats_core::testing::ai_feature::append_consent;
 use ats_core::testing::{self, TestDatabase};
 use index_role::IndexRole;
@@ -508,5 +510,318 @@ async fn one_index_of_the_table_is_built_at_a_time() {
     w.execute().await;
     assert_eq!(w.states().await, ["ready", "ready"]);
     assert_eq!(w.index_is_valid(other).await, Some(true));
+    w.close().await;
+}
+
+/// Longer than any step here needs, so that a test which hangs fails.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("lock").extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Log {
+    /// Captures what this thread logs.
+    fn install(&self) -> tracing::subscriber::DefaultGuard {
+        // `tracing` caches for the whole process whether a log call is enabled: a global
+        // subscriber that writes nowhere keeps the other test threads from turning one off.
+        static EVERY_THREAD: Once = Once::new();
+        EVERY_THREAD.call_once(|| {
+            let nowhere = tracing_subscriber::fmt()
+                .with_writer(std::io::sink)
+                .finish();
+            let _ = tracing::subscriber::set_global_default(nowhere);
+        });
+        let writer = self.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .finish();
+        tracing::subscriber::set_default(subscriber)
+    }
+
+    fn count(&self, text: &str) -> usize {
+        String::from_utf8_lossy(&self.0.lock().expect("lock"))
+            .matches(text)
+            .count()
+    }
+
+    /// Lets the other tasks of this thread run until `text` was logged.
+    async fn wait_for(&self, text: &str) {
+        let logged = async {
+            while self.count(text) == 0 {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::time::timeout(PATIENCE, logged).await.expect(text);
+    }
+}
+
+impl World {
+    async fn sql(&self, sql: &str) {
+        sqlx::raw_sql(sql)
+            .execute(&self.pool)
+            .await
+            .expect("statement");
+    }
+
+    /// Waits until a concurrent build waits for a lock.
+    async fn build_waits(&self) {
+        let waits = async {
+            loop {
+                let waiting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                     WHERE datname = current_database() AND wait_event_type = 'Lock'
+                       AND query LIKE 'CREATE INDEX CONCURRENTLY%')",
+                )
+                .fetch_one(&self.pool)
+                .await
+                .expect("pg_stat_activity");
+                if waiting {
+                    break;
+                }
+            }
+        };
+        tokio::time::timeout(PATIENCE, waits)
+            .await
+            .expect("a waiting build");
+    }
+
+    /// The sessions of the index role.
+    async fn executor_sessions(&self) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE usename = $1")
+            .bind(&self.role.name)
+            .fetch_one(&self.pool)
+            .await
+            .expect("pg_stat_activity")
+    }
+}
+
+#[tokio::test]
+async fn a_build_waits_up_to_an_hour_for_an_older_snapshot() {
+    let w = world().await;
+    let (id, _) = w.registered().await;
+    // The executor marks the row ready on the session that built the index: record its setting.
+    w.sql(
+        "CREATE TABLE seen_lock_timeout (value text);
+         GRANT INSERT ON seen_lock_timeout TO PUBLIC;
+         CREATE FUNCTION record_lock_timeout() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             INSERT INTO seen_lock_timeout VALUES (current_setting('lock_timeout'));
+             RETURN NEW;
+         END $$;
+         CREATE TRIGGER record_lock_timeout BEFORE UPDATE ON talent_hnsw_indexes
+             FOR EACH ROW EXECUTE FUNCTION record_lock_timeout()",
+    )
+    .await;
+    // As a dump does: one snapshot for as long as it runs.
+    let mut dump = w.pool.begin().await.expect("begin");
+    sqlx::raw_sql(
+        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+         SELECT count(*) FROM talent_profile_embeddings",
+    )
+    .execute(&mut *dump)
+    .await
+    .expect("a snapshot");
+
+    let executor = w.executor();
+    let build = tokio::spawn(async move { executor.run_once().await });
+    w.build_waits().await;
+    dump.commit().await.expect("commit");
+    build.await.expect("join").expect("a pass");
+
+    assert_eq!(w.states().await, ["ready"]);
+    assert_eq!(w.index_is_valid(id).await, Some(true));
+    let seen: String = sqlx::query_scalar("SELECT value FROM seen_lock_timeout")
+        .fetch_one(&w.pool)
+        .await
+        .expect("the setting");
+    assert_eq!(seen, "1h");
+    w.close().await;
+}
+
+#[tokio::test]
+async fn a_row_that_fails_is_left_alone_twice_as_long_each_time_up_to_an_hour() {
+    let w = world().await;
+    let (failing, _) = w.registered().await;
+    let second = testing::create_business_unit(&w.pool, w.org, "second").await;
+    w.members(second, "model-a", 5).await;
+    w.maintain().await;
+    // A table under the index's name makes every build of the row fail, so a pass that reports
+    // no failure did not try it.
+    let block = async |id: Uuid| {
+        let name = index_name(TalentHnswIndexId::from_uuid(id));
+        w.sql(&format!("CREATE TABLE {name} ()")).await;
+    };
+    let unblock = async |id: Uuid| {
+        let name = index_name(TalentHnswIndexId::from_uuid(id));
+        w.sql(&format!("DROP TABLE {name}")).await;
+    };
+    let set_state = async |id: Uuid, state: &str| {
+        let mut tx = w.raw().await;
+        sqlx::query("UPDATE talent_hnsw_indexes SET state = $2 WHERE id = $1")
+            .bind(id)
+            .bind(state)
+            .execute(&mut *tx)
+            .await
+            .expect("state");
+        tx.commit().await.expect("commit");
+    };
+    block(failing).await;
+    let clock = Arc::new(ManualClock::new(start()));
+    let executor = IndexExecutor::new(Secret::new(w.role.options(&w.database)), clock.clone());
+    // A clone counts the same failures.
+    let clone = executor.clone();
+    let tried = async |executor: &IndexExecutor| match executor.run_once().await {
+        Ok(()) => false,
+        Err(ExecutorError::Rows(1)) => true,
+        Err(error) => panic!("{error}"),
+    };
+
+    assert!(tried(&executor).await);
+    let mut states = w.states().await;
+    states.sort();
+    assert_eq!(
+        states,
+        ["building", "ready"],
+        "the other row is not held up"
+    );
+
+    for seconds in [60, 120, 240, 480, 960, 1920, 3600, 3600] {
+        clock.advance(Duration::from_secs(seconds - 1));
+        assert!(!tried(&clone).await, "before {seconds} s");
+        clock.advance(Duration::from_secs(1));
+        assert!(tried(&executor).await, "after {seconds} s");
+    }
+
+    // A changed state is tried at once.
+    unblock(failing).await;
+    set_state(failing, "dropping").await;
+    executor.run_once().await.expect("a drop");
+    assert_eq!(w.states().await, ["ready"]);
+
+    // A success starts the count again.
+    w.maintain().await;
+    let rows = w.rows().await;
+    let again = rows
+        .iter()
+        .find(|row| row.2 == "building")
+        .expect("a row")
+        .0;
+    block(again).await;
+    assert!(tried(&executor).await);
+    unblock(again).await;
+    clock.advance(Duration::from_secs(60));
+    executor.run_once().await.expect("a build");
+    // No pass saw the row ready, so only the success can have forgotten the failure.
+    set_state(again, "building").await;
+    w.sql(&format!(
+        "DROP INDEX {}",
+        index_name(TalentHnswIndexId::from_uuid(again))
+    ))
+    .await;
+    block(again).await;
+    assert!(tried(&executor).await);
+    clock.advance(Duration::from_secs(60));
+    assert!(tried(&executor).await, "the first wait again");
+    w.close().await;
+}
+
+#[tokio::test]
+async fn a_loop_stopped_during_a_build_returns_and_leaves_no_session() {
+    let w = world().await;
+    let (id, _) = w.registered().await;
+    let writer = w.writer().await;
+    let executor = w.executor();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let running = tokio::spawn(async move {
+        executor
+            .run(Duration::from_secs(1), async {
+                let _ = stopped.await;
+            })
+            .await;
+    });
+    w.build_waits().await;
+
+    stop.send(()).expect("running");
+    tokio::time::timeout(PATIENCE, running)
+        .await
+        .expect("a prompt return")
+        .expect("the loop");
+    assert_eq!(w.executor_sessions().await, 0);
+    assert_eq!(w.index_is_valid(id).await, Some(false));
+
+    writer.commit().await.expect("commit");
+    w.execute().await;
+    assert_eq!(w.states().await, ["ready"]);
+    assert_eq!(w.index_is_valid(id).await, Some(true));
+    w.close().await;
+}
+
+#[tokio::test]
+async fn a_database_error_at_startup_is_tried_again_and_logged_once() {
+    let log = Log::default();
+    let _guard = log.install();
+    let w = world().await;
+    let (id, _) = w.registered().await;
+    w.sql(&format!(r#"ALTER ROLE "{}" NOLOGIN"#, w.role.name))
+        .await;
+    let executor = w.executor();
+    let running = tokio::spawn(async move {
+        executor
+            .run(Duration::from_millis(10), std::future::pending())
+            .await;
+    });
+    log.wait_for("could not check its role").await;
+    // Several polls of the outage.
+    for _ in 0..200 {
+        assert_eq!(w.states().await, ["building"]);
+    }
+    w.sql(&format!(r#"ALTER ROLE "{}" LOGIN"#, w.role.name))
+        .await;
+    let built = async { while w.states().await != ["ready"] {} };
+    tokio::time::timeout(PATIENCE, built)
+        .await
+        .expect("a build");
+    assert_eq!(w.index_is_valid(id).await, Some(true));
+    assert_eq!(log.count("could not check its role"), 1);
+    running.abort();
+    let _ = running.await;
+    w.close().await;
+}
+
+#[tokio::test]
+async fn a_role_that_does_not_own_the_table_makes_no_pass() {
+    let log = Log::default();
+    let _guard = log.install();
+    let w = world().await;
+    w.registered().await;
+    w.sql("ALTER TABLE talent_profile_embeddings OWNER TO current_user")
+        .await;
+    let executor = w.executor();
+    let running = tokio::spawn(async move {
+        executor
+            .run(Duration::from_millis(10), std::future::pending())
+            .await;
+    });
+    log.wait_for("did not start").await;
+    w.role.adopt(&w.pool).await;
+    for _ in 0..200 {
+        assert_eq!(w.states().await, ["building"]);
+    }
+    assert_eq!(log.count("did not start"), 1);
+    assert!(!running.is_finished(), "it waits for the shutdown");
+    running.abort();
+    let _ = running.await;
     w.close().await;
 }

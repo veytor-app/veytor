@@ -98,6 +98,31 @@ async fn count(world: &World, table: &str) -> i64 {
         .expect("a count")
 }
 
+/// `text` without what holds digits by chance: IDs, hashes, timestamps and durations.
+fn without_varying_fields(text: &str) -> String {
+    let hex = |word: &str| word.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    let mut duration_next = false;
+    let mut kept = Vec::new();
+    let separators = |c: char| c.is_whitespace() || "\"'()[]{},/\\=".contains(c);
+    for word in text.split(separators) {
+        let word = word.trim_matches(':');
+        if word.is_empty() {
+            continue;
+        }
+        // A UUID, or a hash.
+        let id = hex(word) && (word.len() >= 32 || (word.len() == 36 && word.contains('-')));
+        let timestamp = word.len() >= 19 && word.as_bytes()[4] == b'-' && word.contains(':');
+        let number = word.starts_with(|c: char| c.is_ascii_digit());
+        if !(id || timestamp || (duration_next && number)) {
+            kept.push(word);
+        }
+        duration_next = ["latency", "elapsed", "duration", "_ms"]
+            .iter()
+            .any(|name| word.contains(name));
+    }
+    kept.join(" ")
+}
+
 #[tokio::test]
 async fn each_key_in_another_written_form_finds_its_holder() {
     let logs = CapturedLogs::default();
@@ -141,7 +166,7 @@ async fn each_key_in_another_written_form_finds_its_holder() {
     for secret in [
         "jane.doe",
         "jane-doe",
-        // Whole numbers: a few digits also turn up in an ID or in a logged duration.
+        // Long enough that no random ID or duration holds them by chance.
         "987654321",
         "98765-4321",
         "529.982.247",
@@ -150,6 +175,17 @@ async fn each_key_in_another_written_form_finds_its_holder() {
     ] {
         assert!(!recorded.contains(secret), "{secret}");
     }
+    // A part of a key, searched for once the random and numeric fields are gone.
+    let stripped = without_varying_fields(&recorded);
+    for part in ["98765", "4321", "529982", "529.982", "247-25", "24725"] {
+        assert!(!stripped.contains(part), "{part} in {stripped}");
+    }
+    // The names as words of their own: a logged statement says "does".
+    let mut words = stripped.split(|c: char| !c.is_alphanumeric());
+    assert!(
+        !words.any(|word| word == "jane" || word == "doe"),
+        "{stripped}"
+    );
     assert!(recorded.contains("key_kinds") && recorded.contains(&candidate.to_string()));
 }
 

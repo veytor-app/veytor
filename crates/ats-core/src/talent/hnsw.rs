@@ -4,10 +4,11 @@
 //! The serving side only writes registry rows ([`maintain`]). The DDL belongs to the
 //! [`IndexExecutor`], which connects as the owner of `talent_profile_embeddings`.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection as _, PgConnection, Row};
 use uuid::Uuid;
@@ -26,16 +27,27 @@ pub const EXACT_SCAN_LIMIT: u32 = 20_000;
 pub const DEFAULT_MAX_PER_ORG: u32 = 5;
 /// A row that has been `building` or `dropping` for longer than this is reported as stuck.
 const STUCK_AFTER: Duration = Duration::from_secs(3600);
-/// The session settings of one executor connection: how long a build or a drop waits for a lock,
-/// no limit on the statement itself, and every organization's registry rows.
+/// How long a build or a drop waits for a lock. A concurrent build waits for every older
+/// snapshot, such as a long dump's, and meanwhile blocks no read and no write of rows, so it
+/// waits rather than losing a finished index; the bound keeps a forgotten open transaction from
+/// holding [`TABLE_LOCK`] for good.
+const LOCK_TIMEOUT: &str = "1h";
+/// The session settings of one executor connection: the lock wait, no limit on the statement
+/// itself, and every organization's registry rows.
 const SESSION: [(&str, &str); 3] = [
-    ("lock_timeout", "5s"),
+    ("lock_timeout", LOCK_TIMEOUT),
     ("statement_timeout", "0"),
     ("talvoro.system_access", "on"),
 ];
 /// The advisory lock of the one build or drop that may run on the embeddings table: PostgreSQL
 /// runs one concurrent index statement per table, and one that waits can deadlock the one that runs.
 const TABLE_LOCK: &str = "talent_hnsw_table";
+/// How long a row is left alone after its first failure in a row. The wait doubles with each
+/// further one, up to [`MAX_BACKOFF`].
+const FIRST_BACKOFF: Duration = Duration::from_secs(60);
+const MAX_BACKOFF: Duration = Duration::from_secs(3600);
+/// How long a stopped loop may take to end its working session.
+const HANG_UP: Duration = Duration::from_secs(10);
 /// The startup message of an executor whose role does not own the embeddings table.
 pub const NOT_THE_OWNER: &str =
     "the index executor's role does not own talent_profile_embeddings; see the deployment guide";
@@ -261,7 +273,7 @@ pub enum ExecutorError {
     NotGuarded,
     #[error("the index executor's database work failed")]
     Database(#[source] sqlx::Error),
-    #[error("building or dropping {0} talent pool indexes failed; the next poll tries again")]
+    #[error("building or dropping {0} talent pool indexes failed; each is tried again later")]
     Rows(usize),
 }
 
@@ -317,6 +329,25 @@ impl Registered {
     }
 }
 
+/// The failures in a row of one registry row in one state.
+struct Backoff {
+    failures: u32,
+    retry_at: Timestamp,
+}
+
+/// The wait after the `failures`th failure in a row.
+fn backoff(failures: u32) -> Duration {
+    let factor = 2_u32.saturating_pow(failures.saturating_sub(1));
+    FIRST_BACKOFF.saturating_mul(factor).min(MAX_BACKOFF)
+}
+
+/// What a pass did with one row.
+enum Outcome {
+    Done,
+    /// Another session works on the row or on the table.
+    Skipped,
+}
+
 /// Builds and drops the registered indexes, as the owner of `talent_profile_embeddings`. Every
 /// row gets a connection of its own, closed when its work ends or is cancelled, so its session
 /// locks never outlive it. One build or drop runs at a time, across every executor.
@@ -324,6 +355,8 @@ impl Registered {
 pub struct IndexExecutor {
     options: Secret<PgConnectOptions>,
     clock: Arc<dyn Clock>,
+    /// By row ID and state. Kept in memory and shared by every clone: a restart tries once more.
+    backoffs: Arc<Mutex<HashMap<(Uuid, String), Backoff>>>,
 }
 
 impl std::fmt::Debug for IndexExecutor {
@@ -334,7 +367,16 @@ impl std::fmt::Debug for IndexExecutor {
 
 impl IndexExecutor {
     pub fn new(options: Secret<PgConnectOptions>, clock: Arc<dyn Clock>) -> Self {
-        Self { options, clock }
+        Self {
+            options,
+            clock,
+            backoffs: Arc::default(),
+        }
+    }
+
+    fn backoffs(&self) -> std::sync::MutexGuard<'_, HashMap<(Uuid, String), Backoff>> {
+        // Every update is one call on the map, so a panic cannot leave it half written.
+        self.backoffs.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     async fn connect(&self) -> Result<PgConnection, sqlx::Error> {
@@ -380,19 +422,38 @@ impl IndexExecutor {
         }
     }
 
-    /// One pass over the rows in `building` or `dropping` that no live session works on.
+    /// One pass over the rows in `building` or `dropping` that no live session works on and
+    /// that are not waiting after a failure.
     pub async fn run_once(&self) -> Result<(), ExecutorError> {
+        self.pass(&Mutex::new(None)).await
+    }
+
+    /// [`Self::run_once`], which keeps in `working` the server process of the connection that
+    /// works on a row, for a caller that cancels the pass.
+    async fn pass(&self, working: &Mutex<Option<i32>>) -> Result<(), ExecutorError> {
         let mut connection = self.connect().await?;
-        let pending: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM talent_hnsw_indexes WHERE state <> 'ready'
+        let pending: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT id, state FROM talent_hnsw_indexes WHERE state <> 'ready'
              ORDER BY state_changed_at, id",
         )
         .fetch_all(&mut connection)
         .await?;
         connection.close().await?;
+        // A row that is gone, ready or in another state starts again.
+        self.backoffs()
+            .retain(|row, _| pending.iter().any(|pending| pending == row));
         let mut failed = 0;
-        for id in pending {
+        for row in pending {
+            let now = self.clock.now();
+            if self.backoffs().get(&row).is_some_and(|b| now < b.retry_at) {
+                continue;
+            }
+            let id = row.0;
             let mut connection = self.connect().await?;
+            let process: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+                .fetch_one(&mut connection)
+                .await?;
+            *working.lock().unwrap_or_else(PoisonError::into_inner) = Some(process);
             let worked = self.work(&mut connection, id).await;
             // Unlocked here, because the server sees a closed connection only later and the next
             // row would be skipped. A connection that cannot unlock releases by closing.
@@ -400,13 +461,21 @@ impl IndexExecutor {
                 .execute(&mut connection)
                 .await;
             let closed = connection.close().await;
-            if let Err(error) = worked.and(closed) {
-                tracing::warn!(
-                    index = %index_name(TalentHnswIndexId::from_uuid(id)),
-                    sqlstate = error.as_database_error().and_then(|e| e.code()).as_deref(),
-                    "a talent pool index could not be changed"
-                );
-                failed += 1;
+            *working.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            match worked.and_then(|outcome| closed.map(|()| outcome)) {
+                Ok(Outcome::Done) => {
+                    self.backoffs().remove(&row);
+                }
+                Ok(Outcome::Skipped) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        index = %index_name(TalentHnswIndexId::from_uuid(id)),
+                        sqlstate = error.as_database_error().and_then(|e| e.code()).as_deref(),
+                        "a talent pool index could not be changed"
+                    );
+                    failed += 1;
+                    self.record_failure(row);
+                }
             }
         }
         match failed {
@@ -415,7 +484,21 @@ impl IndexExecutor {
         }
     }
 
-    async fn work(&self, connection: &mut PgConnection, id: Uuid) -> Result<(), sqlx::Error> {
+    fn record_failure(&self, row: (Uuid, String)) {
+        let now = self.clock.now();
+        let mut backoffs = self.backoffs();
+        let entry = backoffs.entry(row).or_insert(Backoff {
+            failures: 0,
+            retry_at: now,
+        });
+        entry.failures = entry.failures.saturating_add(1);
+        entry.retry_at = SignedDuration::try_from(backoff(entry.failures))
+            .ok()
+            .and_then(|wait| now.checked_add(wait).ok())
+            .unwrap_or(Timestamp::MAX);
+    }
+
+    async fn work(&self, connection: &mut PgConnection, id: Uuid) -> Result<Outcome, sqlx::Error> {
         // Neither lock waits: a row that cannot be worked on now is left for a later pass.
         for key in [TABLE_LOCK.to_owned(), format!("talent_hnsw:{id}")] {
             let held: bool =
@@ -424,7 +507,7 @@ impl IndexExecutor {
                     .fetch_one(&mut *connection)
                     .await?;
             if !held {
-                return Ok(());
+                return Ok(Outcome::Skipped);
             }
         }
         // Read under the lock: the row may have changed since it was listed.
@@ -433,7 +516,7 @@ impl IndexExecutor {
             .fetch_optional(&mut *connection)
             .await?
         else {
-            return Ok(());
+            return Ok(Outcome::Done);
         };
         let row = Registered::read(&row)?;
         let name = index_name(TalentHnswIndexId::from_uuid(id));
@@ -441,7 +524,7 @@ impl IndexExecutor {
         match row.state.as_str() {
             "building" => {
                 let Some(create) = row.create_statement() else {
-                    return Ok(());
+                    return Ok(Outcome::Done);
                 };
                 // A cancelled or failed build leaves an invalid index; a build whose readiness
                 // update was lost leaves a valid one.
@@ -497,18 +580,53 @@ impl IndexExecutor {
             }
             _ => {}
         }
-        Ok(())
+        Ok(Outcome::Done)
     }
 
-    /// Passes every `poll` until `shutdown` resolves. A pass in flight is then cancelled, and the
-    /// next executor takes its rows over.
+    /// Ends the server process of a cancelled pass. A dropped connection alone leaves a build or
+    /// its lock wait running, with the table's lock, until the statement ends.
+    async fn hang_up(&self, process: i32) -> Result<(), sqlx::Error> {
+        let mut connection = self.connect().await?;
+        sqlx::query("SELECT pg_terminate_backend($1, $2)")
+            .bind(process)
+            .bind(i64::try_from(HANG_UP.as_millis()).unwrap_or(i64::MAX))
+            .execute(&mut connection)
+            .await?;
+        connection.close().await
+    }
+
+    /// Checks ownership, then passes every `poll`, until `shutdown` resolves. A database error
+    /// leaves the check for the next poll. A role that does not own the table makes no pass. A
+    /// pass in flight at shutdown is cancelled, and the next executor takes its rows over.
     pub async fn run(&self, poll: Duration, shutdown: impl Future<Output = ()>) {
+        let working = Mutex::new(None);
         let passes = async {
             let mut ticks = tokio::time::interval(poll);
             ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut owner = false;
+            let mut reported = false;
             loop {
                 ticks.tick().await;
-                if let Err(error) = self.run_once().await {
+                if !owner {
+                    match self.check_ownership().await {
+                        Ok(()) => owner = true,
+                        Err(error @ ExecutorError::NotTheOwner) => {
+                            tracing::error!(%error, "the talent pool index executor did not start");
+                            std::future::pending::<()>().await;
+                        }
+                        Err(error) => {
+                            if !reported {
+                                tracing::warn!(
+                                    %error,
+                                    "the index executor could not check its role; it tries again"
+                                );
+                                reported = true;
+                            }
+                            continue;
+                        }
+                    }
+                }
+                if let Err(error) = self.pass(&working).await {
                     tracing::warn!(%error, "an index executor pass failed");
                 }
             }
@@ -516,6 +634,13 @@ impl IndexExecutor {
         tokio::select! {
             () = passes => {},
             () = shutdown => {},
+        }
+        let process = *working.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(process) = process {
+            let hung_up = tokio::time::timeout(HANG_UP, self.hang_up(process)).await;
+            if !matches!(hung_up, Ok(Ok(()))) {
+                tracing::warn!("the index executor could not end its cancelled session");
+            }
         }
     }
 }
