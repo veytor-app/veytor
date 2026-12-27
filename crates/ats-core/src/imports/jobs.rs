@@ -368,31 +368,55 @@ pub async fn dry_run(
 /// `imports.sweep` (§7.8, ADR 0024 A1): expires the batches that are due, and fails those whose
 /// job was lost, so that a unit is never blocked. Returns how many it ended.
 pub async fn sweep(pool: &PgPool, now: Timestamp) -> Result<u64, DbError> {
-    let stale = now.checked_sub(LOST_AFTER).unwrap_or(Timestamp::MIN);
     let mut tx = SystemTx::begin_read_committed(pool).await?;
-    let due = store::due(&mut tx, now, stale).await?;
+    let due = store::due(&mut tx, now, stale_since(now)).await?;
     tx.commit().await?;
     let mut ended = 0;
     for due in due {
-        let scope = TenantScope::new(OrganizationId::from_uuid(due.organization_id));
-        let id = ImportBatchId::from_uuid(due.id);
-        let mut tx = TenantTx::begin_read_committed(pool, &scope).await?;
-        let Some(unit) = store::unit_of(&mut tx, id).await? else {
-            continue;
-        };
-        let Some(batch) = store::get(&mut tx, unit, id).await? else {
-            continue;
-        };
-        // A commit that reaches its expiry is a failed one (§7.8).
-        let (to, failure) = if batch.expires_at <= now && batch.status != BatchStatus::Committing {
-            (BatchStatus::Expired, None)
-        } else {
-            (BatchStatus::Failed, Some(BatchFailure::JobFailed))
-        };
-        if finish(&mut tx, &batch, to, failure, now).await? {
+        if end_if_due(pool, due.organization_id, due.id, now).await? {
             ended += 1;
         }
-        tx.commit().await?;
     }
+    Ok(ended)
+}
+
+/// A batch that waits for a job and has not changed since then may have lost it.
+fn stale_since(now: Timestamp) -> Timestamp {
+    now.checked_sub(LOST_AFTER).unwrap_or(Timestamp::MIN)
+}
+
+/// Ends one batch that [`sweep`] listed, if it is still due: it may have moved since, for
+/// example to a new mapping revision with a job of its own.
+pub async fn end_if_due(
+    pool: &PgPool,
+    organization_id: Uuid,
+    batch_id: Uuid,
+    now: Timestamp,
+) -> Result<bool, DbError> {
+    let scope = TenantScope::new(OrganizationId::from_uuid(organization_id));
+    let id = ImportBatchId::from_uuid(batch_id);
+    let mut tx = TenantTx::begin_read_committed(pool, &scope).await?;
+    let Some(unit) = store::unit_of(&mut tx, id).await? else {
+        return Ok(false);
+    };
+    let Some(batch) = store::get(&mut tx, unit, id).await? else {
+        return Ok(false);
+    };
+    let expired = batch.expires_at <= now;
+    let waits = matches!(
+        batch.status,
+        BatchStatus::Inspecting | BatchStatus::Validating | BatchStatus::Committing
+    );
+    if !(expired || waits && batch.updated_at <= stale_since(now)) {
+        return Ok(false);
+    }
+    // A commit that reaches its expiry is a failed one (§7.8).
+    let (to, failure) = if expired && batch.status != BatchStatus::Committing {
+        (BatchStatus::Expired, None)
+    } else {
+        (BatchStatus::Failed, Some(BatchFailure::JobFailed))
+    };
+    let ended = finish(&mut tx, &batch, to, failure, now).await?;
+    tx.commit().await?;
     Ok(ended)
 }

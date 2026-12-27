@@ -552,6 +552,21 @@ fn canonical(mapping: &Mapping, batch: &Batch, defaults: imports::Defaults) -> V
     serde_json::to_vec(&canonical).unwrap_or_default()
 }
 
+/// The keys of the value maps are values of the file, so a pointer to a wrong type stops at
+/// the map (§4).
+fn without_file_values(mut error: ApiError) -> ApiError {
+    if let ApiError::Validation(errors) = &mut error {
+        for error in errors {
+            for map in ["/mapping/values/job", "/mapping/values/stage"] {
+                if error.pointer.starts_with(&format!("{map}/")) {
+                    error.pointer.truncate(map.len());
+                }
+            }
+        }
+    }
+    error
+}
+
 /// Map the file's columns and values.
 ///
 /// Changing the format, encoding or delimiter reads the file again. Any other mapping starts the
@@ -579,8 +594,9 @@ pub async fn put_import_mapping(
     State(state): State<AppState>,
     scope: BusinessUnitScope,
     Path((_, raw)): Path<(String, String)>,
-    ApiJson(body): ApiJson<PutImportMapping>,
+    body: Result<ApiJson<PutImportMapping>, ApiError>,
 ) -> Result<impl IntoResponse, ApiError> {
+    let ApiJson(body) = body.map_err(without_file_values)?;
     importer(&scope)?;
     let id = batch_id(&raw)?;
     let unit = scope.business_unit.id;

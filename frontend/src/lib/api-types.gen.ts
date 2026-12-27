@@ -1146,17 +1146,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Upload a file to import.
-         *     The unit's imports, newest first.
-         *     One import.
-         *     The distinct values of a column, to map jobs and stages.
-         *     Store the mapping and compute a preview.
-         *     Cancel an import, or stop it while it commits.
-         *     The rows of the preview, by line, with what the commit did.
-         *     The errors as CSV, one record per error, in the caller's locale.
-         *     Confirm the preview and import its rows.
-         */
+        /** Confirm the preview and import its rows. */
         post: operations["commitImport"];
         delete?: never;
         options?: never;
