@@ -310,6 +310,7 @@
 @keyframes tab-settle {
   from {
     background-color: transparent;
+    color: var(--sidebar-foreground);
   }
 }
 @keyframes corner-arrive {
@@ -358,7 +359,7 @@
   .nav-tab[aria-current="page"] {
     background-color: var(--background);
     color: var(--foreground);
-    animation: tab-settle 320ms step-end;
+    animation: tab-settle 240ms ease-in;
   }
   .nav-tab[aria-current="page"]::before {
     content: "";
@@ -368,7 +369,7 @@
     border-radius: inherit;
     background-color: var(--background);
     transform-origin: right;
-    animation: tab-arrive 320ms var(--ease-out-soft);
+    animation: tab-arrive 240ms var(--ease-out-soft);
   }
   [data-slot="sidebar"][data-side="left"] .nav-tab[aria-current="page"] {
     border-top-right-radius: 0;
@@ -388,7 +389,7 @@
         var(--corner) var(--corner) no-repeat,
       radial-gradient(circle at 0 100%, transparent calc(var(--corner) - 0.5px), var(--background) var(--corner))
         bottom / var(--corner) var(--corner) no-repeat;
-    animation: corner-arrive 320ms ease-in;
+    animation: corner-arrive 240ms ease-in;
   }
   .scrollbar-none {
     scrollbar-width: none;

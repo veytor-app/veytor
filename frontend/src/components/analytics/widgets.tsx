@@ -70,7 +70,7 @@ function Card({
       className={cn("bg-card flex min-w-0 flex-col gap-3 shadow-card rounded-xl border p-5", className)}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id={`analytics-title-${widgetKey}`} className="font-display text-xl font-bold">
+        <h2 id={`analytics-title-${widgetKey}`} className="font-display text-base font-semibold">
           {analyticsLabel(t, "widgets", widgetKey)}
         </h2>
         {actions}
@@ -115,7 +115,7 @@ export function KpiCard({ widget }: { widget: WidgetOf<"kpi"> }) {
       <p
         {...USER_CONTENT}
         data-testid={`analytics-value-${widget.key}`}
-        className={cn(NUMBER, "font-display text-3xl font-bold")}
+        className={cn(NUMBER, "font-display text-4xl font-bold tracking-tight")}
       >
         {typeof value === "number" ? (
           formatCount(i18n.language, value)
@@ -156,7 +156,7 @@ export function DurationCard({ widget }: { widget: WidgetOf<"duration"> }) {
           <dd
             {...USER_CONTENT}
             data-testid={`analytics-median-${widget.key}`}
-            className={cn(NUMBER, "font-display text-3xl font-bold")}
+            className={cn(NUMBER, "font-display text-4xl font-bold tracking-tight")}
           >
             {show(widget.median)}
           </dd>
