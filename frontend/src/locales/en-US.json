@@ -265,8 +265,6 @@
     "talentPool": "Talent pool",
     "pipeline": "Pipeline",
     "interviews": "Interviews",
-    "inbox": "Inbox",
-    "documents": "Documents",
     "settings": "Settings",
     "settingsTeam": "Team",
     "settingsRoles": "Roles",
@@ -313,7 +311,9 @@
   "overview": {
     "empty": {
       "title": "Welcome to Veytor",
-      "description": "Your hiring workspace is ready. Jobs, candidates, and interviews will show up here."
+      "description": "Use the menu to open the pages you have access to.",
+      "jobsDescription": "Start with a job. Create it on the Jobs page, then open it to receive applications.",
+      "openJobs": "Open Jobs"
     },
     "unit": {
       "title": "Active business unit",
@@ -582,6 +582,7 @@
       "selfApprovalForbidden": "Only an organization owner can approve their own submission.",
       "conflict": "This job changed. Review the latest job details before trying again.",
       "failed": "The job could not be updated. Try again.",
+      "unconfirmed": "We could not confirm that the change was saved. Reload the page and check the status before you try again.",
       "rejectTitle": "Reject this submission?",
       "rejectHint": "Explain what needs to change. Your comment appears in the approval history.",
       "comment": "Rejection comment",
@@ -1816,18 +1817,6 @@
     "group": {
       "requested": "Waiting for your scorecard",
       "submitted": "Submitted"
-    }
-  },
-  "inbox": {
-    "empty": {
-      "title": "Your inbox is empty",
-      "description": "Messages with candidates and your team will show up here."
-    }
-  },
-  "documents": {
-    "empty": {
-      "title": "No documents yet",
-      "description": "Offer letters, contracts, and other hiring files will be listed here."
     }
   },
   "settings": {

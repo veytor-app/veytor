@@ -53,8 +53,6 @@ All routes except `/auth/*` render inside the app shell (sidebar and header). `/
 | `/candidates` | Workspace | `nav.candidates` | Empty state | `page-candidates` |
 | `/pipeline` | Workspace | `nav.pipeline` | Empty state (Kanban arrives in ATS-004) | `page-pipeline` |
 | `/interviews` | Workspace | `nav.interviews` | Empty state (calendar arrives later) | `page-interviews` |
-| `/inbox` | Workspace | `nav.inbox` | Empty state | `page-inbox` |
-| `/documents` | Workspace | `nav.documents` | Empty state | `page-documents` |
 | `/settings` | — | — | Redirects to `/settings/team` | — |
 | `/settings/team` | Settings | `nav.settingsTeam` | Settings sub-nav plus empty state | `page-settings-team` |
 | `/settings/roles` | Settings | `nav.settingsRoles` | Settings sub-nav plus empty state | `page-settings-roles` |
