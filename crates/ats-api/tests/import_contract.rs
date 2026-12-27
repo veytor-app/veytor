@@ -3,7 +3,10 @@
 
 use ats_api::import_contract as contract;
 use ats_api::openapi;
-use ats_core::imports::{Target, model, reader::FileError};
+use ats_core::imports::{
+    Target, model,
+    reader::{Delimiter, FileError},
+};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -145,5 +148,23 @@ fn published_enums_are_the_values_on_the_wire() {
     );
     publishes(&document, "ImportFormat", ["csv", "json"]);
     publishes(&document, "ImportEncoding", ["utf-8", "windows-1252"]);
-    publishes(&document, "ImportDelimiter", [",", ";", "\t", "|"]);
+    publishes(
+        &document,
+        "ImportDelimiter",
+        Delimiter::ALL.map(Delimiter::as_str),
+    );
+}
+
+#[test]
+fn debug_output_holds_no_file_value() {
+    let mapping: contract::ImportMapping = serde_json::from_value(json!({
+        "fields": {},
+        "values": {
+            "job": { "MARKER": null },
+            "stage": { "job": { "MARKER": "00000000-0000-4000-8000-000000000001" } },
+        },
+    }))
+    .unwrap();
+    let shown = format!("{mapping:?} {:?}", mapping.values);
+    assert!(!shown.contains("MARKER"), "{shown}");
 }

@@ -3,10 +3,8 @@
 use std::io::{self, BufRead};
 
 use super::split::{Splitter, Step};
-use super::{BOM, Dialect, Encoding, FileError, Format, Overrides, ReadError};
+use super::{BOM, Delimiter, Dialect, Encoding, FileError, Format, Overrides, ReadError};
 
-/// In the order that breaks a tie.
-const DELIMITERS: [u8; 4] = *b",;\t|";
 /// Records that decide the delimiter, the header included.
 const SAMPLE_RECORDS: usize = 20;
 const HEAD: usize = 8;
@@ -24,14 +22,17 @@ const SIGNATURES: [&[u8]; 9] = [
     b"\xfe\xff",
 ];
 
-/// `source` without its leading UTF-8 byte order mark, however the source splits its bytes.
+/// `source` without its leading UTF-8 byte order marks, however the source splits its bytes.
 pub(super) fn without_bom<R: BufRead>(mut source: R) -> io::Result<impl BufRead> {
     let mut head = Vec::with_capacity(BOM.len());
-    io::Read::read_to_end(
-        &mut io::Read::take(&mut source, BOM.len() as u64),
-        &mut head,
-    )?;
-    if head == BOM {
+    loop {
+        io::Read::read_to_end(
+            &mut io::Read::take(&mut source, BOM.len() as u64),
+            &mut head,
+        )?;
+        if head != BOM {
+            break;
+        }
         head.clear();
     }
     Ok(io::Read::chain(io::Cursor::new(head), source))
@@ -96,15 +97,16 @@ impl Utf8 {
 }
 
 /// Reads all of `source` once and says how to read it. An override wins over what is detected.
-pub fn detect<R: BufRead>(mut source: R, overrides: Overrides) -> Result<Dialect, ReadError> {
+pub fn detect<R: BufRead>(source: R, overrides: Overrides) -> Result<Dialect, ReadError> {
+    let mut source = without_bom(source)?;
     let mut head = Vec::with_capacity(HEAD);
     io::Read::read_to_end(&mut io::Read::take(&mut source, HEAD as u64), &mut head)?;
     if SIGNATURES.iter().any(|s| head.starts_with(s)) {
         return Err(FileError::Unreadable.into());
     }
 
-    let mut candidates = DELIMITERS.map(|delimiter| Candidate {
-        splitter: Splitter::new(delimiter),
+    let mut candidates = Delimiter::ALL.map(|delimiter| Candidate {
+        splitter: Splitter::new(delimiter.byte()),
         counts: Vec::new(),
     });
     let mut utf8 = Utf8::default();
@@ -129,7 +131,7 @@ pub fn detect<R: BufRead>(mut source: R, overrides: Overrides) -> Result<Dialect
         }
         Ok(())
     };
-    scan(head.strip_prefix(BOM).unwrap_or(&head))?;
+    scan(&head)?;
     loop {
         let buffer = source.fill_buf()?;
         if buffer.is_empty() {
@@ -158,8 +160,8 @@ pub fn detect<R: BufRead>(mut source: R, overrides: Overrides) -> Result<Dialect
         Encoding::Windows1252
     });
     let delimiter = overrides.delimiter.unwrap_or_else(|| {
-        let mut best = (DELIMITERS[0], 0);
-        for (delimiter, candidate) in DELIMITERS.into_iter().zip(candidates) {
+        let mut best = (Delimiter::Comma, 0);
+        for (delimiter, candidate) in Delimiter::ALL.into_iter().zip(candidates) {
             let score = candidate.score();
             if score > best.1 {
                 best = (delimiter, score);
