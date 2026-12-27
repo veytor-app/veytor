@@ -101,7 +101,8 @@ The role `talvoro_search_owner` cannot log in. It keeps the candidate search fas
    talent search is correct but slower for large pools.
 4. As `talvoro_owner` (`psql -h localhost -U talvoro_owner veytor`), run the SQL block of
    [Setting up the two roles](database.md#setting-up-the-two-roles) that begins with
-   `GRANT USAGE ON SCHEMA public`.
+   `GRANT USAGE ON SCHEMA public`. If your database is not at `localhost:5432`, change the host in
+   the `psql` command, and add `-p` with the port if it is not 5432.
 
 ## 4. Settings
 
@@ -137,8 +138,8 @@ Then edit `$HOME/veytor/veytor.env`:
   [license key](enterprise-license.md#setting-the-key).
 - Set `PUBLIC_ORIGIN` to the address people type in the browser, without a path.
 
-Back up this file with the database. The identity digest key cannot be replaced, and a database
-cannot start with another one. [Configuration](configuration.md) describes every setting.
+Keep a backup of this file. The identity digest key cannot be replaced, and a database cannot
+start with another one. [Back up and restore](backup.md) says what else belongs to a backup. [Configuration](configuration.md) describes every setting.
 
 ## 5. Migrate and create the first organization
 
@@ -224,6 +225,10 @@ ats.example.com {
 ```bash
 caddy run --config Caddyfile --adapter caddyfile
 ```
+
+The Debian and Ubuntu package of Caddy starts it as a service at once, and `caddy run` can then
+fail because an address is already in use. To run Caddy by hand, stop that service first:
+`sudo systemctl stop caddy`.
 
 For a public host name, Caddy gets the certificate itself: point the name at this machine and
 open ports 80 and 443. Linux does not let an ordinary user listen on these ports, so the command

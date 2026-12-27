@@ -47,6 +47,7 @@ pub mod referral_links;
 pub mod resumes;
 pub mod roles;
 pub mod scorecards;
+pub mod screening_page;
 pub mod screening_questions;
 pub mod screening_sessions;
 pub mod screening_webhooks;

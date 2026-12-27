@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from "react";
 
 import { useIsMutating, useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useRouterState } from "@tanstack/react-router";
 
 import { ArrowLeft, Lock } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -22,6 +22,7 @@ import { isApiError } from "@/lib/api-client";
 import {
   CANDIDATE_KEYS,
   type Candidate,
+  type CandidateHistoryState,
   candidateAiAuditQueryOptions,
   candidateQueryOptions,
   candidateWriteMutationKey,
@@ -593,10 +594,17 @@ function AiEvaluations({ businessUnitId, candidateId }: { businessUnitId: string
 
 function BackLink() {
   const { t } = useTranslation();
+  const fromWaitingReview = useRouterState({
+    select: (state) => (state.location.state as CandidateHistoryState).fromWaitingReview,
+  });
   return (
     <div className="mb-4">
       <Button asChild variant="ghost" size="sm" className="-ml-2">
-        <Link to="/candidates" data-testid="candidate-back">
+        <Link
+          to="/candidates"
+          search={{ review: fromWaitingReview ? "waiting" : undefined }}
+          data-testid="candidate-back"
+        >
           <ArrowLeft size={16} strokeWidth={1.75} aria-hidden="true" />
           {t("candidates.detail.back")}
         </Link>

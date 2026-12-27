@@ -1,6 +1,19 @@
 # Screening over WhatsApp
 
-This page sets up the WhatsApp Cloud API channel of asynchronous screening. The settings shared by every screening channel are in [Configuration](configuration.md#screening-messaging-settings) and [Screening hash key](configuration.md#screening-hash-key).
+This page sets up the WhatsApp Cloud API channel of asynchronous screening and shows how to
+[run a screening](#run-a-screening). Read [What to expect in 1.0.0](#what-to-expect-in-100) before
+you start one. The settings shared by every screening channel are in [Configuration](configuration.md#screening-messaging-settings) and [Screening hash key](configuration.md#screening-hash-key).
+
+## Where WhatsApp is offered
+
+The country of the **job** decides which channels a screening can use. It is the job's location
+country (`location_country_code`), which is the business unit's country when the job was created
+without one. The candidate's country and the unit's country do not change it.
+
+WhatsApp is not offered for jobs in the United States, and 1.0.0 has no other screening channel
+there. For such a job, a start answers `409` with the code `messaging-channel-unavailable`, and
+`channels` lists `sms` and `email` as `not_configured`. A start that asks for `whatsapp` answers
+the same code, and lists `whatsapp` as `unavailable`.
 
 ## 1. Create the Meta app
 
@@ -13,12 +26,12 @@ This page sets up the WhatsApp Cloud API channel of asynchronous screening. The 
 
 Register both templates in each language, with category *utility*, and wait for Meta to approve them. The body must be exactly the text below; `{{1}}`, `{{2}}`, and so on are the variables Veytor fills in.
 
-The opening template has two **quick reply** buttons labelled `1` and `2`. `1` lets AI transcribe and score the answers and grants the two consents; `2` keeps the screening to people. Veytor checks the opening template when the account is saved and refuses one that is missing, not approved, or different. The resume template has no buttons; Veytor does not check it, so register it exactly as shown.
+The opening template has two **quick reply** buttons labelled `1` and `2`. `1` grants the two consents that the text names; `2` keeps the screening to people. The text says that AI may transcribe and score the answers, which [1.0.0 does not do](#what-to-expect-in-100). Veytor checks the opening template when the account is saved and refuses one that is missing, not approved, or different. The resume template has no buttons; Veytor does not check it, so register it exactly as shown.
 
 ### Opening, English (`en_US`)
 
 ```text
-Hello! {{1}} would like to ask you {{2}} short questions about the {{3}} role, in this chat, by text or voice note. Privacy notices and details: {{4}}
+Hello! {{1}} would like to ask you {{2}} short questions about the {{3}} role, in this chat, by text only. Privacy notices and details: {{4}}
 Reply 1 to take part and let AI transcribe and score your answers, or reply 2 to take part with only people reviewing your answers. Choosing 1 also grants the AI evaluation and interview transcription consents, which let {{5}} use AI to evaluate your data and transcribe your interviews until you withdraw them in the privacy portal; the link shows how. You can reply STOP at any time to stop these messages.
 ```
 
@@ -27,7 +40,7 @@ Variables, in order: `{{1}}` organization name, `{{2}}` question count, `{{3}}` 
 ### Opening, Portuguese (`pt_BR`)
 
 ```text
-Olá! {{1}} gostaria de fazer {{2}} perguntas rápidas sobre a vaga de {{3}}, neste chat, por texto ou áudio. Avisos de privacidade e detalhes: {{4}}
+Olá! {{1}} gostaria de fazer {{2}} perguntas rápidas sobre a vaga de {{3}}, neste chat, somente por texto. Avisos de privacidade e detalhes: {{4}}
 Responda 1 para participar e deixar a IA transcrever e avaliar suas respostas, ou responda 2 para participar apenas com pessoas revisando suas respostas. Escolher 1 também concede os consentimentos de avaliação por IA e de transcrição de entrevistas, que permitem a {{5}} usar IA para avaliar seus dados e transcrever suas entrevistas até você retirá-los no portal de privacidade; o link mostra como. Você pode responder PARAR a qualquer momento para não receber mais estas mensagens.
 ```
 
@@ -51,11 +64,240 @@ Variables, in order: `{{1}}` job title, `{{2}}` organization name, `{{3}}` link.
 
 ## 3. Add the account and the webhook
 
-1. Create the account with `POST /v1/messaging/accounts`: `kind` `whatsapp`, the phone number ID as `sender_id`, the business account ID as `provider_account_id`, the access token as `access_secret`, the app secret as `webhook_secret`, and the template names with their language codes. Veytor checks the number, the token, and the opening templates with Meta.
+1. Create the account. Permission: `messaging.manage` (an Owner or Admin with a session; an API key
+   cannot do it). First set `ORIGIN` and sign in with the command under
+   [Run a screening](#run-a-screening), which saves the session cookie in `session.cookies`. Set
+   `PHONE_NUMBER_ID` and `BUSINESS_ACCOUNT_ID` to the IDs from [step 1](#1-create-the-meta-app), and
+   `OPENING_TEMPLATE` and `RESUME_TEMPLATE` to the names you gave the two templates. The prompts
+   take the access token and the app secret, so neither is typed into a command:
+
+   ```sh
+   read -r -s -p "Access token: " ACCESS_TOKEN
+   read -r -s -p "App secret: " APP_SECRET
+   curl --fail-with-body -X POST "$ORIGIN/v1/messaging/accounts" \
+     -b session.cookies \
+     -H "Origin: $ORIGIN" \
+     -H "Content-Type: application/json" \
+     --data-binary @- <<JSON
+   {
+     "kind": "whatsapp",
+     "display_name": "Screening",
+     "sender_id": "$PHONE_NUMBER_ID",
+     "provider_account_id": "$BUSINESS_ACCOUNT_ID",
+     "access_secret": "$ACCESS_TOKEN",
+     "webhook_secret": "$APP_SECRET",
+     "templates": {
+       "opening": {"name": "$OPENING_TEMPLATE", "languages": {"en-US": "en_US", "pt-BR": "pt_BR"}},
+       "resume": {"name": "$RESUME_TEMPLATE", "languages": {"en-US": "en_US", "pt-BR": "pt_BR"}}
+     }
+   }
+   JSON
+   unset ACCESS_TOKEN APP_SECRET
+   ```
+
+   Veytor checks the number, the token, and the opening templates with Meta.
 2. The response carries `webhook_url` and, this one time, `verify_token`.
 3. In the app's WhatsApp configuration, set the callback URL to `webhook_url` and the verify token to `verify_token`, then subscribe to the `messages` field.
 
 The webhook URL is `PUBLIC_ORIGIN/v1/webhooks/messaging/whatsapp_cloud/{account_id}` and must be reachable from the internet over HTTPS. The reverse proxy must pass the body and the `X-Hub-Signature-256` header through unchanged, and accept bodies of 1 MiB.
+
+## Run a screening
+
+In 1.0.0 the app has no screen for screening: use the API. An Owner or Admin can make every call
+below. The other roles that can are named at each step.
+
+You need a job that is neither closed nor filled, and an application to it from a candidate who has
+a phone number and agreed to be messaged on it. Set `ORIGIN` to your `PUBLIC_ORIGIN`, sign in, and
+keep the session cookie. Every request that changes something must carry `ORIGIN` in its `Origin`
+header.
+
+```sh
+read -r -s -p "Password: " PASSWORD
+curl --fail-with-body -X POST "$ORIGIN/v1/auth/sessions" \
+  -c session.cookies \
+  -H "Origin: $ORIGIN" \
+  -H "Content-Type: application/json" \
+  --data-binary @- <<JSON
+{"organization_slug": "$ORGANIZATION_SLUG", "email": "$EMAIL", "password": "$PASSWORD"}
+JSON
+```
+
+If your password contains `"` or `\`, escape it as JSON requires.
+
+Take the IDs from these lists, and set `UNIT_ID`, `JOB_ID`, `CANDIDATE_ID`, and `APPLICATION_ID`:
+
+```sh
+curl --fail-with-body "$ORIGIN/v1/business-units" -b session.cookies
+curl --fail-with-body "$ORIGIN/v1/business-units/$UNIT_ID/jobs" -b session.cookies
+curl --fail-with-body "$ORIGIN/v1/business-units/$UNIT_ID/candidates" -b session.cookies
+curl --fail-with-body "$ORIGIN/v1/business-units/$UNIT_ID/candidates/$CANDIDATE_ID/applications" -b session.cookies
+```
+
+### 1. Save the job's questions
+
+Permission: `jobs.manage` (also the recruiter of the unit). Send 1 to 10 questions, each with 1 to
+5 criteria that say what a good answer contains. The body replaces the whole set.
+
+```sh
+curl --fail-with-body -X PUT "$ORIGIN/v1/business-units/$UNIT_ID/jobs/$JOB_ID/screening-questions" \
+  -b session.cookies \
+  -H "Origin: $ORIGIN" \
+  -H "Content-Type: application/json" \
+  -d '{"questions": [
+        {"text": "Which tool did you use most in your last role?",
+         "criteria": [{"text": "Names a tool and says what it was used for"}]},
+        {"text": "When can you start?",
+         "criteria": [{"text": "Gives a date or a notice period"}]}
+      ]}'
+```
+
+### 2. Enroll the candidate's phone
+
+Permission: `privacy.manage` (Owner or Admin only). Do this only after you checked the person's
+identity and that the person holds the phone number on the candidate record. A `1` can grant a
+consent only when the number was enrolled **before** the screening was started, and enrolled less
+than 12 months ago. It also grants nothing while another candidate record holds the same number.
+Without the enrollment the screening still runs, and a `1` grants nothing.
+
+Read the candidate and set `PHONE_REVISION` to its `phone_revision`:
+
+```sh
+curl --fail-with-body "$ORIGIN/v1/business-units/$UNIT_ID/candidates/$CANDIDATE_ID" -b session.cookies
+```
+
+`received_on` is the day you checked the person, and `received_via` is `in_person`, `phone_call`,
+`letter`, or `other`:
+
+```sh
+curl --fail-with-body -X POST "$ORIGIN/v1/business-units/$UNIT_ID/candidates/$CANDIDATE_ID/phone-enrollment" \
+  -b session.cookies \
+  -H "Origin: $ORIGIN" \
+  -H "Content-Type: application/json" \
+  -d '{"identity_checked": true, "phone_checked": true, "received_via": "in_person",
+       "received_on": "'"$(date -u +%F)"'", "phone_revision": '"$PHONE_REVISION"'}'
+```
+
+### 3. Look up the channels
+
+Permissions: `applications.manage` and `candidates.pii.read` (also the recruiter and the hiring
+manager of the unit).
+
+```sh
+curl --fail-with-body "$ORIGIN/v1/business-units/$UNIT_ID/applications/$APPLICATION_ID/screening/channels" -b session.cookies
+```
+
+WhatsApp can be used when its entry has `"available": true`. Otherwise `reason` says why:
+
+- `not_configured`: no active account, or a setting is missing.
+- `no_address`: no usable phone number.
+- `suppressed`: the person asked to stop.
+- `address_busy`: the number has an open screening for another application. Only an Owner, an Admin
+  or an organization-wide `admin` API key gets this reason.
+- `unavailable`: the number cannot be used now, and your role may not learn why. Staff who work in
+  single business units get it in three cases:
+  - The number has an open screening for another application, in any unit.
+  - The person asked to stop during a screening of a unit that is not theirs.
+  - The person asked to stop when the number had no open screening, for example after a screening had
+    ended. Such a stop belongs to no unit, so staff of the unit that ran the screening get
+    `unavailable` too.
+
+  An Owner, an Admin or an organization-wide `admin` API key gets the exact reason from the same call.
+
+`email` is listed too, and is `not_configured` in 1.0.0.
+
+### 4. Start the screening
+
+Permissions: as in step 3. `contact_attestation` is your statement that the candidate agreed to
+receive messages on this number.
+
+Do not start a screening for a candidate whose erasure is `scheduled`, which means that it waits
+behind a legal hold, and [cancel](#6-cancel-a-screening) one that is already open. 1.0.0 does
+neither by itself: a new screening can be started, an open one goes on, and a `1` from the
+candidate gets no reply. This call lists those requests, each with its `candidate_id` and
+`business_unit_id` (permission `privacy.read`: Owner or Admin):
+
+```sh
+curl --fail-with-body "$ORIGIN/v1/privacy-requests?kind=erasure&status=scheduled" -b session.cookies
+```
+
+To find an open screening, list the candidate's applications as shown above, then the sessions of
+each application:
+
+```sh
+curl --fail-with-body "$ORIGIN/v1/business-units/$UNIT_ID/applications/$APPLICATION_ID/screening-sessions" -b session.cookies
+```
+
+To start a screening:
+
+```sh
+curl --fail-with-body -X POST "$ORIGIN/v1/business-units/$UNIT_ID/applications/$APPLICATION_ID/screening-sessions" \
+  -b session.cookies \
+  -H "Origin: $ORIGIN" \
+  -H "Content-Type: application/json" \
+  -d '{"channel": "whatsapp", "contact_attestation": true}'
+```
+
+The response is the session. Set `SESSION_ID` to its `id`. The candidate gets the opening message.
+
+### 5. Read the screening
+
+Permission: `screening.read` (also the recruiter and the hiring manager of the unit).
+
+```sh
+curl --fail-with-body "$ORIGIN/v1/business-units/$UNIT_ID/screening-sessions/$SESSION_ID" -b session.cookies
+```
+
+`status` goes from `initiated` to `awaiting_consent`, `in_question_loop`, and `completed`. A
+screening can also end as `opted_out`, or as `expired`, with the reason in `end_reason`: a
+cancelled one reads `cancelled`.
+`ai_review` is `granted` or `declined` after the candidate chose, and `ai_review_refusal` is
+`number_unverified` when a `1` granted nothing. `timeline` holds the messages, with the answers in
+`body`.
+
+### 6. Cancel a screening
+
+Permission: `applications.manage`. Only an open screening can be cancelled: a `completed` or
+otherwise ended one answers `409`. Nothing pending is sent.
+
+```sh
+curl --fail-with-body -X POST "$ORIGIN/v1/business-units/$UNIT_ID/screening-sessions/$SESSION_ID/cancel" \
+  -b session.cookies \
+  -H "Origin: $ORIGIN"
+```
+
+When you are done, sign out and remove the cookie file:
+
+```sh
+curl -X DELETE "$ORIGIN/v1/auth/sessions/current" -b session.cookies -H "Origin: $ORIGIN"
+rm session.cookies
+```
+
+## What to expect in 1.0.0
+
+- **The next message can be slow.** After an answer, Veytor waits at least
+  `SCREENING_TURN_DEBOUNCE_SECONDS` before the next question, or the closing message, and can take
+  up to about a minute more.
+- **A typed `1` or `2` is not taken.** The choice counts only when the candidate taps a button, or
+  answers the opening message with WhatsApp's reply function. Otherwise Veytor sends the opening
+  again, at most twice, and then nothing more. The session stays in `awaiting_consent`, and the
+  messages that did not count are in its `timeline` with the role `ignored`. Staff cannot record the
+  choice for the candidate. Tell the candidate, outside Veytor, to tap a button on the opening
+  message: the session still accepts it. If nothing counts within `SCREENING_REPLY_DAYS` of the last
+  opening, the session expires. You can also cancel it and start a new one.
+- **No answer is transcribed or scored.** The opening message says that AI may transcribe and score
+  the answers. 1.0.0 does neither: people read the typed answers.
+- **A voice note is not an answer.** The opening message asks for text only. If a candidate sends a
+  voice note anyway, nothing answers it and it is not downloaded, so staff cannot hear it. The
+  session's `timeline` lists it with `content_kind` `audio` and the role `ignored`. Tell the
+  candidate, outside Veytor, to type the answer. A voice note does not extend the reply deadline:
+  without a typed answer the session expires with the reason `no_reply`.
+- **A `1` still has effects.** From an enrolled number it records both consents, AI evaluation and
+  interview transcription. The AI evaluation consent is used at once for the candidate's resume:
+  the parses that waited for it start, and so does the scoring. Know this before you start a
+  screening. A candidate with an email address on the candidate record can withdraw the consents in
+  the privacy portal. A candidate with only a phone number [cannot sign in there](../releases/v1.md#known-limits)
+  and has to ask your organization: an Owner or Admin checks the person's identity, then records the
+  withdrawal of each consent on the candidate's page, with **Record consent withdrawal**.
 
 ## Settings
 
@@ -63,9 +305,13 @@ The webhook URL is `PUBLIC_ORIGIN/v1/webhooks/messaging/whatsapp_cloud/{account_
 | :--- | :--- |
 | `SCREENING_PAGE_TOKEN_KEY` | 32 random bytes in standard base64, for the candidate's screening link and the choice buttons. Without it, screening messaging is not configured. Changing it invalidates every link and button already sent: there is no previous-key setting, so change it only when no session is open, or expect candidates of open sessions to be unable to use them. |
 | `SCREENING_REPLY_DAYS` | Days a candidate has to reply before the session expires: 1 to 30, default 7. |
-| `SCREENING_TURN_DEBOUNCE_SECONDS` | Seconds the next question waits for further messages of the same answer: 0 to 60, default 10. |
+| `SCREENING_TURN_DEBOUNCE_SECONDS` | Seconds Veytor waits at least for further messages of the same answer: 0 to 60, default 10. In 1.0.0 the next question can take [up to about a minute more](#what-to-expect-in-100). |
 | `WHATSAPP_GRAPH_BASE_URL` | The Graph API, default `https://graph.facebook.com/v21.0`. A version below `v21.0`, or plain HTTP to another machine, stops the server at startup. |
-| `WHATSAPP_MEDIA_HOSTS` | Comma-separated hosts that voice notes may be downloaded from, default `lookaside.fbsbx.com`. The access token is sent only to these hosts and to the Graph API, only over HTTPS, and redirects are not followed. |
+| `WHATSAPP_MEDIA_HOSTS` | Comma-separated hosts that voice notes may be downloaded from, default `lookaside.fbsbx.com`. 1.0.0 downloads no voice note. The access token is sent only to these hosts and to the Graph API, only over HTTPS, and redirects are not followed. |
+
+## The candidate's link
+
+Every screening message carries `PUBLIC_ORIGIN/screening/open#token=…`. The page needs no sign-in and changes nothing. It shows the organization and the job, the recorded choice, how to stop, how to withdraw the AI consents, and the privacy notices, with the business unit's privacy contact when it has one. It stays readable after the screening has ended. It stops working after a correction of the candidate's contact or an erasure. A changed `SCREENING_PAGE_TOKEN_KEY` breaks every link already sent.
 
 ## Delivery guarantee
 

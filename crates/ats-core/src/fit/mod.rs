@@ -20,12 +20,14 @@ pub mod settings;
 mod store;
 mod verify;
 
+pub(crate) use current::current_explanation_inputs;
 pub use current::{CurrentInput, PROMPT_VERSION, current_explanation_input};
 pub use explanation::{
     Citation, ExplanationDimension, ExplanationEvidence, ExplanationItem, ExplanationPolarity,
     ExplanationStatus,
 };
 pub use input_hash::{ExplanationInput, explanation_input_hash};
+pub(crate) use store::current_explanations;
 pub use store::{
     ExplanationOutcome, NewExplanation, StoreResult, StoredExplanation, current_explanation,
     store_explanation,

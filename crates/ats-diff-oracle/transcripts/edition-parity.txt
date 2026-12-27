@@ -4836,7 +4836,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "protocolVersion": "2025-11-25",
 <     "serverInfo": {
 <       "name": "veytor",
-<       "version": "0.1.0"
+<       "version": "1.0.0"
 <     }
 <   }
 < }
@@ -5665,7 +5665,325 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "url": "https://hooks.example.com/veytor"
 < }
 
-## 120. create a job draft in Brazil
+## 120. the owner lists the candidate's resume parses
+
+> GET /v1/business-units/<id-9>/candidates/<id-12>/resume-parses
+> cookie: session
+< 200 application/json
+< {
+<   "items": [],
+<   "latest_parse_id": null
+< }
+
+## 121. a parse of a document the candidate does not have is refused
+
+> POST /v1/business-units/<id-9>/candidates/<id-12>/resume-parses
+> cookie: session
+> {
+>   "document_id": "<id-86>"
+> }
+< 422 application/problem+json
+< {
+<   "detail": "One or more fields are invalid. See errors for details.",
+<   "errors": [
+<     {
+<       "code": "document_id.not_eligible",
+<       "message": "Choose an accepted, confirmed resume of this candidate that can be read.",
+<       "pointer": "/document_id"
+<     }
+<   ],
+<   "instance": "/v1/business-units/<id-9>/candidates/<id-12>/resume-parses",
+<   "status": 422,
+<   "title": "Validation Failed",
+<   "trace_id": "<id-87>",
+<   "type": "urn:talvoro:problem:validation-failed"
+< }
+
+## 122. the owner reads the job's match settings
+
+> GET /v1/business-units/<id-9>/jobs/<id-56>/match-settings
+> cookie: session
+< 200 application/json
+< {
+<   "candidate_explanation_visible": false,
+<   "recency_window_months": 36,
+<   "seniority_level": null,
+<   "seniority_levels": [
+<     {
+<       "level": "entry",
+<       "min_years": 0
+<     },
+<     {
+<       "level": "junior",
+<       "min_years": 1
+<     },
+<     {
+<       "level": "mid",
+<       "min_years": 3
+<     },
+<     {
+<       "level": "senior",
+<       "min_years": 5
+<     },
+<     {
+<       "level": "lead",
+<       "min_years": 8
+<     }
+<   ],
+<   "similarity": {
+<     "ceiling": 0.85,
+<     "floor": 0.3
+<   },
+<   "version": 1,
+<   "weights": {
+<     "overall_skill": 40,
+<     "recent_skill": 40,
+<     "seniority": 20
+<   }
+< }
+
+## 123. the owner changes the match weights
+
+> PUT /v1/business-units/<id-9>/jobs/<id-56>/match-settings
+> cookie: session
+> {
+>   "expected_version": 1,
+>   "recency_window_months": 24,
+>   "seniority_level": "senior",
+>   "weights": {
+>     "overall_skill": 60,
+>     "recent_skill": 30,
+>     "seniority": 10
+>   }
+> }
+< 200 application/json
+< {
+<   "candidate_explanation_visible": false,
+<   "recency_window_months": 24,
+<   "seniority_level": "senior",
+<   "seniority_levels": [
+<     {
+<       "level": "entry",
+<       "min_years": 0
+<     },
+<     {
+<       "level": "junior",
+<       "min_years": 1
+<     },
+<     {
+<       "level": "mid",
+<       "min_years": 3
+<     },
+<     {
+<       "level": "senior",
+<       "min_years": 5
+<     },
+<     {
+<       "level": "lead",
+<       "min_years": 8
+<     }
+<   ],
+<   "similarity": {
+<     "ceiling": 0.85,
+<     "floor": 0.3
+<   },
+<   "version": 2,
+<   "weights": {
+<     "overall_skill": 60,
+<     "recent_skill": 30,
+<     "seniority": 10
+<   }
+< }
+
+## 124. a save from the outdated version is refused
+
+> PUT /v1/business-units/<id-9>/jobs/<id-56>/match-settings
+> cookie: session
+> {
+>   "expected_version": 1,
+>   "recency_window_months": 24,
+>   "seniority_level": "senior",
+>   "weights": {
+>     "overall_skill": 20,
+>     "recent_skill": 70,
+>     "seniority": 10
+>   }
+> }
+< 409 application/problem+json
+< {
+<   "detail": "The match settings changed since you read them. Read them again before saving.",
+<   "instance": "/v1/business-units/<id-9>/jobs/<id-56>/match-settings",
+<   "status": 409,
+<   "title": "Match Settings Changed",
+<   "trace_id": "<id-88>",
+<   "type": "urn:talvoro:problem:match-settings-changed"
+< }
+
+## 125. the match settings still hold the first save
+
+> GET /v1/business-units/<id-9>/jobs/<id-56>/match-settings
+> cookie: session
+< 200 application/json
+< {
+<   "candidate_explanation_visible": false,
+<   "recency_window_months": 24,
+<   "seniority_level": "senior",
+<   "seniority_levels": [
+<     {
+<       "level": "entry",
+<       "min_years": 0
+<     },
+<     {
+<       "level": "junior",
+<       "min_years": 1
+<     },
+<     {
+<       "level": "mid",
+<       "min_years": 3
+<     },
+<     {
+<       "level": "senior",
+<       "min_years": 5
+<     },
+<     {
+<       "level": "lead",
+<       "min_years": 8
+<     }
+<   ],
+<   "similarity": {
+<     "ceiling": 0.85,
+<     "floor": 0.3
+<   },
+<   "version": 2,
+<   "weights": {
+<     "overall_skill": 60,
+<     "recent_skill": 30,
+<     "seniority": 10
+<   }
+< }
+
+## 126. the owner reads the job's ranking
+
+> GET /v1/business-units/<id-9>/jobs/<id-56>/ranking
+> cookie: session
+< 200 application/json
+< {
+<   "items": [],
+<   "next_cursor": null,
+<   "not_scored": [
+<     {
+<       "application_id": "<id-69>",
+<       "candidate": {
+<         "anonymized": false,
+<         "email": "carla@candidates.example",
+<         "full_name": "Carla Candidate",
+<         "id": "<id-12>"
+<       },
+<       "reason": "no_consent",
+<       "stage_id": "<id-62>"
+<     }
+<   ],
+<   "not_scored_next_cursor": null,
+<   "pending_count": 0,
+<   "preview": false,
+<   "settings": {
+<     "recency_window_months": 24,
+<     "seniority_level": "senior",
+<     "weights": {
+<       "overall_skill": 60,
+<       "recent_skill": 30,
+<       "seniority": 10
+<     }
+<   }
+< }
+
+## 127. the owner reads the application's fit
+
+> GET /v1/business-units/<id-9>/applications/<id-69>/fit
+> cookie: session
+< 200 application/json
+< {
+<   "ai_audit_entry_id": null,
+<   "criteria": [],
+<   "distance": null,
+<   "evaluated_at": null,
+<   "explanation": null,
+<   "fit_raw": null,
+<   "reason": "no_consent",
+<   "resume_parse_id": null,
+<   "score": null,
+<   "score_100": null,
+<   "settings": null,
+<   "status": "not_scored",
+<   "subscores": null,
+<   "tier": null
+< }
+
+## 128. an evaluation without the candidate's consent is refused
+
+> POST /v1/business-units/<id-9>/applications/<id-69>/fit/evaluate
+> cookie: session
+< 409 application/problem+json
+< {
+<   "code": "ai_scoring",
+<   "detail": "The candidate has not consented to this use of their data.",
+<   "instance": "/v1/business-units/<id-9>/applications/<id-69>/fit/evaluate",
+<   "status": 409,
+<   "title": "Consent Required",
+<   "trace_id": "<id-89>",
+<   "type": "urn:talvoro:problem:consent-required"
+< }
+
+## 129. the owner searches the talent pool
+
+> POST /v1/business-units/<id-9>/talent-pool/search
+> cookie: session
+> {
+>   "filter": {},
+>   "semantic_text": "platform engineer"
+> }
+< 200 application/json
+< {
+<   "findings": [],
+<   "items": [],
+<   "next_cursor": null,
+<   "semantic": "unavailable",
+<   "total": 0
+< }
+
+## 130. the owner looks a candidate up by email address
+
+> POST /v1/business-units/<id-9>/talent-pool/lookup
+> cookie: session
+> {
+>   "key": "carla@candidates.example"
+> }
+< 200 application/json
+< {
+<   "items": [],
+<   "key_kinds": [
+<     "email"
+<   ]
+< }
+
+## 131. a search in plain words needs an AI provider
+
+> POST /v1/business-units/<id-9>/talent-pool/natural-search
+> cookie: session
+> {
+>   "query": "platform engineers who know Rust"
+> }
+< 409 application/problem+json
+< {
+<   "detail": "This organization has no AI provider configured. An administrator can add one in the AI provider settings.",
+<   "instance": "/v1/business-units/<id-9>/talent-pool/natural-search",
+<   "status": 409,
+<   "title": "AI Not Configured",
+<   "trace_id": "<id-90>",
+<   "type": "urn:talvoro:problem:ai-not-configured"
+< }
+
+## 132. create a job draft in Brazil
 
 > POST /v1/business-units/<id-9>/jobs
 > cookie: session
@@ -5720,7 +6038,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "open": 1,
 <     "total": 1
 <   },
-<   "id": "<id-86>",
+<   "id": "<id-91>",
 <   "knockout_questions": [],
 <   "language": "en-US",
 <   "location": {
@@ -5734,7 +6052,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     {
 <       "cancelled_at": null,
 <       "filled_at": null,
-<       "id": "<id-87>",
+<       "id": "<id-92>",
 <       "status": "open",
 <       "target_start_date": null
 <     }
@@ -5744,7 +6062,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "criteria": [
 <       {
 <         "description": "Native.",
-<         "id": "<id-88>",
+<         "id": "<id-93>",
 <         "must_have": true,
 <         "name": "Portuguese",
 <         "weight": 100
@@ -5761,9 +6079,9 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "workplace_type": "onsite"
 < }
 
-## 121. submit the Brazilian job for approval
+## 133. submit the Brazilian job for approval
 
-> POST /v1/business-units/<id-9>/jobs/<id-86>/submit
+> POST /v1/business-units/<id-9>/jobs/<id-91>/submit
 > cookie: session
 < 200 application/json
 < {
@@ -5799,7 +6117,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "open": 1,
 <     "total": 1
 <   },
-<   "id": "<id-86>",
+<   "id": "<id-91>",
 <   "knockout_questions": [],
 <   "language": "en-US",
 <   "location": {
@@ -5813,13 +6131,13 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     {
 <       "cancelled_at": null,
 <       "filled_at": null,
-<       "id": "<id-87>",
+<       "id": "<id-92>",
 <       "status": "open",
 <       "target_start_date": null
 <     }
 <   ],
 <   "pending_approval": {
-<     "id": "<id-89>",
+<     "id": "<id-94>",
 <     "submitted_at": "<timestamp>",
 <     "submitted_by": {
 <       "id": "<id-7>",
@@ -5830,7 +6148,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "criteria": [
 <       {
 <         "description": "Native.",
-<         "id": "<id-88>",
+<         "id": "<id-93>",
 <         "must_have": true,
 <         "name": "Portuguese",
 <         "weight": 100
@@ -5847,12 +6165,12 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "workplace_type": "onsite"
 < }
 
-## 122. the owner approves the Brazilian job
+## 134. the owner approves the Brazilian job
 
-> POST /v1/business-units/<id-9>/jobs/<id-86>/approve
+> POST /v1/business-units/<id-9>/jobs/<id-91>/approve
 > cookie: session
 > {
->   "approval_id": "<id-89>"
+>   "approval_id": "<id-94>"
 > }
 < 200 application/json
 < {
@@ -5888,7 +6206,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "open": 1,
 <     "total": 1
 <   },
-<   "id": "<id-86>",
+<   "id": "<id-91>",
 <   "knockout_questions": [],
 <   "language": "en-US",
 <   "location": {
@@ -5902,7 +6220,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     {
 <       "cancelled_at": null,
 <       "filled_at": null,
-<       "id": "<id-87>",
+<       "id": "<id-92>",
 <       "status": "open",
 <       "target_start_date": null
 <     }
@@ -5912,7 +6230,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "criteria": [
 <       {
 <         "description": "Native.",
-<         "id": "<id-88>",
+<         "id": "<id-93>",
 <         "must_have": true,
 <         "name": "Portuguese",
 <         "weight": 100
@@ -5929,9 +6247,9 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "workplace_type": "onsite"
 < }
 
-## 123. the owner saves screening questions on the Brazilian job
+## 135. the owner saves screening questions on the Brazilian job
 
-> PUT /v1/business-units/<id-9>/jobs/<id-86>/screening-questions
+> PUT /v1/business-units/<id-9>/jobs/<id-91>/screening-questions
 > cookie: session
 > {
 >   "questions": [
@@ -5953,25 +6271,25 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "rules_version": "jr1-472e442c167c99d3"
 <   },
 <   "created_at": "<timestamp>",
-<   "id": "<id-90>",
-<   "job_id": "<id-86>",
+<   "id": "<id-95>",
+<   "job_id": "<id-91>",
 <   "questions": [
 <     {
 <       "criteria": [
 <         {
-<           "id": "<id-91>",
+<           "id": "<id-96>",
 <           "text": "Names at least one shift"
 <         }
 <       ],
 <       "follow_up": null,
-<       "id": "<id-92>",
+<       "id": "<id-97>",
 <       "text": "Which shifts can you work?"
 <     }
 <   ],
 <   "updated_at": "<timestamp>"
 < }
 
-## 124. the owner adds the WhatsApp account
+## 136. the owner adds the WhatsApp account
 
 > POST /v1/messaging/accounts
 > cookie: session
@@ -6006,7 +6324,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "display_name": "Recruiting",
 <   "has_access_secret": true,
 <   "has_webhook_secret": true,
-<   "id": "<id-93>",
+<   "id": "<id-98>",
 <   "kind": "whatsapp",
 <   "provider_account_id": "200",
 <   "sender_id": "100",
@@ -6029,10 +6347,10 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   },
 <   "updated_at": "<timestamp>",
 <   "verify_token": "<verify-token>",
-<   "webhook_url": "https://ats.veytor.test/v1/webhooks/messaging/whatsapp_cloud/<id-93>"
+<   "webhook_url": "https://ats.veytor.test/v1/webhooks/messaging/whatsapp_cloud/<id-98>"
 < }
 
-## 125. the owner creates a candidate with a Brazilian phone
+## 137. the owner creates a candidate with a Brazilian phone
 
 > POST /v1/business-units/<id-9>/candidates
 > cookie: session
@@ -6066,7 +6384,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "created_at": "<timestamp>",
 <   "email": null,
 <   "full_name": "Bruna Screening",
-<   "id": "<id-94>",
+<   "id": "<id-99>",
 <   "job_preferences": {
 <     "contract_types": [],
 <     "desired_pay": null
@@ -6091,12 +6409,12 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "tax_id": null
 < }
 
-## 126. the owner adds the candidate to the Brazilian job
+## 138. the owner adds the candidate to the Brazilian job
 
-> POST /v1/business-units/<id-9>/jobs/<id-86>/applications
+> POST /v1/business-units/<id-9>/jobs/<id-91>/applications
 > cookie: session
 > {
->   "candidate_id": "<id-94>"
+>   "candidate_id": "<id-99>"
 > }
 < 201 application/json
 < {
@@ -6106,7 +6424,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "anonymized": false,
 <     "email": null,
 <     "full_name": "Bruna Screening",
-<     "id": "<id-94>"
+<     "id": "<id-99>"
 <   },
 <   "confirmed_after_move": false,
 <   "created_at": "<timestamp>",
@@ -6122,18 +6440,18 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     {
 <       "bulk_move_id": null,
 <       "from_stage_id": null,
-<       "id": "<id-95>",
+<       "id": "<id-100>",
 <       "moved_at": "<timestamp>",
 <       "moved_by": {
 <         "id": "<id-7>",
 <         "kind": "user"
 <       },
-<       "to_stage_id": "<id-96>"
+<       "to_stage_id": "<id-101>"
 <     }
 <   ],
-<   "id": "<id-97>",
+<   "id": "<id-102>",
 <   "intake": null,
-<   "job_id": "<id-86>",
+<   "job_id": "<id-91>",
 <   "masked_fields": [],
 <   "resume_document_id": null,
 <   "revision": 0,
@@ -6143,13 +6461,13 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   },
 <   "source": "staff",
 <   "stage_entered_at": "<timestamp>",
-<   "stage_id": "<id-96>",
+<   "stage_id": "<id-101>",
 <   "unconfirmed": false
 < }
 
-## 127. the owner starts a screening on WhatsApp
+## 139. the owner starts a screening on WhatsApp
 
-> POST /v1/business-units/<id-9>/applications/<id-97>/screening-sessions
+> POST /v1/business-units/<id-9>/applications/<id-102>/screening-sessions
 > cookie: session
 > {
 >   "contact_attestation": true
@@ -6158,12 +6476,12 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 < {
 <   "ai_review": "pending",
 <   "ai_review_refusal": null,
-<   "application_id": "<id-97>",
-<   "candidate_id": "<id-94>",
+<   "application_id": "<id-102>",
+<   "candidate_id": "<id-99>",
 <   "channel": "whatsapp",
 <   "end_reason": null,
 <   "ended_at": null,
-<   "id": "<id-98>",
+<   "id": "<id-103>",
 <   "locale": "pt-BR",
 <   "overall_score": null,
 <   "overall_score_sender_unverified": false,
@@ -6171,12 +6489,12 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     {
 <       "criteria": [
 <         {
-<           "id": "<id-91>",
+<           "id": "<id-96>",
 <           "text": "Names at least one shift"
 <         }
 <       ],
 <       "follow_up": null,
-<       "id": "<id-92>",
+<       "id": "<id-97>",
 <       "score": null,
 <       "text": "Which shifts can you work?"
 <     }
@@ -6197,7 +6515,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <       "content_kind": "template",
 <       "delivery_status": "pending",
 <       "direction": "outbound",
-<       "id": "<id-99>",
+<       "id": "<id-104>",
 <       "outcome_code": null,
 <       "question_id": null,
 <       "role": "opening",
@@ -6220,7 +6538,41 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   ]
 < }
 
-## 128. the candidate accepts the offer
+## 140. the candidate reads the screening page with the link
+
+> GET /v1/screening/current
+> authorization: Screening <screening-token>
+< 200 application/json
+< {
+<   "ai_review": "pending",
+<   "ai_review_refusal": null,
+<   "channel": "whatsapp",
+<   "job_title": "Support Analyst",
+<   "locale": "pt-BR",
+<   "notices": [
+<     {
+<       "kind": "privacy",
+<       "text": "# Aviso de privacidade\n\nAcme Recruiting (Acme Engineering) é responsável pelos dados pessoais que você fornece ao se candidatar a uma vaga e os trata no Veytor, o seu sistema de recrutamento.\n\n**O que tratamos:** o seu nome, os seus dados de contato, os documentos que você envia e o que as pessoas recrutadoras escrevem sobre a sua candidatura.\n\n**Por quê:** para considerar você para a vaga à qual se candidatou e para conduzir um processo seletivo justo.\n\n**IA e consentimento:** nenhuma IA avalia, classifica ou resume os seus dados, nenhuma entrevista é gravada ou analisada com IA e os seus dados não ficam em um banco de talentos sem a sua adesão. Cada um desses usos precisa do seu próprio consentimento, que você pode retirar a qualquer momento.\n\n**Por quanto tempo:** mantemos os seus dados pelo tempo que a lei e a nossa política de retenção permitirem. Para saber o prazo que se aplica a você, fale com Acme Recruiting.\n\n**Os seus direitos:** conforme a lei de privacidade do seu estado (por exemplo, a CCPA na Califórnia), você pode saber quais dados mantemos e acessá-los, exportá-los, corrigi-los e eliminá-los. Respondemos em até 45 dias.\n\n**Contato:** https://ats.veytor.test/privacy/acme. Use o portal de privacidade para ver os seus consentimentos, exportar os seus dados, pedir uma revisão ou solicitar a eliminação: https://ats.veytor.test/privacy/acme\n",
+<       "version": 2
+<     },
+<     {
+<       "kind": "ai_scoring",
+<       "text": "# Consentimento para avaliação por IA\n\nCom o seu consentimento, Acme Recruiting usa IA para avaliar, classificar, comparar ou resumir os dados da sua candidatura para vagas em Acme Engineering. Toda avaliação por IA fica registrada em um log de auditoria à prova de adulteração, e os critérios, pesos e notas dela fazem parte da exportação dos seus dados.\n\nVocê pode pedir que uma pessoa revise qualquer avaliação por IA sobre você e explique como ela foi feita, no portal de privacidade.\n\nEste consentimento é opcional. Se você não o der, ou retirá-lo depois, nenhuma IA avalia os seus dados e uma pessoa recrutadora analisa a sua candidatura pessoalmente. Retirar o consentimento não afeta a sua candidatura. Você pode retirá-lo a qualquer momento no portal de privacidade: https://ats.veytor.test/privacy/acme\n\nDúvidas: https://ats.veytor.test/privacy/acme\n",
+<       "version": 1
+<     },
+<     {
+<       "kind": "interview_recording",
+<       "text": "# Consentimento para gravação de entrevistas e análise por IA\n\nCom o seu consentimento, Acme Recruiting grava as suas entrevistas para vagas em Acme Engineering e usa IA para transcrevê-las e analisá-las. Toda análise por IA fica registrada em um log de auditoria à prova de adulteração.\n\nVocê pode pedir que uma pessoa revise qualquer avaliação por IA sobre você e explique como ela foi feita, no portal de privacidade.\n\nEste consentimento é opcional. Se você não o der, ou retirá-lo depois, as suas entrevistas não são gravadas nem analisadas por IA. Retirar o consentimento não afeta a sua candidatura. Você pode retirá-lo a qualquer momento no portal de privacidade: https://ats.veytor.test/privacy/acme\n\nDúvidas: https://ats.veytor.test/privacy/acme\n",
+<       "version": 1
+<     }
+<   ],
+<   "open": true,
+<   "organization_name": "Acme Engineering",
+<   "privacy_contact_email": null,
+<   "privacy_portal_url": "https://ats.veytor.test/privacy/acme"
+< }
+
+## 141. the candidate accepts the offer
 
 > POST /v1/offers/current/accept
 > authorization: Offer <offer-token>

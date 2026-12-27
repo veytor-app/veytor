@@ -89,6 +89,10 @@ GRANT USAGE ON SCHEMA public TO talvoro_api;
 -- creates an append-only table revokes UPDATE, DELETE, and TRUNCATE from talvoro_api again.
 ALTER DEFAULT PRIVILEGES FOR ROLE talvoro_owner IN SCHEMA public
     GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO talvoro_api;
+
+-- The same for sequences: the API draws numbers from them and never sets one.
+ALTER DEFAULT PRIVILEGES FOR ROLE talvoro_owner IN SCHEMA public
+    GRANT USAGE ON SEQUENCES TO talvoro_api;
 ```
 
 Apply the migrations as the owner, with the API binary's `migrate` command:
@@ -108,6 +112,9 @@ after that validation.
 -- Application tables in public: read and write for the API.
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO talvoro_api;
 
+-- The sequences in public: the API draws the next number and cannot set one.
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO talvoro_api;
+
 -- The append-only tables: SELECT and INSERT only.
 REVOKE UPDATE, DELETE, TRUNCATE ON privacy_consents, audit_logs, ai_scoring_audit_logs, stage_transitions FROM talvoro_api;
 GRANT SELECT, INSERT ON privacy_consents, audit_logs, ai_scoring_audit_logs, stage_transitions TO talvoro_api;
@@ -115,6 +122,20 @@ GRANT SELECT, INSERT ON privacy_consents, audit_logs, ai_scoring_audit_logs, sta
 -- The consent notice minimums: the API raises and inserts them, and never deletes one.
 REVOKE DELETE, TRUNCATE ON consent_notice_minimums FROM talvoro_api;
 ```
+
+**Upgrading an installation that already uses the two roles.** An earlier version of this page
+granted no sequence, and nothing applies the grants for you: `ats-api migrate` and the start of the
+server do not run them. As `talvoro_owner`:
+
+- **Tenant-schema-only layout:** run the two blocks of this section that grant to `talvoro_api`
+  again.
+- **Protected layout:** do not run the two blocks, because one of them holds the blanket table
+  grant. Run only their two statements for sequences, once for each serving login. They grant
+  nothing on a table or on the job queue.
+
+Until you do, the API answers `500` when it saves or changes a phone number, also when it erases a
+candidate who has one, and the erasure changes nothing. No restart, migration, or data change is
+needed.
 
 ### Job queue grants (tenant-schema-only layout only)
 
@@ -308,7 +329,7 @@ with the `dashboard` and the `reason`: `no_waiting_place` or `wait_ended`. Count
 whether the limit is too low for your use.
 
 The first migration run of a version that adds a job queue index,
-`underway.veytor_task_live_idx` or `underway.veytor_task_unstarted_idx`, builds it, which blocks
+`underway.veytor_task_live_idx` or `underway.veytor_task_unstarted_key_idx`, builds it, which blocks
 writes to `underway.task`, and so the queuing and processing of jobs, until the build ends. On a
 large existing installation, create the indexes before the upgrade, as the owner of the queue
 tables:
@@ -318,14 +339,20 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS veytor_task_live_idx
   ON underway.task (task_queue_name, priority DESC, created_at, id)
   WHERE state IN ('pending', 'in_progress');
 
-CREATE INDEX CONCURRENTLY IF NOT EXISTS veytor_task_unstarted_idx
-  ON underway.task (task_queue_name, split_part(concurrency_key, ':', 1))
-  WHERE state = 'pending' AND last_attempt_at IS NULL AND concurrency_key IS NOT NULL;
+CREATE INDEX CONCURRENTLY IF NOT EXISTS veytor_task_unstarted_key_idx
+  ON underway.task ((CASE WHEN state = 'pending' AND last_attempt_at IS NULL
+        THEN task_queue_name || ':' || split_part(concurrency_key, ':', 1) END))
+  WHERE (CASE WHEN state = 'pending' AND last_attempt_at IS NULL
+        THEN task_queue_name || ':' || split_part(concurrency_key, ':', 1) END) IS NOT NULL;
 ```
 
 Check that both indexes are valid before you upgrade. The migration skips an index of either name
 even if it is invalid, so drop an invalid one with `DROP INDEX CONCURRENTLY underway.<index name>`
 and create it again.
+
+`underway.veytor_task_unstarted_key_idx` replaces `underway.veytor_task_unstarted_idx`. The
+migration drops the old index, which briefly blocks `underway.task`. Processes of the earlier
+version still use the old index, so stop them before the migration.
 
 The migration that adds `webhook_deliveries_redelivery_idx` blocks writes to `webhook_deliveries`
 until its build ends. Do not create this index before the upgrade: the migration does not skip an
@@ -2408,9 +2435,9 @@ With `TALENT_INDEX_EXECUTOR=inprocess`, a process that builds or drops a talent 
 more connection outside these pools for as long as that takes.
 
 One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 178 connections: 188 with the
-default. When you upgrade, note that a release with the talent pool index needs 14 more
-connections per API process than the one before it. Size the server's `max_connections` for that per API process, counting the old and the
-new processes together during a rolling deploy, plus your other clients (the owner role that
+default. Builds of `main` before commit bedfa6c3 opened up to `VEYTOR_DB_MAX_CONNECTIONS` + 97.
+Size the server's `max_connections` for that per API process, counting the old and the new
+processes together during a rolling deploy, plus your other clients (the owner role that
 migrates, backups, monitoring), plus the connections the server reserves
 (`superuser_reserved_connections`, 3 by default, and `reserved_connections`). For example, two
 API processes with the default pool, deployed one at a time, need 3 × 188 = 564 connections, plus

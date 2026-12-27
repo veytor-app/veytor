@@ -6,6 +6,12 @@ message and posts it, unchanged, to the API. Veytor runs no mail server and call
 Every attached resume waits for a person's review. A message never creates an application: a
 reviewer's acceptance does.
 
+**Somebody must look at the Candidates page regularly.** Veytor sends no message about a resume
+that waits for review. Staff find waiting resumes there, in the business unit that received the
+message: a notice says how many candidates have one and can show only them, and each of their rows
+says **Resume waiting for review**. Open the candidate and accept or reject the file under
+**Documents**.
+
 ## 1. Settings
 
 | Variable | Default | Meaning |
@@ -200,24 +206,28 @@ stored.
 
 ## 6. Before you roll back
 
-Before you roll back to a version without inbound email, do these two steps in this order.
+The only way back to an earlier version is to restore the backup that you took before the update,
+with the old build. Never start the old build on the updated database. See
+[Back to an earlier version](backup.md#back-to-an-earlier-version).
 
-First, point the jobs address at the review mailbox, so that no new message goes to the pipe
-script. With a mail provider, change the provider's route to that mailbox. Messages that already
-wait in the queue for a retry need the new route too: in Postfix, `postsuper -r ALL deferred`, run
-as root, queues them again and leaves the messages that you put on hold where they are. If you
-revoke the keys first, the script gets `401` and keeps every message. When the queue lifetime ends,
-the mail server returns the message to its sender, and it never reaches the review mailbox.
+Before you restore:
 
-Then revoke every relay key. The older version
-does not know the restriction on a relay key and honours the role in the key's grant (`recruiter`
-in the example above), so the key could read and change candidates there.
+1. **If the earlier version has no inbound email, point the jobs address at the review mailbox**, so
+   that no new message goes to the pipe script. With a mail provider, change the provider's route to
+   that mailbox. Messages that already wait in the queue for a retry need the new route too: in
+   Postfix, `postsuper -r ALL deferred`, run as root, queues them again and leaves the messages that
+   you put on hold where they are.
+2. **Download the resumes that arrived by email after the backup**, whatever the earlier version is.
+   The restored installation does not have them, and the mail server does not send them again. Then
+   stop the server at once. While it is stopped, the pipe script gets no answer or a `5xx`, and the
+   mail server keeps each new message for a retry (section 5).
 
-Sign in as in section 2. List the keys, then revoke each one that has `inbound_email_relay` set to
-`true`:
+After you restore, check the relay key of each unit:
 
-```sh
-curl --fail-with-body "$ORIGIN/v1/api-keys" -b session.cookies -H "Origin: $ORIGIN"
-curl --fail-with-body -X DELETE "$ORIGIN/v1/api-keys/$API_KEY_ID" \
-  -b session.cookies -H "Origin: $ORIGIN"
-```
+- **The earlier version has no inbound email:** there is nothing to do. The restored database does
+  not contain the relay keys.
+- **The earlier version has inbound email, and you created the key after the backup:** the restored
+  database does not contain that key, so the script gets `401` and the mail server keeps the
+  messages. Create a new key (section 2) and put it into the script's configuration before the queue
+  lifetime ends, or the messages return to their senders. If the request gets `409`, the unit's
+  older key is active again: revoke that one first.

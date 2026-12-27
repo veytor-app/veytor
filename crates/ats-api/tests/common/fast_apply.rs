@@ -180,6 +180,25 @@ impl Fixture {
         self.apply_from(input, PDF, PEER).await
     }
 
+    /// The link token of the one queued confirmation email.
+    pub async fn queued_token(&self) -> String {
+        let mut tx = self.app.pool.begin().await.unwrap();
+        sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let (link, nonce): (uuid::Uuid, Vec<u8>) =
+            sqlx::query_as("SELECT portal_link_id, token_nonce FROM confirmation_email_outbox")
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap();
+        tx.commit().await.unwrap();
+        testing::digest_keys()
+            .confirmation_token(self.organization, link, &nonce)
+            .expose()
+            .to_owned()
+    }
+
     pub async fn count(&self, table: &str) -> i64 {
         let mut tx = testing::tenant_tx(&self.app.pool, self.organization).await;
         let count = testing::count_rows(&mut tx, table).await;
