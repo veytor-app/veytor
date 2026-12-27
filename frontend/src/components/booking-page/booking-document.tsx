@@ -88,8 +88,8 @@ export function BookingDocument({
       )}
       {state.status === "booked" && state.booking && <BookedView state={state} booking={state.booking} {...actions} />}
       {state.status === "cancelled" && (
-        <section data-testid="booking-cancelled" className="bg-card space-y-1 rounded-md border p-4">
-          <h2 className="font-display text-lg font-semibold">{t("bookingPage.cancelled.title")}</h2>
+        <section data-testid="booking-cancelled" className="bg-card shadow-card space-y-1 rounded-xl border p-5">
+          <h2 className="font-display text-xl font-bold tracking-tight">{t("bookingPage.cancelled.title")}</h2>
           <p className="text-muted-foreground text-sm">{t("bookingPage.cancelled.body")}</p>
         </section>
       )}

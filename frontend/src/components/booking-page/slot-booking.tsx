@@ -24,7 +24,7 @@ import type { BookingActions } from "./booking-document";
 import { formatDay, formatMoment, formatTime } from "./formats";
 
 const SELECT_CLASS =
-  "border-input bg-background focus-visible:ring-ring/50 h-9 w-full rounded-md border px-3 text-sm outline-hidden focus-visible:ring-[3px]";
+  "border-input bg-card shadow-control focus-visible:ring-ring/50 h-11 w-full rounded-md border px-3 text-sm outline-hidden focus-visible:ring-[3px]";
 
 type Problem = "unavailable" | "rateLimited" | "failed";
 
@@ -126,11 +126,10 @@ export function SlotBooking({
                   <li key={key}>
                     <Button
                       type="button"
-                      size="sm"
                       variant={key === shownDay[0] ? "default" : "outline"}
                       aria-pressed={key === shownDay[0]}
                       data-testid={`booking-day-${key}`}
-                      className="font-mono"
+                      className="tabular-nums"
                       onClick={() => {
                         setDay(key);
                         setStart(undefined);
@@ -149,7 +148,7 @@ export function SlotBooking({
                       variant={instant === selected ? "default" : "outline"}
                       aria-pressed={instant === selected}
                       data-testid={`booking-slot-${instant}`}
-                      className="w-full font-mono"
+                      className="w-full tabular-nums"
                       onClick={() => {
                         setStart(instant);
                         notify(null);
@@ -279,11 +278,11 @@ function BookingForm({
   }
 
   return (
-    <form data-testid="booking-form" onSubmit={submit} className="bg-card space-y-4 rounded-md border p-4">
+    <form data-testid="booking-form" onSubmit={submit} className="bg-card shadow-card space-y-4 rounded-xl border p-5">
       <p className="text-sm">
         <span className="text-muted-foreground">{t("bookingPage.form.chosen")} </span>
         <span {...USER_CONTENT}>
-          <span data-testid="booking-chosen" className="font-mono">
+          <span data-testid="booking-chosen" className="font-semibold tabular-nums">
             {formatMoment(start, timeZone, i18n.language)}
           </span>
           <span className="text-muted-foreground"> ({timeZone})</span>

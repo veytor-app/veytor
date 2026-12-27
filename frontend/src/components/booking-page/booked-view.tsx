@@ -92,12 +92,12 @@ export function BookedView({
   }
 
   return (
-    <section data-testid="booking-booked" className="bg-card space-y-4 rounded-md border p-4">
-      <h2 className="font-display text-lg font-semibold">{t("bookingPage.booked.title")}</h2>
+    <section data-testid="booking-booked" className="bg-card shadow-card space-y-4 rounded-xl border p-5">
+      <h2 className="font-display text-xl font-bold tracking-tight">{t("bookingPage.booked.title")}</h2>
       <dl className="divide-y text-sm">
         <Row label={t("bookingPage.booked.when")}>
           <span {...USER_CONTENT}>
-            <span data-testid="booking-when" className="font-mono">
+            <span data-testid="booking-when" className="tabular-nums">
               {formatMoment(booking.starts_at, booking.time_zone, i18n.language)}
             </span>
             <span className="text-muted-foreground"> ({booking.time_zone})</span>
