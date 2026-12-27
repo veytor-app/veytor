@@ -1,10 +1,13 @@
+import { useEffect, useReducer } from "react";
+
 import { useTranslation } from "react-i18next";
 
 import { USER_CONTENT } from "@/components/jobs/user-content";
+import { useFormatDateTime } from "@/components/privacy/portal-format";
 import { Badge } from "@/components/ui/badge";
 import { minorToDecimal } from "@/lib/jobs/money";
 import { currencyExponent } from "@/lib/jobs/reference-data";
-import type { OfferStatus } from "@/lib/offers/api";
+import type { Offer, OfferStatus } from "@/lib/offers/api";
 import { letterBlocks } from "@/lib/offers/letter";
 
 const VARIANTS: Record<OfferStatus, "default" | "secondary" | "outline"> = {
@@ -23,6 +26,48 @@ export function OfferStatusBadge({ status, testId }: { status: OfferStatus; test
     <Badge variant={VARIANTS[status]} className="font-normal" data-status={status} data-testid={testId}>
       {t(`offers.statuses.${status}`)}
     </Badge>
+  );
+}
+
+/** The longest delay a browser timer takes. */
+const LONGEST_TIMER = 2 ** 31 - 1;
+
+/** Whether the instant has passed, rendering again when it does. */
+function useHasPassed(instant: string): boolean {
+  const [, render] = useReducer((count: number) => count + 1, 0);
+  const left = Date.parse(instant) - Date.now();
+  useEffect(() => {
+    if (left <= 0) return;
+    const timer = setTimeout(render, Math.min(left, LONGEST_TIMER));
+    return () => clearTimeout(timer);
+  }, [left]);
+  return left <= 0;
+}
+
+/**
+ * Until when the candidate can answer a sent offer. The status stays after that instant, until a
+ * resend or a withdrawal, so the page derives the expiry from `expires_at`.
+ */
+export function OfferDeadline({ offer }: { offer: Offer }) {
+  if (offer.status !== "sent_to_candidate" || !offer.expires_at) return null;
+  return <Deadline expiresAt={offer.expires_at} />;
+}
+
+function Deadline({ expiresAt }: { expiresAt: string }) {
+  const { t } = useTranslation();
+  const format = useFormatDateTime();
+  const expired = useHasPassed(expiresAt);
+  return (
+    <p
+      data-testid="offer-deadline"
+      data-expired={expired}
+      className={expired ? "text-destructive text-xs font-medium" : "text-muted-foreground text-xs"}
+    >
+      {t(expired ? "offers.deadline.expired" : "offers.deadline.answerBy")}{" "}
+      <time className="font-mono" dateTime={expiresAt} {...USER_CONTENT}>
+        {format(expiresAt)}
+      </time>
+    </p>
   );
 }
 

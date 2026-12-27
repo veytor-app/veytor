@@ -160,7 +160,8 @@ function Submission({
       <dl>
         <PortalRow label={t("jobs.fastApply.toConfirm.reference")} testId="submission-reference">
           <span className={MONO_CLASSES} {...USER_CONTENT}>
-            {submission.reference}
+            {/* In the 4-4 form of the email and the receipt. */}
+            {submission.reference.replace(/^(\w{4})(?=\w)/, "$1-")}
           </span>
         </PortalRow>
         <PortalRow label={t("jobs.fastApply.toConfirm.submitted")} testId="submission-submitted">

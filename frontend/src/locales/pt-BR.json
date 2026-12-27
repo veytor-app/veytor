@@ -422,7 +422,13 @@
         "cta_banner": "Chamada para ação",
         "open_roles_board": "Vagas abertas"
       },
-      "unconfirmed": "Não foi possível confirmar se a alteração foi salva. Confira o histórico de versões antes de tentar novamente."
+      "unconfirmed": "Não foi possível confirmar se a alteração foi salva. Confira o histórico de versões antes de tentar novamente.",
+      "leave": {
+        "title": "Sair sem salvar?",
+        "description": "Suas edições manuais não foram salvas. Se você sair desta página, elas serão perdidas.",
+        "stay": "Ficar nesta página",
+        "confirm": "Sair e perder as edições"
+      }
     },
     "workflow": {
       "reviewDescription": "Revise o número de posições, a remuneração e as constatações de conformidade.",
@@ -616,7 +622,8 @@
     },
     "empty": {
       "title": "Nenhuma vaga ainda",
-      "description": "As vagas que você abrir para contratação vão aparecer aqui."
+      "description": "As vagas abertas para contratação vão aparecer aqui.",
+      "descriptionManage": "Crie uma vaga para começar a contratar."
     },
     "description": "As vagas da unidade de negócio ativa, das mais recentes às mais antigas.",
     "newJob": "Nova vaga",
@@ -1234,7 +1241,8 @@
   "candidates": {
     "empty": {
       "title": "Nenhum candidato ainda",
-      "description": "As pessoas que se candidatarem ou forem adicionadas às suas vagas vão aparecer aqui."
+      "description": "Os candidatos aparecem aqui quando as pessoas se candidatam a uma vaga.",
+      "descriptionManage": "Os candidatos aparecem aqui quando as pessoas se candidatam a uma vaga. Você também pode adicionar um manualmente."
     },
     "description": "Os candidatos da unidade de negócio ativa, com o consentimento e a data em que os dados serão anonimizados.",
     "addCandidate": "Adicionar candidato",
@@ -1582,7 +1590,7 @@
     "loadingCount": "Carregando…",
     "unavailable": "Indisponível",
     "retry": "Tentar novamente",
-    "noJobs": "Não há vagas abertas, encerradas ou preenchidas nesta unidade.",
+    "noJobs": "Nenhuma vaga tem quadro ainda. Uma vaga ganha o quadro quando é aberta.",
     "job": "Vaga",
     "status": "Situação",
     "applications": "Candidaturas",
@@ -1705,7 +1713,9 @@
       "placeholder": "Nome ou e-mail",
       "tooShort": "Digite pelo menos 3 letras ou números para buscar.",
       "matched": "{{matched}} de {{total}}",
-      "noMatch": "Nenhuma candidatura corresponde"
+      "noMatch": "Nenhuma candidatura corresponde",
+      "unavailable": "A busca não está disponível com o seu acesso. Todos os cartões são exibidos.",
+      "unavailableFiltered": "A busca não está disponível com o seu acesso. São exibidos os cartões que atendem aos outros filtros."
     },
     "filters": {
       "column": "Coluna",
@@ -1807,7 +1817,8 @@
       "unsaved": "Já existe uma ficha sua enviada, mostrada abaixo. O que você digitou aqui é diferente e não foi salvo. Copie o que precisar antes de fechar."
     },
     "underAnHour": "há menos de 1 hora",
-    "authenticityWarning": "Alerta de autenticidade no currículo. Revise você mesmo."
+    "authenticityWarning": "Alerta de autenticidade no currículo. Revise você mesmo.",
+    "noJobsAction": "Ir para vagas"
   },
   "interviews": {
     "description": "As fichas que pedem para você preencher e as que você enviou.",
@@ -2855,6 +2866,12 @@
       "message": "O link está incompleto, expirou, já foi usado ou foi substituído por um mais recente.",
       "signIn": "Ir para o login",
       "requestNewLink": "Pedir um novo link de redefinição"
+    },
+    "missingLink": {
+      "invitationTitle": "Abra novamente o link do convite",
+      "resetTitle": "Abra novamente o link de redefinição",
+      "description": "Esta página não tem mais o seu link.",
+      "message": "Abra novamente o link no seu e-mail."
     }
   },
   "errors": {
@@ -3996,6 +4013,10 @@
       "declinedAt": "Recusada em",
       "reason": "Motivo",
       "note": "Observação da pessoa candidata"
+    },
+    "deadline": {
+      "answerBy": "Resposta até",
+      "expired": "Expirada em"
     }
   },
   "offerPage": {

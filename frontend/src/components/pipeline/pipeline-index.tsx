@@ -8,6 +8,7 @@ import { USER_CONTENT } from "@/components/jobs/user-content";
 import { PageHeader } from "@/components/shell/page-header";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { hasUnitPermission, useMe } from "@/lib/access";
 import { useActiveBusinessUnit } from "@/lib/active-business-unit";
 import { jobsQueryOptions } from "@/lib/jobs/api";
 import { type Board, boardQuery } from "@/lib/pipeline/api";
@@ -21,6 +22,7 @@ export function PipelineIndex() {
 
 function UnitPipelineIndex({ unit }: { unit: string }) {
   const { t, i18n } = useTranslation();
+  const me = useMe();
   const jobs = useQuery(jobsQueryOptions(unit, undefined));
   const available =
     jobs.data?.items.filter(({ status }) => status === "open" || status === "closed" || status === "filled") ?? [];
@@ -45,9 +47,14 @@ function UnitPipelineIndex({ unit }: { unit: string }) {
       )}
       {jobs.isSuccess &&
         (available.length === 0 ? (
-          <p data-testid="pipeline-no-jobs" className="text-muted-foreground">
-            {t("pipeline.noJobs")}
-          </p>
+          <div className="text-muted-foreground grid justify-items-start gap-2 text-sm">
+            <p data-testid="pipeline-no-jobs">{t("pipeline.noJobs")}</p>
+            {hasUnitPermission(me, unit, "jobs.manage") && (
+              <Link to="/jobs" data-testid="pipeline-no-jobs-action" className="text-foreground underline">
+                {t("pipeline.noJobsAction")}
+              </Link>
+            )}
+          </div>
         ) : (
           <div className="bg-card rounded-md border">
             <Table>

@@ -56,7 +56,7 @@ export function CandidatesPage() {
         }
       />
       {/* One list per unit: switching units never shows the previous unit's candidates. */}
-      {unit ? <CandidatesList key={unit.id} businessUnitId={unit.id} /> : null}
+      {unit ? <CandidatesList key={unit.id} businessUnitId={unit.id} canManage={canManage} /> : null}
       {unit && canManage ? (
         <CandidateDialog key={unit.id} unit={unit} open={creating} onOpenChange={setCreating} />
       ) : null}
@@ -64,7 +64,7 @@ export function CandidatesPage() {
   );
 }
 
-function CandidatesList({ businessUnitId }: { businessUnitId: string }) {
+function CandidatesList({ businessUnitId, canManage }: { businessUnitId: string; canManage: boolean }) {
   const { t } = useTranslation();
   const candidates = useQuery(candidatesQueryOptions(businessUnitId));
 
@@ -84,7 +84,11 @@ function CandidatesList({ businessUnitId }: { businessUnitId: string }) {
   }
   if (candidates.data.items.length === 0) {
     return (
-      <EmptyState icon={Users} title={t("candidates.empty.title")} description={t("candidates.empty.description")} />
+      <EmptyState
+        icon={Users}
+        title={t("candidates.empty.title")}
+        description={t(canManage ? "candidates.empty.descriptionManage" : "candidates.empty.description")}
+      />
     );
   }
   return (

@@ -47,9 +47,15 @@ function UnitJobPage({ unit, jobId }: { unit: MeBusinessUnit; jobId: string }) {
     return state?.isInvalidated ? state.dataUpdatedAt : null;
   });
   const outdated = job.dataUpdatedAt === outdatedAt;
-  const [write] = useState(() => onlineWrites(isWriteOutcomeUnknown));
+  // One per action: the unknown outcome of one says nothing about another that was never sent.
+  const [writes] = useState(() => new Map<string, ReturnType<typeof onlineWrites>>());
   const mutation = useMutation({
-    mutationFn: (transition: JobTransition) => write(() => transitionJob(queryClient, unit.id, jobId, transition)),
+    mutationFn: (transition: JobTransition) => {
+      const action = "openingId" in transition ? `${transition.action}:${transition.openingId}` : transition.action;
+      const write = writes.get(action) ?? onlineWrites(isWriteOutcomeUnknown);
+      writes.set(action, write);
+      return write(() => transitionJob(queryClient, unit.id, jobId, transition));
+    },
   });
 
   const pendingWithoutId = job.data?.status === "pending_approval" && !job.data.pending_approval?.id;

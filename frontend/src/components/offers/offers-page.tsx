@@ -13,7 +13,7 @@ import { useActiveBusinessUnit } from "@/lib/active-business-unit";
 import { jobsQueryOptions } from "@/lib/jobs/api";
 import { myApprovalsQuery, OFFER_STATUSES, type Offer, type OfferStatus, unitOffersQuery } from "@/lib/offers/api";
 
-import { OfferStatusBadge, useFormatAmount, useFormatDay } from "./offer-display";
+import { OfferDeadline, OfferStatusBadge, useFormatAmount, useFormatDay } from "./offer-display";
 
 export type OffersSearch = { view?: "approvals" | undefined; status?: OfferStatus | undefined };
 
@@ -170,6 +170,7 @@ function OfferList({
               </TableCell>
               <TableCell>
                 <OfferStatusBadge status={offer.status} testId="offers-row-status" />
+                <OfferDeadline offer={offer} />
               </TableCell>
               <TableCell className="text-right font-mono tabular-nums">
                 {money(offer.base_salary_cents, offer.currency)}
