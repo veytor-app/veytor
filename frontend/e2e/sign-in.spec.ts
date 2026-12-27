@@ -161,7 +161,9 @@ test.describe("Sign-in and sign-out", () => {
       const cookies = (await context.cookies()).filter(({ name }) => name === SESSION_COOKIE);
       expect(cookies).toHaveLength(1);
       expect(cookies[0]).toMatchObject({ httpOnly: true, secure: true, sameSite: "Lax", path: "/" });
-      const setCookie = (await answer.headerValue("set-cookie")) ?? "";
+      // The session cookie, then the clear of its 1.0.0 name.
+      const [setCookie = "", cleared = ""] = await answer.headerValues("set-cookie");
+      expect(cleared).toMatch(/^__Host-talvoro_session=;.*Max-Age=0$/);
       expect(setCookie).toMatch(new RegExp(`^${SESSION_COOKIE}=[^;]+;`));
       expect(setCookie).toMatch(/;\s*HttpOnly\b/i);
       expect(setCookie).toMatch(/;\s*Secure\b/i);

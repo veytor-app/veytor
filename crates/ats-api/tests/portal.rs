@@ -120,8 +120,16 @@ async fn a_link_arrives_by_its_message_id_and_opens_one_session_once() {
     assert!(message_id.ends_with("@ats.veytor.test"), "{message_id}");
     let token = link_token(&message.text, &open_path("acme"));
 
-    let opened = redeem(&app.router, &token).await;
+    let request = portal_request(
+        "POST",
+        "/v1/portal/sessions",
+        None,
+        Some(&json!({ "token": token })),
+        common::PEER,
+    );
+    let opened = common::send(&app.router, common::with_old_cookie(request, "portal")).await;
     assert_eq!(opened.status, 200, "{}", opened.text);
+    opened.assert_sets_and_clears_old("portal");
     let cookie = opened.portal_cookie();
     assert_eq!(
         opened.set_cookie(),
