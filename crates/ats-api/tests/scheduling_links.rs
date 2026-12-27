@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use ats_core::ai::Clock;
 use ats_core::auth::OrgRole;
 use ats_core::email::{
     BoxFuture, EmailError, EmailSender, Mailbox, OutboundEmail, RecordingEmailSender, SentEmail,
@@ -15,10 +16,11 @@ use ats_core::email::{
 use ats_core::ids::{BusinessUnitId, OrganizationId, UserId};
 use ats_core::queue::SchedulingInvitationInput;
 use ats_core::scheduling::booking::delivery::{self, Outcome, Settings};
-use ats_core::scheduling::booking::link::SchedulingLinkKey;
-use ats_core::scheduling::booking::sweep;
+use ats_core::scheduling::booking::link::{LinkToken, SchedulingLinkKey};
+use ats_core::scheduling::booking::{access, sweep};
 use ats_core::testing;
 use ats_core::testing::mailpit::Mailpit;
+use ats_workers::scheduling::InvitationProducer;
 use axum::Router;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -94,6 +96,26 @@ impl World {
         created.json()["id"].as_str().unwrap().to_owned()
     }
 
+    /// The insert of a confirmed interview of `link` that started `ago`.
+    fn booking(&self, link: &str, ago: &str) -> String {
+        format!(
+            "INSERT INTO scheduled_events (id, organization_id, business_unit_id, job_id,
+                 application_id, link_id, candidate_id, interviewer_user_id, provider,
+                 provider_account_id, starts_at, ends_at, blocked_range, interviewer_time_zone,
+                 candidate_time_zone, status, calendar_sync, sync_operation, reminder_channel,
+                 confirmation_delivery, booked_at)
+             SELECT gen_random_uuid(), organization_id, business_unit_id, job_id, application_id,
+                 id, candidate_id, '{}', 'google', 'account', t, t + interval '45 minutes',
+                 tstzrange(t, t + interval '45 minutes'), 'Etc/UTC', 'Europe/Lisbon', 'confirmed',
+                 'pending', 'create', 'email', 'skipped', now()
+             FROM scheduling_links,
+                 LATERAL (SELECT date_bin('15 minutes', now() - interval '{ago}',
+                     timestamptz '2000-01-01 00:00:00+00') AS t) AS slot
+             WHERE id = '{link}'",
+            self.owner.as_uuid()
+        )
+    }
+
     async fn resend(&self, link: &str) -> TestResponse {
         self.call(
             "POST",
@@ -124,20 +146,38 @@ impl World {
     }
 
     async fn deliver_with(&self, sender: Arc<dyn EmailSender>, link: &str) -> Outcome {
-        let settings = Settings {
+        delivery::deliver(&self.app.pool, &self.settings(sender), self.input(link))
+            .await
+            .expect("deliver")
+    }
+
+    /// A delivery during which `meanwhile` commits, after the claim and before the send.
+    async fn deliver_after(
+        &self,
+        link: &str,
+        meanwhile: impl Future<Output = ()> + Send,
+    ) -> Outcome {
+        let settings = self.settings(self.sender.clone());
+        delivery::deliver_after_claim(&self.app.pool, &settings, self.input(link), meanwhile)
+            .await
+            .expect("deliver")
+    }
+
+    fn settings(&self, sender: Arc<dyn EmailSender>) -> Settings {
+        Settings {
             sender,
             public_origin: common::ORIGIN.to_owned(),
             link_key: SchedulingLinkKey::new(LINK_KEY),
             lock_timeout: LOCK,
             monotonic: Arc::new(Instant::now),
-        };
-        let input = SchedulingInvitationInput {
+        }
+    }
+
+    fn input(&self, link: &str) -> SchedulingInvitationInput {
+        SchedulingInvitationInput {
             organization_id: self.org.as_uuid(),
             link_id: link.parse().unwrap(),
-        };
-        delivery::deliver(&self.app.pool, &settings, input)
-            .await
-            .expect("deliver")
+        }
     }
 
     async fn scalar(&self, sql: &str) -> String {
@@ -148,6 +188,10 @@ impl World {
 
     async fn execute(&self, sql: &str) {
         testing::system_execute(&self.app.pool, sql).await;
+    }
+
+    async fn execute_owned(&self, sql: String) {
+        self.execute(&sql).await;
     }
 
     /// The link's delivery, and whether a digest of its recipient is stored.
@@ -271,6 +315,15 @@ async fn applied(
         application: fixture.application_id,
         candidate: candidate.as_uuid(),
     }
+}
+
+/// What an erasure does to the candidate.
+fn erase(candidate: Uuid) -> String {
+    format!(
+        "UPDATE candidates SET anonymized_at = now(), full_name = NULL, email = NULL,
+             linkedin_url = NULL
+         WHERE id = '{candidate}'"
+    )
 }
 
 /// `GET /v1/scheduling/current` with `token`.
@@ -786,31 +839,13 @@ async fn a_booked_link_reads_until_a_day_after_its_interview() {
     let link = world.link(&applied).await;
     let shared = world.share(&link).await;
     let token = token_of(shared.json()["url"].as_str().unwrap());
-    let book = |ended: &str| {
-        format!(
-            "INSERT INTO scheduled_events (id, organization_id, business_unit_id, job_id,
-                 application_id, link_id, candidate_id, interviewer_user_id, provider,
-                 provider_account_id, starts_at, ends_at, blocked_range, interviewer_time_zone,
-                 candidate_time_zone, status, calendar_sync, sync_operation, reminder_channel,
-                 confirmation_delivery, booked_at)
-             SELECT gen_random_uuid(), organization_id, business_unit_id, job_id, application_id,
-                 id, candidate_id, '{}', 'google', 'account', t, t + interval '45 minutes',
-                 tstzrange(t, t + interval '45 minutes'), 'Etc/UTC', 'Europe/Lisbon', 'confirmed',
-                 'pending', 'create', 'email', 'skipped', now()
-             FROM scheduling_links,
-                 LATERAL (SELECT date_bin('15 minutes', now() - interval '{ended}',
-                     timestamptz '2000-01-01 00:00:00+00') AS t) AS slot
-             WHERE id = '{link}'",
-            world.owner.as_uuid()
-        )
-    };
     world
         .execute(&format!(
             "UPDATE scheduling_links SET status = 'booked', expires_at = now() - interval '1 day'
              WHERE id = '{link}'"
         ))
         .await;
-    world.execute(&book("23 hours")).await;
+    world.execute(&world.booking(&link, "23 hours")).await;
     let state = state_of(&world.app.router, &token).await;
     assert_eq!(state.status, 200, "{}", state.text);
     assert_eq!(state.json()["status"], "booked");
@@ -950,4 +985,285 @@ async fn the_booking_page_is_limited_per_address() {
     }
     let limited = state_of(&world.app.router, &token).await;
     assert_eq!(limited.status, 429, "{}", limited.text);
+}
+
+/// ADR 0023 A6: what commits between the claim and the send stops the message.
+#[tokio::test]
+async fn a_claimed_invitation_is_not_sent_once_something_changed() {
+    let world = World::new().await;
+    let claim = |link: &str| {
+        format!(
+            "SELECT (claim_token IS NULL AND claimed_until IS NULL)::text
+             FROM scheduling_links WHERE id = '{link}'"
+        )
+    };
+
+    let corrected = world.applied(Some("a@example.com")).await;
+    let link = world.link(&corrected).await;
+    let change = world.patch_candidate(&corrected, json!({ "email": "b@example.com" }));
+    assert_eq!(world.deliver_after(&link, change).await, Outcome::Nothing);
+    assert_eq!(
+        world.delivery(&link).await,
+        ("recipient_changed".to_owned(), false)
+    );
+
+    let shared = world.applied(Some("c@example.com")).await;
+    let link = world.link(&shared).await;
+    let share = async { assert_eq!(world.share(&link).await.status, 200) };
+    assert_eq!(world.deliver_after(&link, share).await, Outcome::Nothing);
+    assert_eq!(world.delivery(&link).await, ("shared".to_owned(), false));
+
+    let cancelled = world.applied(Some("d@example.com")).await;
+    let link = world.link(&cancelled).await;
+    let cancel = format!("scheduling-links/{link}/cancel");
+    let cancelling = async {
+        assert_eq!(world.call("POST", &cancel, None).await.status, 200);
+    };
+    assert_eq!(
+        world.deliver_after(&link, cancelling).await,
+        Outcome::Nothing
+    );
+    assert_eq!(world.scalar(&claim(&link)).await, "true");
+
+    let erased = world.applied(Some("e@example.com")).await;
+    let link = world.link(&erased).await;
+    let erasing = world.execute_owned(erase(erased.candidate));
+    assert_eq!(world.deliver_after(&link, erasing).await, Outcome::Nothing);
+    assert_eq!(world.scalar(&claim(&link)).await, "true");
+
+    assert!(world.invitations().is_empty());
+}
+
+impl World {
+    /// `last_activity_at` and `retention_until` of the candidate.
+    async fn activity(&self, applied: &Applied) -> (String, String) {
+        let column = |name: &str| {
+            format!(
+                "SELECT {name}::text FROM candidates WHERE id = '{}'",
+                applied.candidate
+            )
+        };
+        (
+            self.scalar(&column("last_activity_at")).await,
+            self.scalar(&column("retention_until")).await,
+        )
+    }
+
+    async fn age(&self, applied: &Applied) {
+        self.execute(&format!(
+            "UPDATE candidates SET last_activity_at = last_activity_at - interval '10 days',
+                 retention_until = retention_until - interval '10 days'
+             WHERE id = '{}'",
+            applied.candidate
+        ))
+        .await;
+    }
+
+    async fn cancel(&self, link: &str) -> TestResponse {
+        self.call("POST", &format!("scheduling-links/{link}/cancel"), None)
+            .await
+    }
+}
+
+#[tokio::test]
+async fn a_create_and_a_resend_count_as_activity_and_a_cancel_does_not() {
+    let world = World::new().await;
+    let applied = world.applied(Some("ana@example.com")).await;
+    world.age(&applied).await;
+    let before = world.activity(&applied).await;
+    let link = world.link(&applied).await;
+    let created = world.activity(&applied).await;
+    assert!(created.0 > before.0, "{created:?} {before:?}");
+    assert!(created.1 > before.1, "{created:?} {before:?}");
+
+    world.age(&applied).await;
+    let before = world.activity(&applied).await;
+    assert_eq!(world.resend(&link).await.status, 200);
+    let resent = world.activity(&applied).await;
+    assert!(resent.0 > before.0, "{resent:?} {before:?}");
+    assert!(resent.1 > before.1, "{resent:?} {before:?}");
+
+    world.age(&applied).await;
+    let before = world.activity(&applied).await;
+    assert_eq!(world.cancel(&link).await.status, 200);
+    assert_eq!(world.activity(&applied).await, before);
+}
+
+#[tokio::test]
+async fn a_title_that_only_warns_is_reported_and_the_link_is_created() {
+    let world = World::new().await;
+    let applied = world.applied(None).await;
+    let uri = format!("applications/{}/scheduling-links", applied.application);
+    let request = world.request("Graduates younger than 30");
+    let created = world.call("POST", &uri, Some(request)).await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    assert_eq!(
+        created.json()["title_findings"][0]["rule_id"],
+        "generic.age.range",
+        "{}",
+        created.text
+    );
+}
+
+#[tokio::test]
+async fn an_archived_pool_and_an_erased_candidate_are_refused() {
+    let world = World::new().await;
+    let pool = world
+        .call(
+            "POST",
+            "interviewer-pools",
+            Some(json!({
+                "name": "Panel",
+                "allocation": "round_robin",
+                "member_user_ids": [world.owner.as_uuid()],
+            })),
+        )
+        .await;
+    assert_eq!(pool.status, 201, "{}", pool.text);
+    let pool = pool.json()["id"].as_str().unwrap().to_owned();
+    let archived = world
+        .call("POST", &format!("interviewer-pools/{pool}/archive"), None)
+        .await;
+    assert!(archived.status.is_success(), "{}", archived.text);
+    let applied = world.applied(None).await;
+    let uri = format!("applications/{}/scheduling-links", applied.application);
+    let request = json!({ "pool_id": pool, "title": "Panel interview", "duration_minutes": 45 });
+    let refused = world.call("POST", &uri, Some(request)).await;
+    assert_eq!(refused.status, 422, "{}", refused.text);
+
+    let link = world.link(&applied).await;
+    world.execute(&erase(applied.candidate)).await;
+    for refused in [
+        world.create(&applied).await,
+        world.resend(&link).await,
+        world.share(&link).await,
+    ] {
+        assert_eq!(refused.status, 410, "{}", refused.text);
+    }
+}
+
+#[tokio::test]
+async fn an_expired_link_the_sweep_has_not_reached_is_over() {
+    let world = World::new().await;
+    let applied = world.applied(Some("ana@example.com")).await;
+    let link = world.link(&applied).await;
+    world
+        .execute(&format!(
+            "UPDATE scheduling_links SET expires_at = now() - interval '1 second'
+             WHERE id = '{link}'"
+        ))
+        .await;
+    for refused in [world.share(&link).await, world.resend(&link).await] {
+        assert_eq!(refused.status, 409, "{}", refused.text);
+    }
+    let again = world.create(&applied).await;
+    assert_eq!(again.status, 201, "{}", again.text);
+}
+
+#[tokio::test]
+async fn a_correction_leaves_a_booked_interview_and_a_resend_shows_it() {
+    let world = World::new().await;
+    let applied = world.applied(Some("a@example.com")).await;
+    let link = world.link(&applied).await;
+    assert_eq!(world.deliver(&link).await, Outcome::Sent);
+    let first = world.mailed_token();
+    world
+        .execute(&format!(
+            "UPDATE scheduling_links SET status = 'booked' WHERE id = '{link}'"
+        ))
+        .await;
+    world.execute(&world.booking(&link, "-48 hours")).await;
+    let event = "SELECT e::text FROM scheduled_events e";
+    let before = world.scalar(event).await;
+
+    world
+        .patch_candidate(&applied, json!({ "email": "b@example.com" }))
+        .await;
+    assert_eq!(state_of(&world.app.router, &first).await.status, 401);
+    assert_eq!(world.scalar(event).await, before);
+
+    assert_eq!(world.resend(&link).await.status, 200);
+    assert_eq!(world.deliver(&link).await, Outcome::Sent);
+    let state = state_of(&world.app.router, &world.mailed_token()).await;
+    assert_eq!(state.status, 200, "{}", state.text);
+    assert_eq!(state.json()["booking"]["time_zone"], "Europe/Lisbon");
+}
+
+#[tokio::test]
+async fn a_phone_is_no_channel_and_its_change_leaves_a_shared_link() {
+    let world = World::new().await;
+    let applied = world.applied(None).await;
+    world
+        .patch_candidate(&applied, json!({ "phone": "+14155550100" }))
+        .await;
+    world
+        .execute(&format!(
+            "UPDATE candidates SET linkedin_url = NULL WHERE id = '{}'",
+            applied.candidate
+        ))
+        .await;
+    let created = world.create(&applied).await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    assert_eq!(created.json()["invitation_delivery"], "no_channel");
+    let link = created.json()["id"].as_str().unwrap().to_owned();
+    let shared = world.share(&link).await;
+    let token = token_of(shared.json()["url"].as_str().unwrap());
+    world
+        .patch_candidate(&applied, json!({ "phone": "+14155550199" }))
+        .await;
+    assert_eq!(state_of(&world.app.router, &token).await.status, 200);
+}
+
+#[tokio::test]
+async fn each_version_of_a_link_has_its_own_limit() {
+    let world = World::new().await;
+    let applied = world.applied(None).await;
+    let link = world.link(&applied).await;
+    let shared = world.share(&link).await;
+    let token = token_of(shared.json()["url"].as_str().unwrap());
+    let named = LinkToken::verify(&SchedulingLinkKey::new(LINK_KEY), &token).expect("a token");
+    let now = world.app.clock.now();
+    // Spent without HTTP, where the limit per address would stop it first.
+    for request in 1..=300 {
+        let taken = access::take_link(&world.app.pool, named, now).await;
+        assert!(taken.expect("count").is_ok(), "request {request}");
+    }
+    let limited = state_of(&world.app.router, &token).await;
+    assert_eq!(limited.status, 429, "{}", limited.text);
+
+    let next = world.share(&link).await;
+    let token = token_of(next.json()["url"].as_str().unwrap());
+    assert_eq!(state_of(&world.app.router, &token).await.status, 200);
+}
+
+#[tokio::test]
+async fn the_sweep_enqueues_a_lost_invitation_once() {
+    let world = World::new().await;
+    let applied = world.applied(Some("ana@example.com")).await;
+    let link = world.link(&applied).await;
+    let queue = InvitationProducer::build(world.app.pool.clone())
+        .await
+        .expect("a producer");
+    let sweep = || async {
+        sweep::sweep(&world.app.pool, Some(&queue), LOCK)
+            .await
+            .expect("sweep");
+    };
+    world
+        .execute(&format!(
+            "UPDATE scheduling_links SET updated_at = now() - interval '16 minutes'
+             WHERE id = '{link}'"
+        ))
+        .await;
+    // Its task is still waiting.
+    sweep().await;
+    assert_eq!(world.queued().await, 1);
+
+    world
+        .execute("DELETE FROM underway.task WHERE task_queue_name = 'scheduling.invitation'")
+        .await;
+    sweep().await;
+    assert_eq!(world.queued().await, 1);
+    sweep().await;
+    assert_eq!(world.queued().await, 1);
 }

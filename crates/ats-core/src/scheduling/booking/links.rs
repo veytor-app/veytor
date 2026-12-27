@@ -324,12 +324,14 @@ VALUES ($3, $1, $2, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'open',
     timestamptz 'epoch' + $18 * interval '1 microsecond')";
 
 /// A resend: a new version and a new delivery. The claim of the old one is gone, so its result
-/// write changes nothing. Only an `open` link's expiry moves.
+/// write changes nothing. Only an `open` link's expiry moves,
+/// and only later.
 const RESEND: &str = "\
 UPDATE scheduling_links
 SET link_version = link_version + 1,
     expires_at = CASE WHEN status = 'open' AND $4::bigint IS NOT NULL
-                      THEN timestamptz 'epoch' + $4 * interval '1 microsecond'
+                      THEN greatest(expires_at,
+                                    timestamptz 'epoch' + $4 * interval '1 microsecond')
                       ELSE expires_at END,
     invitation_channel = $5, invitation_delivery = $6, claimed_until = NULL, claim_token = NULL,
     attempts = 0, updated_at = timestamptz 'epoch' + $7 * interval '1 microsecond'

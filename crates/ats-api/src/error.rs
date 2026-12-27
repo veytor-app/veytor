@@ -215,8 +215,6 @@ pub enum ApiError {
     BulkStageConflict {
         items: Vec<crate::pipeline_contract::StalePipelineApplication>,
     },
-    /// The offer's status, or its application's stage, does not allow the operation (offers
-    /// spec §4).
     /// A scheduling link token that does not work, whatever the reason (interview scheduling
     /// spec §7.5).
     #[error("invalid scheduling link")]
@@ -236,6 +234,8 @@ pub enum ApiError {
     },
     #[error("scheduling change closed")]
     SchedulingChangeClosed,
+    /// The offer's status, or its application's stage, does not allow the operation (offers
+    /// spec §4).
     #[error("offer state conflict")]
     OfferStateConflict { detail: &'static str },
     #[error("offer exists")]
