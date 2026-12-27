@@ -1231,6 +1231,16 @@
     }
   },
   "candidates": {
+    "reviewWaiting": {
+      "notice_one": "{{count}} candidate has a resume waiting for review.",
+      "notice_other": "{{count}} candidates have a resume waiting for review.",
+      "showOnly_one": "Show only this one",
+      "showOnly_other": "Show only these",
+      "showAll": "Show all candidates",
+      "mark_one": "Resume waiting for review",
+      "mark_other": "Resume waiting for review ({{count}})",
+      "none": "No resume is waiting for review."
+    },
     "empty": {
       "title": "No candidates yet",
       "description": "People who apply or are added to your jobs will be listed here."
