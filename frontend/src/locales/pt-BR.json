@@ -2017,6 +2017,9 @@
             "read": "Ver dados pessoais de candidatos"
           }
         },
+        "imports": {
+          "manage": "Gerenciar importações"
+        },
         "interviews": {
           "feedback": {
             "write": "Registrar avaliação de entrevista"

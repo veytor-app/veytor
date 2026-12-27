@@ -12,8 +12,8 @@ use crate::tenancy::TenantTx;
 
 /// Ends `batch` with the terminal status `to`: the counts, the deletion of the file content
 /// (§7.8), the queued deletion of the file and, when a commit ends, `import.finished`. It writes
-/// nothing and returns `false` when the batch no longer has the status and mapping revision that
-/// `batch` states.
+/// nothing and returns `false` when the batch has already ended, or no longer has the status and
+/// mapping revision that `batch` states.
 pub async fn finish(
     tx: &mut TenantTx,
     batch: &Batch,
@@ -53,7 +53,10 @@ pub(super) async fn end(
     let Some(current) = store::lock(tx, unit, batch.id).await? else {
         return Ok(None);
     };
-    if current.status != batch.status || current.mapping_revision != batch.mapping_revision {
+    if current.status.is_terminal()
+        || current.status != batch.status
+        || current.mapping_revision != batch.mapping_revision
+    {
         return Ok(None);
     }
     let file = current

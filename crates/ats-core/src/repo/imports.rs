@@ -1,4 +1,4 @@
-//! `import_batches` and `import_rows` (migration importer spec §5), through the caller's own
+//! `import_batches`, `import_rows` and `import_batch_candidates` (migration importer spec §5), through the caller's own
 //! tenant transaction. Every status change is conditional on the status and revision the caller
 //! read, so two racing changes leave one winner. Every time comes from the caller's clock.
 //!
@@ -348,16 +348,15 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND batch_id = $3
     const INSERT: &str = "INSERT INTO import_rows
     (id, organization_id, business_unit_id, batch_id, line, \"values\", preview_action,
      preview_errors, preview_warnings, matched_on, skip_reason, target_candidate_id,
-     target_line, candidate_ids)
+     target_line)
 SELECT r.id, o.organization_id, o.business_unit_id, o.id, r.line, r.\"values\",
     r.preview_action, r.preview_errors, r.preview_warnings,
     ARRAY(SELECT jsonb_array_elements_text(r.matched_on)), r.skip_reason,
-    r.target_candidate_id, r.target_line,
-    ARRAY(SELECT jsonb_array_elements_text(r.candidate_ids)::uuid)
+    r.target_candidate_id, r.target_line
 FROM import_batches o
 CROSS JOIN jsonb_to_recordset($4) AS r(id uuid, line bigint, \"values\" jsonb,
     preview_action text, preview_errors jsonb, preview_warnings jsonb, matched_on jsonb,
-    skip_reason text, target_candidate_id uuid, target_line bigint, candidate_ids jsonb)
+    skip_reason text, target_candidate_id uuid, target_line bigint)
 WHERE /*tenant*/o.organization_id = $1 AND o.business_unit_id = $2 AND o.id = $3";
     let organization = tx.organization_id().as_uuid();
     let mut named: Vec<Uuid> = plan.iter().flat_map(RowPlan::candidate_ids).collect();
@@ -411,7 +410,6 @@ WHERE /*tenant*/o.organization_id = $1 AND o.business_unit_id = $2 AND o.id = $3
                     "skip_reason": row.skip_reason,
                     "target_candidate_id": row.target_candidate_id,
                     "target_line": row.target_line,
-                    "candidate_ids": row.candidate_ids(),
                 })
             })
             .collect();
@@ -423,7 +421,49 @@ WHERE /*tenant*/o.organization_id = $1 AND o.business_unit_id = $2 AND o.id = $3
             .execute(tx.conn())
             .await?;
     }
+    unlink(tx, unit, id).await?;
+    link(tx, unit, id, &named).await?;
     Ok(true)
+}
+
+/// Records that rows of the batch name `candidates`.
+async fn link(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: ImportBatchId,
+    candidates: &[Uuid],
+) -> Result<(), DbError> {
+    const LINK: &str = "INSERT INTO import_batch_candidates
+    (organization_id, business_unit_id, candidate_id, batch_id)
+SELECT b.organization_id, b.business_unit_id, c.candidate_id, b.id
+FROM import_batches b CROSS JOIN unnest($4::uuid[]) AS c(candidate_id)
+WHERE /*tenant*/b.organization_id = $1 AND b.business_unit_id = $2 AND b.id = $3
+ON CONFLICT DO NOTHING";
+    if candidates.is_empty() {
+        return Ok(());
+    }
+    let organization = tx.organization_id().as_uuid();
+    sqlx::query(&tenant_sql(LINK))
+        .bind(organization)
+        .bind(unit.as_uuid())
+        .bind(id.as_uuid())
+        .bind(candidates)
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+async fn unlink(tx: &mut TenantTx, unit: BusinessUnitId, id: ImportBatchId) -> Result<(), DbError> {
+    const UNLINK: &str = "DELETE FROM import_batch_candidates
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND batch_id = $3";
+    let organization = tx.organization_id().as_uuid();
+    sqlx::query(&tenant_sql(UNLINK))
+        .bind(organization)
+        .bind(unit.as_uuid())
+        .bind(id.as_uuid())
+        .execute(tx.conn())
+        .await?;
+    Ok(())
 }
 
 /// What [`start_commit`] did.
@@ -545,6 +585,7 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND batch_id = $3
             .bind(expected.id.as_uuid())
             .execute(tx.conn())
             .await?;
+        unlink(tx, expected.business_unit_id, expected.id).await?;
     }
     Ok(closed)
 }
@@ -691,7 +732,7 @@ ORDER BY line LIMIT $9";
 
 /// Claims a row with its commit outcome and counts it (ADR 0024 A1). `false` means another
 /// delivery wrote the row, and the caller rolls its transaction back. The caller holds the
-/// batch lock.
+/// lock of every candidate the outcome names and, after those, the batch lock.
 pub async fn record_outcome(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
@@ -701,9 +742,7 @@ pub async fn record_outcome(
 ) -> Result<bool, DbError> {
     const CLAIM: &str = "UPDATE import_rows
 SET committed_action = $5, committed_errors = $6, committed_warnings = $7, candidate_id = $8,
-    application_id = $9, applications_added = $10, keys_added = $11,
-    candidate_ids = CASE WHEN $8::uuid IS NULL OR $8 = ANY(candidate_ids) THEN candidate_ids
-        ELSE candidate_ids || $8 END
+    application_id = $9, applications_added = $10, keys_added = $11
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND batch_id = $3 AND id = $4
     AND committed_action IS NULL";
     const COUNT: &str = "UPDATE import_batches SET processed_rows = processed_rows + 1
@@ -732,6 +771,7 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
             .bind(id.as_uuid())
             .execute(tx.conn())
             .await?;
+        link(tx, unit, id, &outcome.candidate_ids()).await?;
     }
     Ok(claimed)
 }
@@ -745,8 +785,8 @@ pub(crate) async fn lock_naming(
 ) -> Result<Vec<ImportBatchId>, DbError> {
     const LOCK: &str = "SELECT b.id FROM import_batches b
 WHERE /*tenant*/b.organization_id = $1 AND b.business_unit_id = $2 AND b.purged_at IS NULL
-    AND b.id IN (SELECT r.batch_id FROM import_rows r
-        WHERE r.organization_id = b.organization_id AND r.candidate_ids @> ARRAY[$3::uuid])
+    AND b.id IN (SELECT l.batch_id FROM import_batch_candidates l
+        WHERE l.organization_id = $1 AND l.business_unit_id = $2 AND l.candidate_id = $3)
 ORDER BY b.id FOR NO KEY UPDATE";
     let organization = tx.organization_id().as_uuid();
     let ids: Vec<Uuid> = sqlx::query_scalar(&tenant_sql(LOCK))
@@ -766,7 +806,9 @@ pub(crate) async fn values_of(
 ) -> Result<Vec<(Uuid, i64, Value)>, DbError> {
     const VALUES: &str = "SELECT batch_id, line, \"values\" FROM import_rows
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
-    AND candidate_ids @> ARRAY[$3::uuid] AND \"values\" IS NOT NULL
+    AND batch_id IN (SELECT l.batch_id FROM import_batch_candidates l
+        WHERE l.organization_id = $1 AND l.business_unit_id = $2 AND l.candidate_id = $3)
+    AND \"values\" IS NOT NULL
     AND (candidate_id = $3 OR target_candidate_id = $3)
 ORDER BY batch_id, line";
     let organization = tx.organization_id().as_uuid();

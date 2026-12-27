@@ -81,9 +81,6 @@ CREATE TABLE import_rows (
     application_id uuid,
     applications_added integer NOT NULL DEFAULT 0 CHECK (applications_added >= 0),
     keys_added integer NOT NULL DEFAULT 0 CHECK (keys_added >= 0),
-    -- Every candidate the row names as target, result or conflict: an erasure finds the batches
-    -- that hold something about a person through it.
-    candidate_ids uuid[] NOT NULL DEFAULT '{}',
     UNIQUE (organization_id, business_unit_id, batch_id, line),
     FOREIGN KEY (organization_id, business_unit_id, batch_id)
         REFERENCES import_batches (organization_id, business_unit_id, id),
@@ -95,7 +92,21 @@ CREATE TABLE import_rows (
         REFERENCES applications (organization_id, business_unit_id, id)
 );
 
-CREATE INDEX import_rows_candidates_idx ON import_rows USING gin (candidate_ids);
+-- One row for each batch and candidate that a row of the batch names as target, result or
+-- conflict: an erasure finds the batches that hold something about a person through it. The key
+-- starts with the candidate. An array with a GIN index cannot do this, because `@>` is not
+-- leakproof, so under forced row-level security no query can use the index.
+CREATE TABLE import_batch_candidates (
+    organization_id uuid NOT NULL REFERENCES organizations (id),
+    business_unit_id uuid NOT NULL,
+    candidate_id uuid NOT NULL,
+    batch_id uuid NOT NULL,
+    PRIMARY KEY (organization_id, business_unit_id, candidate_id, batch_id),
+    FOREIGN KEY (organization_id, business_unit_id, candidate_id)
+        REFERENCES candidates (organization_id, business_unit_id, id),
+    FOREIGN KEY (organization_id, business_unit_id, batch_id)
+        REFERENCES import_batches (organization_id, business_unit_id, id)
+);
 
 ALTER TABLE import_batches ENABLE ROW LEVEL SECURITY;
 ALTER TABLE import_batches FORCE ROW LEVEL SECURITY;
@@ -106,5 +117,11 @@ CREATE POLICY tenant_isolation ON import_batches
 ALTER TABLE import_rows ENABLE ROW LEVEL SECURITY;
 ALTER TABLE import_rows FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON import_rows
+    USING (organization_id = (SELECT talvoro_current_organization()) OR (SELECT talvoro_system_access()))
+    WITH CHECK (organization_id = (SELECT talvoro_current_organization()) OR (SELECT talvoro_system_access()));
+
+ALTER TABLE import_batch_candidates ENABLE ROW LEVEL SECURITY;
+ALTER TABLE import_batch_candidates FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON import_batch_candidates
     USING (organization_id = (SELECT talvoro_current_organization()) OR (SELECT talvoro_system_access()))
     WITH CHECK (organization_id = (SELECT talvoro_current_organization()) OR (SELECT talvoro_system_access()));
