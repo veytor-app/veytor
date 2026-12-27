@@ -195,6 +195,11 @@ test("an offer needs the approver's decision on the revision they read", async (
       await page.getByTestId("field-offer-base_salary_cents").fill("12.000");
       await page.getByTestId("offer-editor-save").click();
       await expect(page.getByTestId("field-offer-base_salary_cents-error")).toHaveText(
+        app.t("offers.editor.amount.format"),
+      );
+      await page.getByTestId("field-offer-base_salary_cents").fill("12000.005");
+      await page.getByTestId("offer-editor-save").click();
+      await expect(page.getByTestId("field-offer-base_salary_cents-error")).toHaveText(
         app.t("offers.editor.amount.too_many_decimals"),
       );
       await page.getByTestId("field-offer-base_salary_cents").fill("12000,50");
