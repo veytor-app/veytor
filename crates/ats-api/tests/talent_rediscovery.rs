@@ -1625,3 +1625,61 @@ async fn a_run_recovered_past_a_budget_window_commits_within_what_that_window_ad
     );
     assert!(!admitted.is_empty());
 }
+
+/// A run whose task used its last retry is queued again by the daily repair.
+#[tokio::test]
+async fn the_repair_queues_a_stuck_run_again() {
+    let org = org().await;
+    org.candidate().await;
+    org.open_job().await;
+    let input = org.take_tasks().await[0];
+    let maintain = MaintainInput {
+        organization_id: org.id.as_uuid(),
+    };
+
+    // A run that is younger than an hour is left alone.
+    org.jobs.maintain(maintain).await.expect("a repair");
+    assert!(org.take_tasks().await.is_empty());
+
+    org.sql("UPDATE talent_rediscovery_runs SET created_at = created_at - interval '2 hours'")
+        .await;
+    org.sql("DELETE FROM talent_profiles").await;
+    org.jobs.sweep().await.expect("a sweep");
+    let repairs = "underway.task WHERE task_queue_name = 'talent.maintain_organization'";
+    assert_eq!(org.count(repairs).await, 1);
+    org.jobs.maintain(maintain).await.expect("a repair");
+
+    assert_eq!(org.take_tasks().await, [input]);
+}
+
+#[tokio::test]
+async fn the_repair_queues_no_second_task_for_a_run_with_a_live_one() {
+    let org = org().await;
+    org.candidate().await;
+    org.open_job().await;
+    org.sql("UPDATE talent_rediscovery_runs SET created_at = created_at - interval '2 hours'")
+        .await;
+    let maintain = MaintainInput {
+        organization_id: org.id.as_uuid(),
+    };
+    let tasks = "underway.task WHERE task_queue_name = 'talent.rediscovery'";
+
+    for state in ["pending", "in_progress"] {
+        org.sql(&format!(
+            "UPDATE underway.task SET state = '{state}'
+             WHERE task_queue_name = 'talent.rediscovery'"
+        ))
+        .await;
+        org.jobs.maintain(maintain).await.expect("a repair");
+        assert_eq!(org.count(tasks).await, 1, "{state}");
+    }
+
+    // A task that used its last retry is not live.
+    org.sql(
+        "UPDATE underway.task SET state = 'failed'
+         WHERE task_queue_name = 'talent.rediscovery'",
+    )
+    .await;
+    org.jobs.maintain(maintain).await.expect("a repair");
+    assert_eq!(org.count(tasks).await, 2);
+}

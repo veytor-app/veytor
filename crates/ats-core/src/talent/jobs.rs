@@ -33,7 +33,7 @@ use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 use super::hnsw::{self, IndexPolicy};
 use super::queue::{
     self, BACKFILL_QUEUE, BackfillInput, MAINTAIN_QUEUE, MaintainInput, PurgeTalentInput,
-    REFRESH_QUEUE, RefreshInput,
+    REDISCOVERY_QUEUE, REFRESH_QUEUE, RediscoveryInput, RefreshInput,
 };
 use super::sanitize::{self, ProfileInputs};
 use super::{LocationSource, TextConfig};
@@ -1057,7 +1057,8 @@ impl TalentJobs {
             "SELECT DISTINCT organization_id FROM talent_profiles
              UNION SELECT organization_id FROM talent_query_embeddings
              UNION SELECT organization_id FROM talent_hnsw_indexes
-             UNION SELECT organization_id FROM talent_refresh_claims",
+             UNION SELECT organization_id FROM talent_refresh_claims
+             UNION SELECT organization_id FROM talent_rediscovery_runs WHERE status = 'pending'",
         )
         .fetch_all(tx.conn())
         .await?;
@@ -1250,6 +1251,7 @@ impl TalentJobs {
             )
             .await?;
         }
+        requeue_stuck_runs(&mut tx, now, batch).await?;
         // A claim that expired is of a refresh whose worker died. Last, so that a commit that
         // still names one waits for the shortest time.
         sqlx::query(&tenant_sql(
@@ -1265,6 +1267,36 @@ impl TalentJobs {
         self.maintain_indexes(organization).await?;
         Ok(())
     }
+}
+
+/// Queues again each run that is still `pending` after an hour with no live task: its task used
+/// its last retry. The claim step decides whether the new task may run.
+async fn requeue_stuck_runs(tx: &mut TenantTx, now: i64, batch: i64) -> Result<(), DbError> {
+    let organization = tx.organization_id().as_uuid();
+    let stuck: Vec<Uuid> = sqlx::query_scalar(&tenant_sql(
+        "SELECT r.id FROM talent_rediscovery_runs r
+         WHERE /*tenant*/r.organization_id = $1 AND r.status = 'pending'
+           AND r.created_at < to_timestamp($3::float8 / 1000000) - interval '1 hour'
+           AND NOT EXISTS (SELECT 1 FROM underway.task t
+               WHERE t.task_queue_name = $2 AND t.state IN ('pending', 'in_progress')
+                 AND t.input -> 'step_input' ->> 'run_id' = r.id::text)
+         ORDER BY r.created_at, r.id
+         LIMIT $4",
+    ))
+    .bind(organization)
+    .bind(REDISCOVERY_QUEUE)
+    .bind(now as f64)
+    .bind(batch)
+    .fetch_all(tx.conn())
+    .await?;
+    for run_id in stuck {
+        let input = RediscoveryInput {
+            organization_id: organization,
+            run_id,
+        };
+        queue::enqueue(tx.conn(), REDISCOVERY_QUEUE, &input, Duration::ZERO).await?;
+    }
+    Ok(())
 }
 
 /// What a refresh's provider call gave.
