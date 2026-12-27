@@ -10,9 +10,9 @@ const MARKER = "<!-- veytor:external-pr-notice -->";
 const NOTICE = [
   "Thanks for your interest in **Veytor**!",
   "",
-  "Veytor is currently in rapid pre-1.0 development, so external pull requests are temporarily paused while the core architecture stabilizes.",
+  "For now, external pull requests are temporarily paused, also after 1.0, so that contributors do not lose time on code that still changes.",
   "",
-  "We would love to hear your feedback, bug reports, or Country Pack compliance suggestions in **GitHub Discussions**. External contributions (with CLA) will open once `v1.0` lands.",
+  "We would love to hear your feedback, bug reports, or Country Pack compliance suggestions in **GitHub Discussions**. `CONTRIBUTING.md` will say when external contributions (with CLA) open.",
   "",
   MARKER,
 ].join("\n");
