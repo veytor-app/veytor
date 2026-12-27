@@ -682,7 +682,11 @@ impl<T: Task> Queue<T> {
               do nothing
             "#
         );
+        // Unnamed, so each run is planned for the table as it is. A cached statement can keep one
+        // general plan, and one made while the table had a page or two reads all of it for each
+        // input row after it has grown.
         let written = sqlx::query(&statement)
+        .persistent(false)
         .bind(&self.name)
         .bind(StdDuration::try_from(task.timeout())?)
         .bind(StdDuration::try_from(task.heartbeat())?)

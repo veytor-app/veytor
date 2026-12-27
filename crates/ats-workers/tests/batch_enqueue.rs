@@ -186,3 +186,61 @@ async fn the_unstarted_lookup_does_not_read_every_waiting_task() {
         );
     }
 }
+
+/// PostgreSQL may keep one plan for a cached statement after five runs on a connection. A plan made
+/// while the table had a page or two reads it in full for each row, and outlives that size.
+#[tokio::test]
+async fn a_connection_that_saw_a_small_queue_does_not_read_every_waiting_task() {
+    const BATCH: u32 = 500;
+    // Large enough for PostgreSQL to take the general plan, small enough to keep the table at a
+    // page or two when it makes that plan.
+    const SMALL: u32 = 8;
+    let database = TestDatabase::create().await;
+    let pool = db::connect(&database.settings()).await.expect("connect");
+    db::migrate(&pool).await.expect("migrate");
+    let job = Job::builder()
+        .step(|_, _: Input| async move { To::done() })
+        .name("batch_enqueue")
+        .pool(pool.clone())
+        .build()
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE underway.task SET (autovacuum_enabled = false)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    analyze(&pool).await;
+    let batch = |prefix: &str, size: u32| -> Vec<(Input, String)> {
+        (0..size)
+            .map(|n| (Input { n }, format!("{prefix}{n}:save")))
+            .collect()
+    };
+
+    let mut connection = pool.acquire().await.unwrap();
+    for save in 0..8 {
+        job.enqueue_unless_unstarted_multi_using(
+            &mut *connection,
+            &batch(&format!("small{save}-"), SMALL),
+        )
+        .await
+        .unwrap();
+    }
+    seed_waiting(&pool, "batch_enqueue", 20_000).await;
+
+    let mut tx = sqlx::Connection::begin(&mut *connection).await.unwrap();
+    // The counters also hold what the connection has not reported yet from the small batches.
+    let before: i64 = sqlx::query_scalar(READ).fetch_one(&mut *tx).await.unwrap();
+    let written = job
+        .enqueue_unless_unstarted_multi_using(&mut *tx, &batch("large", BATCH))
+        .await
+        .unwrap();
+    let read: i64 = sqlx::query_scalar(READ).fetch_one(&mut *tx).await.unwrap();
+    let read = read - before;
+    tx.rollback().await.unwrap();
+
+    assert_eq!(written, u64::from(BATCH));
+    assert!(
+        read <= i64::from(BATCH),
+        "{read} rows and index entries read for {BATCH} children"
+    );
+}
