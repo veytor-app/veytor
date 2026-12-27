@@ -11,17 +11,18 @@ import type { PageMonitor } from "./audits";
 import { testClientAddress } from "./client-address";
 import { linkToken } from "./mailpit";
 import type { PortalMe } from "./portal";
+import { requestsOfOwnUnits } from "./unit-reads";
 
 /** `GET /v1/business-units/{id}/candidates?limit=100`, each page of it. */
-const CANDIDATES_LIST = /^v1\/business-units\/[0-9a-f-]{36}\/candidates\?limit=100(?:&cursor=[^&]+)?$/;
+const CANDIDATES_LIST = /^candidates\?limit=100(?:&cursor=[^&]+)?$/;
 
 /**
  * The candidates list requests the page has sent so far: `/candidates` lists the active business
  * unit's candidates, so a scenario that opens it declares these calls to the API request audit
- * (AC-G6), whichever unit is active.
+ * (AC-G6), whichever of the user's units is active.
  */
 export function candidatesListRequests(monitor: PageMonitor): string[] {
-  return monitor.apiRequests().filter((url) => CANDIDATES_LIST.test(url.slice(monitor.apiBase.length)));
+  return requestsOfOwnUnits(monitor, [CANDIDATES_LIST]);
 }
 
 /** What the portal answers about one request of the signed-in candidate. */

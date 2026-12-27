@@ -1,22 +1,20 @@
 import type { PageMonitor } from "./audits";
+import { requestsOfOwnUnits } from "./unit-reads";
 
-const UNIT = "v1/business-units/[0-9a-f-]{36}";
-
-/** The Overview's reads: the open jobs with their boards' counts, and what waits for the user. */
-const OVERVIEW_READS = [
-  new RegExp(`^${UNIT}/jobs\\?status=(?:open|pending_approval)&limit=100$`),
-  new RegExp(`^${UNIT}/jobs/[0-9a-f-]{36}/pipeline\\?limit_per_stage=1$`),
-  new RegExp(`^${UNIT}/scorecard-requests\\?status=requested&limit=100$`),
-  /^v1\/me\/offer-approvals$/,
-  /^v1\/privacy-requests$/,
+/** The Overview's reads of a unit: the open jobs with their boards' counts, and what waits for the user. */
+const UNIT_READS = [
+  /^jobs\?status=(?:open|pending_approval)&limit=100$/,
+  /^jobs\/[0-9a-f-]{36}\/pipeline\?limit_per_stage=1$/,
+  /^scorecard-requests\?status=requested&limit=100$/,
 ];
 
+/** What waits for the user that belongs to no unit. */
+const OTHER_READS = [/^v1\/me\/offer-approvals$/, /^v1\/privacy-requests$/];
+
 /**
- * The requests the Overview has sent so far, whichever unit is active: a scenario that opens `/`
+ * The requests the Overview has sent so far, whichever of the user's units is active: a scenario that opens `/`
  * declares them to the API request audit (AC-G6).
  */
 export function overviewRequests(monitor: PageMonitor): string[] {
-  return monitor
-    .apiRequests()
-    .filter((url) => OVERVIEW_READS.some((read) => read.test(url.slice(monitor.apiBase.length))));
+  return requestsOfOwnUnits(monitor, UNIT_READS, OTHER_READS);
 }
