@@ -13,6 +13,7 @@ installation says so. You repeat those erasures and withdrawals yourself, from a
 - [Keep the list of erasures and withdrawals](#keep-the-list-of-erasures-and-withdrawals)
 - [Restore](#restore)
 - [What a restore sends again](#what-a-restore-sends-again)
+- [Back to an earlier version](#back-to-an-earlier-version)
 - [Not tested](#not-tested)
 
 ## What belongs to one backup
@@ -386,9 +387,13 @@ The restored installation does not know what the old one did after the backup.
 ## Back to an earlier version
 
 After an update, the only way back is to restore the backup that you took before it, with the old
-build. Never start an older build on a database that a newer one has updated. The server
-refuses to start on it and names a migration that it does not know. `bootstrap` refuses it too,
-and writes nothing.
+build. Never start an older build on a database that a newer one has updated. From version 1.0.0
+on, the server refuses to start on such a database and names a migration that it does not know.
+`bootstrap` refuses it too, and writes nothing. A build from before 1.0.0 can start on it, so do
+not rely on the refusal there.
+
+Before you restore, read [Before you roll back](inbound-email.md#6-before-you-roll-back) if you
+receive resumes by email.
 
 ## Not tested
 

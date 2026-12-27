@@ -4,6 +4,7 @@ import { E2E_LICENSE_KEY } from "./e2e/fixtures/licenses";
 import type { AppOptions } from "./e2e/support/app-test";
 import { boardWriterOrigin, e2ePorts, enterpriseAppOrigin } from "./e2e/support/editions";
 import { phoneDirectory } from "./e2e/support/phone-launch";
+import { inspectorEnvironment } from "./e2e/support/screening";
 import { e2eTarget, REMOTE_TAG, REMOTE_VARIABLES } from "./e2e/support/target";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -117,7 +118,7 @@ function apiEnvironment(
  * `MAILPIT_HTTP_PORT` by `e2e/support/mailpit.ts`), which must be running before the run starts.
  */
 function localConfig(): PlaywrightTestConfig<AppOptions> {
-  const { webPort: port, apiPort, boardWriterPort, enterpriseWebPort, enterpriseApiPort } = e2ePorts();
+  const { webPort: port, apiPort, boardWriterPort, inspectorPort, enterpriseWebPort, enterpriseApiPort } = e2ePorts();
   const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? `http://127.0.0.1:${port}`;
   const communityOrigin = new URL(baseURL).origin;
   const apiOrigin = `http://127.0.0.1:${apiPort}`;
@@ -164,6 +165,11 @@ function localConfig(): PlaywrightTestConfig<AppOptions> {
         gracefulShutdown: { signal: "SIGTERM", timeout: 30_000 },
         env: {
           ...apiEnvironment(apiPort, communityOrigin, "ce", smtpPort, { fakeLlm: true }),
+          // Screening over the stand-in, with fixed test-only keys.
+          WHATSAPP_GRAPH_BASE_URL: `http://127.0.0.1:${inspectorPort}/v21.0`,
+          SCREENING_HASH_KEY: Buffer.alloc(32, 0x44).toString("base64"),
+          SCREENING_PAGE_TOKEN_KEY: Buffer.alloc(32, 0x55).toString("base64"),
+          SCREENING_TURN_DEBOUNCE_SECONDS: "0",
           RUST_LOG: "info",
           NO_COLOR: "1",
         },
@@ -211,6 +217,19 @@ function localConfig(): PlaywrightTestConfig<AppOptions> {
         url: enterpriseOrigin,
         reuseExistingServer: false,
         stdout: "pipe",
+      },
+      {
+        // Stands in for the WhatsApp Cloud API, and signs the candidate's replies to the API.
+        command: "exec cargo run --locked --quiet -p ats-channel-inspector --features bin",
+        cwd: "..",
+        env: {
+          ...inspectorEnvironment,
+          INSPECTOR_PORT: String(inspectorPort),
+          INSPECTOR_VEYTOR_URL: apiOrigin,
+        },
+        port: inspectorPort,
+        timeout: 15 * 60_000,
+        reuseExistingServer: false,
       },
     ],
   };

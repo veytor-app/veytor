@@ -201,7 +201,13 @@ pub fn sign(app_secret: &str, body: &[u8]) -> String {
 impl Inspector {
     /// Starts the provider side on two loopback ports: plain HTTP for the API, HTTPS for media.
     pub async fn start(accounts: Vec<WhatsappAccount>) -> io::Result<Self> {
-        let http_listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        Self::start_on(accounts, 0).await
+    }
+
+    /// As [`Inspector::start`], with the plain HTTP port fixed, for a server that must know the
+    /// address before the inspector runs. Port 0 takes a free one.
+    pub async fn start_on(accounts: Vec<WhatsappAccount>, port: u16) -> io::Result<Self> {
+        let http_listener = TcpListener::bind(("127.0.0.1", port)).await?;
         let tls_listener = tls::TlsListener::bind().await?;
         let url = format!("http://{}", http_listener.local_addr()?);
         let media_url = format!(

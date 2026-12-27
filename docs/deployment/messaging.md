@@ -67,6 +67,10 @@ The webhook URL is `PUBLIC_ORIGIN/v1/webhooks/messaging/whatsapp_cloud/{account_
 | `WHATSAPP_GRAPH_BASE_URL` | The Graph API, default `https://graph.facebook.com/v21.0`. A version below `v21.0`, or plain HTTP to another machine, stops the server at startup. |
 | `WHATSAPP_MEDIA_HOSTS` | Comma-separated hosts that voice notes may be downloaded from, default `lookaside.fbsbx.com`. The access token is sent only to these hosts and to the Graph API, only over HTTPS, and redirects are not followed. |
 
+## The candidate's link
+
+Every screening message carries `PUBLIC_ORIGIN/screening/open#token=…`. The page needs no sign-in and changes nothing. It shows the organization and the job, the recorded choice, how to stop, how to withdraw the AI consents, and the privacy notices, with the business unit's privacy contact when it has one. It stays readable after the screening has ended. It stops working after a correction of the candidate's contact or an erasure. A changed `SCREENING_PAGE_TOKEN_KEY` breaks every link already sent.
+
 ## Delivery guarantee
 
 Each message is sent at least once and at most 5 times. The Cloud API takes no idempotency key, so a candidate can receive a message again when Meta accepted it and Veytor did not learn that: a server stops before the result is recorded, or the request times out before Meta's answer arrives. When Meta answers with a success status, Veytor records the result, and tries up to four times if the database refuses the write. One case still repeats the message: no try succeeds, because the database stays unavailable or the server stops first. The message is then sent again when its 45-second claim expires. A success status whose answer cannot be read is not retried.

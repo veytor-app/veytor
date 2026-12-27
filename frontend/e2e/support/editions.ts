@@ -27,6 +27,8 @@ export function e2ePorts(env: NodeJS.ProcessEnv = process.env) {
     enterpriseApiPort: apiPort + ENTERPRISE_PORT_OFFSET,
     // A separate CE writer, outside both edition and identity provider slot ranges.
     boardWriterPort: apiPort + 300,
+    // The messaging provider's stand-in (screening spec §7.15), outside every range above.
+    inspectorPort: apiPort + 400,
     identityProviderPort: webPort + IDENTITY_PROVIDER_PORT_OFFSET,
   };
 }
