@@ -122,7 +122,7 @@ test.describe("Live board", () => {
       await liveBoard(second.page);
       const authorize = second.page.waitForRequest(
         (request) =>
-          new URL(request.url()).pathname.endsWith("/pipeline") && request.headers()["x-talvoro-background"] === "1",
+          new URL(request.url()).pathname.endsWith("/pipeline") && request.headers()["x-veytor-background"] === "1",
       );
       const replacement = second.page.waitForRequest((request) =>
         new URL(request.url()).pathname.endsWith("/pipeline/events"),
@@ -316,7 +316,7 @@ test.describe("Live board", () => {
       const boardUrl = `${new URL(job.url).pathname}/pipeline`;
       const reads: string[] = [];
       reader.on("request", (request) => {
-        if (request.headers()["x-talvoro-background"] === "1") reads.push(new URL(request.url()).pathname);
+        if (request.headers()["x-veytor-background"] === "1") reads.push(new URL(request.url()).pathname);
       });
       await control(reader, "resync");
       expect(reads).toEqual([]);
@@ -349,7 +349,7 @@ test.describe("Live board", () => {
       expect(reads).toContain(`${detail}/scorecards`);
       await control(reader, "delayed");
       const poll = reader.waitForRequest(
-        (request) => new URL(request.url()).pathname === boardUrl && request.headers()["x-talvoro-background"] === "1",
+        (request) => new URL(request.url()).pathname === boardUrl && request.headers()["x-veytor-background"] === "1",
         { timeout: 25000 },
       );
       await poll;
@@ -547,7 +547,7 @@ test("a composite snapshot catches a move and later Interview feedback updates O
     const stagesPath = `${new URL(job.url).pathname}/stages`;
     const stagesReads: (string | undefined)[] = [];
     reader.on("request", (request) => {
-      if (new URL(request.url()).pathname === stagesPath) stagesReads.push(request.headers()["x-talvoro-background"]);
+      if (new URL(request.url()).pathname === stagesPath) stagesReads.push(request.headers()["x-veytor-background"]);
     });
     await reader.getByTestId(`application-open-${card.id}`).click();
     await reader.getByTestId(`scorecard-open-${interview}`).click();
@@ -582,7 +582,7 @@ test("a composite snapshot catches a move and later Interview feedback updates O
         expect(detailReads).toHaveLength(0);
         const heldRead = reader.waitForRequest((request) => matchDetail(new URL(request.url())));
         await trigger();
-        expect((await heldRead).headers()["x-talvoro-background"]).toBe("1");
+        expect((await heldRead).headers()["x-veytor-background"]).toBe("1");
         await expect(notes).toHaveCount(0);
         await expect(reader.getByTestId("pipeline-application-sheet")).not.toContainText("Snapshot Canary");
       } finally {
@@ -600,7 +600,7 @@ test("a composite snapshot catches a move and later Interview feedback updates O
     const fallback = await reader.waitForResponse((response) => matchDetail(new URL(response.url())), {
       timeout: 25000,
     });
-    expect(fallback.request().headers()["x-talvoro-background"]).toBe("1");
+    expect(fallback.request().headers()["x-veytor-background"]).toBe("1");
     await checkDraft();
     await control(reader, "live");
     const me: Schema["Me"] = await (await page.request.get(app.monitor.sessionUrl())).json();
@@ -608,7 +608,7 @@ test("a composite snapshot catches a move and later Interview feedback updates O
     const feedbackReads: (string | undefined)[] = [];
     reader.on("request", (request) => {
       if (new URL(request.url()).pathname === `${application}/scorecards`)
-        feedbackReads.push(request.headers()["x-talvoro-background"]);
+        feedbackReads.push(request.headers()["x-veytor-background"]);
     });
     for (const recovery of ["fallback", "rename"]) {
       await reader.clock.setFixedTime(Date.now() + (recovery === "fallback" ? 240_000 : 360_000));
@@ -618,7 +618,7 @@ test("a composite snapshot catches a move and later Interview feedback updates O
       await reader.route(
         matchDetail,
         (route) => {
-          attempts.push(route.request().headers()["x-talvoro-background"]);
+          attempts.push(route.request().headers()["x-veytor-background"]);
           return route.fulfill({ status: 503, json: { status: 503, title: "Unavailable" } });
         },
         { times: 3 },
@@ -740,7 +740,7 @@ test("a composite snapshot catches a move and later Interview feedback updates O
       expect(await oldNotes).toContain("Feedback Canary");
       await signInAs(page, origin, account);
       const updated = pending.waitForResponse(
-        (response) => response.url().endsWith(feedback) && response.request().headers()["x-talvoro-background"] === "1",
+        (response) => response.url().endsWith(feedback) && response.request().headers()["x-veytor-background"] === "1",
       );
       const erased = await page.request.post(`/v1/business-units/${unit}/candidates/${candidate}/erasure`, {
         headers,
@@ -820,7 +820,7 @@ test.describe("Live client access", () => {
         });
         expect(moved.status()).toBe(200);
         revision += 1;
-        expect((await denied).request().headers()["x-talvoro-background"]).toBe("1");
+        expect((await denied).request().headers()["x-veytor-background"]).toBe("1");
         await expect(reader.getByTestId(`pipeline-column-${to}`).getByTestId(`pipeline-card-${card.id}`)).toBeVisible();
         await expect(reader.getByTestId("pipeline-application-sheet")).toBeVisible();
         await expect(reader.getByTestId("application-scorecards")).toHaveCount(0);

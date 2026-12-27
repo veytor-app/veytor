@@ -1285,7 +1285,7 @@ async fn check_access_window(window: std::time::Duration, short: bool) {
             let mut request = common::session_request("GET", &board_url, Some(&token), None);
             request
                 .headers_mut()
-                .insert("x-talvoro-background", "1".parse().unwrap());
+                .insert("x-veytor-background", "1".parse().unwrap());
             assert_eq!(common::send(&board.app.router, request).await.status, 200);
             board.app.clock.advance(
                 ats_core::auth::SessionSettings::DEFAULT_IDLE_TIMEOUT - Duration::from_secs(120),
@@ -1573,7 +1573,7 @@ async fn live_board_background_marker_only_suppresses_idle_extension_on_get() {
         if background {
             request
                 .headers_mut()
-                .insert("x-talvoro-background", "1".parse().unwrap());
+                .insert("x-veytor-background", "1".parse().unwrap());
         }
         let response = common::send(&board.app.router, request).await;
         assert!(response.status.is_success(), "{}", response.text);
@@ -2393,7 +2393,7 @@ async fn live_board_automatic_session_drawer_and_column_reads_preserve_idle_expi
         let mut request = common::session_request("GET", &path, Some(&board.session), None);
         request
             .headers_mut()
-            .insert("x-talvoro-background", "1".parse().unwrap());
+            .insert("x-veytor-background", "1".parse().unwrap());
         let response = common::send(&board.app.router, request).await;
         assert_eq!(response.status, 200, "{path}: {}", response.text);
     }

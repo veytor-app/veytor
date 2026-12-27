@@ -55,7 +55,7 @@ export async function holdCandidateLock(organization: string, candidate: string)
   psql.stdin.write(
     [
       "BEGIN;",
-      "SELECT set_config('talvoro.organization_id', :'organization', true);",
+      "SELECT set_config('veytor.organization_id', :'organization', true);",
       "SELECT id FROM candidates WHERE id = :'candidate' FOR UPDATE;",
       "SELECT 'pid=' || pg_backend_pid();",
       "",

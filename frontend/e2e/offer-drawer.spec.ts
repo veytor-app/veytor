@@ -135,7 +135,7 @@ async function openDrawer(page: Page, status: Offer["status"]) {
     }
   });
   await page.route(`**/applications/${ids.application}/offers`, (route) => {
-    server.offerReads.push(route.request().headers()["x-talvoro-background"] === "1");
+    server.offerReads.push(route.request().headers()["x-veytor-background"] === "1");
     // After an erasure the offers cannot be read again, so anything still shown comes from before it.
     return state.reload === "erased"
       ? route.fulfill({ status: 500, json: { status: 500 } })
@@ -162,7 +162,7 @@ async function openDrawer(page: Page, status: Offer["status"]) {
   });
   await page.route(`**/offers/${offerId}/share`, (route) => route.fulfill({ json: { url: link } }));
   const locale: AppLocale = test.info().project.name.startsWith("pt-BR") ? "pt-BR" : "en-US";
-  await page.addInitScript((value) => localStorage.setItem("talvoro.locale", value), locale);
+  await page.addInitScript((value) => localStorage.setItem("veytor.locale", value), locale);
   await page.clock.install();
   await page.goto(`/jobs/${ids.job}/pipeline?application=${ids.application}`);
   await expect(page.getByTestId("offer-summary")).toBeVisible();

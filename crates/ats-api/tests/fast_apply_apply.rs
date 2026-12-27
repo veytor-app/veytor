@@ -265,7 +265,7 @@ async fn an_email_application_is_confirmed_through_its_link_and_signed_out() {
         .await;
     assert_eq!(opened.status, 200, "{}", opened.text);
     let set = opened.headers["set-cookie"].to_str().unwrap();
-    assert!(set.starts_with("__Host-talvoro_confirmation="), "{set}");
+    assert!(set.starts_with("__Host-veytor_confirmation="), "{set}");
     let cookie = set.split(';').next().unwrap().to_owned();
     assert_eq!(f.count("candidates").await, 0);
 

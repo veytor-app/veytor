@@ -10,16 +10,17 @@ use ats_core::extensions::sso::{CodeExchange, ExchangeError, SsoProvider};
 use ats_core::ids::{OrganizationId, UserId};
 use axum::Extension;
 use axum::extract::{Query, State, rejection::QueryRejection};
-use axum::http::header::{CACHE_CONTROL, COOKIE, LOCATION, REFERRER_POLICY, SET_COOKIE};
+use axum::http::header::{CACHE_CONTROL, LOCATION, REFERRER_POLICY, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use utoipa::IntoParams;
 
-use super::{FLOW_COOKIE, callback_uri, provider};
+use super::{FLOW_COOKIE, OLD_FLOW_COOKIE, callback_uri, provider};
 use crate::app::AppState;
 use crate::auth::{ClientIp, session_cookie, session_token};
 use crate::error::{ApiError, ProblemDetails};
+use crate::renamed;
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
 
@@ -89,12 +90,15 @@ pub async fn finish_sign_in(
     let headers = response.headers_mut();
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers.insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
-    headers.append(
-        SET_COOKIE,
-        HeaderValue::from_static(
-            "__Host-talvoro_sso=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0",
-        ),
-    );
+    for name in [FLOW_COOKIE, OLD_FLOW_COOKIE] {
+        headers.append(
+            SET_COOKIE,
+            HeaderValue::from_str(&format!(
+                "{name}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0"
+            ))
+            .expect("a cookie name is a valid header value"),
+        );
+    }
     match outcome {
         Ok((location, user_id, token)) => {
             tracing::info!(
@@ -249,12 +253,5 @@ async fn complete(
 }
 
 fn flow_cookie(headers: &HeaderMap) -> Option<FlowCookie> {
-    headers
-        .get_all(COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(';'))
-        .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(name, _)| *name == FLOW_COOKIE)
-        .and_then(|(_, value)| FlowCookie::parse(value.trim()))
+    renamed::cookie(headers, FLOW_COOKIE, OLD_FLOW_COOKIE).and_then(FlowCookie::parse)
 }

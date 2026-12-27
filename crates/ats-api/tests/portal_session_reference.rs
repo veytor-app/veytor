@@ -60,7 +60,7 @@ async fn action(
         unbound_portal_request(method, path, Some(cookie), body.as_ref(), common::PEER);
     if let (true, Some(reference)) = (path == "/v1/portal/export", reference) {
         request.headers_mut().insert(
-            "talvoro-portal-session-reference",
+            "veytor-portal-session-reference",
             reference.parse().unwrap(),
         );
     }

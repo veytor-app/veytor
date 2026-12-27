@@ -18985,7 +18985,7 @@
     },
     "/v1/auth/sessions": {
       "post": {
-        "description": "Organization slug, email, and password. On success the response sets the\n`__Host-talvoro_session` cookie (`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, no `Domain`).\nEvery credential failure gets the same `401 invalid-credentials`. The request must carry\n`Origin` equal to the public origin.",
+        "description": "Organization slug, email, and password. On success the response sets the\n`__Host-veytor_session` cookie (`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, no `Domain`).\nEvery credential failure gets the same `401 invalid-credentials`. The request must carry\n`Origin` equal to the public origin.",
         "operationId": "createSession",
         "requestBody": {
           "content": {
@@ -19009,7 +19009,7 @@
             "description": "Signed in. The session cookie is set.",
             "headers": {
               "Set-Cookie": {
-                "description": "The `__Host-talvoro_session` cookie.",
+                "description": "The `__Host-veytor_session` cookie.",
                 "schema": {
                   "type": "string"
                 }
@@ -19092,7 +19092,7 @@
             "description": "Signed out, or there was no session. The cookie is cleared.",
             "headers": {
               "Set-Cookie": {
-                "description": "Clears the `__Host-talvoro_session` cookie.",
+                "description": "Clears the `__Host-veytor_session` cookie, and `__Host-talvoro_session` of 1.0.0.",
                 "schema": {
                   "type": "string"
                 }
@@ -31849,7 +31849,7 @@
     },
     "/v1/invitations/accept": {
       "post": {
-        "description": "Creates the account with the invitation's role and memberships and signs it in: the response\nsets the `__Host-talvoro_session` cookie. Business units archived since the invitation was\nsent are left out. The request must carry `Origin` equal to the public origin.",
+        "description": "Creates the account with the invitation's role and memberships and signs it in: the response\nsets the `__Host-veytor_session` cookie. Business units archived since the invitation was\nsent are left out. The request must carry `Origin` equal to the public origin.",
         "operationId": "acceptInvitation",
         "requestBody": {
           "content": {
@@ -31873,7 +31873,7 @@
             "description": "The new account, signed in. The session cookie is set.",
             "headers": {
               "Set-Cookie": {
-                "description": "The `__Host-talvoro_session` cookie.",
+                "description": "The `__Host-veytor_session` cookie.",
                 "schema": {
                   "type": "string"
                 }
@@ -34677,7 +34677,7 @@
             "description": "The confirmation session is open. Nothing is confirmed.",
             "headers": {
               "Set-Cookie": {
-                "description": "The `__Host-talvoro_confirmation` session cookie.",
+                "description": "The `__Host-veytor_confirmation` session cookie.",
                 "schema": {
                   "type": "string"
                 }
@@ -35084,7 +35084,7 @@
     },
     "/v1/portal/codes/recover": {
       "post": {
-        "description": "The handle comes from the link of the recovery message (its fragment, never a query) and the\ncode from the same message. A correct pair opens a portal session on the one candidate the user\nsent it for and sets the `__Host-talvoro_portal` cookie; the number is never matched to other\nunits. Every failure is the same `422 code.invalid`, including an unknown handle, which charges\nnothing.",
+        "description": "The handle comes from the link of the recovery message (its fragment, never a query) and the\ncode from the same message. A correct pair opens a portal session on the one candidate the user\nsent it for and sets the `__Host-veytor_portal` cookie; the number is never matched to other\nunits. Every failure is the same `422 code.invalid`, including an unknown handle, which charges\nnothing.",
         "operationId": "recoverPortalCode",
         "requestBody": {
           "content": {
@@ -35108,7 +35108,7 @@
             "description": "Signed in to the candidate's record, with the cookie.",
             "headers": {
               "Set-Cookie": {
-                "description": "The `__Host-talvoro_portal` session cookie.",
+                "description": "The `__Host-veytor_portal` session cookie.",
                 "schema": {
                   "type": "string"
                 }
@@ -35197,7 +35197,7 @@
             "description": "Signed in to that unit's record.",
             "headers": {
               "Set-Cookie": {
-                "description": "The `__Host-talvoro_portal` session cookie.",
+                "description": "The `__Host-veytor_portal` session cookie.",
                 "schema": {
                   "type": "string"
                 }
@@ -35263,7 +35263,7 @@
     },
     "/v1/portal/codes/verify": {
       "post": {
-        "description": "A correct code for a number that one candidate holds opens a portal session and sets the\n`__Host-talvoro_portal` cookie. For a number held in several units it opens none and lists the\nunits, each with a selection token. Every failure is the same `422 code.invalid`: a wrong,\nexpired, used, exhausted, revoked, throttled or unknown code, and one that was never sent.",
+        "description": "A correct code for a number that one candidate holds opens a portal session and sets the\n`__Host-veytor_portal` cookie. For a number held in several units it opens none and lists the\nunits, each with a selection token. Every failure is the same `422 code.invalid`: a wrong,\nexpired, used, exhausted, revoked, throttled or unknown code, and one that was never sent.",
         "operationId": "verifyPortalCode",
         "requestBody": {
           "content": {
@@ -35287,7 +35287,7 @@
             "description": "Signed in (the overview, with the cookie), the units to choose from, or the confirmation of an application (no cookie).",
             "headers": {
               "Set-Cookie": {
-                "description": "The `__Host-talvoro_portal` session cookie, when signed in.",
+                "description": "The `__Host-veytor_portal` session cookie, when signed in.",
                 "schema": {
                   "type": "string"
                 }
@@ -35658,7 +35658,7 @@
           {
             "description": "Reference from the displayed portal overview.",
             "in": "header",
-            "name": "Talvoro-Portal-Session-Reference",
+            "name": "Veytor-Portal-Session-Reference",
             "required": true,
             "schema": {
               "type": "string"
@@ -36249,7 +36249,7 @@
     },
     "/v1/portal/sessions": {
       "post": {
-        "description": "The link works once. On success the response sets the `__Host-talvoro_portal` cookie\n(`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, no `Domain`). The session belongs to the\nlink's candidate, lasts at most 2 hours, and ends after 30 minutes without activity. The\nrequest must carry `Origin` equal to the public origin.",
+        "description": "The link works once. On success the response sets the `__Host-veytor_portal` cookie\n(`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, no `Domain`). The session belongs to the\nlink's candidate, lasts at most 2 hours, and ends after 30 minutes without activity. The\nrequest must carry `Origin` equal to the public origin.",
         "operationId": "createPortalSession",
         "requestBody": {
           "content": {
@@ -36273,7 +36273,7 @@
             "description": "Signed in to the portal.",
             "headers": {
               "Set-Cookie": {
-                "description": "The `__Host-talvoro_portal` session cookie.",
+                "description": "The `__Host-veytor_portal` session cookie.",
                 "schema": {
                   "type": "string"
                 }
@@ -36366,7 +36366,7 @@
             "description": "Signed out, or there was no applicant session. Both cookies are cleared.",
             "headers": {
               "Set-Cookie": {
-                "description": "Clears the `__Host-talvoro_portal` and `__Host-talvoro_confirmation` cookies.",
+                "description": "Clears the `__Host-veytor_portal` and `__Host-veytor_confirmation` cookies, and their 1.0.0 names.",
                 "schema": {
                   "type": "string"
                 }

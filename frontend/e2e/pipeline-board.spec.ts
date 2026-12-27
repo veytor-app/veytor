@@ -408,7 +408,7 @@ function seedVolume(organization: string, unit: string, job: string, stage: stri
       },
       input: `
       BEGIN;
-      SELECT set_config('talvoro.organization_id', :'organization', true);
+      SELECT set_config('veytor.organization_id', :'organization', true);
       WITH rows AS (
         SELECT gen_random_uuid() AS id, n, timestamptz '2026-01-01 00:00:00+00' + n * interval '1 second' AS entered
         FROM generate_series(1, 2000) AS n

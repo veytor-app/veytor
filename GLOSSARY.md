@@ -57,7 +57,7 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Mailbox**: a validated email address with an optional display name. Its `Debug` output is redacted, and it never appears in a log line.
 - **Sender address (`EMAIL_FROM`)**: the configured `From` mailbox of every message. Callers never choose it.
 - **Message-ID**: the unique `<random>@<sender domain>` header that every outgoing message carries. Tests find a message by it, and logs record it.
-- **Veytor idempotency header**: `X-Talvoro-Idempotency-Key`, the header that carries a message's idempotency key. Resend also receives the key as its `Idempotency-Key` request header.
+- **Veytor idempotency header**: `X-Veytor-Idempotency-Key`, the header that carries a message's idempotency key. Until 2.0 every message also carries it under its 1.0.0 name (ADR 0019). Resend also receives the key as its `Idempotency-Key` request header.
 - **Header injection**: smuggling extra headers into a message through a CR or LF in a header value. Veytor rejects such values when they are constructed, before any connection.
 - **Mailpit harness**: the test helper that sends through the SMTP sender to a local Mailpit (`127.0.0.1:$MAILPIT_SMTP_PORT`) and finds the message through Mailpit's search API by its unique Message-ID, waiting with a bounded deadline instead of a sleep.
 - **Recording email sender**: the in-memory fake email sender. It keeps sent messages in order for assertions and is the default in unit tests.
@@ -84,7 +84,7 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Principal**: who makes a request: a user (session) or an API key.
 - **AuthContext**: the extractor that authenticates a request and answers permission checks for one organization.
 - **Business unit scope**: the extractor for `/v1/business-units/{business_unit_id}/…` routes that checks the unit belongs to the caller's organization and is readable.
-- **Session**: a server-side sign-in record referenced by the `__Host-talvoro_session` cookie; it ends on sign-out, deactivation, password change or reset, idle timeout, or absolute timeout.
+- **Session**: a server-side sign-in record referenced by the `__Host-veytor_session` cookie; it ends on sign-out, deactivation, password change or reset, idle timeout, or absolute timeout.
 - **API key**: an organization credential (`tlv_<key_id>_<secret>`) with one grant, used as a Bearer token. Shown once.
 - **Grant**: what an API key may do: organization-wide `admin`, or one business unit role in one unit.
 - **Organization lock**: the row lock on the caller's organization that team writes take so that a role or pending-invitation check and the write it guards are atomic. No email is sent while it is held.
@@ -105,7 +105,7 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Identity provider (IdP)**: the organization's OIDC server that authenticates its people, for example its workforce directory.
 - **Issuer**: the identity provider's URL, which must equal the `issuer` of its discovery document and the `iss` of every ID token it signs.
 - **Allowed email domain**: an email domain whose people may sign in to the organization with SSO. Matched exactly, without subdomains.
-- **SSO sign-in flow**: one started SSO sign-in, bound to the browser by the `__Host-talvoro_sso` cookie, single-use, valid for 10 minutes. The cookie value is its only secret; the server stores only a hash of it and derives `state`, `nonce`, and the PKCE verifier from it.
+- **SSO sign-in flow**: one started SSO sign-in, bound to the browser by the `__Host-veytor_sso` cookie, single-use, valid for 10 minutes. The cookie value is its only secret; the server stores only a hash of it and derives `state`, `nonce`, and the PKCE verifier from it.
 - **Redirect URI**: `<PUBLIC_ORIGIN>/v1/auth/sso/callback`, the one address the owner registers at the identity provider.
 - **Local test identity provider**: the OIDC provider that the E2E suite runs on the loopback interface (`oidc-provider`); it needs no network and no account.
 
@@ -459,9 +459,9 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 
 - **Import batch**: one uploaded CSV or JSON file and everything done with it, from inspection through mapping, preview, and commit.
 - **Inspection**: the reading of an uploaded file that detects its format, encoding, delimiter, columns, and row count, and suggests a mapping.
-- **Column mapping**: the choice of the Talvoro field each column of a file fills.
+- **Column mapping**: the choice of the Veytor field each column of a file fills.
 - **Value mapping**: the choice of the job, or the stage of a job, that each distinct value of the job or stage column stands for.
-- **Header synonym**: a column header that a Country Pack recognizes as a Talvoro field, used to suggest a column mapping.
+- **Header synonym**: a column header that a Country Pack recognizes as a Veytor field, used to suggest a column mapping.
 - **Import planner**: the pure function that decides, for each row and against the unit's existing records, whether the row creates, merges, skips, or is refused.
 - **Dry-run preview**: the planner's result for every row of a batch, with counts and line-level errors, computed before anything is written.
 - **Merge (import)**: an application or missing identity key added to one candidate when the import row shares a non-phone identity key with that candidate, contradicts none of their keys, and independently verified evidence binds the exact source record to that candidate as its subject. Historical attribution must establish who the record described at collection. Current-intake attribution applies even when the merge adds only an application and reserves no contact.
