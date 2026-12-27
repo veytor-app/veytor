@@ -49,7 +49,7 @@ test.describe("App shell", () => {
     await expect(page.getByRole("main")).toContainText(app.t("nav.overview"));
     const emptyState = overview.getByTestId("empty-state");
     await expect(emptyState).toHaveCount(1);
-    await expect(emptyState.locator("svg")).toBeVisible();
+    await expect(emptyState.locator("svg.lucide-layout-grid")).toBeVisible();
     await expect(emptyState.getByRole("heading")).toHaveText(app.t("overview.empty.title"));
     await expect(emptyState.getByText(app.t("overview.empty.jobsDescription"))).toBeVisible();
     // The owner manages jobs in the default unit, so the Overview links to Jobs.
