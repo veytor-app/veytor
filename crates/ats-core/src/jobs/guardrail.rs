@@ -18,7 +18,10 @@
 
 pub mod matcher;
 
+use std::collections::HashSet;
 use std::fmt;
+
+use self::matcher::{PhraseToken, Pieces};
 
 use super::{JobContent, JobLanguage, WorkplaceType};
 use crate::country_packs::job_rules::{PayFacts, PayTransparencyRule};
@@ -287,27 +290,49 @@ fn phrase_findings(
     language: JobLanguage,
     sets: &[&PackJobRules],
 ) -> Vec<Finding> {
+    search(field, language, sets).0
+}
+
+/// [`phrase_findings`], and the work the search did.
+fn search(
+    field: &CheckedField<'_>,
+    language: JobLanguage,
+    sets: &[&PackJobRules],
+) -> (Vec<Finding>, usize) {
     let (pointer, text) = (field.pointer.as_str(), field.text);
+    // The longest first word of a phrase: no longer word of the text can start one.
+    let longest = sets
+        .iter()
+        .flat_map(|set| set.phrases(language))
+        .filter_map(|phrase| match phrase.tokens.first() {
+            Some(PhraseToken::Word(word)) => Some(word.chars().count()),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
+    let mut pieces = Pieces::new(text);
     // (rule, where in `text`)
     let mut matches: Vec<(JobRule, std::ops::Range<usize>, TextMatch)> = Vec::new();
-    for words in matcher::readings(text) {
-        for (at, word) in words.iter().enumerate() {
-            for set in sets {
-                for phrase in set.phrases_starting_with(language, &word.text) {
-                    if let Some(rule) = find_rule(sets, phrase.rule_id)
-                        && rule.scope.applies_to(field.kind)
-                        && matcher::matches_at(&phrase.tokens, &words, at)
-                    {
-                        // `{end}` matches no word, so it is not part of the matched run.
-                        let last = &words[at + matcher::word_token_count(&phrase.tokens) - 1];
-                        let bytes = word.start_byte..last.end_byte;
-                        let place = TextMatch {
-                            start: word.start_utf16,
-                            end: last.end_utf16,
-                            excerpt: text[bytes.clone()].to_owned(),
-                        };
-                        matches.push((rule, bytes, place));
-                    }
+    for at in 0..pieces.len() {
+        let words = pieces.words_from(at, longest);
+        for set in sets {
+            let mut tried = HashSet::new();
+            for phrase in words
+                .iter()
+                .flat_map(|word| set.phrases_starting_with(language, word))
+            {
+                if tried.insert(std::ptr::from_ref(phrase))
+                    && let Some(rule) = find_rule(sets, phrase.rule_id)
+                    && rule.scope.applies_to(field.kind)
+                    && let Some((first, last)) = pieces.matched(&phrase.tokens, at)
+                {
+                    let bytes = first.start_byte..last.end_byte;
+                    let place = TextMatch {
+                        start: first.start_utf16,
+                        end: last.end_utf16,
+                        excerpt: text[bytes.clone()].to_owned(),
+                    };
+                    matches.push((rule, bytes, place));
                 }
             }
         }
@@ -328,7 +353,7 @@ fn phrase_findings(
         let start = |f: &Finding| f.text.as_ref().map_or(0, |t| t.start);
         (start(a), a.rule_id).cmp(&(start(b), b.rule_id))
     });
-    findings
+    (findings, pieces.work())
 }
 
 #[cfg(test)]

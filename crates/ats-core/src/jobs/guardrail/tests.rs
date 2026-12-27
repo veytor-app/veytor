@@ -118,25 +118,30 @@ fn assert_offsets(content: &JobContent, report: &ComplianceReport) {
 /// Whether the normalized words of `excerpt` are exactly a phrase of `rule_id` in `language`,
 /// found through the same first-word lookup the guardrail uses
 /// ([`PackJobRules::phrases_starting_with`]), so a wildcard first word is checked the way a
-/// finding is found.
+/// finding is found. A zero-width space can join the words around it or separate them, so
+/// either reading may be the phrase.
 fn excerpt_is_a_phrase(excerpt: &str, rule_id: &str, language: JobLanguage) -> bool {
-    let words = matcher::words(excerpt);
-    let Some(first) = words.first() else {
-        return false;
-    };
     let sets: Vec<&crate::country_packs::job_rules::PackJobRules> = CountryPackRegistry::packs()
         .iter()
         .map(|pack| pack.job_rules())
         .chain([CountryPackRegistry::baseline_job_rules()])
         .collect();
-    sets.iter().any(|set| {
-        set.phrases_starting_with(language, &first.text)
-            .any(|phrase| {
-                phrase.rule_id == rule_id
-                    && matcher::word_token_count(&phrase.tokens) == words.len()
-                    && matcher::matches_at(&phrase.tokens, &words, 0)
+    [excerpt.to_owned(), excerpt.replace('\u{200B}', " ")]
+        .iter()
+        .any(|reading| {
+            let words = matcher::words(reading);
+            let Some(first) = words.first() else {
+                return false;
+            };
+            sets.iter().any(|set| {
+                set.phrases_starting_with(language, &first.text)
+                    .any(|phrase| {
+                        phrase.rule_id == rule_id
+                            && matcher::word_token_count(&phrase.tokens) == words.len()
+                            && matcher::matches_at(&phrase.tokens, &words, 0)
+                    })
             })
-    })
+        })
 }
 
 const PREFIX: &str = "About the rôle 😀.\n";
@@ -1117,8 +1122,8 @@ proptest! {
 
     /// Inserting default-ignorable code points anywhere in any rule phrase changes neither which
     /// rules match nor whether the offsets cover the text, invisible characters included. A
-    /// control or format character is also read as a word boundary, so it loses no rule but
-    /// its fragments can match another.
+    /// soft character (a control or format character, or a zero-width space) can also separate
+    /// words, so it loses no rule but its fragments can match another.
     #[test]
     fn invisible_characters_never_change_which_rule_matches(
         phrase_choice in any::<prop::sample::Index>(),
@@ -1128,7 +1133,9 @@ proptest! {
         let (pack, language, rule_id, phrase) = *phrase_choice.get(&phrases);
         let plain = written(phrase);
         let mut hidden: Vec<char> = plain.chars().collect();
-        let only_ignorable = inserts.iter().all(|(_, c)| matcher::is_default_ignorable(*c));
+        let only_ignorable = inserts
+            .iter()
+            .all(|(_, c)| matcher::is_default_ignorable(*c) && *c != '\u{200B}');
         for (at, c) in inserts {
             let at = at.index(hidden.len() + 1);
             hidden.insert(at, c);
@@ -1725,6 +1732,209 @@ proptest! {
         prop_assert_eq!(
             rules_and_spans(&findings),
             rules_and_spans(&check_field(code, language, kind, &text))
+        );
+    }
+}
+
+/// The findings of a description in the United States, as (rule, matched text).
+fn description_matches(text: &str) -> Vec<(&'static str, String)> {
+    JobGuardrail::check_text(text, country("US"), FieldKind::Text, JobLanguage::EnUs)
+        .into_iter()
+        .map(|f| (f.rule_id, f.text.map_or_else(String::new, |t| t.excerpt)))
+        .collect()
+}
+
+fn rules_of(text: &str) -> Vec<&'static str> {
+    description_matches(text)
+        .into_iter()
+        .map(|(r, _)| r)
+        .collect()
+}
+
+/// ADR 0005 §4, matcher rule 9: one character that stands inside a word and between two words.
+#[test]
+fn one_hidden_character_inside_and_between_words_does_not_hide_a_phrase() {
+    let plain = rules_of("men only");
+    assert!(!plain.is_empty());
+    for text in [
+        "m\u{FFF9}en\u{FFF9}only",
+        "m\u{1}en\u{1}only",
+        "men\u{200B}only",
+        "m\u{200B}en\u{200B}only",
+    ] {
+        assert_eq!(description_matches(text), [(plain[0], text.to_owned())]);
+    }
+}
+
+#[test]
+fn a_soft_hyphen_only_joins_the_word_around_it() {
+    assert_eq!(rules_of("men\u{AD}only"), rules_of("menonly"));
+    assert_eq!(rules_of("wo\u{AD}men only"), rules_of("women only"));
+    // Never "men only" inside it: the one finding starts at the whole word.
+    let text = "wo\u{AD}men only";
+    assert_eq!(
+        description_matches(text),
+        [("generic.sex.preference", text.to_owned())]
+    );
+}
+
+#[test]
+fn look_alikes_work_across_a_soft_character_inside_a_word() {
+    // A Cyrillic o in the second part of a word.
+    assert_eq!(rules_of("men \u{43E}n\u{1}ly"), rules_of("men only"));
+    // A letter the table does not fold, in the part without a Latin letter.
+    assert_eq!(rules_of("men onl\u{1}\u{436}"), rules_of("men only"));
+}
+
+#[test]
+fn zero_and_one_work_across_a_soft_character_inside_a_word() {
+    assert_eq!(rules_of("men 0n\u{200B}1y"), rules_of("men only"));
+    assert_eq!(rules_of("men 0\u{200B}nly"), rules_of("men only"));
+}
+
+#[test]
+fn a_number_works_across_a_soft_character() {
+    let plain = rules_of("applicants 35 years or younger");
+    assert!(!plain.is_empty());
+    let hidden = "applicants\u{1}3\u{1}5\u{1}years or youn\u{1}ger";
+    // The same rules as without the hidden characters, the first covering the whole text.
+    assert_eq!(rules_of(hidden), plain);
+    assert_eq!(description_matches(hidden)[0].1, hidden);
+}
+
+#[test]
+fn the_end_anchor_works_across_a_soft_character_inside_a_word() {
+    let rules = |text: &str| {
+        check_field("US", JobLanguage::EnUs, FieldKind::KnockoutQuestion, text)
+            .iter()
+            .map(|f| f.rule_id)
+            .collect::<Vec<_>>()
+    };
+    let id = "generic.knockout.children";
+    assert!(rules("do you have k\u{1}ids?").contains(&id));
+    assert!(!rules("do you have k\u{1}ids in your care at work").contains(&id));
+}
+
+/// The old three readings (matcher version 8), as (rule, start) of each match.
+fn old_matches(text: &str, language: JobLanguage) -> Vec<(&'static str, usize)> {
+    let sets = phrase_sets(CountryPackRegistry::for_country(country("US")));
+    let mut matches = Vec::new();
+    for words in matcher::readings(text) {
+        for (at, word) in words.iter().enumerate() {
+            for set in &sets {
+                for phrase in set.phrases_starting_with(language, &word.text) {
+                    if matcher::matches_at(&phrase.tokens, &words, at)
+                        && find_rule(&sets, phrase.rule_id)
+                            .is_some_and(|rule| rule.scope.applies_to(FieldKind::Text))
+                    {
+                        matches.push((phrase.rule_id, word.start_utf16));
+                    }
+                }
+            }
+        }
+    }
+    matches
+}
+
+/// A character that is soft in matcher version 9.
+fn soft() -> impl Strategy<Value = char> {
+    prop::sample::select(vec![
+        '\u{1}',
+        '\u{9F}',
+        '\u{6DD}',
+        '\u{200B}',
+        '\u{FFF0}',
+        '\u{FFF9}',
+        '\u{110BD}',
+    ])
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 256,
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    })]
+
+    /// Soft characters at any places inside and between the words of a phrase hide nothing,
+    /// and the finding covers the phrase.
+    #[test]
+    fn soft_characters_never_hide_a_phrase(
+        phrase_choice in any::<prop::sample::Index>(),
+        inserts in prop::collection::vec((any::<prop::sample::Index>(), soft()), 1..8),
+        in_place_of_spaces in prop::collection::vec(prop::option::of(soft()), 16),
+    ) {
+        let phrases = source_phrases();
+        let (pack, language, rule_id, phrase) = *phrase_choice.get(&phrases);
+        let mut spaces = in_place_of_spaces.into_iter().cycle();
+        let mut hidden: Vec<char> = written(phrase)
+            .chars()
+            .map(|c| if c == ' ' { spaces.next().flatten().unwrap_or(c) } else { c })
+            .collect();
+        let length = hidden.len();
+        let mut places: Vec<(usize, char)> =
+            inserts.into_iter().map(|(at, c)| (1 + at.index(length - 1), c)).collect();
+        places.sort_unstable();
+        for (at, c) in places.into_iter().rev() {
+            hidden.insert(at, c);
+        }
+        let hidden: String = hidden.into_iter().collect();
+        let (content, pointer) = job_with_text_for(pack, language, rule_id, &hidden);
+        let report = JobGuardrail::check(&content);
+        assert_offsets(&content, &report);
+        let end = hidden.trim_end_matches(['?', '!', '.']).encode_utf16().count();
+        prop_assert!(
+            report.findings.iter().any(|f| f.rule_id == rule_id
+                && f.pointer == pointer
+                && f.text.as_ref().is_some_and(|t| t.start == 0 && t.end >= end)),
+            "{:?}: {:?}", hidden, report.findings
+        );
+    }
+
+    /// Every match of the old readings starts inside a finding of the same rule.
+    #[test]
+    fn every_old_finding_is_still_found(
+        parts in prop::collection::vec(
+            prop_oneof![
+                prop::sample::select(vec![
+                    "men", "m", "en", "wo", "only", "on", "ly", "0", "1", "3", "5", "under",
+                    "applicants", "years", "or", "younger", "how", "old", "are", "you",
+                    " ", " ", "?", ".", "-", "\u{AD}", "\u{301}", "\u{43E}", "\u{436}", "\u{BD}",
+                ]).prop_map(str::to_owned),
+                soft().prop_map(|c| c.to_string()),
+            ],
+            0..30,
+        ),
+    ) {
+        let text = parts.concat();
+        let found = JobGuardrail::check_text(
+            &text, country("US"), FieldKind::Text, JobLanguage::EnUs,
+        );
+        for (rule, start) in old_matches(&text, JobLanguage::EnUs) {
+            prop_assert!(
+                found.iter().any(|f| f.rule_id == rule
+                    && f.text.as_ref().is_some_and(|t| t.start <= start && start < t.end)),
+                "{rule} at {start} in {text:?}: {found:?}"
+            );
+        }
+    }
+}
+
+/// The search does work in proportion to the text, also when each character is its own piece.
+#[test]
+fn the_work_of_the_search_grows_with_the_text_not_with_its_square() {
+    let sets = phrase_sets(CountryPackRegistry::for_country(country("US")));
+    for unit in ["a\u{1}", "1\u{1}", "1\u{200B}", "o\u{1}"] {
+        let work = |chars: usize| {
+            let text: String = unit.chars().cycle().take(chars).collect();
+            let field = CheckedField::new(String::new(), &text, FieldKind::Text);
+            search(&field, JobLanguage::EnUs, &sets).1
+        };
+        let half = work(crate::jobs::MAX_DESCRIPTION_CHARS / 2);
+        let whole = work(crate::jobs::MAX_DESCRIPTION_CHARS);
+        assert!(
+            whole <= half * 2 + half / 10,
+            "{unit:?}: {half} then {whole}"
         );
     }
 }
