@@ -2,8 +2,10 @@
 //!
 //! No provider text and no URL crosses an error, and no token, code, or verifier is logged.
 
+use std::collections::HashMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -17,9 +19,10 @@ use crate::ai::Clock;
 use crate::secret::Secret;
 
 use crate::ai::BoxFuture;
-use crate::ids::ScheduledEventId;
+use crate::ids::{CalendarConnectionId, ScheduledEventId};
 
-use super::adapters::is_loopback;
+use super::adapters::{google, is_loopback, microsoft};
+use super::api::{Access, Api};
 use super::id_token::{self, Claims, Expected, IssuerRule, PublicKey};
 use super::{
     AuthorizationRequest, CALL_DEADLINE, CalendarError, CalendarProvider, CodeExchange, Credential,
@@ -59,6 +62,8 @@ pub struct ProviderSettings {
     pub(crate) keys_url: String,
     pub(crate) revocation_url: Option<String>,
     pub(crate) issuer: IssuerRule,
+    /// The host of the calendar API.
+    pub(crate) api_url: String,
 }
 
 impl fmt::Debug for ProviderSettings {
@@ -129,12 +134,27 @@ struct KeyCache {
     unknown_key_fetch_at: Option<Timestamp>,
 }
 
-/// The OAuth side of one provider.
+/// How long before its expiry an access token is no longer used.
+const EXPIRY_MARGIN_SECONDS: i64 = 60;
+
+/// The access token of one connection, for one stored-token version. The lock is held over a
+/// refresh, so concurrent callers share it.
+type Slot = Arc<tokio::sync::Mutex<Option<CachedAccess>>>;
+
+struct CachedAccess {
+    token_version: i64,
+    expires_at: Timestamp,
+    access: Arc<Access>,
+}
+
+/// One provider: its OAuth flow and its calendar API.
 pub struct OAuthClient {
     settings: ProviderSettings,
     http: reqwest::Client,
     clock: Arc<dyn Clock>,
     keys: tokio::sync::Mutex<KeyCache>,
+    /// In memory only (ADR 0023 A1).
+    access: Mutex<HashMap<CalendarConnectionId, Slot>>,
 }
 
 impl fmt::Debug for OAuthClient {
@@ -150,7 +170,8 @@ impl OAuthClient {
         let mut builder = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .user_agent(concat!("veytor/", env!("CARGO_PKG_VERSION")));
-        if Url::parse(&settings.token_url).is_ok_and(|url| is_loopback(&url)) {
+        let loopback = |url: &str| Url::parse(url).is_ok_and(|url| is_loopback(&url));
+        if loopback(&settings.token_url) || loopback(&settings.api_url) {
             builder = builder.no_proxy();
         }
         Ok(Self {
@@ -158,6 +179,7 @@ impl OAuthClient {
             http: builder.build().map_err(|_| SetupError)?,
             clock,
             keys: tokio::sync::Mutex::default(),
+            access: Mutex::default(),
         })
     }
 
@@ -199,16 +221,73 @@ impl OAuthClient {
         })
     }
 
-    /// The calendar calls arrive with slice S2. Until then they only prove the credential, so
-    /// that a refused token is already reported, and never answer "no busy time".
-    async fn calendar_call<T>(&self, credential: &Credential) -> Result<T, CalendarError> {
+    fn slot(&self, connection_id: CalendarConnectionId) -> Slot {
+        self.access
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(connection_id)
+            .or_default()
+            .clone()
+    }
+
+    /// The cached access token of the credential's stored token, or a new one. A rotated
+    /// refresh token goes into the credential as soon as the provider answers.
+    async fn access(&self, credential: &Credential) -> Result<Arc<Access>, CalendarError> {
+        let slot = self.slot(credential.connection_id);
+        let mut cached = slot.lock().await;
+        let now = self.clock.now();
+        if let Some(cached) = cached.as_ref()
+            && cached.token_version == credential.token_version
+            && now < cached.expires_at
+        {
+            return Ok(cached.access.clone());
+        }
         let grant = self.refresh(&credential.refresh_token).await?;
         if let Some(token) = grant.refresh_token {
             credential.rotate(token);
         }
-        Err(CalendarError::Permanent {
-            code: "calendar.not_supported",
+        let lifetime = i64::try_from(grant.expires_in.as_secs()).unwrap_or(0);
+        let expires_at = Timestamp::from_second(
+            now.as_second()
+                .saturating_add(lifetime)
+                .saturating_sub(EXPIRY_MARGIN_SECONDS),
+        )
+        .unwrap_or(now);
+        let access = Arc::new(Access {
+            token: grant.access_token,
+            mailbox: Default::default(),
+        });
+        *cached = Some(CachedAccess {
+            token_version: credential.token_version,
+            expires_at,
+            access: access.clone(),
+        });
+        Ok(access)
+    }
+
+    /// One calendar call, token refresh included, within [`CALL_DEADLINE`].
+    async fn calendar_call<'a, T>(
+        &'a self,
+        credential: &'a Credential,
+        call: impl FnOnce(Api<'a>) -> BoxFuture<'a, Result<T, CalendarError>> + Send,
+    ) -> Result<T, CalendarError> {
+        tokio::time::timeout(CALL_DEADLINE, async {
+            let access = self.access(credential).await?;
+            let unauthorized = Arc::new(AtomicBool::new(false));
+            let api = Api {
+                http: &self.http,
+                base: &self.settings.api_url,
+                access,
+                unauthorized: unauthorized.clone(),
+            };
+            let result = call(api).await;
+            if unauthorized.load(Ordering::Relaxed) {
+                *self.slot(credential.connection_id).lock().await = None;
+            }
+            result
         })
+        .await
+        .unwrap_or(Err(CalendarError::Retryable))
     }
 
     fn has_required_scopes(&self, granted: &[String]) -> bool {
@@ -376,41 +455,77 @@ impl CalendarProvider for OAuthClient {
     fn free_busy<'a>(
         &'a self,
         credential: &'a Credential,
-        _window: Interval,
+        window: Interval,
     ) -> BoxFuture<'a, Result<Vec<Interval>, CalendarError>> {
-        Box::pin(self.calendar_call(credential))
+        let kind = self.settings.dialect.kind;
+        Box::pin(self.calendar_call(credential, move |api| match kind {
+            ProviderKind::Google => Box::pin(async move { google::free_busy(&api, window).await }),
+            ProviderKind::Microsoft => {
+                Box::pin(async move { microsoft::free_busy(&api, window).await })
+            }
+        }))
     }
 
     fn create_event<'a>(
         &'a self,
         credential: &'a Credential,
-        _event: &'a NewEvent,
+        event: &'a NewEvent,
     ) -> BoxFuture<'a, Result<ProviderEvent, CalendarError>> {
-        Box::pin(self.calendar_call(credential))
+        let kind = self.settings.dialect.kind;
+        Box::pin(self.calendar_call(credential, move |api| match kind {
+            ProviderKind::Google => {
+                Box::pin(async move { google::create_event(&api, event).await })
+            }
+            ProviderKind::Microsoft => {
+                Box::pin(async move { microsoft::create_event(&api, event).await })
+            }
+        }))
     }
 
     fn find_event<'a>(
         &'a self,
         credential: &'a Credential,
-        _scheduled_event_id: ScheduledEventId,
+        scheduled_event_id: ScheduledEventId,
     ) -> BoxFuture<'a, Result<Option<ProviderEvent>, CalendarError>> {
-        Box::pin(self.calendar_call(credential))
+        let kind = self.settings.dialect.kind;
+        Box::pin(self.calendar_call(credential, move |api| match kind {
+            ProviderKind::Google => {
+                Box::pin(async move { google::find_event(&api, scheduled_event_id).await })
+            }
+            ProviderKind::Microsoft => {
+                Box::pin(async move { microsoft::find_event(&api, scheduled_event_id).await })
+            }
+        }))
     }
 
     fn delete_event<'a>(
         &'a self,
         credential: &'a Credential,
-        _event: &'a ProviderEventId,
+        event: &'a ProviderEventId,
     ) -> BoxFuture<'a, Result<(), CalendarError>> {
-        Box::pin(self.calendar_call(credential))
+        let kind = self.settings.dialect.kind;
+        Box::pin(self.calendar_call(credential, move |api| match kind {
+            ProviderKind::Google => {
+                Box::pin(async move { google::delete_event(&api, event).await })
+            }
+            ProviderKind::Microsoft => {
+                Box::pin(async move { microsoft::delete_event(&api, event).await })
+            }
+        }))
     }
 
     fn purge_event<'a>(
         &'a self,
         credential: &'a Credential,
-        _event: &'a ProviderEventId,
+        event: &'a ProviderEventId,
     ) -> BoxFuture<'a, Result<(), CalendarError>> {
-        Box::pin(self.calendar_call(credential))
+        let kind = self.settings.dialect.kind;
+        Box::pin(self.calendar_call(credential, move |api| match kind {
+            ProviderKind::Google => Box::pin(async move { google::purge_event(&api, event).await }),
+            ProviderKind::Microsoft => {
+                Box::pin(async move { microsoft::delete_event(&api, event).await })
+            }
+        }))
     }
 
     fn revoke<'a>(
@@ -421,7 +536,7 @@ impl CalendarProvider for OAuthClient {
     }
 }
 
-async fn read_bounded(mut response: reqwest::Response) -> Option<Vec<u8>> {
+pub(super) async fn read_bounded(mut response: reqwest::Response) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.ok()? {
         if bytes.len() + chunk.len() > MAX_BODY_BYTES {
