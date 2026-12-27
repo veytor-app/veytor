@@ -355,6 +355,16 @@ pub const SWITCH_STEPS: [(&str, &str); 111] = [
 pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     (
         "post",
+        "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add",
+        "Needs a suggestion of a consenting pool candidate the pass does not hold: the operations pass covers foreign units, talent_rediscovery foreign suggestions.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/dismiss",
+        "Needs a suggestion of a consenting pool candidate the pass does not hold: the operations pass covers foreign units, talent_rediscovery foreign suggestions.",
+    ),
+    (
+        "post",
         "/v1/me/gate-proposals/{proposal_id}/confirm",
         "A proposal belongs to its own user; tests/gate_proposals.rs takes another organization's.",
     ),

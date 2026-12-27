@@ -111,6 +111,7 @@ function card(applicationId: string, candidateId: string, stageId: string, enter
       anonymized: false,
     },
     stage_id: stageId,
+    source: "staff",
     revision: 0,
     stage_entered_at: enteredAt,
     created_at: enteredAt,
