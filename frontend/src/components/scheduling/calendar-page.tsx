@@ -57,7 +57,7 @@ function ResultMessage({ result }: { result: CalendarResult }) {
   return (
     <div
       role={ok ? "status" : "alert"}
-      className="bg-card mb-4 flex items-start gap-3 rounded-md border p-4 text-sm"
+      className="bg-card mb-4 flex max-w-2xl items-start gap-3 rounded-md border p-4 text-sm"
       data-testid="calendar-result"
       data-result={result}
     >

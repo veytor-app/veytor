@@ -205,7 +205,7 @@ function ScheduleForm({ unit, applicationId, close, created }: Props) {
           </div>
         ))}
       </div>
-      {missing ? (
+      {missing && (!interviewer || !title.trim()) ? (
         <p role="alert" className="text-destructive text-sm" data-testid="scheduling-missing">
           {t("interviews.scheduling.form.missing")}
         </p>

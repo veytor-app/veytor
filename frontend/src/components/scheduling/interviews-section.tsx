@@ -71,7 +71,6 @@ function Interviews({ unit, applicationId, canManage }: { unit: string; applicat
   const [created, setCreated] = useState<SchedulingLink>();
   const [confirm, setConfirm] = useState<Confirm>();
   const [reopen, setReopen] = useState(true);
-  const [untold, setUntold] = useState(false);
   // The booking link lives here and nowhere else: not in a query, a mutation, the URL or storage.
   const [url, setUrl] = useState<string>();
   const [sharing, setSharing] = useState(false);
@@ -83,8 +82,7 @@ function Interviews({ unit, applicationId, canManage }: { unit: string; applicat
       request: { kind: "resend" | "cancelLink"; link: string } | { event: string; reopen: boolean },
     ) => {
       if ("event" in request) {
-        const event = await cancelInterview(unit, request.event, request.reopen);
-        setUntold(!event.candidate_notified);
+        await cancelInterview(unit, request.event, request.reopen);
       } else if (request.kind === "resend") await resendSchedulingLink(unit, request.link);
       else await cancelSchedulingLink(unit, request.link);
     },
@@ -98,7 +96,6 @@ function Interviews({ unit, applicationId, canManage }: { unit: string; applicat
   function start() {
     action.reset();
     setShareError(undefined);
-    setUntold(false);
   }
   function ask(next: Confirm) {
     start();
@@ -159,11 +156,6 @@ function Interviews({ unit, applicationId, canManage }: { unit: string; applicat
           retryLabel={t("interviews.scheduling.retry")}
           onRetry={() => void links.refetch()}
         />
-      ) : null}
-      {untold ? (
-        <p role="alert" className="text-destructive text-sm" data-testid="interview-not-told">
-          {t("interviews.scheduling.interview.notTold")}
-        </p>
       ) : null}
       {failed ? (
         <p role="alert" className="text-destructive text-sm" data-testid="scheduling-action-error">
@@ -320,7 +312,7 @@ function LinkItem({
           <CalendarSyncState interview={interview} />
           <Reminders interview={interview} />
           {interview.cancel_reason === "Staff" && !interview.candidate_notified ? (
-            <p className="text-destructive text-xs" data-testid="interview-candidate-not-told">
+            <p role="status" className="text-destructive text-xs" data-testid="interview-not-told">
               {t("interviews.scheduling.interview.notTold")}
             </p>
           ) : null}
