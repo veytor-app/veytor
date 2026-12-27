@@ -22,6 +22,7 @@ import { type AppDriver, expect, test } from "./support/app-test";
 import { PageMonitor } from "./support/audits";
 import { CandidatePortalApi, candidatesListRequests } from "./support/candidates";
 import { useOwnClientAddress } from "./support/client-address";
+import { loseAnswer } from "./support/lost-answer";
 import { emailedPortalLink, waitForMessages } from "./support/mailpit";
 import { actOffline } from "./support/offline";
 import { OwnerApi, signInAs, uniqueEmail } from "./support/team-api";
@@ -83,6 +84,14 @@ async function resolveInDialog(app: AppDriver, resolveUrl: string, outcome: stri
   );
   await choose(page, "field-review-resolution", `review-resolution-option-${outcome}`);
   await page.getByTestId("field-review-response").fill(answer);
+  app.monitor.expectFailedRequest(resolveUrl);
+  await loseAnswer(page, {
+    url: resolveUrl,
+    method: "POST",
+    act: () => page.getByTestId("review-resolution-submit").click(),
+    message: page.getByTestId("review-resolution-error"),
+    text: app.t("errors.unconfirmed"),
+  });
   const status = await answerTo(page, "POST", resolveUrl, () => page.getByTestId("review-resolution-submit").click());
   await expect(dialog).toBeHidden();
   return status;
