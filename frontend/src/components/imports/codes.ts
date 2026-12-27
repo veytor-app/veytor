@@ -34,14 +34,7 @@ const MAPPING_CODES = {
   "mapping.unknown_column": true,
   "country_code.unknown": true,
   "locale.unsupported": true,
-} as const satisfies Record<
-  | Schema["ImportMappingCode"]
-  | "mapping.column_reused"
-  | "mapping.unknown_column"
-  | "country_code.unknown"
-  | "locale.unsupported",
-  true
->;
+} as const satisfies Record<Schema["ImportMappingCode"] | "country_code.unknown" | "locale.unsupported", true>;
 
 export type MappingProblemCode = keyof typeof MAPPING_CODES;
 

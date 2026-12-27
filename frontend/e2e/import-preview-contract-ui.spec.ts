@@ -64,6 +64,13 @@ scenario("upload, map, preview and download the errors", async ({ page, appLocal
   await expect(page.getByTestId("import-row-5").getByTestId("import-row-candidate")).toHaveCount(2);
   await expect(page.getByTestId("import-row-6")).toContainText(t("imports.codes.candidate.phone_match_unconfirmed"));
   await expect(page.getByTestId("import-row-7")).toContainText(t("imports.codes.last_activity_on.past_retention"));
+  for (const line of [8, 9]) {
+    const held = page.getByTestId(`import-row-${line}`);
+    await expect(held.getByTestId("import-row-holder")).toHaveText(
+      t("imports.preview.holderLine").replace("{{line}}", "2"),
+    );
+    await expect(held.getByTestId("import-row-candidate")).toHaveCount(0);
+  }
   await page.screenshot({ path: testInfo.outputPath("preview.png"), fullPage: true });
 
   await page.getByTestId("import-tab-merge").click();
