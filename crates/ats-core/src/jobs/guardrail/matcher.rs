@@ -1,11 +1,15 @@
 //! The word-token matcher of the legal guardrail (ADR 0005 §4): no regular expressions, no new
 //! dependency.
 //!
-//! 1. **Normalize** each input character: drop it when it is a default-ignorable code point
-//!    (a soft hyphen, a zero-width space or joiner, a variation selector, a tag, ...); otherwise
+//! 1. **Normalize** each input character: drop it when it does not show, that is when it is a
+//!    default-ignorable code point (a soft hyphen, a zero-width space or joiner, a variation
+//!    selector, a tag, ...), a control character other than the white space controls (tab,
+//!    line feed, vertical tab, form feed, carriage return, next line), a format character
+//!    (general category Cf), or one of U+FFF0 to U+FFF8. The white space controls separate
+//!    words. Otherwise
 //!    take its compatibility decomposition (NFKD, which also folds fullwidth and mathematical
 //!    letters and digits to their plain forms), fold a look-alike letter to its Latin letter
-//!    (step 1a), lowercase it, and drop every combining mark and default-ignorable code point.
+//!    (step 1a), lowercase it, and drop every combining mark and every character that does not show.
 //!    Each output character remembers the input character it came from, so a match maps back to
 //!    the original text.
 //!    1a. **Fold look-alike letters.** A letter from another script that looks like a Latin letter
@@ -26,8 +30,13 @@
 //!    is a phrase word run, as an ordinary wholly Cyrillic sentence is not.
 //! 2. **Tokenize** into words: maximal runs of alphanumeric output characters. Everything else
 //!    separates words. An input character that normalizes to nothing (a combining mark or a
-//!    default-ignorable code point) joins the word it is in instead of splitting it, so
+//!    character that is dropped) joins the word it is in instead of splitting it, so
 //!    `m<U+00AD>en` is the word `men`.
+//!    2a. **Read twice where a dropped character can also separate.** A control or format
+//!    character that is not default-ignorable, or one of U+FFF0 to U+FFF8, can stand inside a
+//!    word or between two, and some are visible. A text that holds one is read with all of them
+//!    joining, with all of them separating, and with only the visible format characters
+//!    separating ([`readings`]). A phrase found in any reading is found.
 //! 3. A **phrase** is normalized and tokenized the same way. It matches a run of consecutive
 //!    words equal to its words, so matching is whole-word, case-insensitive, accent-insensitive,
 //!    and blind to the spaces, hyphens and punctuation between words.
@@ -41,6 +50,7 @@
 //!    terminator stands between it and the next word.
 
 use unicode_normalization::char::{decompose_compatible, is_combining_mark};
+use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
 /// The version of the matching rules above. Raise it whenever they change: it is part of
 /// `rules_version` (ADR 0005 §4).
@@ -60,7 +70,9 @@ use unicode_normalization::char::{decompose_compatible, is_combining_mark};
 ///   forms.
 /// - 7: the phrase token `{end}` anchors a phrase to the end of its question or sentence
 ///   (ADR 0005 §7).
-pub const MATCHER_VERSION: u32 = 7;
+/// - 8: control characters other than the white space controls, format characters and U+FFF0
+///   to U+FFF8 join a word, and are also read as a word boundary.
+pub const MATCHER_VERSION: u32 = 8;
 
 /// The character a word carries where a character that is neither a Latin letter nor an
 /// ASCII digit stands in a word that also has a Latin letter (step 1a): a non-Latin letter
@@ -149,6 +161,38 @@ pub fn is_default_ignorable(c: char) -> bool {
             | '\u{1BCA0}'..='\u{1BCA3}'
             | '\u{1D173}'..='\u{1D17A}'
             | '\u{E0000}'..='\u{E0FFF}'
+    )
+}
+
+/// Whether the matcher drops `c` (step 1), so that it does not split the word it is in.
+fn is_dropped(c: char) -> bool {
+    is_default_ignorable(c)
+        || (c.is_control() && !c.is_whitespace())
+        || c.general_category() == GeneralCategory::Format
+        || matches!(c, '\u{FFF0}'..='\u{FFF8}')
+}
+
+/// Whether `c` is dropped although it ended a word before matcher version 8: a control or
+/// format character that is not default-ignorable, or one of U+FFF0 to U+FFF8. A text that holds
+/// one is also read with it as a word boundary ([`readings`]).
+fn is_boundary_too(c: char) -> bool {
+    is_dropped(c) && !is_default_ignorable(c)
+}
+
+/// Whether `c` is a format character a reader can see: the Arabic number and end-of-ayah
+/// signs, the Syriac abbreviation mark, the Kaithi number signs and the interlinear annotation
+/// characters.
+fn is_visible_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0600}'..='\u{0605}'
+            | '\u{06DD}'
+            | '\u{070F}'
+            | '\u{0890}'..='\u{0891}'
+            | '\u{08E2}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{110BD}'
+            | '\u{110CD}'
     )
 }
 
@@ -626,14 +670,14 @@ fn finish_word(mut word: Word, has_latin_original: bool) -> Word {
     word
 }
 
-/// Appends the normalized form of `c` to `out` (step 1): nothing for a default-ignorable code
-/// point, otherwise its compatibility decomposition with look-alike letters folded (step 1a),
-/// lowercased, without combining marks and default-ignorable code points. A combining mark
+/// Appends the normalized form of `c` to `out` (step 1): nothing for a character that is
+/// dropped ([`is_dropped`]), otherwise its compatibility decomposition with look-alike letters folded (step 1a),
+/// lowercased, without combining marks and dropped characters. A combining mark
 /// alone produces nothing. For each appended character, `latin` records whether the decomposed
 /// character it came from was a Latin letter before the fold, so [`finish_word`] can decide the
 /// mixed-script wildcard from the original word.
 fn normalize_char(c: char, out: &mut Vec<char>, latin: &mut Vec<bool>) {
-    if is_default_ignorable(c) {
+    if is_dropped(c) {
         return;
     }
     decompose_compatible(c, |d| {
@@ -643,7 +687,7 @@ fn normalize_char(c: char, out: &mut Vec<char>, latin: &mut Vec<bool>) {
             return;
         }
         for lower in d.to_lowercase() {
-            if is_combining_mark(lower) || is_default_ignorable(lower) {
+            if is_combining_mark(lower) || is_dropped(lower) {
                 continue;
             }
             // The lowercased form can be the folded one when only it is in the table (the
@@ -664,8 +708,28 @@ fn is_terminator(c: char) -> bool {
     )
 }
 
-/// The words of `text`, in order (steps 1 and 2).
+/// The words of `text`, in order (steps 1 and 2), every dropped character joining its word.
 pub fn words(text: &str) -> Vec<Word> {
+    read(text, |_| false)
+}
+
+/// Every way to read `text` (step 2a), [`words`] first. A caller that looks for a phrase looks
+/// in each of them.
+pub fn readings(text: &str) -> Vec<Vec<Word>> {
+    let mut readings = vec![words(text)];
+    if text.chars().any(is_boundary_too) {
+        for boundary in [is_boundary_too as fn(char) -> bool, is_visible_format] {
+            let reading = read(text, boundary);
+            if !readings.contains(&reading) {
+                readings.push(reading);
+            }
+        }
+    }
+    readings
+}
+
+/// The words of `text` with the characters `boundary` accepts read as a space.
+fn read(text: &str, boundary: fn(char) -> bool) -> Vec<Word> {
     let mut words: Vec<Word> = Vec::new();
     // The word being built, if the last output character was alphanumeric, and whether it held
     // a Latin letter in the original text, before the fold (step 1a).
@@ -680,9 +744,14 @@ pub fn words(text: &str) -> Vec<Word> {
         let end_byte = byte + c.len_utf8();
         normalized.clear();
         latin.clear();
-        normalize_char(c, &mut normalized, &mut latin);
+        if boundary(c) {
+            normalized.push(' ');
+            latin.push(false);
+        } else {
+            normalize_char(c, &mut normalized, &mut latin);
+        }
         if normalized.is_empty() {
-            // A combining mark or a default-ignorable code point belongs to the word it is in,
+            // A combining mark or a dropped character belongs to the word it is in,
             // and does not split it.
             if let Some(word) = current.as_mut() {
                 word.end_utf16 = utf16;
@@ -930,6 +999,42 @@ mod tests {
         }
         for c in ['a', ' ', '-', '\u{301}', '\u{2028}', '\u{205F}'] {
             assert!(!is_default_ignorable(c), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn controls_and_format_characters_join_the_word_they_are_in() {
+        for c in [
+            '\0',
+            '\u{1}',
+            '\u{8}',
+            '\u{E}',
+            '\u{1F}',
+            '\u{7F}',
+            '\u{80}',
+            '\u{9F}',
+            '\u{600}',
+            '\u{6DD}',
+            '\u{FFF0}',
+            '\u{FFF8}',
+            '\u{FFF9}',
+            '\u{FFFB}',
+            '\u{13430}',
+        ] {
+            assert_eq!(texts(&format!("m{c}en only")), ["men", "only"], "{c:?}");
+            let end = 8 + 2 * c.len_utf16();
+            assert_eq!(
+                find("men only", &format!("m{c}en o{c}nly")),
+                [(0, end)],
+                "{c:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn white_space_controls_still_separate_words() {
+        for c in ['\t', '\n', '\r', '\u{B}', '\u{C}', '\u{85}'] {
+            assert_eq!(texts(&format!("men{c}only")), ["men", "only"], "{c:?}");
         }
     }
 

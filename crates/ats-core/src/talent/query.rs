@@ -55,22 +55,66 @@ fn reduced(text: &str) -> String {
     left.trim().to_owned()
 }
 
-/// The guardrail's findings on one field, those both languages report listed once.
+/// The guardrail's findings on one field, those both languages or readings report listed once.
+///
+/// [`canonical_text`] removes the white space controls vertical tab, form feed and next line,
+/// which joins the words around them, while the guardrail reads them as white space. A field
+/// that holds one is therefore read a second time with each of them replaced by a zero-width
+/// space, which the guardrail drops. Both are one UTF-16 unit, so offsets stay those of `text`.
 fn check(text: &str, country: CountryCode, pointer: &str) -> Vec<Finding> {
+    let joined = text.replace(['\u{B}', '\u{C}', '\u{85}'], "\u{200B}");
+    let mut readings = vec![text];
+    if joined != text {
+        readings.push(&joined);
+    }
     let mut findings: Vec<Finding> = Vec::new();
-    for language in [JobLanguage::EnUs, JobLanguage::PtBr] {
-        for mut finding in JobGuardrail::check_text(text, country, FieldKind::Text, language) {
-            finding.pointer = pointer.to_owned();
-            let span = |f: &Finding| f.text.as_ref().map(|t| (t.start, t.end));
-            let listed = findings
-                .iter()
-                .any(|f| f.rule_id == finding.rule_id && span(f) == span(&finding));
-            if !listed {
-                findings.push(finding);
+    for (reading, language) in readings
+        .into_iter()
+        .flat_map(|r| [(r, JobLanguage::EnUs), (r, JobLanguage::PtBr)])
+    {
+        for mut finding in JobGuardrail::check_text(reading, country, FieldKind::Text, language) {
+            if let Some(found) = finding.text.as_mut() {
+                found.excerpt = utf16_slice(text, found.start, found.end);
             }
+            finding.pointer = pointer.to_owned();
+            list_once(&mut findings, finding);
         }
     }
     findings
+}
+
+/// Adds `finding` unless its rule already holds a place that overlaps and is as long; the
+/// longer of two overlapping places stays. A second reading can end a phrase later, on the
+/// control character it replaced.
+fn list_once(findings: &mut Vec<Finding>, finding: Finding) {
+    let span = |f: &Finding| f.text.as_ref().map_or((0, 0), |t| (t.start, t.end));
+    let (start, end) = span(&finding);
+    let overlaps = |listed: &Finding| {
+        let (from, to) = span(listed);
+        listed.rule_id == finding.rule_id && start < to && from < end
+    };
+    let longer_is_listed = findings.iter().any(|listed| {
+        let (from, to) = span(listed);
+        overlaps(listed) && to - from >= end - start
+    });
+    if !longer_is_listed {
+        let at = findings.iter().position(overlaps);
+        let at = at.unwrap_or(findings.len());
+        findings.retain(|listed| !overlaps(listed));
+        findings.insert(at, finding);
+    }
+}
+
+/// The characters of `text` between two UTF-16 offsets.
+fn utf16_slice(text: &str, start: usize, end: usize) -> String {
+    let mut at = 0;
+    text.chars()
+        .filter(|c| {
+            let keep = (start..end).contains(&at);
+            at += c.len_utf16();
+            keep
+        })
+        .collect()
 }
 
 /// Screens the words of a natural-language search, before they are sent anywhere: the identity
@@ -208,6 +252,67 @@ mod tests {
     }
 
     #[test]
+    fn a_blocked_phrase_with_a_hidden_character_inside_a_word_is_refused() {
+        for c in ['\u{1}', '\u{FFF9}', '\u{B}', '\u{C}', '\u{85}'] {
+            let hidden = format!("ma{c}le only");
+            for (text, chips, pointer) in [
+                (hidden.as_str(), &[][..], "/semantic_text"),
+                ("developer", &[hidden.as_str()][..], "/filter/skills/0/name"),
+            ] {
+                let Err(Refusal::Blocked(findings)) = screen(text, chips, br()) else {
+                    panic!("accepted: {c:?} at {pointer}");
+                };
+                for finding in findings {
+                    assert_eq!(finding.pointer, pointer);
+                    let found = finding.text.expect("a place");
+                    assert_eq!(
+                        (found.start, found.end, found.excerpt),
+                        (0, 10, hidden.clone()),
+                        "{c:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Pieces of blocked phrases, separators, and characters that do not show.
+    fn hiding_text() -> impl Strategy<Value = String> {
+        let piece = prop_oneof![
+            4 => prop::sample::select(vec![
+                "male", "ma", "le", "only", "on", "ly", "men", "young", "under", "30", "somente",
+                "homens", "applicants", " ", " ", "-", ".",
+            ])
+            .prop_map(str::to_owned),
+            2 => prop::sample::select(vec![
+                "\u{1}", "\u{B}", "\u{C}", "\u{85}", "\u{9F}", "\u{200B}", "\u{6DD}",
+                "\u{FFF0}", "\u{FFF9}", "\t", "\n",
+            ])
+            .prop_map(str::to_owned),
+            1 => any::<char>().prop_map(String::from),
+        ];
+        prop::collection::vec(piece, 0..16).prop_map(|pieces| pieces.concat())
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: 2048,
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn what_matches_the_canonical_text_matches_the_submitted_text(text in hiding_text()) {
+            let rules = |text: &str| check(text, br(), "/semantic_text")
+                .into_iter()
+                .map(|f| f.rule_id)
+                .collect::<std::collections::BTreeSet<_>>();
+            let submitted = rules(&text);
+            let canonical = rules(&canonical_text(&text));
+            prop_assert!(canonical.is_subset(&submitted), "{text:?}: {canonical:?} {submitted:?}");
+        }
+    }
+
+    #[test]
     fn a_blocked_phrase_in_either_language_refuses_with_its_pointer() {
         for (text, chips, pointer) in [
             ("developer, male only", &[][..], "/semantic_text"),
@@ -236,6 +341,22 @@ mod tests {
                 found,
                 "a finding of both languages is listed once"
             );
+        }
+    }
+
+    /// The second reading adds the hidden character to the end of the phrase.
+    #[test]
+    fn a_control_right_after_a_blocked_phrase_lists_each_rule_once() {
+        for c in ['\u{B}', '\u{C}', '\u{85}'] {
+            let text = format!("male only{c} developer");
+            let Err(Refusal::Blocked(findings)) = screen(&text, &[], br()) else {
+                panic!("accepted: {c:?}");
+            };
+            let mut rules: Vec<_> = findings.iter().map(|f| f.rule_id).collect();
+            let found = rules.len();
+            rules.sort_unstable();
+            rules.dedup();
+            assert_eq!(rules.len(), found, "{c:?}: {findings:?}");
         }
     }
 
