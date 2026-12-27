@@ -89,7 +89,7 @@ describe("drill-down reads", () => {
     await vi.waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
     await observer.fetchNextPage();
     await refreshActive(client, drilldownKey);
-    const marked = { "X-Talvoro-Background": "1" };
+    const marked = { "X-Veytor-Background": "1" };
     expect(marks).toEqual([undefined, undefined, marked, marked]);
     stop();
     await vi.waitFor(() => expect(client.getQueryCache().findAll({ queryKey: drilldownKey })).toEqual([]));

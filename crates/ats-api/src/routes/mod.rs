@@ -47,6 +47,7 @@ pub mod rediscovery;
 pub mod referral_links;
 pub mod resumes;
 pub mod roles;
+pub mod scheduling;
 pub mod scorecards;
 pub mod screening_page;
 pub mod screening_questions;

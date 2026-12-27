@@ -17,8 +17,8 @@ use ats_core::email::{
     SmtpSender,
 };
 use ats_core::ids::{
-    ApiKeyId, ApplicationId, BusinessUnitId, JobId, JobOfferId, JobOpeningId, OrganizationId,
-    PipelineStageId, UserId,
+    ApiKeyId, ApplicationId, BusinessUnitId, CandidateId, JobId, JobOfferId, JobOpeningId,
+    OrganizationId, PipelineStageId, UserId,
 };
 use ats_core::jobs::workflow;
 use ats_core::offers::delivery::{self, Outcome, Settings};
@@ -27,6 +27,7 @@ use ats_core::offers::recovery;
 use ats_core::offers::{self, Context, OfferError};
 use ats_core::pipeline::applications::{ApplicationError, Move, MoveItem, move_stage};
 use ats_core::queue::{OfferEmailInput, OfferEmailQueue};
+use ats_core::repo;
 use ats_core::repo::candidates::CreatedBy;
 use ats_core::tenancy::TenantTx;
 use ats_core::testing;
@@ -408,7 +409,7 @@ impl World {
                 common::PEER,
             );
             request.headers_mut().insert(
-                "talvoro-portal-session-reference",
+                "veytor-portal-session-reference",
                 session.to_string().parse().unwrap(),
             );
             let own = common::send(&self.app.router, request).await;
@@ -2308,6 +2309,66 @@ async fn a_correction_ends_the_link_and_the_queued_email_even_when_it_is_undone(
         OfferLink::verify(&key, link_token(message.text_body())),
         Some(link_of(&sent, 4))
     );
+}
+
+/// ADR 0024 A2: a write that keeps the candidate's activity still ends the links, at its own time.
+#[tokio::test]
+async fn a_correction_that_keeps_the_activity_ends_the_link_at_the_time_of_the_write() {
+    let mail = Mail::new().await;
+    let world = &mail.world;
+    let applied = world.apply().await;
+    let approved = world.approved(&applied, 0).await;
+    let recruiter = &world.recruiter.token;
+    let sent = assert_status(&world.dispatch(recruiter, &approved, "send").await, 200);
+    let queued = world.email(&sent, "offer_sent").await;
+    let at = "2027-03-04T05:06:07Z";
+    let activity = "SELECT last_activity_at::text || ' ' || retention_until::text FROM candidates";
+    let before = world.scalar(activity).await;
+    let ids = world
+        .scalar(
+            "SELECT concat_ws(' ', organization_id, business_unit_id, candidate_id)
+             FROM job_offers",
+        )
+        .await
+        .unwrap();
+    let mut ids = ids.split(' ').map(|id| id.parse::<uuid::Uuid>().unwrap());
+    let organization = ids.next().unwrap();
+    let (unit, candidate) = (ids.next().unwrap(), ids.next().unwrap());
+    let unit = BusinessUnitId::from_uuid(unit);
+    let candidate = CandidateId::from_uuid(candidate);
+    let mut tx = testing::tenant_tx(&world.app.pool, OrganizationId::from_uuid(organization)).await;
+    let mut fields = repo::candidates::get(&mut tx, unit, candidate)
+        .await
+        .unwrap()
+        .unwrap()
+        .fields()
+        .unwrap();
+    fields.email = Some("b@example.com".to_owned());
+
+    repo::candidates::update_dated(
+        &mut tx,
+        &testing::digest_keys(),
+        unit,
+        candidate,
+        &fields,
+        None,
+        at.parse().unwrap(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(
+        world.email_state(&queued).await,
+        "skipped:recipient_changed"
+    );
+    let ended = world
+        .scalar("SELECT link_version::text || ' ' || (extract(epoch FROM updated_at)::bigint)::text FROM job_offers")
+        .await;
+    let at: jiff::Timestamp = at.parse().unwrap();
+    assert_eq!(ended, Some(format!("2 {}", at.as_second())));
+    assert_eq!(world.scalar(activity).await, before);
 }
 
 #[tokio::test]

@@ -42,7 +42,7 @@ async function expectDrilldownMarks(page: Page, opener: Locator) {
   await page.route(url, async (route) => {
     const request = new URL(route.request().url());
     const cursor = request.searchParams.get("cursor");
-    reads.push([cursor ? "next" : "first", route.request().headers()["x-talvoro-background"]]);
+    reads.push([cursor ? "next" : "first", route.request().headers()["x-veytor-background"]]);
     const answer = { ...list };
     await held;
     request.searchParams.delete("cursor");
@@ -304,7 +304,7 @@ test("dashboards show the exact numbers of a known history, list the application
     const drilled = /\/v1\/analytics\/drilldown/;
     const reads: (string | undefined)[] = [];
     const countRead = (request: Request) => {
-      if (executive.test(request.url())) reads.push(request.headers()["x-talvoro-background"]);
+      if (executive.test(request.url())) reads.push(request.headers()["x-veytor-background"]);
     };
     const reached = page.getByTestId("analytics-reached-interview");
     const listTotal = page.getByTestId("analytics-drilldown-total");
@@ -590,7 +590,7 @@ test("dashboards show the exact numbers of a known history, list the application
     // Only those repeated reads carry the background mark.
     const marks: (string | undefined)[] = [];
     page.on("request", (request) => {
-      if (drilldown.test(request.url())) marks.push(request.headers()["x-talvoro-background"]);
+      if (drilldown.test(request.url())) marks.push(request.headers()["x-veytor-background"]);
     });
     const list = page.getByTestId("analytics-drilldown");
     await interview.click();
@@ -647,13 +647,13 @@ test("dashboards show the exact numbers of a known history, list the application
     });
     const movedTo = page.waitForRequest((request) => executiveReads.test(request.url()));
     await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
-    expect((await movedTo).headers()["x-talvoro-background"]).toBe("1");
+    expect((await movedTo).headers()["x-veytor-background"]).toBe("1");
     await expect(page.getByTestId("analytics-reached-applied")).toBeVisible();
     // Access comes back: the page returns to the tab in the URL by itself, and marks that read too.
     await page.unroute("**/v1/me");
     const movedBack = page.waitForRequest((request) => privacy.test(request.url()));
     await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
-    expect((await movedBack).headers()["x-talvoro-background"]).toBe("1");
+    expect((await movedBack).headers()["x-veytor-background"]).toBe("1");
     await expect(page.getByTestId("analytics-value-talent_pool_size")).toBeVisible();
   } finally {
     await owner.dispose();

@@ -19,9 +19,9 @@ use crate::extensions::compliance::Pack;
 use crate::gate_proposals::{Decision, Gate};
 use crate::ids::{
     AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, CareerSiteRevisionId,
-    ChannelAccountId, ConsentId, JobApprovalId, JobId, JobOfferId, JobOpeningId, LinkShareGrantId,
-    McpGateProposalId, OfferEmailId, OrganizationId, PortalLinkId, PortalSessionId,
-    RediscoverySuggestionId, StageAutomationRunId, TalentRediscoveryRunId, UserId,
+    ChannelAccountId, ConsentId, InterviewerPoolId, JobApprovalId, JobId, JobOfferId, JobOpeningId,
+    LinkShareGrantId, McpGateProposalId, OfferEmailId, OrganizationId, PortalLinkId,
+    PortalSessionId, RediscoverySuggestionId, StageAutomationRunId, TalentRediscoveryRunId, UserId,
     WebhookDeliveryId, WebhookEndpointId,
 };
 use crate::jobs::JobStatus;
@@ -200,6 +200,10 @@ pub enum AuditAction {
     McpKeyRevoked,
     /// `/mcp` recorded a gate decision for a person to confirm.
     McpGateProposalCreated,
+    SchedulingPreferencesUpdated,
+    SchedulingPoolCreated,
+    SchedulingPoolUpdated,
+    SchedulingPoolArchived,
     CandidateDossierRead,
     CareerSiteRevisionCreated,
     CareerSitePublished,
@@ -320,6 +324,10 @@ impl AuditAction {
         Self::McpKeyCreated,
         Self::McpKeyRevoked,
         Self::McpGateProposalCreated,
+        Self::SchedulingPreferencesUpdated,
+        Self::SchedulingPoolCreated,
+        Self::SchedulingPoolUpdated,
+        Self::SchedulingPoolArchived,
         Self::CandidateDossierRead,
         Self::WebhookEndpointCreated,
         Self::WebhookEndpointUpdated,
@@ -438,6 +446,10 @@ impl AuditAction {
             Self::McpKeyCreated => "mcp_key.created",
             Self::McpKeyRevoked => "mcp_key.revoked",
             Self::McpGateProposalCreated => "mcp_gate_proposal.created",
+            Self::SchedulingPreferencesUpdated => "scheduling.preferences_updated",
+            Self::SchedulingPoolCreated => "scheduling.pool_created",
+            Self::SchedulingPoolUpdated => "scheduling.pool_updated",
+            Self::SchedulingPoolArchived => "scheduling.pool_archived",
             Self::CandidateDossierRead => "candidate.dossier_read",
             Self::WebhookEndpointCreated => "webhook_endpoint.created",
             Self::WebhookEndpointUpdated => "webhook_endpoint.updated",
@@ -1408,6 +1420,22 @@ pub enum AuditEvent {
         /// The parts returned, by name; never a value.
         sections: Vec<&'static str>,
     },
+    /// The subject is the user whose preferences changed.
+    SchedulingPreferencesUpdated,
+    SchedulingPoolCreated {
+        pool_id: InterviewerPoolId,
+        member_user_ids: Vec<UserId>,
+    },
+    /// The names of the changed fields, never a value, and the members who joined or left.
+    SchedulingPoolUpdated {
+        pool_id: InterviewerPoolId,
+        fields: Vec<&'static str>,
+        added_user_ids: Vec<UserId>,
+        removed_user_ids: Vec<UserId>,
+    },
+    SchedulingPoolArchived {
+        pool_id: InterviewerPoolId,
+    },
     WebhookEndpointCreated,
     /// The names of the changed fields, never a value.
     WebhookEndpointUpdated {
@@ -1427,6 +1455,10 @@ pub enum AuditEvent {
 impl AuditEvent {
     pub fn action(&self) -> AuditAction {
         match self {
+            Self::SchedulingPreferencesUpdated => AuditAction::SchedulingPreferencesUpdated,
+            Self::SchedulingPoolCreated { .. } => AuditAction::SchedulingPoolCreated,
+            Self::SchedulingPoolUpdated { .. } => AuditAction::SchedulingPoolUpdated,
+            Self::SchedulingPoolArchived { .. } => AuditAction::SchedulingPoolArchived,
             Self::WebhookEndpointCreated => AuditAction::WebhookEndpointCreated,
             Self::WebhookEndpointUpdated { .. } => AuditAction::WebhookEndpointUpdated,
             Self::WebhookEndpointDeleted => AuditAction::WebhookEndpointDeleted,
@@ -1567,6 +1599,23 @@ impl AuditEvent {
     /// The `details` column.
     pub fn details(&self) -> Value {
         match self {
+            Self::SchedulingPreferencesUpdated => json!({}),
+            Self::SchedulingPoolCreated {
+                pool_id,
+                member_user_ids,
+            } => json!({ "pool_id": pool_id, "member_user_ids": member_user_ids }),
+            Self::SchedulingPoolUpdated {
+                pool_id,
+                fields,
+                added_user_ids,
+                removed_user_ids,
+            } => json!({
+                "pool_id": pool_id,
+                "fields": fields,
+                "added_user_ids": added_user_ids,
+                "removed_user_ids": removed_user_ids,
+            }),
+            Self::SchedulingPoolArchived { pool_id } => json!({ "pool_id": pool_id }),
             Self::WebhookEndpointCreated
             | Self::WebhookEndpointDeleted
             | Self::WebhookEndpointSecretRotated => json!({}),

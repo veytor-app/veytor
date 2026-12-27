@@ -146,7 +146,7 @@ async fn a_recovery_code_signs_in_one_enrolled_session_and_only_once() {
 
     let opened = f.recover(&handle, &code).await;
     assert_eq!(opened.status, 200, "{}", opened.text);
-    assert!(opened.set_cookie().starts_with("__Host-talvoro_portal="));
+    assert!(opened.set_cookie().starts_with("__Host-veytor_portal="));
     assert_eq!(opened.json()["signed_in_with"], "recovery_code");
     // The statement of the send enrolled the phone, so this session can grant.
     assert_eq!(opened.json()["can_grant_consent"], true);

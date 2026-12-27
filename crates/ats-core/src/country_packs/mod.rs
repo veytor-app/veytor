@@ -286,6 +286,10 @@ pub trait CountryPack: Send + Sync {
     /// The pack's screening messages and stop keywords (async screening spec §6.3).
     fn messaging_files(&self) -> &'static MessageFiles;
 
+    /// The column headers the pack's importer recognizes (migration importer spec §6.2): one
+    /// `target<TAB>header` per line. The generic pack's apply to every country.
+    fn header_synonyms(&self) -> &'static str;
+
     /// The kind of tax ID an organization (a business unit) has in `country`, if any.
     fn organization_tax_id_kind(&self, country: CountryCode) -> Option<TaxIdKind> {
         self.tax_id_kinds(country)

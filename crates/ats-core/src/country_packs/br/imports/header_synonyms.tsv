@@ -1,0 +1,23 @@
+# Header synonyms of the importer (migration importer spec §6.2): target, then header.
+full_name	nome
+full_name	nome completo
+full_name	nome do candidato
+first_name	primeiro nome
+last_name	sobrenome
+last_name	último nome
+email	correio eletrônico
+email	endereço de e-mail
+phone	telefone
+phone	celular
+phone	whatsapp
+country_code	país
+locale	idioma
+tax_id	cpf
+linkedin_url	perfil do linkedin
+last_activity_on	última atividade
+last_activity_on	data da última atividade
+job	vaga
+job	cargo
+job	função
+stage	etapa
+stage	fase

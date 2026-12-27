@@ -12,6 +12,7 @@
   "html": "<p>Hello Ana,</p>",
   "headers": {
     "Message-ID": "<MESSAGE-ID>",
+    "X-Veytor-Idempotency-Key": "invite-0f3e9a",
     "X-Talvoro-Idempotency-Key": "invite-0f3e9a"
   },
   "tags": [

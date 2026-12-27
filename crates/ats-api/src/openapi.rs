@@ -34,7 +34,7 @@ use crate::routes::{
     jobs, license, llm_credentials, match_settings, mcp_keys, messaging_accounts, offer_page,
     offers, organization, password_reset, phone_enrollment, pipeline, portal, portal_applications,
     portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, rediscovery,
-    referral_links, resumes, roles, scorecards, screening_page, screening_questions,
+    referral_links, resumes, roles, scheduling, scorecards, screening_page, screening_questions,
     screening_sessions, screening_webhooks, sso, staff_intake, submission_erasure, talent_pool,
     users, webhooks,
 };
@@ -208,6 +208,19 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(public_jobs::get_job_feed))
         .routes(routes!(referral_links::create_referral_link))
         .routes(routes!(referral_links::list_referral_links))
+        .routes(routes!(
+            scheduling::get_my_scheduling_preferences,
+            scheduling::put_my_scheduling_preferences
+        ))
+        .routes(routes!(
+            scheduling::list_interviewer_pools,
+            scheduling::create_interviewer_pool
+        ))
+        .routes(routes!(
+            scheduling::get_interviewer_pool,
+            scheduling::update_interviewer_pool
+        ))
+        .routes(routes!(scheduling::archive_interviewer_pool))
         .routes(routes!(fast_apply::get_application_form))
         .routes(
             routes!(fast_apply::submit_application).layer(DefaultBodyLimit::max(
@@ -388,6 +401,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     crate::offer_contract::add_to(&mut document);
     crate::resume_matching_contract::add_to(&mut document);
     crate::talent_pool_contract::add_to(&mut document);
+    crate::scheduling_contract::add_to(&mut document);
     for item in document.paths.paths.values_mut() {
         for operation in [
             &mut item.get,

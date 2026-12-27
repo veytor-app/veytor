@@ -12,9 +12,13 @@
 //! saw, and writes. A failed send therefore changes nothing, and a slow provider holds up no
 //! other team write.
 //!
+//! The send and the second transaction run in a task of their own ([`finish_issuance`]): a
+//! client that disconnects during the send does not stop them.
+//!
 //! Security events (spec §4) are logged at `info` with IDs only: never an email or a token.
 
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::time::Duration;
 
 use ats_core::auth::OrgRole;
@@ -38,13 +42,15 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+use tokio::sync::oneshot;
+use tracing::Instrument;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::auth::{AuthContext, DeferredSession, NoBearer, session_cookie};
 use crate::emails;
-use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
+use crate::error::{ApiError, ApiJson, FieldError, HandlerPanicked, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::{OrgRoleName, load_me, trace_id};
 use crate::routes::countries::NoticeLocaleName;
@@ -386,12 +392,61 @@ async fn create_guards(
     Ok((email, memberships, newest))
 }
 
+/// Runs steps 2 and 3 of an issuance, and records the credential as accepted, in a tracked task
+/// that a dropped request does not cancel: once the provider may have the email, the link in it
+/// must be stored (ADR 0007 §2). The request waits for the task and answers with its result. A
+/// graceful shutdown waits for it too. A refusal of step 1 has no steps left, so it is recorded
+/// and returned here.
+async fn finish_issuance<T, F>(
+    state: AppState,
+    caller: DeferredSession,
+    begun: Result<F, ApiError>,
+) -> Result<T, ApiError>
+where
+    T: Send + 'static,
+    F: Future<Output = Result<T, ApiError>> + Send + 'static,
+{
+    let steps = match begun {
+        Ok(steps) => steps,
+        Err(error) => {
+            let result = Err(error);
+            if credential_accepted(&result) {
+                caller.record_accepted(&state).await;
+            }
+            return result;
+        }
+    };
+    let (answer, answered) = oneshot::channel();
+    let background = state.background.clone();
+    background.spawn(
+        async move {
+            let result = steps.await;
+            // Recorded only after the final credential check passed: a `401` there records
+            // nothing.
+            if credential_accepted(&result) {
+                caller.record_accepted(&state).await;
+            }
+            // Nobody is left to answer when the request was dropped.
+            let _ = answer.send(result);
+        }
+        .in_current_span(),
+    );
+    // The task ends without an answer only if it panicked.
+    answered
+        .await
+        .unwrap_or_else(|_| Err(ApiError::internal(HandlerPanicked)))
+}
+
+/// Step 1 of a creation or a replacement. Returns steps 2 and 3, for [`finish_issuance`].
 async fn create(
-    state: &AppState,
-    ctx: &AuthContext,
+    state: AppState,
+    ctx: AuthContext,
     request: CreateInvitation,
-    trace_id: &str,
-) -> Result<(StatusCode, Json<InvitationBody>), ApiError> {
+    trace_id: String,
+) -> Result<
+    impl Future<Output = Result<(StatusCode, Json<InvitationBody>), ApiError>> + Send + use<>,
+    ApiError,
+> {
     let role = org_role(request.org_role);
     // Filters before any lock (ADR 0007 §1): the permission, the role a key may invite, and the
     // size and shape of the membership list (§2 step 1). The checks under the lock decide.
@@ -406,11 +461,11 @@ async fn create(
 
     // Step 1: guard, store nothing.
     let prepared = {
-        let (mut tx, standing) = guarded(state, ctx).await?;
+        let (mut tx, standing) = guarded(&state, &ctx).await?;
         let outcome = async {
             let (email, _memberships, newest) =
-                create_guards(&mut tx, &standing, &request, None, white_label(ctx)).await?;
-            mail_setup(state)?;
+                create_guards(&mut tx, &standing, &request, None, white_label(&ctx)).await?;
+            mail_setup(&state)?;
             let organization = repo::organizations::current(&mut tx)
                 .await?
                 .ok_or(ApiError::Unauthenticated)?;
@@ -432,72 +487,74 @@ async fn create(
         end_guarded(tx, outcome, state.lock_timeout).await?
     };
 
-    // Step 2: send, with nothing stored and no lock.
-    let token = LinkToken::generate();
-    deliver(state, &prepared, &token).await?;
+    Ok(async move {
+        // Step 2: send, with nothing stored and no lock.
+        let token = LinkToken::generate();
+        deliver(&state, &prepared, &token).await?;
 
-    // Step 3: write, after the caller and every guard are checked again.
-    let (mut tx, standing) = guarded(state, ctx).await?;
-    let outcome = async {
-        let (email, memberships, newest) = create_guards(
-            &mut tx,
-            &standing,
-            &request,
-            Some(prepared.observed),
-            white_label(ctx),
-        )
-        .await?;
-        let replaced = match newest.as_ref().filter(|invitation| invitation.is_pending()) {
-            Some(pending) => {
-                if !repo::invitations::revoke_observed(
-                    &mut tx,
-                    pending.id,
-                    pending.token_hash,
-                    standing.now,
-                )
-                .await?
-                {
-                    return Err(ApiError::Conflict { detail: OVERLAP });
+        // Step 3: write, after the caller and every guard are checked again.
+        let (mut tx, standing) = guarded(&state, &ctx).await?;
+        let outcome = async {
+            let (email, memberships, newest) = create_guards(
+                &mut tx,
+                &standing,
+                &request,
+                Some(prepared.observed),
+                white_label(&ctx),
+            )
+            .await?;
+            let replaced = match newest.as_ref().filter(|invitation| invitation.is_pending()) {
+                Some(pending) => {
+                    if !repo::invitations::revoke_observed(
+                        &mut tx,
+                        pending.id,
+                        pending.token_hash,
+                        standing.now,
+                    )
+                    .await?
+                    {
+                        return Err(ApiError::Conflict { detail: OVERLAP });
+                    }
+                    Some(pending.id)
                 }
-                Some(pending.id)
-            }
-            None => None,
-        };
-        let invitation = repo::invitations::insert(
-            &mut tx,
-            &NewInvitation {
-                id: prepared.id,
-                email: &email,
-                org_role: role,
-                memberships: &memberships,
-                invited_by: standing.responsible_user,
-                token_hash: token.hash(),
-                now: prepared.sent_at,
-                expires_at: prepared.expires_at,
-            },
-        )
-        .await?;
-        Ok::<_, ApiError>((invitation, replaced))
-    }
-    .await;
-    let (invitation, replaced) = end_guarded(tx, outcome, state.lock_timeout).await?;
-    let actor = actor_fields(standing.actor);
-    tracing::info!(
-        event = "team.invitation.sent",
-        outcome = "success",
-        organization_id = %ctx.organization_id,
-        user_id = actor.user_id,
-        api_key_id = actor.api_key_id,
-        invitation_id = %invitation.id,
-        replaced_invitation_id = replaced.map(tracing::field::display),
-        org_role = role.as_str(),
-        trace_id,
-        "security event"
-    );
-    Ok((
-        StatusCode::CREATED,
-        Json(body(invitation, state.clock.now())),
-    ))
+                None => None,
+            };
+            let invitation = repo::invitations::insert(
+                &mut tx,
+                &NewInvitation {
+                    id: prepared.id,
+                    email: &email,
+                    org_role: role,
+                    memberships: &memberships,
+                    invited_by: standing.responsible_user,
+                    token_hash: token.hash(),
+                    now: prepared.sent_at,
+                    expires_at: prepared.expires_at,
+                },
+            )
+            .await?;
+            Ok::<_, ApiError>((invitation, replaced))
+        }
+        .await;
+        let (invitation, replaced) = end_guarded(tx, outcome, state.lock_timeout).await?;
+        let actor = actor_fields(standing.actor);
+        tracing::info!(
+            event = "team.invitation.sent",
+            outcome = "success",
+            organization_id = %ctx.organization_id,
+            user_id = actor.user_id,
+            api_key_id = actor.api_key_id,
+            invitation_id = %invitation.id,
+            replaced_invitation_id = replaced.map(tracing::field::display),
+            org_role = role.as_str(),
+            trace_id = %trace_id,
+            "security event"
+        );
+        Ok((
+            StatusCode::CREATED,
+            Json(body(invitation, state.clock.now())),
+        ))
+    })
 }
 
 /// Step 2 of an issuance: builds the email of `prepared` with `token` and sends it. Each call is
@@ -529,23 +586,24 @@ async fn pending_invitation(tx: &mut TenantTx, raw_id: &str) -> Result<Invitatio
         .ok_or(ApiError::NotFound)
 }
 
+/// Step 1 of a resend. Returns steps 2 and 3, for [`finish_issuance`].
 async fn resend(
-    state: &AppState,
-    ctx: &AuthContext,
-    raw_id: &str,
+    state: AppState,
+    ctx: AuthContext,
+    raw_id: String,
     locale: NoticeLocale,
-    trace_id: &str,
-) -> Result<Json<InvitationBody>, ApiError> {
-    path_id(raw_id)?;
+    trace_id: String,
+) -> Result<impl Future<Output = Result<Json<InvitationBody>, ApiError>> + Send + use<>, ApiError> {
+    path_id(&raw_id)?;
     ctx.require(OrgPermission::UsersManage)?;
 
     // Step 1: guard, store nothing.
     let (target, prepared) = {
-        let (mut tx, standing) = guarded(state, ctx).await?;
+        let (mut tx, standing) = guarded(&state, &ctx).await?;
         let outcome = async {
-            let target = pending_invitation(&mut tx, raw_id).await?;
+            let target = pending_invitation(&mut tx, &raw_id).await?;
             permit(&standing, target.org_role)?;
-            mail_setup(state)?;
+            mail_setup(&state)?;
             let newest = repo::invitations::newest_for_address(&mut tx, &target.email).await?;
             let organization = repo::organizations::current(&mut tx)
                 .await?
@@ -568,46 +626,48 @@ async fn resend(
         end_guarded(tx, outcome, state.lock_timeout).await?
     };
 
-    // Step 2: send.
-    let token = LinkToken::generate();
-    deliver(state, &prepared, &token).await?;
+    Ok(async move {
+        // Step 2: send.
+        let token = LinkToken::generate();
+        deliver(&state, &prepared, &token).await?;
 
-    // Step 3: write. The caller's permissions come first, on the role the invitation has (it
-    // never changes); then the comparison; the statement carries the observed token hash.
-    let (mut tx, standing) = guarded(state, ctx).await?;
-    let outcome = async {
-        permit(&standing, target.org_role)?;
-        let newest = repo::invitations::newest_for_address(&mut tx, &target.email).await?;
-        if Observed::of(newest.as_ref()) != prepared.observed {
-            return Err(ApiError::Conflict { detail: OVERLAP });
+        // Step 3: write. The caller's permissions come first, on the role the invitation has (it
+        // never changes); then the comparison; the statement carries the observed token hash.
+        let (mut tx, standing) = guarded(&state, &ctx).await?;
+        let outcome = async {
+            permit(&standing, target.org_role)?;
+            let newest = repo::invitations::newest_for_address(&mut tx, &target.email).await?;
+            if Observed::of(newest.as_ref()) != prepared.observed {
+                return Err(ApiError::Conflict { detail: OVERLAP });
+            }
+            let (_, observed_hash) = prepared.observed.pending.ok_or(ApiError::NotFound)?;
+            let invitation = repo::invitations::resend_observed(
+                &mut tx,
+                target.id,
+                observed_hash,
+                token.hash(),
+                prepared.sent_at,
+                prepared.expires_at,
+            )
+            .await?
+            .ok_or(ApiError::Conflict { detail: OVERLAP })?;
+            Ok::<_, ApiError>(invitation)
         }
-        let (_, observed_hash) = prepared.observed.pending.ok_or(ApiError::NotFound)?;
-        let invitation = repo::invitations::resend_observed(
-            &mut tx,
-            target.id,
-            observed_hash,
-            token.hash(),
-            prepared.sent_at,
-            prepared.expires_at,
-        )
-        .await?
-        .ok_or(ApiError::Conflict { detail: OVERLAP })?;
-        Ok::<_, ApiError>(invitation)
-    }
-    .await;
-    let invitation = end_guarded(tx, outcome, state.lock_timeout).await?;
-    let actor = actor_fields(standing.actor);
-    tracing::info!(
-        event = "team.invitation.resent",
-        outcome = "success",
-        organization_id = %ctx.organization_id,
-        user_id = actor.user_id,
-        api_key_id = actor.api_key_id,
-        invitation_id = %invitation.id,
-        trace_id,
-        "security event"
-    );
-    Ok(Json(body(invitation, state.clock.now())))
+        .await;
+        let invitation = end_guarded(tx, outcome, state.lock_timeout).await?;
+        let actor = actor_fields(standing.actor);
+        tracing::info!(
+            event = "team.invitation.resent",
+            outcome = "success",
+            organization_id = %ctx.organization_id,
+            user_id = actor.user_id,
+            api_key_id = actor.api_key_id,
+            invitation_id = %invitation.id,
+            trace_id = %trace_id,
+            "security event"
+        );
+        Ok(Json(body(invitation, state.clock.now())))
+    })
 }
 
 async fn revoke(
@@ -677,16 +737,13 @@ pub async fn create_invitation(
     caller: DeferredSession,
     request: Result<ApiJson<CreateInvitation>, ApiError>,
 ) -> Result<(StatusCode, Json<InvitationBody>), ApiError> {
-    let result = async {
+    let begun = async {
         let ApiJson(request) = request?;
-        create(&state, &caller.0, request, trace_id(&request_id)).await
+        let trace_id = trace_id(&request_id).to_owned();
+        create(state.clone(), caller.0.clone(), request, trace_id).await
     }
     .await;
-    // Recorded only after the final credential check passed: a `401` there records nothing.
-    if credential_accepted(&result) {
-        caller.record_accepted(&state).await;
-    }
-    result
+    finish_issuance(state, caller, begun).await
 }
 
 /// List pending invitations.
@@ -757,17 +814,15 @@ pub async fn resend_invitation(
     Path(raw_id): Path<String>,
     request: Result<Option<ApiJson<ResendInvitation>>, ApiError>,
 ) -> Result<Json<InvitationBody>, ApiError> {
-    let result = async {
+    let begun = async {
         let locale = request?
             .and_then(|ApiJson(request)| request.locale)
             .unwrap_or(NoticeLocale::EnUs);
-        resend(&state, &caller.0, &raw_id, locale, trace_id(&request_id)).await
+        let trace_id = trace_id(&request_id).to_owned();
+        resend(state.clone(), caller.0.clone(), raw_id, locale, trace_id).await
     }
     .await;
-    if credential_accepted(&result) {
-        caller.record_accepted(&state).await;
-    }
-    result
+    finish_issuance(state, caller, begun).await
 }
 
 /// Revoke an invitation.
@@ -844,7 +899,7 @@ pub async fn look_up_invitation(
 /// Accept an invitation.
 ///
 /// Creates the account with the invitation's role and memberships and signs it in: the response
-/// sets the `__Host-talvoro_session` cookie. Business units archived since the invitation was
+/// sets the `__Host-veytor_session` cookie. Business units archived since the invitation was
 /// sent are left out. The request must carry `Origin` equal to the public origin.
 #[utoipa::path(
     post,
@@ -857,7 +912,7 @@ pub async fn look_up_invitation(
             status = 200,
             description = "The new account, signed in. The session cookie is set.",
             body = crate::routes::auth::Me,
-            headers(("Set-Cookie" = String, description = "The `__Host-talvoro_session` cookie.")),
+            headers(("Set-Cookie" = String, description = "The `__Host-veytor_session` cookie.")),
         ),
         (status = 400, description = "Invalid Token: the link is unknown, expired, accepted, revoked, or replaced by a newer one.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, description = "Unauthenticated: the request carries an `Authorization` header, so it signs nothing in. Nothing changes and the invitation still works.", body = ProblemDetails, content_type = "application/problem+json"),
