@@ -165,11 +165,12 @@ as talvoro_index \
 
 # The executor command starts only while the trigger confines its role.
 cargo build --locked -p ats-api --no-default-features
-executor() ( # executor <seconds>: the command as talvoro_index, stopped after <seconds>
-  export TALENT_INDEX_DDL_DATABASE_URL="postgres://talvoro_index:change-me-as-well@$PGHOST:${PGPORT:-5432}/$PGDATABASE"
-  export TALENT_INDEX_EXECUTOR_POLL_SECONDS=1
-  exec timeout "$1" cargo run -q --locked -p ats-api --no-default-features -- talent-index-executor 2>&1
-)
+# The command as talvoro_index, stopped after 60 seconds. An array, not a function: `$!` of a
+# background start is then the process itself, so `kill` leaves no executor behind.
+executor=(env
+  "TALENT_INDEX_DDL_DATABASE_URL=postgres://talvoro_index:change-me-as-well@$PGHOST:${PGPORT:-5432}/$PGDATABASE"
+  TALENT_INDEX_EXECUTOR_POLL_SECONDS=1
+  timeout 60 cargo run -q --locked -p ats-api --no-default-features -- talent-index-executor)
 
 as superuser > /dev/null <<SQL
 INSERT INTO talent_hnsw_indexes (id, organization_id, business_unit_id, config_digest,
@@ -182,7 +183,7 @@ built() { as superuser -Atc "SELECT to_regclass('talent_hnsw_0000000000000000000
 
 unguarded() { # unguarded <label>: the command exits with its message and builds nothing
   local output status=0
-  output=$(executor 60) || status=$?
+  output=$("${executor[@]}" 2>&1) || status=$?
   [ "$status" = 1 ] && grep -q 'talvoro_index_guard does not confine' <<< "$output" \
     || fail "$1: the executor was not refused (status $status)"$'\n'"$output"
   [ "$(state) $(built)" = "building f" ] || fail "$1: the executor built something"
@@ -211,7 +212,7 @@ for enabled in ALWAYS ORIGIN; do
   [ "$enabled" = ALWAYS ] || as superuser -c 'ALTER EVENT TRIGGER talvoro_index_guard ENABLE' \
     -c 'DROP INDEX talent_hnsw_00000000000000000001000000000008' \
     -c "UPDATE talent_hnsw_indexes SET state = 'building'"
-  executor 60 > executor.log &
+  "${executor[@]}" > executor.log 2>&1 &
   running=$!
   # Every turn is a round trip; the executor polls each second.
   until [ "$(state)" = ready ] || ! kill -0 "$running" 2> /dev/null; do :; done

@@ -40,7 +40,7 @@ const TABLE_LOCK: &str = "talent_hnsw_table";
 pub const NOT_THE_OWNER: &str =
     "the index executor's role does not own talent_profile_embeddings; see the deployment guide";
 /// The startup message of an executor whose role the deployment guide's event trigger does not
-/// confine: it is missing or disabled.
+/// confine: it is missing, disabled, on another event or limited by a tag filter.
 pub const NOT_GUARDED: &str = "the event trigger talvoro_index_guard does not confine the index \
      executor's role; see the deployment guide";
 
