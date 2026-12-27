@@ -3692,7 +3692,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Candidate booking page contract preview. Public. The range is at most 14 days, inside the link's horizon. At most 30 reads per link per minute. */
+        /** @description Candidate booking page contract preview. Public. A slot is in the window when from <= starts_at < to. The window is at most 336 elapsed hours (not 14 calendar days). The server cuts the window to the minimum notice and the horizon instead of refusing it, and a window with nothing left answers 200 with an empty list. At most 30 reads per link per minute. */
         get: operations["listSchedulingSlots"];
         put?: never;
         post?: never;
@@ -4499,7 +4499,11 @@ export interface components {
         AuthenticityWarningCode: "hidden_text" | "prompt_injection" | "hidden_text_unchecked" | "delimiter_spoofing";
         BookSchedulingSlot: {
             reminder_channel: components["schemas"]["SchedulingReminderChannel"];
-            /** @description As received with the channel. Only for a messaging channel. */
+            /**
+             * @description As received with the channel. Required for `whatsapp` and `sms`: a missing one is `422`
+             *     and one that no longer matches is `409 reminder-destination-changed`. For `email` and
+             *     `none`, a value other than `null` is `422`.
+             */
             reminder_offer?: string | null;
             /** Format: date-time */
             starts_at: string;
@@ -8685,7 +8689,10 @@ export interface components {
         };
         /** @description The `409` of a booking, a reschedule and a cancel. */
         SchedulingConflict: components["schemas"]["ProblemDetails"] & {
-            /** @description The current state. Only on `booking-changed` and `reminder-destination-changed`. */
+            /**
+             * @description The current state. Always present on `booking-changed` and
+             *     `reminder-destination-changed`, and absent, not `null`, on every other `409`.
+             */
             scheduling?: components["schemas"]["SchedulingState"];
         };
         SchedulingInterview: {
@@ -8726,7 +8733,10 @@ export interface components {
         /** @description What the candidate's booking page reads. */
         SchedulingState: {
             booking: null | components["schemas"]["SchedulingBooking"];
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description The server's time at the answer plus the link's horizon, so it moves with each answer.
+             */
             horizon_end: string;
             interview: components["schemas"]["SchedulingInterview"];
             job_title: string;
@@ -8740,7 +8750,8 @@ export interface components {
             status: components["schemas"]["SchedulingStateStatus"];
         };
         /**
-         * @description The status of a link that its token still opens. Any other link state answers `401`.
+         * @description The status of a link. `cancelled` appears only in the answer to the page's own cancel: every
+         *     later request on that link, and every other link state, answers `401`.
          * @enum {string}
          */
         SchedulingStateStatus: "open" | "booked" | "cancelled";
@@ -25005,7 +25016,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Slot-unavailable, link-already-booked, or reminder-destination-changed. */
+            /** @description Slot-unavailable, link-already-booked, or reminder-destination-changed (with the current state in `scheduling`). After link-already-booked, read the state. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -25164,7 +25175,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Booking-changed or scheduling-change-closed. */
+            /** @description Booking-changed (with the current state in `scheduling`) or scheduling-change-closed. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -25240,7 +25251,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Booking-changed or scheduling-change-closed. */
+            /** @description Booking-changed (with the current state in `scheduling`) or scheduling-change-closed. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -25317,7 +25328,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation-failed. */
+            /** @description Validation-failed: a missing or malformed from or to, to <= from, or more than 336 hours. */
             422: {
                 headers: {
                     [name: string]: unknown;

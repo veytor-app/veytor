@@ -1519,7 +1519,7 @@
             "$ref": "#/components/schemas/SchedulingReminderChannel"
           },
           "reminder_offer": {
-            "description": "As received with the channel. Only for a messaging channel.",
+            "description": "As received with the channel. Required for `whatsapp` and `sms`: a missing one is `422`\nand one that no longer matches is `409 reminder-destination-changed`. For `email` and\n`none`, a value other than `null` is `422`.",
             "type": [
               "string",
               "null"
@@ -14346,7 +14346,7 @@
             "properties": {
               "scheduling": {
                 "$ref": "#/components/schemas/SchedulingState",
-                "description": "The current state. Only on `booking-changed` and `reminder-destination-changed`."
+                "description": "The current state. Always present on `booking-changed` and\n`reminder-destination-changed`, and absent, not `null`, on every other `409`."
               }
             },
             "type": "object"
@@ -14482,6 +14482,7 @@
             ]
           },
           "horizon_end": {
+            "description": "The server's time at the answer plus the link's horizon, so it moves with each answer.",
             "format": "date-time",
             "type": "string"
           },
@@ -14531,7 +14532,7 @@
         "type": "object"
       },
       "SchedulingStateStatus": {
-        "description": "The status of a link that its token still opens. Any other link state answers `401`.",
+        "description": "The status of a link. `cancelled` appears only in the answer to the page's own cancel: every\nlater request on that link, and every other link state, answers `401`.",
         "enum": [
           "open",
           "booked",
@@ -38115,7 +38116,7 @@
                 }
               }
             },
-            "description": "Slot-unavailable, link-already-booked, or reminder-destination-changed."
+            "description": "Slot-unavailable, link-already-booked, or reminder-destination-changed (with the current state in `scheduling`). After link-already-booked, read the state."
           },
           "422": {
             "content": {
@@ -38339,7 +38340,7 @@
                 }
               }
             },
-            "description": "Booking-changed or scheduling-change-closed."
+            "description": "Booking-changed (with the current state in `scheduling`) or scheduling-change-closed."
           },
           "429": {
             "content": {
@@ -38448,7 +38449,7 @@
                 }
               }
             },
-            "description": "Booking-changed or scheduling-change-closed."
+            "description": "Booking-changed (with the current state in `scheduling`) or scheduling-change-closed."
           },
           "429": {
             "content": {
@@ -38487,7 +38488,7 @@
     },
     "/v1/scheduling/current/slots": {
       "get": {
-        "description": "Candidate booking page contract preview. Public. The range is at most 14 days, inside the link's horizon. At most 30 reads per link per minute.",
+        "description": "Candidate booking page contract preview. Public. A slot is in the window when from <= starts_at < to. The window is at most 336 elapsed hours (not 14 calendar days). The server cuts the window to the minimum notice and the horizon instead of refusing it, and a window with nothing left answers 200 with an empty list. At most 30 reads per link per minute.",
         "operationId": "listSchedulingSlots",
         "parameters": [
           {
@@ -38567,7 +38568,7 @@
                 }
               }
             },
-            "description": "Validation-failed."
+            "description": "Validation-failed: a missing or malformed from or to, to <= from, or more than 336 hours."
           },
           "429": {
             "content": {

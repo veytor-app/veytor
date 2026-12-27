@@ -7,7 +7,8 @@ use uuid::Uuid;
 
 use crate::error::ProblemDetails;
 
-/// The status of a link that its token still opens. Any other link state answers `401`.
+/// The status of a link. `cancelled` appears only in the answer to the page's own cancel: every
+/// later request on that link, and every other link state, answers `401`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SchedulingStateStatus {
@@ -81,6 +82,7 @@ pub struct SchedulingState {
     pub locale: String,
     pub status: SchedulingStateStatus,
     pub interview: SchedulingInterview,
+    /// The server's time at the answer plus the link's horizon, so it moves with each answer.
     #[schema(format = DateTime)]
     pub horizon_end: String,
     pub reminder_channels: Vec<SchedulingReminderOption>,
@@ -112,7 +114,9 @@ pub struct BookSchedulingSlot {
     /// An IANA time zone name.
     pub time_zone: String,
     pub reminder_channel: SchedulingReminderChannel,
-    /// As received with the channel. Only for a messaging channel.
+    /// As received with the channel. Required for `whatsapp` and `sms`: a missing one is `422`
+    /// and one that no longer matches is `409 reminder-destination-changed`. For `email` and
+    /// `none`, a value other than `null` is `422`.
     #[serde(default)]
     pub reminder_offer: Option<String>,
 }
@@ -130,7 +134,8 @@ pub struct ChangeSchedulingBooking {
 pub struct SchedulingConflict<'a> {
     #[serde(flatten)]
     pub problem: ProblemDetails<'a>,
-    /// The current state. Only on `booking-changed` and `reminder-destination-changed`.
+    /// The current state. Always present on `booking-changed` and
+    /// `reminder-destination-changed`, and absent, not `null`, on every other `409`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub scheduling: Option<SchedulingState>,
@@ -176,7 +181,7 @@ operation!(
     get,
     "/v1/scheduling/current/slots",
     "listSchedulingSlots",
-    "Candidate booking page contract preview. Public. The range is at most 14 days, inside the link's horizon. At most 30 reads per link per minute.",
+    "Candidate booking page contract preview. Public. A slot is in the window when from <= starts_at < to. The window is at most 336 elapsed hours (not 14 calendar days). The server cuts the window to the minimum notice and the horizon instead of refusing it, and a window with nothing left answers 200 with an empty list. At most 30 reads per link per minute.",
     responses(
         (
             status = 200,
@@ -192,7 +197,7 @@ operation!(
         ),
         (
             status = 422,
-            description = "Validation-failed.",
+            description = "Validation-failed: a missing or malformed from or to, to <= from, or more than 336 hours.",
             body = ProblemDetails,
             content_type = "application/problem+json"
         ),
@@ -240,7 +245,7 @@ operation!(
         ),
         (
             status = 409,
-            description = "Slot-unavailable, link-already-booked, or reminder-destination-changed.",
+            description = "Slot-unavailable, link-already-booked, or reminder-destination-changed (with the current state in `scheduling`). After link-already-booked, read the state.",
             body = SchedulingConflict,
             content_type = "application/problem+json"
         ),
@@ -281,7 +286,7 @@ operation!(
         ),
         (
             status = 409,
-            description = "Booking-changed or scheduling-change-closed.",
+            description = "Booking-changed (with the current state in `scheduling`) or scheduling-change-closed.",
             body = SchedulingConflict,
             content_type = "application/problem+json"
         ),
@@ -310,7 +315,7 @@ operation!(
         ),
         (
             status = 409,
-            description = "Booking-changed or scheduling-change-closed.",
+            description = "Booking-changed (with the current state in `scheduling`) or scheduling-change-closed.",
             body = SchedulingConflict,
             content_type = "application/problem+json"
         ),
