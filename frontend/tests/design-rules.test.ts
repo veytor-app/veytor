@@ -296,6 +296,8 @@ const USER_CONTENT_FILES = [
   "src/components/resumes/resume-section.tsx",
   "src/components/resumes/resume-viewer.tsx",
   "src/components/roles/roles-page.tsx",
+  "src/components/scheduling/pool-dialog.tsx",
+  "src/components/scheduling/pools-page.tsx",
   "src/components/screening-page/screening-document.tsx",
   "src/components/shell/business-unit-switcher.tsx",
   "src/components/shell/command-palette.tsx",

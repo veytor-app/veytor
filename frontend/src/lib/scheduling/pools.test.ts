@@ -1,0 +1,56 @@
+import { describe, expect, it } from "vitest";
+
+import { ApiError } from "@/lib/api-client";
+
+import { type InterviewerPool, moveMember, poolChanges, poolDraft, poolErrors } from "./pools";
+
+const POOL: InterviewerPool = {
+  id: "p",
+  name: "Engineering",
+  allocation: "round_robin",
+  archived_at: null,
+  created_at: "2026-12-01T00:00:00Z",
+  updated_at: "2026-12-01T00:00:00Z",
+  created_by: { kind: "user", id: "u" },
+  members: [
+    { position: 1, eligibility: "no_access", user: { id: "b", display_name: "B" } },
+    { position: 0, eligibility: "eligible", user: { id: "a", display_name: "A" } },
+  ],
+};
+
+describe("interviewer pool drafts", () => {
+  it("lists members by position", () => {
+    expect(poolDraft(POOL).members).toEqual(["a", "b"]);
+  });
+
+  it("moves a member one place and ignores a move past an end", () => {
+    expect(moveMember(["a", "b", "c"], 2, -1)).toEqual(["a", "c", "b"]);
+    expect(moveMember(["a", "b"], 0, -1)).toEqual(["a", "b"]);
+  });
+
+  it("sends only what changed", () => {
+    const draft = poolDraft(POOL);
+    expect(poolChanges(POOL, draft)).toEqual({});
+    expect(poolChanges(POOL, { ...draft, name: "Design" })).toEqual({ name: "Design" });
+    expect(poolChanges(POOL, { ...draft, members: ["b", "a"] })).toEqual({ member_user_ids: ["b", "a"] });
+  });
+
+  it("puts a refusal on the name, the list, or the member at its position", () => {
+    const error = new ApiError({
+      type: "urn:talvoro:problem:validation-failed",
+      title: "Validation Failed",
+      status: 422,
+      detail: "",
+      errors: [
+        { pointer: "/name", code: "pool.name_taken", message: "" },
+        { pointer: "/member_user_ids", code: "pool.member_count", message: "" },
+        { pointer: "/member_user_ids/1", code: "pool.member_without_access", message: "" },
+      ],
+    });
+    expect(poolErrors(error, ["a", "b"])).toEqual({
+      name: "pool.name_taken",
+      members: "pool.member_count",
+      member: { b: "pool.member_without_access" },
+    });
+  });
+});
