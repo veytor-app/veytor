@@ -4,7 +4,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -126,8 +126,8 @@ impl StageEntryProducer {
             purpose.as_str(),
             transaction,
         ];
-        let mut mac =
-            <Hmac<Sha256> as Mac>::new_from_slice(&self.key).expect("HMAC accepts any key length");
+        let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(&self.key)
+            .expect("HMAC accepts any key length");
         for field in fields {
             mac.update(&(field.len() as u32).to_be_bytes());
             mac.update(field.as_bytes());

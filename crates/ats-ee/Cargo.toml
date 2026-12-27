@@ -46,8 +46,8 @@ axum = { workspace = true, features = ["form"] }
 http-body-util = { workspace = true }
 proptest = { workspace = true }
 # The fake identity provider signs its ID tokens with a test RSA key.
-rsa = { version = "0.9", features = ["getrandom"] }
-sha2 = "0.10"
+# `rsa` 0.9 signs with its own `sha2`, which it re-exports.
+rsa = { version = "0.9", features = ["getrandom", "sha2"] }
 sqlx = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 tower = { workspace = true }

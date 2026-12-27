@@ -50,7 +50,7 @@ http-body-util = { workspace = true }
 jsonschema = { version = "0.20", default-features = false }
 proptest = { workspace = true }
 serde = { workspace = true }
-sha2 = "0.10"
+sha2 = "0.11"
 # Temporary roots for the local object store tests. Already in the tree through proptest.
 tempfile = "3"
 tokio = { workspace = true, features = ["io-util", "sync", "test-util"] }

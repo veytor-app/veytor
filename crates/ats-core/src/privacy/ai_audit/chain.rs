@@ -17,7 +17,7 @@
 //! encoding a row uses. The committed test vectors
 //! (`crates/ats-core/tests/fixtures/ai-audit-chain-v1.json` and `-v2.json`) pin both.
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 

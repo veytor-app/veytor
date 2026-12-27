@@ -4,7 +4,7 @@
 //! than with the AWS SDK, which brings `aws-lc-rs` and a second HTTP stack (Board decision D6).
 //! The unit tests check it against the examples in the AWS S3 documentation.
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use jiff::Timestamp;
 use sha2::{Digest, Sha256};
 
