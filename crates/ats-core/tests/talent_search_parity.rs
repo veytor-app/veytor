@@ -13,7 +13,7 @@ use ats_core::auth::OrgRole;
 use ats_core::country_packs::{CountryCode, DistanceUnit};
 use ats_core::db;
 use ats_core::geo::{FixturePostalGeocoder, LatLon};
-use ats_core::ids::{BusinessUnitId, OrganizationId, UserId};
+use ats_core::ids::{BusinessUnitId, JobId, OrganizationId, UserId};
 use ats_core::llm_credentials::{CredentialsFallback, DbCredentialResolver};
 use ats_core::privacy::audit::Actor;
 use ats_core::talent::page::{PageRequest, SearchFilter, TalentSearch};
@@ -560,6 +560,7 @@ async fn statement(
     tenant: &Tenant,
     text: Option<&str>,
     query: &oracle::Query,
+    without_job: Option<JobId>,
 ) -> Vec<oracle::Found> {
     let filters = &query.filters;
     let mut tx = testing::tenant_tx(pool, tenant.org).await;
@@ -588,7 +589,7 @@ async fn statement(
                     periods_per_year: pay.periods_per_year,
                 }),
                 contract_types: &filters.contract_types,
-                without_job: None,
+                without_job,
             },
             text,
             vector: query.vector.as_ref().map(|v| QueryVector {
@@ -729,7 +730,7 @@ fn the_statement_and_the_page_answer_as_the_reference_does() {
                 }
                 let query = query(&ask, &searcher);
 
-                let found = statement(&pool, &tenant, ask.text, &query).await;
+                let found = statement(&pool, &tenant, ask.text, &query, None).await;
 
                 assert_eq!(found, searcher.search(&query));
                 for row in &found {
@@ -752,6 +753,82 @@ fn the_statement_and_the_page_answer_as_the_reference_does() {
                     .map(|f| f.id)
                     .collect();
                 assert_eq!(page(&pool, &tenant).await, expected);
+            });
+            Ok(())
+        })
+        .expect("parity with the reference");
+}
+
+/// A job of `tenant` that has decided on `decided`, by a dismissal or an add.
+async fn decided_job(pool: &PgPool, tenant: &Tenant, decided: &[Uuid]) -> JobId {
+    let job = testing::pipeline::insert_job(pool, tenant.org, tenant.unit).await;
+    let mut tx = pool.begin().await.expect("begin");
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .expect("system access");
+    sqlx::query(
+        "WITH run AS (
+             INSERT INTO talent_rediscovery_runs (id, organization_id, business_unit_id, job_id,
+                 trigger, opened_at, criteria_digest, query_digest, status, created_at)
+             VALUES (gen_random_uuid(), $1, $2, $3, 'job_opened', now(), sha256('c'),
+                 sha256('q'), 'succeeded', now())
+             RETURNING id)
+         INSERT INTO rediscovery_suggestions (id, organization_id, business_unit_id, job_id,
+             candidate_id, run_id, rank, status, justification, ai_scoring_grant_id,
+             talent_pool_grant_id, ai_audit_entry_id, created_at)
+         SELECT gen_random_uuid(), $1, $2, $3, candidate, run.id, 1,
+             CASE WHEN n % 2 = 0 THEN 'dismissed' ELSE 'added' END, '{}', gen_random_uuid(),
+             gen_random_uuid(), gen_random_uuid(), now()
+         FROM run, unnest($4::uuid[]) WITH ORDINALITY AS decided(candidate, n)",
+    )
+    .bind(tenant.org.as_uuid())
+    .bind(tenant.unit.as_uuid())
+    .bind(job)
+    .bind(decided)
+    .execute(&mut *tx)
+    .await
+    .expect("the decisions");
+    tx.commit().await.expect("commit");
+    JobId::from_uuid(job)
+}
+
+/// A rediscovery run's ranking is the reference's over the pool without its exclusions.
+#[test]
+fn a_runs_ranking_leaves_out_the_decided_candidates_as_the_reference_does() {
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    let (_db, pool) = runtime.block_on(database());
+    let pools = (
+        prop::collection::vec((person(), any::<bool>()), 0..60),
+        ask(),
+    );
+    runner(64)
+        .run(&pools, |(drawn, ask)| {
+            runtime.block_on(async {
+                let tenant = tenant(&pool).await;
+                let (people, excluded): (Vec<Person>, Vec<bool>) = drawn.into_iter().unzip();
+                let ids: Vec<Uuid> = people.iter().map(|_| Uuid::new_v4()).collect();
+                let mut searcher = reference(&people, &ids);
+                let words = |id| {
+                    let at = ids.iter().position(|other| *other == id).expect("listed");
+                    people[at].words.join(" ")
+                };
+                store(&pool, &tenant, &searcher, &words).await;
+                if let Some(text) = ask.text {
+                    text_scores(&pool, &tenant, text, &mut searcher).await;
+                }
+                let decided: Vec<Uuid> = ids
+                    .iter()
+                    .zip(&excluded)
+                    .filter_map(|(id, excluded)| excluded.then_some(*id))
+                    .collect();
+                let job = decided_job(&pool, &tenant, &decided).await;
+                let query = query(&ask, &searcher);
+
+                let found = statement(&pool, &tenant, ask.text, &query, Some(job)).await;
+
+                searcher.pool.retain(|c| !decided.contains(&c.id));
+                assert_eq!(found, searcher.search(&query));
             });
             Ok(())
         })
@@ -784,12 +861,12 @@ fn insertion_order_changes_nothing_and_fewer_filters_drop_nobody() {
                     }
                     store(database, &tenant, &searcher, &words).await;
                     let query = query(&ask, &searcher);
-                    let found = statement(database, &tenant, ask.text, &query).await;
+                    let found = statement(database, &tenant, ask.text, &query, None).await;
                     let unfiltered = oracle::Query {
                         filters: oracle::Filters::default(),
                         ..query
                     };
-                    let all = statement(database, &tenant, ask.text, &unfiltered).await;
+                    let all = statement(database, &tenant, ask.text, &unfiltered, None).await;
                     for row in &found {
                         assert!(all.iter().any(|other| other.id == row.id));
                     }
@@ -859,7 +936,7 @@ fn a_broadened_filter_recomputes_the_ranks_and_the_cutoff() {
 
         for (skills, expected) in [(&["go"][..], &ids[100..]), (&[], &ids[..200])] {
             let query = ask(skills);
-            let found = statement(&pool, &tenant, None, &query).await;
+            let found = statement(&pool, &tenant, None, &query, None).await;
 
             assert_eq!(found, searcher.search(&query));
             let ranks: Vec<(Uuid, Option<u32>, i64)> = found

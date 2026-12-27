@@ -304,7 +304,15 @@ async fn approving_a_job_suggests_the_consenting_candidates_who_did_not_apply() 
         .consent(withdrawn, Purpose::TalentPool, ConsentAction::Withdrawn)
         .await;
 
-    org.open_job().await;
+    let applicant = org.candidate().await;
+    let job = org.open_job().await;
+    let uri = format!("{}/{}/applications", org.jobs_uri(), id_of(&job));
+    org.post(
+        &uri,
+        Some(json!({ "candidate_id": applicant.as_uuid() })),
+        201,
+    )
+    .await;
     let tasks = org.take_tasks().await;
     assert_eq!(tasks.len(), 1);
     org.run(tasks[0]).await;
@@ -798,4 +806,90 @@ async fn erasure_deletes_the_suggestions_and_leaves_the_chain_whole() {
     let report = ai_audit::verify(&mut tx).await.expect("verify");
     assert!(report.verified);
     assert_eq!((report.entries, report.erased_entries), (1, 1));
+}
+
+#[tokio::test]
+async fn a_run_whose_claim_was_taken_during_the_embedding_writes_nothing() {
+    let org = org().await;
+    org.candidate().await;
+    org.open_job().await;
+    let input = org.take_tasks().await[0];
+    let (started, release) = org.gate();
+
+    let take_over = async {
+        arrived(&started).await;
+        org.sql(
+            "UPDATE talent_rediscovery_leases
+             SET owner = '00000000-0000-0000-0000-000000000001',
+                 expires_at = clock_timestamp() + interval '1 hour'",
+        )
+        .await;
+        release.notify_one();
+    };
+    tokio::join!(org.run(input), take_over);
+
+    assert_eq!(org.outcomes().await, ["pending"]);
+    assert_eq!(org.count("rediscovery_suggestions").await, 0);
+    assert_eq!(org.count(AUDIT).await, 0);
+    // The stale worker's release leaves the new owner's claim, and the run waits again.
+    assert_eq!(org.count("talent_rediscovery_leases").await, 1);
+    assert_eq!(org.take_tasks().await, [input]);
+}
+
+#[tokio::test]
+async fn runs_of_one_organization_follow_each_other_with_no_wait() {
+    let org = org().await;
+    org.candidate().await;
+    org.open_job().await;
+    org.open_job().await;
+
+    org.run_queued().await;
+
+    assert_eq!(org.outcomes().await, ["succeeded", "succeeded"]);
+    assert!(org.take_tasks().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_run_without_audit_budget_waits_and_holds_nothing() {
+    let mut org = org().await;
+    org.candidate().await;
+    org.open_job().await;
+    let input = org.take_tasks().await[0];
+    org.jobs.audit_entries_per_minute = 1;
+
+    org.run(input).await;
+
+    assert_eq!(org.outcomes().await, ["pending"]);
+    assert_eq!(org.count("talent_rediscovery_leases").await, 0);
+    assert_eq!(org.count("rediscovery_suggestions").await, 0);
+    assert_eq!(org.take_tasks().await, [input]);
+}
+
+#[tokio::test]
+async fn a_stale_budget_reservation_is_taken_again_before_the_commit() {
+    let org = org().await;
+    org.candidate().await;
+    org.open_job().await;
+    let input = org.take_tasks().await[0];
+    let (started, release) = org.gate();
+
+    let age = async {
+        arrived(&started).await;
+        org.sql(
+            "UPDATE talent_rediscovery_runs
+             SET budget_reserved_at = clock_timestamp() - interval '1 minute'",
+        )
+        .await;
+        release.notify_one();
+    };
+    tokio::join!(org.run(input), age);
+
+    assert_eq!(org.outcomes().await, ["succeeded"]);
+    let fresh: bool = org
+        .scalar(
+            "SELECT budget_reserved_at > clock_timestamp() - interval '30 seconds'
+             FROM talent_rediscovery_runs",
+        )
+        .await;
+    assert!(fresh);
 }
