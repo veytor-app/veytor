@@ -1,4 +1,4 @@
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -17,6 +17,7 @@ import { useTranslation } from "react-i18next";
 
 import { useCountryName } from "@/components/business-units/use-country-name";
 import { FieldShell } from "@/components/forms/field-shell";
+import { LeaveDialog, useLeaveGuard } from "@/components/shell/leave-guard";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -146,6 +147,15 @@ export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, wo
     },
   });
 
+  const { blocker: leaving } = useLeaveGuard(form.formState.isDirty);
+  // Save is disabled while it runs, which drops its focus: the next Tab would start from the top.
+  const saveButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!mutation.isIdle && !mutation.isPending && document.activeElement === document.body) {
+      saveButton.current?.focus();
+    }
+  }, [mutation.isIdle, mutation.isPending]);
+
   const generalError = (() => {
     if (!mutation.isError) {
       return null;
@@ -233,11 +243,21 @@ export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, wo
               {t("jobs.editor.saved")}
             </p>
           ) : null}
-          <Button type="submit" disabled={mutation.isPending || transitioning} data-testid="job-save">
+          <Button ref={saveButton} type="submit" disabled={mutation.isPending || transitioning} data-testid="job-save">
             {mutation.isPending ? t("jobs.editor.saving") : t("jobs.editor.save")}
           </Button>
         </div>
       </form>
+      <LeaveDialog
+        open={leaving.status === "blocked"}
+        onStay={() => leaving.reset?.()}
+        onLeave={() => leaving.proceed?.()}
+        title={t("jobs.editor.leave.title")}
+        description={t("jobs.editor.leave.description")}
+        stayLabel={t("jobs.editor.leave.stay")}
+        leaveLabel={t("jobs.editor.leave.confirm")}
+        testId="job-leave"
+      />
     </FormProvider>
   );
 }

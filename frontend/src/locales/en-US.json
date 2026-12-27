@@ -733,6 +733,12 @@
       "loadFailed": "The job could not be loaded.",
       "description": "A draft is not visible to candidates. Save your changes as you go.",
       "readOnlyNotDraft": "Only a draft can be edited, so this job is read-only.",
+      "leave": {
+        "title": "Leave without saving?",
+        "description": "Your edits to this job are not saved. If you leave this page, they are lost.",
+        "stay": "Stay on this page",
+        "confirm": "Leave and lose edits"
+      },
       "readOnlyNoPermission": "Your role lets you view this job but not change it.",
       "save": "Save draft",
       "saving": "Saving",
@@ -3652,7 +3658,7 @@
       "otherCountry": "another country",
       "save": "Save preferences",
       "saved": "Preferences saved.",
-      "invalid": "Enter a valid amount and currency code.",
+      "invalid": "Enter a valid amount, without thousands separators, and a currency code.",
       "failed": "The preferences could not be saved."
     }
   },

@@ -733,6 +733,12 @@
       "loadFailed": "Não foi possível carregar a vaga.",
       "description": "Um rascunho não fica visível para candidatos. Salve as alterações conforme avança.",
       "readOnlyNotDraft": "Só um rascunho pode ser editado; por isso esta vaga é somente leitura.",
+      "leave": {
+        "title": "Sair sem salvar?",
+        "description": "Suas edições nesta vaga não foram salvas. Se você sair desta página, elas serão perdidas.",
+        "stay": "Ficar nesta página",
+        "confirm": "Sair e perder as edições"
+      },
       "readOnlyNoPermission": "Sua função permite ver esta vaga, mas não alterá-la.",
       "save": "Salvar rascunho",
       "saving": "Salvando",
@@ -3652,7 +3658,7 @@
       "otherCountry": "outro país",
       "save": "Salvar preferências",
       "saved": "Preferências salvas.",
-      "invalid": "Informe um valor e um código de moeda válidos.",
+      "invalid": "Informe um valor válido, sem separadores de milhar, e um código de moeda.",
       "failed": "Não foi possível salvar as preferências."
     }
   },
