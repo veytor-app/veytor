@@ -329,7 +329,7 @@ with the `dashboard` and the `reason`: `no_waiting_place` or `wait_ended`. Count
 whether the limit is too low for your use.
 
 The first migration run of a version that adds a job queue index,
-`underway.veytor_task_live_idx` or `underway.veytor_task_unstarted_idx`, builds it, which blocks
+`underway.veytor_task_live_idx` or `underway.veytor_task_unstarted_key_idx`, builds it, which blocks
 writes to `underway.task`, and so the queuing and processing of jobs, until the build ends. On a
 large existing installation, create the indexes before the upgrade, as the owner of the queue
 tables:
@@ -339,14 +339,20 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS veytor_task_live_idx
   ON underway.task (task_queue_name, priority DESC, created_at, id)
   WHERE state IN ('pending', 'in_progress');
 
-CREATE INDEX CONCURRENTLY IF NOT EXISTS veytor_task_unstarted_idx
-  ON underway.task (task_queue_name, split_part(concurrency_key, ':', 1))
-  WHERE state = 'pending' AND last_attempt_at IS NULL AND concurrency_key IS NOT NULL;
+CREATE INDEX CONCURRENTLY IF NOT EXISTS veytor_task_unstarted_key_idx
+  ON underway.task ((CASE WHEN state = 'pending' AND last_attempt_at IS NULL
+        THEN task_queue_name || ':' || split_part(concurrency_key, ':', 1) END))
+  WHERE (CASE WHEN state = 'pending' AND last_attempt_at IS NULL
+        THEN task_queue_name || ':' || split_part(concurrency_key, ':', 1) END) IS NOT NULL;
 ```
 
 Check that both indexes are valid before you upgrade. The migration skips an index of either name
 even if it is invalid, so drop an invalid one with `DROP INDEX CONCURRENTLY underway.<index name>`
 and create it again.
+
+`underway.veytor_task_unstarted_key_idx` replaces `underway.veytor_task_unstarted_idx`. The
+migration drops the old index, which briefly blocks `underway.task`. Processes of the earlier
+version still use the old index, so stop them before the migration.
 
 The migration that adds `webhook_deliveries_redelivery_idx` blocks writes to `webhook_deliveries`
 until its build ends. Do not create this index before the upgrade: the migration does not skip an
