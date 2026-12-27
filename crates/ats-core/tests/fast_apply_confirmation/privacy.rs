@@ -13,6 +13,9 @@ use ats_core::secret::Secret;
 use ats_core::storage::{ContentKind, LocalFsObjectStore, ObjectKey, ObjectStore};
 use serde_json::{Value, json};
 
+use ats_core::country_packs::privacy::PrivacyProfile;
+use ats_core::country_packs::{CountryCode, CountryPackRegistry};
+
 use super::*;
 use ats_core::country_packs::Purpose;
 use ats_core::privacy::consents::ConsentAction;
@@ -416,4 +419,57 @@ async fn a_current_unit_notice_is_granted_to_a_candidate_who_lives_under_another
         .await;
     assert_ne!(unit_country, "BR");
     assert_eq!(fixture.count("privacy_consents").await, 1);
+}
+
+/// Every pack holds 24 months today, so Brazil's is shortened here.
+fn shorter_in_brazil(country: CountryCode) -> PrivacyProfile {
+    let mut profile = CountryPackRegistry::privacy_profile(country);
+    if country.as_str() == "BR" {
+        profile.talent_pool_validity_months = 6;
+    }
+    profile
+}
+
+/// The submission's country is the country of its phone number: for a candidate that exists,
+/// the expiry of a grant follows the stored country.
+#[tokio::test]
+async fn the_stored_country_governs_the_expiry_for_an_existing_candidate() {
+    for (stored, phone, expires) in [("US", "BR", "2028-01-01"), ("BR", "US", "2026-07-01")] {
+        let fixture = fixture().await;
+        fixture
+            .run(&format!("UPDATE candidates SET country_code = '{stored}'"))
+            .await;
+        let consent = ticked(&fixture, Purpose::TalentPool).await;
+        let submission = fixture
+            .submit_with(
+                "existing@example.test",
+                "Existing Person",
+                'a',
+                &[],
+                vec![consent],
+            )
+            .await;
+        fixture
+            .run(&format!(
+                "UPDATE application_submissions SET submitted_contact =
+                     jsonb_set(submitted_contact, '{{country_code}}', '\"{phone}\"')"
+            ))
+            .await;
+        let proof = fixture.session(submission).await;
+        Confirming {
+            privacy_profile: shorter_in_brazil,
+            ..fixture.confirming()
+        }
+        .by_email(&proof, submission)
+        .await
+        .unwrap();
+
+        assert_eq!(fixture.count("candidates").await, 1);
+        let expiry: String = fixture
+            .scalar(
+                "SELECT to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM privacy_consents",
+            )
+            .await;
+        assert_eq!(expiry, expires, "stored {stored}, phone {phone}");
+    }
 }

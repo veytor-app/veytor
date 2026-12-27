@@ -19,6 +19,7 @@ use uuid::Uuid;
 use crate::ai::BoxFuture;
 use crate::ai::usage::{BudgetCounter, UsageRecord, UsageStore};
 use crate::db::DbError;
+use crate::safe_cause::purge_failed;
 
 const TAKE_RATE_SLOT: &str = "\
 INSERT INTO llm_rate_windows AS w (organization_id, window_start, calls)
@@ -87,7 +88,9 @@ impl PgUsageStore {
         let done = sqlx::query(PURGE_RATE_WINDOWS)
             .bind(current.as_second())
             .execute(&self.pool)
-            .await?;
+            .await
+            .map_err(DbError::from)
+            .inspect_err(|error| purge_failed("llm_rate_windows", None, None, error))?;
         Ok(done.rows_affected())
     }
 }
@@ -387,16 +390,24 @@ impl PgUsageStore {
     /// so a failed audit in one does not prevent other tenants from recovering.
     pub async fn recover_abandoned_architect(&self) -> Result<(), DbError> {
         use crate::tenancy::{SystemTx, TenantScope, TenantTx};
-        let mut system = SystemTx::begin(&self.pool).await?;
-        let organizations: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT o.id FROM organizations o WHERE EXISTS (
-                SELECT 1 FROM llm_usage_records u WHERE u.organization_id=o.id
-                AND outcome='pending' AND pending_until < now()
-            ) ORDER BY o.id",
-        )
-        .fetch_all(system.conn())
-        .await?;
-        system.commit().await?;
+        let logged = |organization, error: &DbError| {
+            purge_failed("architect_attempts", organization, None, error);
+        };
+        let listed: Result<Vec<Uuid>, DbError> = async {
+            let mut system = SystemTx::begin(&self.pool).await?;
+            let organizations = sqlx::query_scalar(
+                "SELECT o.id FROM organizations o WHERE EXISTS (
+                    SELECT 1 FROM llm_usage_records u WHERE u.organization_id=o.id
+                    AND outcome='pending' AND pending_until < now()
+                ) ORDER BY o.id",
+            )
+            .fetch_all(system.conn())
+            .await?;
+            system.commit().await?;
+            Ok(organizations)
+        }
+        .await;
+        let organizations = listed.inspect_err(|error| logged(None, error))?;
         let mut result = Ok(());
         for id in organizations {
             let scope = TenantScope::new(crate::ids::OrganizationId::from_uuid(id));
@@ -406,7 +417,7 @@ impl PgUsageStore {
                 tx.commit().await
             }
             .await;
-            result = result.and(batch);
+            result = result.and(batch.inspect_err(|error| logged(Some(id), error)));
         }
         result
     }
