@@ -9,10 +9,13 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 /// A closed set stored as text, with the same words on the wire.
+///
+/// Each word is captured as `tt`: utoipa reads a `serde(rename)` only from a bare literal token,
+/// and publishes the Rust name of a variant whose word is captured as `literal`.
 macro_rules! stored {
     ($(
         $(#[$doc:meta])*
-        $name:ident { $($variant:ident = $text:literal),+ $(,)? }
+        $name:ident { $($variant:ident = $text:tt),+ $(,)? }
     )+) => {$(
         $(#[$doc])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
