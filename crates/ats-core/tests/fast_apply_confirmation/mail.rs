@@ -133,8 +133,8 @@ async fn another_organization_drains_its_deletions_while_every_mail_attempt_is_s
 }
 
 /// Accepts every email and counts them.
-struct Counting {
-    sends: AtomicUsize,
+pub(super) struct Counting {
+    pub(super) sends: AtomicUsize,
 }
 
 impl EmailSender for Counting {
@@ -148,13 +148,13 @@ impl EmailSender for Counting {
     }
 }
 
-fn counting() -> Arc<Counting> {
+pub(super) fn counting() -> Arc<Counting> {
     Arc::new(Counting {
         sends: AtomicUsize::new(0),
     })
 }
 
-fn confirmation_mail(fixture: &Fixture, sender: Arc<Counting>) -> ConfirmationMail {
+pub(super) fn confirmation_mail(fixture: &Fixture, sender: Arc<Counting>) -> ConfirmationMail {
     confirmation_mail_waiting(fixture, sender, Duration::from_millis(500))
 }
 

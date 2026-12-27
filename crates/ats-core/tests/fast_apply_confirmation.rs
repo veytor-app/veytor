@@ -51,6 +51,8 @@ mod attachment;
 mod cutoff;
 #[path = "fast_apply_confirmation/erasure_races.rs"]
 mod erasure_races;
+#[path = "fast_apply_confirmation/lost_commit.rs"]
+mod lost_commit;
 #[path = "fast_apply_confirmation/mail.rs"]
 mod mail;
 #[path = "fast_apply_confirmation/phone.rs"]

@@ -3,7 +3,8 @@
 //! order until the bounded provider call returns. Whatever the result, the payload is retired:
 //! an uncertain attempt is never retried. Only an attempt that failed before that call, for no
 //! single row's fault ([`DbError::is_no_single_rows_fault`]), releases its claim for a later
-//! drain. A release that fails is kept in memory and tried again by the next drain. A process
+//! drain. A release that fails, and a claim whose commit reports an error, are kept in memory
+//! and released by the next drain. A process
 //! that dies between the claim and the release leaves the row claimed, and its email is not sent:
 //! accepted, so that no durable mark is needed.
 
@@ -34,7 +35,7 @@ pub const MAIL_ATTEMPTS: usize = 2;
 /// The attempts one [`ConfirmationMail::drain`] makes before it leaves the rest for the next.
 const DRAIN_LIMIT: usize = 100;
 
-/// The claims whose release failed that a replica remembers for its next drains. One past the
+/// The claims still to release that a replica remembers for its next drains. One past the
 /// limit stays claimed.
 const UNRELEASED_LIMIT: usize = 100;
 
@@ -167,9 +168,8 @@ impl ConfirmationMail {
             .bind(micros(claimed_at))
             .fetch_optional(tx.conn())
             .await?;
-        tx.commit().await?;
-        row.map(|row| {
-            Ok(Claimed {
+        let claimed = row.map(|row| {
+            Ok::<_, DbError>(Claimed {
                 id: row.try_get("id")?,
                 organization: OrganizationId::from_uuid(row.try_get("organization_id")?),
                 business_unit_id: row.try_get("business_unit_id")?,
@@ -179,8 +179,17 @@ impl ConfirmationMail {
                 link_id: row.try_get("portal_link_id")?,
                 claimed_at,
             })
-        })
-        .transpose()
+        });
+        let claimed = claimed.transpose()?;
+        if let Err(error) = tx.commit().await {
+            // The commit can have taken effect with its answer lost. A release of a claim that
+            // was never committed changes nothing.
+            if let Some(mail) = &claimed {
+                self.release_later(mail);
+            }
+            return Err(error);
+        }
+        Ok(claimed)
     }
 
     async fn attempt(&self, mail: &Claimed) -> Result<(), DbError> {
@@ -194,15 +203,19 @@ impl ConfirmationMail {
                 submission_id = %mail.submission_id.as_uuid(),
                 "the claim on a confirmation email could not be released"
             );
-            let mut unreleased = self.unreleased();
-            if unreleased.len() < UNRELEASED_LIMIT {
-                unreleased.push(mail.clone());
-            }
+            self.release_later(mail);
         }
         result
     }
 
-    /// Tries again the releases that failed, and stops at the first that fails once more. A
+    fn release_later(&self, mail: &Claimed) {
+        let mut unreleased = self.unreleased();
+        if unreleased.len() < UNRELEASED_LIMIT {
+            unreleased.push(mail.clone());
+        }
+    }
+
+    /// Releases the claims kept for later, and stops at the first that fails once more. A
     /// claim is forgotten only after its release, so a cancelled drain loses none.
     async fn release_unreleased(&self) {
         let pending = self.unreleased().clone();
