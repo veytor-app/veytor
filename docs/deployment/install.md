@@ -47,7 +47,9 @@ serve that directory only.
 
 ## 3. Database
 
-Choose a layout before you start. [Database roles](database.md) explains the difference.
+Choose a layout before you start. [Database roles](database.md) explains the difference. Both
+layouts on this page are what that page calls the tenant-schema-only layout, not the protected
+layout.
 
 - **Two roles**, for production: `talvoro_owner` owns the tables and runs the migrations, and
   `talvoro_api` runs the server.
@@ -131,12 +133,17 @@ Then edit `$HOME/veytor/veytor.env`:
 - In `DATABASE_URL`, put the password of the role in place of `DB_PASSWORD`, and your database
   host and port. **With two roles**, also change the user to `talvoro_api`, and add the line
   `VEYTOR_MIGRATE_ON_START=false`.
+- With `veytor-ee`, add the line `VEYTOR_LICENSE_KEY=...` with your
+  [license key](enterprise-license.md#setting-the-key).
 - Set `PUBLIC_ORIGIN` to the address people type in the browser, without a path.
 
 Back up this file with the database. The identity digest key cannot be replaced, and a database
 cannot start with another one. [Configuration](configuration.md) describes every setting.
 
 ## 5. Migrate and create the first organization
+
+The `migrate` and `psql` commands of this section use `localhost:5432`. If your database is
+elsewhere, change the host and port in them too.
 
 **With one role**, load the settings and migrate:
 
@@ -170,6 +177,11 @@ printf '%s\n' "$OWNER_PASSWORD" | ./target/release/ats-api bootstrap \
   --owner-email owner@example.com --owner-name "Ada Owner"
 unset OWNER_PASSWORD
 ```
+
+**With `veytor-ee` and a license**, add `--org-id <uuid>` to the `bootstrap` command, with the
+organization ID that the license was issued for. Without it, the organization gets a random ID and
+the license does not apply to it. See
+[Several organizations](enterprise-license.md#several-organizations).
 
 It prints `organization_id=...` and `slug=acme`, and also creates the first business unit.
 
@@ -214,7 +226,17 @@ caddy run --config Caddyfile --adapter caddyfile
 ```
 
 For a public host name, Caddy gets the certificate itself: point the name at this machine and
-open ports 80 and 443.
+open ports 80 and 443. Linux does not let an ordinary user listen on these ports, so the command
+above fails with `bind: permission denied`. Use one of these:
+
+- **To run it by hand,** first allow the Caddy binary to use these ports:
+  `sudo setcap cap_net_bind_service=+ep "$(command -v caddy)"`. Run it again after each upgrade
+  of Caddy.
+- **In production,** run the service that the [Caddy package](https://caddyserver.com/docs/install)
+  installs. Put your configuration in `/etc/caddy/Caddyfile` and run `sudo systemctl reload caddy`.
+  The service runs as the user `caddy`, which must be able to read `frontend/dist/client` and every
+  directory above it. It often cannot read a checkout in a home directory, so copy that directory
+  to a place such as `/srv/veytor/frontend/dist/client` and use that path.
 
 **To try it on one machine** without a host name, make `localhost:8443` the first line of the site
 block, set `PUBLIC_ORIGIN=https://localhost:8443`, and restart both processes. Add this block at
@@ -239,8 +261,9 @@ Use your own origin.
 3. Open the origin in a browser. Sign in with the organization slug, the email, and the password of
    step 5.
 4. Open **Jobs**, choose **New job**, type a title, and choose **Create draft**.
-5. Fill in the contract type, the description, and at least one criterion. For a job in the United
-   States, also choose a state and enter a salary range and period, which some state laws require.
+5. Fill in the contract type, the description, and at least one criterion. Each criterion has a
+   weight, and the weights must total 100; **Normalize to 100** does this for you. For a job in the
+   United States, also choose a state and enter a salary range and period, which some state laws require.
    Choose **Save draft**.
 6. Choose **Submit for approval**, then **Approve**. The owner can approve their own job.
 7. Choose **View public job**. The page that opens is public: it works without signing in.
