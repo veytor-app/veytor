@@ -15,9 +15,11 @@ use ats_core::ai::{
 };
 use ats_core::auth::OrgRole;
 use ats_core::country_packs::Purpose;
+use ats_core::email::RecordingEmailSender;
 use ats_core::geo::FixturePostalGeocoder;
 use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId};
 use ats_core::llm_credentials::{CredentialsFallback, DbCredentialResolver};
+use ats_core::pipeline::automations::{Delivery, STAGE_ENTRY_JOB, run_transition};
 use ats_core::privacy::ai_audit;
 use ats_core::privacy::consents::ConsentAction;
 use ats_core::privacy::registry::{CandidateRef, CurrentKeys, PROVIDERS};
@@ -1184,9 +1186,13 @@ impl Org {
 
     /// Puts the automations on the job's first stage.
     async fn automate(&self, job: &Value, automations: Value) {
+        self.automate_stage(job, 0, automations).await;
+    }
+
+    async fn automate_stage(&self, job: &Value, index: usize, automations: Value) {
         let stages = format!("{}/{}/stages", self.jobs_uri(), id_of(job));
         let found = self.get(&stages, 200).await;
-        let uri = format!("{stages}/{}", id_of(&found["items"][0]));
+        let uri = format!("{stages}/{}", id_of(&found["items"][index]));
         let response = call(
             &self.app.router,
             "PATCH",
@@ -1447,6 +1453,11 @@ async fn an_add_does_only_what_the_confirmed_plan_of_this_suggestion_and_actor_s
     .await;
 
     org.add(&suggestion, &refused["add_plan"], 201).await;
+    assert_eq!(
+        org.count("stage_automation_runs WHERE status = 'pending'")
+            .await,
+        1
+    );
 }
 
 #[tokio::test]
@@ -1561,6 +1572,11 @@ async fn an_api_key_and_another_organization_reach_nothing() {
             .expect("a request");
         let response = common::send(&org.app.router, request).await;
         assert_eq!(response.status, 403, "{uri}: {}", response.text);
+        assert_eq!(
+            response.json()["type"],
+            "urn:talvoro:problem:forbidden",
+            "{uri}"
+        );
 
         let body = uri
             .ends_with("/add")
@@ -1682,4 +1698,214 @@ async fn the_repair_queues_no_second_task_for_a_run_with_a_live_one() {
     .await;
     org.jobs.maintain(maintain).await.expect("a repair");
     assert_eq!(org.count(tasks).await, 2);
+}
+
+#[tokio::test]
+async fn an_automation_or_an_email_changed_after_the_plan_refuses_the_add() {
+    let org = org().await;
+    let candidate = org.candidate().await;
+    org.sql(&format!(
+        "UPDATE candidates SET linkedin_url = 'https://www.linkedin.com/in/ana' WHERE id = '{}'",
+        candidate.as_uuid()
+    ))
+    .await;
+    let job = org.suggested_job().await;
+    org.automate(&job, json!([email_automation()])).await;
+    let suggestion = org.suggestion_of(candidate).await;
+    let plan = org.plan(&suggestion).await;
+
+    // The same automation ID and outcome, with another stored text.
+    org.sql(
+        "UPDATE pipeline_stages
+         SET entry_automations_json = jsonb_set(entry_automations_json, '{0,body}', '\"Changed\"')
+         WHERE entry_automations_json <> '[]'::jsonb",
+    )
+    .await;
+    let refused = org.add(&suggestion, &plan, 409).await;
+    assert_eq!(refused["type"], "urn:talvoro:problem:add-plan-changed");
+    assert_eq!(
+        refused["add_plan"]["automations"][0]["id"],
+        plan["automations"][0]["id"]
+    );
+    assert_eq!(refused["add_plan"]["automations"][0]["outcome"], "runs");
+
+    let plan = org.plan(&suggestion).await;
+    org.sql(&format!(
+        "UPDATE candidates SET email = NULL WHERE id = '{}'",
+        candidate.as_uuid()
+    ))
+    .await;
+    let refused = org.add(&suggestion, &plan, 409).await;
+    assert_eq!(refused["type"], "urn:talvoro:problem:add-plan-changed");
+    assert_eq!(org.count("applications").await, 0);
+    assert_eq!(org.count("stage_automation_runs").await, 0);
+    assert_eq!(org.status_of(&suggestion).await, "suggested");
+}
+
+#[tokio::test]
+async fn an_email_written_after_the_add_is_sent_nothing() {
+    let org = org().await;
+    let candidate = org.candidate().await;
+    org.sql(&format!(
+        "UPDATE candidates SET email = NULL, linkedin_url = 'https://www.linkedin.com/in/ana'
+         WHERE id = '{}'",
+        candidate.as_uuid()
+    ))
+    .await;
+    let job = org.suggested_job().await;
+    org.automate(&job, json!([email_automation()])).await;
+    let suggestion = org.suggestion_of(candidate).await;
+    let plan = org.plan(&suggestion).await;
+    org.add(&suggestion, &plan, 201).await;
+    org.sql(&format!(
+        "UPDATE candidates SET email = 'late@acme.test' WHERE id = '{}'",
+        candidate.as_uuid()
+    ))
+    .await;
+
+    let sender = RecordingEmailSender::new();
+    let delivery = Delivery {
+        sender: Some(&sender),
+        clock: org.app.clock.as_ref(),
+        public_origin: Some("https://ats.example.test"),
+        lock_timeout: Duration::from_secs(5),
+        send_deadline: Duration::from_secs(30),
+        monotonic: &std::time::Instant::now,
+    };
+    let transitions: Vec<Value> = org
+        .scalar(&format!(
+            "SELECT array_agg(input -> 'step_input') FROM underway.task
+             WHERE task_queue_name = '{STAGE_ENTRY_JOB}'"
+        ))
+        .await;
+    assert_eq!(transitions.len(), 1);
+    for input in transitions {
+        let input = serde_json::from_value(input).expect("an input");
+        run_transition(&org.app.pool, &delivery, input)
+            .await
+            .expect("a delivery");
+    }
+
+    assert!(sender.sent().is_empty());
+    assert_eq!(
+        org.count("stage_automation_runs WHERE status = 'skipped' AND outcome_code = 'no_email'")
+            .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn an_added_application_never_holds_its_automations() {
+    let org = org().await;
+    let candidate = org.candidate().await;
+    let job = org.suggested_job().await;
+    org.automate(&job, json!([email_automation()])).await;
+    org.automate_stage(&job, 1, json!([email_automation()]))
+        .await;
+    let suggestion = org.suggestion_of(candidate).await;
+    let plan = org.plan(&suggestion).await;
+    let added = org.add(&suggestion, &plan, 201).await;
+
+    let written = "stage_automation_runs WHERE status = 'pending'";
+    let queued = format!("underway.task WHERE task_queue_name = '{STAGE_ENTRY_JOB}'");
+    assert_eq!(org.count(written).await, 1);
+    assert_eq!(org.count(&queued).await, 1);
+
+    let stages = format!("{}/{}/stages", org.jobs_uri(), id_of(&job));
+    let stages = org.get(&stages, 200).await;
+    org.post(
+        &format!(
+            "/v1/business-units/{}/applications/{}/move-stage",
+            org.unit,
+            id_of(&added)
+        ),
+        Some(json!({
+            "from_stage_id": added["stage_id"],
+            "to_stage_id": stages["items"][1]["id"],
+            "expected_revision": 0,
+        })),
+        200,
+    )
+    .await;
+
+    assert_eq!(org.count(written).await, 2);
+    assert_eq!(org.count(&queued).await, 2);
+    assert_eq!(org.count("applications WHERE automations_held").await, 0);
+    let board = org
+        .get(&format!("{}/{}/pipeline", org.jobs_uri(), id_of(&job)), 200)
+        .await;
+    assert_eq!(board["stages"][1]["items"][0]["unconfirmed"], false);
+}
+
+#[tokio::test]
+async fn a_candidate_with_only_a_phone_is_listed_and_added() {
+    let org = org().await;
+    let candidate = org.candidate().await;
+    let uri = format!(
+        "/v1/business-units/{}/candidates/{}",
+        org.unit,
+        candidate.as_uuid()
+    );
+    let response = call(
+        &org.app.router,
+        "PATCH",
+        &uri,
+        &org.owner,
+        Some(json!({ "email": null, "phone": "+15125550123" })),
+    )
+    .await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    let job = org.suggested_job().await;
+
+    let list = org.rediscovery(&job).await;
+    assert_eq!(list["items"][0]["candidate"]["email"], Value::Null);
+    assert_eq!(list["items"][0]["candidate"]["phone"], "+15125550123");
+    let suggestion = org.suggestion_of(candidate).await;
+    let plan = org.plan(&suggestion).await;
+    org.add(&suggestion, &plan, 201).await;
+    assert_eq!(org.status_of(&suggestion).await, "added");
+}
+
+#[tokio::test]
+async fn a_withdrawn_suggestion_cannot_be_dismissed() {
+    let org = org().await;
+    let candidate = org.candidate().await;
+    org.suggested_job().await;
+    let suggestion = org.suggestion_of(candidate).await;
+    org.pool
+        .consent(candidate, Purpose::TalentPool, ConsentAction::Withdrawn)
+        .await;
+
+    org.dismiss(&suggestion, 404).await;
+    assert_eq!(org.status_of(&suggestion).await, "suggested");
+}
+
+#[tokio::test]
+async fn a_stale_suggestion_answers_without_waiting_for_the_candidates_lock() {
+    let org = org().await;
+    let candidate = org.candidate().await;
+    org.suggested_job().await;
+    let suggestion = org.suggestion_of(candidate).await;
+    let plan = org.plan(&suggestion).await;
+    org.regrant(candidate, Purpose::TalentPool).await;
+
+    let mut holder = org.pool.raw().await;
+    sqlx::query("SELECT 1 FROM candidates WHERE id = $1 FOR UPDATE")
+        .bind(candidate.as_uuid())
+        .execute(&mut *holder)
+        .await
+        .expect("the candidate");
+
+    let unknown = Uuid::new_v4().to_string();
+    let stale = org
+        .get(&org.suggestion_uri(&suggestion, "add-plan"), 404)
+        .await;
+    let none = org
+        .get(&org.suggestion_uri(&unknown, "add-plan"), 404)
+        .await;
+    assert_eq!(problem(stale), problem(none));
+    org.dismiss(&suggestion, 404).await;
+    let refused = org.add(&suggestion, &plan, 409).await;
+    assert_eq!(refused["type"], "urn:talvoro:problem:consent-required");
+    holder.rollback().await.expect("rollback");
 }
