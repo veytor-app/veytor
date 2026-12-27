@@ -2613,7 +2613,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Calendar connection contract preview. Starts a connect or a reconnect; a user session only. Sets the `__Host-veytor_calendar_oauth` cookie that the callback needs. */
+        /**
+         * Start a connect, or a reconnect of a connection that needs one.
+         * @description Send the browser to `authorization_url`. A user session only.
+         */
         post: operations["authorizeCalendarConnection"];
         delete?: never;
         options?: never;
@@ -21726,7 +21729,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Encryption-not-configured. */
+            /** @description Encryption-not-configured, or a database lock wait timed out. */
             503: {
                 headers: {
                     [name: string]: unknown;

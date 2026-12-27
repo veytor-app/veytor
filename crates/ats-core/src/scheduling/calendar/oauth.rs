@@ -49,6 +49,7 @@ pub(crate) struct Identity {
 }
 
 /// One provider's client registration and endpoints.
+#[derive(Clone)]
 pub struct ProviderSettings {
     pub(crate) dialect: &'static Dialect,
     pub(crate) client_id: String,

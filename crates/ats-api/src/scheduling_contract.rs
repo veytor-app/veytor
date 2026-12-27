@@ -1,5 +1,5 @@
 //! Calendar connection contracts (interview scheduling spec §7.3, ADR 0023 A2), published for
-//! clients before the handlers ship. No operation here is served.
+//! clients before the handlers ship. An operation declared here is not served yet.
 
 use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
@@ -79,23 +79,6 @@ pub struct CalendarAuthorization {
 fn get_my_calendar_connection() {}
 
 #[utoipa::path(
-    post, path = "/v1/me/calendar-connection/authorize", tag = "scheduling",
-    operation_id = "authorizeCalendarConnection",
-    description = "Calendar connection contract preview. Starts a connect or a reconnect; a user session only. Sets the `__Host-veytor_calendar_oauth` cookie that the callback needs.",
-    request_body = AuthorizeCalendarConnection,
-    responses(
-        (status = 200, description = "Send the browser to `authorization_url`.", body = CalendarAuthorization, headers(("Set-Cookie" = String, description = "The single-use state cookie, 10 minutes."))),
-        (status = 401, description = "Unauthenticated: no live user session.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden: the caller is an API key; or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Calendar-already-connected.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation Failed: the provider is not configured, or the body is malformed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Encryption-not-configured.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn authorize_calendar_connection() {}
-
-#[utoipa::path(
     get, path = "/v1/calendar/oauth/callback", tag = "scheduling",
     operation_id = "completeCalendarAuthorization",
     description = "Calendar connection contract preview. The provider's redirect, a top-level browser navigation with the session cookie and the state cookie. Every answer clears the state cookie.",
@@ -144,7 +127,6 @@ fn disconnect_user_calendar() {}
 #[derive(OpenApi)]
 #[openapi(paths(
     get_my_calendar_connection,
-    authorize_calendar_connection,
     complete_calendar_authorization,
     disconnect_my_calendar,
     disconnect_user_calendar,

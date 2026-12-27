@@ -33862,7 +33862,7 @@
     },
     "/v1/me/calendar-connection/authorize": {
       "post": {
-        "description": "Calendar connection contract preview. Starts a connect or a reconnect; a user session only. Sets the `__Host-veytor_calendar_oauth` cookie that the callback needs.",
+        "description": "Send the browser to `authorization_url`. A user session only.",
         "operationId": "authorizeCalendarConnection",
         "requestBody": {
           "content": {
@@ -33951,13 +33951,13 @@
                 }
               }
             },
-            "description": "Encryption-not-configured."
+            "description": "Encryption-not-configured, or a database lock wait timed out."
           }
         },
+        "summary": "Start a connect, or a reconnect of a connection that needs one.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/me/gate-proposals": {
