@@ -4542,7 +4542,8 @@
         "matched": "Matched by",
         "reasons": "Reasons and warnings"
       },
-      "openCandidate": "Open candidate"
+      "openCandidate": "Open candidate",
+      "holderLine": "Line {{line}} of this file"
     },
     "skip": {
       "already_imported": "Already imported. Nothing to do.",

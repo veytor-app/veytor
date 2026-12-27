@@ -113,6 +113,13 @@ function CandidateLink({ id }: { id: string }) {
   );
 }
 
+/** Who holds a key: a candidate, or an earlier line of the file, which has no candidate to open yet. */
+function Holder({ candidateId, line }: { candidateId?: string | null; line?: number | null }) {
+  const { t } = useTranslation();
+  if (candidateId) return <CandidateLink id={candidateId} />;
+  return line == null ? null : <span data-testid="import-row-holder">{t("imports.preview.holderLine", { line })}</span>;
+}
+
 function Row({ row }: { row: ImportRow }) {
   const { t } = useTranslation();
   const values = row.values;
@@ -169,10 +176,14 @@ function Reasons({ row }: { row: ImportRow }) {
       {row.errors.map((error) => (
         <li key={`${error.code}-${error.field ?? ""}`} className="text-destructive" data-testid="import-row-reason">
           {field(error.field)}
-          {t(`imports.codes.${error.code}`)} {error.candidate_id ? <CandidateLink id={error.candidate_id} /> : null}
+          {t(`imports.codes.${error.code}`)} <Holder candidateId={error.candidate_id} line={error.holder_line} />
           {error.conflicts?.map((conflict) => (
-            <span key={`${conflict.key}-${conflict.candidate_id}`} className="mr-3 inline-block">
-              {t(`imports.keys.${conflict.key}`)}: <CandidateLink id={conflict.candidate_id} />
+            <span
+              key={`${conflict.key}-${conflict.candidate_id ?? conflict.holder_line}`}
+              className="mr-3 inline-block"
+            >
+              {t(`imports.keys.${conflict.key}`)}:{" "}
+              <Holder candidateId={conflict.candidate_id} line={conflict.holder_line} />
             </span>
           ))}
         </li>
