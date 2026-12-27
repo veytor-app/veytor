@@ -3,7 +3,7 @@
 - **Status:** Draft (revision 63, the v1 cut for 1.1.0). It replaces revision 62. The four slices keep their codes and order.
 - **Edition:** Community Edition (`AGPL-3.0-only`: `ats-core`, `ats-api`, `ats-workers`, `frontend/`). Every slice builds and passes tests in both editions, and both editions serve one OpenAPI contract. The Enterprise items of the epic's license scope are in §12.
 - **Epic:** ATS-023. It uses only what is on `main`: candidates and their identity keys (ADR 0010), pipeline and applications (ADR 0008), privacy notice, retention, erasure and `audit_logs` (`docs/specs/consent-privacy-and-ai-audit.md`), the bounded upload path (ADR 0014 A5), object storage and the Underway worker.
-- **The rule of this version:** an import does what a staff user would do who types each row into Veytor. ADR 0010 §3 already allows that: staff, API and import writes need no proof of control, and a collision is reported and never merged silently. This spec changes no other spec or ADR. Where this spec is silent, an imported record behaves as a staff-entered one.
+- **The rule of this version:** an import does what a staff user would do who types each row into Veytor. ADR 0010 §3 already allows that: staff, API and import writes need no proof of control, and a collision is reported and never merged silently. The one addition to another spec is the permission `imports.manage` (multi-tenant spec §6.2, §7.2 here); this spec changes no other ADR. Where this spec is silent, an imported record behaves as a staff-entered one.
 
 ## 1. Why
 
@@ -135,12 +135,12 @@ Each row is validated with the same rules that the REST API applies, and normali
 | :--- | :--- | :--- |
 | identity keys | at least one of `email`, `phone`, `tax_id`, and `linkedin_url` is non-empty in the row (consent spec §7.1, "Identity keys"); a row with an invalid key and no valid one gets both codes | `candidate.identity_required` |
 | `email` | `normalize_email` of the multi-tenant spec (the stored and matched form); empty is allowed | `email.invalid` |
-| name | 1 to 200 characters after trimming | `full_name.missing`, `full_name.too_long` |
-| `phone` | `normalize_phone(value, row country or default country)` (ADR 0010 §2) to E.164; empty is allowed. The default country always exists (§6.2), so a national number is never without one | `phone.invalid` |
+| name | 1 to 200 characters after trimming, no control character | `full_name.invalid_length`, `full_name.control_characters` |
+| `phone` | `normalize_phone(value, row country or default country)` (ADR 0010 §2) to E.164; empty is allowed. The default country always exists (§6.2), so a national number is never without one | `phone.invalid_format` |
 | `linkedin_url` | the canonical profile URL of ADR 0010 §2 (`https://www.linkedin.com/in/<slug>`); Veytor never requests it; empty is allowed | `linkedin_url.invalid` |
 | `country_code` | ISO 3166-1 alpha-2 or alpha-3, case-insensitive, from the committed country list; empty is allowed | `country_code.unknown` |
 | `locale` | `en-US` or `pt-BR`, case-insensitive, `_` accepted for `-`; empty takes the default | `locale.unsupported` |
-| `tax_id` | the person tax ID rule of the row's country pack, or the default country's (checksum included), then the keyed digest (ADR 0010 §2); empty is allowed | `tax_id.unsupported_kind`, `tax_id.invalid_format`, `tax_id.invalid_checksum` |
+| `tax_id` | the person tax ID rule of the row's country pack, or the default country's (checksum included), then the keyed digest (ADR 0010 §2); empty is allowed | `tax_id.unsupported_kind`, `tax_id.invalid_format`, `tax_id.invalid_checksum`, `tax_id.invalid_value` |
 | `last_activity_on` | a date in `date_format`, not after today in the unit's time zone; empty is allowed | `last_activity_on.invalid`, `last_activity_on.in_future` |
 | `job` | the value is mapped | `job.unmapped_value`, `job.not_open` |
 | `stage` | the value is mapped for the row's job; empty means the job's first active stage; the resolved stage has category `active` and is unarchived | `stage.unmapped_value`, `stage.archived`, `stage.not_active` |
@@ -149,7 +149,7 @@ A row with an error from its applicable validation steps is an `error` row and i
 
 ### 6.4 The planner: deduplication, retention and actions (S1)
 
-`ats_core::imports::plan(rows, existing, rules) -> Vec<RowPlan>` is a pure function. `existing` holds, for the normalized keys of the file, the non-anonymized candidates of the unit that hold them, their stored keys, their applications by job with the current stage, and the applied lines of earlier imports (rule 1). A row's **keys** are its non-empty identity keys (§6.3). A key's **holder** is the candidate that holds it, or that an earlier row of the file creates with it. Rows are decided in line order, and the first rule that ends the row wins:
+`ats_core::imports::plan(rows, existing, rules) -> Vec<RowPlan>` is a pure function. `existing` holds, for the normalized keys of the file, the non-anonymized candidates of the unit that hold them, their stored keys, their privacy notice status, their applications by job with the current stage, and the applied lines of earlier imports (rule 1). A row's **keys** are its non-empty identity keys (§6.3). A key's **holder** is the candidate that holds it, or that an earlier row of the file creates with it. Rows are decided in line order, and the first rule that ends the row wins:
 
 1. **Same file again.** If an earlier batch of the unit with the same `file_digest` and `mapping_digest` applied this line (`created`, `merged` or `skipped`), the row is `skip` `already_imported`. If it refused this line as `candidate.phone_match_unconfirmed`, the refusal repeats. This covers completed batches and the processed rows of a stopped or failed commit. Other refused lines are decided again, so a user can fix the cause (for example, open the job) and import again.
 2. **Row errors.** Any error of §6.3 except the destination codes (`job.*`, `stage.*`) refuses the row.
@@ -205,7 +205,12 @@ The batch response is `{ id, status, format, encoding, delimiter, size_bytes, ro
 
 `imports.dry_run` reads the file, applies the mapping, validates (§6.3) and plans (§6.4) from one tenant- and unit-scoped read snapshot, looking up only the file's keys, in groups of at most 1,000. It never loads the unit's whole candidate population. In one transaction it replaces the batch's rows, writes `summary` and `preview_revision` and moves the batch to `previewed`, only if the batch is still `validating` at that mapping revision. It writes nothing else and sends nothing.
 
-`summary.preview` is `{ rows, create, merge, skip, error, with_warnings, candidates_to_create, applications_to_create, keys_to_add, notices: { email, phone, undelivered }, key_change_notices, by_skip_reason, by_error_code, by_warning_code }`. `notices` counts the privacy notices of the candidates to create by the ordinary delivery rule (consent spec §7.12): email first, else phone where the unit has a code channel, else undelivered. `key_change_notices` counts the merged rows that add an email or a phone.
+`summary.preview` is `{ rows, create, merge, skip, error, with_warnings, candidates_to_create, applications_to_create, keys_to_add, notices: { email, phone, undelivered }, key_change_notices, by_skip_reason, by_error_code, by_warning_code }`. `notices` counts each privacy notice the import would cause, once per candidate, by its final channel under the ordinary delivery rule (consent spec §7.12): email first, else phone where the unit has a code channel, else undelivered. It covers:
+
+- every candidate to create, with the keys it holds after the whole file, so a later row that adds a key can change its channel;
+- every existing candidate whose notice is `pending`, `ambiguous` or `undelivered` and that a merge gives an email, or a phone where the unit has a code channel (consent spec §7.12, "A key added later delivers a pending notice", with its exception for a notice that an outreach import deferred).
+
+`key_change_notices` counts the merged rows that add an email or a phone.
 
 | Operation | Request | Success | Errors |
 | :--- | :--- | :--- | :--- |
@@ -237,11 +242,11 @@ The commit transaction stores `committed_by`, `committed_at` and `confirmation_v
 
 `imports.commit` processes rows in file order, one small transaction per row, at most 200 rows per job run, then queues its continuation (A1).
 
-1. **Each row** locks the batch and checks that it is still `committing` with no stop request, and that `committed_by` is still active and holds the three permissions. A lost permission ends the batch as `failed` `permission_revoked`; rows already written stay.
+1. **Before it commits, each row checks under the batch lock** that the batch is still `committing` with no stop request, and that `committed_by` is still active and holds the three permissions. The batch is locked last, in the order the ADR sets (A1), because an erasure locks the candidate and then the batch (§7.9). A lost permission ends the batch as `failed` `permission_revoked`; rows already written stay.
 2. **Decide again** with the planner against current data. The row is written only if its action and its target (candidate, or earlier line's candidate) are those of the preview. If it now writes nothing, it is `skipped`. Any other difference is `error` `row.preview_changed` with no write. A write that loses a race on a unique key is decided again the same way.
-3. **Write** through the `ats-core` functions of §4, with the committing user as actor: candidate or missing keys, their audit rows, the application with source `staff`, the stage move, the privacy notice for a created candidate and the key change notice for an added email or phone (ADR 0010 §5). An added phone is never enrolled. No consent is written. The row's outcome is written in the same transaction, so a restart or a duplicate delivery writes each row exactly once.
+3. **Write** through the `ats-core` functions of §4, with the committing user as actor: candidate or missing keys, their audit rows, the application with source `staff`, the stage move, the privacy notice for a created candidate or one that an added key delivers (consent spec §7.12), and the key change notice for an added email or phone (ADR 0010 §5). An added phone is never enrolled. No consent is written. The row's outcome is written in the same transaction, so a restart or a duplicate delivery writes each row exactly once.
 4. **No stage automations.** Imported applications and moves record no stage automation run and queue none, and nothing releases them later.
-5. **Board events.** Row writes record no per-row pipeline event. When the commit ends (completed, stopped or failed), one event per job that received applications makes open boards reload (A2).
+5. **Board events.** Each row records the ordinary pipeline events in its own transaction (ADR 0009 §2).
 6. **End.** `completed` when every row has an outcome; `cancelled` on stop, after the current row; `failed` `job_failed` after the worker's retries are spent. Each writes the commit counts to `summary.commit` (`{ created, merged, skipped, error, applications, keys_added }`), sets `finished_at`, deletes the file content (§7.8) and writes `import.finished` to `audit_logs`.
 
 ### 7.8 Deleting the file and its rows (CE, S1; commit in S2)
@@ -278,7 +283,7 @@ Depends on: the importer ADR (§11.2). The file reader of §6.1 is built first a
 4. Header suggestions for `en-US` and `pt-BR` headers; a header matching two targets is not suggested. Mapping rules of §6.2 with one test per code.
 5. Row validation of §6.3, one test per code.
 6. The planner of §6.4: one test per rule and the properties.
-7. Preview, rows and `errors.csv` as §7.4. The dry run writes only batch and row data and sends nothing. The notice counts match the delivery rule for email, phone with and without a code channel, and no contact.
+7. Preview, rows and `errors.csv` as §7.4. The dry run writes only batch and row data and sends nothing. The notice counts match the delivery rule for email, phone with and without a code channel, and no contact. One test counts a merge that adds a key to a candidate with an undelivered notice, and one counts a later row that adds a key to a candidate the file creates.
 8. Retention boundary: with a fixed clock, a date one day inside the period is planned and a date at the period's end is refused; no date is accepted.
 9. Deletion on cancel, failed inspection and 14 days (§7.8); rows, values and samples are null and the object is queued.
 10. Export and erasure (§7.9).
@@ -295,9 +300,10 @@ Depends on: S1.
 5. Restart test: killing the job between rows and delivering it twice writes each row once.
 6. Stop ends after the current row; written rows stay. A revoked permission ends the batch.
 7. A change between preview and commit (key taken, candidate erased or corrected) gives `row.preview_changed` or a skip, and never writes to another candidate. Two connections racing on a key leave one candidate.
-8. One board event per affected job at the end, none per row.
+8. An application's event exists exactly when its row committed.
 9. File content is deleted when the commit ends in each of the three ways.
 10. The differential and re-import tests of §10.
+11. A file of 50,000 rows commits into an empty unit within the time budget of the ADR (volume run).
 
 ### S3. Upload, mapping and preview pages (frontend)
 
@@ -333,11 +339,11 @@ None in this spec. The cut to this version is the Board's decision, asked on the
 
 ### 11.2 Architecture decisions for the CTO (ADR)
 
-- **A1.** The commit worker's principal and tenant scope, the row transaction, the claim that makes redelivery safe, and the job queue of `imports.*` under ADR 0008.
-- **A2.** How the existing intake and move functions run without automations and per-row events, and which existing event makes a board reload at the end, within ADR 0009.
+- **A1.** The commit worker's principal and tenant scope, the row transaction and its lock order, the claim that makes redelivery safe, the job queue of `imports.*` under ADR 0008, and the time budget of the volume run.
+- **A2.** How the existing intake and move functions run without stage automations.
 - **A4.** The staged upload and the streaming parser within the limits of §6.1.
 
-A3, A5 and A6 of revision 62 are removed with the evidence rules. No amendment to another ADR or spec is needed.
+A3, A5 and A6 of revision 62 are removed with the evidence rules. No ADR needs an amendment, and the one addition to another spec is the permission `imports.manage`.
 
 ### 11.3 Made in this spec (product)
 
