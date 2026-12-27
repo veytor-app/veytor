@@ -51,11 +51,14 @@ export function PortalRequests({
         </Button>
       </div>
       {requests.length === 0 ? (
-        <p className="bg-card text-muted-foreground rounded-md border p-5 text-sm" data-testid="privacy-requests-empty">
+        <p
+          className="bg-card text-muted-foreground shadow-card rounded-xl border p-5 text-sm"
+          data-testid="privacy-requests-empty"
+        >
           {t("privacy.requests.empty")}
         </p>
       ) : (
-        <div className="bg-card text-card-foreground rounded-md border">
+        <div className="bg-card text-card-foreground shadow-card rounded-xl border">
           <Table data-testid="privacy-requests-table">
             <TableHeader>
               <TableRow>

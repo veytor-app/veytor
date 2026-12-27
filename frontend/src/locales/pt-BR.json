@@ -1,7 +1,7 @@
 {
   "common": {
     "appName": "Veytor",
-    "description": "Recrutamento com IA, de código aberto e com consentimento em primeiro lugar, feito para times globais de engenharia e de pessoas.",
+    "description": "A plataforma de recrutamento de código aberto que mostra seu raciocínio e respeita o consentimento.",
     "titleTemplate": "{{page}} · Veytor",
     "countries": {
       "AD": "Andorra",
@@ -253,11 +253,14 @@
       "ZA": "África do Sul",
       "ZM": "Zâmbia",
       "ZW": "Zimbábue"
-    }
+    },
+    "tagline": "Encontre as pessoas certas. Saiba por quê."
   },
   "nav": {
     "groups": {
-      "workspace": "Área de trabalho"
+      "workspace": "Área de trabalho",
+      "hiring": "Contratação",
+      "people": "Pessoas"
     },
     "overview": "Visão geral",
     "jobs": "Vagas",
@@ -288,11 +291,14 @@
     "breadcrumbLabel": "Trilha de navegação",
     "commandPalette": {
       "trigger": "Buscar",
-      "title": "Ir para uma página",
-      "description": "Digite o nome de uma página e pressione Enter para abri-la.",
-      "placeholder": "Buscar páginas…",
-      "empty": "Nenhuma página corresponde à sua busca.",
-      "resultsLabel": "Páginas"
+      "title": "Ir para uma página ou vaga",
+      "description": "Digite o nome de uma página ou de uma vaga aberta e pressione Enter para abrir.",
+      "placeholder": "Buscar páginas e vagas abertas…",
+      "empty": "Nada corresponde à sua busca.",
+      "loading": "Lendo as vagas abertas…",
+      "failed": "Nenhuma página corresponde, e não foi possível ler as vagas abertas.",
+      "resultsLabel": "Páginas e vagas abertas",
+      "openJobs": "Vagas abertas"
     },
     "userMenu": {
       "trigger": "Conta: {{name}}",
@@ -325,6 +331,38 @@
       "externalClient": "Cliente externo",
       "none": "Você ainda não faz parte de nenhuma unidade de negócio. Peça a um proprietário ou administrador para incluir você em uma.",
       "open": "Abrir unidade"
+    },
+    "greeting": {
+      "morning": "Bom dia,",
+      "afternoon": "Boa tarde,",
+      "evening": "Boa noite,"
+    },
+    "flow": {
+      "title": "Onde cada pessoa está agora",
+      "description": "Candidaturas em cada etapa, somando as vagas abertas.",
+      "capped": "Candidaturas em cada etapa, somando as {{count}} vagas abertas mais recentes.",
+      "loading": "Carregando candidaturas",
+      "failed": "Não foi possível carregar as candidaturas.",
+      "other": "Outras etapas",
+      "none": "Ainda não há candidaturas. Elas aparecem aqui assim que alguém se candidatar."
+    },
+    "jobs": {
+      "title": "Vagas abertas",
+      "all": "Todas as vagas",
+      "filled": "{{filled}} de {{total}} preenchidas",
+      "applications": "Candidaturas"
+    },
+    "retry": "Tentar novamente",
+    "attention": {
+      "title": "Precisa de você",
+      "none": "Nada está esperando por você.",
+      "loading": "Verificando o que precisa de você",
+      "failed": "Não foi possível verificar tudo o que pode estar esperando por você.",
+      "scorecards": "Fichas de avaliação para preencher",
+      "offers": "Ofertas para aprovar",
+      "jobs": "Vagas para aprovar",
+      "privacyOverdue": "Solicitações de privacidade atrasadas",
+      "privacy": "Solicitações de privacidade abertas"
     }
   },
   "jobs": {
@@ -1581,7 +1619,6 @@
       "title": "O quadro do funil está chegando",
       "description": "Um quadro para mover candidatos pelas etapas da contratação está chegando a esta página."
     },
-    "boardDescription": "Mova as candidaturas pelas etapas desta vaga.",
     "allJobs": "Todos os funis",
     "loading": "Carregando funil…",
     "live": {
@@ -2038,6 +2075,10 @@
         },
         "scorecards": {
           "read_all": "Ver todos os scorecards"
+        },
+        "scheduling": {
+          "read": "Ver o agendamento de entrevistas",
+          "manage": "Gerenciar grupos de entrevistadores"
         },
         "referrals": {
           "create": "Criar links de indicação"

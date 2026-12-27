@@ -151,6 +151,8 @@ async fn me_describes_the_owner_and_requires_a_session() {
                         "career_site.manage",
                         "analytics.read",
                         "referrals.create",
+                        "scheduling.read",
+                        "scheduling.manage",
                         "imports.manage",
                     ],
                 },

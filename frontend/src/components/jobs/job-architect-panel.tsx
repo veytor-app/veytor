@@ -132,7 +132,7 @@ export function JobArchitectPanel({ businessUnitId, jobId, onApplied }: JobArchi
             <SheetTitle className="font-display text-lg tracking-tight">{t("jobs.architect.title")}</SheetTitle>
             <SheetDescription>{t("jobs.architect.description")}</SheetDescription>
           </SheetHeader>
-          <div className="flex flex-col gap-5 p-4">
+          <div className="flex flex-col gap-5 p-6">
             <FieldShell
               testId="job-architect-brief"
               label={t("jobs.architect.brief.label")}
@@ -175,7 +175,7 @@ export function JobArchitectPanel({ businessUnitId, jobId, onApplied }: JobArchi
               </Button>
               <p
                 data-testid="job-architect-brief-count"
-                className="text-muted-foreground font-mono text-xs tabular-nums"
+                className="text-muted-foreground text-xs tabular-nums"
                 data-over={briefLength > MAX_BRIEF_CHARS}
               >
                 {t("jobs.architect.brief.count", { current: String(briefLength), max: String(MAX_BRIEF_CHARS) })}
@@ -535,7 +535,7 @@ function ProposalPartCard({
   })();
 
   return (
-    <div data-testid={id} className="bg-card flex flex-col gap-3 rounded-md border p-4">
+    <div data-testid={id} className="bg-card flex flex-col gap-3 shadow-card rounded-xl border p-5">
       <div className="flex flex-wrap items-center gap-3">
         <Checkbox
           id={id}
@@ -621,7 +621,7 @@ function ItemList({
             </span>
             {item.detail ? (
               <span
-                className="text-muted-foreground shrink-0 font-mono text-xs tabular-nums"
+                className="text-muted-foreground shrink-0 text-xs tabular-nums"
                 {...(item.detailIsUserContent === false ? {} : USER_CONTENT)}
               >
                 {item.detail}

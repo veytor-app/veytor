@@ -24,7 +24,7 @@ import { useCountryName } from "./use-country-name";
  */
 const USER_CONTENT = { "data-user-content": "", translate: "no" } as const;
 
-const CODE_CLASSES = "font-mono text-xs tabular-nums";
+const CODE_CLASSES = "text-xs tabular-nums";
 
 type FormState = { open: boolean; unit: BusinessUnit | null };
 
@@ -95,7 +95,6 @@ function UnitRow({
           <Button
             variant="ghost"
             size="icon"
-            className="size-8"
             onClick={() => onEdit(unit)}
             aria-label={t("settings.businessUnits.actions.edit", { name: unit.name })}
             data-testid="business-unit-edit"
@@ -105,7 +104,6 @@ function UnitRow({
           <Button
             variant="ghost"
             size="icon"
-            className="size-8"
             onClick={() => onArchive({ unit, archive: !unit.archived })}
             aria-label={
               unit.archived
@@ -161,7 +159,7 @@ export function BusinessUnitsPage() {
         />
       ) : null}
       {units.data ? (
-        <div className="bg-card rounded-md border">
+        <div className="bg-card shadow-card rounded-xl border">
           <Table data-testid="business-units-table">
             <TableHeader>
               <TableRow>

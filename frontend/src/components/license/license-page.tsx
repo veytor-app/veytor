@@ -17,9 +17,9 @@ import { cn } from "@/lib/utils";
 /** Where the deployment guide tells an operator how to set the license key. */
 const LICENSE_GUIDE_URL = "https://github.com/veytor-app/veytor/blob/main/docs/deployment/configuration.md#license-key";
 
-const CARD_CLASSES = "bg-card text-card-foreground rounded-md border p-4";
+const CARD_CLASSES = "bg-card text-card-foreground shadow-card rounded-xl border p-5";
 const HEADING_CLASSES = "font-display text-base font-semibold";
-const MONO_CLASSES = "font-mono text-sm tabular-nums";
+const MONO_CLASSES = "text-sm tabular-nums";
 
 /** `/settings/license` (enterprise license spec §9 S3): what the organization's license allows now. */
 export function LicensePage() {

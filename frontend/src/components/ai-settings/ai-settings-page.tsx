@@ -97,10 +97,10 @@ function StatusCard({ stored, outcome }: { stored: LlmCredentials | null; outcom
       data-testid="ai-settings-status"
       data-configured={stored !== null}
       aria-labelledby="ai-settings-status-title"
-      className="bg-card flex flex-col gap-4 rounded-md border p-4"
+      className="bg-card flex flex-col gap-4 shadow-card rounded-xl border p-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="ai-settings-status-title" className="font-display text-card-foreground text-base font-semibold">
+        <h2 id="ai-settings-status-title" className="font-display text-card-foreground text-xl font-bold">
           {t("settings.ai.status.title")}
         </h2>
         {outcome ? (
@@ -134,7 +134,7 @@ function StatusCard({ stored, outcome }: { stored: LlmCredentials | null; outcom
           <dt className="text-muted-foreground text-xs">{t("settings.ai.status.updatedAt")}</dt>
           <dd className="text-card-foreground text-sm" data-testid="ai-settings-updated-at">
             {stored ? (
-              <span className="font-mono text-xs tabular-nums" {...USER_CONTENT}>
+              <span className="text-xs tabular-nums" {...USER_CONTENT}>
                 {formatDateTime(stored.updated_at)}
               </span>
             ) : (
@@ -299,8 +299,11 @@ function AiSettingsForm({
   };
 
   return (
-    <section aria-labelledby="ai-settings-form-title" className="bg-card flex flex-col gap-4 rounded-md border p-4">
-      <h2 id="ai-settings-form-title" className="font-display text-card-foreground text-base font-semibold">
+    <section
+      aria-labelledby="ai-settings-form-title"
+      className="bg-card flex flex-col gap-4 shadow-card rounded-xl border p-5"
+    >
+      <h2 id="ai-settings-form-title" className="font-display text-card-foreground text-xl font-bold">
         {t("settings.ai.form.title")}
       </h2>
       <form noValidate onSubmit={onSubmit} data-testid="ai-settings-form" className="flex flex-col gap-4">

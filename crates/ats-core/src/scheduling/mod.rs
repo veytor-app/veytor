@@ -1,6 +1,10 @@
 //! Interview scheduling (ATS-012, `docs/specs/interview-scheduling.md`).
 
 pub mod availability;
+pub mod calendar;
+pub mod lock;
+pub mod pools;
+pub mod preferences;
 pub mod tz;
 
 use jiff::Timestamp;

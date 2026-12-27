@@ -155,12 +155,12 @@ export function StaffPhone({ candidate, writing }: { candidate: Candidate; writi
               }}
             >
               <DialogTitle>{t(`privacy.staffPhone.${snapshot.action}`)}</DialogTitle>
-              <DialogDescription className="font-mono tabular-nums" dir="ltr">
+              <DialogDescription className="tabular-nums" dir="ltr">
                 {snapshot.candidate.phone}
               </DialogDescription>
               <Label htmlFor="staff-phone-via">{t("privacy.staffPhone.via")}</Label>
               <select
-                className="bg-background border-input h-9 rounded-md border px-3 text-sm"
+                className="bg-card border-input shadow-control h-11 rounded-md border px-4 text-sm"
                 id="staff-phone-via"
                 name="via"
                 required
@@ -186,7 +186,7 @@ export function StaffPhone({ candidate, writing }: { candidate: Candidate; writi
                 min={snapshot.candidate.created_at.slice(0, 10)}
                 max={today}
                 data-testid="staff-phone-date"
-                className="font-mono tabular-nums"
+                className="tabular-nums"
               />
               {(["identity", "phone"] as const).map((field) => (
                 <Label key={field} className="items-start leading-5">

@@ -82,8 +82,8 @@ function RequestGroup({
   const formatDate = useFormatDateTime();
   return (
     <section className="mb-6" data-testid={`interviews-${status}`}>
-      <h2 className="font-display mb-2 text-sm font-semibold">{t(`interviews.group.${status}`)}</h2>
-      <ul className="bg-card divide-y rounded-md border">
+      <h2 className="font-display mb-2 text-xl font-bold">{t(`interviews.group.${status}`)}</h2>
+      <ul className="bg-card divide-y shadow-card rounded-xl border">
         {items.map((request) => {
           const date = status === "submitted" ? request.submitted_at : request.requested_at;
           return (
@@ -103,7 +103,7 @@ function RequestGroup({
                   </span>
                 </span>
                 {date && (
-                  <time dateTime={date} className="text-muted-foreground font-mono text-xs tabular-nums">
+                  <time dateTime={date} className="text-muted-foreground text-xs tabular-nums">
                     {formatDate(date)}
                   </time>
                 )}

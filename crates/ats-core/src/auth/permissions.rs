@@ -94,6 +94,11 @@ pub enum UnitPermission {
     /// Create and list the caller's own referral links. Never an API key: a referral link
     /// belongs to a person (career site spec §7.1).
     ReferralsCreate,
+    /// Reads the unit's interviewer pools, scheduling links, and interviews (interview
+    /// scheduling spec §7.1).
+    SchedulingRead,
+    /// Manages the unit's interviewer pools and scheduling links, and cancels interviews.
+    SchedulingManage,
     /// Upload, map, preview, commit and stop imports (migration importer spec §7.2). Users
     /// only, never an API key or an MCP key.
     ImportsManage,
@@ -160,7 +165,7 @@ impl OrgPermission {
 }
 
 impl UnitPermission {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 22] = [
         Self::BusinessUnitRead,
         Self::JobsRead,
         Self::JobsManage,
@@ -180,6 +185,8 @@ impl UnitPermission {
         Self::CareerSiteManage,
         Self::AnalyticsRead,
         Self::ReferralsCreate,
+        Self::SchedulingRead,
+        Self::SchedulingManage,
         Self::ImportsManage,
     ];
 
@@ -204,6 +211,8 @@ impl UnitPermission {
             Self::CareerSiteManage => "career_site.manage",
             Self::AnalyticsRead => "analytics.read",
             Self::ReferralsCreate => "referrals.create",
+            Self::SchedulingRead => "scheduling.read",
+            Self::SchedulingManage => "scheduling.manage",
             Self::ImportsManage => "imports.manage",
         }
     }
@@ -367,7 +376,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 36] = [
+pub const MATRIX: [MatrixRow; 38] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -447,6 +456,11 @@ pub const MATRIX: [MatrixRow; 36] = [
     unit(
         UnitPermission::ReferralsCreate,
         &[Recruiter, HiringManager, Interviewer],
+    ),
+    unit(UnitPermission::SchedulingRead, &[Recruiter, HiringManager]),
+    unit(
+        UnitPermission::SchedulingManage,
+        &[Recruiter, HiringManager],
     ),
     unit(UnitPermission::ImportsManage, &[Recruiter]),
 ];

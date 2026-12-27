@@ -9,7 +9,11 @@ export function LookupResult({ id, lookup }: { id: string; lookup: Lookup }) {
   const { t } = useTranslation();
   const problemText = useProblemText();
   return (
-    <div className="bg-card rounded-md border p-3 text-sm" aria-live="polite" data-testid={`talent-lookup-${id}`}>
+    <div
+      className="bg-card shadow-card rounded-xl border p-3 text-sm"
+      aria-live="polite"
+      data-testid={`talent-lookup-${id}`}
+    >
       {lookup.status === "pending" ? (
         <p className="text-muted-foreground">{t("talentPool.lookup.pending")}</p>
       ) : lookup.status === "failed" ? (

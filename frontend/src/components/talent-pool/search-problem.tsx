@@ -65,7 +65,11 @@ export function SearchProblem({
 
   if (isApiError(refusal.error) && refusal.error.type.endsWith("ai-not-configured")) {
     return (
-      <div role="alert" className="bg-card rounded-md border p-3 text-sm" data-testid="talent-ai-not-configured">
+      <div
+        role="alert"
+        className="bg-card shadow-card rounded-xl border p-3 text-sm"
+        data-testid="talent-ai-not-configured"
+      >
         <p>{t("jobs.architect.errors.notConfigured")}</p>
         {hasOrgPermission(me, "llm_credentials.manage") ? (
           <Link

@@ -20,22 +20,22 @@ import { type MeBusinessUnit, useActiveBusinessUnit } from "@/lib/active-busines
 const USER_CONTENT = { "data-user-content": "", translate: "no" } as const;
 
 const BOX_CLASSES =
-  "border-sidebar-border text-sidebar-foreground flex h-9 w-full min-w-0 items-center gap-2 rounded-md border px-2 text-left text-sm group-data-[collapsible=icon]:size-8 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0";
+  "bg-sidebar-accent text-sidebar-accent-foreground flex h-14 w-full min-w-0 items-center gap-3 rounded-lg px-4 text-left text-base group-data-[collapsible=icon]:size-12 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0";
 
 function UnitIcon() {
-  return <Building2 size={16} strokeWidth={1.75} aria-hidden="true" className="text-muted-foreground shrink-0" />;
+  return <Building2 size={18} strokeWidth={1.75} aria-hidden="true" className="text-sidebar-muted shrink-0" />;
 }
 
 /** The unit's name and country code, hidden when the sidebar is collapsed to icons. */
 function UnitSummary({ unit }: { unit: MeBusinessUnit }) {
   return (
     <span className="flex min-w-0 flex-1 items-center gap-2 group-data-[collapsible=icon]:hidden">
-      <span data-testid="business-unit-current-name" className="truncate font-medium" {...USER_CONTENT}>
+      <span data-testid="business-unit-current-name" className="truncate font-semibold" {...USER_CONTENT}>
         {unit.name}
       </span>
       <span
         data-testid="business-unit-current-country"
-        className="text-muted-foreground font-mono text-xs tabular-nums"
+        className="text-sidebar-muted text-xs tabular-nums"
         {...USER_CONTENT}
       >
         {unit.country_code}
@@ -57,7 +57,7 @@ export function BusinessUnitSwitcher() {
     return (
       <div data-testid="business-unit-switcher" className={BOX_CLASSES}>
         <UnitIcon />
-        <span className="text-muted-foreground truncate group-data-[collapsible=icon]:hidden">
+        <span className="text-sidebar-muted truncate group-data-[collapsible=icon]:hidden">
           {t("shell.businessUnitSwitcher.none")}
         </span>
       </div>
@@ -85,7 +85,7 @@ export function BusinessUnitSwitcher() {
         <DropdownMenuTrigger
           data-testid="business-unit-switcher-trigger"
           aria-label={t("shell.businessUnitSwitcher.trigger", { name: unit.name })}
-          className={`${BOX_CLASSES} hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-sidebar-ring data-[state=open]:bg-sidebar-accent outline-hidden focus-visible:ring-2`}
+          className={`${BOX_CLASSES} hover:ring-sidebar-border focus-visible:ring-sidebar-ring data-[state=open]:ring-sidebar-border transition-shadow hover:ring-2 data-[state=open]:ring-2 outline-hidden focus-visible:ring-2`}
         >
           <UnitIcon />
           <UnitSummary unit={unit} />
@@ -98,10 +98,10 @@ export function BusinessUnitSwitcher() {
             size={16}
             strokeWidth={1.75}
             aria-hidden="true"
-            className="text-muted-foreground shrink-0 group-data-[collapsible=icon]:hidden"
+            className="text-sidebar-muted shrink-0 group-data-[collapsible=icon]:hidden"
           />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" side="bottom" className="w-72" data-testid="business-unit-menu">
+        <DropdownMenuContent align="start" side="bottom" className="w-80" data-testid="business-unit-menu">
           <DropdownMenuLabel className="text-muted-foreground text-xs font-normal">
             {t("shell.businessUnitSwitcher.menuLabel")}
           </DropdownMenuLabel>
@@ -117,7 +117,7 @@ export function BusinessUnitSwitcher() {
                 <span className="truncate" {...USER_CONTENT}>
                   {option.name}
                 </span>
-                <span className="text-muted-foreground font-mono text-xs tabular-nums" {...USER_CONTENT}>
+                <span className="text-muted-foreground text-xs tabular-nums" {...USER_CONTENT}>
                   {option.country_code}
                 </span>
                 {option.is_external_client ? (

@@ -120,7 +120,7 @@ function KeysTable({ testId, keys, revoke }: { testId: string; keys: Row[]; revo
   const showUser = keys.some((key) => key.user);
 
   return (
-    <div className="bg-card overflow-x-auto rounded-md border">
+    <div className="bg-card overflow-x-auto shadow-card rounded-xl border">
       <Table data-testid={testId}>
         <TableHeader>
           <TableRow>

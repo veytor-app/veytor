@@ -159,7 +159,7 @@ function DashboardView({
         <div
           role="status"
           data-testid="analytics-stale"
-          className="border-warning bg-card flex flex-wrap items-center gap-3 rounded-md border p-3 text-sm"
+          className="border-warning bg-card flex flex-wrap items-center gap-3 shadow-card rounded-xl border p-3 text-sm"
         >
           <TriangleAlert size={16} strokeWidth={1.75} aria-hidden="true" className="text-warning shrink-0" />
           <p className="flex-1">{t("analytics.stale")}</p>
@@ -227,7 +227,7 @@ function Widgets({
   selectJob: (job: string) => void;
 }) {
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
       {dashboard.widgets.map((widget) => {
         switch (widget.kind) {
           case "kpi":

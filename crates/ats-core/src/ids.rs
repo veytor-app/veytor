@@ -49,6 +49,12 @@ impl From<Uuid> for StageAutomationRunId {
 }
 
 typed_ids! {
+    /// A user's connection to a calendar provider.
+    CalendarConnectionId;
+    /// A pool of interviewers of one business unit.
+    InterviewerPoolId;
+    /// A booked interview.
+    ScheduledEventId;
     /// One upload of the migration importer.
     ImportBatchId;
     /// One record of an uploaded file.
