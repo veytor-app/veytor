@@ -1,5 +1,6 @@
 //! The public reads of published career sites (career site spec §7.2), in a [`PublicReadTx`].
-//! Only published revisions are joined; drafts and prompt history are never read.
+//! Only published revisions of units that are not archived are joined; drafts and prompt
+//! history are never read.
 
 use jiff::Timestamp;
 use sqlx::Row;
@@ -15,7 +16,7 @@ FROM career_site_revisions r
 JOIN business_units b ON b.organization_id = r.organization_id AND b.id = r.business_unit_id
 JOIN organizations o ON o.id = r.organization_id
 WHERE /*tenant*/r.organization_id = $1 AND r.status = 'published'
-  AND b.career_site_slug IS NOT NULL
+  AND b.career_site_slug IS NOT NULL AND b.archived_at IS NULL
 ORDER BY display_name, b.career_site_slug";
 
 const GET_PUBLISHED: &str = "\
@@ -27,7 +28,7 @@ FROM career_site_revisions r
 JOIN business_units b ON b.organization_id = r.organization_id AND b.id = r.business_unit_id
 JOIN organizations o ON o.id = r.organization_id
 WHERE /*tenant*/r.organization_id = $1 AND r.status = 'published'
-  AND b.career_site_slug = $2";
+  AND b.career_site_slug = $2 AND b.archived_at IS NULL";
 
 /// The queries of this module, for the REL-01 test.
 pub const QUERIES: [&str; 2] = [LIST_PUBLISHED, GET_PUBLISHED];

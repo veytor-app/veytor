@@ -406,3 +406,112 @@ async fn another_organization_or_unit_can_neither_read_nor_write_preferences() {
     }
     assert_eq!(org.get(&path).await["job_preferences"], stated());
 }
+
+fn contract_types(types: &[&str]) -> Value {
+    json!({ "job_preferences": { "desired_pay": null, "contract_types": types } })
+}
+
+#[tokio::test]
+async fn stored_contract_types_survive_a_change_of_country_and_can_only_be_removed() {
+    let org = Org::new().await;
+    let american = json!(["full_time", "contractor"]);
+    let mut body = contract_types(&["full_time", "contractor"]);
+    body["full_name"] = json!("Bo");
+    body["email"] = json!("bo@example.com");
+    let by_candidate = org.created(org.us_unit, body.clone()).await;
+    body["email"] = json!("cy@example.com");
+    let by_unit = org.created(org.us_unit, body).await;
+
+    // The candidate's own country changes, then the returned object is sent back.
+    let path = uri(org.us_unit, &by_candidate);
+    let moved = org.patch(&path, json!({ "country_code": "BR" })).await;
+    assert_eq!(moved["job_preferences"]["contract_types"], american);
+    let saved = org
+        .patch(
+            &path,
+            json!({ "job_preferences": moved["job_preferences"] }),
+        )
+        .await;
+    assert_eq!(saved["job_preferences"], moved["job_preferences"]);
+
+    // The unit's country changes.
+    org.patch(
+        &format!("/v1/business-units/{}", org.us_unit),
+        json!({ "country_code": "DE" }),
+    )
+    .await;
+    let path = uri(org.us_unit, &by_unit);
+    let kept = org.get(&path).await;
+    assert_eq!(kept["job_preferences"]["contract_types"], american);
+    let saved = org
+        .patch(&path, json!({ "job_preferences": kept["job_preferences"] }))
+        .await;
+    assert_eq!(saved["job_preferences"], kept["job_preferences"]);
+
+    // A type of another pack that is not stored is still refused.
+    let refuse = async |body: Value| {
+        let response = org.call(&org.owner, "PATCH", &path, Some(body)).await;
+        assert_validation(
+            &response,
+            "/job_preferences/contract_types",
+            "job_preferences.contract_type_not_in_pack",
+        );
+    };
+    refuse(contract_types(&["full_time", "temporary"])).await;
+
+    // A stored one can be removed, and is then no longer accepted.
+    let removed = org.patch(&path, contract_types(&["full_time"])).await;
+    assert_eq!(
+        removed["job_preferences"]["contract_types"],
+        json!(["full_time"])
+    );
+    refuse(contract_types(&["full_time", "contractor"])).await;
+}
+
+#[tokio::test]
+async fn more_than_ten_contract_types_are_refused() {
+    let org = Org::new().await;
+    let mut body = contract_types(&[
+        "full_time",
+        "part_time",
+        "temporary",
+        "contractor",
+        "internship",
+    ]);
+    body["full_name"] = json!("Bo");
+    body["email"] = json!("bo@example.com");
+    let created = org.created(org.us_unit, body).await;
+    let path = uri(org.us_unit, &created);
+    org.patch(&path, json!({ "country_code": "DE" })).await;
+    let mut types = vec![
+        "full_time",
+        "part_time",
+        "temporary",
+        "contractor",
+        "internship",
+        "permanent",
+        "fixed_term",
+        "temporary_agency",
+        "freelance",
+    ];
+    org.patch(&path, contract_types(&types)).await;
+    org.patch(&path, json!({ "country_code": "BR" })).await;
+
+    // Ten are kept, repeats not counted.
+    types.extend(["clt", "clt"]);
+    let ten = org.patch(&path, contract_types(&types)).await;
+    types.push("pj");
+    let response = org
+        .call(&org.owner, "PATCH", &path, Some(contract_types(&types)))
+        .await;
+
+    assert_validation(
+        &response,
+        "/job_preferences/contract_types",
+        "job_preferences.contract_types_too_many",
+    );
+    assert_eq!(
+        org.get(&path).await["job_preferences"],
+        ten["job_preferences"]
+    );
+}

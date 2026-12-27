@@ -43,7 +43,7 @@ use axum::{Extension, Json};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -562,6 +562,7 @@ pub async fn request_portal_link(
     let wait = state.link_work_wait;
     // Everything that depends on the account happens after the response (decision B1).
     let tasks = state.background.clone();
+    let shutdown = state.live.shutdown_handle();
     state.background.spawn(async move {
         let Some(admission) = admit_link_work(&gate, wait).await else {
             tracing::warn!(
@@ -652,6 +653,7 @@ pub async fn request_portal_link(
                 now,
                 trace: trace.clone(),
                 audit_trace: audit_trace.clone(),
+                shutdown: shutdown.clone(),
             };
             // Its own task, so a slow database does not hold back the next candidate's email.
             tasks.spawn(record.write());
@@ -674,18 +676,24 @@ struct LinkRecord {
     now: Timestamp,
     trace: String,
     audit_trace: Option<TraceId>,
+    /// Turns `true` once the server is asked to stop.
+    shutdown: watch::Receiver<bool>,
 }
 
 impl LinkRecord {
     /// Waits for capacity however long it takes: the answer is known only here, and the row is
     /// part of the spec (one per candidate actually emailed). If this process ends first, the
     /// sweep records the outcome as unknown.
-    async fn write(self) {
+    ///
+    /// A server that is stopping does not wait to try again: after the request to stop, one
+    /// more attempt is made, and the intent is left to the sweep.
+    async fn write(mut self) {
         for attempt in 0..=LINK_RECORD_RETRIES {
             // The gate is never closed.
             let Ok(_admission) = self.gate.acquire().await else {
                 return;
             };
+            let last = attempt == LINK_RECORD_RETRIES || *self.shutdown.borrow();
             let written = if self.sent {
                 email_intents::record_link_sent(
                     &self.pool,
@@ -706,8 +714,12 @@ impl LinkRecord {
                 }
                 return;
             }
-            if attempt < LINK_RECORD_RETRIES {
-                tokio::time::sleep(Duration::from_secs(1 << attempt)).await;
+            if last {
+                break;
+            }
+            tokio::select! {
+                () = tokio::time::sleep(Duration::from_secs(1 << attempt)) => {}
+                true = async { self.shutdown.wait_for(|stop| *stop).await.is_ok() } => {}
             }
         }
         if self.sent {

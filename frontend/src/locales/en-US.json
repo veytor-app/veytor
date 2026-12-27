@@ -262,6 +262,7 @@
     "overview": "Overview",
     "jobs": "Jobs",
     "candidates": "Candidates",
+    "talentPool": "Talent pool",
     "pipeline": "Pipeline",
     "interviews": "Interviews",
     "inbox": "Inbox",
@@ -523,6 +524,11 @@
             "sexual_orientation": "Do not ask about sexual orientation.",
             "disability": "Check whether this disability question is allowed."
           }
+        },
+        "talent_search": {
+          "protected_term": "The search does not rank by words for sex or age, because ranking people by them can be discrimination.",
+          "experience_cap": "An upper limit on experience can work as an age filter.",
+          "country_without_place": "A country with no place can filter by nationality."
         }
       },
       "title": "Publication workflow",
@@ -1112,6 +1118,7 @@
         "loadFailed": "The match fit could not be loaded.",
         "evaluate": "Score again",
         "evaluateFailed": "Scoring could not be started.",
+        "evaluateUnconfirmed": "The scoring request could not be confirmed. If it arrived, the new result appears here.",
         "requested": "Scoring requested. This can take a moment.",
         "consentRequired": "The candidate has not consented to AI scoring.",
         "weight": "weight {{weight}}",
@@ -2153,13 +2160,13 @@
       },
       "archiveDialog": {
         "title": "Archive {{name}}?",
-        "description": "Archived units leave the business unit switcher and accept no new members. Their data is kept.",
+        "description": "Archived units leave the business unit switcher and accept no new members. Their career page and open jobs go offline, and people can no longer apply. Their data is kept.",
         "confirm": "Archive",
         "cancel": "Cancel"
       },
       "unarchiveDialog": {
         "title": "Unarchive {{name}}?",
-        "description": "The unit returns to the business unit switcher and can take new members again.",
+        "description": "The unit returns to the business unit switcher and can take new members again. Its open jobs and published career page are public again.",
         "confirm": "Unarchive",
         "cancel": "Cancel"
       }
@@ -2643,11 +2650,11 @@
         "confirmFailed": "The decision was not made. Try again.",
         "cancelFailed": "The proposal was not cancelled. Try again.",
         "left": "{{proposal}} is no longer waiting for your confirmation. Check the job to see its state.",
-        "cancelled": "The proposal for “{{name}}” is no longer waiting for a decision.",
+        "noLongerWaiting": "The proposal for “{{name}}” is no longer waiting for a decision.",
         "unknownGate": "This version of the app cannot show this decision, so it cannot be confirmed here. You can cancel the proposal.",
         "notReady": "This job cannot be approved yet. Complete these items on the job:",
         "refusals": {
-          "stale": "{{proposal}} is out of date: the job or the key that proposed it changed. Nothing was decided.",
+          "stale": "{{proposal}} is out of date: it was cancelled, or the job or the key that proposed it changed. Nothing was decided.",
           "expired": "{{proposal}} expired. Nothing was decided.",
           "used": "{{proposal}} was already used. Check the job to see its state.",
           "changed": "{{proposal}} could not be confirmed because the job changed. Check the job.",
@@ -2708,6 +2715,7 @@
         "confirm": "Rotate secret"
       },
       "delete": {
+        "dismiss": "Dismiss message",
         "title": "Delete this endpoint?",
         "description": "Its delivery log is deleted, and pending deliveries are never sent.",
         "confirm": "Delete"
@@ -3508,6 +3516,132 @@
         "missing": "Not shown in your resume",
         "unverified": "Not found in the resume"
       }
+    }
+  },
+  "talentPool": {
+    "description": "Describe who you are looking for. Only candidates who agreed to the talent pool and to AI scoring appear.",
+    "searchLink": "Search the talent pool",
+    "queryLabel": "Who are you looking for?",
+    "queryPlaceholder": "Senior Rust engineers within 30 miles of Austin",
+    "queryHint": "Describe skills and experience, not a person. To find someone by name, use <candidates>Candidates</candidates>.",
+    "submit": "Search",
+    "translating": "Reading your search…",
+    "searching": "Searching…",
+    "start": {
+      "title": "Search your talent pool",
+      "description": "Write what you need in plain words. You can remove any filter the search reads from it."
+    },
+    "readAs": "Your search was read as",
+    "semanticLabel": "Matched by meaning",
+    "update": "Update",
+    "clear": "Clear",
+    "removeChip": "Remove filter: {{name}}",
+    "findingSource": "(from “{{source}}”)",
+    "findingWords": "Words:",
+    "unparsed": "Not used as a filter:",
+    "notes": {
+      "contract_type_unknown": "A contract type was not recognized and was left out.",
+      "currency_unknown": "A currency was not recognized, so pay was left out.",
+      "postal_code_invalid": "A postal code was not valid, so it was left out.",
+      "radius_without_postal_code": "A distance needs a postal code, so it was left out.",
+      "radius_clamped": "The distance was changed to fit between 1 and 500.",
+      "experience_range_invalid": "The years of experience did not make a range and were left out.",
+      "number_reference_unknown": "A number could not be read and was left out."
+    },
+    "chips": {
+      "experienceRange": "{{min}} to {{max}} years",
+      "experienceMin_one": "At least {{count}} year",
+      "experienceMin_other": "At least {{count}} years",
+      "experienceMax_one": "Up to {{count}} year",
+      "experienceMax_other": "Up to {{count}} years",
+      "within": "Within {{radius}} {{unit}} of {{place}}",
+      "payUpTo": "Pay up to {{pay}}"
+    },
+    "columns": {
+      "rank": "Rank",
+      "candidate": "Candidate",
+      "position": "Latest position",
+      "experience": "Experience",
+      "distance": "Distance",
+      "skills": "Matched skills"
+    },
+    "present": "Present",
+    "years_one": "{{count}} year",
+    "years_other": "{{count}} years",
+    "noEmail": "No email",
+    "total_one": "{{count}} candidate",
+    "total_other": "{{count}} candidates",
+    "first": "First page",
+    "previous": "Previous",
+    "next": "Next",
+    "semanticUnavailable": "Semantic search is unavailable. These results match words and filters only.",
+    "empty": {
+      "title": "No candidates match",
+      "description": "Remove a filter or describe the role in other words."
+    },
+    "why": {
+      "action": "Why",
+      "semantic": "Meaning",
+      "semanticValue": "rank {{rank}}, similarity {{similarity}}/1000",
+      "text": "Words",
+      "rankValue": "rank {{rank}}",
+      "notRanked": "not ranked",
+      "pay": "Pay preference",
+      "contractType": "Contract preference",
+      "preference": {
+        "match": "matches",
+        "not_stated": "not stated"
+      }
+    },
+    "ranking": {
+      "title": "How search ranks",
+      "branches": "Candidates are ranked twice: by meaning and by matching words. Each ranking keeps the best {{depth}}.",
+      "formula": "score = sum of 1 / ({{k}} + rank)",
+      "order": "Reciprocal Rank Fusion adds the two, so a candidate high in both comes first. At most {{max}} results are shown. Filters only narrow who is ranked."
+    },
+    "lookup": {
+      "action": "Look up contact",
+      "pending": "Looking up…",
+      "empty": "No candidate in the talent pool holds this key",
+      "foundBy": {
+        "email": "Found by email",
+        "phone": "Found by phone",
+        "tax_id": "Found by tax ID",
+        "linkedin_url": "Found by LinkedIn profile"
+      }
+    },
+    "problems": {
+      "holdsKey": "The search holds contact details, so it did not run. Remove them, or look them up.",
+      "blocked": "This search did not run because it filters on a protected characteristic.",
+      "blockedRule": "Remove the marked words and search again.",
+      "postalCodeUnknown": "This postal code is not known.",
+      "translationInvalid": "The search could not be read. Write it in other words.",
+      "emptyQuery": "Describe who you are looking for.",
+      "rateLimited": "Too many searches. Try again in a moment.",
+      "rateLimitedAfter": "Too many searches. Try again in {{seconds}} s.",
+      "forbidden": "Your role does not allow this search.",
+      "failed": "The search could not be completed. Try again."
+    },
+    "membership": {
+      "title": "Talent pool",
+      "in": "In the talent pool",
+      "out": "Not in the talent pool",
+      "checking": "Checking the resume…",
+      "unknown": "The resume could not be checked.",
+      "noConsent": "Missing consent: {{purpose}}",
+      "noResume": "No parsed resume"
+    },
+    "preferences": {
+      "title": "Job preferences",
+      "pay": "Minimum desired pay",
+      "currency": "Currency",
+      "period": "Per",
+      "contractTypes": "Preferred contract types",
+      "otherCountry": "another country",
+      "save": "Save preferences",
+      "saved": "Preferences saved.",
+      "invalid": "Enter a valid amount and currency code.",
+      "failed": "The preferences could not be saved."
     }
   },
   "referrals": {

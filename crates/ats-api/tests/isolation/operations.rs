@@ -1145,11 +1145,21 @@ fn plans(
             ));
             plans
         }
+        ("post", "/v1/business-units/{business_unit_id}/talent-pool/lookup") => {
+            per_foreign("POST", "/talent-pool/lookup", Some(json!({ "key": email })))
+        }
         ("post", "/v1/business-units/{business_unit_id}/talent-pool/search") => per_foreign(
             "POST",
             "/talent-pool/search",
             Some(json!({ "semantic_text": "engineer", "filter": {} })),
         ),
+        ("post", "/v1/business-units/{business_unit_id}/talent-pool/natural-search") => {
+            per_foreign(
+                "POST",
+                "/talent-pool/natural-search",
+                Some(json!({ "query": "engineer" })),
+            )
+        }
         ("post", "/v1/business-units/{business_unit_id}/candidates") => per_foreign(
             "POST",
             "/candidates",

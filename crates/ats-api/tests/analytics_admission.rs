@@ -5,7 +5,7 @@
 mod common;
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ats_api::app::{AppState, AuthConfig, LayerConfig, router};
 use ats_core::auth::OrgRole;
@@ -69,19 +69,26 @@ impl Gate {
 
     /// Returns when `count` requests wait.
     async fn until_waiting(&self, count: usize) {
-        tokio::time::timeout(Duration::from_secs(30), async {
-            while self.places.available_permits() != PLACES - count {
-                tokio::task::yield_now().await;
-            }
+        yield_until(&format!("{count} requests never waited together"), || {
+            self.places.available_permits() == PLACES - count
         })
-        .await
-        .unwrap_or_else(|_| panic!("{count} requests never waited together"));
+        .await;
     }
 
     fn get(&self, session: &str, path: &'static str) -> JoinHandle<TestResponse> {
         let router = self.router.clone();
         let session = session.to_owned();
         tokio::spawn(async move { call(&router, "GET", path, &session, None).await })
+    }
+}
+
+/// Lets the other tasks run until `done`. It never goes idle and arms no timer, so a paused
+/// clock stays where it is, and its limit is in real time.
+async fn yield_until(failure: &str, mut done: impl FnMut() -> bool) {
+    let started = Instant::now();
+    while !done() {
+        assert!(started.elapsed() < Duration::from_secs(30), "{failure}");
+        tokio::task::yield_now().await;
     }
 }
 
@@ -156,20 +163,31 @@ async fn a_waiting_request_holds_no_pool_connection_and_is_refused_after_five_se
     let gate = Gate::on(&app, &pool);
     let _held = gate.hold_all();
 
+    // Paused before the request starts its wait, so no real time counts against it. An idle
+    // paused clock jumps to the next timer: until the wait has ended, only `yield_until`.
+    tokio::time::pause();
     let request = gate.get(&owner, DASHBOARD);
     gate.until_waiting(1).await;
-    drop(
-        tokio::time::timeout(Duration::from_secs(2), pool.acquire())
-            .await
-            .expect("the only connection is free")
-            .unwrap(),
-    );
-    tokio::time::pause();
+    // A loop, because a dropped connection goes back to the pool in a task of its own.
+    yield_until("the only connection is free", || {
+        pool.try_acquire().is_some()
+    })
+    .await;
     tokio::time::advance(Duration::from_millis(4_999)).await;
+    // A wait that ended by now woke the request: let it run, so that it shows.
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(gate.places.available_permits(), PLACES - 1, "still waiting");
     assert!(!request.is_finished());
     tokio::time::advance(Duration::from_millis(2)).await;
-    let response = request.await.unwrap();
+    // Seen before the request is awaited, which would let the clock jump to a later end.
+    yield_until("the wait never ended", || {
+        gate.places.available_permits() == PLACES
+    })
+    .await;
     tokio::time::resume();
+    let response = request.await.unwrap();
 
     assert_busy(&response);
     assert_eq!(gate.places.available_permits(), PLACES);
@@ -217,12 +235,17 @@ async fn one_organization_cannot_take_every_waiting_place() {
     assert_busy(&gate.get(&busy, DASHBOARD).await.unwrap());
     requests.push(gate.get(&quiet, DASHBOARD));
     gate.until_waiting(PLACES_PER_ORGANIZATION + 1).await;
+    // Only the quiet request runs: thirty-two dashboards could outlast the wait each began.
+    let quiet = requests.pop().unwrap();
+    for request in requests {
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+    }
+    gate.until_waiting(1).await;
     drop(held);
 
-    for request in requests {
-        let response = request.await.unwrap();
-        assert_eq!(response.status, 200, "{}", response.text);
-    }
+    let response = quiet.await.unwrap();
+    assert_eq!(response.status, 200, "{}", response.text);
     assert_eq!(gate.places.available_permits(), PLACES);
     assert_eq!(gate.admission.available_permits(), PERMITS);
 }
@@ -304,6 +327,37 @@ async fn a_refusal_that_needs_no_database_does_not_wait() {
         (
             member.as_str(),
             "/v1/analytics/drilldown?dashboard=executive",
+            400,
+        ),
+        // An unknown widget, then a bar or a measure that does not fit its widget.
+        (
+            member.as_str(),
+            "/v1/analytics/drilldown?dashboard=executive&widget=nothing&bar=applied",
+            400,
+        ),
+        (
+            member.as_str(),
+            "/v1/analytics/drilldown?dashboard=executive&widget=funnel&bar=nothing",
+            400,
+        ),
+        (
+            member.as_str(),
+            "/v1/analytics/drilldown?dashboard=executive&widget=funnel&bar=hired&measure=moved_on",
+            400,
+        ),
+        (
+            member.as_str(),
+            "/v1/analytics/drilldown?dashboard=executive&widget=funnel&bar=applied&measure=hires",
+            400,
+        ),
+        (
+            member.as_str(),
+            "/v1/analytics/drilldown?dashboard=sourcing&widget=sources&bar=nothing&measure=hires",
+            400,
+        ),
+        (
+            member.as_str(),
+            "/v1/analytics/drilldown?dashboard=jobs_funnel&widget=jobs&bar=nothing&measure=hires",
             400,
         ),
     ] {

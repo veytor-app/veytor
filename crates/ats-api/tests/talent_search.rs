@@ -8,15 +8,19 @@ mod talent_world;
 use std::sync::Arc;
 
 use ats_api::app::{AppState, AuthConfig, LayerConfig};
-use ats_core::ai::Clock;
+use ats_core::ai::{
+    Clock, EnvCredentialResolver, FakeProvider, GatewaySettings, InMemoryUsageStore, LlmGateway,
+};
 use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::BusinessUnitRole;
 use ats_core::extensions::pii::{CommunityMasker, FieldView, PiiField, PiiMasker, Viewer};
 use ats_core::ids::BusinessUnitId;
+use ats_core::llm_credentials::{CredentialsFallback, DbCredentialResolver};
 use ats_core::storage::{
     ConfiguredStore, ContentKind, DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore, ObjectKey,
     ObjectStore,
 };
+use ats_core::talent::jobs::TalentAi;
 use ats_core::testing;
 use axum::Router;
 use common::team::{Org, assert_problem, error_codes, org};
@@ -25,6 +29,40 @@ use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, Transaction};
 use talent_world::{Profile, World};
 use uuid::Uuid;
+
+/// A router on the same database that embeds the text of a search with `fake`.
+fn router_with_embeddings(app: &AuthApp, fake: Arc<FakeProvider>) -> Router {
+    let env = EnvCredentialResolver::from_lookup(|name| match name {
+        "LLM_PROVIDER" => Some("fake".to_owned()),
+        "LLM_MODEL" => Some("fake-model".to_owned()),
+        "LLM_EMBEDDING_MODEL" => Some("fake-embed".to_owned()),
+        _ => None,
+    })
+    .expect("a fake provider");
+    let credentials = Arc::new(
+        DbCredentialResolver::new(app.pool.clone(), None)
+            .with_fallback(CredentialsFallback::Env, env),
+    );
+    let gateway = LlmGateway::new(
+        GatewaySettings::default(),
+        credentials.clone(),
+        Arc::new(InMemoryUsageStore::default()),
+        app.clock.clone() as Arc<dyn Clock>,
+    )
+    .with_provider(fake)
+    .with_authorization_pool(app.pool.clone());
+    let mut state = AppState::new(app.pool.clone(), testing::digest_keys())
+        .with_clock(app.clock.clone())
+        .with_auth(AuthConfig {
+            public_origin: Some(common::ORIGIN.to_owned()),
+            ..AuthConfig::default()
+        });
+    state.talent_ai = Some(TalentAi {
+        gateway,
+        credentials,
+    });
+    ats_api::app::router(state, LayerConfig::default())
+}
 
 async fn pool_of(count: usize) -> (AuthApp, Org) {
     let app = AuthApp::new().await;
@@ -256,15 +294,20 @@ async fn only_a_user_with_the_pii_permission_may_search() {
     .await;
     assert_eq!(key.status, 201, "{}", key.text);
     let key = key.json()["key"].as_str().expect("a key").to_owned();
-    let request = axum::http::Request::post(format!(
-        "/v1/business-units/{}/talent-pool/search",
-        acme.unit.as_uuid()
-    ))
-    .header("authorization", format!("Bearer {key}"))
-    .header("content-type", "application/json")
-    .body(axum::body::Body::from(body.to_string()))
-    .expect("a request");
-    assert_problem(&common::send(&app.router, request).await, 403, "forbidden");
+    for (operation, body) in [
+        ("search", body),
+        ("natural-search", json!({ "query": "engineer" })),
+    ] {
+        let request = axum::http::Request::post(format!(
+            "/v1/business-units/{}/talent-pool/{operation}",
+            acme.unit.as_uuid()
+        ))
+        .header("authorization", format!("Bearer {key}"))
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(body.to_string()))
+        .expect("a request");
+        assert_problem(&common::send(&app.router, request).await, 403, "forbidden");
+    }
 }
 
 #[tokio::test]
@@ -323,6 +366,39 @@ async fn a_request_is_refused_for_its_fields_and_its_words() {
         assert_eq!(codes, ["talent_search.query_blocked"], "{text}");
         assert!(response.json()["errors"][0]["rule_id"].is_string());
     }
+}
+
+#[tokio::test]
+async fn a_hidden_character_does_not_pass_a_blocked_phrase_to_a_provider() {
+    let (app, acme) = pool_of(1).await;
+    let fake = Arc::new(FakeProvider::new());
+    let router = router_with_embeddings(&app, fake.clone());
+
+    for c in ['\u{1}', '\u{FFF9}', '\u{B}', '\u{C}', '\u{85}'] {
+        let hidden = format!("ma{c}le only");
+        for body in [
+            json!({ "semantic_text": hidden, "filter": {} }),
+            json!({ "semantic_text": "rust", "filter": { "skills": [{ "name": hidden }] } }),
+        ] {
+            let response = search_on(&router, &acme, body).await;
+            assert_eq!(response.status, 422, "{}", response.text);
+            assert_eq!(
+                error_codes(&response),
+                ["talent_search.query_blocked"],
+                "{c:?}"
+            );
+        }
+    }
+    assert!(fake.embed_requests().is_empty());
+
+    // The same router does reach the provider for a query it accepts.
+    search_on(
+        &router,
+        &acme,
+        json!({ "semantic_text": "rust", "filter": {} }),
+    )
+    .await;
+    assert_eq!(fake.embed_requests().len(), 1);
 }
 
 #[tokio::test]
@@ -516,6 +592,61 @@ async fn a_restricted_viewer_gets_no_contact_no_skills_and_no_distance() {
         json!(["matched_skills", "distance", "preferences"])
     );
     assert!(!response.text.contains("linkedin.com") && !response.text.contains("@acme.test"));
+}
+
+/// Hides one field and nothing else.
+#[derive(Debug)]
+struct Hides(PiiField);
+
+impl PiiMasker for Hides {
+    fn mask(
+        &self,
+        _viewer: Viewer<'_>,
+        _business_unit: BusinessUnitId,
+        field: PiiField,
+        value: &str,
+    ) -> FieldView {
+        if field == self.0 {
+            FieldView::Masked
+        } else {
+            FieldView::Visible(value.to_owned())
+        }
+    }
+}
+
+#[tokio::test]
+async fn preferences_follow_their_own_field_and_skills_and_distance_the_address() {
+    let (app, acme) = pool_of(1).await;
+    let mut tx = app.pool.begin().await.expect("begin");
+    system_access(&mut tx).await;
+    sqlx::query(
+        "UPDATE talent_profiles SET country_code = 'US', latitude = 37.78, longitude = -122.41,
+             location_source = 'candidate'",
+    )
+    .execute(&mut *tx)
+    .await
+    .expect("a place");
+    tx.commit().await.expect("commit");
+
+    for (field, withheld) in [
+        (PiiField::JobPreferences, vec!["preferences"]),
+        (PiiField::PostalAddress, vec!["matched_skills", "distance"]),
+    ] {
+        let router = app.router_with_masker(Arc::new(Hides(field)));
+
+        let response = search_on(&router, &acme, placed_body()).await;
+
+        assert_eq!(response.status, 200, "{}", response.text);
+        let justification = &response.json()["items"][0]["justification"];
+        for member in ["matched_skills", "distance", "preferences"] {
+            assert_eq!(
+                justification[member].is_null(),
+                withheld.contains(&member),
+                "{field:?} {member}: {justification}"
+            );
+        }
+        assert_eq!(justification["masked_fields"], json!(withheld), "{field:?}");
+    }
 }
 
 fn placed_body() -> Value {
@@ -715,4 +846,122 @@ async fn a_page_beside_a_bulk_move_does_not_deadlock() {
 
     assert_eq!(response.status, 200, "{}", response.text);
     assert_eq!(response.json()["total"], 2);
+}
+
+#[tokio::test]
+async fn a_word_for_sex_or_age_does_not_search() {
+    let (app, acme) = pool_of(1).await;
+
+    let ignored = search(
+        &app,
+        &acme,
+        &acme.owner_token,
+        json!({ "semantic_text": "engineer male", "filter": {} }),
+    )
+    .await;
+
+    assert_eq!(ignored.status, 200, "{}", ignored.text);
+    let finding = ignored.json()["findings"][0].clone();
+    assert_eq!(finding["code"], "talent_search.protected_term");
+    assert_eq!(finding["category"], "sex_or_gender");
+    assert_eq!(finding["pointer"], "/semantic_text");
+    assert_eq!(finding["excerpt"], "male");
+
+    let alone = search(
+        &app,
+        &acme,
+        &acme.owner_token,
+        json!({ "semantic_text": "mulheres, 2019", "filter": {} }),
+    )
+    .await;
+
+    assert_eq!(alone.status, 422, "{}", alone.text);
+    assert_eq!(
+        alone.json()["errors"][0]["code"],
+        "talent_search.query_blocked"
+    );
+
+    // A chip stays a filter: the words leave the ranked text only.
+    let chip = search(
+        &app,
+        &acme,
+        &acme.owner_token,
+        json!({ "semantic_text": "", "filter": { "skills": [{ "name": "female" }] } }),
+    )
+    .await;
+
+    assert_eq!(chip.status, 200, "{}", chip.text);
+    assert_eq!(chip.json()["total"], 0);
+}
+
+/// Two candidates of the pool, `stated` given `pay` through the API, and the IDs a search with a
+/// yearly USD ceiling returns.
+async fn found_under_a_usd_ceiling(pay: Value) -> (Uuid, Uuid, Vec<Value>) {
+    let (app, acme) = pool_of(0).await;
+    let world = World::attach(
+        app.pool.clone(),
+        acme.id,
+        acme.unit,
+        acme.owner,
+        start_time(),
+    );
+    let stated = world.profile(Profile::default()).await.as_uuid();
+    let unstated = world.profile(Profile::default()).await.as_uuid();
+    let uri = format!(
+        "/v1/business-units/{}/candidates/{stated}",
+        acme.unit.as_uuid()
+    );
+    let changed = call(
+        &app.router,
+        "PATCH",
+        &uri,
+        &acme.owner_token,
+        Some(json!({ "job_preferences": { "desired_pay": pay, "contract_types": [] } })),
+    )
+    .await;
+    assert_eq!(changed.status, 200, "{}", changed.text);
+
+    let response = search(
+        &app,
+        &acme,
+        &acme.owner_token,
+        json!({
+            "semantic_text": "engineer",
+            "filter": {
+                "compensation": { "max_cents": 10_000_000, "currency": "USD", "period": "year" },
+            },
+        }),
+    )
+    .await;
+
+    assert_eq!(response.status, 200, "{}", response.text);
+    let items = response.json()["items"].as_array().expect("items").clone();
+    (stated, unstated, items)
+}
+
+#[tokio::test]
+async fn a_stated_pay_in_another_currency_fails_the_compensation_filter() {
+    let (stated, unstated, items) =
+        found_under_a_usd_ceiling(json!({ "min_cents": 100, "currency": "EUR", "period": "year" }))
+            .await;
+
+    let ids: Vec<&Value> = items.iter().map(|item| &item["candidate"]["id"]).collect();
+    assert_eq!(ids, [&json!(unstated)], "{stated} states EUR");
+}
+
+#[tokio::test]
+async fn an_unstated_pay_passes_the_compensation_filter() {
+    let (stated, unstated, items) = found_under_a_usd_ceiling(
+        json!({ "min_cents": 9_000_000, "currency": "USD", "period": "year" }),
+    )
+    .await;
+
+    let pay_of = |id: Uuid| {
+        items
+            .iter()
+            .find(|item| item["candidate"]["id"] == json!(id))
+            .map(|item| item["justification"]["preferences"]["pay"].clone())
+    };
+    assert_eq!(pay_of(stated), Some(json!("match")));
+    assert_eq!(pay_of(unstated), Some(json!("not_stated")));
 }

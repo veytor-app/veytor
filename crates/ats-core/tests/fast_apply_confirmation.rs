@@ -42,10 +42,14 @@ const AT: &str = "2026-01-01T09:00:00Z";
 const ORIGIN: &str = "https://ats.example.test";
 const EMAIL: &str = "new@example.test";
 
+#[path = "fast_apply_confirmation/archived.rs"]
+mod archived;
 #[path = "fast_apply_confirmation/attachment.rs"]
 mod attachment;
 #[path = "fast_apply_confirmation/cutoff.rs"]
 mod cutoff;
+#[path = "fast_apply_confirmation/erasure_races.rs"]
+mod erasure_races;
 #[path = "fast_apply_confirmation/mail.rs"]
 mod mail;
 #[path = "fast_apply_confirmation/phone.rs"]

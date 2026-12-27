@@ -81,6 +81,28 @@ missing or invalid value below stops the startup.
 With storage on, `VEYTOR_DB_MAX_CONNECTIONS` (default 10) must be at least the upload limit plus
 the erasure limit plus the reserved connections (7 with their defaults), or the API does not start.
 
+#### Admission limits
+
+Each API process limits how many public uploads and submission erasures run at once. With more
+than one process, an organization can reach its cap on each of them.
+
+| Variable | Default | Value |
+| :--- | :--- | :--- |
+| `VEYTOR_UPLOAD_LIMIT` | `3` | Uploads that run at once, across all organizations. |
+| `VEYTOR_UPLOAD_LIMIT_PER_ORGANIZATION` | `1` | Uploads that one organization runs at once. |
+| `VEYTOR_ERASURE_LIMIT` | `3` | Submission erasures that run at once, across all organizations. |
+| `VEYTOR_ERASURE_LIMIT_PER_ORGANIZATION` | `1` | Submission erasures that one organization runs at once. |
+| `VEYTOR_DB_RESERVED_CONNECTIONS` | `1` | Database connections that uploads and erasures never use. |
+
+With storage on, the API does not start unless every value is positive, each limit is at least twice its
+per-organization cap plus one, and `VEYTOR_DB_MAX_CONNECTIONS` is at least the upload limit plus the
+erasure limit plus the reserved connections.
+
+A public application that finds no free upload permit waits up to 5 seconds for one. At most 8
+wait in a process, 4 of them for one organization. Past that, the answer is a retryable `503`.
+Staff resume uploads and inbound email wait the same way in places of their own: at most 4 in a
+process, 2 of them for one organization. Submission erasures answer `503` without a wait.
+
 ### Email
 
 `EMAIL_BACKEND` is `smtp` or `resend`.
@@ -364,20 +386,33 @@ profile has an embedding only when an LLM provider with embeddings is configured
 - **Backfill.** The first start of a version that changes how profiles are built rebuilds them in
   batches, once per organization.
 - **Daily repair.** At 03:30 UTC, the workers refresh the profiles that have no embedding of the
-  current provider configuration and purge those whose consent ended.
+  current provider configuration, oldest first and at most `TALENT_REPAIR_BATCH` (default 2,000)
+  for each organization, and purge those whose consent ended. The refreshes start after the
+  organization's backfill has finished.
+- **Pace.** With an embedding provider, the backfill and the repair together start at most half of
+  `LLM_RATE_PER_MINUTE` (at least 1) refreshes a minute for each organization. The rest of the
+  limit stays free for resume parsing and scoring. With the default of 60, 2,000 refreshes take
+  about 67 minutes. One repair starts no more than fit in a day at this pace. A consent change or
+  a new parsed resume is not paced.
+- **Rate limit.** A refresh that the rate limit refuses runs again after the current minute, plus
+  a random delay of up to 60 seconds.
 
 **What a search sends to the LLM provider.** When a provider with embeddings is configured, the
 text of a search is sent to it. A text with an email address, a phone number, a LinkedIn profile
-URL or a tax ID is refused first, and every other number is removed. A person's name is not
-detected: if someone types one, it is sent.
+URL or a tax ID is refused first, and every other number of two or more digits is removed. A
+person's name is not detected: if someone types one, it is sent.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `TALENT_REPAIR_BATCH` | `2000` | The most profiles one daily repair of an organization refreshes, and the most it purges. |
+| `TALENT_REPAIR_BATCH` | `2000` | The most profiles one daily repair of an organization refreshes, and the most it purges. A change of embedding configuration refreshes the pool at this daily rate (100,000 profiles take 50 days at the default), so raise it first to finish sooner. |
 | `TALENT_SEARCH_CURSOR_KEY` | required | Seals the page cursors of the talent search. Set the same value on every API instance. |
 | `TALENT_SEARCH_CURSOR_KEY_PREVIOUS` | unset | During a rotation, the old key: it opens cursors and never seals one. Remove it after one hour. |
 | `TALENT_SEARCH_STATEMENT_TIMEOUT_MS` | `5000` | The longest one search statement may run before the search answers `503`. |
 | `TALENT_AI_AUDIT_ENTRIES_PER_MINUTE_PER_ORG` | `6000` | The AI audit entries the searches of one organization may reserve in a minute, from 200 to 1000000. A search reserves its page size; over the budget it answers `429`. |
+| `TALENT_DEDICATED_INDEX_MAX_PER_ORG` | `5` | The dedicated vector indexes one organization can have. `0` registers none. |
+| `TALENT_INDEX_EXECUTOR` | `off` | `inprocess` builds and drops the indexes in the API process. Only for a single-role install. |
+| `TALENT_INDEX_EXECUTOR_POLL_SECONDS` | `30` | How often the executor looks for work, from 1 to 59. |
+| `TALENT_INDEX_DDL_DATABASE_URL` | unset | Secret. Read only by `ats-api talent-index-executor`: the login of the role that owns `talent_profile_embeddings`. |
 
 Generate the cursor key with the command of the [pipeline cursor key](#pipeline-cursor-key), and do
 not reuse that key.
@@ -424,3 +459,20 @@ Only the Enterprise build (`veytor-ee`) reads a license.
 | `VEYTOR_LICENSE_KEY` | One or more license keys, separated by commas. Unset or empty: no organization has a license. |
 
 Set it in the server's environment and restart the server. **Settings > License** shows what each organization's license allows and which keys were rejected. A rejected key never stops the server from starting. Renewal, expiry, and what the check does not stop are in the [Enterprise license guide](enterprise-license.md).
+
+## Stopping the server
+
+On `SIGTERM` (or `Ctrl-C`) the server:
+
+1. stops accepting connections, ends the live board streams, and finishes the open requests;
+2. then asks the job workers to stop. Each one finishes the jobs it is running, up to the task timeout of 15 minutes. Until the open requests have finished, the workers still start jobs;
+3. then waits for the work that requests started in the background, such as sending an email.
+
+The server sets no overall limit on this. Set the stop timeout of your service manager or container (for example `TimeoutStopSec=` in systemd or `stop_grace_period` in Docker Compose) to **at least 60 seconds**.
+
+A process that is killed earlier leaves this behind:
+
+- **A running job** is picked up again about 30 seconds after its last heartbeat, while it has attempts left. What it had already committed stays, and a call to an outside service that it had already made can be made again.
+- **A privacy portal request confirmation or resolution email** that was not yet claimed is sent by the worker later. One that was claimed and had not left is lost.
+- **A privacy portal sign-in link** is not sent again. Its send is recorded as `portal.link_send_unknown` after an hour, unless it was already recorded, and the person can ask for a new link.
+- **Another email that a request started**, such as a password reset link, is held in memory. Do not count on it being sent later.

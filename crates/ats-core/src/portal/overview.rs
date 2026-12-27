@@ -18,6 +18,7 @@ use crate::portal::{PortalPrincipal, ProofGrade, portal_path};
 use crate::privacy::ai_audit::{self, AiEvaluationSummary, EvaluationCursor, EvaluationPage};
 use crate::privacy::audit::ReceivedVia;
 use crate::privacy::consents::ConsentState;
+use crate::privacy::notice_minimums::country_min_notice_versions;
 use crate::privacy::registry::{CandidateRef, CurrentKeys};
 use crate::privacy::requests::{RequestKind, RequestStatus};
 use crate::repo;
@@ -38,6 +39,8 @@ pub(crate) struct PortalContext {
     pub unit: BusinessUnit,
     pub candidate: Candidate,
     pub profile: PrivacyProfile,
+    /// The minimum notice versions of the unit's country, as the guard reads them.
+    min_versions: BTreeMap<Purpose, u32>,
 }
 
 impl PortalContext {
@@ -67,11 +70,13 @@ impl PortalContext {
             DbError::Query("a business unit holds an unknown country code".into())
         })?;
         let profile = effective_profile(unit_country, candidate.country);
+        let min_versions = country_min_notice_versions(tx, unit_country).await?;
         Ok(Some(Self {
             organization,
             unit,
             candidate,
             profile,
+            min_versions,
         }))
     }
 
@@ -92,13 +97,9 @@ impl PortalContext {
         }
     }
 
-    /// The pack's minimum notice version for `purpose`.
+    /// The minimum notice version in force for `purpose` (ADR 0012 section 5).
     pub(crate) fn min_valid_version(&self, purpose: Purpose) -> u32 {
-        self.profile
-            .min_valid_notice_version
-            .get(&purpose)
-            .copied()
-            .unwrap_or(1)
+        self.min_versions.get(&purpose).copied().unwrap_or(1)
     }
 }
 
@@ -385,11 +386,7 @@ pub async fn overview(
         let state = ConsentState::of(
             latest.as_ref(),
             now,
-            profile
-                .min_valid_notice_version
-                .get(&purpose)
-                .copied()
-                .unwrap_or(1),
+            context.min_valid_version(purpose),
             false,
         );
         consents.insert(purpose, state);

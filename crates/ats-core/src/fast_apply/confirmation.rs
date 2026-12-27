@@ -19,8 +19,8 @@ use crate::ids::ReferralLinkId;
 
 pub mod phone;
 use crate::candidates::{self, ValidCandidate};
-use crate::country_packs::CountryCode;
-use crate::country_packs::privacy::{NoticeKind, NoticeLocale, Purpose};
+use crate::country_packs::privacy::{NoticeKind, NoticeLocale, PrivacyProfile, Purpose};
+use crate::country_packs::{CountryCode, CountryPackRegistry};
 use crate::db::DbError;
 use crate::fast_apply::codes::CONFIRMABLE_FOR;
 use crate::fast_apply::session::EmailProof;
@@ -43,6 +43,7 @@ use crate::privacy::consents::{
 use crate::queue::ResumeQueue;
 use crate::repo;
 use crate::repo::candidates::{Candidate, CreatedBy, WriteError};
+use crate::repo::jobs::Job;
 use crate::repo::phone_state;
 use crate::repo::{from_micros, micros, record_query, tenant_sql};
 use crate::resumes::hooks::Hooks;
@@ -84,6 +85,10 @@ pub enum ConfirmError {
     /// The job closed before the proof. This submission is deleted.
     #[error("the job does not accept applications")]
     JobState(JobStatus),
+    /// The job is open, but its unit was archived before the proof. This submission is deleted,
+    /// as for a job that closed.
+    #[error("the job does not accept applications")]
+    UnitArchived,
     #[error(transparent)]
     Db(#[from] DbError),
 }
@@ -222,7 +227,7 @@ SET candidate_id = $3, application_id = $4, document_id = $5, kind = $6,
     upload = jsonb_set(upload, '{object_key}', to_jsonb($10::text))
 WHERE /*tenant*/organization_id = $1 AND id = $2 AND confirmed_at IS NULL";
 
-pub(super) const GRANTED_AT: &str = "SELECT purpose FROM privacy_consents
+const GRANTED_AT: &str = "SELECT purpose FROM privacy_consents
 WHERE /*tenant*/organization_id = $1 AND candidate_id = $2 AND source = 'application_form'
   AND occurred_at >= to_timestamp($3::float8 / 1000000)
   AND occurred_at < to_timestamp($3::float8 / 1000000) + interval '1 millisecond'";
@@ -465,11 +470,11 @@ impl Confirming<'_> {
         if submission.created_at <= oldest {
             return Err(ConfirmError::NotFound.into());
         }
-        if !accepts_applications(&job) {
+        if let Some(refusal) = refusal(&mut tx, unit, &job).await? {
             tx.rollback().await?;
             self.drop_for_closed_job(&proven, id, submission.job)
                 .await?;
-            return Err(ConfirmError::JobState(job.status).into());
+            return Err(refusal.into());
         }
 
         let found = Found {
@@ -763,8 +768,7 @@ impl Confirming<'_> {
         let granted = if refused.is_some() {
             Vec::new()
         } else {
-            self.grant(tx, proven, candidate.id, submission, now)
-                .await?
+            self.grant(tx, proven, candidate, submission, now).await?
         };
         Ok(Consent { granted, refused })
     }
@@ -774,11 +778,13 @@ impl Confirming<'_> {
         &self,
         tx: &mut TenantTx,
         proven: &Proven,
-        candidate: CandidateId,
+        candidate: &Candidate,
         submission: &Submission,
         now: Timestamp,
     ) -> Result<Vec<Purpose>, ConfirmError> {
         let unit = proven.unit;
+        let residence = candidate.country;
+        let candidate = candidate.id;
         if submission.pending.is_empty()
             || repo::privacy_requests::erasure_scheduled(tx, unit, candidate).await?
         {
@@ -790,6 +796,8 @@ impl Confirming<'_> {
         let country = CountryCode::parse(&controller.country_code)
             .ok_or_else(|| DbError::Query("invalid business-unit country".into()))?;
         let profile = candidates::effective_profile(country, None);
+        let validity_months =
+            talent_pool_months(country, residence, CountryPackRegistry::privacy_profile);
         let mut granted = Vec::new();
         for pending in &submission.pending {
             let current = profile
@@ -817,11 +825,7 @@ impl Confirming<'_> {
                 },
                 source: ConsentSource::ApplicationForm,
                 evidence_message_id: Some(proven.evidence_message_id.clone()),
-                expires_at: grant_expiry(
-                    pending.purpose,
-                    occurred_at,
-                    profile.talent_pool_validity_months,
-                ),
+                expires_at: grant_expiry(pending.purpose, occurred_at, validity_months),
                 occurred_at,
             };
             repo::privacy_consents::append(tx, &record).await?;
@@ -918,6 +922,19 @@ impl Confirming<'_> {
         }
         tx.commit().await
     }
+}
+
+/// Why the job takes no application, if it takes none. Read after the job's row is shared.
+async fn refusal(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    job: &Job,
+) -> Result<Option<ConfirmError>, DbError> {
+    if !accepts_applications(job) {
+        return Ok(Some(ConfirmError::JobState(job.status)));
+    }
+    let archived = repo::business_units::is_archived(tx, unit).await?;
+    Ok(archived.then_some(ConfirmError::UnitArchived))
 }
 
 /// Writes the document of a confirmation, over the object of an identical file the candidate
@@ -1054,15 +1071,67 @@ async fn replay(
     candidate: CandidateId,
     confirmed_at: Timestamp,
 ) -> Result<Confirmation, DbError> {
+    let granted = granted_at(tx, candidate, micros(confirmed_at)).await?;
+    Ok(confirmation(confirmed_at, granted))
+}
+
+/// The purposes the confirmation at `confirmed_at` (microseconds) granted, from the ledger rows
+/// it wrote, in the order of [`Purpose::ALL`].
+pub(super) async fn granted_at(
+    tx: &mut TenantTx,
+    candidate: CandidateId,
+    confirmed_at: i64,
+) -> Result<Vec<Purpose>, DbError> {
     let names: Vec<String> = sqlx::query_scalar(&tenant_sql(GRANTED_AT))
         .bind(tx.organization_id().as_uuid())
         .bind(candidate.as_uuid())
-        .bind(micros(confirmed_at))
+        .bind(confirmed_at)
         .fetch_all(tx.conn())
         .await?;
-    let granted = Purpose::ALL
+    Ok(Purpose::ALL
         .into_iter()
         .filter(|purpose| names.iter().any(|name| name == purpose.as_str()))
-        .collect();
-    Ok(confirmation(confirmed_at, granted))
+        .collect())
+}
+
+/// The months a talent-pool grant lasts. As in the portal, the pack of the candidate's country
+/// counts too; the notices stay the unit's, which the form showed.
+fn talent_pool_months(
+    unit_country: CountryCode,
+    candidate_country: Option<CountryCode>,
+    profile: fn(CountryCode) -> PrivacyProfile,
+) -> u32 {
+    candidates::effective_profile_with(unit_country, candidate_country, profile)
+        .talent_pool_validity_months
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every pack holds 24 months today, so Brazil's is shortened here.
+    fn shorter_in_brazil(country: CountryCode) -> PrivacyProfile {
+        let mut profile = CountryPackRegistry::privacy_profile(country);
+        if country.as_str() == "BR" {
+            profile.talent_pool_validity_months = 6;
+        }
+        profile
+    }
+
+    #[test]
+    fn the_shorter_talent_pool_validity_of_unit_and_candidate_country_wins() {
+        let us = CountryCode::parse("US").unwrap();
+        let br = CountryCode::parse("BR").unwrap();
+        for (unit, candidate, months) in [
+            (us, Some(br), 6),
+            (br, Some(us), 6),
+            (us, Some(us), 24),
+            (us, None, 24),
+        ] {
+            assert_eq!(
+                talent_pool_months(unit, candidate, shorter_in_brazil),
+                months
+            );
+        }
+    }
 }

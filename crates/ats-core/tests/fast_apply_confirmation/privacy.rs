@@ -160,9 +160,13 @@ async fn an_export_lists_submissions_and_files_without_digests_or_disqualificati
 #[tokio::test]
 async fn an_export_lists_the_purposes_the_confirmation_granted() {
     let fixture = fixture().await;
-    let consent = ticked(&fixture, Purpose::AiScoring).await;
+    // Ticked, and so stored, in the reverse order of `Purpose::ALL`.
+    let ticked = vec![
+        ticked(&fixture, Purpose::TalentPool).await,
+        ticked(&fixture, Purpose::AiScoring).await,
+    ];
     let submission = fixture
-        .submit_with(EMAIL, "New Person", 'a', &[], vec![consent])
+        .submit_with(EMAIL, "New Person", 'a', &[], ticked)
         .await;
     let proof = fixture.session(submission).await;
     fixture.confirm(&proof, submission).await.unwrap();
@@ -172,11 +176,21 @@ async fn an_export_lists_the_purposes_the_confirmation_granted() {
             .await,
     );
 
+    // Without the indexes on `purpose` the rows come in the order they were stored.
+    for drop in [
+        "ALTER TABLE privacy_consents
+         DROP CONSTRAINT privacy_consents_organization_id_candidate_id_purpose_occur_key",
+        "ALTER TABLE privacy_consents
+         DROP CONSTRAINT privacy_consents_organization_id_candidate_id_purpose_id_key CASCADE",
+    ] {
+        fixture.run(drop).await;
+    }
+
     let document = fixture.export(candidate, Duration::ZERO).await.unwrap();
 
     assert_eq!(
         document["application_submissions"][0]["purposes"],
-        json!(["ai_scoring"])
+        json!(["ai_scoring", "talent_pool"])
     );
 }
 
@@ -375,4 +389,31 @@ async fn two_rows_on_one_object_are_each_decided_by_their_own_address() {
             .map_or(0, |entry| entry["count"].as_u64().unwrap());
         assert_eq!(counted, withheld, "{email} {phone}: {document}");
     }
+}
+
+#[tokio::test]
+async fn a_current_unit_notice_is_granted_to_a_candidate_who_lives_under_another_pack() {
+    let fixture = fixture().await;
+    let consent = ticked(&fixture, Purpose::TalentPool).await;
+    let submission = fixture
+        .submit_with(EMAIL, "New Person", 'a', &[], vec![consent])
+        .await;
+    fixture
+        .run(
+            "UPDATE application_submissions
+             SET submitted_contact = jsonb_set(submitted_contact, '{country_code}', '\"BR\"')",
+        )
+        .await;
+    let proof = fixture.session(submission).await;
+    fixture.confirm(&proof, submission).await.unwrap();
+
+    let country: String = fixture
+        .scalar("SELECT country_code FROM candidates WHERE email = 'new@example.test'")
+        .await;
+    assert_eq!(country, "BR");
+    let unit_country: String = fixture
+        .scalar("SELECT country_code FROM business_units LIMIT 1")
+        .await;
+    assert_ne!(unit_country, "BR");
+    assert_eq!(fixture.count("privacy_consents").await, 1);
 }

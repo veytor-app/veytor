@@ -215,7 +215,12 @@ pub async fn submit(
     if application.honeypot {
         return Ok(receipt);
     }
-    let Some(permit) = intake.admission.try_acquire(form.organization_id) else {
+    // Waits for the permit of an application ahead of it, holding no database connection.
+    let Some(permit) = intake
+        .admission
+        .acquire(form.organization_id, upload::UPLOAD_WAIT)
+        .await
+    else {
         return Err(ApplyError::Busy);
     };
 

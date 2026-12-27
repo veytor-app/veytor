@@ -8,9 +8,10 @@ import { USER_CONTENT } from "@/components/jobs/user-content";
 import { ConsentStatusBadge } from "@/components/privacy/consent-status-badge";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
-import { isApiError } from "@/lib/api-client";
+import { isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
 import { refreshActive } from "@/lib/background-reads";
 import { evaluateFit, FIT_POLL_MS, type FitEvaluation, fitKey, fitQuery, WEIGHT_KEYS } from "@/lib/matching-fit";
+import { assertOnline } from "@/lib/not-sent";
 import { pipelineKey } from "@/lib/pipeline/api";
 
 import { FitBadge, MicroBar } from "./fit-badge";
@@ -27,6 +28,8 @@ const REQUESTED_READS = 20;
 
 /** What the card shows too: a change here makes the board behind the drawer old. */
 const answerOf = (fit: FitEvaluation | undefined) => fit && `${fit.status}|${fit.reason}|${fit.score}`;
+/** What ends the wait for "Score again": another answer, or the same one evaluated again. */
+const evaluationOf = (fit: FitEvaluation | undefined) => fit && `${answerOf(fit)}|${fit.evaluated_at}`;
 
 /** The fit of one application in its drawer (spec §9 S5 AC 6). */
 export function FitBreakdown({
@@ -54,19 +57,44 @@ export function FitBreakdown({
   const latest = refused ? undefined : fit.isError ? last : (fit.data ?? last);
   if (latest !== last) setLast(latest);
   const cited = refused ? undefined : (fit.data ?? last);
-  // The answer at the time of "Score again". The request only enqueues, so the drawer reads until it changes.
+  // The evaluation at the time of "Score again". The request only enqueues, so the drawer reads until it changes.
   const [requestedFrom, setRequestedFrom] = useState<string | null>(null);
-  const awaiting = requestedFrom !== null && answer === requestedFrom;
+  const evaluation = evaluationOf(fit.data);
+  const awaiting = requestedFrom !== null && evaluation === requestedFrom;
   // Outside the effect: a board poll resets the fit, which restarts the effect but not the count.
   const requestedReads = useRef(0);
+  const awaitResult = () => {
+    requestedReads.current = 0;
+    setRequestedFrom(evaluationOf(cited) ?? null);
+    return client.invalidateQueries({ queryKey: pipelineKey(unit) });
+  };
+  // A request whose answer was lost stays unconfirmed through a later offline attempt, until a result arrives.
+  const lost = useRef<unknown>(undefined);
   const evaluate = useMutation({
-    mutationFn: () => evaluateFit(unit, applicationId),
+    mutationFn: async () => {
+      assertOnline(lost.current);
+      return evaluateFit(unit, applicationId);
+    },
     onSuccess: () => {
-      requestedReads.current = 0;
-      setRequestedFrom(answer ?? null);
-      return client.invalidateQueries({ queryKey: pipelineKey(unit) });
+      lost.current = undefined;
+      return awaitResult();
+    },
+    // A lost answer may follow a queued evaluation (ADR 0022 §4), so its result is awaited too.
+    // Not returned: the message must show while the drawer reads, not after.
+    onError: (error) => {
+      if (!isWriteOutcomeUnknown(error)) return;
+      lost.current = error;
+      void awaitResult();
     },
   });
+  const unconfirmed = isWriteOutcomeUnknown(evaluate.error);
+  const resetEvaluate = evaluate.reset;
+  useEffect(() => {
+    if (requestedFrom === null || evaluation === undefined || evaluation === requestedFrom) return;
+    setRequestedFrom(null);
+    lost.current = undefined;
+    if (unconfirmed) resetEvaluate();
+  }, [requestedFrom, evaluation, unconfirmed, resetEvaluate]);
 
   // Automatic reads go through `refreshActive`, which marks them so they never extend the session.
   // The explanation is written after the score, so it can still be pending on a scored fit.
@@ -89,7 +117,6 @@ export function FitBreakdown({
     const first = shown.current === undefined;
     shown.current = answer;
     if (first) return;
-    setRequestedFrom(null);
     for (const part of ["board", "column"]) {
       void refreshActive(client, [...pipelineKey(unit), part]).catch(() => undefined);
     }
@@ -113,7 +140,7 @@ export function FitBreakdown({
           </Button>
         ) : null}
       </div>
-      {awaiting ? (
+      {awaiting && !unconfirmed ? (
         <p role="status" className="text-muted-foreground text-sm" data-testid="application-fit-requested">
           {t("jobs.matching.breakdown.requested")}
         </p>
@@ -121,9 +148,11 @@ export function FitBreakdown({
       {evaluate.isError ? (
         <p role="alert" className="text-destructive text-sm" data-testid="application-fit-evaluate-error">
           {t(
-            isApiError(evaluate.error) && evaluate.error.type.endsWith(":consent-required")
-              ? "jobs.matching.breakdown.consentRequired"
-              : "jobs.matching.breakdown.evaluateFailed",
+            unconfirmed
+              ? "jobs.matching.breakdown.evaluateUnconfirmed"
+              : isApiError(evaluate.error) && evaluate.error.type.endsWith(":consent-required")
+                ? "jobs.matching.breakdown.consentRequired"
+                : "jobs.matching.breakdown.evaluateFailed",
           )}
         </p>
       ) : null}

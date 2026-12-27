@@ -1172,6 +1172,40 @@ async fn a_second_session_never_reaches_the_first_sessions_export() {
 }
 
 #[tokio::test]
+async fn a_staff_attempt_leaves_the_confirmed_export_to_its_candidates_session() {
+    let w = world(1).await;
+    let confirmed = w.export_waiting_for_confirmation().await;
+    w.confirm_download(&confirmed).await.next().await;
+    w.staff_download(Some(&confirmed)).await.next().await;
+
+    let other = w.other_session().await;
+    let refused = w.confirm(&other, &confirmed).await;
+    assert_eq!(refused.status, 409, "{}", refused.text);
+
+    w.confirm_download(&confirmed).await.finish().await;
+    let requests = w.requests().await;
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["status"], "completed");
+    assert_eq!(w.audited("export.generated").await, 1);
+}
+
+#[tokio::test]
+async fn an_export_staff_completed_is_redelivered_to_staff_and_not_to_the_candidate() {
+    let w = world(1).await;
+    let confirmed = w.export_waiting_for_confirmation().await;
+    w.confirm_download(&confirmed).await.next().await;
+    w.staff_download(Some(&confirmed)).await.finish().await;
+
+    let refused = w.confirm(&w.cookie, &confirmed).await;
+    assert_eq!(refused.status, 409, "{}", refused.text);
+    let again = w.staff_download(Some(&confirmed)).await;
+    assert_eq!(again.status, 200);
+    again.finish().await;
+    assert_eq!(w.audited("export.generated").await, 1);
+    assert_eq!(w.audited("export.redelivered").await, 1);
+}
+
+#[tokio::test]
 async fn an_unfinished_portal_download_is_in_no_list_or_report_and_swallows_no_filing() {
     let w = world(1).await;
     w.portal_download().await.next().await;

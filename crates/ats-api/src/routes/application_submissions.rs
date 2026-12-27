@@ -241,6 +241,7 @@ pub async fn confirm_application_submission(
             Err(ConfirmError::JobState(status)) => {
                 return Err(ApiError::JobStateConflict { status });
             }
+            Err(ConfirmError::UnitArchived) => return Err(ApiError::JobNotAccepting),
             Err(ConfirmError::Db(error)) => return Err(error.into()),
         }
     }

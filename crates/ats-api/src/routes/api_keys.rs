@@ -10,6 +10,11 @@
 //! caller's organization (`404`), the permission (`403`), validation (`422`), then the
 //! organization's invariants (`409`). Both editions accept the same key grants.
 //!
+//! Each handler records the session's activity from its result, once the operation's locks have
+//! ended: for a success, and for a refusal that came after the session was accepted, a refused
+//! body included (spec §7.1 step 4, ADR 0007 §1). An API key that calls these routes records no
+//! use (§7.7).
+//!
 //! Security events (spec §4) are logged at `info` with the event name, IDs, outcome, and
 //! `trace_id`; never the key, its secret, or its name.
 
@@ -35,11 +40,11 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::auth::DeferredSession;
+use crate::auth::{AuthContext, DeferredSession};
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
-use crate::routes::team::path_id;
+use crate::routes::team::{credential_accepted, path_id};
 
 const NAME_TAKEN: &str = "An API key that is not revoked already has this name.";
 
@@ -346,9 +351,25 @@ pub async fn create_api_key(
     State(state): State<AppState>,
     request_id: Option<Extension<RequestId>>,
     caller: DeferredSession,
-    ApiJson(request): ApiJson<CreateApiKey>,
+    request: Result<ApiJson<CreateApiKey>, ApiError>,
 ) -> Result<Response, ApiError> {
-    let ctx = &caller.0;
+    let result = async {
+        let ApiJson(request) = request?;
+        issue_key(&state, &caller.0, request, trace_id(&request_id)).await
+    }
+    .await;
+    if credential_accepted(&result) {
+        caller.extend(&state).await;
+    }
+    result
+}
+
+async fn issue_key(
+    state: &AppState,
+    ctx: &AuthContext,
+    request: CreateApiKey,
+    trace_id: &str,
+) -> Result<Response, ApiError> {
     let mut tx = ctx.tenant_tx().await?;
     let requested = RequestedGrant::resolve(&mut tx, &request.grant).await?;
     tx.commit().await?;
@@ -397,11 +418,10 @@ pub async fn create_api_key(
             api_key_id = %issued.key.id,
             grant = issued.key.grant.role.as_str(),
             business_unit_id = ?issued.key.grant.business_unit_id,
-            trace_id = trace_id(&request_id),
+            trace_id,
             "security event"
         );
     }
-    extend_after_check(&caller, &state, &result).await;
     let api_keys::Issued { key, token } =
         result.map_err(|error| write_error(error, state.lock_timeout))?;
     let mut response = (
@@ -437,12 +457,18 @@ pub async fn list_api_keys(
     State(state): State<AppState>,
     caller: DeferredSession,
 ) -> Result<Json<ApiKeyList>, ApiError> {
-    let ctx = &caller.0;
+    let result = list_keys(&caller.0).await;
+    if credential_accepted(&result) {
+        caller.extend(&state).await;
+    }
+    result
+}
+
+async fn list_keys(ctx: &AuthContext) -> Result<Json<ApiKeyList>, ApiError> {
     ctx.require(OrgPermission::ApiKeysManage)?;
     let mut tx = ctx.tenant_tx().await?;
     let keys = repo::api_keys::list(&mut tx).await?;
     tx.commit().await?;
-    caller.extend(&state).await;
     Ok(Json(ApiKeyList {
         api_keys: keys.into_iter().map(body).collect(),
     }))
@@ -472,8 +498,20 @@ pub async fn revoke_api_key(
     caller: DeferredSession,
     Path(raw_id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let ctx = &caller.0;
-    let id = ApiKeyId::from_uuid(path_id(&raw_id)?);
+    let result = revoke_key(&state, &caller.0, &raw_id, trace_id(&request_id)).await;
+    if credential_accepted(&result) {
+        caller.extend(&state).await;
+    }
+    result
+}
+
+async fn revoke_key(
+    state: &AppState,
+    ctx: &AuthContext,
+    raw_id: &str,
+    trace_id: &str,
+) -> Result<StatusCode, ApiError> {
+    let id = ApiKeyId::from_uuid(path_id(raw_id)?);
     let mut tx = ctx.tenant_tx().await?;
     repo::api_keys::get(&mut tx, id)
         .await?
@@ -499,33 +537,11 @@ pub async fn revoke_api_key(
             organization_id = %ctx.organization_id,
             user_id = %session.user_id(),
             api_key_id = %id,
-            trace_id = trace_id(&request_id),
+            trace_id,
             "security event"
         );
     }
-    extend_after_check(&caller, &state, &result).await;
     result
         .map(|_| StatusCode::NO_CONTENT)
         .map_err(|error| write_error(error, state.lock_timeout))
-}
-
-/// Domain refusals after the guarded check may still have accepted a live session.
-async fn extend_after_check<T: Sync>(
-    caller: &DeferredSession,
-    state: &AppState,
-    result: &Result<T, KeyWriteError>,
-) {
-    match result {
-        Ok(_)
-        | Err(
-            KeyWriteError::Forbidden
-            | KeyWriteError::NotFound
-            | KeyWriteError::UnsupportedGrant
-            | KeyWriteError::ArchivedUnit
-            | KeyWriteError::ExpiryPassed
-            | KeyWriteError::NameTaken
-            | KeyWriteError::RelayTaken,
-        ) => caller.extend(state).await,
-        Err(KeyWriteError::Unauthenticated | KeyWriteError::Db(_)) => {}
-    }
 }

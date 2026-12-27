@@ -19,8 +19,9 @@ pub(crate) use tenancy::record_query;
 pub(crate) use tenancy::with_query_trace;
 pub use tenancy::{
     CountingPasswords, TenantDigest, anonymize_candidate, any_organization, backend_pid,
-    count_rows, create_business_unit, create_organization, create_organization_with_id,
-    execute_plain, guarded_tenant_tx, insert_candidate, insert_invitation, insert_membership,
+    cosine_distance, count_rows, create_business_unit, create_organization,
+    create_organization_with_id, current_setting, execute_plain, force_custom_plan,
+    guarded_tenant_tx, insert_candidate, insert_invitation, insert_membership,
     insert_password_reset, insert_phone_portal_session, insert_portal_session, insert_session,
     insert_user, password_hash, recorded_queries, remove_explicit_tenant_filter,
     set_business_unit_state, set_user_status, snapshot, system_execute, system_scalar,

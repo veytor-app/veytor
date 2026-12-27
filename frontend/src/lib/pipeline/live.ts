@@ -66,8 +66,8 @@ export function eventsUrl(unit: string, job: string, after?: string): string {
  * applications, with the active search and filter), refetches the whole board and every loaded
  * column page on `resync`, holds events that arrive during a drag until it ends, polls every 15
  * seconds while the board is not live, and marks every read it starts as a background read so it
- * never extends the session's idle timeout. A stored score records no event, so while a loaded card
- * is Pending a visible tab also reads the cards every 30 seconds.
+ * never extends the session's idle timeout. Not every stored score records an event (spec §7.10), so
+ * while a loaded card is Pending a visible tab also reads the cards every 30 seconds.
  *
  * The client never renders an event: it only refetches through the normal API, so the server
  * decides what each viewer sees.

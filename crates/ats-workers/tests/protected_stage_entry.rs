@@ -580,6 +580,17 @@ async fn a_restricted_serving_login_enqueues_delivers_and_recovers_stage_entry_w
             expected_revision: 0,
         });
     }
+    let task_transitions = |owner: PgPool| async move {
+        sqlx::query_scalar::<_, Uuid>(
+            "SELECT (input->'step_input'->>'transition_id')::uuid FROM underway.task
+             WHERE task_queue_name = 'pipeline.stage_entry' ORDER BY 1",
+        )
+        .fetch_all(&owner)
+        .await
+        .unwrap()
+    };
+    let mut expected = task_transitions(owner.clone()).await;
+    let moved: Vec<_> = items.iter().map(|item| item.application).collect();
     let mut tx = testing::tenant_tx(&serving, organization).await;
     applications::move_stage(
         &mut tx,
@@ -600,6 +611,22 @@ async fn a_restricted_serving_login_enqueues_delivers_and_recovers_stage_entry_w
     tx.commit().await.unwrap();
     // One task of the first move, one of each intake, and one of each moved application.
     assert_eq!(tasks(owner.clone()).await, 5);
+    // The bulk move's two new tasks name its own transitions, one for each application.
+    let mut tx = testing::tenant_tx(&owner, organization).await;
+    for application in moved {
+        let entered: Vec<_> =
+            repo::applications::history(&mut tx, unit, job, application.as_uuid())
+                .await
+                .unwrap()
+                .into_iter()
+                .filter(|transition| transition.to_stage_id == target.as_uuid())
+                .collect();
+        assert_eq!(entered.len(), 1);
+        expected.push(entered[0].id.as_uuid());
+    }
+    tx.commit().await.unwrap();
+    expected.sort();
+    assert_eq!(task_transitions(owner.clone()).await, expected);
     serving.close().await;
     owner.close().await;
 }

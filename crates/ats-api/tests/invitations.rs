@@ -873,3 +873,38 @@ async fn a_malformed_invitation_id_is_not_found() {
         assert_problem(&response, 404, "not-found");
     }
 }
+
+#[test]
+fn the_proxy_url_keeps_the_query_string_and_drops_the_server() {
+    assert_eq!(
+        common::team::through_url(
+            "postgres://u:p@db.test:6432/app?host=/run/pg&application_name=ats&port=1",
+            5000,
+        ),
+        "postgres://u:p@127.0.0.1:5000/app?application_name=ats"
+    );
+    assert_eq!(
+        common::team::through_url("postgres://localhost/app?host=/run/pg", 5000),
+        "postgres://127.0.0.1:5000/app"
+    );
+}
+
+/// The body of a resend is optional, but one that is sent has to be JSON.
+#[tokio::test]
+async fn a_resend_with_a_body_that_is_not_json_is_malformed() {
+    let (app, _) = recording_app().await;
+    let acme = org(&app, "acme").await;
+    let (mut parts, _) = common::session_request(
+        "POST",
+        &format!("/v1/invitations/{}/resend", uuid::Uuid::nil()),
+        Some(&acme.owner_token),
+        None,
+    )
+    .into_parts();
+    parts
+        .headers
+        .insert("content-type", "application/json".parse().unwrap());
+    let request = Request::from_parts(parts, Body::from("{"));
+    let response = common::send(&app.router, request).await;
+    assert_problem(&response, 400, "malformed-request");
+}

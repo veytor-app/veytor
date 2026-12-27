@@ -49,7 +49,11 @@ use crate::routes::{
                        (`application/problem+json`).",
         license(name = "AGPL-3.0-only", identifier = "AGPL-3.0-only"),
     ),
-    components(schemas(ProblemDetails, job_workflow::WithdrawRequest)),
+    components(schemas(
+        ProblemDetails,
+        job_workflow::WithdrawRequest,
+        invitations::ResendInvitation
+    )),
     tags(
         (name = "health", description = "Liveness and readiness probes."),
         (name = "meta", description = "The API's own description."),
@@ -83,6 +87,8 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(openapi_json))
         .routes(routes!(files::download_file))
         .routes(routes!(talent_pool::search_talent_pool))
+        .routes(routes!(talent_pool::lookup_talent_by_key))
+        .routes(routes!(talent_pool::search_talent_pool_in_plain_words))
         .routes(routes!(auth::create_session))
         .routes(routes!(auth::delete_current_session))
         .routes(routes!(auth::get_me))

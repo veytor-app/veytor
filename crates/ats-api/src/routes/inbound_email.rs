@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use ats_core::auth::permissions::UnitPermission;
+use ats_core::fast_apply::upload::UPLOAD_WAIT;
 use ats_core::fast_apply::upload::{self, Staged, Upload, UploadError};
 use ats_core::ids::{BusinessUnitId, CandidateId, JobId};
 use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, Subject, TraceId};
@@ -330,7 +331,8 @@ pub async fn receive_inbound_email(
     // Before the body is read into memory.
     let Some(permit) = state
         .upload_admission
-        .try_acquire(poster.ctx.organization_id)
+        .acquire_staff(poster.ctx.organization_id, UPLOAD_WAIT)
+        .await
     else {
         return Err(ApiError::service_unavailable("the upload limit is full"));
     };

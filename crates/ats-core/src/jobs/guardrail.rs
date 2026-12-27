@@ -288,48 +288,41 @@ fn phrase_findings(
     sets: &[&PackJobRules],
 ) -> Vec<Finding> {
     let (pointer, text) = (field.pointer.as_str(), field.text);
-    let words = matcher::words(text);
-    // (start word, end word exclusive, rule)
-    let mut matches: Vec<(usize, usize, JobRule)> = Vec::new();
-    for (at, word) in words.iter().enumerate() {
-        for set in sets {
-            for phrase in set.phrases_starting_with(language, &word.text) {
-                if let Some(rule) = find_rule(sets, phrase.rule_id)
-                    && rule.scope.applies_to(field.kind)
-                    && matcher::matches_at(&phrase.tokens, &words, at)
-                {
-                    // `{end}` matches no word, so it is not part of the matched run.
-                    matches.push((at, at + matcher::word_token_count(&phrase.tokens), rule));
+    // (rule, where in `text`)
+    let mut matches: Vec<(JobRule, std::ops::Range<usize>, TextMatch)> = Vec::new();
+    for words in matcher::readings(text) {
+        for (at, word) in words.iter().enumerate() {
+            for set in sets {
+                for phrase in set.phrases_starting_with(language, &word.text) {
+                    if let Some(rule) = find_rule(sets, phrase.rule_id)
+                        && rule.scope.applies_to(field.kind)
+                        && matcher::matches_at(&phrase.tokens, &words, at)
+                    {
+                        // `{end}` matches no word, so it is not part of the matched run.
+                        let last = &words[at + matcher::word_token_count(&phrase.tokens) - 1];
+                        let bytes = word.start_byte..last.end_byte;
+                        let place = TextMatch {
+                            start: word.start_utf16,
+                            end: last.end_utf16,
+                            excerpt: text[bytes.clone()].to_owned(),
+                        };
+                        matches.push((rule, bytes, place));
+                    }
                 }
             }
         }
     }
     matches.sort_by(|a, b| {
-        (a.2.id, a.0, std::cmp::Reverse(a.1)).cmp(&(b.2.id, b.0, std::cmp::Reverse(b.1)))
+        (a.0.id, a.1.start, std::cmp::Reverse(a.1.end)).cmp(&(
+            b.0.id,
+            b.1.start,
+            std::cmp::Reverse(b.1.end),
+        ))
     });
-    let mut kept: Vec<(usize, usize, JobRule)> = Vec::new();
-    for m in matches {
-        let overlaps = kept
-            .last()
-            .is_some_and(|last| last.2.id == m.2.id && m.0 < last.1);
-        if !overlaps {
-            kept.push(m);
-        }
-    }
-    let mut findings: Vec<Finding> = kept
+    matches.dedup_by(|next, kept| next.0.id == kept.0.id && next.1.start < kept.1.end);
+    let mut findings: Vec<Finding> = matches
         .into_iter()
-        .map(|(first, last, rule)| {
-            let (first, last) = (&words[first], &words[last - 1]);
-            finding(
-                rule,
-                pointer.to_owned(),
-                Some(TextMatch {
-                    start: first.start_utf16,
-                    end: last.end_utf16,
-                    excerpt: text[first.start_byte..last.end_byte].to_owned(),
-                }),
-            )
-        })
+        .map(|(rule, _, place)| finding(rule, pointer.to_owned(), Some(place)))
         .collect();
     findings.sort_by(|a, b| {
         let start = |f: &Finding| f.text.as_ref().map_or(0, |t| t.start);

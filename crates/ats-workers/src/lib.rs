@@ -11,6 +11,7 @@
 pub mod extraction;
 pub mod fast_apply_jobs;
 pub mod offers;
+pub mod queue_upkeep;
 pub mod resume_jobs;
 pub mod screening;
 pub mod stage_entry;
@@ -35,6 +36,7 @@ use ats_core::privacy::jobs::{
 };
 use ats_core::privacy::notice::Dispatcher;
 use ats_core::repo::object_deletions::DueClock;
+use ats_core::resumes::location::AddressBackoff;
 use ats_core::storage::ObjectStore;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -89,6 +91,10 @@ pub enum PurgeExpiredFailed {
          purging expired sessions and login throttling windows failed"
     )]
     Both,
+    #[error("purging expired applications and confirmation records failed")]
+    Applications,
+    #[error("{0}; purging expired applications and confirmation records failed")]
+    PurgeAndApplications(Box<PurgeExpiredFailed>),
 }
 
 /// System scope: deletes the LLM rate windows before the current UTC minute
@@ -102,14 +108,20 @@ pub async fn purge_expired(pool: &PgPool, clock: &dyn Clock) -> Result<(), Purge
         .purge_expired_rate_windows(now)
         .await
         .is_ok();
-    let auth = ats_core::auth::cleanup::purge_expired(pool, now)
-        .await
-        .is_ok();
+    let (auth, applications) = match ats_core::auth::cleanup::purge_expired(pool, now).await {
+        Ok(_) => (true, true),
+        Err(failed) => (!failed.others, !failed.applications),
+    };
     let purges = match (rate_windows, auth) {
         (true, true) => Ok(()),
         (false, true) => Err(PurgeExpiredFailed::RateWindows),
         (true, false) => Err(PurgeExpiredFailed::AuthExpiry),
         (false, false) => Err(PurgeExpiredFailed::Both),
+    };
+    let purges = match (purges, applications) {
+        (purges, true) => purges,
+        (Ok(()), false) => Err(PurgeExpiredFailed::Applications),
+        (Err(error), false) => Err(PurgeExpiredFailed::PurgeAndApplications(Box::new(error))),
     };
     match PgUsageStore::new(pool.clone())
         .recover_abandoned_architect()
@@ -246,13 +258,18 @@ pub async fn sweep_pipeline_events_job(
                     sender: notices.sender.as_ref(),
                     public_origin: &notices.public_origin,
                 });
-                email_intents::sweep(&pool, confirmations.as_ref(), clock.now())
-                    .await
-                    .map_err(|_| {
-                        underway::task::Error::Retryable(
-                            "settling portal email intents failed".to_owned(),
-                        )
-                    })?;
+                email_intents::sweep(
+                    &pool,
+                    confirmations.as_ref(),
+                    clock.as_ref(),
+                    email_intents::SWEEP_SENDS_FOR,
+                )
+                .await
+                .map_err(|_| {
+                    underway::task::Error::Retryable(
+                        "settling portal email intents failed".to_owned(),
+                    )
+                })?;
                 To::done()
             }
         })
@@ -284,16 +301,22 @@ pub type RecordAddressesJob = Job<RecordAddresses, ()>;
 pub async fn record_addresses_job(
     pool: PgPool,
     keys: DigestKeys,
+    clock: Arc<dyn Clock>,
 ) -> Result<RecordAddressesJob, WorkerError> {
     let record_pool = pool.clone();
+    // The candidates that keep failing, remembered from one run to the next.
+    let backoff = Arc::new(tokio::sync::Mutex::new(AddressBackoff::default()));
     Ok(Job::builder()
         .step(move |_cx, RecordAddresses {}| {
             let (pool, keys) = (record_pool.clone(), keys.clone());
+            let (backoff, clock) = (backoff.clone(), clock.clone());
             async move {
                 ats_core::resumes::location::record_unchecked_addresses(
                     &pool,
                     &keys,
                     RECORD_ADDRESSES_BATCH,
+                    &mut *backoff.lock().await,
+                    clock.now(),
                 )
                 .await
                 .map_err(|_| {
@@ -417,10 +440,10 @@ impl WorkerSettings {
 }
 
 /// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
-pub const JOB_WORKERS: u32 = 41;
+pub const JOB_WORKERS: u32 = 43;
 
 /// The jobs that also have a schedule, and so a running scheduler.
-pub const SCHEDULERS: u32 = 17;
+pub const SCHEDULERS: u32 = 19;
 
 /// The connections the started jobs hold while idle: one notification listener per job's
 /// worker, and an advisory lock and a listener per scheduler.
@@ -445,11 +468,12 @@ const TALENT_CONNECTIONS: u32 = 2 * talent_jobs::REFRESH_CONCURRENCY as u32;
 pub const POOL_CONNECTIONS: u32 = IDLE_CONNECTIONS
     + ats_core::config::DatabaseSettings::DEFAULT_MAX_CONNECTIONS
     + FIT_CONNECTIONS
-    + TALENT_CONNECTIONS;
+    + TALENT_CONNECTIONS
+    + webhooks::CONNECTIONS;
 
 // A running resume task holds two connections of the workers' pool. Some of the spare ones stay
-// for the other jobs. The fit jobs and the talent refreshes have their own
-// shares above.
+// for the other jobs. The fit jobs, the talent refreshes and the webhook
+// attempts have their own shares above.
 const _: () = assert!(
     2 * (resume_jobs::PARSE_CONCURRENCY + resume_jobs::PURGE_CONCURRENCY)
         < ats_core::config::DatabaseSettings::DEFAULT_MAX_CONNECTIONS as usize
@@ -577,13 +601,24 @@ impl Workers {
         pipeline_counts_fold
             .schedule(&fold_schedule, &FoldPipelineCounts {})
             .await?;
-        let record_addresses =
-            record_addresses_job(pool.clone(), settings.digest_keys.clone()).await?;
+        let record_addresses = record_addresses_job(
+            pool.clone(),
+            settings.digest_keys.clone(),
+            settings.clock.clone(),
+        )
+        .await?;
         let record_schedule: ZonedSchedule = RECORD_ADDRESSES_SCHEDULE
             .parse()
             .map_err(|_| WorkerError::Schedule)?;
         record_addresses
             .schedule(&record_schedule, &RecordAddresses {})
+            .await?;
+        let queue_upkeep = queue_upkeep::queue_upkeep_job(pool.clone()).await?;
+        let upkeep_schedule: ZonedSchedule = queue_upkeep::QUEUE_UPKEEP_SCHEDULE
+            .parse()
+            .map_err(|_| WorkerError::Schedule)?;
+        queue_upkeep
+            .schedule(&upkeep_schedule, &queue_upkeep::UpkeepQueue {})
             .await?;
         let delete_objects =
             privacy_jobs::delete_objects_job(pool.clone(), settings.storage.clone()).await?;
@@ -752,6 +787,7 @@ impl Workers {
             .await?;
         }
         supervisor.add(NOOP_JOB, &noop);
+        supervisor.add(queue_upkeep::QUEUE_UPKEEP_JOB, &queue_upkeep);
         supervisor.add(PURGE_RATE_WINDOWS_JOB, &purge_rate_windows);
         supervisor.add(DELETE_OBJECTS_JOB, &delete_objects);
         supervisor.add(SWEEP_ORGANIZATION_JOB, &sweep_organization);

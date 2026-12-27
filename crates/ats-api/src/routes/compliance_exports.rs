@@ -112,7 +112,7 @@ fn period(body: &ComplianceExportBody) -> Result<(Timestamp, Timestamp), Vec<Fie
             content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds until the limit resets.")),
         ),
-        (status = 503, description = "Service Unavailable: export admission or spool storage is unavailable. Retry later or request a smaller export.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable, in one of two cases that `detail` tells apart. Export storage is not configured on this server: only an operator can fix it. Or export admission or spool storage is unavailable: retry later or request a smaller export.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn create_compliance_export(
@@ -216,6 +216,7 @@ fn export_error(error: ComplianceError) -> ApiError {
         ComplianceError::Database(error) => error.into(),
         ComplianceError::Serialization(error) => ApiError::internal(error),
         ComplianceError::Write(error) => ApiError::internal(error),
+        ComplianceError::NotConfigured => ApiError::ComplianceExportNotConfigured,
         ComplianceError::Capacity => ApiError::service_unavailable(error),
     }
 }

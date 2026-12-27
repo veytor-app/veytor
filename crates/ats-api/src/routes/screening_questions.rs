@@ -33,7 +33,7 @@ use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
 use crate::routes::jobs::ComplianceBody;
-use crate::routes::team::credential_accepted;
+use crate::routes::team::{credential_accepted, end_guarded};
 
 /// What a good answer contains.
 #[derive(Debug, Serialize, ToSchema)]
@@ -244,16 +244,20 @@ pub async fn put_screening_questions(
     request_id: Option<Extension<RequestId>>,
     scope: DeferredBusinessUnitScope,
     Path((_, raw_id)): Path<(String, String)>,
-    ApiJson(request): ApiJson<PutScreeningQuestions>,
+    request: Result<ApiJson<PutScreeningQuestions>, ApiError>,
 ) -> Result<Json<ScreeningQuestionSetBody>, ApiError> {
-    let result = save_screening_questions(
-        &state,
-        request_id,
-        &scope.deferred.0,
-        scope.business_unit.id,
-        &raw_id,
-        request,
-    )
+    let result = async {
+        let ApiJson(request) = request?;
+        save_screening_questions(
+            &state,
+            request_id,
+            &scope.deferred.0,
+            scope.business_unit.id,
+            &raw_id,
+            request,
+        )
+        .await
+    }
     .await;
     if credential_accepted(&result) || matches!(result, Err(ApiError::JobStateConflict { .. })) {
         scope.deferred.record_accepted(&state).await;
@@ -308,63 +312,67 @@ async fn save_screening_questions(
         },
     };
     let mut tx = ctx.guarded_tx(state.lock_timeout).await?;
-    repo::organizations::lock(&mut tx)
-        .await
-        .map_err(|e| guard_error(e.into(), state))?;
-    // Every change to a job's data locks the job's row first (ADR 0005 §1).
-    let job = repo::jobs::get_for_update(&mut tx, unit, id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    let checked = guard::recheck(&mut tx, caller, state.clock.as_ref())
-        .await
-        .map_err(|e| guard_error(e, state))?;
-    let current_unit = repo::business_units::get(&mut tx, unit).await?;
-    scope::resolve(&checked.permissions, current_unit)?;
-    checked
-        .permissions
-        .require_in(unit, UnitPermission::JobsManage)?;
-    if matches!(job.status, JobStatus::Closed | JobStatus::Filled) {
-        return Err(ApiError::JobStateConflict { status: job.status });
-    }
-    let findings = screening::check(
-        &questions,
-        job.content.language,
-        job.content.location.country,
-    );
-    if screening::blocks(&findings) {
-        return Err(ApiError::Validation(
-            findings
-                .iter()
-                .filter(|f| f.severity == Severity::Block)
-                .map(|f| {
-                    FieldError::with_code(
-                        f.pointer.clone(),
-                        f.code(),
-                        "This text asks about, or rewards, a characteristic the law protects.",
-                    )
-                })
-                .collect(),
-        ));
-    }
-    let set = repo::screening_question_sets::save(&mut tx, unit, id, &questions, checked.now)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    repo::audit_logs::append(
-        &mut tx,
-        &NewAuditEntry {
-            business_unit_id: Some(unit),
-            actor: ctx.actor(),
-            subject: Subject::Job(id),
-            event: AuditEvent::ScreeningQuestionsUpdated {
-                job_id: id,
-                questions: questions.len() as u64,
+    let outcome = async {
+        repo::organizations::lock(&mut tx)
+            .await
+            .map_err(|e| guard_error(e.into(), state))?;
+        // Every change to a job's data locks the job's row first (ADR 0005 §1).
+        let job = repo::jobs::get_for_update(&mut tx, unit, id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        let checked = guard::recheck(&mut tx, caller, state.clock.as_ref())
+            .await
+            .map_err(|e| guard_error(e, state))?;
+        let current_unit = repo::business_units::get(&mut tx, unit).await?;
+        scope::resolve(&checked.permissions, current_unit)?;
+        checked
+            .permissions
+            .require_in(unit, UnitPermission::JobsManage)?;
+        if matches!(job.status, JobStatus::Closed | JobStatus::Filled) {
+            return Err(ApiError::JobStateConflict { status: job.status });
+        }
+        let findings = screening::check(
+            &questions,
+            job.content.language,
+            job.content.location.country,
+        );
+        if screening::blocks(&findings) {
+            return Err(ApiError::Validation(
+                findings
+                    .iter()
+                    .filter(|f| f.severity == Severity::Block)
+                    .map(|f| {
+                        FieldError::with_code(
+                            f.pointer.clone(),
+                            f.code(),
+                            "This text asks about, or rewards, a characteristic the law protects.",
+                        )
+                    })
+                    .collect(),
+            ));
+        }
+        let set = repo::screening_question_sets::save(&mut tx, unit, id, &questions, checked.now)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        repo::audit_logs::append(
+            &mut tx,
+            &NewAuditEntry {
+                business_unit_id: Some(unit),
+                actor: ctx.actor(),
+                subject: Subject::Job(id),
+                event: AuditEvent::ScreeningQuestionsUpdated {
+                    job_id: id,
+                    questions: questions.len() as u64,
+                },
+                trace_id: TraceId::parse(trace_id(&request_id)),
+                occurred_at: checked.now,
             },
-            trace_id: TraceId::parse(trace_id(&request_id)),
-            occurred_at: checked.now,
-        },
-    )
-    .await?;
-    tx.commit().await?;
+        )
+        .await?;
+        Ok::<_, ApiError>((set, findings))
+    }
+    .await;
+    let (set, findings) = end_guarded(tx, outcome, state.lock_timeout).await?;
     tracing::info!(
         event = "screening.questions_updated",
         outcome = "success",

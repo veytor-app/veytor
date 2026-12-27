@@ -327,6 +327,10 @@ pub enum ApiError {
     /// is not a draft (job requisitions spec §4). `detail` names the status.
     #[error("job state conflict")]
     JobStateConflict { status: ats_core::jobs::JobStatus },
+    /// A confirmation for a job that takes no application while its status says it could: its
+    /// unit is archived, which nothing public says.
+    #[error("job state conflict")]
+    JobNotAccepting,
     /// A confirmation that would add a sixth submission to an application.
     #[error("submission cap")]
     SubmissionCap,
@@ -381,6 +385,10 @@ pub enum ApiError {
     /// rounded up, at least one.
     #[error("lock timeout")]
     LockTimeout { retry_after: Duration },
+    /// The server has no volume for compliance export packs. A `service-unavailable` with its
+    /// own detail, as a retry cannot succeed until an operator configures it.
+    #[error("compliance export storage not configured")]
+    ComplianceExportNotConfigured,
     /// A dependency (such as the database) is temporarily unavailable.
     #[error("service unavailable")]
     ServiceUnavailable(#[source] BoxError),
@@ -484,6 +492,7 @@ impl ApiError {
             Self::RecentSignInRequired => &RECENT_SIGN_IN_REQUIRED,
             Self::SubmissionCap => &SUBMISSION_CAP,
             Self::JobStateConflict { .. }
+            | Self::JobNotAccepting
             | Self::JobTransitionConflict { .. }
             | Self::OpeningStateConflict { .. } => &JOB_STATE_CONFLICT,
             Self::SelfApprovalNotAllowed | Self::OfferSelfApproval => &SELF_APPROVAL_NOT_ALLOWED,
@@ -506,7 +515,9 @@ impl ApiError {
             Self::EncryptionNotConfigured => &ENCRYPTION_NOT_CONFIGURED,
             Self::WebhookUrlRejected { .. } => &WEBHOOK_URL_REJECTED,
             Self::WebhookLimit | Self::WebhookEndpointDisabled => &CONFLICT,
-            Self::ServiceUnavailable(_) | Self::LockTimeout { .. } => &SERVICE_UNAVAILABLE,
+            Self::ServiceUnavailable(_)
+            | Self::LockTimeout { .. }
+            | Self::ComplianceExportNotConfigured => &SERVICE_UNAVAILABLE,
             Self::PortalLinkConsumed(_) => &PORTAL_LINK_CONSUMED,
             Self::OutcomeUnknown(_) => &OUTCOME_UNKNOWN,
             Self::UpstreamFailed(_) => &UPSTREAM_FAILED,
@@ -525,6 +536,7 @@ impl ApiError {
             Self::OfferHoldsOpening => "An offer holds the opening. Withdraw the offer first.",
             Self::OfferNamesOpening => "An offer names the opening, so it cannot be removed.",
             Self::JobStateConflict { status } => job_state_detail(*status),
+            Self::JobNotAccepting => "The job does not accept applications.",
             Self::ResumeTooLarge => "A resume file can be at most 10 MiB.",
             Self::JobTransitionConflict { status } => job_transition_detail(*status),
             Self::OpeningStateConflict { status } => opening_state_detail(*status),
@@ -538,6 +550,9 @@ impl ApiError {
             },
             Self::McpKeyLimit => "You already have 5 live MCP keys. Revoke one first.",
             Self::WebhookEndpointDisabled => "The webhook endpoint is disabled.",
+            Self::ComplianceExportNotConfigured => {
+                "Compliance export storage is not configured on this server."
+            }
             _ => self.kind().detail,
         }
     }

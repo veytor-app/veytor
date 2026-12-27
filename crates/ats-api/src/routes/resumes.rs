@@ -8,6 +8,7 @@ use std::sync::Arc;
 use ats_core::auth::permissions::UnitPermission;
 use ats_core::fast_apply::apply::{self, clean_file_name};
 use ats_core::fast_apply::form::MAX_RESUME_BYTES;
+use ats_core::fast_apply::upload::UPLOAD_WAIT;
 use ats_core::fast_apply::upload::{self, Upload, UploadError};
 use ats_core::ids::{ApplicationId, BusinessUnitId, CandidateId};
 use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, Subject, TraceId};
@@ -235,7 +236,11 @@ pub async fn upload_candidate_document(
     tx.commit().await?;
 
     let organization = scope.ctx.organization_id;
-    let Some(permit) = state.upload_admission.try_acquire(organization) else {
+    let Some(permit) = state
+        .upload_admission
+        .acquire_staff(organization, UPLOAD_WAIT)
+        .await
+    else {
         return Err(ApiError::service_unavailable("the upload limit is full"));
     };
     let pool = state.pool.clone();

@@ -30,6 +30,7 @@ use crate::resumes::hooks::eligible_documents;
 use crate::resumes::profile::{Month, experience_months};
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
+use super::hnsw::{self, IndexPolicy};
 use super::queue::{
     self, BACKFILL_QUEUE, BackfillInput, MAINTAIN_QUEUE, MaintainInput, PurgeTalentInput,
     REFRESH_QUEUE, RefreshInput,
@@ -43,9 +44,12 @@ pub const INDEX_VERSION: i16 = 1;
 /// The refreshes of one candidate that may discard their result before the chain ends and leaves
 /// the candidate to the repair sweep.
 const MAX_DISCARDS: u8 = 3;
-/// The candidates one backfill batch enqueues, and the pause before the next one.
+/// The candidates one backfill batch enqueues, and the shortest pause before the next one.
 pub const BACKFILL_BATCH: i64 = 200;
 pub const BACKFILL_DELAY: Duration = Duration::from_secs(30);
+/// The most a refresh the rate limit refused waits beyond `retry_after`, at random, so refused
+/// refreshes do not all come back in the same second.
+const RATE_RETRY_JITTER: Duration = Duration::from_secs(60);
 /// A backfill that enqueued nothing for this long has lost its task and is started again.
 const BACKFILL_STALE: Duration = Duration::from_secs(24 * 3600);
 /// How long a provider call may take before another refresh may make it again.
@@ -98,6 +102,8 @@ pub struct TalentJobs {
     pub clock: Arc<dyn Clock>,
     pub lock_timeout: Duration,
     pub repair_batch: u32,
+    /// Which scopes get a dedicated vector index.
+    pub index_policy: IndexPolicy,
 }
 
 /// The active grants of both purposes.
@@ -256,6 +262,24 @@ impl TalentJobs {
             self.lock_timeout,
         )
         .await
+    }
+
+    /// The time between two refreshes of a backfill or a repair, which together take at most
+    /// half of the organization's AI calls a minute (at least one) and leave the rest to parsing
+    /// and scoring. `None` without an embedding configuration: a refresh then calls nobody.
+    async fn pace(&self, tx: &mut TenantTx) -> Result<Option<Duration>, Retry> {
+        let Some(ai) = &self.ai else {
+            return Ok(None);
+        };
+        let configured = ai
+            .credentials
+            .embedding_configuration(tx)
+            .await
+            .map_err(|_| Retry)?;
+        Ok(configured.map(|_| {
+            let a_minute = u64::from(ai.gateway.rate_per_minute() / 2).max(1);
+            Duration::from_micros(60_000_000_u64.div_ceil(a_minute))
+        }))
     }
 
     /// The latest succeeded parse of an eligible document under the active `ai_scoring` grant (by
@@ -439,6 +463,12 @@ impl TalentJobs {
                 && (reusable || embed.is_none() && profile.embedding.is_none())
         });
         if unchanged {
+            // The repair takes the oldest profiles first, and one with no text to embed never
+            // gets an embedding: it goes to the back, or it would be taken for ever.
+            if sources.inputs.embedded.is_empty() {
+                touch_profile(&mut tx, unit, candidate, self.clock.now()).await?;
+                tx.commit().await?;
+            }
             return Ok(());
         }
         let call = match embed.filter(|_| !reusable) {
@@ -500,6 +530,10 @@ impl TalentJobs {
             Err(CandidateCallError::Llm(LlmError::Storage(_))) => {
                 self.release(organization, call.claim).await?;
                 return Err(Retry);
+            }
+            // The minute's calls are used up and nothing was sent.
+            Err(CandidateCallError::Llm(LlmError::RateLimited { retry_after })) => {
+                Answer::RateLimited(retry_after)
             }
             Err(_) => Answer::None,
         };
@@ -739,10 +773,15 @@ impl TalentJobs {
                 feature: ai_audit::TALENT_PROFILE_FEATURE,
                 call,
             }),
-            Answer::None | Answer::Embedded(..) => None,
+            Answer::None | Answer::RateLimited(_) | Answer::Embedded(..) => None,
         };
         if let Some(event) = unused {
             record(&mut tx, unit, candidate, event, now).await?;
+        }
+        if let Answer::RateLimited(retry_after) = answer {
+            let jitter = Uuid::new_v4().as_u128() % RATE_RETRY_JITTER.as_micros();
+            let delay = *retry_after + Duration::from_micros(jitter as u64);
+            queue::enqueue(tx.conn(), REFRESH_QUEUE, &input, delay).await?;
         }
         if let (Answer::Embedded(embeddings, digest), Some((claim, _))) = (answer, called) {
             store_embedding(
@@ -919,30 +958,36 @@ impl TalentJobs {
         .bind(BACKFILL_BATCH)
         .fetch_all(tx.conn())
         .await?;
+        let pace = self.pace(&mut tx).await?;
         let mut last = None;
+        let mut spread = Duration::ZERO;
         for row in &rows {
             let candidate: Uuid = row.try_get("id")?;
-            queue::enqueue_refresh(
-                &mut tx,
-                BusinessUnitId::from_uuid(row.try_get("business_unit_id")?),
-                CandidateId::from_uuid(candidate),
-            )
-            .await?;
+            let refresh = RefreshInput {
+                organization_id: organization.as_uuid(),
+                business_unit_id: row.try_get("business_unit_id")?,
+                candidate_id: candidate,
+                attempt: 0,
+            };
+            queue::enqueue(tx.conn(), REFRESH_QUEUE, &refresh, spread).await?;
+            spread += pace.unwrap_or_default();
             last = Some(candidate);
         }
         let more = rows.len() as i64 == BACKFILL_BATCH;
+        // `backfilled_at` is when the last refresh is due: the repair waits for it.
         sqlx::query(
             "UPDATE talent_index_state SET claimed_at = to_timestamp($3::float8 / 1000000),
                  cursor = $2,
                  index_version = CASE WHEN $4 THEN index_version ELSE claimed_version END,
                  backfilled_at = CASE WHEN $4 THEN backfilled_at
-                                      ELSE to_timestamp($3::float8 / 1000000) END
+                                      ELSE to_timestamp($5::float8 / 1000000) END
              WHERE organization_id = $1",
         )
         .bind(organization.as_uuid())
         .bind(last.filter(|_| more))
         .bind(now)
         .bind(more)
+        .bind(now + spread.as_micros() as f64)
         .execute(tx.conn())
         .await?;
         if more {
@@ -950,9 +995,13 @@ impl TalentJobs {
                 after: last,
                 ..input
             };
-            queue::enqueue(tx.conn(), BACKFILL_QUEUE, &next, BACKFILL_DELAY).await?;
+            let delay = spread.max(BACKFILL_DELAY);
+            queue::enqueue(tx.conn(), BACKFILL_QUEUE, &next, delay).await?;
         }
         tx.commit().await?;
+        if !more {
+            self.maintain_indexes(organization).await?;
+        }
         Ok(())
     }
 
@@ -962,7 +1011,8 @@ impl TalentJobs {
         let mut tx = SystemTx::begin(&self.pool).await?;
         let organizations: Vec<Uuid> = sqlx::query_scalar(
             "SELECT DISTINCT organization_id FROM talent_profiles
-             UNION SELECT organization_id FROM talent_query_embeddings",
+             UNION SELECT organization_id FROM talent_query_embeddings
+             UNION SELECT organization_id FROM talent_hnsw_indexes",
         )
         .fetch_all(tx.conn())
         .await?;
@@ -975,9 +1025,33 @@ impl TalentJobs {
         Ok(())
     }
 
+    /// Registers and retires the organization's dedicated indexes, in a transaction of its own
+    /// because it takes the organization's claim lock.
+    async fn maintain_indexes(&self, organization: OrganizationId) -> Result<(), Retry> {
+        let mut tx = self.begin(organization).await?;
+        let configuration = match &self.ai {
+            Some(ai) => Some(
+                ai.credentials
+                    .embedding_configuration(&mut tx)
+                    .await
+                    .map_err(|_| Retry)?,
+            ),
+            None => None,
+        };
+        hnsw::maintain(
+            &mut tx,
+            configuration.as_ref().map(Option::as_ref),
+            self.index_policy,
+            self.clock.now(),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// One organization's repair: refreshes the profiles that miss an embedding of the current
-    /// configuration, drops unused query embeddings, and purges the profiles whose candidate no
-    /// longer satisfies the consent predicate.
+    /// configuration, drops unused query embeddings, purges the profiles whose candidate no
+    /// longer satisfies the consent predicate, and keeps the index registry.
     pub async fn maintain(&self, input: MaintainInput) -> Result<(), Retry> {
         let organization = OrganizationId::from_uuid(input.organization_id);
         let now = self.clock.now().as_microsecond();
@@ -992,7 +1066,25 @@ impl TalentJobs {
                 .map_err(|_| Retry)?,
             None => None,
         };
-        if let Some(configuration) = configuration {
+        // A backfill has the organization's share of the AI calls until its last refresh is due.
+        let backfilled: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM talent_index_state
+                 WHERE organization_id = $1 AND index_version >= $2
+                   AND backfilled_at <= to_timestamp($3::float8 / 1000000))",
+        )
+        .bind(organization.as_uuid())
+        .bind(INDEX_VERSION)
+        .bind(now as f64)
+        .fetch_one(tx.conn())
+        .await?;
+        if let Some(configuration) = configuration.filter(|_| backfilled) {
+            let pace = self.pace(&mut tx).await?.unwrap_or_default();
+            // No more than the pace starts before the next daily repair.
+            let a_day = (24 * 3600 * 1_000_000_u128)
+                .checked_div(pace.as_micros())
+                .map_or(batch, |fits| {
+                    batch.min(i64::try_from(fits).unwrap_or(batch))
+                });
             let held = sqlx::query(&tenant_sql(
                 "SELECT DISTINCT config_digest, dimensions FROM talent_profile_embeddings
                  WHERE /*tenant*/organization_id = $1",
@@ -1019,16 +1111,19 @@ impl TalentJobs {
             ))
             .bind(organization.as_uuid())
             .bind(&current)
-            .bind(batch)
+            .bind(a_day)
             .fetch_all(tx.conn())
             .await?;
+            let mut delay = Duration::ZERO;
             for row in stale {
-                queue::enqueue_refresh(
-                    &mut tx,
-                    BusinessUnitId::from_uuid(row.try_get("business_unit_id")?),
-                    CandidateId::from_uuid(row.try_get("candidate_id")?),
-                )
-                .await?;
+                let refresh = RefreshInput {
+                    organization_id: organization.as_uuid(),
+                    business_unit_id: row.try_get("business_unit_id")?,
+                    candidate_id: row.try_get("candidate_id")?,
+                    attempt: 0,
+                };
+                queue::enqueue(tx.conn(), REFRESH_QUEUE, &refresh, delay).await?;
+                delay += pace;
             }
         }
 
@@ -1081,6 +1176,7 @@ impl TalentJobs {
             .await?;
         }
         tx.commit().await?;
+        self.maintain_indexes(organization).await?;
         Ok(())
     }
 }
@@ -1096,6 +1192,8 @@ enum Answer {
         sent: Vec<Uuid>,
         dispatched: bool,
     },
+    /// The rate limit refused the call before anything was sent.
+    RateLimited(Duration),
     /// The account changed between two attempts.
     Superseded(Vec<Uuid>),
     Embedded(Box<CandidateEmbeddings>, [u8; 32]),
@@ -1113,7 +1211,7 @@ impl Answer {
 
     fn sent(&self) -> &[Uuid] {
         match self {
-            Self::None => &[],
+            Self::None | Self::RateLimited(_) => &[],
             Self::Failed { sent, .. } | Self::Superseded(sent) => sent,
             Self::Embedded(embeddings, _) => &embeddings.sent,
         }
@@ -1121,7 +1219,7 @@ impl Answer {
 
     fn dispatched(&self) -> bool {
         match self {
-            Self::None => false,
+            Self::None | Self::RateLimited(_) => false,
             Self::Failed { dispatched, .. } => *dispatched,
             Self::Superseded(sent) => !sent.is_empty(),
             Self::Embedded(..) => true,
@@ -1154,6 +1252,26 @@ async fn claim_call(
     .execute(tx.conn())
     .await?;
     Ok(inserted.rows_affected() == 1)
+}
+
+/// Says that the profile was looked at now and is as it should be.
+async fn touch_profile(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    sqlx::query(&tenant_sql(
+        "UPDATE talent_profiles SET refreshed_at = to_timestamp($4::float8 / 1000000)
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
+    ))
+    .bind(tx.organization_id().as_uuid())
+    .bind(unit.as_uuid())
+    .bind(candidate.as_uuid())
+    .bind(now.as_microsecond() as f64)
+    .execute(tx.conn())
+    .await?;
+    Ok(())
 }
 
 /// Removes a candidate's profile; its embedding goes with it.
