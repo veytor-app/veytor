@@ -77,8 +77,10 @@ Veytor does not know such a file after a restore, and never deletes it.
 
 ```bash
 mkdir -p "$HOME/veytor-keys"
-cp "$HOME/veytor/veytor.env" "$HOME/veytor-keys/veytor.env"
+cp "$HOME/veytor/veytor.env" "$HOME/veytor-keys/veytor-$(basename "$BACKUP").env"
 ```
+
+The copy has the name of the backup in its name, so it does not replace an earlier copy.
 
 Then move `$BACKUP` and the settings copy to another machine, each to its own place. Note the
 name of the `$BACKUP` directory: the files in the backup bucket have the same name.
@@ -87,8 +89,15 @@ name of the `$BACKUP` directory: the files in the backup bucket have the same na
 
 The audit log holds one row for each completed erasure and each withdrawn consent. The rows hold
 IDs and no names. Save them **on a schedule, to a place outside the database server**, and once
-more right before a restore if the old database still answers. Save this script as
-`$HOME/veytor-list/save-list.sh`:
+more right before a restore if the old database still answers. Create a directory for the script
+and the lists, which only you can read:
+
+```bash
+mkdir -p "$HOME/veytor-list"
+chmod 700 "$HOME/veytor-list"
+```
+
+Save this script as `$HOME/veytor-list/save-list.sh`:
 
 ```bash
 #!/bin/sh
@@ -229,12 +238,12 @@ PostgreSQL. Then create the database from the dump:
 pg_restore -h localhost -U postgres -d postgres --create --exit-on-error "$BACKUP/veytor.dump"
 ```
 
-Put the settings file back, readable only by the account that runs the server:
+Put the settings file of that backup back, readable only by the account that runs the server:
 
 ```bash
 mkdir -p "$HOME/veytor"
 chmod 700 "$HOME/veytor"
-(umask 077; cp "$HOME/veytor-keys/veytor.env" "$HOME/veytor/veytor.env")
+(umask 077; cp "$HOME/veytor-keys/veytor-$(basename "$BACKUP").env" "$HOME/veytor/veytor.env")
 ```
 
 Then edit `$HOME/veytor/veytor.env`: put `#` in front of the `EMAIL_BACKEND` and `LLM_PROVIDER`
@@ -340,7 +349,7 @@ call, and put it into the second:
 
 ```bash
 curl -sS -b cookies.txt \
-  "$ORIGIN/v1/business-units/$UNIT/privacy-requests?status=awaiting_identity_check"
+  "$ORIGIN/v1/business-units/$UNIT/privacy-requests?status=awaiting_identity_check&kind=erasure"
 
 REQUEST=00000000-0000-0000-0000-000000000000   # id of the waiting request
 curl -sS -b cookies.txt -H "Origin: $ORIGIN" -H 'Content-Type: application/json' \
