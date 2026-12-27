@@ -1348,6 +1348,27 @@ async fn portal_and_staff_sessions_never_open_each_others_routes() {
                     common::team::assert_problem(&response, 401, "unauthenticated");
                 }
                 checked += 1;
+            } else if path == "/v1/calendar/oauth/callback" {
+                // The provider sends the user's browser here (interview scheduling spec §7.3):
+                // to a portal session it answers as to no session, and stores nothing.
+                let response = common::send(
+                    &app.router,
+                    request(&[("__Host-veytor_portal", &portal)], false),
+                )
+                .await;
+                assert_eq!(response.status, 303, "{what}: {}", response.text);
+                assert_eq!(
+                    response.headers["location"],
+                    "/settings/calendar?result=expired"
+                );
+                let stored = ats_core::testing::system_scalar(
+                    &app.pool,
+                    "SELECT ((SELECT count(*) FROM calendar_connections)
+                          + (SELECT count(*) FROM calendar_oauth_requests))::text",
+                )
+                .await;
+                assert_eq!(stored.as_deref(), Some("0"), "{what}");
+                checked += 1;
             } else if !public {
                 // A portal session is not a staff session.
                 let response = common::send(

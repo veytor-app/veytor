@@ -1129,6 +1129,23 @@ async fn run_switch_pass(
             created,
         });
     }
+    // Each caller has a calendar connection, so that a disconnect has a row of its own to
+    // remove and another organization's row beside it, which the digest watches.
+    for caller in &callers {
+        ats_core::testing::system_execute(
+            &app.pool,
+            &format!(
+                "INSERT INTO calendar_connections
+                     (id, organization_id, user_id, provider, provider_account_id, refresh_token,
+                      granted_scopes, status, revision, token_version, created_at, updated_at)
+                 VALUES (gen_random_uuid(), '{}', '{}', 'google', 'switch', '\\x00', '{{}}',
+                      'active', 1, 1, now(), now())",
+                tenants[caller.index].id.as_uuid(),
+                caller.owner.as_uuid()
+            ),
+        )
+        .await;
+    }
     // The names the main pass left (it renames the caller's organization).
     let mut names = stored_names(&app.pool).await;
     let mut before = digest.read(&app.pool).await;
@@ -2551,6 +2568,18 @@ async fn switch(
             assert_eq!(json["result"]["items"], json!([]), "{what}");
             assert_eq!(json["result"]["next_cursor"], Value::Null, "{what}");
             stored = Some(("audit_logs", "business_unit_id", caller.unit()));
+        }
+        ("delete", "/v1/me/calendar-connection")
+        | ("delete", "/v1/users/{user_id}/calendar-connection") => {
+            // The caller's own connection is gone after its own disconnect, and another
+            // person's disconnect finds none. The digest compares every other organization's.
+            let user = if path == "/v1/me/calendar-connection" {
+                caller.owner.to_string()
+            } else {
+                Caller::id(&caller.invitee, "invitee")
+            };
+            let left = rows_where(&app.pool, "calendar_connections", "user_id", &user).await;
+            assert!(left.is_empty(), "no connection is left: {what}");
         }
         _ => unreachable!(),
     }

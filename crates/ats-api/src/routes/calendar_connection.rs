@@ -4,7 +4,7 @@
 use ats_core::auth::api_keys::Guard;
 use ats_core::auth::permissions::OrgPermission;
 use ats_core::ids::UserId;
-use ats_core::privacy::audit::{Actor, CalendarDisconnectedBy, TraceId};
+use ats_core::privacy::audit::{CalendarDisconnectedBy, TraceId};
 use ats_core::repo;
 use ats_core::scheduling::calendar::{ProviderKind, ReconnectReason};
 use ats_core::scheduling::connections::{
@@ -307,14 +307,10 @@ pub async fn disconnect_my_calendar(
 ) -> Result<StatusCode, ApiError> {
     ctx.require_user_session()?;
     let session = ctx.session().ok_or(ApiError::Forbidden)?;
-    let user = ctx.user_id().ok_or(ApiError::Forbidden)?;
     let trace = TraceId::parse(trace_id(&request_id));
-    connections::disconnect(
+    connections::disconnect_own(
         context(&state, state.secrets.as_deref(), trace.as_ref()),
-        session.scope(),
-        user,
-        Actor::User(user),
-        CalendarDisconnectedBy::User,
+        session,
     )
     .await
     .map_err(|error| connect_error(error, &state))?;

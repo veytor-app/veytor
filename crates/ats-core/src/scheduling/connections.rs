@@ -464,6 +464,22 @@ fn refresh_token_context(
     }
 }
 
+/// Removes the caller's own connection.
+pub async fn disconnect_own(
+    context: Context<'_>,
+    caller: &SessionPrincipal,
+) -> Result<(), ConnectError> {
+    let user = caller.user_id();
+    disconnect(
+        context,
+        caller.scope(),
+        user,
+        Actor::User(user),
+        CalendarDisconnectedBy::User,
+    )
+    .await
+}
+
 /// Removes a user's connection and ends their pending authorization requests, then revokes the
 /// token at the provider. Without a connection it only ends the requests.
 pub async fn disconnect(

@@ -18,11 +18,10 @@ use crate::country_packs::Purpose;
 use crate::extensions::compliance::Pack;
 use crate::gate_proposals::{Decision, Gate};
 use crate::ids::{
-    AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CalendarConnectionId, CandidateId,
-    CareerSiteRevisionId, ChannelAccountId, ConsentId, InterviewerPoolId, JobApprovalId, JobId,
-    JobOfferId, JobOpeningId, LinkShareGrantId, McpGateProposalId, OfferEmailId, OrganizationId,
-    PortalLinkId, PortalSessionId, StageAutomationRunId, UserId, WebhookDeliveryId,
-    WebhookEndpointId,
+    AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, CareerSiteRevisionId,
+    ChannelAccountId, ConsentId, InterviewerPoolId, JobApprovalId, JobId, JobOfferId, JobOpeningId,
+    LinkShareGrantId, McpGateProposalId, OfferEmailId, OrganizationId, PortalLinkId,
+    PortalSessionId, StageAutomationRunId, UserId, WebhookDeliveryId, WebhookEndpointId,
 };
 use crate::jobs::JobStatus;
 use crate::privacy::ai_audit::TalentSearchKind;
@@ -1431,14 +1430,14 @@ pub enum AuditEvent {
     },
     /// The subject is the user whose calendar it is, as for the two events below.
     SchedulingCalendarConnected {
-        connection_id: CalendarConnectionId,
+        connection_id: crate::ids::CalendarConnectionId,
     },
     SchedulingCalendarDisconnected {
-        connection_id: CalendarConnectionId,
+        connection_id: crate::ids::CalendarConnectionId,
         by: CalendarDisconnectedBy,
     },
     SchedulingCalendarNeedsReconnect {
-        connection_id: CalendarConnectionId,
+        connection_id: crate::ids::CalendarConnectionId,
         reason: ReconnectReason,
     },
     WebhookEndpointCreated,
