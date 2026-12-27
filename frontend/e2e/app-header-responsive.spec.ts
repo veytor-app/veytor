@@ -38,7 +38,9 @@ test("the page title and actions keep their room on tablets and laptops", async 
       await expect.poll(() => title.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
 
       // Every part of the breadcrumb stays on one line and ends before the search button starts.
-      const search = await header.getByTestId("command-palette-trigger").boundingBox();
+      const trigger = header.getByTestId("command-palette-trigger");
+      await expect(trigger).toHaveAccessibleName(app.t("shell.commandPalette.trigger"));
+      const search = await trigger.boundingBox();
       for (const item of await header.locator('[data-slot="breadcrumb-item"]:visible').all()) {
         const box = await item.boundingBox();
         expect(box && search && box.x + box.width <= search.x, `breadcrumb under the search at ${width}px`).toBe(true);

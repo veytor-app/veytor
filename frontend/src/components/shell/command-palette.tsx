@@ -120,7 +120,7 @@ export function CommandPalette() {
         data-testid="command-palette-trigger"
       >
         <Search size={18} strokeWidth={1.75} aria-hidden="true" />
-        <span className="hidden lg:inline">{t("shell.commandPalette.trigger")}</span>
+        <span className="max-lg:sr-only">{t("shell.commandPalette.trigger")}</span>
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent
