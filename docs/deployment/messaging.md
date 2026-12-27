@@ -156,10 +156,18 @@ curl --fail-with-body "$ORIGIN/v1/business-units/$UNIT_ID/applications/$APPLICAT
 ```
 
 WhatsApp can be used when its entry has `"available": true`. Otherwise `reason` says why:
-`not_configured` (no active account, or a setting is missing), `no_address` (no usable phone
-number), `suppressed` (the person asked to stop), `address_busy` (the number has an open screening
-for another application), or `unavailable`. `email` is listed too, and is `not_configured` in
-1.0.0.
+
+- `not_configured`: no active account, or a setting is missing.
+- `no_address`: no usable phone number.
+- `suppressed`: the person asked to stop.
+- `address_busy`: the number has an open screening for another application. Only an Owner or Admin
+  gets this reason.
+- `unavailable`: the number cannot be used now, and your role may not learn why. Staff who work in
+  single business units get it in two cases: the number has an open screening for another
+  application, in any unit, or the person asked to stop in a unit that is not theirs. An Owner or
+  Admin who makes the same call gets the exact reason.
+
+`email` is listed too, and is `not_configured` in 1.0.0.
 
 ### 4. Start the screening
 
@@ -231,7 +239,10 @@ rm session.cookies
 - **A `1` still has effects.** From an enrolled number it records both consents, AI evaluation and
   interview transcription. The AI evaluation consent is used at once for the candidate's resume:
   the parses that waited for it start, and so does the scoring. Know this before you start a
-  screening. The candidate can withdraw the consents in the privacy portal.
+  screening. A candidate with an email address on the candidate record can withdraw the consents in
+  the privacy portal. A candidate with only a phone number [cannot sign in there](../releases/v1.md#known-limits)
+  and has to ask your organization: an Owner or Admin checks the person's identity, then records the
+  withdrawal of each consent on the candidate's page, with **Record consent withdrawal**.
 
 ## Settings
 
