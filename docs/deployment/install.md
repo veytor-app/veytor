@@ -120,6 +120,7 @@ TRUSTED_PROXY_CIDRS=127.0.0.1/32
 IDENTITY_DIGEST_KEY=$(openssl rand -base64 32)
 PIPELINE_CURSOR_KEY=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')
 OFFER_LINK_KEY=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')
+SCHEDULING_LINK_KEY=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')
 TALENT_SEARCH_CURSOR_KEY=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')
 SECRETS_ENCRYPTION_KEYS=1:$(openssl rand -base64 32)
 STORAGE_BACKEND=local
