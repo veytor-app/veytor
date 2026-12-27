@@ -24,7 +24,7 @@ export function PortalRights({
 
   return (
     <PortalSection id="privacy-rights" title={t("privacy.rights.title")} description={t("privacy.rights.description")}>
-      <ul className="bg-card text-card-foreground flex flex-col rounded-md border">
+      <ul className="bg-card text-card-foreground flex flex-col shadow-card rounded-xl border">
         <PortalExport key={sessionReference} organizationSlug={organizationSlug} sessionReference={sessionReference} />
         <RightRow
           testId="privacy-right-erasure"

@@ -6,6 +6,7 @@ import { Link } from "@tanstack/react-router";
 import { FileClock, Plus, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { PersonAvatar } from "@/components/brand/person-avatar";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "@/components/privacy/portal-format";
 import { EmptyState } from "@/components/shell/empty-state";
 import { PageHeader } from "@/components/shell/page-header";
@@ -117,7 +118,7 @@ function CandidatesList({
     <div className="flex flex-col gap-4">
       {waiting.length > 0 || waitingOnly ? (
         <div
-          className="bg-card flex flex-wrap items-center justify-between gap-3 rounded-md border px-4 py-3"
+          className="bg-card flex flex-wrap items-center justify-between gap-3 shadow-card rounded-xl border px-4 py-3"
           data-testid="candidates-review-notice"
         >
           <p className="text-sm font-medium" data-testid="candidates-review-notice-text">
@@ -138,7 +139,7 @@ function CandidatesList({
         </div>
       ) : null}
       {shown.length > 0 ? (
-        <div className="bg-card overflow-x-auto rounded-md border">
+        <div className="bg-card overflow-x-auto shadow-card rounded-xl border">
           <Table data-testid="candidates-table">
             <TableHeader>
               <TableRow>
@@ -169,24 +170,30 @@ function CandidateRow({ candidate, waitingOnly }: { candidate: Candidate; waitin
   return (
     <TableRow data-testid={`candidate-row-${candidate.id}`}>
       <TableCell className="max-w-64 align-top whitespace-normal">
-        <Link
-          to="/candidates/$candidateId"
-          params={{ candidateId: candidate.id }}
-          // The candidate page's "Back to candidates" link returns to the filtered list.
-          state={(previous) => ({
-            ...previous,
-            ...({ fromWaitingReview: waitingOnly } satisfies CandidateHistoryState),
-          })}
-          className="text-foreground block truncate font-medium underline-offset-4 hover:underline"
-          data-testid="candidate-row-link"
-          // The cell truncates long names; the title shows the whole name on hover (FRONTEND_GUIDELINES §3.A).
-          // The title is the candidate's name, so the link is user content; the erased placeholder is not.
-          {...(candidate.full_name == null ? {} : { title: candidate.full_name, ...USER_CONTENT })}
-        >
-          <CandidateName candidate={candidate} testId="candidate-row-name" />
-        </Link>
+        <div className="flex items-center gap-3">
+          <PersonAvatar id={candidate.id} name={candidate.full_name} />
+          <Link
+            to="/candidates/$candidateId"
+            params={{ candidateId: candidate.id }}
+            // The candidate page's "Back to candidates" link returns to the filtered list.
+            state={(previous) => ({
+              ...previous,
+              ...({ fromWaitingReview: waitingOnly } satisfies CandidateHistoryState),
+            })}
+            className="text-foreground block min-w-0 truncate font-semibold underline-offset-4 hover:underline"
+            data-testid="candidate-row-link"
+            // The cell truncates long names; the title shows the whole name on hover (FRONTEND_GUIDELINES §4.A).
+            // The title is the candidate's name, so the link is user content; the erased placeholder is not.
+            {...(candidate.full_name == null ? {} : { title: candidate.full_name, ...USER_CONTENT })}
+          >
+            <CandidateName candidate={candidate} testId="candidate-row-name" />
+          </Link>
+        </div>
         {pendingReviews > 0 ? (
-          <p className="mt-1 flex items-start gap-1.5 text-xs font-medium" data-testid="candidate-row-review-waiting">
+          <p
+            className="text-ember-foreground mt-1.5 flex items-start gap-1.5 text-xs font-semibold"
+            data-testid="candidate-row-review-waiting"
+          >
             <FileClock size={16} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
             {t("candidates.reviewWaiting.mark", { count: pendingReviews })}
           </p>

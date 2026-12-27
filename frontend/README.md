@@ -45,7 +45,7 @@ The API client is typed by `src/lib/api-types.gen.ts`, generated from the OpenAP
 | `src/components/ui/` | `shadcn/ui` primitives (`new-york`), added with `pnpm dlx shadcn@latest add`. |
 | `src/lib/` | i18n setup, persisted preferences and the pre-paint boot script, the typed API client (`api-client.ts`) and its generated types (`api-types.gen.ts`, never edited by hand), the session and its guards (`session.ts`, `safe-redirect.ts`), the readiness probe (`readiness.ts`), the React Query client defaults (`query-client.ts`), utilities. |
 | `src/locales/` | Locale bundles (`en-US.json`, `pt-BR.json`): the only files with non-English text. |
-| `src/styles/` | `tokens.css` (Nordic Precision design tokens, source of truth) and `app.css` (self-hosted fonts). |
+| `src/styles/` | `tokens.css` (the design tokens of The Overlap, source of truth) and `app.css` (self-hosted fonts). |
 | `e2e/` | Playwright specs, audits, the static server, and the legacy template strings fixture. |
 | `tests/` | Repository-level unit tests that scan the source tree. |
 

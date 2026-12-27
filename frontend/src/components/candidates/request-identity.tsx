@@ -94,7 +94,7 @@ export function RequestIdentity({ candidate, request }: { candidate: Candidate; 
                 name="received_via"
                 required
                 defaultValue=""
-                className="bg-background border-input h-9 rounded-md border px-3 text-sm"
+                className="bg-card border-input shadow-control h-11 rounded-md border px-4 text-sm"
               >
                 <option value="" disabled>
                   {t("candidates.notice.selectMethod")}

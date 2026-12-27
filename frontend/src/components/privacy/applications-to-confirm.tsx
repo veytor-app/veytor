@@ -75,7 +75,11 @@ export function ApplicationsToConfirm({
     <div className="grid gap-4" data-testid="to-confirm">
       {children}
       {results.map((result) => (
-        <div key={result.id} className="bg-card grid gap-2 rounded-md border p-5" data-testid="to-confirm-result">
+        <div
+          key={result.id}
+          className="bg-card grid gap-2 shadow-card rounded-xl border p-5"
+          data-testid="to-confirm-result"
+        >
           <p className="text-muted-foreground text-sm" {...USER_CONTENT}>
             {result.jobTitle}
           </p>
@@ -146,7 +150,10 @@ function Submission({
   });
 
   return (
-    <li className="bg-card text-card-foreground grid gap-3 rounded-md border p-5" data-testid={`submission-${id}`}>
+    <li
+      className="bg-card text-card-foreground grid gap-3 shadow-card rounded-xl border p-5"
+      data-testid={`submission-${id}`}
+    >
       <div className="grid gap-1">
         {linked ? (
           <p className="text-muted-foreground text-xs" data-testid="submission-linked">

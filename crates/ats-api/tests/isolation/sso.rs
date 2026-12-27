@@ -133,7 +133,7 @@ pub(super) async fn run(app: &AuthApp, digest: &TenantDigest, own: &Tenant, targ
         .get_all("set-cookie")
         .iter()
         .filter_map(|value| value.to_str().ok())
-        .find_map(|value| value.strip_prefix("__Host-talvoro_session="))
+        .find_map(|value| value.strip_prefix("__Host-veytor_session="))
         .unwrap()
         .split(';')
         .next()

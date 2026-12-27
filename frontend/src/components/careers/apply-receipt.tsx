@@ -56,7 +56,7 @@ export function ApplyReceipt({
       )}
       <dl className="grid gap-1 border-y py-4">
         <dt className="text-muted-foreground text-sm">{t("jobs.fastApply.receipt.reference")}</dt>
-        <dd className="font-mono text-2xl tabular-nums break-all" data-testid="apply-reference" {...USER_CONTENT}>
+        <dd className="text-2xl tabular-nums break-all" data-testid="apply-reference" {...USER_CONTENT}>
           {receipt.reference}
         </dd>
       </dl>

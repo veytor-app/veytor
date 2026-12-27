@@ -13,6 +13,7 @@ import {
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
+import { Plus, SlidersHorizontal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { JobStatusBadge } from "@/components/jobs/job-status-badge";
@@ -43,6 +44,7 @@ import {
 } from "@/lib/pipeline/api";
 import { hasRequestFilters, type PipelineView, requestFilters } from "@/lib/pipeline/filters";
 import { type LiveState, useBoardLive } from "@/lib/pipeline/live";
+import { stageTones } from "@/lib/pipeline/stage-tone";
 import { bindToIdentity } from "@/lib/session";
 
 import { ApplicationSheet } from "./application-sheet";
@@ -182,6 +184,7 @@ function UnitBoard({
   const heading = useRef<HTMLDivElement>(null);
   const columns = boardData?.stages ?? [];
   const stages = columns.map(({ stage }) => stage);
+  const tones = stageTones(stages);
   const nameOfStage = (id: string) =>
     stageName(
       t,
@@ -411,29 +414,41 @@ function UnitBoard({
       <div ref={heading} tabIndex={-1}>
         <PageHeader
           title={<bdi {...USER_CONTENT}>{boardData.job.title}</bdi>}
-          description={t("pipeline.boardDescription")}
+          compact
+          meta={
+            <>
+              <JobStatusBadge status={boardData.job.status} testId="pipeline-job-status" />
+              <LiveStatus state={live.state} />
+            </>
+          }
+          actions={
+            <>
+              <Button asChild variant="ghost" size="sm">
+                <Link to="/pipeline" data-testid="pipeline-index-link">
+                  {t("pipeline.allJobs")}
+                </Link>
+              </Button>
+              {canConfigure && (
+                <Button asChild variant="outline" size="sm">
+                  <Link
+                    to="/jobs/$jobId/pipeline/settings"
+                    params={{ jobId: job }}
+                    data-testid="pipeline-stage-settings"
+                  >
+                    <SlidersHorizontal size={16} strokeWidth={1.75} aria-hidden />
+                    {t("pipeline.settings.title")}
+                  </Link>
+                </Button>
+              )}
+              {canMove && boardData.job.status === "open" && (
+                <Button size="sm" data-testid="pipeline-add-candidate" onClick={() => setAdding(true)}>
+                  <Plus size={16} strokeWidth={1.75} aria-hidden />
+                  {t("pipeline.intake.addCandidate")}
+                </Button>
+              )}
+            </>
+          }
         />
-      </div>
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        <JobStatusBadge status={boardData.job.status} testId="pipeline-job-status" />
-        <LiveStatus state={live.state} />
-        <Button asChild variant="outline" size="sm">
-          <Link to="/pipeline" data-testid="pipeline-index-link">
-            {t("pipeline.allJobs")}
-          </Link>
-        </Button>
-        {canConfigure && (
-          <Button asChild variant="outline" size="sm">
-            <Link to="/jobs/$jobId/pipeline/settings" params={{ jobId: job }} data-testid="pipeline-stage-settings">
-              {t("pipeline.settings.title")}
-            </Link>
-          </Button>
-        )}
-        {canMove && boardData.job.status === "open" && (
-          <Button size="sm" className="sm:ms-auto" data-testid="pipeline-add-candidate" onClick={() => setAdding(true)}>
-            {t("pipeline.intake.addCandidate")}
-          </Button>
-        )}
       </div>
       <IntakeDrops unit={unit} job={job} />
       {/* Always in the DOM, so screen readers announce the message when it appears. */}
@@ -446,7 +461,7 @@ function UnitBoard({
       </div>
       <FilterBar view={effectiveView} stages={stages} canSearch={!searchBlocked} change={(next) => changeView(next)} />
       {selected.size > 0 && canMove && (
-        <div className="bg-card mb-3 flex flex-wrap items-center gap-2 rounded-md border p-2">
+        <div className="bg-card mb-3 flex flex-wrap items-center gap-2 shadow-card rounded-xl border p-2">
           <span className="text-sm" role="status">
             {t("pipeline.selected", { count: selected.size })}
           </span>
@@ -491,13 +506,20 @@ function UnitBoard({
         </div>
       )}
       {notice && (
-        <p role="alert" data-testid="pipeline-move-error" className="bg-card mb-3 rounded-md border p-3 text-sm">
+        <p
+          role="alert"
+          data-testid="pipeline-move-error"
+          className="bg-card mb-3 shadow-card rounded-xl border p-3 text-sm"
+        >
           {moveError(t, notice.error, notice.bulk)}
           {notice.names.length > 0 && <span> {notice.names.join(", ")}</span>}
         </p>
       )}
       {refreshFailed && (
-        <div role="alert" className="bg-card mb-3 flex flex-wrap items-center gap-2 rounded-md border p-3 text-sm">
+        <div
+          role="alert"
+          className="bg-card mb-3 flex flex-wrap items-center gap-2 shadow-card rounded-xl border p-3 text-sm"
+        >
           <p>{t("pipeline.error.refreshBoard")}</p>
           <Button
             size="sm"
@@ -552,7 +574,7 @@ function UnitBoard({
           live.flush();
         }}
       >
-        <div data-testid="pipeline-columns" className="flex gap-3 overflow-x-auto overscroll-x-contain pb-3">
+        <div data-testid="pipeline-columns" className="flex gap-4 overflow-x-auto overscroll-x-contain pb-3">
           {outdated && (
             <div className="min-w-0 flex-1">
               <QueryLoading testId="pipeline-filtering" label={t("pipeline.loading")} />
@@ -564,6 +586,7 @@ function UnitBoard({
               unit={unit}
               job={job}
               column={column}
+              tone={tones.get(column.stage.id) ?? "var(--stage-1)"}
               filters={filtersOf(column.stage.id)}
               stages={stages}
               placements={projection?.cards ?? EMPTY_PLACEMENTS}
@@ -593,7 +616,7 @@ function UnitBoard({
           {active && (
             <div
               data-testid="pipeline-drag-overlay"
-              className="border-ring bg-card truncate rounded-md border p-3 text-sm font-medium"
+              className="border-ring bg-card truncate shadow-card rounded-xl border p-3 text-sm font-medium"
             >
               <bdi {...USER_CONTENT}>{cardName(t, active)}</bdi>
             </div>

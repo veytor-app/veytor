@@ -255,7 +255,7 @@ function Builder({
         </p>
       )}
       <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(260px,1fr)_minmax(0,2fr)]">
-        <div className="bg-card grid content-start gap-4 rounded-md border p-4">
+        <div className="bg-card grid content-start gap-4 shadow-card rounded-xl border p-5">
           <h2 className="font-display text-lg font-semibold">{t("jobs.careerSite.chat")}</h2>
           <ol className="grid max-h-72 gap-3 overflow-y-auto" data-testid="career-prompt-history">
             {revision.data?.prompt_history.map((entry, index) => (
@@ -320,7 +320,7 @@ function Builder({
             />
           )}
         </div>
-        <div id="career-preview" className="bg-card min-w-0 rounded-md border">
+        <div id="career-preview" className="bg-card min-w-0 shadow-card rounded-xl border">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b p-3">
             <h2 className="font-display font-semibold">{t("jobs.careerSite.preview")}</h2>
             <div className="flex gap-1">
@@ -393,7 +393,7 @@ function Builder({
           </div>
         </div>
       </div>
-      <section className="bg-card grid gap-3 rounded-md border p-4" data-testid="career-history">
+      <section className="bg-card grid gap-3 shadow-card rounded-xl border p-5" data-testid="career-history">
         <h2 className="font-display text-lg font-semibold">{t("jobs.careerSite.history")}</h2>
         {history.isError ? (
           <QueryError

@@ -15,8 +15,9 @@
  *   successful sign-in then lives in memory, and a stale cookie is never read in its place.
  */
 
-const RECORD_COOKIE = "talvoro_portal_org";
-const SECURE_RECORD_COOKIE = `__Host-${RECORD_COOKIE}`;
+const RECORD_COOKIE = "veytor_portal_org";
+/** The name of the record in 1.0.0: read while there is no new one, and cleared with it. */
+const OLD_RECORD_COOKIE = "talvoro_portal_org";
 
 /** The organization a portal session was opened for. */
 export type PortalSessionRecord = {
@@ -34,11 +35,11 @@ function isSecure(): boolean {
   return typeof window !== "undefined" && window.location.protocol === "https:";
 }
 
-function cookieName(): string {
-  return isSecure() ? SECURE_RECORD_COOKIE : RECORD_COOKIE;
+function cookieName(base: string): string {
+  return isSecure() ? `__Host-${base}` : base;
 }
 
-function writeCookie(value: string | null): void {
+function writeCookie(value: string | null, base = RECORD_COOKIE): void {
   if (typeof document === "undefined") {
     return;
   }
@@ -46,13 +47,16 @@ function writeCookie(value: string | null): void {
   const expiry = value === null ? "; Max-Age=0" : "";
   try {
     // biome-ignore lint/suspicious/noDocumentCookie: the write is read back at once, which the asynchronous Cookie Store API cannot do, and it is missing in some browsers.
-    document.cookie = `${cookieName()}=${encodeURIComponent(value ?? "")}${attributes}; SameSite=Strict${expiry}`;
+    document.cookie = `${cookieName(base)}=${encodeURIComponent(value ?? "")}${attributes}; SameSite=Strict${expiry}`;
   } catch {
     // A browser that refuses the cookie reads back as having none.
   }
 }
 
-/** The raw values of every cookie of the record's name (more than one is a shadowed record). */
+/**
+ * The raw values of every cookie of the record's name (more than one is a shadowed record).
+ * The 1.0.0 name counts only while there is none of the new name.
+ */
 function readCookies(): string[] {
   if (typeof document === "undefined") {
     return [];
@@ -63,10 +67,15 @@ function readCookies(): string[] {
   } catch {
     return [];
   }
+  const current = valuesOf(cookies, cookieName(RECORD_COOKIE));
+  return current.length > 0 ? current : valuesOf(cookies, cookieName(OLD_RECORD_COOKIE));
+}
+
+function valuesOf(cookies: string, wanted: string): string[] {
   const values: string[] = [];
   for (const entry of cookies.split(";")) {
     const [name, ...rest] = entry.trim().split("=");
-    if (name === cookieName() && rest.join("=")) {
+    if (name === wanted && rest.join("=")) {
       values.push(rest.join("="));
     }
   }
@@ -122,6 +131,7 @@ export function recordPortalSession(record: PortalSessionRecord): void {
 export function clearPortalSessionRecord(): void {
   memoryRecord = null;
   writeCookie(null);
+  writeCookie(null, OLD_RECORD_COOKIE);
   // A removal the browser did not keep leaves a record nobody may read.
   useMemory = readCookies().length > 0;
 }

@@ -41,8 +41,8 @@ async function prepare(page: Page, locale: string, theme: string, manage = true,
   };
   await page.addInitScript(
     ({ locale, theme }) => {
-      localStorage.setItem("talvoro.locale", locale);
-      localStorage.setItem("talvoro.theme", theme);
+      localStorage.setItem("veytor.locale", locale);
+      localStorage.setItem("veytor.theme", theme);
     },
     { locale, theme },
   );

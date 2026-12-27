@@ -33,7 +33,7 @@ function Drops({ unit, job }: { unit: string; job: string }) {
   const items = drops.data?.items.filter((item) => item.dropped_count > 0) ?? [];
   if (!reached && items.length === 0) return null;
   return (
-    <div className="bg-card border-s-warning mb-3 grid gap-2 rounded-md border border-s-2 p-3 text-sm">
+    <div className="bg-card border-s-warning mb-3 grid gap-2 shadow-card rounded-xl border border-s-2 p-3 text-sm">
       {reached && (
         <p data-testid="intake-ceiling">
           {t("jobs.fastApply.drops.ceiling")}{" "}

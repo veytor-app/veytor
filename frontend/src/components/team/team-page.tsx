@@ -50,7 +50,7 @@ import { teamErrorKey } from "./team-errors";
  */
 const USER_CONTENT = { "data-user-content": "", translate: "no" } as const;
 
-const DATE_CLASSES = "font-mono text-xs tabular-nums";
+const DATE_CLASSES = "text-xs tabular-nums";
 
 function useFormatDate(): (iso: string) => string {
   const { i18n } = useTranslation();
@@ -190,7 +190,6 @@ function UserRow({
               <Button
                 variant="ghost"
                 size="icon"
-                className="size-8"
                 aria-label={t("settings.team.users.actionsFor", { name: user.display_name })}
                 data-testid="user-actions"
               >
@@ -292,7 +291,6 @@ function InvitationRow({
             <Button
               variant="ghost"
               size="icon"
-              className="size-8"
               disabled={resending}
               onClick={() => onResend(invitation)}
               aria-label={t("settings.team.invitations.resendTo", { email: invitation.email })}
@@ -303,7 +301,6 @@ function InvitationRow({
             <Button
               variant="ghost"
               size="icon"
-              className="size-8"
               onClick={() => onRevoke(invitation)}
               aria-label={t("settings.team.invitations.revokeFor", { email: invitation.email })}
               data-testid="invitation-revoke"
@@ -407,7 +404,7 @@ export function TeamPage() {
               data-testid="team-notice"
               data-tone={notice.tone}
               className={cn(
-                "bg-card mb-4 rounded-md border p-3 text-sm",
+                "bg-card mb-4 shadow-card rounded-xl border p-3 text-sm",
                 notice.tone === "error" ? "text-destructive border-destructive/40" : "text-card-foreground",
               )}
             >
@@ -427,10 +424,10 @@ export function TeamPage() {
         ) : null}
         {users.data ? (
           <section aria-labelledby="team-users-title" className="flex flex-col gap-3">
-            <h2 id="team-users-title" className="font-display text-foreground text-base font-semibold">
+            <h2 id="team-users-title" className="font-display text-foreground text-xl font-bold">
               {t("settings.team.users.title")}
             </h2>
-            <div className="bg-card rounded-md border">
+            <div className="bg-card shadow-card rounded-xl border">
               <Table data-testid="team-users-table">
                 <TableHeader>
                   <TableRow>
@@ -468,7 +465,7 @@ export function TeamPage() {
       {abilities.manageUsers ? (
         <section aria-labelledby="team-invitations-title" className="flex flex-col gap-3">
           <div className="flex flex-col gap-1">
-            <h2 id="team-invitations-title" className="font-display text-foreground text-base font-semibold">
+            <h2 id="team-invitations-title" className="font-display text-foreground text-xl font-bold">
               {t("settings.team.invitations.title")}
             </h2>
             <p className="text-muted-foreground text-sm">{t("settings.team.invitations.description")}</p>
@@ -488,13 +485,13 @@ export function TeamPage() {
           {invitations.data && invitations.data.length === 0 ? (
             <p
               data-testid="team-invitations-empty"
-              className="text-muted-foreground bg-card rounded-md border p-4 text-sm"
+              className="text-muted-foreground bg-card shadow-card rounded-xl border p-5 text-sm"
             >
               {t("settings.team.invitations.empty")}
             </p>
           ) : null}
           {invitations.data && invitations.data.length > 0 ? (
-            <div className="bg-card rounded-md border">
+            <div className="bg-card shadow-card rounded-xl border">
               <Table data-testid="team-invitations-table">
                 <TableHeader>
                   <TableRow>

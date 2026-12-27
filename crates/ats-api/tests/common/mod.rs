@@ -722,12 +722,27 @@ impl TestResponse {
         value.to_str().expect("ascii")
     }
 
+    /// Fails unless the response sets exactly two cookies that clear `name`: under its new name
+    /// and under its 1.0.0 name.
+    pub fn assert_clears(&self, name: &str) {
+        let values: Vec<&str> = self
+            .headers
+            .get_all("set-cookie")
+            .iter()
+            .map(|value| value.to_str().expect("ascii"))
+            .collect();
+        let expected = ["veytor", "talvoro"].map(|product| {
+            format!("__Host-{product}_{name}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0")
+        });
+        assert_eq!(values, expected);
+    }
+
     /// The session token set by this response.
     pub fn session_cookie(&self) -> String {
         let value = self.set_cookie();
         let pair = value.split(';').next().unwrap();
         let token = pair
-            .strip_prefix("__Host-talvoro_session=")
+            .strip_prefix("__Host-veytor_session=")
             .expect("the session cookie");
         assert!(!token.is_empty(), "a session token: {value}");
         token.to_owned()
@@ -737,7 +752,7 @@ impl TestResponse {
 /// `GET /v1/me` with a session cookie.
 pub async fn me(router: &Router, token: &str) -> TestResponse {
     let request = Request::get("/v1/me")
-        .header("cookie", format!("__Host-talvoro_session={token}"))
+        .header("cookie", format!("__Host-veytor_session={token}"))
         .body(Body::empty())
         .unwrap();
     send(router, request).await
@@ -747,7 +762,7 @@ pub async fn me(router: &Router, token: &str) -> TestResponse {
 pub async fn sign_out(router: &Router, token: Option<&str>, origin: Option<&str>) -> TestResponse {
     let mut builder = Request::delete("/v1/auth/sessions/current");
     if let Some(token) = token {
-        builder = builder.header("cookie", format!("__Host-talvoro_session={token}"));
+        builder = builder.header("cookie", format!("__Host-veytor_session={token}"));
     }
     if let Some(origin) = origin {
         builder = builder.header("origin", origin);
@@ -784,7 +799,7 @@ pub fn session_request(
         .uri(uri)
         .header("origin", ORIGIN);
     if let Some(token) = token {
-        builder = builder.header("cookie", format!("__Host-talvoro_session={token}"));
+        builder = builder.header("cookie", format!("__Host-veytor_session={token}"));
     }
     let request = match body {
         Some(body) => builder

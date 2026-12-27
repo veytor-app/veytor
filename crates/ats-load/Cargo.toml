@@ -24,3 +24,4 @@ uuid = { workspace = true }
 ats-core = { path = "../ats-core", version = "1.0.0", features = ["test-support"] }
 proptest = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
+underway = { workspace = true }

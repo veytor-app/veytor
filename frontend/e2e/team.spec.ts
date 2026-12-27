@@ -15,6 +15,7 @@ import type { Locator, Page, Request, Route } from "@playwright/test";
 import { type AppDriver, expect, test } from "./support/app-test";
 import { useOwnClientAddress } from "./support/client-address";
 import { emailedLink, linkToken, messageCount } from "./support/mailpit";
+import { overviewRequests } from "./support/overview";
 import { MEMBER_PASSWORD, OwnerApi, signInAs, uniqueEmail } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 
@@ -267,7 +268,7 @@ test.describe("Team page", () => {
       await expect(page.getByTestId("business-unit-current-name")).toHaveText(unitName);
       await expect(page.getByTestId("active-unit-name")).toHaveText(unitName);
       await expectTokenKeptOutOfUrls(app, "/", token, console);
-      await app.expectGlobalCriteria("nav.overview", { apiRequests: calls });
+      await app.expectGlobalCriteria("nav.overview", { apiRequests: [...calls, ...overviewRequests(app.monitor)] });
       await screenshot(page, `recruiter-overview-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
 
       // AC 4: the recruiter signs out and signs in again with the password they chose.

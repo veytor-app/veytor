@@ -22,7 +22,7 @@ use axum::http::Request;
 
 async fn context(state: &AppState, token: &str) -> AuthContext {
     let request = Request::get("/v1/me")
-        .header("cookie", format!("__Host-talvoro_session={token}"))
+        .header("cookie", format!("__Host-veytor_session={token}"))
         .body(Body::empty())
         .unwrap();
     let (mut parts, _) = request.into_parts();

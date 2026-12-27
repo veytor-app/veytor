@@ -291,6 +291,10 @@ static MESSAGES: MessageFiles = MessageFiles {
 };
 
 impl CountryPack for EuPack {
+    fn header_synonyms(&self) -> &'static str {
+        include_str!("imports/header_synonyms.tsv")
+    }
+
     fn job_rule_files(&self) -> &'static JobRuleFiles {
         &JOB_RULE_FILES
     }

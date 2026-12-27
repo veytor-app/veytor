@@ -12,7 +12,7 @@ import viteConfig from "../vite.config";
 import { createServer as createHttpServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
-const SESSION_COOKIE = "__Host-talvoro_session=abc123; HttpOnly; Secure; SameSite=Lax; Path=/";
+const SESSION_COOKIE = "__Host-veytor_session=abc123; HttpOnly; Secure; SameSite=Lax; Path=/";
 
 type Received = { method: string; url: string; headers: IncomingHttpHeaders };
 
@@ -114,7 +114,7 @@ describe("Vite dev server proxy", () => {
     received.length = 0;
     const response = await fetch(`${viteOrigin}/v1/auth/sessions`, {
       method: "POST",
-      headers: { Origin: viteOrigin, Cookie: "__Host-talvoro_session=old", "Content-Type": "application/json" },
+      headers: { Origin: viteOrigin, Cookie: "__Host-veytor_session=old", "Content-Type": "application/json" },
       body: '{"organization_slug":"acme"}',
     });
 
@@ -127,7 +127,7 @@ describe("Vite dev server proxy", () => {
     expect(request?.method).toBe("POST");
     expect(request?.url).toBe("/v1/auth/sessions");
     expect(request?.headers.origin).toBe(viteOrigin);
-    expect(request?.headers.cookie).toBe("__Host-talvoro_session=old");
+    expect(request?.headers.cookie).toBe("__Host-veytor_session=old");
     expect(request?.headers["x-forwarded-for"]).toBeUndefined();
   });
 

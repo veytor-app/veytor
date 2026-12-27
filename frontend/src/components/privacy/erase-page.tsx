@@ -267,7 +267,7 @@ function EraseView({
 
       <div className="grid gap-4 sm:grid-cols-2">
         <PortalSection id="privacy-erase-removed" title={t("privacy.erase.removedTitle")}>
-          <ul className="bg-card text-card-foreground flex list-disc flex-col gap-2 rounded-md border py-4 pr-4 pl-9 text-sm">
+          <ul className="bg-card text-card-foreground flex list-disc flex-col gap-2 shadow-card rounded-xl border py-4 pr-4 pl-9 text-sm">
             {REMOVED.map((item) => (
               <li key={item} data-testid={`privacy-erase-removed-${item}`}>
                 {t(`privacy.erase.removed.${item}`)}
@@ -276,7 +276,7 @@ function EraseView({
           </ul>
         </PortalSection>
         <PortalSection id="privacy-erase-kept" title={t("privacy.erase.keptTitle")}>
-          <ul className="bg-card text-card-foreground flex list-disc flex-col gap-2 rounded-md border py-4 pr-4 pl-9 text-sm">
+          <ul className="bg-card text-card-foreground flex list-disc flex-col gap-2 shadow-card rounded-xl border py-4 pr-4 pl-9 text-sm">
             {KEPT.map((item) => (
               <li key={item} data-testid={`privacy-erase-kept-${item}`}>
                 {t(`privacy.erase.kept.${item}`)}
@@ -372,7 +372,7 @@ function EraseView({
                   {underHold ? t("privacy.erase.confirmScheduled") : t("privacy.erase.confirmNow")}
                 </AlertDialogDescription>
               </AlertDialogHeader>
-              <dl className="bg-card text-card-foreground rounded-md border px-4">
+              <dl className="bg-card text-card-foreground shadow-card rounded-xl border px-4">
                 <PortalRow label={t("privacy.home.name")} testId="privacy-erase-confirm-name">
                   <span className="break-all" {...USER_CONTENT}>
                     {shown.candidate.full_name}

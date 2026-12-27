@@ -70,7 +70,7 @@ export function MembershipsEditor({
               <span className="truncate font-medium" data-testid="membership-unit-name" {...USER_CONTENT}>
                 {unit.name}
               </span>
-              <span className="text-muted-foreground font-mono text-xs tabular-nums" {...USER_CONTENT}>
+              <span className="text-muted-foreground text-xs tabular-nums" {...USER_CONTENT}>
                 {unit.country_code}
               </span>
               {unit.is_external_client ? <ExternalClientBadge /> : null}
