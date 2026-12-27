@@ -4,6 +4,8 @@ use jiff::Timestamp;
 use proptest::prelude::*;
 
 use super::*;
+use crate::country_packs::CountryPackRegistry;
+use crate::country_packs::NoticeLocale;
 
 const SECOND: Duration = Duration::from_secs(1);
 
@@ -79,6 +81,116 @@ fn a_reply_is_a_stop_a_digit_or_other() {
     assert_eq!(classify_reply("2\n", keywords), Reply::Choice(Digit::Two));
     for other in ["yes", "sim", "11", "1.", "please stop", "3", "", "１"] {
         assert_eq!(classify_reply(other, keywords), Reply::Other, "{other}");
+    }
+}
+
+#[test]
+fn punctuation_around_a_stop_keyword_is_still_a_stop() {
+    let keywords = ["STOP", "PARAR", "SAÍDA"];
+    for stop in [
+        "STOP.",
+        "Parar.",
+        "stop!!!",
+        "\"STOP\"",
+        "Saída...",
+        "PARAR \u{270b}\u{fe0f}",
+        " . stop . ",
+    ] {
+        assert_eq!(classify_reply(stop, keywords), Reply::Stop, "{stop}");
+    }
+    for other in [
+        "1.",
+        "2!",
+        "1 .",
+        "please stop",
+        "stop it now",
+        "I will not stop.",
+        "...",
+        "\u{1f44d}",
+        "",
+    ] {
+        assert_eq!(classify_reply(other, keywords), Reply::Other, "{other}");
+    }
+}
+
+/// Every stop keyword that any pack reads, in every locale.
+fn pack_keywords() -> Vec<&'static str> {
+    CountryPackRegistry::packs()
+        .iter()
+        .flat_map(|pack| {
+            NoticeLocale::ALL
+                .into_iter()
+                .flat_map(|locale| pack.messaging_files().stop_keywords(locale))
+        })
+        .collect()
+}
+
+/// A run of characters that are neither letters nor digits.
+fn around() -> impl Strategy<Value = String> {
+    let mark = prop_oneof![
+        proptest::sample::select(vec![
+            ' ',
+            '.',
+            ',',
+            '!',
+            '?',
+            '"',
+            '\'',
+            '(',
+            ')',
+            '*',
+            '_',
+            '~',
+            '-',
+            '\n',
+            '\u{2026}',
+            '\u{201c}',
+            '\u{201d}',
+            '\u{a0}',
+            '\u{200d}',
+            '\u{fe0f}',
+            '\u{1f6d1}',
+            '\u{270b}',
+        ]),
+        any::<char>().prop_filter("not a letter or a digit", |c| !c.is_alphanumeric()),
+    ];
+    proptest::collection::vec(mark, 0..6).prop_map(|marks| marks.into_iter().collect())
+}
+
+proptest! {
+    #[test]
+    fn a_keyword_is_a_stop_whatever_punctuation_surrounds_it(
+        keyword in proptest::sample::select(pack_keywords()),
+        cases in proptest::collection::vec(any::<bool>(), 16),
+        before in around(),
+        after in around(),
+    ) {
+        let cased: String = keyword
+            .chars()
+            .zip(cases.iter().cycle())
+            .map(|(c, upper)| if *upper {
+                c.to_uppercase().collect::<String>()
+            } else {
+                c.to_lowercase().collect()
+            })
+            .collect();
+        let text = format!("{before}{cased}{after}");
+        prop_assert_eq!(classify_reply(&text, pack_keywords()), Reply::Stop, "{:?}", text);
+    }
+
+    #[test]
+    fn a_keyword_with_an_extra_word_is_not_a_stop(
+        keyword in proptest::sample::select(pack_keywords()),
+        word in "[a-z]{1,8}",
+        before in around(),
+        after in around(),
+    ) {
+        for text in [
+            format!("{before}{word} {keyword}{after}"),
+            format!("{before}{keyword} {word}{after}"),
+        ] {
+            prop_assert_eq!(classify_reply(&text, pack_keywords()), Reply::Other, "{:?}", text);
+        }
     }
 }
 

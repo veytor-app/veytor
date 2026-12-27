@@ -500,6 +500,64 @@ async fn a_stop_ends_the_session_and_suppresses_the_number() {
 }
 
 #[tokio::test]
+async fn a_stop_with_a_period_ends_the_question_loop() {
+    let conversation = Conversation::start(ChannelKind::Whatsapp, false).await;
+    conversation.sent(CLAIMED).await;
+    conversation
+        .receive("choice", "2", "2026-02-01T09:01:00Z", Some("opening-1"))
+        .await;
+    conversation.sent("2026-02-01T09:02:00Z").await;
+    assert!(
+        conversation
+            .session()
+            .await
+            .starts_with("in_question_loop ")
+    );
+
+    conversation
+        .receive("stop", "Parar.", "2026-02-01T09:03:00Z", None)
+        .await;
+
+    assert!(conversation.session().await.starts_with("opted_out "));
+    assert!(conversation.turns.enqueued.lock().unwrap().is_empty());
+    for (sql, rows) in [
+        ("SELECT count(*) FROM messaging_suppressions", 1),
+        (
+            "SELECT count(*) FROM messaging_messages WHERE role = 'opt_out_ack'
+                 AND delivery_status = 'pending'",
+            1,
+        ),
+        (
+            "SELECT count(*) FROM messaging_messages WHERE direction = 'outbound'
+                 AND delivery_status = 'pending' AND role <> 'opt_out_ack'",
+            0,
+        ),
+    ] {
+        assert_eq!(conversation.count(sql).await, rows, "{sql}");
+    }
+}
+
+#[tokio::test]
+async fn a_stop_with_a_period_from_an_unknown_number_is_honoured() {
+    let conversation = Conversation::start(ChannelKind::Sms, false).await;
+    conversation
+        .fixture
+        .run("UPDATE messaging_sessions SET status = 'completed', ended_at = now()")
+        .await;
+
+    let outcome = conversation.receive("a", "STOP.", CLAIMED, None).await;
+
+    assert_eq!(outcome, Received::NoSession);
+    assert!(conversation.inbound().await.is_empty());
+    assert_eq!(
+        conversation
+            .count("SELECT count(*) FROM messaging_suppressions WHERE source = 'keyword'")
+            .await,
+        1
+    );
+}
+
+#[tokio::test]
 async fn a_disabled_or_rotated_account_writes_nothing() {
     for change in [
         "status = 'disabled', verification_revision = 2",
