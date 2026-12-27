@@ -226,8 +226,8 @@ so changing the key is a break-glass operation:
 - the digests of open portal links and sessions are discarded, which signs every candidate out;
 - `identity_key_check` must be cleared by the operator before the new key can start.
 
-Keep a backup of the key with the database backups. A database restored without its key cannot be
-started with another one for the reasons above.
+Keep a backup of the key too, [apart from the database backups](backup.md#what-belongs-to-one-backup).
+A database restored without its key cannot be started with another one for the reasons above.
 
 ## Upgrading an installation
 

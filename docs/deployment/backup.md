@@ -87,19 +87,33 @@ name of the `$BACKUP` directory: the files in the backup bucket have the same na
 
 The audit log holds one row for each completed erasure and each withdrawn consent. The rows hold
 IDs and no names. Save them **on a schedule, to a place outside the database server**, and once
-more right before a restore if the old database still answers:
+more right before a restore if the old database still answers. Save this script as
+`$HOME/veytor-list/save-list.sh`:
 
 ```bash
+#!/bin/sh
+set -eu
+umask 077
+FILE="$HOME/veytor-list/erasures-and-withdrawals-$(date -u +%Y%m%dT%H%M%SZ).csv"
 PGOPTIONS='-c default_transaction_read_only=on -c timezone=UTC' \
-  psql -h localhost -U postgres -d veytor --csv -o erasures-and-withdrawals.csv -c "
+  psql -h localhost -U postgres -d veytor --csv -o "$FILE.part" -c "
     SELECT occurred_at, organization_id, business_unit_id,
            CASE WHEN subject->>'kind' = 'candidate' THEN subject->>'id' END AS candidate_id,
            action, details->>'purpose' AS purpose
     FROM audit_logs
     WHERE action IN ('consent.withdrawn', 'erasure.scheduled', 'erasure.completed',
                      'application.submissions_erased')
-    ORDER BY occurred_at"
+    ORDER BY occurred_at" && mv "$FILE.part" "$FILE"
 ```
+
+Run it with `sh "$HOME/veytor-list/save-list.sh"`, by hand or from cron or a systemd timer. A
+scheduled run cannot type a password: put the password in the
+[password file](https://www.postgresql.org/docs/17/libpq-pgpass.html) `~/.pgpass` of the account
+that runs the script, readable by that account only.
+
+Each run writes a new file, with the UTC time of the run in its name. It gets the `.csv` name only
+when `psql` succeeds. A `.part` file is a failed run: never use it. **Keep the earlier files**, and
+copy each `.csv` file to another machine.
 
 Run it as a superuser, or as another role with `BYPASSRLS`. The table has forced row-level
 security: the owner role and the API role get no rows from this query, and no error. As a
@@ -179,18 +193,23 @@ table inet veytor_restore {
 		meta l4proto icmpv6 accept
 		meta l4proto { tcp, udp } th dport 53 accept
 		udp dport 67 accept
-		ip daddr 127.0.0.1 tcp dport { 443, 5432, 8080 } accept
+		ip daddr 127.0.0.1 tcp dport { 443, 2019, 5432, 8080 } accept
 		reject
 	}
 }
 EOF
 ```
 
+Port 2019 is the admin address of Caddy, which a reload of the proxy uses.
+
 The rule also stops package updates, time synchronization, and a mail relay or AI model on the
 same machine. Replies to your own SSH session still pass. A file store that runs on the same
 machine may need `accept` lines for its internal ports too.
 
 ### 3. Restore the roles, the database, and the files
+
+**Stop the schedule of `save-list.sh` first**, on every machine that runs it. The restored database
+holds older rows than your newest list.
 
 **(superuser)** Set `BACKUP` to the directory of the backup that you restore. The roles come first.
 `psql` reports `role "postgres" already exists`; that error is expected.
@@ -249,7 +268,8 @@ connections are blocked can end as failed; staff then start a new parse.
 
 ### 5. Repeat the erasures and withdrawals
 
-Take the rows of your newest list that are **later than the start of the backup**. To see which
+Take your newest `.csv` file **that was made from the old installation**, not one made after the
+restore; the name says when it was made. Take its rows that are **later than the start of the backup**. To see which
 organization each `organization_id` is:
 
 ```bash
@@ -313,6 +333,21 @@ Do this before step 6. Else the application is back, and its confirmation email 
 Delete `cookies.txt` when you are done. A `404` means that the restored data does not have the
 candidate, who was created after the backup.
 
+A `409` from an erasure means that a request of that candidate still waits for an identity check.
+Record that check, then repeat the erasure. On the candidate's page, use **Record identity check**
+at the waiting request. With the API, find the request's `id` by its `candidate_id` in the first
+call, and put it into the second:
+
+```bash
+curl -sS -b cookies.txt \
+  "$ORIGIN/v1/business-units/$UNIT/privacy-requests?status=awaiting_identity_check"
+
+REQUEST=00000000-0000-0000-0000-000000000000   # id of the waiting request
+curl -sS -b cookies.txt -H "Origin: $ORIGIN" -H 'Content-Type: application/json' \
+  --data '{"identity_checked":true}' \
+  "$ORIGIN/v1/business-units/$UNIT/privacy-requests/$REQUEST/identity-check"
+```
+
 **Without a list that is newer than the backup**, the requests made after it cannot be found in the
 restored data. Tell each organization the time span, from the start of the backup to the moment the
 old database stopped, so that it can check its own records.
@@ -326,6 +361,7 @@ and passwords that were changed after the backup are as they were at the backup.
 2. Remove the firewall rule: `sudo nft delete table inet veytor_restore`.
 3. Restart the server.
 4. Put the usual proxy configuration back, and reload the proxy.
+5. Start the schedule of `save-list.sh` again.
 
 ## What a restore sends again
 
