@@ -30,8 +30,6 @@ pub struct PlanRules<'a> {
     pub unit_country: CountryCode,
     /// The unit's own retention setting.
     pub unit_retention_days: Option<u32>,
-    /// The unit's time zone: "today" and the start of a `last_activity_on` date.
-    pub time_zone: TimeZone,
     /// The import time.
     pub now: Timestamp,
     pub jobs: &'a [JobTarget],
@@ -85,7 +83,10 @@ pub enum EarlierLine {
     /// `created`, `merged` or `skipped`.
     Applied,
     /// Refused as `candidate.phone_match_unconfirmed`.
-    PhoneUnconfirmed { candidate_id: Option<CandidateId> },
+    PhoneUnconfirmed {
+        candidate_id: Option<CandidateId>,
+        holder_line: Option<u64>,
+    },
 }
 
 /// One plan for each row, in line order.
@@ -183,6 +184,16 @@ fn count_notice(person: &Person, rules: &PlanRules<'_>, notices: &mut NoticeCoun
 enum Holder {
     Existing(CandidateId),
     Line(u64),
+}
+
+impl Holder {
+    /// As the `candidate_id` and `holder_line` that name it: exactly one is set.
+    fn named(self) -> (Option<CandidateId>, Option<u64>) {
+        match self {
+            Self::Existing(id) => (Some(id), None),
+            Self::Line(line) => (None, Some(line)),
+        }
+    }
 }
 
 /// A candidate as it stands after the rows decided so far.
@@ -367,6 +378,7 @@ fn error(code: RowErrorCode, field: Option<Target>) -> RowError {
         field,
         conflicts: Vec::new(),
         candidate_id: None,
+        holder_line: None,
     }
 }
 
@@ -380,9 +392,13 @@ fn decide(row: &CheckedRow, book: &Book, existing: &Existing, rules: &PlanRules<
                 ..row_plan(row, RowAction::Skip)
             };
         }
-        Some(EarlierLine::PhoneUnconfirmed { candidate_id }) => {
+        Some(&EarlierLine::PhoneUnconfirmed {
+            candidate_id,
+            holder_line,
+        }) => {
             let repeated = RowError {
-                candidate_id: *candidate_id,
+                candidate_id,
+                holder_line,
                 ..error(RowErrorCode::PhoneMatchUnconfirmed, Some(Target::Phone))
             };
             return refused(row, vec![repeated]);
@@ -423,13 +439,13 @@ fn decide(row: &CheckedRow, book: &Book, existing: &Existing, rules: &PlanRules<
     if holders.len() > 1 {
         let conflicts = held
             .iter()
-            .filter_map(|(name, index)| match book.people[*index].holder {
-                Holder::Existing(candidate_id) => Some(KeyConflict {
+            .map(|(name, index)| {
+                let (candidate_id, holder_line) = book.people[*index].holder.named();
+                KeyConflict {
                     key: *name,
                     candidate_id,
-                }),
-                // `KeyConflict` cannot name a candidate that an earlier row creates.
-                Holder::Line(_) => None,
+                    holder_line,
+                }
             })
             .collect();
         let collision = RowError {
@@ -441,15 +457,10 @@ fn decide(row: &CheckedRow, book: &Book, existing: &Existing, rules: &PlanRules<
     let Some(index) = joined else {
         // 7. One holder, phone only.
         let mut unconfirmed = error(RowErrorCode::PhoneMatchUnconfirmed, Some(Target::Phone));
-        let holder = holders.first().map(|&index| book.people[index].holder);
-        let mut plan = row_plan(row, RowAction::Error);
-        match holder {
-            Some(Holder::Existing(id)) => unconfirmed.candidate_id = Some(id),
-            Some(Holder::Line(line)) => plan.target_line = Some(line),
-            None => {}
+        if let Some(&index) = holders.first() {
+            (unconfirmed.candidate_id, unconfirmed.holder_line) = book.people[index].holder.named();
         }
-        plan.errors = vec![unconfirmed];
-        return plan;
+        return refused(row, vec![unconfirmed]);
     };
     // 8. One holder with a held email, tax ID or LinkedIn URL.
     join(row, &book.people[index], &row_keys, &held)
@@ -534,6 +545,15 @@ fn join(
     plan
 }
 
+/// The last activity of a row dated `date`, imported at `now`: the start of the date in UTC, or
+/// `now` when the date is today in UTC or its start is not before `now`. Units have no time zone.
+pub fn last_activity(date: Date, now: Timestamp) -> Timestamp {
+    match date.to_zoned(TimeZone::UTC) {
+        Ok(start) if date < now.to_zoned(TimeZone::UTC).date() => start.timestamp(),
+        _ => now,
+    }
+}
+
 /// Whether the row's last activity plus the retention period the candidate would have is not in
 /// the future. A row without a date was active at the import.
 fn past_retention(row: &CheckedRow, joined: Option<&Person>, rules: &PlanRules<'_>) -> bool {
@@ -545,12 +565,6 @@ fn past_retention(row: &CheckedRow, joined: Option<&Person>, rules: &PlanRules<'
     else {
         return false;
     };
-    if date == rules.now.to_zoned(rules.time_zone.clone()).date() {
-        return false;
-    }
-    let Ok(start) = date.to_zoned(rules.time_zone.clone()) else {
-        return true;
-    };
     let country = match joined {
         Some(person) => person.country,
         None => row
@@ -560,7 +574,7 @@ fn past_retention(row: &CheckedRow, joined: Option<&Person>, rules: &PlanRules<'
             .and_then(CountryCode::parse),
     };
     let days = retention_days_for(rules.unit_country, rules.unit_retention_days)(country);
-    retention_until(start.timestamp(), days) <= rules.now
+    retention_until(last_activity(date, rules.now), days) <= rules.now
 }
 
 #[cfg(test)]

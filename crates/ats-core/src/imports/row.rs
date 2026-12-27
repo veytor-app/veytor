@@ -2,6 +2,7 @@
 //! [`crate::candidates::identity`] and no other.
 
 use jiff::civil::Date;
+use jiff::tz::{TimeZone, offset};
 
 use super::mapping::{Defaults, effective_defaults, parse_locale, person_tax_id_kinds};
 use super::model::{DateFormat, RowError, RowErrorCode, RowTaxId, RowValues};
@@ -106,6 +107,7 @@ fn error(code: RowErrorCode, field: Option<Target>) -> RowError {
         field,
         conflicts: Vec::new(),
         candidate_id: None,
+        holder_line: None,
     }
 }
 
@@ -171,7 +173,9 @@ impl<'a> Row<'a, '_> {
 
     fn last_activity_on(&mut self) -> Option<String> {
         let format = self.defaults.date_format;
-        let today = self.rules.now.to_zoned(self.rules.time_zone.clone()).date();
+        // The latest "today" anywhere (UTC+14), so that nobody is refused for today's date.
+        let latest = TimeZone::fixed(offset(14));
+        let today = self.rules.now.to_zoned(latest).date();
         self.normalized(Target::LastActivityOn, |value| {
             let date = parse_date(value, format).ok_or(RowErrorCode::LastActivityInvalid)?;
             if date > today {

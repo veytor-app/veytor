@@ -583,6 +583,16 @@ fn a_record_names_the_line_it_starts_on() {
     assert_eq!(lines(b"a,b\n1,\"x\ny\"\n2,z\n\n3,w\n"), [2, 4, 6]);
     assert_eq!(lines(b"a,b\r\n1,\"x\r\ny\"\r\n\r\n2,z\r\n"), [2, 5]);
     assert_eq!(lines(b"a,b\r1,x\r\r2,z"), [2, 4]);
+    // The same lines when the source gives one byte at a time.
+    let source = BufReader::with_capacity(1, &b"a,b\r\n1,\"x\r\ny\"\r\n\r\n2,z\r\n"[..]);
+    let dialect = Dialect {
+        format: Format::Csv,
+        delimiter: Some(b','),
+        encoding: Some(Encoding::Utf8),
+    };
+    let mut seen = Vec::new();
+    read(source, dialect, |record| seen.push(record.line)).unwrap();
+    assert_eq!(seen, [2, 5]);
     let (_, records) = load_json(
         br#"[{"a":1},
         {"a":2}]"#,

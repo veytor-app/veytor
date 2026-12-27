@@ -20,6 +20,8 @@ pub use mapping::{
     Defaults, JobTarget, MappingContext, MappingIssue, StageTarget, check_mapping,
     effective_defaults,
 };
-pub use plan::{EarlierLine, Existing, ExistingCandidate, PlanRules, plan, summarize};
+pub use plan::{
+    EarlierLine, Existing, ExistingCandidate, PlanRules, last_activity, plan, summarize,
+};
 pub use row::{CheckedRow, RowInput, validate_row};
 pub use suggest::{Target, suggest};

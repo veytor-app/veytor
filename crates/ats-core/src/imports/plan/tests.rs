@@ -1,3 +1,4 @@
+use jiff::Timestamp;
 use proptest::prelude::*;
 use uuid::Uuid;
 
@@ -72,6 +73,7 @@ fn an_applied_line_is_skipped_and_a_phone_refusal_repeats() {
         3,
         EarlierLine::PhoneUnconfirmed {
             candidate_id: Some(holder),
+            holder_line: None,
         },
     );
     // Rule 1 comes first: line 2 has no valid key and is still skipped.
@@ -115,17 +117,21 @@ fn a_date_one_day_inside_the_period_is_planned_and_one_at_its_end_is_refused() {
         codes(&on(&setup, "10/01/2026")),
         ["last_activity_on.past_retention"]
     );
-    // Three hours east, the date starts three hours earlier, so it has ended too.
-    setup.now = "2027-01-09T22:00:00Z".parse().unwrap();
+    // The date starts at midnight UTC: a second earlier its period has not ended.
+    setup.now = "2027-01-09T23:59:59Z".parse().unwrap();
     assert_eq!(on(&setup, "10/01/2026").action, RowAction::Create);
-    setup.time_zone = jiff::tz::TimeZone::fixed(jiff::tz::offset(3));
-    assert_eq!(
-        codes(&on(&setup, "10/01/2026")),
-        ["last_activity_on.past_retention"]
-    );
     let none: &[_] = &[NAME, EMAIL];
     let plans = run(&setup, &existing(Vec::new()), &[none]);
     assert_eq!(plans[0].action, RowAction::Create);
+}
+
+#[test]
+fn today_and_a_date_that_has_not_started_in_utc_were_active_at_the_import() {
+    let now: Timestamp = "2027-01-10T10:00:00Z".parse().unwrap();
+    let at = |date: &str| last_activity(date.parse().unwrap(), now);
+    assert_eq!(at("2027-01-09").to_string(), "2027-01-09T00:00:00Z");
+    assert_eq!(at("2027-01-10"), now);
+    assert_eq!(at("2027-01-11"), now);
 }
 
 #[test]
@@ -145,7 +151,7 @@ fn a_joined_row_takes_the_retention_of_the_candidates_country() {
             i64::from(shorter + longer) * 12,
         ))
         .unwrap()
-        .to_zoned(setup.time_zone.clone())
+        .to_zoned(jiff::tz::TimeZone::UTC)
         .date();
     setup.mapping.defaults.date_format = Some(crate::imports::model::DateFormat::YearMonthDay);
     let date = date.to_string();
@@ -188,9 +194,33 @@ fn two_holders_refuse_the_row_and_list_every_colliding_key() {
     let conflicts: Vec<_> = plans[0].errors[0]
         .conflicts
         .iter()
-        .map(|c| (c.key, c.candidate_id.as_uuid().as_u128()))
+        .map(|c| (c.key, c.candidate_id.unwrap().as_uuid().as_u128()))
         .collect();
     assert_eq!(conflicts, [(KeyName::Email, 1), (KeyName::Phone, 2)]);
+}
+
+#[test]
+fn a_collision_names_a_holder_in_the_file_by_its_line() {
+    let setup = Setup::new();
+    let data = existing(vec![with_email(1)]);
+    let other = (Target::Email, "other@example.com");
+    let plans = run(
+        &setup,
+        &data,
+        &[&[NAME, other, PHONE], &[NAME, EMAIL, PHONE]],
+    );
+    let conflicts: Vec<_> = plans[1].errors[0]
+        .conflicts
+        .iter()
+        .map(|c| (c.key, c.candidate_id.is_some(), c.holder_line))
+        .collect();
+    assert_eq!(
+        conflicts,
+        [
+            (KeyName::Email, true, None),
+            (KeyName::Phone, false, Some(2))
+        ]
+    );
 }
 
 #[test]
@@ -211,7 +241,8 @@ fn a_phone_alone_never_joins() {
     assert_eq!(plans[0].errors[0].candidate_id, Some(holder.id));
     assert_eq!(codes(&plans[2]), ["candidate.phone_match_unconfirmed"]);
     assert_eq!(plans[2].errors[0].candidate_id, None);
-    assert_eq!(plans[2].target_line, Some(3));
+    assert_eq!(plans[2].errors[0].holder_line, Some(3));
+    assert_eq!(plans[2].target_line, None);
 }
 
 #[test]
@@ -471,6 +502,7 @@ fn applied(data: &Existing, plans: &[RowPlan]) -> Existing {
                 {
                     let refusal = EarlierLine::PhoneUnconfirmed {
                         candidate_id: error.candidate_id,
+                        holder_line: error.holder_line,
                     };
                     next.applied.insert(plan.line, refusal);
                 }
@@ -544,11 +576,10 @@ proptest! {
             }
             for error in plan.errors.iter().filter(|e| e.code == RowErrorCode::KeyHeld) {
                 prop_assert!(holders.len() > 1);
-                let stored = held
-                    .iter()
-                    .filter(|(_, i)| matches!(book.people[*i].holder, Holder::Existing(_)))
-                    .count();
-                prop_assert_eq!(error.conflicts.len(), stored);
+                prop_assert_eq!(error.conflicts.len(), held.len());
+                for conflict in &error.conflicts {
+                    prop_assert!(conflict.candidate_id.is_some() != conflict.holder_line.is_some());
+                }
             }
             book.apply(plan);
         }

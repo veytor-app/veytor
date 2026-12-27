@@ -132,7 +132,7 @@ fn each_broken_field_has_its_code() {
             "last_activity_on.invalid",
         ),
         (
-            vec![NAME, EMAIL, (Target::LastActivityOn, "11/01/2027")],
+            vec![NAME, EMAIL, (Target::LastActivityOn, "12/01/2027")],
             "last_activity_on.in_future",
         ),
     ] {
@@ -154,16 +154,19 @@ fn a_row_needs_a_valid_identity_key() {
 }
 
 #[test]
-fn today_is_read_in_the_units_time_zone() {
+fn a_date_is_in_the_future_only_after_the_latest_today_anywhere() {
     let mut setup = Setup::new();
-    setup.now = "2027-01-10T01:00:00Z".parse().unwrap();
-    let values = [NAME, EMAIL, (Target::LastActivityOn, "10/01/2027")];
-    assert!(setup.row(2, &values).errors.is_empty());
-    setup.time_zone = jiff::tz::TimeZone::fixed(jiff::tz::offset(-3));
-    assert_eq!(
-        codes(&setup.row(2, &values).errors),
-        ["last_activity_on.in_future"]
-    );
+    let row = |setup: &Setup, date| {
+        let values = [NAME, EMAIL, (Target::LastActivityOn, date)];
+        codes(&setup.row(2, &values).errors)
+    };
+    // At 09:59 UTC it is 23:59 of the same day at UTC+14.
+    setup.now = "2027-01-10T09:59:00Z".parse().unwrap();
+    assert!(row(&setup, "10/01/2027").is_empty());
+    assert_eq!(row(&setup, "11/01/2027"), ["last_activity_on.in_future"]);
+    setup.now = "2027-01-10T10:00:00Z".parse().unwrap();
+    assert!(row(&setup, "11/01/2027").is_empty());
+    assert_eq!(row(&setup, "12/01/2027"), ["last_activity_on.in_future"]);
 }
 
 #[test]

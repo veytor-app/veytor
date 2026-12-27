@@ -141,7 +141,7 @@ Each row is validated with the same rules that the REST API applies, and normali
 | `country_code` | ISO 3166-1 alpha-2 or alpha-3, case-insensitive, from the committed country list; empty is allowed | `country_code.unknown` |
 | `locale` | `en-US` or `pt-BR`, case-insensitive, `_` accepted for `-`; empty takes the default | `locale.unsupported` |
 | `tax_id` | the person tax ID rule of the row's country pack, or the default country's (checksum included), then the keyed digest (ADR 0010 §2); empty is allowed | `tax_id.unsupported_kind`, `tax_id.invalid_format`, `tax_id.invalid_checksum`, `tax_id.invalid_value` |
-| `last_activity_on` | a date in `date_format`, not after today in the unit's time zone; empty is allowed | `last_activity_on.invalid`, `last_activity_on.in_future` |
+| `last_activity_on` | a date in `date_format`, not after today at UTC+14 (the latest "today" anywhere); empty is allowed | `last_activity_on.invalid`, `last_activity_on.in_future` |
 | `job` | the value is mapped | `job.unmapped_value`, `job.not_open` |
 | `stage` | the value is mapped for the row's job; empty means the job's first active stage; the resolved stage has category `active` and is unarchived | `stage.unmapped_value`, `stage.archived`, `stage.not_active` |
 
@@ -153,7 +153,7 @@ A row with an error from its applicable validation steps is an `error` row and i
 
 1. **Same file again.** If an earlier batch of the unit with the same `file_digest` and `mapping_digest` applied this line (`created`, `merged` or `skipped`), the row is `skip` `already_imported`. If it refused this line as `candidate.phone_match_unconfirmed`, the refusal repeats. This covers completed batches and the processed rows of a stopped or failed commit. Other refused lines are decided again, so a user can fix the cause (for example, open the job) and import again.
 2. **Row errors.** Any error of §6.3 except the destination codes (`job.*`, `stage.*`) refuses the row.
-3. **Retention.** When `last_activity_on` is present, the row's last activity is the start of that date in the unit's time zone (the import time, if the date is today). The retention period is the one the candidate would have: the existing `retention_days_for` and `retention_until` functions, for the unit and the row's `country_code` (for a row that joins a candidate, that candidate's country). If that date plus the period is not in the future, the row is refused with `last_activity_on.past_retention`. Without a date, the last activity is the import time.
+3. **Retention.** When `last_activity_on` is present, the row's last activity is the start of that date in UTC, or the import time when that start is not before the import time or the date is today in UTC (units have no time zone). The retention period is the one the candidate would have: the existing `retention_days_for` and `retention_until` functions, for the unit and the row's `country_code` (for a row that joins a candidate, that candidate's country). If that date plus the period is not in the future, the row is refused with `last_activity_on.past_retention`. Without a date, the last activity is the import time.
 4. **Destination errors** of §6.3 refuse the row.
 5. **No holder:** `create`.
 6. **Two or more holders:** `error` `candidate.key_held`, with `conflicts` of `{ key, candidate_id }`, or `{ key, holder_line }` when an earlier line of the file holds the key, for every colliding key, as `409 candidate-key-held` answers a staff write. Candidates are never merged.
