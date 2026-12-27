@@ -165,6 +165,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "ats-calendar-mock"
+version = "1.0.0"
+dependencies = [
+ "ats-core",
+ "axum",
+ "base64 0.22.1",
+ "hex",
+ "jiff 0.1.29",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+]
+
+[[package]]
 name = "ats-channel-inspector"
 version = "1.0.0"
 dependencies = [
