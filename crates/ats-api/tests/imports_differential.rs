@@ -55,7 +55,7 @@ struct Keys {
 struct Person {
     name: usize,
     keys: Keys,
-    brazil: Option<usize>,
+    country: Option<(usize, usize)>,
     locale: Option<(usize, usize)>,
     /// The job, and the stage of it, when one is named.
     job: Option<(usize, Option<usize>)>,
@@ -106,7 +106,8 @@ const TAX_IDS: [[&str; 3]; 3] = [
 ];
 /// `(what a file may say, what a person picks)`.
 const LOCALES: [[&str; 3]; 2] = [["en-US", "en_us", "EN-US"], ["pt-BR", "pt_BR", "PT-br"]];
-const COUNTRY: [&str; 3] = ["BR", "br", "BRA"];
+/// `(what a person picks, what a file may also say)`.
+const COUNTRIES: [[&str; 3]; 2] = [["BR", "br", "BRA"], ["US", "us", "USA"]];
 
 fn pick<const N: usize>(values: usize) -> impl Strategy<Value = Option<(usize, usize)>> {
     prop::option::of((0..values, 0..N))
@@ -124,12 +125,12 @@ fn person() -> impl Strategy<Value = Person> {
     (
         0..NAMES.len(),
         keys,
-        prop::option::of(0..COUNTRY.len()),
+        pick::<3>(2),
         pick::<3>(2),
         prop::option::of((0..2usize, prop::option::of(0..3usize))),
     )
-        .prop_map(|(name, mut keys, mut brazil, locale, job)| {
-            // Everyone has a key, and a tax ID is Brazilian.
+        .prop_map(|(name, mut keys, country, locale, job)| {
+            // Everyone has a key.
             if keys.email.is_none()
                 && keys.phone.is_none()
                 && keys.linkedin.is_none()
@@ -137,13 +138,10 @@ fn person() -> impl Strategy<Value = Person> {
             {
                 keys.email = Some((name, 0));
             }
-            // Pending a product decision: a tax ID that joins a candidate of another country is
-            // accepted by the planner and refused by `PATCH`. Until then, everyone lives in Brazil.
-            brazil = brazil.or(Some(0));
             Person {
                 name,
                 keys,
-                brazil,
+                country,
                 locale,
                 job,
             }
@@ -177,7 +175,7 @@ impl Person {
             self.keys.linkedin.map(|(v, s)| LINKEDIN[v][s]),
         );
         put("tax_id", self.keys.tax_id.map(|(v, s)| TAX_IDS[v][s]));
-        put("country_code", self.brazil.map(|s| COUNTRY[s]));
+        put("country_code", self.country.map(|(v, s)| COUNTRIES[v][s]));
         put("locale", self.locale.map(|(v, s)| LOCALES[v][s]));
         if let Some((job, stage)) = self.job {
             put("job", Some(["j0", "j1"][job]));
@@ -212,8 +210,8 @@ impl Person {
                 json!({ "kind": "cpf", "value": TAX_IDS[v][s] }),
             );
         }
-        if self.brazil.is_some() {
-            body.insert("country_code".into(), json!("BR"));
+        if let Some((v, _)) = self.country {
+            body.insert("country_code".into(), json!(COUNTRIES[v][0]));
         }
         if let Some((v, _)) = self.locale {
             body.insert("locale".into(), json!(LOCALES[v][0]));
@@ -227,6 +225,7 @@ struct Side {
     unit: BusinessUnitId,
     owner: UserId,
     session: String,
+    unit_country: &'static str,
     jobs: [String; 2],
     /// Per job, its active stages in board order.
     stages: [Vec<String>; 2],
@@ -245,9 +244,18 @@ impl Side {
         response.json()
     }
 
-    /// A unit with two open jobs and the candidates of `existing`.
-    async fn seed(app: &AuthApp, slug: &str, existing: &[Person]) -> Self {
+    /// A unit in `unit_country` with two open jobs and the candidates of `existing`.
+    async fn seed(
+        app: &AuthApp,
+        slug: &str,
+        unit_country: &'static str,
+        existing: &[Person],
+    ) -> Self {
         let (org, unit) = testing::create_organization(&app.pool, slug).await;
+        let update = format!(
+            "UPDATE business_units SET country_code = '{unit_country}' WHERE id = '{unit}'"
+        );
+        testing::system_execute(&app.pool, &update).await;
         let email = format!("owner@{slug}.example");
         let owner = testing::insert_user(&app.pool, org, &email, OrgRole::Owner, None).await;
         let session = session_for(&app.pool, org, owner).await;
@@ -256,6 +264,7 @@ impl Side {
             unit,
             owner,
             session,
+            unit_country,
             jobs: Default::default(),
             stages: Default::default(),
         };
@@ -283,8 +292,7 @@ impl Side {
             side.jobs[job] = id;
         }
         for person in existing {
-            let body = Value::Object(person.body());
-            let response = side.send(app, "POST", "/candidates", body).await;
+            let response = side.create(app, person.body()).await;
             // A person that shares a key with an earlier one is not there twice.
             if response.status != 201 {
                 assert_eq!(response.status, 409, "{}", response.text);
@@ -296,6 +304,30 @@ impl Side {
             }
         }
         side
+    }
+
+    /// The country whose tax IDs the API accepts for a candidate of `country`.
+    fn tax_country<'a>(&self, country: &'a Value) -> &'a str {
+        country.as_str().unwrap_or(self.unit_country)
+    }
+
+    /// `POST …/candidates`. A Brazilian tax ID of someone whom the API would read elsewhere is
+    /// entered with Brazil set, and the country is then put back (spec §10).
+    async fn create(&self, app: &AuthApp, mut body: Map<String, Value>) -> TestResponse {
+        let country = body.get("country_code").cloned().unwrap_or(Value::Null);
+        let elsewhere = body.contains_key("tax_id") && self.tax_country(&country) != "BR";
+        if elsewhere {
+            body.insert("country_code".into(), json!("BR"));
+        }
+        let response = self
+            .send(app, "POST", "/candidates", Value::Object(body))
+            .await;
+        if elsewhere && response.status == 201 {
+            let uri = format!("/candidates/{}", response.json()["id"].as_str().unwrap());
+            self.ok(app, "PATCH", &uri, json!({ "country_code": country }))
+                .await;
+        }
+        response
     }
 
     /// The application and the move a person makes; an application that exists stays.
@@ -329,9 +361,7 @@ impl Side {
     /// Run B: the row as a person would type it (spec §10).
     async fn type_row(&self, app: &AuthApp, person: &Person) {
         let body = person.body();
-        let response = self
-            .send(app, "POST", "/candidates", Value::Object(body.clone()))
-            .await;
+        let response = self.create(app, body.clone()).await;
         let candidate = if response.status == 201 {
             response.json()["id"].as_str().unwrap().to_owned()
         } else {
@@ -346,13 +376,22 @@ impl Side {
             let holder = holder.as_str().unwrap().to_owned();
             let uri = format!("/candidates/{holder}");
             let stored = self.ok(app, "GET", &uri, Value::Null).await;
-            let lacking: Map<String, Value> = ["email", "phone", "tax_id", "linkedin_url"]
+            let mut lacking: Map<String, Value> = ["email", "phone", "tax_id", "linkedin_url"]
                 .into_iter()
                 .filter(|key| stored[*key].is_null())
                 .filter_map(|key| Some((key.to_owned(), body.get(key)?.clone())))
                 .collect();
+            let elsewhere =
+                lacking.contains_key("tax_id") && self.tax_country(&stored["country_code"]) != "BR";
+            if elsewhere {
+                lacking.insert("country_code".into(), json!("BR"));
+            }
             if !lacking.is_empty() {
                 self.ok(app, "PATCH", &uri, Value::Object(lacking)).await;
+            }
+            if elsewhere {
+                let back = json!({ "country_code": stored["country_code"] });
+                self.ok(app, "PATCH", &uri, back).await;
             }
             holder
         };
@@ -363,7 +402,12 @@ impl Side {
 
     /// Run A: the file through the planner as the dry run stores it, then the commit. Returns
     /// which rows the REST run types.
-    async fn import(&self, app: &AuthApp, rows: &[(Person, Option<Broken>)]) -> Vec<bool> {
+    async fn import(
+        &self,
+        app: &AuthApp,
+        default_country: Option<&str>,
+        rows: &[(Person, Option<Broken>)],
+    ) -> Vec<bool> {
         let now = app.clock.now();
         let fields = FIELDS
             .iter()
@@ -382,6 +426,7 @@ impl Side {
         let mapping = Mapping {
             fields,
             defaults: MappingDefaults {
+                country_code: default_country.map(str::to_owned),
                 locale: Some("en-US".to_owned()),
                 ..MappingDefaults::default()
             },
@@ -534,30 +579,90 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// Both sides of one case: the file imported on one, its rows typed on the other.
+async fn compare(
+    app: &AuthApp,
+    case: &str,
+    unit_country: &'static str,
+    default_country: Option<&str>,
+    existing: &[Person],
+    rows: &[(Person, Option<Broken>)],
+) -> (Vec<String>, Vec<String>) {
+    let a = Side::seed(app, &format!("import-{case}"), unit_country, existing).await;
+    let b = Side::seed(app, &format!("typed-{case}"), unit_country, existing).await;
+    let typed = a.import(app, default_country, rows).await;
+    for ((person, _), typed) in rows.iter().zip(typed) {
+        if typed {
+            b.type_row(app, person).await;
+        }
+    }
+    (a.graph(app).await, b.graph(app).await)
+}
+
 #[test]
 fn an_import_and_the_rest_api_leave_the_same_candidates_and_applications() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let app = runtime.block_on(AuthApp::new());
     let mut runner = TestRunner::new(Config::with_cases(48));
     let case = std::cell::Cell::new(0);
+    let unit = prop::sample::select(vec!["US", "BR"]);
+    let default = prop::option::of(prop::sample::select(vec!["US", "BR"]));
     let existing = prop::collection::vec(person(), 0..4);
     let rows = prop::collection::vec(row(), 1..9);
     runner
-        .run(&(existing, rows), |(existing, rows)| {
-            case.set(case.get() + 1);
-            let n = case.get();
-            runtime.block_on(async {
-                let a = Side::seed(&app, &format!("import-{n}"), &existing).await;
-                let b = Side::seed(&app, &format!("typed-{n}"), &existing).await;
-                let typed = a.import(&app, &rows).await;
-                for ((person, _), typed) in rows.iter().zip(typed) {
-                    if typed {
-                        b.type_row(&app, person).await;
-                    }
-                }
-                prop_assert_eq!(a.graph(&app).await, b.graph(&app).await);
+        .run(
+            &(unit, default, existing, rows),
+            |(unit, default, existing, rows)| {
+                case.set(case.get() + 1);
+                let n = case.get().to_string();
+                let (imported, typed) =
+                    runtime.block_on(compare(&app, &n, unit, default, &existing, &rows));
+                prop_assert_eq!(imported, typed);
                 Ok(())
-            })
-        })
+            },
+        )
         .unwrap();
+}
+
+/// A person with a CPF, known by one email.
+fn with_cpf(country: Option<(usize, usize)>) -> Person {
+    Person {
+        name: 0,
+        keys: Keys {
+            email: Some((0, 0)),
+            phone: None,
+            linkedin: None,
+            tax_id: Some((0, 0)),
+        },
+        country,
+        locale: None,
+        job: None,
+    }
+}
+
+fn assert_cpf_without_a_country(graph: &[String]) {
+    assert_eq!(graph.len(), 1, "{graph:?}");
+    let candidate: Value = serde_json::from_str(&graph[0]).unwrap();
+    assert_eq!(candidate["tax"], 0, "{candidate}");
+    assert_eq!(candidate["country"], Value::Null, "{candidate}");
+}
+
+#[tokio::test]
+async fn a_brazilian_row_adds_its_cpf_to_a_candidate_without_a_country() {
+    let app = AuthApp::new().await;
+    let mut known = with_cpf(None);
+    known.keys.tax_id = None;
+    let row = (with_cpf(Some((0, 0))), None);
+    let (imported, typed) = compare(&app, "join", "US", None, &[known], &[row]).await;
+    assert_eq!(imported, typed);
+    assert_cpf_without_a_country(&imported);
+}
+
+#[tokio::test]
+async fn a_row_without_a_country_creates_a_candidate_with_the_default_countrys_cpf() {
+    let app = AuthApp::new().await;
+    let row = (with_cpf(None), None);
+    let (imported, typed) = compare(&app, "create", "US", Some("BR"), &[], &[row]).await;
+    assert_eq!(imported, typed);
+    assert_cpf_without_a_country(&imported);
 }
