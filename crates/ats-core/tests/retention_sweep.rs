@@ -671,8 +671,14 @@ async fn a_failed_deletion_waits_in_the_outbox_until_a_later_run() {
     assert_eq!(outbox(&pool).await, 1);
     assert!(world.stored_bytes_contain("outboxfirst"));
 
-    // A later run deletes the object, then its row.
+    // A later run, once the next attempt is due, deletes the object, then its row.
     world.store.fail_deletes(false);
+    system_execute(
+        &pool,
+        "UPDATE object_deletions SET next_attempt_at = now() WHERE organization_id = $1",
+        world.org.as_uuid(),
+    )
+    .await;
     assert_eq!(world.delete_objects(receipt.request_id).await, Ok(1));
     assert_eq!(outbox(&pool).await, 0);
     assert!(!world.stored_bytes_contain("outboxfirst"));

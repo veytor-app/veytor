@@ -63,16 +63,22 @@ export function FitBreakdown({
   const awaiting = requestedFrom !== null && evaluation === requestedFrom;
   // Outside the effect: a board poll resets the fit, which restarts the effect but not the count.
   const requestedReads = useRef(0);
+  // The attempt that was sent, with the evaluation shown when it started: the answer, or its loss, may
+  // arrive after the result. Null while nothing was sent.
+  const sent = useRef<{ from: string | null } | null>(null);
   const awaitResult = () => {
     requestedReads.current = 0;
-    setRequestedFrom(evaluationOf(cited) ?? null);
+    // Nothing was shown at the start when the first read was still open: then what is shown now counts.
+    setRequestedFrom(sent.current?.from ?? evaluationOf(cited) ?? null);
     return client.invalidateQueries({ queryKey: pipelineKey(unit) });
   };
   // A request whose answer was lost stays unconfirmed through a later offline attempt, until a result arrives.
   const lost = useRef<unknown>(undefined);
   const evaluate = useMutation({
     mutationFn: async () => {
+      sent.current = null;
       assertOnline(lost.current);
+      sent.current = { from: evaluationOf(cited) ?? null };
       return evaluateFit(unit, applicationId);
     },
     onSuccess: () => {
@@ -82,19 +88,22 @@ export function FitBreakdown({
     // A lost answer may follow a queued evaluation (ADR 0022 §4), so its result is awaited too.
     // Not returned: the message must show while the drawer reads, not after.
     onError: (error) => {
-      if (!isWriteOutcomeUnknown(error)) return;
+      // An offline attempt throws the earlier lost answer again, and starts no other wait.
+      if (!sent.current || !isWriteOutcomeUnknown(error)) return;
       lost.current = error;
       void awaitResult();
     },
   });
   const unconfirmed = isWriteOutcomeUnknown(evaluate.error);
+  const evaluating = evaluate.isPending;
   const resetEvaluate = evaluate.reset;
   useEffect(() => {
-    if (requestedFrom === null || evaluation === undefined || evaluation === requestedFrom) return;
+    // Not while the attempt settles: its error, which this removes, is not there yet.
+    if (evaluating || requestedFrom === null || evaluation === undefined || evaluation === requestedFrom) return;
     setRequestedFrom(null);
     lost.current = undefined;
     if (unconfirmed) resetEvaluate();
-  }, [requestedFrom, evaluation, unconfirmed, resetEvaluate]);
+  }, [evaluating, requestedFrom, evaluation, unconfirmed, resetEvaluate]);
 
   // Automatic reads go through `refreshActive`, which marks them so they never extend the session.
   // The explanation is written after the score, so it can still be pending on a scored fit.
