@@ -1346,8 +1346,6 @@ fn requirement(
             "/v1/mcp-keys/00000000-0000-4000-8000-000000000000",
             None,
         ),
-        // Every signed-in user has their own proposals; a confirmation then checks the
-        // permission of its gate, which `tests/gate_proposals.rs` covers.
         ("get", "/v1/me/calendar-connection") => {
             (Nothing, "GET", "/v1/me/calendar-connection", None)
         }
@@ -1416,6 +1414,8 @@ fn requirement(
             "/v1/business-units/{u}/interviewer-pools/00000000-0000-4000-8000-000000000000/archive",
             None,
         ),
+        // Every signed-in user has their own proposals; a confirmation then checks the
+        // permission of its gate, which `tests/gate_proposals.rs` covers.
         ("get", "/v1/me/gate-proposals") => (Nothing, "GET", "/v1/me/gate-proposals", None),
         ("post", "/v1/me/gate-proposals/{proposal_id}/confirm") => (
             Nothing,
