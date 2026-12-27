@@ -1,14 +1,14 @@
 [package]
 name = "ats-api"
-version = "0.1.0"
+version = "1.0.0"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 license.workspace = true
 
 [dependencies]
-ats-core = { path = "../ats-core", version = "0.1.0" }
-ats-workers = { path = "../ats-workers", version = "0.1.0" }
+ats-core = { path = "../ats-core", version = "1.0.0" }
+ats-workers = { path = "../ats-workers", version = "1.0.0" }
 axum = { workspace = true }
 # `TRUSTED_PROXY_CIDRS`. Already in the tree through reqwest.
 ipnet = "2"
@@ -33,14 +33,14 @@ uuid = { workspace = true }
 [dev-dependencies]
 underway = { workspace = true }
 # The provider stand-in of the webhook and session tests (ADR 0018 A8).
-ats-channel-inspector = { path = "../ats-channel-inspector", version = "0.1.0" }
+ats-channel-inspector = { path = "../ats-channel-inspector", version = "1.0.0" }
 # Drives the inspector's test side. Already in the tree through ats-core.
 reqwest = { workspace = true }
 # The screening fixture shared with ats-core. Already in the tree through ats-core.
 hex = "0.4"
 # The edition parity scenario and transcript (spec §9.3).
-ats-diff-oracle = { path = "../ats-diff-oracle", version = "0.1.0" }
-ats-core = { path = "../ats-core", version = "0.1.0", features = ["test-support"] }
+ats-diff-oracle = { path = "../ats-diff-oracle", version = "1.0.0" }
+ats-core = { path = "../ats-core", version = "1.0.0", features = ["test-support"] }
 # Decoding and hashing link tokens in the invitation tests. Already in the tree through ats-core.
 base64 = "0.22"
 # A request body that never finishes, for the admission test. Already in the tree through axum.

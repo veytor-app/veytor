@@ -44,7 +44,7 @@ use crate::routes::{
 #[openapi(
     info(
         title = "Veytor API",
-        version = "0.1.0",
+        version = "1.0.0",
         description = "The Veytor HTTP API. Every error response is RFC 7807 Problem Details \
                        (`application/problem+json`).",
         license(name = "AGPL-3.0-only", identifier = "AGPL-3.0-only"),
