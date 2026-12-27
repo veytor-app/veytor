@@ -4836,7 +4836,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "protocolVersion": "2025-11-25",
 <     "serverInfo": {
 <       "name": "veytor",
-<       "version": "0.1.0"
+<       "version": "1.0.0"
 <     }
 <   }
 < }
