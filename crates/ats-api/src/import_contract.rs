@@ -1,7 +1,7 @@
-//! Migration importer contracts (migration importer spec §§7.3, 7.4 and 7.6), published for
-//! clients before the handlers ship. No operation here is served. Every one needs
-//! `imports.manage`, and every response, successful or not, sends
-//! `Cache-Control: private, no-store`.
+//! The types of the migration importer's operations (migration importer spec §§7.3, 7.4 and
+//! 7.6), and the contracts of the ones published for clients before their handlers ship. Every
+//! operation needs `imports.manage`, and every response, successful or not, sends
+//! `Cache-Control: private, no-store`. [`crate::routes::imports`] serves the others.
 
 #![allow(dead_code)] // The stubs only carry their documentation.
 
@@ -287,21 +287,21 @@ pub struct CommitImport {
     pub confirmation_version: i32,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Deserialize, Serialize, ToSchema)]
 pub struct ImportColumn {
     pub label: String,
     #[schema(max_items = 5)]
     pub samples: Vec<String>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Deserialize, Serialize, ToSchema)]
 pub struct ImportNoticeCounts {
     pub email: u64,
     pub phone: u64,
     pub undelivered: u64,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Deserialize, Serialize, ToSchema)]
 pub struct ImportPreviewSummary {
     pub rows: u64,
     pub create: u64,
@@ -322,7 +322,7 @@ pub struct ImportPreviewSummary {
     pub by_warning_code: BTreeMap<String, u64>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Deserialize, Serialize, ToSchema)]
 pub struct ImportCommitSummary {
     pub created: u64,
     pub merged: u64,
@@ -332,7 +332,7 @@ pub struct ImportCommitSummary {
     pub keys_added: u64,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Deserialize, Serialize, ToSchema)]
 pub struct ImportSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -342,7 +342,7 @@ pub struct ImportSummary {
     pub commit: Option<ImportCommitSummary>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Deserialize, Serialize, ToSchema)]
 pub struct ImportBatch {
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
@@ -390,14 +390,14 @@ pub struct ImportBatch {
     pub available_actions: Vec<ImportAvailableAction>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Deserialize, Serialize, ToSchema)]
 pub struct ImportBatchPage {
     pub items: Vec<ImportBatch>,
     #[schema(required = true)]
     pub next_cursor: Option<String>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Deserialize, Serialize, ToSchema)]
 pub struct ImportColumnValue {
     pub value: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -407,7 +407,7 @@ pub struct ImportColumnValue {
     pub first_line: u64,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Deserialize, Serialize, ToSchema)]
 pub struct ImportColumnValues {
     /// Distinct trimmed values, most frequent first.
     #[schema(max_items = 500)]
@@ -509,122 +509,11 @@ pub struct ImportRowPage {
 }
 
 /// Upload a file to import.
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/imports", tag = "imports",
-    operation_id = "createImport",
-    params(("business_unit_id" = String, Path, description = "The business unit.")),
-    request_body(content = ImportUpload, content_type = "multipart/form-data"),
-    responses(
-        (status = 201, description = "The batch, in `inspecting`.", body = ImportBatch),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden, or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not Found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "`import-limit`: the unit has 10 batches that are not terminal.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 413, description = "Payload Too Large.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Unsupported File, with the file-level `code`; or Validation Failed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 429, description = "Rate Limited.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Storage is unavailable, or too many uploads run.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-fn create_import() {}
-
 /// The unit's imports, newest first.
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/imports", tag = "imports",
-    operation_id = "listImports",
-    params(
-        ("business_unit_id" = String, Path, description = "The business unit."),
-        ("cursor" = Option<String>, Query, description = "From `next_cursor`."),
-        ("limit" = Option<u32>, Query, minimum = 1, maximum = 100, description = "20 when absent."),
-    ),
-    responses(
-        (status = 200, description = "A page of batches.", body = ImportBatchPage),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not Found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation Failed.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-fn list_imports() {}
-
 /// One import.
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/imports/{import_id}", tag = "imports",
-    operation_id = "getImport",
-    params(
-        ("business_unit_id" = String, Path, description = "The business unit."),
-        ("import_id" = String, Path, description = "The import."),
-    ),
-    responses(
-        (status = 200, description = "The batch.", body = ImportBatch),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not Found.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-fn get_import() {}
-
 /// The distinct values of a column, to map jobs and stages.
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/imports/{import_id}/values", tag = "imports",
-    operation_id = "getImportColumnValues",
-    params(
-        ("business_unit_id" = String, Path, description = "The business unit."),
-        ("import_id" = String, Path, description = "The import."),
-        ("column" = u32, Query, description = "The column index."),
-        ("within_column" = Option<u32>, Query, description = "Groups the values within another column's, such as stages within jobs."),
-    ),
-    responses(
-        (status = 200, description = "The values.", body = ImportColumnValues),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not Found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "`import-state-conflict`.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 410, description = "`import-purged`: the file content was deleted.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation Failed.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-fn get_import_column_values() {}
-
 /// Store the mapping and compute a preview.
-#[utoipa::path(
-    put, path = "/v1/business-units/{business_unit_id}/imports/{import_id}/mapping", tag = "imports",
-    operation_id = "putImportMapping",
-    params(
-        ("business_unit_id" = String, Path, description = "The business unit."),
-        ("import_id" = String, Path, description = "The import."),
-    ),
-    request_body = PutImportMapping,
-    responses(
-        (status = 202, description = "The batch, in `validating`, or `inspecting` for a parser override.", body = ImportBatch),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden, or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not Found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "`import-state-conflict`.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 410, description = "`import-purged`.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation Failed, one `errors` entry for each broken mapping rule.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-fn put_import_mapping() {}
-
 /// Cancel an import, or stop it while it commits.
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/imports/{import_id}/cancel", tag = "imports",
-    operation_id = "cancelImport",
-    params(
-        ("business_unit_id" = String, Path, description = "The business unit."),
-        ("import_id" = String, Path, description = "The import."),
-    ),
-    responses(
-        (status = 200, description = "The batch: `cancelled`, or committing with a stop requested.", body = ImportBatch),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden, or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not Found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "`import-state-conflict`: the batch is terminal.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-fn cancel_import() {}
-
 /// The rows of the preview, by line, with what the commit did.
 #[utoipa::path(
     get, path = "/v1/business-units/{business_unit_id}/imports/{import_id}/rows", tag = "imports",
@@ -689,17 +578,7 @@ fn commit_import() {}
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(
-        create_import,
-        list_imports,
-        get_import,
-        get_import_column_values,
-        put_import_mapping,
-        cancel_import,
-        list_import_rows,
-        download_import_errors,
-        commit_import,
-    ),
+    paths(list_import_rows, download_import_errors, commit_import,),
     components(schemas(ImportMappingCode, ImportCommitCode))
 )]
 struct ImportContract;

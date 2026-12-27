@@ -23,6 +23,7 @@ use utoipa_axum::routes;
 
 use crate::app::AppState;
 use axum::extract::DefaultBodyLimit;
+use axum::middleware::map_response;
 use utoipa_axum::router::UtoipaMethodRouterExt;
 
 use crate::error::{PROBLEM_JSON, ProblemDetails};
@@ -30,7 +31,7 @@ use crate::health;
 use crate::routes::{
     ai_audit_logs, analytics, api_keys, application_submissions, audit_logs, auth, business_units,
     calendar_connection, candidate_exports, candidates, career_site, code_channel,
-    compliance_exports, countries, erasure, fast_apply, files, fit, gate_proposals, inbound_email,
+    compliance_exports, countries, erasure, fast_apply, files, fit, gate_proposals, imports, inbound_email,
     invitations, job_workflow, jobs, license, llm_credentials, match_settings, mcp_keys,
     messaging_accounts, offer_page, offers, organization, password_reset, phone_enrollment,
     pipeline, portal, portal_applications, portal_codes, privacy_requests, public_jobs,
@@ -328,6 +329,19 @@ fn documented_routes() -> OpenApiRouter<AppState> {
                 .layer(DefaultBodyLimit::max(resumes::MAX_UPLOAD_BODY_BYTES)),
         )
         .routes(routes!(resumes::select_resume_document))
+        .routes(
+            routes!(imports::create_import)
+                .layer(DefaultBodyLimit::max(imports::MAX_UPLOAD_BODY_BYTES))
+                .layer(map_response(imports::private_no_store)),
+        )
+        .routes(routes!(imports::list_imports).layer(map_response(imports::private_no_store)))
+        .routes(routes!(imports::get_import).layer(map_response(imports::private_no_store)))
+        .routes(
+            routes!(imports::get_import_column_values)
+                .layer(map_response(imports::private_no_store)),
+        )
+        .routes(routes!(imports::put_import_mapping).layer(map_response(imports::private_no_store)))
+        .routes(routes!(imports::cancel_import).layer(map_response(imports::private_no_store)))
         .routes(routes!(inbound_email::review_candidate_document))
         .routes(
             routes!(inbound_email::receive_inbound_email)

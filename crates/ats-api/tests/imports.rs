@@ -1,0 +1,340 @@
+//! Upload, inspection, values, mapping, cancel and expiry of an import (migration importer spec
+//! §§7.3, 7.5, 7.8; slice S1 items 3, 9 and 11).
+
+mod common;
+
+use std::sync::Arc;
+
+use ats_api::app::{AppState, AuthConfig, LayerConfig};
+use ats_core::ai::Clock;
+use ats_core::imports::jobs::{self, INSPECT_QUEUE, ImportJob};
+use ats_core::storage::{
+    ConfiguredStore, DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore, ObjectStore,
+};
+use axum::Router;
+use axum::body::Body;
+use axum::http::Request;
+use jiff::SignedDuration;
+use serde_json::{Value, json};
+
+use common::{AuthApp, ORIGIN, PEER, TestResponse, call, from_peer, send, session_for};
+
+const BOUNDARY: &str = "import-boundary";
+const FILE: &str =
+    "Nome;E-mail;Vaga\nCANARYNAME;canary@example.com;CANARYJOB\nBeto;b@example.com;CANARYJOB\n";
+
+struct World {
+    app: AuthApp,
+    router: Router,
+    store: Arc<LocalFsObjectStore>,
+    _files: tempfile::TempDir,
+    owner: String,
+    base: String,
+}
+
+impl World {
+    async fn new() -> Self {
+        let app = AuthApp::new().await;
+        let ids = app
+            .bootstrap("acme", "owner@acme.test", "correct horse battery staple")
+            .await;
+        let owner = session_for(&app.pool, ids.organization_id, ids.owner_id).await;
+        let files = tempfile::tempdir().expect("temp dir");
+        let store = Arc::new(LocalFsObjectStore::new(
+            files.path().to_path_buf(),
+            b"0123456789abcdef0123456789abcdef".to_vec().into(),
+            DEFAULT_MAX_OBJECT_BYTES,
+            app.clock.clone(),
+        ));
+        let state = AppState::new(app.pool.clone(), ats_core::testing::digest_keys())
+            .with_clock(app.clock.clone())
+            .with_auth(AuthConfig {
+                public_origin: Some(ORIGIN.to_owned()),
+                ..AuthConfig::default()
+            })
+            .with_storage(ConfiguredStore::Local(store.clone()));
+        let router = ats_api::app::router(state, LayerConfig::default());
+        let base = format!(
+            "/v1/business-units/{}/imports",
+            ids.business_unit_id.as_uuid()
+        );
+        Self {
+            app,
+            router,
+            store,
+            _files: files,
+            owner,
+            base,
+        }
+    }
+
+    async fn call(&self, method: &str, path: &str, body: Option<Value>) -> TestResponse {
+        let uri = format!("{}{path}", self.base);
+        let response = call(&self.router, method, &uri, &self.owner, body).await;
+        assert_eq!(
+            response.headers["cache-control"], "private, no-store",
+            "{method} {uri}"
+        );
+        response
+    }
+
+    async fn upload(&self, file: &[u8]) -> TestResponse {
+        let mut body = format!(
+            "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; \
+             filename=\"CANARYFILE.csv\"\r\n\r\n"
+        )
+        .into_bytes();
+        body.extend_from_slice(file);
+        body.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
+        let request = Request::builder()
+            .method("POST")
+            .uri(&self.base)
+            .header(
+                "content-type",
+                format!("multipart/form-data; boundary={BOUNDARY}"),
+            )
+            .header("cookie", format!("__Host-talvoro_session={}", self.owner))
+            .header("origin", ORIGIN)
+            .body(Body::from(body))
+            .unwrap();
+        send(&self.router, from_peer(request, PEER)).await
+    }
+
+    async fn uploaded(&self, file: &[u8]) -> String {
+        let response = self.upload(file).await;
+        assert_eq!(response.status, 201, "{}", response.text);
+        response.json()["id"].as_str().unwrap().to_owned()
+    }
+
+    async fn batch(&self, id: &str) -> Value {
+        let response = self.call("GET", &format!("/{id}"), None).await;
+        assert_eq!(response.status, 200, "{}", response.text);
+        response.json()
+    }
+
+    async fn tasks(&self, queue: &str) -> Vec<Value> {
+        sqlx::query_scalar(
+            "SELECT input -> 'step_input' FROM underway.task
+             WHERE task_queue_name = $1 ORDER BY created_at, id",
+        )
+        .bind(queue)
+        .fetch_all(&self.app.pool)
+        .await
+        .unwrap()
+    }
+
+    /// Runs the queued inspections, as the worker does.
+    async fn inspect(&self) {
+        for input in self.tasks(INSPECT_QUEUE).await {
+            let job: ImportJob = serde_json::from_value(input).unwrap();
+            let store: Arc<dyn ObjectStore> = self.store.clone();
+            jobs::inspect(&self.app.pool, store, job, self.app.clock.now())
+                .await
+                .unwrap();
+        }
+    }
+
+    async fn column_of_text(&self, query: &'static str) -> Vec<String> {
+        sqlx::query_scalar(query)
+            .fetch_all(&self.app.pool)
+            .await
+            .unwrap()
+    }
+}
+
+fn mapping(revision: i64, mapping: Value) -> Value {
+    json!({ "expected_mapping_revision": revision, "mapping": mapping })
+}
+
+#[tokio::test]
+async fn an_upload_is_inspected_mapped_and_cancelled() {
+    let w = World::new().await;
+    let logs = common::CapturedLogs::default();
+    let _capture = logs.install();
+
+    let id = w.uploaded(FILE.as_bytes()).await;
+    assert_eq!(w.batch(&id).await["status"], "inspecting");
+    let early = w.call("GET", &format!("/{id}/values?column=2"), None).await;
+    early.assert_problem(
+        "import-state-conflict",
+        "Import State Conflict",
+        409,
+        &format!("{}/{id}/values", w.base),
+    );
+
+    w.inspect().await;
+    let batch = w.batch(&id).await;
+    assert_eq!(batch["status"], "needs_mapping", "{batch}");
+    assert_eq!(batch["format"], "csv");
+    assert_eq!(batch["delimiter"], ";");
+    assert_eq!(batch["row_count"], 2);
+    assert_eq!(batch["columns"][0]["label"], "Nome");
+    assert_eq!(
+        batch["columns"][0]["samples"],
+        json!(["CANARYNAME", "Beto"])
+    );
+    assert!(batch["columns"][0].get("path").is_none());
+    assert_eq!(batch["suggested_mapping"]["email"], 1, "{batch}");
+
+    let values = w.call("GET", &format!("/{id}/values?column=2"), None).await;
+    assert_eq!(
+        values.json(),
+        json!({ "items": [{ "value": "CANARYJOB", "rows": 2, "first_line": 2 }], "truncated": false })
+    );
+    let outside = w.call("GET", &format!("/{id}/values?column=3"), None).await;
+    assert_eq!(outside.status, 422, "{}", outside.text);
+
+    let put = format!("/{id}/mapping");
+    let refused = w
+        .call(
+            "PUT",
+            &put,
+            Some(mapping(0, json!({ "fields": { "full_name": 0 } }))),
+        )
+        .await;
+    assert_eq!(refused.status, 422, "{}", refused.text);
+    assert_eq!(
+        refused.json()["errors"][0]["code"],
+        "mapping.identity_key_required"
+    );
+
+    let good = json!({ "fields": { "full_name": 0, "email": 1 } });
+    let accepted = w.call("PUT", &put, Some(mapping(0, good.clone()))).await;
+    assert_eq!(accepted.status, 202, "{}", accepted.text);
+    assert_eq!(accepted.json()["status"], "validating");
+    assert_eq!(accepted.json()["mapping_revision"], 1);
+    let stale = w.call("PUT", &put, Some(mapping(0, good))).await;
+    assert_eq!(stale.status, 409, "{}", stale.text);
+    assert_eq!(w.tasks(jobs::DRY_RUN_QUEUE).await.len(), 1);
+
+    // Another delimiter reads the file again, and maps nothing yet.
+    let reread = w
+        .call(
+            "PUT",
+            &put,
+            Some(mapping(1, json!({ "delimiter": ",", "fields": {} }))),
+        )
+        .await;
+    assert_eq!(reread.status, 202, "{}", reread.text);
+    assert_eq!(reread.json()["status"], "inspecting");
+    w.inspect().await;
+    let batch = w.batch(&id).await;
+    assert_eq!(batch["status"], "needs_mapping", "{batch}");
+    assert_eq!(batch["columns"].as_array().unwrap().len(), 1);
+
+    let cancelled = w.call("POST", &format!("/{id}/cancel"), None).await;
+    assert_eq!(cancelled.status, 200, "{}", cancelled.text);
+    let batch = cancelled.json();
+    assert_eq!(batch["status"], "cancelled");
+    for member in [
+        "columns",
+        "mapping",
+        "suggested_mapping",
+        "size_bytes",
+        "format",
+    ] {
+        assert!(batch[member].is_null(), "{member}");
+    }
+    assert!(!batch["purged_at"].is_null());
+    let gone = w.call("GET", &format!("/{id}/values?column=0"), None).await;
+    assert_eq!(gone.status, 410, "{}", gone.text);
+    let again = w.call("POST", &format!("/{id}/cancel"), None).await;
+    assert_eq!(again.status, 409, "{}", again.text);
+    let deletions = w
+        .column_of_text("SELECT object_key FROM object_deletions")
+        .await;
+    assert_eq!(deletions.len(), 1);
+    assert!(deletions[0].contains("/imports/"));
+
+    // No file content in logs, audit rows or job payloads.
+    let payloads = w
+        .column_of_text("SELECT input::text FROM underway.task")
+        .await;
+    let audit = w
+        .column_of_text("SELECT to_jsonb(a)::text FROM audit_logs a")
+        .await;
+    for text in payloads.iter().chain(&audit).chain([&logs.contents()]) {
+        assert!(!text.to_lowercase().contains("canary"), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn a_refused_file_leaves_no_batch_and_a_unit_holds_ten() {
+    let w = World::new().await;
+    for (file, code) in [
+        (&b""[..], "file.no_header"),
+        (b"[{\"a\":1,\"a\":2}]", "file.duplicate_member"),
+        (b"a,b\n\0", "file.unreadable"),
+    ] {
+        let response = w.upload(file).await;
+        assert_eq!(response.status, 422, "{}", response.text);
+        assert_eq!(response.json()["code"], code, "{}", response.text);
+    }
+    let big = vec![b'a'; 25 * 1024 * 1024 + 1];
+    assert_eq!(w.upload(&big).await.status, 413);
+
+    for _ in 0..10 {
+        w.uploaded(FILE.as_bytes()).await;
+    }
+    let eleventh = w.upload(FILE.as_bytes()).await;
+    assert_eq!(eleventh.status, 409, "{}", eleventh.text);
+    assert_eq!(eleventh.json()["type"], "urn:talvoro:problem:import-limit");
+
+    let first = w.call("GET", "?limit=6", None).await.json();
+    assert_eq!(first["items"].as_array().unwrap().len(), 6);
+    let cursor = first["next_cursor"].as_str().unwrap();
+    let rest = w
+        .call("GET", &format!("?limit=6&cursor={cursor}"), None)
+        .await
+        .json();
+    assert_eq!(rest["items"].as_array().unwrap().len(), 4);
+    assert!(rest["next_cursor"].is_null());
+}
+
+#[tokio::test]
+async fn the_sweep_fails_a_lost_job_and_expires_a_due_batch() {
+    let w = World::new().await;
+    let waiting = w.uploaded(FILE.as_bytes()).await;
+    w.inspect().await;
+    let lost = w.uploaded(FILE.as_bytes()).await;
+    let now = w.app.clock.now();
+    let later = |time: SignedDuration| now.checked_add(time).unwrap();
+
+    // Its task is still queued.
+    assert_eq!(
+        jobs::sweep(&w.app.pool, later(SignedDuration::from_hours(1)))
+            .await
+            .unwrap(),
+        0
+    );
+    sqlx::query("DELETE FROM underway.task")
+        .execute(&w.app.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        jobs::sweep(&w.app.pool, later(SignedDuration::from_mins(14)))
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        jobs::sweep(&w.app.pool, later(SignedDuration::from_mins(15)))
+            .await
+            .unwrap(),
+        1
+    );
+    let batch = w.batch(&lost).await;
+    assert_eq!(batch["status"], "failed");
+    assert_eq!(batch["failure_code"], "job_failed");
+    assert_eq!(w.batch(&waiting).await["status"], "needs_mapping");
+
+    assert_eq!(
+        jobs::sweep(&w.app.pool, later(SignedDuration::from_hours(14 * 24)))
+            .await
+            .unwrap(),
+        1
+    );
+    let batch = w.batch(&waiting).await;
+    assert_eq!(batch["status"], "expired");
+    assert!(batch["columns"].is_null());
+}
