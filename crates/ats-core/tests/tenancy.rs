@@ -133,6 +133,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "identity_phone_sends",
             "identity_selections",
             "identity_send_quota",
+            "import_batch_candidates",
             "import_batches",
             "import_rows",
             "inbound_email_receipts",

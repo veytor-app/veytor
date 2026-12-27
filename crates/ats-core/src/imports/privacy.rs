@@ -18,7 +18,7 @@ pub(crate) static PROVIDER: Imports = Imports;
 
 impl CandidateDataProvider for Imports {
     fn tables(&self) -> &'static [&'static str] {
-        &["import_rows", "import_batches"]
+        &["import_rows", "import_batch_candidates", "import_batches"]
     }
 
     /// The retained values of the rows joined to the candidate. A tax ID's digest is not listed.
