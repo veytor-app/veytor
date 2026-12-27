@@ -182,8 +182,10 @@ fn the_brazil_windows_1252_fixture_is_read() {
     assert_eq!(dialect.format, Format::Csv);
     assert_eq!(dialect.encoding, Some(Encoding::Windows1252));
     assert_eq!(dialect.delimiter, Some(b';'));
-    assert_eq!(labels(&columns)[3], "País");
-    assert_eq!(texts(&records[0])[0], "João da Conceição");
+    let mut expected =
+        include_str!("../src/country_packs/br/imports/candidates.expected.txt").lines();
+    assert_eq!(Some(labels(&columns)[3]), expected.next());
+    assert_eq!(Some(texts(&records[0])[0]), expected.next());
     let br = CountryPackRegistry::for_country(CountryCode::parse("BR").unwrap());
     let suggested = suggest(&columns, br);
     assert_eq!(suggested.get(&Target::FullName), Some(&0));
@@ -242,12 +244,24 @@ fn json_paths_values_and_column_order() {
 }
 
 #[test]
+fn json_escapes_are_decoded_in_names_and_values() {
+    let text = r#"[{"\u0061":"\u00e9 \uD83D\uDE00 \"\\\/\b\f\n\r\t"}]"#;
+    let (columns, records) = load(text.as_bytes()).unwrap();
+    assert_eq!(columns[0].path, ["a"]);
+    assert_eq!(texts(&records[0]), ["é 😀 \"\\/\u{8}\u{c}\n\r\t"]);
+}
+
+#[test]
 fn duplicate_members_are_found_everywhere() {
     for text in [
         r#"[{"a":1,"a":2}]"#,
         r#"[{"x":{"a":1,"a":2}}]"#,
         r#"[{"x":[{"a":1,"a":2}]}]"#,
         r#"[{"x":[[{"é":1,"é":2}]]}]"#,
+        r#"[{"a":1,"\u0061":2}]"#,
+        r#"[{"x":[[{"\u00e9":1,"é":2}]]}]"#,
+        r#"[{"😀":1,"\ud83d\ude00":2}]"#,
+        r#"[{"a/b":1,"a\/b":2}]"#,
     ] {
         assert_eq!(
             error_of(text.as_bytes()),
@@ -376,11 +390,14 @@ impl Read for Generated {
 
 const SIZE: usize = 25 * 1024 * 1024;
 
-fn generated(head: &str, unit: &str) -> (BufReader<Generated>, Rc<Counter<usize>>) {
+fn generated(
+    head: impl AsRef<[u8]>,
+    unit: impl AsRef<[u8]>,
+) -> (BufReader<Generated>, Rc<Counter<usize>>) {
     let taken = Rc::new(Counter::new(0));
     let source = Generated {
-        head: head.into(),
-        unit: unit.into(),
+        head: head.as_ref().to_vec(),
+        unit: unit.as_ref().to_vec(),
         size: SIZE,
         taken: Rc::clone(&taken),
     };
@@ -399,13 +416,16 @@ fn an_oversized_token_is_refused_before_the_file_is_read() {
         encoding: None,
         delimiter: None,
     };
-    for (dialect, head, unit, expected) in [
-        (csv, "a\n\"", "x", FileError::CellTooLong),
-        (csv, "a\n", ",", FileError::TooManyColumns),
-        (json, "[{\"a\":\"", "x", FileError::CellTooLong),
-        (json, "[{\"", "x", FileError::JsonMemberLimit),
-        (json, "[{\"a\":", "[", FileError::NestedTooDeep),
-    ] {
+    let cases: [(Dialect, &str, &[u8], FileError); 6] = [
+        (csv, "a\n\"", b"x", FileError::CellTooLong),
+        // UTF-8 continuation bytes with no character before them.
+        (csv, "a\n", b"\x80", FileError::Unreadable),
+        (csv, "a\n", b",", FileError::TooManyColumns),
+        (json, "[{\"a\":\"", b"x", FileError::CellTooLong),
+        (json, "[{\"", b"x", FileError::JsonMemberLimit),
+        (json, "[{\"a\":", b"[", FileError::NestedTooDeep),
+    ];
+    for (dialect, head, unit, expected) in cases {
         let (source, taken) = generated(head, unit);
         let result = read(source, dialect, |_| {});
         assert!(matches!(result, Err(ReadError::File(e)) if e == expected));
@@ -488,8 +508,10 @@ fn each_pack_suggests_from_its_synonyms() {
     }
     check("US", "SSN", Target::TaxId);
     check("DE", "Forename", Target::FirstName);
-    check("BR", "Funcao", Target::Job);
-    check("BR", "FUNÇÃO", Target::Job);
+    // Spellings that differ from the synonym only in case or accents.
+    for header in include_str!("../src/country_packs/br/imports/job_header_variants.txt").lines() {
+        check("BR", header, Target::Job);
+    }
 
     let generic = CountryPackRegistry::for_country(CountryCode::parse("AR").unwrap());
     assert!(suggest(&[column("unknown"), column("CPF")], generic).is_empty());

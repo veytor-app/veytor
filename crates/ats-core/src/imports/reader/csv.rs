@@ -44,15 +44,27 @@ struct Guard<R> {
     source: R,
     splitter: Splitter,
     chars: usize,
+    /// Continuation bytes since the last other byte.
+    continuations: usize,
     refused: Option<FileError>,
 }
 
 impl<R> Guard<R> {
     fn check(&mut self, byte: u8) -> Result<(), FileError> {
+        // UTF-8 continuation bytes belong to the character before them, at most three of them.
+        // More would grow a value that the character limit never sees.
+        let continuation = byte & 0xC0 == 0x80;
+        self.continuations = if continuation {
+            self.continuations + 1
+        } else {
+            0
+        };
+        if self.continuations > 3 {
+            return Err(FileError::Unreadable);
+        }
         match self.splitter.push(byte) {
             Step::Value => {
-                // UTF-8 continuation bytes belong to the character before them.
-                if byte & 0xC0 != 0x80 {
+                if !continuation {
                     self.chars += 1;
                 }
                 if byte == 0 {
@@ -109,6 +121,7 @@ pub(super) fn read<R: BufRead>(
         },
         splitter: Splitter::new(delimiter),
         chars: 0,
+        continuations: 0,
         refused: None,
     };
     let mut reader = ::csv::ReaderBuilder::new()
