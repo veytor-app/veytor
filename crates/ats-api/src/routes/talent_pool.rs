@@ -23,7 +23,7 @@ use ats_core::talent::page::{
     SemanticUse, TalentSearch, take_natural_search,
 };
 use ats_core::talent::protected::{
-    PROTECTED_TERM, ProtectedTerm, protected_terms, without_protected_terms,
+    PROTECTED_TERM, ProtectedTerm, only_protected_terms, protected_terms, without_protected_terms,
 };
 use ats_core::talent::query::{Refusal, screen_plain_words};
 use ats_core::talent::query_embedding::QueryEmbeddings;
@@ -232,7 +232,7 @@ pub async fn search_talent_pool_in_plain_words(
     // A chip of only such words is dropped (spec §7.3 step 4).
     interpretation
         .skills
-        .retain(|name| !without_protected_terms(name).is_empty());
+        .retain(|name| !only_protected_terms(name));
 
     let structured = TalentSearchRequest {
         semantic_text: interpretation.semantic_text.clone(),
