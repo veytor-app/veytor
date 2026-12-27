@@ -3662,7 +3662,7 @@
     "failed": "Não foi possível copiar. Selecione o link e copie.",
     "get": "Obter link de indicação",
     "getFailed": "Não foi possível criar o link de indicação. Tente novamente.",
-    "jobNotOpen": "Esta vaga não está mais aberta, então não há novo link de indicação.",
+    "jobNotOpen": "Esta vaga não está recebendo candidaturas, então não é possível criar um link de indicação.",
     "columns": {
       "job": "Vaga",
       "applications": "Candidaturas",

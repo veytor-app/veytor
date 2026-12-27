@@ -3662,7 +3662,7 @@
     "failed": "Could not copy. Select the link and copy it.",
     "get": "Get referral link",
     "getFailed": "The referral link could not be created. Try again.",
-    "jobNotOpen": "This job is no longer open, so it has no new referral link.",
+    "jobNotOpen": "This job is not taking applications, so a referral link can't be created.",
     "columns": {
       "job": "Job",
       "applications": "Applications",
