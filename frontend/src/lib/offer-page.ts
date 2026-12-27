@@ -23,9 +23,7 @@ export const DECLINE_REASONS: readonly DeclineReason[] = [
 ];
 
 export type OfferPageView =
-  | { kind: "offer"; offer: OfferState }
-  | { kind: "expired"; offer: ExpiredOfferState }
-  | { kind: "invalid" };
+  { kind: "offer"; offer: OfferState } | { kind: "expired"; offer: ExpiredOfferState } | { kind: "invalid" };
 
 const TOKEN_KEY = "veytor.offer.token";
 

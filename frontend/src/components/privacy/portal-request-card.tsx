@@ -18,12 +18,7 @@ import { CodeHelp, PortalPhone } from "./portal-phone";
 
 /** Why the request form shows: a first visit, a refused or spent link, a sign-out, or an ended session. */
 export type PortalRequestReason =
-  | "visit"
-  | "invalid-link"
-  | "link-consumed"
-  | "signed-out"
-  | "session-ended"
-  | "organization-mismatch";
+  "visit" | "invalid-link" | "link-consumed" | "signed-out" | "session-ended" | "organization-mismatch";
 
 /**
  * `/privacy/{organization_slug}` without a portal session (spec §7.3, §9 S4 AC 1): asks for an

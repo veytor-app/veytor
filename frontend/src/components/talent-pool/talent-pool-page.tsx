@@ -44,9 +44,7 @@ type Shown = {
 };
 
 export type Lookup =
-  | { status: "pending" }
-  | { status: "done"; result: TalentLookup }
-  | { status: "failed"; error: unknown };
+  { status: "pending" } | { status: "done"; result: TalentLookup } | { status: "failed"; error: unknown };
 
 /**
  * `/talent-pool` (talent pool search and rediscovery spec §9 S4): a search in plain words, the
