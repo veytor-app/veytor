@@ -79,6 +79,7 @@ pub async fn create_referral_link(
         .map_err(|error| match error {
             CreateError::NotFound => ApiError::NotFound,
             CreateError::JobState(status) => ApiError::JobStateConflict { status },
+            CreateError::UnitArchived => ApiError::JobNotAccepting,
             CreateError::Db(error) => error.into(),
         })?;
     let slug = referrals::organization_slug(&mut tx).await?;
