@@ -95,8 +95,8 @@ The role `talvoro_search_owner` cannot log in. It keeps the candidate search fas
    ```
 
 3. **(superuser)** Optional, and before the first migration: create the role of
-   [The talent index role](database.md#the-talent-index-role). Without it, talent search is
-   correct but slower for large pools.
+   [The talent index role](database.md#the-talent-index-role), with your own password. Without it,
+   talent search is correct but slower for large pools.
 4. As `talvoro_owner` (`psql -h localhost -U talvoro_owner veytor`), run the SQL block of
    [Setting up the two roles](database.md#setting-up-the-two-roles) that begins with
    `GRANT USAGE ON SCHEMA public`.
