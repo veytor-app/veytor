@@ -206,24 +206,18 @@ stored.
 
 ## 6. Before you roll back
 
-Before you roll back to a version without inbound email, do these two steps in this order.
+The only way back to an earlier version is to restore the backup that you took before the update,
+with the old build. Never start the old build on the updated database. See
+[Back to an earlier version](backup.md#back-to-an-earlier-version).
 
-First, point the jobs address at the review mailbox, so that no new message goes to the pipe
-script. With a mail provider, change the provider's route to that mailbox. Messages that already
-wait in the queue for a retry need the new route too: in Postfix, `postsuper -r ALL deferred`, run
-as root, queues them again and leaves the messages that you put on hold where they are. If you
-revoke the keys first, the script gets `401` and keeps every message. When the queue lifetime ends,
-the mail server returns the message to its sender, and it never reaches the review mailbox.
+Before you restore, do these two steps if the earlier version has no inbound email:
 
-Then revoke every relay key. The older version
-does not know the restriction on a relay key and honours the role in the key's grant (`recruiter`
-in the example above), so the key could read and change candidates there.
+1. **Point the jobs address at the review mailbox**, so that no new message goes to the pipe
+   script. With a mail provider, change the provider's route to that mailbox. Messages that already
+   wait in the queue for a retry need the new route too: in Postfix, `postsuper -r ALL deferred`,
+   run as root, queues them again and leaves the messages that you put on hold where they are.
+2. **Download the resumes that arrived by email after the backup**, if you want to keep them. The
+   restored installation does not have them, and the mail server does not send them again.
 
-Sign in as in section 2. List the keys, then revoke each one that has `inbound_email_relay` set to
-`true`:
-
-```sh
-curl --fail-with-body "$ORIGIN/v1/api-keys" -b session.cookies -H "Origin: $ORIGIN"
-curl --fail-with-body -X DELETE "$ORIGIN/v1/api-keys/$API_KEY_ID" \
-  -b session.cookies -H "Origin: $ORIGIN"
-```
+You do not have to revoke the relay keys that you created after the backup: the restored database
+does not contain them.
