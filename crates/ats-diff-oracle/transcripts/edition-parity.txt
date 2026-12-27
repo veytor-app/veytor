@@ -2120,7 +2120,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "severity": "block"
 <       }
 <     ],
-<     "rules_version": "jr1-e6eeba4ebef3a9cf"
+<     "rules_version": "jr1-2cdb723e99659f0d"
 <   },
 <   "contract_type": null,
 <   "created_at": "<timestamp>",
@@ -2191,7 +2191,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "compliance": {
 <     "blocking": false,
 <     "findings": [],
-<     "rules_version": "jr1-e6eeba4ebef3a9cf"
+<     "rules_version": "jr1-2cdb723e99659f0d"
 <   },
 <   "created_at": "<timestamp>",
 <   "id": "<id-37>",
@@ -2221,7 +2221,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "compliance": {
 <     "blocking": false,
 <     "findings": [],
-<     "rules_version": "jr1-e6eeba4ebef3a9cf"
+<     "rules_version": "jr1-2cdb723e99659f0d"
 <   },
 <   "created_at": "<timestamp>",
 <   "id": "<id-37>",
@@ -3268,7 +3268,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "compliance": {
 <     "blocking": false,
 <     "findings": [],
-<     "rules_version": "jr1-e6eeba4ebef3a9cf"
+<     "rules_version": "jr1-2cdb723e99659f0d"
 <   },
 <   "contract_type": "full_time",
 <   "created_at": "<timestamp>",
@@ -3338,7 +3338,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "compliance": {
 <     "blocking": false,
 <     "findings": [],
-<     "rules_version": "jr1-e6eeba4ebef3a9cf"
+<     "rules_version": "jr1-2cdb723e99659f0d"
 <   },
 <   "contract_type": "full_time",
 <   "created_at": "<timestamp>",
@@ -3408,7 +3408,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "compliance": {
 <     "blocking": false,
 <     "findings": [],
-<     "rules_version": "jr1-e6eeba4ebef3a9cf"
+<     "rules_version": "jr1-2cdb723e99659f0d"
 <   },
 <   "contract_type": "full_time",
 <   "created_at": "<timestamp>",
@@ -3488,7 +3488,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "compliance": {
 <     "blocking": false,
 <     "findings": [],
-<     "rules_version": "jr1-e6eeba4ebef3a9cf"
+<     "rules_version": "jr1-2cdb723e99659f0d"
 <   },
 <   "contract_type": "full_time",
 <   "created_at": "<timestamp>",
@@ -3791,7 +3791,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "compliance": {
 <     "blocking": false,
 <     "findings": [],
-<     "rules_version": "jr1-e6eeba4ebef3a9cf"
+<     "rules_version": "jr1-2cdb723e99659f0d"
 <   },
 <   "created_at": "<timestamp>",
 <   "id": "<id-70>",
@@ -6021,7 +6021,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <         "severity": "warn"
 <       }
 <     ],
-<     "rules_version": "jr1-e6eeba4ebef3a9cf"
+<     "rules_version": "jr1-2cdb723e99659f0d"
 <   },
 <   "contract_type": "clt",
 <   "created_at": "<timestamp>",
@@ -6100,7 +6100,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <         "severity": "warn"
 <       }
 <     ],
-<     "rules_version": "jr1-e6eeba4ebef3a9cf"
+<     "rules_version": "jr1-2cdb723e99659f0d"
 <   },
 <   "contract_type": "clt",
 <   "created_at": "<timestamp>",
@@ -6189,7 +6189,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <         "severity": "warn"
 <       }
 <     ],
-<     "rules_version": "jr1-e6eeba4ebef3a9cf"
+<     "rules_version": "jr1-2cdb723e99659f0d"
 <   },
 <   "contract_type": "clt",
 <   "created_at": "<timestamp>",
@@ -6268,7 +6268,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "compliance": {
 <     "blocking": false,
 <     "findings": [],
-<     "rules_version": "jr1-e6eeba4ebef3a9cf"
+<     "rules_version": "jr1-2cdb723e99659f0d"
 <   },
 <   "created_at": "<timestamp>",
 <   "id": "<id-95>",
