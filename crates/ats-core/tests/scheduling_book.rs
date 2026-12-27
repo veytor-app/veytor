@@ -982,6 +982,97 @@ async fn a_pool_of_two_takes_two_bookings_of_one_start() {
     assert_ne!(chosen[0].interviewer, chosen[1].interviewer);
 }
 
+/// The first in order is free in the snapshot but not under the lock: an interview at that time,
+/// or the daily cap (spec §7.6 step 2.3).
+#[tokio::test]
+async fn a_pool_passes_over_the_first_in_order_who_is_already_booked() {
+    for (held, asked) in [
+        (&["10:00"][..], "10:00"),
+        (&["10:00", "13:00", "16:00"][..], "20:00"),
+    ] {
+        let world = World::new().await;
+        let (ana, bia) = (
+            world.interviewer("ana").await,
+            world.interviewer("bia").await,
+        );
+        for time in held {
+            let link = world.link(Who::One(ana.interviewer)).await;
+            world.book(&link, day(time), &[&ana]).await.unwrap();
+        }
+        let pool = world.interview_pool("round_robin", &[&ana, &bia]).await;
+        let link = world.link(Who::Pool(pool)).await;
+
+        let booked = world.book(&link, day(asked), &[&ana, &bia]).await.unwrap();
+
+        assert_eq!(booked.interviewer, bia.interviewer, "{asked}");
+        assert_eq!(
+            world
+                .value("SELECT round_robin_cursor FROM interviewer_pools")
+                .await,
+            bia.interviewer.as_uuid().to_string()
+        );
+    }
+}
+
+/// A zone the pinned database no longer knows drops its interviewer, not the pool.
+#[tokio::test]
+async fn an_interviewer_with_an_unknown_time_zone_is_passed_over() {
+    let world = World::new().await;
+    let (ana, bia) = (
+        world.interviewer("ana").await,
+        world.interviewer("bia").await,
+    );
+    let pool = world.interview_pool("round_robin", &[&ana, &bia]).await;
+    world
+        .sql(&format!(
+            "UPDATE scheduling_preferences SET time_zone = 'Mars/Olympus' WHERE user_id = '{}'",
+            ana.interviewer.as_uuid()
+        ))
+        .await;
+    let single = world.link(Who::One(ana.interviewer)).await;
+    assert!(matches!(
+        world.book(&single, day("10:00"), &[&ana]).await,
+        Err(BookingError::SlotUnavailable)
+    ));
+    let pooled = world.link(Who::Pool(pool)).await;
+    let booked = world
+        .book(&pooled, day("10:00"), &[&ana, &bia])
+        .await
+        .unwrap();
+    assert_eq!(booked.interviewer, bia.interviewer);
+}
+
+/// The advisory lock is per interviewer, so only the constraint keeps one real calendar from
+/// being booked twice after it changes hands.
+#[tokio::test]
+async fn a_calendar_that_changed_hands_is_not_booked_twice_at_one_instant() {
+    let world = World::new().await;
+    let ana = world.interviewer("ana").await;
+    let mut bia = world.interviewer("bia").await;
+    let first = world.link(Who::One(ana.interviewer)).await;
+    world.book(&first, day("10:00"), &[&ana]).await.unwrap();
+    world
+        .sql(&format!(
+            "DELETE FROM calendar_connections WHERE user_id = '{}';
+             UPDATE calendar_connections SET provider_account_id = '{}' WHERE user_id = '{}'",
+            ana.interviewer.as_uuid(),
+            ana.provider_account_id,
+            bia.interviewer.as_uuid()
+        ))
+        .await;
+    bia.provider_account_id.clone_from(&ana.provider_account_id);
+    let second = world.link(Who::One(bia.interviewer)).await;
+
+    let refused = world.book(&second, day("10:30"), &[&bia]).await;
+
+    assert!(
+        matches!(refused, Err(BookingError::SlotUnavailable)),
+        "{refused:?}"
+    );
+    world.assert_untouched(&second).await;
+    world.book(&second, day("14:00"), &[&bia]).await.unwrap();
+}
+
 /// Holds a booking after its last write, before its commit.
 struct Held {
     queue: RecordingCalendarSyncQueue,
@@ -1081,7 +1172,7 @@ mod allocation_properties {
     use ats_core::scheduling::Interval;
     use ats_core::scheduling::availability::BookedInterview;
     use ats_core::scheduling::booking::allocation::{
-        Contender, bookings_allow, interviews_around, order,
+        Contender, bookings_allow, choose, interviews_around, order,
     };
     use ats_core::scheduling::pools::Allocation;
     use ats_core::scheduling::tz;
@@ -1137,17 +1228,15 @@ mod allocation_properties {
                     .map(|index| Contender {
                         interviewer: members[index],
                         time_zone: zone.clone(),
+                        buffer_minutes: buffer,
+                        daily_cap: cap,
                         booked: booked[index].clone(),
                     })
                     .collect();
                 let passes = |contender: &Contender| {
                     bookings_allow(start, DURATION, &zone, buffer, cap, &contender.booked)
                 };
-                let chosen = order(allocation, &members, cursor, start, &contenders)
-                    .into_iter()
-                    .find(|user| {
-                        contenders.iter().any(|c| c.interviewer == *user && passes(c))
-                    });
+                let chosen = choose(allocation, &members, cursor, start, DURATION, &contenders);
                 let Some(chosen) = chosen else {
                     prop_assert!(!contenders.iter().any(passes));
                     continue;
@@ -1194,6 +1283,8 @@ mod allocation_properties {
                     .map(|member| Contender {
                         interviewer: *member,
                         time_zone: zone.clone(),
+                        buffer_minutes: 0,
+                        daily_cap: 1,
                         booked: Vec::new(),
                     })
                     .collect();
@@ -1213,6 +1304,8 @@ mod allocation_properties {
                 &Contender {
                     interviewer: UserId::new(),
                     time_zone: zone.clone(),
+                    buffer_minutes: 0,
+                    daily_cap: 1,
                     booked: vec![held(super::at(start), 0)],
                 },
                 slot,

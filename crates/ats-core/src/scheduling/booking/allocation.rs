@@ -22,8 +22,36 @@ const LEAST_BUSY_DAYS_AROUND: i32 = 3;
 pub struct Contender {
     pub interviewer: UserId,
     pub time_zone: Zone,
+    pub buffer_minutes: u16,
+    pub daily_cap: u16,
     /// The member's confirmed interviews around the slot.
     pub booked: Vec<BookedInterview>,
+}
+
+/// The member who takes the booking: the first in [`order`] whom [`bookings_allow`] passes.
+pub fn choose(
+    allocation: Allocation,
+    members: &[UserId],
+    cursor: Option<UserId>,
+    start: Timestamp,
+    duration_minutes: u16,
+    contenders: &[Contender],
+) -> Option<UserId> {
+    order(allocation, members, cursor, start, contenders)
+        .into_iter()
+        .find(|user| {
+            contenders.iter().any(|contender| {
+                contender.interviewer == *user
+                    && bookings_allow(
+                        start,
+                        duration_minutes,
+                        &contender.time_zone,
+                        contender.buffer_minutes,
+                        contender.daily_cap,
+                        &contender.booked,
+                    )
+            })
+        })
 }
 
 /// The `contenders` in the order a booking tries them. `members` is the pool in `position`
