@@ -35,6 +35,14 @@ describe("interviewer pool drafts", () => {
     expect(poolChanges(POOL, { ...draft, members: ["b", "a"] })).toEqual({ member_user_ids: ["b", "a"] });
   });
 
+  it("sends every field after a save with an unknown outcome, also the ones moved back", () => {
+    expect(poolChanges(POOL, poolDraft(POOL), true)).toEqual({
+      name: "Engineering",
+      allocation: "round_robin",
+      member_user_ids: ["a", "b"],
+    });
+  });
+
   it("puts a refusal on the name, the list, or the member at its position", () => {
     const error = new ApiError({
       type: "urn:talvoro:problem:validation-failed",

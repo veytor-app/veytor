@@ -68,8 +68,12 @@ export function moveMember(members: readonly string[], from: number, by: -1 | 1)
   return next;
 }
 
-/** Only what changed, so that renaming a pool does not judge its members again. */
-export function poolChanges(pool: InterviewerPool, draft: PoolDraft): UpdateInterviewerPool {
+/**
+ * Only what changed, so that renaming a pool does not judge its members again. All of it once an
+ * earlier save is `unconfirmed`: `pool` may no longer be what the server holds.
+ */
+export function poolChanges(pool: InterviewerPool, draft: PoolDraft, unconfirmed = false): UpdateInterviewerPool {
+  if (unconfirmed) return { name: draft.name, allocation: draft.allocation, member_user_ids: draft.members };
   const before = poolDraft(pool);
   return {
     ...(draft.name !== before.name ? { name: draft.name } : {}),

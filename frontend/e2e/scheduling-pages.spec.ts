@@ -73,6 +73,33 @@ test("working hours and interviewer pools", async ({ app, page }, testInfo) => {
       await expect(page.getByTestId("hours-start-tue-0")).toHaveValue("09:15");
       await expect(page.getByTestId("hours-daily-cap")).toHaveValue("4");
       await audit(app, testInfo, "working-hours");
+
+      // A refetch that fails later keeps the form and what was typed.
+      await page.clock.install();
+      await page.reload();
+      await expect(zone).toHaveValue("America/Sao_Paulo");
+      await page.getByTestId("hours-daily-cap").fill("7");
+      const preferences = /\/v1\/me\/scheduling-preferences$/;
+      let failed = 0;
+      app.monitor.expectErrorResponse({ url: preferences, status: 500 });
+      await page.route(preferences, async (route) => {
+        await route.fulfill({ status: 500, contentType: "application/problem+json", body: "{}" });
+        failed += 1;
+      });
+      await page.clock.fastForward("01:00");
+      await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+      // The read and its two retries, whose delays run on the installed clock.
+      await expect
+        .poll(async () => {
+          await page.clock.runFor(5_000);
+          return failed;
+        })
+        .toBe(3);
+      await app.monitor.idle();
+      await page.clock.runFor(1_000);
+      await expect(page.getByTestId("hours-daily-cap")).toHaveValue("7");
+      await expect(page.getByTestId("hours-load-error")).toHaveCount(0);
+      await page.unroute(preferences);
     });
 
     await test.step("interviewer pools", async () => {

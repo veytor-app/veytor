@@ -180,7 +180,6 @@ function ArchiveDialog({ unit, pool, onClose }: { unit: string; pool: Interviewe
   const archive = useMutation({
     mutationFn: () => archivePool(unit, pool.id),
     networkMode: "always",
-    onSuccess: onClose,
     onSettled: () => client.invalidateQueries({ queryKey: poolsKey(unit) }),
   });
   return (
@@ -197,7 +196,11 @@ function ArchiveDialog({ unit, pool, onClose }: { unit: string; pool: Interviewe
         ) : null}
         <AlertDialogFooter>
           <AlertDialogCancel>{t("settings.interviewerPools.cancel")}</AlertDialogCancel>
-          <Button disabled={archive.isPending} data-testid="pool-archive-confirm" onClick={() => archive.mutate()}>
+          <Button
+            disabled={archive.isPending}
+            data-testid="pool-archive-confirm"
+            onClick={() => archive.mutate(undefined, { onSuccess: onClose })}
+          >
             {t("settings.interviewerPools.archive")}
           </Button>
         </AlertDialogFooter>
