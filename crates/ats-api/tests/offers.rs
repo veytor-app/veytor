@@ -409,7 +409,7 @@ impl World {
                 common::PEER,
             );
             request.headers_mut().insert(
-                "talvoro-portal-session-reference",
+                "veytor-portal-session-reference",
                 session.to_string().parse().unwrap(),
             );
             let own = common::send(&self.app.router, request).await;

@@ -40,7 +40,7 @@ export function gateProposalsQueryOptions(client: ApiClient = apiClient) {
 export async function expiredGateProposalIds(client: ApiClient = apiClient): Promise<Set<string>> {
   const page = await client.GET("/v1/me/gate-proposals", {
     params: { query: { status: "expired" } },
-    headers: { "X-Talvoro-Background": "1" },
+    headers: { "X-Veytor-Background": "1" },
   });
   return new Set(page.items.map((item) => item.id));
 }

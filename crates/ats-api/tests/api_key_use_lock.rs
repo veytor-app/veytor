@@ -87,7 +87,7 @@ async fn fixture(app: &AuthApp, slug: &str) -> Fixture {
         organization,
         key_id: body["api_key"]["id"].as_str().unwrap().parse().unwrap(),
         key: body["key"].as_str().unwrap().to_owned(),
-        owner_cookie: format!("__Host-talvoro_session={token}"),
+        owner_cookie: format!("__Host-veytor_session={token}"),
     }
 }
 

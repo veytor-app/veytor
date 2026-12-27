@@ -162,7 +162,7 @@ scenario("shows the new consent state in the portal after a confirmation", async
   await page.evaluate(
     (value) => {
       // biome-ignore lint/suspicious/noDocumentCookie: the app reads this same first-party cookie.
-      document.cookie = `talvoro_portal_org=${value}; Path=/privacy; SameSite=Strict`;
+      document.cookie = `veytor_portal_org=${value}; Path=/privacy; SameSite=Strict`;
     },
     encodeURIComponent(JSON.stringify(record)),
   );

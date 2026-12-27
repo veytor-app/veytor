@@ -107,8 +107,8 @@ export async function visitorOnPhone(browser: Browser, app: AppDriver, testInfo:
   });
   await context.addInitScript(
     ({ locale, theme }) => {
-      localStorage.setItem("talvoro.locale", locale);
-      localStorage.setItem("talvoro.theme", theme);
+      localStorage.setItem("veytor.locale", locale);
+      localStorage.setItem("veytor.theme", theme);
     },
     { locale: app.locale, theme: app.theme },
   );
