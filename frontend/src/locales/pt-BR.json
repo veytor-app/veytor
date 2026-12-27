@@ -2235,6 +2235,10 @@
         "scorecards": {
           "read_all": "Ver todos os scorecards"
         },
+        "scheduling": {
+          "read": "Ver o agendamento de entrevistas",
+          "manage": "Gerenciar grupos de entrevistadores"
+        },
         "referrals": {
           "create": "Criar links de indicação"
         },

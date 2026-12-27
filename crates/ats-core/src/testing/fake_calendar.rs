@@ -77,6 +77,7 @@ struct Account {
     email: Option<String>,
     refresh_token: String,
     refused: bool,
+    granted_scopes: Vec<String>,
     busy: Vec<Interval>,
     events: BTreeMap<ScheduledEventId, NewEvent>,
 }
@@ -102,14 +103,30 @@ impl State {
 }
 
 /// The deterministic provider. Cloning shares the accounts and the recording.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct FakeCalendarProvider {
     state: Arc<Mutex<State>>,
+    kind: ProviderKind,
+}
+
+impl Default for FakeCalendarProvider {
+    fn default() -> Self {
+        Self {
+            state: Arc::default(),
+            kind: ProviderKind::Google,
+        }
+    }
 }
 
 impl FakeCalendarProvider {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Stands in for `kind` instead of Google.
+    pub fn with_kind(mut self, kind: ProviderKind) -> Self {
+        self.kind = kind;
+        self
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -124,6 +141,7 @@ impl FakeCalendarProvider {
             Account {
                 email: email.map(str::to_owned),
                 refresh_token: refresh_token.clone(),
+                granted_scopes: vec!["calendar".to_owned()],
                 ..Account::default()
             },
         );
@@ -138,7 +156,15 @@ impl FakeCalendarProvider {
         self.with_account(provider_account_id, |account| account.busy = busy);
     }
 
-    /// Every later call with the account's token answers `token_revoked`.
+    /// Sets the scopes that a later exchange reports as granted.
+    pub fn set_granted_scopes(&self, provider_account_id: &str, scopes: &[&str]) {
+        self.with_account(provider_account_id, |account| {
+            account.granted_scopes = scopes.iter().map(|&scope| scope.to_owned()).collect();
+        });
+    }
+
+    /// Every later call with the account's token answers `token_revoked`, until the next
+    /// exchange grants a new one.
     pub fn refuse_refresh_token(&self, provider_account_id: &str) {
         self.with_account(provider_account_id, |account| account.refused = true);
     }
@@ -263,7 +289,7 @@ fn remove(account: &mut Account, event: &ProviderEventId) {
 
 impl CalendarProvider for FakeCalendarProvider {
     fn kind(&self) -> ProviderKind {
-        ProviderKind::Fake
+        self.kind
     }
 
     fn authorization_url(&self, request: &AuthorizationRequest) -> Url {
@@ -292,11 +318,21 @@ impl CalendarProvider for FakeCalendarProvider {
                 code: "exchange_failed",
             };
             let id = id.ok_or(refused)?;
-            let state = self.state();
-            let account = state.accounts.get(&id).ok_or(refused)?;
+            let mut state = self.state();
+            let State {
+                accounts,
+                next_token,
+                ..
+            } = &mut *state;
+            let account = accounts.get_mut(&id).ok_or(refused)?;
+            if account.refused {
+                *next_token += 1;
+                account.refresh_token = format!("fake-refresh-{id}-{next_token}");
+                account.refused = false;
+            }
             Ok(Grant {
                 refresh_token: Secret::new(account.refresh_token.clone()),
-                granted_scopes: vec!["calendar".to_owned()],
+                granted_scopes: account.granted_scopes.clone(),
                 account_email: account.email.clone(),
                 provider_account_id: id.clone(),
             })

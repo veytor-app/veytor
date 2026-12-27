@@ -17,6 +17,7 @@
     "test": "vitest run",
     "e2e": "playwright test",
     "generate:api": "node scripts/generate-api.ts",
+    "generate:subdivision-names": "node scripts/generate-subdivision-names.ts",
     "generate:license-fixtures": "node scripts/generate-license-fixtures.ts"
   },
   "dependencies": {

@@ -182,6 +182,9 @@ pub struct Tenant {
     pub api_key: ats_core::ids::ApiKeyId,
     pub mcp_key: ats_core::ids::ApiKeyId,
     pub gate_proposal: uuid::Uuid,
+    /// An interviewer pool of the first unit, with the first user as its member, who also has
+    /// scheduling preferences and a calendar connection.
+    pub interviewer_pool: uuid::Uuid,
     /// An SMS channel account, whose provider account ID is `AC` and the organization's ID.
     pub account: ats_core::ids::ChannelAccountId,
     pub question_sets: Vec<ats_core::ids::ScreeningQuestionSetId>,
@@ -201,6 +204,7 @@ impl Tenant {
             self.api_key.to_string(),
             self.mcp_key.to_string(),
             self.gate_proposal.to_string(),
+            self.interviewer_pool.to_string(),
             self.account.to_string(),
         ]);
         ids.extend(self.question_sets.iter().map(|set| set.to_string()));
@@ -534,6 +538,7 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
     .await
     .expect("seed gate proposal");
     system.commit().await.expect("commit the proposal");
+    let interviewer_pool = scheduling(pool, id, first_unit, users[0].id).await;
     let (screening_session, screening_message) =
         screening_session(pool, id, first_unit, &pipeline, users[0].id).await;
     let (career_site_slug, career_site_revision) =
@@ -561,6 +566,7 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
         api_key,
         mcp_key,
         gate_proposal,
+        interviewer_pool,
         account,
         question_sets,
         screening_session,
@@ -677,4 +683,66 @@ async fn published_career_site(
     assert!(matches!(outcome, PublishOutcome::Published(_)));
     tx.commit().await.expect("commit the site");
     (slug, revision.id)
+}
+
+/// Preferences and a calendar connection of `user`, and a pool of `unit` with that member.
+async fn scheduling(
+    pool: &sqlx::PgPool,
+    organization: OrganizationId,
+    unit: BusinessUnitId,
+    user: UserId,
+) -> uuid::Uuid {
+    let pool_id = uuid::Uuid::new_v4();
+    let mut tx = pool.begin().await.expect("begin");
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .expect("system access");
+    for statement in [
+        "INSERT INTO scheduling_preferences (organization_id, user_id, time_zone, weekly_hours,
+             revision, updated_at)
+         VALUES ($1, $2, 'Etc/UTC', '{\"mon\":[{\"start\":\"09:00\",\"end\":\"17:00\"}]}', 1,
+             timestamptz '2026-01-01 00:00:00+00')",
+        "INSERT INTO calendar_connections (id, organization_id, user_id, provider,
+             provider_account_id, refresh_token, granted_scopes, status, revision, token_version,
+             created_at, updated_at)
+         VALUES (gen_random_uuid(), $1, $2, 'google', 'account-' || $1::text, '\\x00', '{}',
+             'active', 1, 1, timestamptz '2026-01-01 00:00:00+00',
+             timestamptz '2026-01-01 00:00:00+00')",
+    ] {
+        sqlx::query(statement)
+            .bind(organization.as_uuid())
+            .bind(user.as_uuid())
+            .execute(&mut *tx)
+            .await
+            .expect("seed scheduling");
+    }
+    sqlx::query(
+        "INSERT INTO interviewer_pools (id, organization_id, business_unit_id, name, allocation,
+             created_by, created_at, updated_at)
+         VALUES ($1, $2, $3, 'Panel', 'round_robin',
+             jsonb_build_object('kind', 'user', 'id', $4::uuid),
+             timestamptz '2026-01-01 00:00:00+00', timestamptz '2026-01-01 00:00:00+00')",
+    )
+    .bind(pool_id)
+    .bind(organization.as_uuid())
+    .bind(unit.as_uuid())
+    .bind(user.as_uuid())
+    .execute(&mut *tx)
+    .await
+    .expect("seed pool");
+    sqlx::query(
+        "INSERT INTO interviewer_pool_members (organization_id, business_unit_id, pool_id,
+             user_id, position)
+         VALUES ($1, $2, $3, $4, 0)",
+    )
+    .bind(organization.as_uuid())
+    .bind(unit.as_uuid())
+    .bind(pool_id)
+    .bind(user.as_uuid())
+    .execute(&mut *tx)
+    .await
+    .expect("seed pool member");
+    tx.commit().await.expect("commit scheduling");
+    pool_id
 }

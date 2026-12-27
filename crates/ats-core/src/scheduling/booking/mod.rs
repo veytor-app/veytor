@@ -1,6 +1,10 @@
 //! Scheduling links, booked interviews, and their reminders (interview scheduling spec §5.5 to
 //! §5.7).
 
+pub mod access;
+pub mod link;
+pub(crate) mod privacy;
+
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
