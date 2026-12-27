@@ -22,8 +22,8 @@ export function AutomationRuns({
   if (runs.length === 0) return null;
   return (
     <div>
-      <h3 className="font-display mb-2 text-sm font-semibold">{t("pipeline.runs.title")}</h3>
-      <ul className="bg-card divide-y rounded-md border" data-testid="pipeline-automation-runs">
+      <h3 className="font-display mb-2 text-base font-semibold">{t("pipeline.runs.title")}</h3>
+      <ul className="bg-card divide-y shadow-card rounded-xl border" data-testid="pipeline-automation-runs">
         {runs.map((run) => {
           const stage = history.find(({ id }) => id === run.transition_id)?.to_stage_id;
           return (
@@ -49,7 +49,7 @@ export function AutomationRuns({
                 <p className="text-muted-foreground text-xs">{t(`pipeline.runs.outcome.${run.outcome_code}`)}</p>
               )}
               {run.completed_at && (
-                <time dateTime={run.completed_at} className="text-muted-foreground font-mono text-xs tabular-nums">
+                <time dateTime={run.completed_at} className="text-muted-foreground text-xs tabular-nums">
                   {formatDate(run.completed_at)}
                 </time>
               )}

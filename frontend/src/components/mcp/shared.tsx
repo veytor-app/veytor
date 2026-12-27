@@ -35,7 +35,7 @@ export function Section({
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
-          <h2 id={headingId} className="font-display text-foreground text-base font-semibold">
+          <h2 id={headingId} className="font-display text-foreground text-xl font-bold">
             {title}
           </h2>
           {description ? <p className="text-muted-foreground max-w-2xl text-sm">{description}</p> : null}

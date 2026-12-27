@@ -7,6 +7,7 @@ import type { Response } from "@playwright/test";
 
 import { expect, test } from "./support/app-test";
 import { readPageStrings } from "./support/audits";
+import { overviewRequests } from "./support/overview";
 
 /** The `Accept` header only the generated client sends (`src/lib/api-client.ts`). */
 const CLIENT_ACCEPT = "application/json, application/problem+json";
@@ -45,15 +46,21 @@ test.describe("Generated API client", () => {
     });
 
     // One probe per page load: switching the locale or the theme does not send it again. The only
-    // other API call is the route guard's session check.
+    // other API calls are the route guard's session check and the Overview's own reads.
     await monitor.idle();
-    expect(monitor.apiRequests().toSorted()).toEqual([readinessUrl, monitor.sessionUrl()].toSorted());
+    const overview = overviewRequests(monitor);
+    expect(
+      monitor
+        .apiRequests()
+        .filter((url) => !overview.includes(url))
+        .toSorted(),
+    ).toEqual([readinessUrl, monitor.sessionUrl()].toSorted());
 
     // No new visible UI: the probe's result is never rendered, and the page passes the global audit.
     await expect(page.getByTestId("page-overview")).toBeVisible();
     const strings = await readPageStrings(page);
     expect(strings.texts.filter((text) => PROBE_WORDS.test(text))).toEqual([]);
-    await app.expectGlobalCriteria("nav.overview");
+    await app.expectGlobalCriteria("nav.overview", { apiRequests: overviewRequests(monitor) });
     await page.screenshot({ path: testInfo.outputPath(`api-client-readyz-${testInfo.project.name}.png`) });
   });
 });

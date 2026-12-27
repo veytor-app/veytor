@@ -20,7 +20,7 @@ function choiceKey({ ai_review, ai_review_refusal, open }: CurrentScreening) {
 function Section({ testId, title, children }: { testId: string; title: string; children: ReactNode }) {
   return (
     <section data-testid={testId} aria-labelledby={`${testId}-title`} className="flex flex-col gap-2 border-t pt-4">
-      <h2 id={`${testId}-title`} className="font-display text-base font-semibold tracking-tight">
+      <h2 id={`${testId}-title`} className="font-display text-xl font-bold tracking-tight">
         {title}
       </h2>
       {children}
@@ -34,7 +34,7 @@ export function ScreeningDocument({ screening }: { screening: CurrentScreening }
   const organization = screening.organization_name;
   return (
     <article data-testid="screening-document" className="w-full max-w-2xl self-start">
-      <div className="bg-card text-card-foreground flex flex-col gap-5 rounded-md border p-4 text-sm sm:p-6">
+      <div className="bg-card text-card-foreground flex flex-col gap-5 shadow-card rounded-xl border p-5 text-sm sm:p-6">
         <header className="flex flex-col gap-1.5 break-words">
           <h1 className="font-display text-xl font-semibold tracking-tight">
             {t("screeningPage.heading", { organization })}

@@ -25,7 +25,7 @@ Runtime (shipped in the browser bundle):
 - **lucide-react** — ISC
 - **class-variance-authority** — Apache-2.0
 - **clsx, tailwind-merge** — MIT
-- **Inter, Space Grotesk, JetBrains Mono** (`@fontsource/*`, self-hosted) — SIL Open Font License 1.1
+- **Bricolage Grotesque, Hanken Grotesk, JetBrains Mono** (`@fontsource-variable/*` and `@fontsource/*`, self-hosted) — SIL Open Font License 1.1
 
 Build and test tooling (not shipped):
 

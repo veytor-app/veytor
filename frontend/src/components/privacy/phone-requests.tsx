@@ -47,7 +47,7 @@ export function PhoneRequests({
           data-testid={`privacy-request-${id}`}
           data-kind={kind}
           data-status={status}
-          className="bg-card text-card-foreground grid gap-3 rounded-md border p-4"
+          className="bg-card text-card-foreground grid gap-3 shadow-card rounded-xl border p-5"
         >
           <header className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-display font-medium">{labels.kind(kind)}</h3>

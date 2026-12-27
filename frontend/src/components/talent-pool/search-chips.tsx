@@ -111,7 +111,7 @@ export function SearchChips({
     <section
       ref={section}
       aria-label={t("talentPool.readAs")}
-      className="bg-card flex flex-col gap-3 rounded-md border p-3"
+      className="bg-card flex flex-col gap-3 shadow-card rounded-xl border p-3"
       data-testid="talent-interpretation"
     >
       <form onSubmit={submit} className="flex flex-wrap items-center gap-2">

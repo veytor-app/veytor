@@ -24,7 +24,7 @@ import { RevokeApiKeyDialog } from "./revoke-api-key-dialog";
  */
 const USER_CONTENT = { "data-user-content": "", translate: "no" } as const;
 
-const CODE_CLASSES = "font-mono text-xs tabular-nums";
+const CODE_CLASSES = "text-xs tabular-nums";
 
 function useFormatDate(): (iso: string) => string {
   const { i18n } = useTranslation();
@@ -85,7 +85,7 @@ function KeysTable({ keys, onRevoke }: { keys: ApiKey[]; onRevoke: (apiKey: ApiK
   const { t } = useTranslation();
 
   return (
-    <div className="bg-card rounded-md border">
+    <div className="bg-card shadow-card rounded-xl border">
       <Table data-testid="api-keys-table">
         <TableHeader>
           <TableRow>

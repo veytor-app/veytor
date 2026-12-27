@@ -131,7 +131,7 @@ export function ErasureScheduledView({
         title={t("privacy.erase.scheduledTitle")}
         description={t("privacy.erase.scheduledDescription")}
       />
-      <dl className="bg-card text-card-foreground rounded-md border px-5 py-2">
+      <dl className="bg-card text-card-foreground shadow-card rounded-xl border px-5 py-2">
         <PortalRow label={t("privacy.erase.scheduledFor")} testId="privacy-erasure-scheduled-date">
           {known === null && request.isError ? (
             <QueryError

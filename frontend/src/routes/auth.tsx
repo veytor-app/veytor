@@ -16,7 +16,7 @@ function AuthRouteLayout() {
   });
 
   return (
-    <AuthLayout page={page}>
+    <AuthLayout page={page} showcase>
       <Outlet />
     </AuthLayout>
   );

@@ -162,7 +162,7 @@ export function RolesBoard({
                   <JobLocation location={job.location} testId={`career-location-${job.id}`} locale={language} />
                   {job.department && <span>{job.department}</span>}
                   <span>{labels.workplaceType(job.workplace_type)}</span>
-                  {job.salary && <span className="font-mono tabular-nums">{labels.salary(job.salary)}</span>}
+                  {job.salary && <span className="tabular-nums">{labels.salary(job.salary)}</span>}
                 </div>
               </li>
             ))}

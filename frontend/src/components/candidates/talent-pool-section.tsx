@@ -38,9 +38,9 @@ export function TalentPoolSection({ unit, candidate }: { unit: MeBusinessUnit; c
     <section
       aria-labelledby="candidate-talent-pool-title"
       data-testid="candidate-talent-pool"
-      className="bg-card text-card-foreground flex flex-col gap-4 rounded-md border p-5"
+      className="bg-card text-card-foreground flex flex-col gap-4 shadow-card rounded-xl border p-5"
     >
-      <h2 id="candidate-talent-pool-title" className="font-display text-base font-semibold tracking-tight">
+      <h2 id="candidate-talent-pool-title" className="font-display text-xl font-bold tracking-tight">
         {t("talentPool.membership.title")}
       </h2>
       <Membership unit={unit} candidate={candidate} />

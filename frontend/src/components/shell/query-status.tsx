@@ -11,9 +11,9 @@ export function QueryLoading({ testId, label }: { testId: string; label: string 
   return (
     <div role="status" data-testid={testId} className="flex flex-col gap-2">
       <span className="sr-only">{label}</span>
-      <Skeleton className="h-9 w-full" />
-      <Skeleton className="h-9 w-full" />
-      <Skeleton className="h-9 w-full" />
+      <Skeleton className="h-14 w-full" />
+      <Skeleton className="h-14 w-full" />
+      <Skeleton className="h-14 w-full" />
     </div>
   );
 }
@@ -53,7 +53,11 @@ function QueryErrorMessage({
   onRetry: () => void;
 }) {
   return (
-    <div role="alert" data-testid={testId} className="bg-card flex items-center gap-3 rounded-md border p-4">
+    <div
+      role="alert"
+      data-testid={testId}
+      className="bg-card flex items-center gap-3 shadow-card rounded-xl border p-5"
+    >
       <CircleAlert size={16} strokeWidth={1.75} aria-hidden="true" className="text-destructive shrink-0" />
       <p className="text-card-foreground flex-1 text-sm">{message}</p>
       <Button type="button" variant="outline" size="sm" onClick={onRetry} data-testid={`${testId}-retry`}>
