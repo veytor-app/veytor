@@ -132,6 +132,26 @@ async fn the_tool_answers_what_the_rest_search_answers() {
 }
 
 #[tokio::test]
+async fn the_tool_drops_a_chip_of_only_words_for_sex_or_age() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme-chips", 2).await;
+    let search = json!({
+        "semantic_text": "engineer",
+        "filter": { "skills": [{ "name": "female 30" }] },
+    });
+    let rest = acme.rest(&app, &acme.session, &search).await;
+    assert_eq!(rest.status, 200, "{}", rest.text);
+
+    let result = acme.search(&app, search).await;
+
+    assert_eq!(result["isError"], false, "{result}");
+    let found = &result["structuredContent"];
+    assert_eq!(page(found.clone()), page(rest.json()));
+    assert_eq!(found["total"], 2, "{result}");
+    assert_eq!(found["findings"][0]["pointer"], "/filter/skills/0/name");
+}
+
+#[tokio::test]
 async fn the_text_and_the_filter_may_each_be_left_out() {
     let app = AuthApp::new().await;
     let acme = org(&app, "acme-optional", 2).await;

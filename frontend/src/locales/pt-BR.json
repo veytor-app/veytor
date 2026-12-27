@@ -3622,6 +3622,10 @@
       "forbidden": "Seu perfil não permite esta busca.",
       "failed": "Não foi possível concluir a busca. Tente novamente."
     },
+    "otherUnit": {
+      "named": "Esta busca pertence à unidade de negócio {{name}}. Mude para essa unidade para executá-la.",
+      "unnamed": "Esta busca pertence a outra unidade de negócio. Mude para essa unidade para executá-la."
+    },
     "membership": {
       "title": "Banco de talentos",
       "in": "No banco de talentos",

@@ -17,6 +17,7 @@ import {
   type AnalyticsSearch,
   type DrilldownApplication,
   type DrilldownTarget,
+  dashboardsKey,
   drilldownKey,
   drilldownQuery,
   formatCount,
@@ -30,6 +31,8 @@ import { analyticsLabel } from "./labels";
 
 export type OpenDrilldown = DrilldownTarget & {
   label: string;
+  /** The number on the bar or cell that opened the list. */
+  count: number;
   period: { from: string; to: string };
   opener: HTMLElement;
 };
@@ -79,6 +82,15 @@ export function DrilldownDialog({
     }, REFRESH_INTERVAL_MS);
     return () => clearInterval(timer);
   }, [client]);
+
+  // A first total that differs from its tile shows that the dashboard is old: it is read again,
+  // once for each opened list, so a difference that stays does not loop.
+  const compared = useRef(false);
+  useEffect(() => {
+    if (compared.current || measure !== open.measure || total === undefined) return;
+    compared.current = true;
+    if (total !== open.count) void refreshActive(client, dashboardsKey).catch(() => undefined);
+  }, [client, measure, open.measure, open.count, total]);
 
   // Nobody asks for a page that loads by itself, so it carries the background mark. Only the button does not.
   const loadNextInView = useEffectEvent(() => loadVisiblePage(client, options.queryKey));

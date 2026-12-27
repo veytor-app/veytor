@@ -15,6 +15,6 @@ Veytor is a **Global-First Open-Source AI-Native ATS** (*Service-as-a-Software*)
 - **Brand & Trademarks:** Governed by `TRADEMARK.md`.
 
 ## Status
-Veytor is in active pre-1.0 development. See `CONTRIBUTING.md` for how to participate via GitHub Discussions while external PRs are paused.
+The current version is 1.0.0. External pull requests are paused; `CONTRIBUTING.md` says how to take part through GitHub Discussions.
 
-What v1 contains, what to do before an update, and its known limits are in the [v1 release notes](docs/releases/v1.md).
+To install Veytor, follow [Install Veytor](docs/deployment/install.md). What v1 contains, what to do before an update, and its known limits are in the [v1 release notes](docs/releases/v1.md).

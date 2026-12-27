@@ -34,24 +34,35 @@ export type SearchState = {
 
 const FRAGMENT_PREFIX = "#s=";
 
-export function encodeFragment(state: SearchState): string {
-  return `${FRAGMENT_PREFIX}${encodeURIComponent(JSON.stringify(state))}`;
+/** A search of the fragment, with the business unit it was accepted in: it runs there only. */
+export type KeptSearch = { businessUnitId: string; state: SearchState };
+
+export function encodeFragment({ businessUnitId, state }: KeptSearch): string {
+  return `${FRAGMENT_PREFIX}${encodeURIComponent(JSON.stringify({ businessUnitId, ...state }))}`;
 }
 
-/** The state of a fragment, or `null` when it holds none. The server validates the filter itself. */
-export function decodeFragment(hash: string): SearchState | null {
+/** The search of a fragment, or `null` when it holds none. The server validates the filter itself. */
+export function decodeFragment(hash: string): KeptSearch | null {
   if (!hash.startsWith(FRAGMENT_PREFIX)) {
     return null;
   }
   try {
     const value: unknown = JSON.parse(decodeURIComponent(hash.slice(FRAGMENT_PREFIX.length)));
-    if (!isRecord(value) || typeof value.semanticText !== "string" || !isFilter(value.filter)) {
+    if (
+      !isRecord(value) ||
+      typeof value.businessUnitId !== "string" ||
+      typeof value.semanticText !== "string" ||
+      !isFilter(value.filter)
+    ) {
       return null;
     }
     return {
-      semanticText: value.semanticText,
-      filter: value.filter,
-      ...(typeof value.cursor === "string" ? { cursor: value.cursor } : {}),
+      businessUnitId: value.businessUnitId,
+      state: {
+        semanticText: value.semanticText,
+        filter: value.filter,
+        ...(typeof value.cursor === "string" ? { cursor: value.cursor } : {}),
+      },
     };
   } catch {
     return null;

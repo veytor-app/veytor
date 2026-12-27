@@ -283,7 +283,10 @@ async fn a_key_in_the_query_never_reaches_the_provider() {
             "{query}"
         );
         assert_eq!(response.json()["errors"][0]["pointer"], "/query");
-        assert!(!response.text.contains("98765"), "{}", response.text);
+        // Whole numbers: a few digits also turn up in the response's random trace ID.
+        for phone in ["987654321", "765-4321"] {
+            assert!(!response.text.contains(phone), "{}", response.text);
+        }
     }
     assert!(setup.fake.requests().is_empty());
     assert!(setup.embedded().is_empty());
@@ -486,6 +489,44 @@ async fn a_chip_of_only_such_words_is_dropped() {
         codes_of(&body["result"]["findings"]).contains(&"talent_search.protected_term"),
         "{body}"
     );
+}
+
+#[tokio::test]
+async fn a_chip_of_such_a_word_and_a_number_is_dropped() {
+    let setup = setup(1).await;
+    setup.script(answer(
+        "rust",
+        json!({ "skills": [{ "name": "female30" }, { "name": "rust" }] }),
+    ));
+
+    let body = setup.answered("female rust developer").await;
+
+    assert_eq!(
+        body["interpretation"]["filter"]["skills"],
+        json!([{ "name": "rust" }])
+    );
+    assert_eq!(body["result"]["total"], 1, "{body}");
+}
+
+#[tokio::test]
+async fn a_query_of_such_a_word_and_a_number_is_blocked() {
+    for query in ["female 30", "female30"] {
+        let setup = setup(1).await;
+        setup.script(answer("", json!({ "skills": [{ "name": query }] })));
+
+        let response = setup.ask(query).await;
+
+        assert_eq!(
+            error_codes(&response),
+            ["talent_search.query_blocked"],
+            "{query}"
+        );
+        let error = response.json()["errors"][0].clone();
+        assert_eq!(error["pointer"], "/query", "{query}");
+        assert_eq!(error["rule_id"], "talent_search.protected_term", "{query}");
+        assert!(setup.embedded().is_empty(), "{query}");
+        assert_eq!(setup.audit_rows().await, 0, "{query}");
+    }
 }
 
 #[tokio::test]

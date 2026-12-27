@@ -184,6 +184,11 @@ pub enum PrivacyJobFailed {
 /// Returns how many objects were deleted.
 /// Without a `store`, succeeds only when nothing is due.
 ///
+/// An object that cannot be deleted never keeps the others: its row records the failed attempt
+/// and waits for its next one ([`repo::object_deletions::record_failure`]), and the run goes on
+/// with the later rows. The run then fails, so the job is retried. A waiting row is left alone,
+/// so a run that finds only waiting rows succeeds and the due run makes their next attempt.
+///
 /// Both deletion paths claim the intent and its object ([`delete_claimed`]). An intent another
 /// worker already finished, or whose object another worker is deleting, is skipped.
 pub async fn delete_objects(
@@ -203,6 +208,7 @@ pub async fn delete_objects(
     }
     let store = store.ok_or(PrivacyJobFailed::StorageNotConfigured)?;
     let mut deleted = 0;
+    let mut failed = false;
     for deletion in pending {
         match delete_claimed(pool, &scope, store, deletion.id, Claimant::ErasureJob)
             .await
@@ -210,10 +216,14 @@ pub async fn delete_objects(
         {
             Attempt::Deleted => deleted += 1,
             Attempt::Skipped => {}
-            Attempt::Failed => return Err(PrivacyJobFailed::ObjectStore),
+            Attempt::Failed => failed = true,
         }
     }
-    Ok(deleted)
+    if failed {
+        Err(PrivacyJobFailed::ObjectStore)
+    } else {
+        Ok(deleted)
+    }
 }
 
 /// What one claimed deletion came to.
@@ -232,8 +242,8 @@ enum Attempt {
 /// paths use this claim, so separate intents for one object cannot delete concurrently.
 /// A stale reader skips a settled intent, leaving a replacement at its key for a later intent.
 ///
-/// When the object fails to delete, the due run records the failed attempt on the row
-/// ([`repo::object_deletions::record_failure`]); an erasure's job leaves the row as it was.
+/// When the object fails to delete, the failed attempt is recorded on the row
+/// ([`repo::object_deletions::record_failure`]), on the claimant's clock.
 async fn delete_claimed(
     pool: &PgPool,
     scope: &TenantScope,
@@ -257,10 +267,12 @@ async fn delete_claimed(
                 error = error.kind(),
                 "a queued object could not be deleted; its row waits for its next attempt"
             );
-            if let Claimant::DueRun(clock) = claimant {
-                repo::object_deletions::record_failure(&mut tx, &deletion, clock).await?;
-                tx.commit().await?;
-            }
+            let clock = match claimant {
+                Claimant::DueRun(clock) => clock,
+                Claimant::ErasureJob => &DueClock::Database,
+            };
+            repo::object_deletions::record_failure(&mut tx, &deletion, clock).await?;
+            tx.commit().await?;
             Ok(Attempt::Failed)
         }
     }

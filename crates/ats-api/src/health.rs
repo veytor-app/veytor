@@ -10,7 +10,7 @@ use utoipa::ToSchema;
 
 use crate::app::AppState;
 use crate::error::{ApiError, ProblemDetails};
-use crate::safe_cause::SafeCause;
+use crate::safe_cause;
 
 /// Per-check timeouts. The checks run concurrently, so `/readyz` answers within the largest one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,7 +153,7 @@ async fn run_check<E: std::error::Error + 'static>(
             CheckStatus::Fail
         }
         Ok(Err(err)) => {
-            let cause = SafeCause::of(&err);
+            let cause = safe_cause::of(&err);
             tracing::warn!(
                 check = name,
                 cause = %cause.summary,
