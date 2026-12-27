@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::error::ProblemDetails;
 use crate::routes::jobs::{CreatedByBody, FindingBody};
+use crate::routes::scheduling::InterviewerEligibility;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -85,6 +86,32 @@ pub struct SchedulingInterviewer {
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
     pub display_name: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SchedulingInterviewerEligibility {
+    pub user: SchedulingInterviewer,
+    pub eligibility: InterviewerEligibility,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SchedulingLinkCreateConflict<'a> {
+    #[serde(flatten)]
+    pub problem: ProblemDetails<'a>,
+    /// With `calendar-not-connected`: every interviewer the link names, with the reason. Absent
+    /// with `application-held`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interviewers: Option<Vec<SchedulingInterviewerEligibility>>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SchedulingLinkCreateRefusal<'a> {
+    #[serde(flatten)]
+    pub problem: ProblemDetails<'a>,
+    /// Present only with the code `scheduling.link_exists`: the application's link.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, format = "uuid")]
+    pub existing_link_id: Option<Uuid>,
 }
 
 /// Names exactly one of `pool_id` and `interviewer_user_id`.
@@ -343,9 +370,9 @@ fn disconnect_user_calendar() {}
         (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden: the caller lacks `scheduling.manage`; or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: not in this business unit of your organization.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Calendar-not-connected (no eligible interviewer, with the reason per user) or application-held.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Calendar-not-connected (no eligible interviewer, with the reason per user in `interviewers`) or application-held.", body = SchedulingLinkCreateConflict, content_type = "application/problem+json"),
         (status = 410, description = "Candidate-anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation Failed: the body, `scheduling.link_exists`, an archived pool, an interviewer without `interviews.feedback.write` in the unit, or a guardrail finding at `/title`.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed: the body, `scheduling.link_exists` (at the pointer `\"\"`, with `existing_link_id`), an archived pool, an interviewer without `interviews.feedback.write` in the unit, or a guardrail finding at `/title`.", body = SchedulingLinkCreateRefusal, content_type = "application/problem+json"),
         (status = 503, description = "A database lock wait timed out. Retry the request.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds to wait before retrying."))),
     ),
 )]
@@ -384,7 +411,7 @@ fn list_scheduling_links() {}
         (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden: the caller lacks `scheduling.manage`; or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: not in this business unit of your organization.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Conflict: a cancelled or expired link cannot be resent.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Conflict: a cancelled, expired, or completed link cannot be resent.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 410, description = "Candidate-anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "A database lock wait timed out. Retry the request.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds to wait before retrying."))),
@@ -427,7 +454,7 @@ fn share_scheduling_link() {}
         (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden: the caller lacks `scheduling.manage`; or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: not in this business unit of your organization.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Scheduling-change-closed: the interview has started.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Scheduling-change-closed: the link is not `open` or `booked`, or its interview has started.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "A database lock wait timed out. Retry the request.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds to wait before retrying."))),
     ),
 )]

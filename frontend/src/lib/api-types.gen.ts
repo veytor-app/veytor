@@ -9098,6 +9098,10 @@ export interface components {
             /** Format: uuid */
             id: string;
         };
+        SchedulingInterviewerEligibility: {
+            eligibility: components["schemas"]["InterviewerEligibility"];
+            user: components["schemas"]["SchedulingInterviewer"];
+        };
         /** @description A scheduling link. It never carries the token or the booking URL. */
         SchedulingLink: {
             /** Format: uuid */
@@ -9136,6 +9140,20 @@ export interface components {
         };
         /** @enum {string} */
         SchedulingLinkCancelReason: "Staff" | "Candidate" | "CandidateErased";
+        SchedulingLinkCreateConflict: components["schemas"]["ProblemDetails"] & {
+            /**
+             * @description With `calendar-not-connected`: every interviewer the link names, with the reason. Absent
+             *     with `application-held`.
+             */
+            interviewers?: components["schemas"]["SchedulingInterviewerEligibility"][] | null;
+        };
+        SchedulingLinkCreateRefusal: components["schemas"]["ProblemDetails"] & {
+            /**
+             * Format: uuid
+             * @description Present only with the code `scheduling.link_exists`: the application's link.
+             */
+            existing_link_id?: string | null;
+        };
         SchedulingLinkList: {
             items: components["schemas"]["SchedulingLink"][];
         };
@@ -12496,13 +12514,13 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Calendar-not-connected (no eligible interviewer, with the reason per user) or application-held. */
+            /** @description Calendar-not-connected (no eligible interviewer, with the reason per user in `interviewers`) or application-held. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/problem+json": components["schemas"]["SchedulingLinkCreateConflict"];
                 };
             };
             /** @description Candidate-anonymized. */
@@ -12514,13 +12532,13 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed: the body, `scheduling.link_exists`, an archived pool, an interviewer without `interviews.feedback.write` in the unit, or a guardrail finding at `/title`. */
+            /** @description Validation Failed: the body, `scheduling.link_exists` (at the pointer `""`, with `existing_link_id`), an archived pool, an interviewer without `interviews.feedback.write` in the unit, or a guardrail finding at `/title`. */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/problem+json": components["schemas"]["SchedulingLinkCreateRefusal"];
                 };
             };
             /** @description Internal Error: the server could not complete the request. */
@@ -20383,7 +20401,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Scheduling-change-closed: the interview has started. */
+            /** @description Scheduling-change-closed: the link is not `open` or `booked`, or its interview has started. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -20468,7 +20486,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Conflict: a cancelled or expired link cannot be resent. */
+            /** @description Conflict: a cancelled, expired, or completed link cannot be resent. */
             409: {
                 headers: {
                     [name: string]: unknown;

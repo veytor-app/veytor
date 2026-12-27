@@ -15207,6 +15207,21 @@
         ],
         "type": "object"
       },
+      "SchedulingInterviewerEligibility": {
+        "properties": {
+          "eligibility": {
+            "$ref": "#/components/schemas/InterviewerEligibility"
+          },
+          "user": {
+            "$ref": "#/components/schemas/SchedulingInterviewer"
+          }
+        },
+        "required": [
+          "user",
+          "eligibility"
+        ],
+        "type": "object"
+      },
       "SchedulingLink": {
         "description": "A scheduling link. It never carries the token or the booking URL.",
         "properties": {
@@ -15346,6 +15361,48 @@
           "CandidateErased"
         ],
         "type": "string"
+      },
+      "SchedulingLinkCreateConflict": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProblemDetails"
+          },
+          {
+            "properties": {
+              "interviewers": {
+                "description": "With `calendar-not-connected`: every interviewer the link names, with the reason. Absent\nwith `application-held`.",
+                "items": {
+                  "$ref": "#/components/schemas/SchedulingInterviewerEligibility"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
+          }
+        ]
+      },
+      "SchedulingLinkCreateRefusal": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProblemDetails"
+          },
+          {
+            "properties": {
+              "existing_link_id": {
+                "description": "Present only with the code `scheduling.link_exists`: the application's link.",
+                "format": "uuid",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
+          }
+        ]
       },
       "SchedulingLinkList": {
         "properties": {
@@ -21957,11 +22014,11 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/SchedulingLinkCreateConflict"
                 }
               }
             },
-            "description": "Calendar-not-connected (no eligible interviewer, with the reason per user) or application-held."
+            "description": "Calendar-not-connected (no eligible interviewer, with the reason per user in `interviewers`) or application-held."
           },
           "410": {
             "content": {
@@ -21977,11 +22034,11 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/SchedulingLinkCreateRefusal"
                 }
               }
             },
-            "description": "Validation Failed: the body, `scheduling.link_exists`, an archived pool, an interviewer without `interviews.feedback.write` in the unit, or a guardrail finding at `/title`."
+            "description": "Validation Failed: the body, `scheduling.link_exists` (at the pointer `\"\"`, with `existing_link_id`), an archived pool, an interviewer without `interviews.feedback.write` in the unit, or a guardrail finding at `/title`."
           },
           "500": {
             "content": {
@@ -32722,7 +32779,7 @@
                 }
               }
             },
-            "description": "Scheduling-change-closed: the interview has started."
+            "description": "Scheduling-change-closed: the link is not `open` or `booked`, or its interview has started."
           },
           "500": {
             "content": {
@@ -32846,7 +32903,7 @@
                 }
               }
             },
-            "description": "Conflict: a cancelled or expired link cannot be resent."
+            "description": "Conflict: a cancelled, expired, or completed link cannot be resent."
           },
           "410": {
             "content": {
