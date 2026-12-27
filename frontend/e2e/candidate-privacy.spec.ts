@@ -174,6 +174,8 @@ test.describe("Staff candidate and privacy pages", () => {
         calls.add(`v1/business-units/${unitId}/candidates/${candidateId}/applications`);
         calls.add(`v1/business-units/${unitId}/candidates/${candidateId}/documents`);
         calls.add(`v1/business-units/${unitId}/candidates/${candidateId}/resume-parses`);
+        // The job preferences form reads the contract types of the unit's country.
+        calls.add("v1/countries/BR/job-profile");
 
         // AC 1: the candidate's page with their details, consent status, requests, and AI evaluations.
         const root = page.getByTestId("page-candidate");

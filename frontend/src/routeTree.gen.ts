@@ -21,6 +21,7 @@ import { Route as AppOffersRouteImport } from './routes/_app/offers'
 import { Route as AppPipelineRouteImport } from './routes/_app/pipeline'
 import { Route as AppReferralsRouteImport } from './routes/_app/referrals'
 import { Route as AppSettingsRouteRouteImport } from './routes/_app/settings/route'
+import { Route as AppTalentPoolRouteImport } from './routes/_app/talent-pool'
 import { Route as AuthIndexRouteImport } from './routes/auth/index'
 import { Route as AuthAcceptInvitationRouteImport } from './routes/auth/accept-invitation'
 import { Route as AuthForgotPasswordRouteImport } from './routes/auth/forgot-password'
@@ -118,6 +119,11 @@ const AppReferralsRoute = AppReferralsRouteImport.update({
 const AppSettingsRouteRoute = AppSettingsRouteRouteImport.update({
   id: '/settings',
   path: '/settings',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppTalentPoolRoute = AppTalentPoolRouteImport.update({
+  id: '/talent-pool',
+  path: '/talent-pool',
   getParentRoute: () => AppRoute,
 } as any)
 const AuthIndexRoute = AuthIndexRouteImport.update({
@@ -345,6 +351,7 @@ export interface FileRoutesByFullPath {
   '/offers': typeof AppOffersRoute
   '/pipeline': typeof AppPipelineRoute
   '/referrals': typeof AppReferralsRoute
+  '/talent-pool': typeof AppTalentPoolRoute
   '/auth/accept-invitation': typeof AuthAcceptInvitationRoute
   '/auth/forgot-password': typeof AuthForgotPasswordRoute
   '/auth/reset-password': typeof AuthResetPasswordRoute
@@ -394,6 +401,7 @@ export interface FileRoutesByTo {
   '/offers': typeof AppOffersRoute
   '/pipeline': typeof AppPipelineRoute
   '/referrals': typeof AppReferralsRoute
+  '/talent-pool': typeof AppTalentPoolRoute
   '/auth/accept-invitation': typeof AuthAcceptInvitationRoute
   '/auth/forgot-password': typeof AuthForgotPasswordRoute
   '/auth/reset-password': typeof AuthResetPasswordRoute
@@ -446,6 +454,7 @@ export interface FileRoutesById {
   '/_app/offers': typeof AppOffersRoute
   '/_app/pipeline': typeof AppPipelineRoute
   '/_app/referrals': typeof AppReferralsRoute
+  '/_app/talent-pool': typeof AppTalentPoolRoute
   '/auth/accept-invitation': typeof AuthAcceptInvitationRoute
   '/auth/forgot-password': typeof AuthForgotPasswordRoute
   '/auth/reset-password': typeof AuthResetPasswordRoute
@@ -501,6 +510,7 @@ export interface FileRouteTypes {
     | '/offers'
     | '/pipeline'
     | '/referrals'
+    | '/talent-pool'
     | '/auth/accept-invitation'
     | '/auth/forgot-password'
     | '/auth/reset-password'
@@ -550,6 +560,7 @@ export interface FileRouteTypes {
     | '/offers'
     | '/pipeline'
     | '/referrals'
+    | '/talent-pool'
     | '/auth/accept-invitation'
     | '/auth/forgot-password'
     | '/auth/reset-password'
@@ -601,6 +612,7 @@ export interface FileRouteTypes {
     | '/_app/offers'
     | '/_app/pipeline'
     | '/_app/referrals'
+    | '/_app/talent-pool'
     | '/auth/accept-invitation'
     | '/auth/forgot-password'
     | '/auth/reset-password'
@@ -735,6 +747,13 @@ declare module '@tanstack/react-router' {
       path: '/settings'
       fullPath: '/settings'
       preLoaderRoute: typeof AppSettingsRouteRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/talent-pool': {
+      id: '/_app/talent-pool'
+      path: '/talent-pool'
+      fullPath: '/talent-pool'
+      preLoaderRoute: typeof AppTalentPoolRouteImport
       parentRoute: typeof AppRoute
     }
     '/auth/': {
@@ -1054,6 +1073,7 @@ interface AppRouteChildren {
   AppOffersRoute: typeof AppOffersRoute
   AppPipelineRoute: typeof AppPipelineRoute
   AppReferralsRoute: typeof AppReferralsRoute
+  AppTalentPoolRoute: typeof AppTalentPoolRoute
   AppIndexRoute: typeof AppIndexRoute
   AppBusinessUnitsBusinessUnitIdRoute: typeof AppBusinessUnitsBusinessUnitIdRoute
   AppCandidatesCandidateIdRoute: typeof AppCandidatesCandidateIdRoute
@@ -1075,6 +1095,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppOffersRoute: AppOffersRoute,
   AppPipelineRoute: AppPipelineRoute,
   AppReferralsRoute: AppReferralsRoute,
+  AppTalentPoolRoute: AppTalentPoolRoute,
   AppIndexRoute: AppIndexRoute,
   AppBusinessUnitsBusinessUnitIdRoute: AppBusinessUnitsBusinessUnitIdRoute,
   AppCandidatesCandidateIdRoute: AppCandidatesCandidateIdRoute,

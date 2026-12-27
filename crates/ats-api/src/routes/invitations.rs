@@ -675,9 +675,13 @@ pub async fn create_invitation(
     State(state): State<AppState>,
     request_id: Option<Extension<RequestId>>,
     caller: DeferredSession,
-    ApiJson(request): ApiJson<CreateInvitation>,
+    request: Result<ApiJson<CreateInvitation>, ApiError>,
 ) -> Result<(StatusCode, Json<InvitationBody>), ApiError> {
-    let result = create(&state, &caller.0, request, trace_id(&request_id)).await;
+    let result = async {
+        let ApiJson(request) = request?;
+        create(&state, &caller.0, request, trace_id(&request_id)).await
+    }
+    .await;
     // Recorded only after the final credential check passed: a `401` there records nothing.
     if credential_accepted(&result) {
         caller.record_accepted(&state).await;
@@ -727,7 +731,11 @@ pub async fn list_invitations(
     tag = "team",
     operation_id = "resendInvitation",
     params(("invitation_id" = String, Path, format = "uuid", description = "The invitation's ID.")),
-    request_body = Option<ResendInvitation>,
+    request_body(
+        content = ref("#/components/schemas/ResendInvitation"),
+        content_type = "application/json",
+        description = "Optional. Omit the body to send the email in `en-US`."
+    ),
     responses(
         (status = 200, description = "The invitation with its new expiry; the email was sent.", body = InvitationBody),
         (status = 400, description = "Malformed Request: the body is not valid JSON.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -735,6 +743,8 @@ pub async fn list_invitations(
         (status = 403, description = "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner invitation; an API key on a pending `owner` or `admin` invitation; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no pending invitation with this ID in the caller's organization.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Conflict: an overlapping request for the same invitation committed first, or a revocation committed during the send. Nothing changed.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 413, description = "Payload Too Large.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 415, description = "Unsupported Media Type: a nonempty body must be JSON.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed: the body has an unknown field, or `locale` is not `en-US` or `pt-BR`.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 502, description = "Upstream Failed: the email service failed. The previous link still works.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Service Unavailable: email sending is not configured, or a lock wait timed out (`Retry-After` says when to retry). The previous link still works.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -745,12 +755,15 @@ pub async fn resend_invitation(
     request_id: Option<Extension<RequestId>>,
     caller: DeferredSession,
     Path(raw_id): Path<String>,
-    request: Option<ApiJson<ResendInvitation>>,
+    request: Result<Option<ApiJson<ResendInvitation>>, ApiError>,
 ) -> Result<Json<InvitationBody>, ApiError> {
-    let locale = request
-        .and_then(|ApiJson(request)| request.locale)
-        .unwrap_or(NoticeLocale::EnUs);
-    let result = resend(&state, &caller.0, &raw_id, locale, trace_id(&request_id)).await;
+    let result = async {
+        let locale = request?
+            .and_then(|ApiJson(request)| request.locale)
+            .unwrap_or(NoticeLocale::EnUs);
+        resend(&state, &caller.0, &raw_id, locale, trace_id(&request_id)).await
+    }
+    .await;
     if credential_accepted(&result) {
         caller.record_accepted(&state).await;
     }

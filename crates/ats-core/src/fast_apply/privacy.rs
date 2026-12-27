@@ -13,8 +13,9 @@ use sqlx::Row;
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
-use super::confirmation::GRANTED_AT;
+use super::confirmation::granted_at;
 use super::{ContactKeyKind, KnockoutAnswer, dispose, intake};
+use crate::country_packs::privacy::Purpose;
 use crate::db::DbError;
 use crate::privacy::ExportAudience;
 use crate::privacy::registry::{
@@ -60,14 +61,15 @@ WHERE /*tenant*/d.organization_id = $1 AND d.business_unit_id = $2 AND d.candida
   AND d.channel = 'inbound_email'
 ORDER BY d.created_at, d.id";
 
-const UNCONFIRMED_BY_EMAIL: &str = "SELECT id FROM application_submissions
-WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND confirmed_at IS NULL
-  AND contact_key_kind = 'email' AND contact_key_digest = $3
-ORDER BY id
-FOR UPDATE";
-
-const OF_CANDIDATE: &str = "SELECT id FROM application_submissions
-WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+/// The unconfirmed submissions of the email and the candidate's own, locked in one ascending
+/// order (ADR 0014 A11). Without an email, `$4` is null and only the own ones match.
+const TO_ERASE: &str = "SELECT id,
+    COALESCE(confirmed_at IS NULL AND contact_key_kind = 'email' AND contact_key_digest = $4,
+        FALSE) AS unconfirmed
+FROM application_submissions
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
+  AND (candidate_id = $3
+    OR (confirmed_at IS NULL AND contact_key_kind = 'email' AND contact_key_digest = $4))
 ORDER BY id
 FOR UPDATE";
 
@@ -124,7 +126,11 @@ async fn export(
         let answers: Vec<KnockoutAnswer> = stored(row, "knockout_answers")?;
         let confirmed_at = time(row, "confirmed_at")?;
         let purposes = match row.try_get::<Option<i64>, _>("confirmed_at")? {
-            Some(at) => granted_at(tx, candidate, at).await?,
+            Some(at) => granted_at(tx, candidate.candidate_id, at)
+                .await?
+                .into_iter()
+                .map(Purpose::as_str)
+                .collect(),
             None => Vec::new(),
         };
         submissions.push(json!({
@@ -210,20 +216,6 @@ async fn export(
     ]))
 }
 
-/// The purposes the confirmation at `confirmed_at` granted, from the ledger rows it wrote.
-async fn granted_at(
-    tx: &mut TenantTx,
-    candidate: &CandidateRef,
-    confirmed_at: i64,
-) -> Result<Vec<String>, DbError> {
-    Ok(sqlx::query_scalar(&tenant_sql(GRANTED_AT))
-        .bind(tx.organization_id().as_uuid())
-        .bind(candidate.candidate_id.as_uuid())
-        .bind(confirmed_at)
-        .fetch_all(tx.conn())
-        .await?)
-}
-
 /// Unconfirmed submissions under the current email, then everything of the candidate's own.
 async fn erase(
     tx: &mut TenantTx,
@@ -236,24 +228,21 @@ async fn erase(
     if let Some(email) = current.email {
         // Intake that commits after this lock makes a new submission (ADR 0014 A1).
         intake::lock_cutoff(tx, ContactKeyKind::Email, &email).await?;
-        let unconfirmed: Vec<Uuid> = sqlx::query_scalar(&tenant_sql(UNCONFIRMED_BY_EMAIL))
-            .bind(organization)
-            .bind(unit)
-            .bind(&email[..])
-            .fetch_all(tx.conn())
-            .await?;
-        for id in unconfirmed {
-            dispose::unconfirmed(tx, id, now).await?;
-        }
     }
-    let own: Vec<Uuid> = sqlx::query_scalar(&tenant_sql(OF_CANDIDATE))
+    let rows = sqlx::query(&tenant_sql(TO_ERASE))
         .bind(organization)
         .bind(unit)
         .bind(candidate.candidate_id.as_uuid())
+        .bind(current.email.as_ref().map(|email| &email[..]))
         .fetch_all(tx.conn())
         .await?;
-    for id in own {
-        dispose::credentials(tx, id).await?;
+    for row in &rows {
+        let id: Uuid = row.try_get("id")?;
+        if row.try_get("unconfirmed")? {
+            dispose::unconfirmed(tx, id, now).await?;
+        } else {
+            dispose::credentials(tx, id).await?;
+        }
     }
     sqlx::query(&tenant_sql(DELETE_SUBMISSIONS))
         .bind(organization)

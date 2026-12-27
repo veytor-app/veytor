@@ -435,6 +435,7 @@ pub async fn verify_portal_code(
         }
         Err(ConfirmError::SubmissionCap) => return Err(ApiError::SubmissionCap),
         Err(ConfirmError::JobState(status)) => return Err(ApiError::JobStateConflict { status }),
+        Err(ConfirmError::UnitArchived) => return Err(ApiError::JobNotAccepting),
         Err(ConfirmError::NotFound | ConfirmError::Unauthenticated) => return Err(code_invalid()),
         Err(ConfirmError::Db(error)) => return Err(error.into()),
     }

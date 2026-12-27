@@ -222,7 +222,25 @@ fn offset(units: usize) -> u32 {
 
 /// The phrases in `text`, in text order, each place once.
 fn injections(text: &str) -> Vec<Match> {
-    let words = matcher::words(text);
+    let mut matches: Vec<Match> = matcher::readings(text)
+        .iter()
+        .flat_map(|words| phrases_in(words))
+        .collect();
+    matches.sort_unstable_by_key(|(bytes, _)| (bytes.0, std::cmp::Reverse(bytes.1)));
+    // Places of different readings that overlap are one place.
+    matches.dedup_by(|next, kept| {
+        let overlaps = next.0.0 < kept.0.1;
+        if overlaps && next.0.1 > kept.0.1 {
+            kept.0.1 = next.0.1;
+            kept.1.1 = next.1.1;
+        }
+        overlaps
+    });
+    matches
+}
+
+/// The phrases in one reading of a text.
+fn phrases_in(words: &[matcher::Word]) -> Vec<Match> {
     let mut matches = Vec::new();
     let mut past = 0;
     for at in 0..words.len() {
@@ -231,7 +249,7 @@ fn injections(text: &str) -> Vec<Match> {
         }
         let longest = PHRASES
             .iter()
-            .filter(|phrase| matcher::matches_at(phrase, &words, at))
+            .filter(|phrase| matcher::matches_at(phrase, words, at))
             .map(|phrase| matcher::word_token_count(phrase))
             .max();
         if let Some(length) = longest {

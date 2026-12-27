@@ -91,6 +91,10 @@ pub enum PurgeExpiredFailed {
          purging expired sessions and login throttling windows failed"
     )]
     Both,
+    #[error("purging expired applications and confirmation records failed")]
+    Applications,
+    #[error("{0}; purging expired applications and confirmation records failed")]
+    PurgeAndApplications(Box<PurgeExpiredFailed>),
 }
 
 /// System scope: deletes the LLM rate windows before the current UTC minute
@@ -104,14 +108,20 @@ pub async fn purge_expired(pool: &PgPool, clock: &dyn Clock) -> Result<(), Purge
         .purge_expired_rate_windows(now)
         .await
         .is_ok();
-    let auth = ats_core::auth::cleanup::purge_expired(pool, now)
-        .await
-        .is_ok();
+    let (auth, applications) = match ats_core::auth::cleanup::purge_expired(pool, now).await {
+        Ok(_) => (true, true),
+        Err(failed) => (!failed.others, !failed.applications),
+    };
     let purges = match (rate_windows, auth) {
         (true, true) => Ok(()),
         (false, true) => Err(PurgeExpiredFailed::RateWindows),
         (true, false) => Err(PurgeExpiredFailed::AuthExpiry),
         (false, false) => Err(PurgeExpiredFailed::Both),
+    };
+    let purges = match (purges, applications) {
+        (purges, true) => purges,
+        (Ok(()), false) => Err(PurgeExpiredFailed::Applications),
+        (Err(error), false) => Err(PurgeExpiredFailed::PurgeAndApplications(Box::new(error))),
     };
     match PgUsageStore::new(pool.clone())
         .recover_abandoned_architect()
@@ -430,10 +440,10 @@ impl WorkerSettings {
 }
 
 /// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
-pub const JOB_WORKERS: u32 = 42;
+pub const JOB_WORKERS: u32 = 43;
 
 /// The jobs that also have a schedule, and so a running scheduler.
-pub const SCHEDULERS: u32 = 18;
+pub const SCHEDULERS: u32 = 19;
 
 /// The connections the started jobs hold while idle: one notification listener per job's
 /// worker, and an advisory lock and a listener per scheduler.

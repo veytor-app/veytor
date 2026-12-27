@@ -127,7 +127,7 @@ One screening of one application over one channel.
 | `questions_snapshot` | jsonb | The question set at the start; later edits never change a session. |
 | `notice_snapshot` | jsonb | The notices the candidate is shown (privacy, `ai_scoring`, `interview_recording`): `{ pack, version, sha256, locale }` each, at the start. |
 | `turn` | integer | Starts at 0; one more for every prompt the session sends (the consent prompt, each question, each follow-up). Fences the turn job (§7.9). |
-| `current_question_index` | smallint, nullable | The question being answered; null before the loop and after it. |
+| `current_question_index` | smallint, nullable | The question being answered; null before the loop and once the session is completed. An expired or opted-out session keeps the index of its last question. |
 | `follow_up_pending` | boolean | True while the current question's follow-up waits for its answer. |
 | `resume_pending` | boolean | True from the moment a `resume` template is claimed for sending (§7.7) until the candidate's next inbound message, which is a `resume_reply` (§6.1). |
 | `contact_permission` | jsonb, nullable | For `whatsapp` and `sms`: `{ basis: "staff_attestation", attested_by: { kind, id }, attested_at, text: { pack, version, sha256, locale } }`, the permission to message the candidate on that number (§7.5, P9). Null for `email`. |

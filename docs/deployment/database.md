@@ -2243,6 +2243,97 @@ above in the same startup and deployment validation. To enable the runner on
 a single-role installation, first configure
 separate runtime, registry owner, and maintenance roles.
 
+## The talent index role
+
+Talent pool search builds dedicated vector indexes on `talent_profile_embeddings`, and PostgreSQL
+lets only a table's owner create or drop its indexes (ADR 0012 section 2). A separate login role,
+`talvoro_index`, owns that one table. Its credential belongs to the index executor alone; the API
+and the workers never hold it. A single-role install (development, CI) does not create it.
+
+An owner can also change its table's row-level security, policies, grants, and triggers, so an event
+trigger takes that back from this role. The trigger is what confines the role: create both in one
+step, or neither. **On a host that does not allow event triggers, do not create `talvoro_index` at
+all**: every search then uses the exact form, which is correct and slower.
+
+The talent pool needs pgvector 0.8.0 or later, and its migration refuses an older one. After you
+install a newer pgvector package, the database keeps the old version of the extension until a
+superuser runs this in it:
+
+```sql
+ALTER EXTENSION vector UPDATE;
+```
+
+Before the first `ats-api migrate` that includes the talent pool, run as a superuser, connected to
+the `veytor` database:
+
+```sql
+CREATE ROLE talvoro_index LOGIN PASSWORD 'change-me-as-well' NOSUPERUSER NOBYPASSRLS;
+GRANT talvoro_index TO talvoro_owner;
+CREATE FUNCTION talvoro_index_guard() RETURNS event_trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF session_user = 'talvoro_index' AND tg_tag NOT IN ('CREATE INDEX', 'DROP INDEX') THEN
+        RAISE EXCEPTION 'talvoro_index may only create and drop indexes' USING ERRCODE = '42501';
+    END IF;
+END
+$$;
+CREATE EVENT TRIGGER talvoro_index_guard ON ddl_command_start
+    EXECUTE FUNCTION talvoro_index_guard();
+```
+
+Roles belong to the whole PostgreSQL cluster, but event triggers belong to one database. Once
+`talvoro_index` exists, migrating a second database in the same cluster gives the role that
+database's embeddings table too. Before you migrate it, create the function and the event trigger
+there as well (the role and its grant already exist). Without them, nothing confines the role in
+that database.
+
+The migration then hands the table over and revokes `TRUNCATE` from its new owner. **A role created
+after that migration ran** takes nothing over by itself. Create it as above, then run these once, as
+`talvoro_owner`, connected to the `veytor` database:
+
+<!-- talent-index-adoption -->
+
+```sql
+GRANT CREATE ON SCHEMA public TO talvoro_index;
+GRANT SELECT, UPDATE, DELETE ON talent_hnsw_indexes TO talvoro_index;
+ALTER TABLE talent_profile_embeddings OWNER TO talvoro_index;
+REVOKE TRUNCATE ON talent_profile_embeddings FROM talvoro_index;
+```
+
+Even with the event trigger, the role can read, change, and delete the embeddings of every
+organization by setting `talvoro.system_access`, and it can read, update, and delete every
+organization's rows of `talent_hnsw_indexes` the same way. It has no privilege on any other table.
+
+### Run the index executor
+
+A unit whose pool has more than 20,000 eligible embeddings of one configuration gets a dedicated
+HNSW index, at most `TALENT_DEDICATED_INDEX_MAX_PER_ORG` (default 5) per organization. The daily
+repair registers it in `talent_hnsw_indexes`; the index executor builds and drops it. Without an
+executor every search uses the exact form, which is correct and slower, and the workers warn
+(`talent_hnsw_registry_stuck`) about rows that have waited for more than an hour.
+
+With the role split, run the executor as a process of its own or a sidecar, with
+the credential of `talvoro_index` and nothing else:
+
+```sh
+TALENT_INDEX_DDL_DATABASE_URL='postgres://talvoro_index:...@db:5432/veytor' \
+  ats-api talent-index-executor
+```
+
+Never give that variable to the API or the workers. The executor exits at start when its role does
+not own `talent_profile_embeddings`. A single-role install, whose one role owns the table, can set
+`TALENT_INDEX_EXECUTOR=inprocess` instead.
+
+- **Memory.** Every dedicated index is a graph that should stay in memory: size the server for up
+  to the cap times the number of organizations with large units.
+- **Build memory.** A build is much slower once its graph no longer fits in
+  `maintenance_work_mem`. Raise it for the index role:
+  `ALTER ROLE talvoro_index SET maintenance_work_mem = '2GB';`
+- **After a mass purge.** HNSW does not shrink when rows are deleted. Rebuild an index with
+  `REINDEX INDEX CONCURRENTLY talent_hnsw_<id>;`, run by a superuser: the event trigger refuses
+  it to `talvoro_index`.
+
 ## Portal credential migration cutover
 
 When upgrading across [`20261219000000_portal_credential_email.sql`](../../migrations/20261219000000_portal_credential_email.sql),
@@ -2357,25 +2448,28 @@ short transactions, never while the lock is held (ADR 0007). Three rules follow 
 One API process opens three connection pools with the same `DATABASE_URL`:
 
 - the API's own, of `VEYTOR_DB_MAX_CONNECTIONS` (default 10);
-- the job workers', of 178;
+- the job workers', of 181;
 - one connection that polls for the live pipeline boards.
 
-The workers' pool keeps up to 78 connections while idle: one notification listener for each job
-worker (up to 42 workers), and an advisory lock and a listener for each scheduler of a scheduled
-job (up to 18 schedulers). The other 100 serve the jobs that run: 22 of them are sized for the match
+The workers' pool keeps up to 81 connections while idle: one notification listener for each job
+worker (up to 43 workers), and an advisory lock and a listener for each scheduler of a scheduled
+job (up to 19 schedulers). The other 100 serve the jobs that run: 22 of them are sized for the match
 score and explanation jobs, 4 for the talent profile refresh, and 64 for webhook delivery. A worker
 process makes up to 32 webhook attempts at once, and each holds its task's connection until the
 endpoint answers, for at most 10 seconds, and uses a second one for its own short transactions. The
 workers have their own pool, so they never take a connection that the API's
 requests need, and its size does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
 
-One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 179 connections: 189 with the
-default. When you upgrade, note that a release with the talent pool index needs 11 more
+With `TALENT_INDEX_EXECUTOR=inprocess`, a process that builds or drops a talent pool index opens one
+more connection outside these pools for as long as that takes.
+
+One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 182 connections: 192 with the
+default. When you upgrade, note that a release with the talent pool index needs 14 more
 connections per API process than the one before it. Size the server's `max_connections` for that per API process, counting the old and the
 new processes together during a rolling deploy, plus your other clients (the owner role that
 migrates, backups, monitoring), plus the connections the server reserves
 (`superuser_reserved_connections`, 3 by default, and `reserved_connections`). For example, two
-API processes with the default pool, deployed one at a time, need 3 × 189 = 567 connections, plus
+API processes with the default pool, deployed one at a time, need 3 × 192 = 576 connections, plus
 the other clients, plus 3. Already one process with the default pool needs more than PostgreSQL's
 usual `max_connections` of 100, so raise it before you start the release. A
 process whose pools can open more than the server gives an ordinary role logs one warning when it

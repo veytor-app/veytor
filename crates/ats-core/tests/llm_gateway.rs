@@ -720,7 +720,7 @@ proptest::proptest! {
         for (tenant, principal) in traffic {
             let spent = 30 - remaining[tenant].iter().sum::<u32>();
             let permitted = spent < limit && remaining[tenant][principal] > 0;
-            let result = h.gateway.clone().admit_architect(tenants[tenant], actors[principal]);
+            let result = h.gateway.clone().admit_authoring(tenants[tenant], actors[principal]);
             proptest::prop_assert_eq!(result.is_ok(), permitted);
             if permitted {
                 remaining[tenant][principal] -= 1;
@@ -729,7 +729,7 @@ proptest::proptest! {
         h.clock.advance(Duration::from_secs(60));
         for tenant in tenants {
             for actor in actors {
-                proptest::prop_assert!(h.gateway.admit_architect(tenant, actor).is_ok());
+                proptest::prop_assert!(h.gateway.admit_authoring(tenant, actor).is_ok());
             }
         }
     }

@@ -76,3 +76,36 @@ async fn an_erasure_that_waits_for_an_intake_deletes_what_it_stored() {
 
     assert_eq!(fixture.count("application_submissions").await, 0);
 }
+
+/// ADR 0014 A11: one ascending order over the unconfirmed and the own submissions together.
+#[tokio::test]
+async fn an_erasure_locks_unconfirmed_and_own_submissions_in_one_ascending_order() {
+    let fixture = fixture().await;
+    let mut ids = [
+        fixture.submit("New Person", 'a').await,
+        fixture.submit("New Person", 'b').await,
+    ];
+    ids.sort_by_key(|id| id.as_uuid());
+    let [own, unconfirmed] = ids;
+    let proof = fixture.session(own).await;
+    fixture.confirm(&proof, own).await.unwrap();
+    let candidate = CandidateId::from_uuid(
+        fixture
+            .scalar(
+                "SELECT candidate_id FROM application_submissions WHERE confirmed_at IS NOT NULL",
+            )
+            .await,
+    );
+    let (mut held, pid) = hold(&fixture, &lock_submission(own)).await;
+
+    tokio::join!(erase(&fixture, candidate), async {
+        until_waiters_on(&fixture.pool, pid, 1).await;
+        sqlx::query(&lock_submission(unconfirmed))
+            .execute(&mut *held)
+            .await
+            .expect("the erasure holds no later submission while it waits");
+        held.commit().await.unwrap();
+    });
+
+    assert_eq!(fixture.count("application_submissions").await, 0);
+}
