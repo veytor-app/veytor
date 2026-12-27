@@ -70,7 +70,7 @@ pub struct Weights {
 }
 
 /// The `talent_search` member of [`Weights`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TalentSearchWeights {
     /// `None` on a profile embedding's row, or when a later build stored a kind unknown here.
     #[serde(
@@ -81,6 +81,10 @@ pub struct TalentSearchWeights {
     pub kind: Option<TalentSearchKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rrf_k: Option<u32>,
+    /// The filter a rediscovery run derived from its job. Job-side data: no candidate's own
+    /// export holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<crate::talent::rediscovery::RunFilter>,
 }
 
 /// How a talent search was asked.
@@ -89,6 +93,7 @@ pub struct TalentSearchWeights {
 pub enum TalentSearchKind {
     Structured,
     Natural,
+    Rediscovery,
 }
 
 impl TalentSearchKind {
@@ -96,6 +101,7 @@ impl TalentSearchKind {
         match self {
             Self::Structured => "structured",
             Self::Natural => "natural",
+            Self::Rediscovery => "rediscovery",
         }
     }
 }
@@ -156,17 +162,21 @@ impl Weights {
     /// talent member is rebuilt field by field, so a member added to it fails the build until it
     /// is classified as candidate-safe or not.
     #[must_use]
-    #[expect(
-        clippy::map_identity,
-        reason = "the destructuring makes a new member fail the build here"
-    )]
     pub fn candidate_view(&self) -> Self {
         Self {
             criteria: self.criteria.clone(),
             components: self.components,
-            talent_search: self
-                .talent_search
-                .map(|TalentSearchWeights { kind, rrf_k }| TalentSearchWeights { kind, rrf_k }),
+            talent_search: self.talent_search.as_ref().map(
+                |TalentSearchWeights {
+                     kind,
+                     rrf_k,
+                     filter: _,
+                 }| TalentSearchWeights {
+                    kind: *kind,
+                    rrf_k: *rrf_k,
+                    filter: None,
+                },
+            ),
         }
     }
 }
@@ -1189,14 +1199,19 @@ mod tests {
             later.talent_search,
             Some(TalentSearchWeights {
                 kind: None,
-                rrf_k: Some(60)
+                rrf_k: Some(60),
+                filter: Some(Default::default()),
             })
         );
     }
 
     #[test]
     fn the_candidate_view_keeps_the_kind_and_rrf_k_of_every_kind() {
-        for kind in [TalentSearchKind::Structured, TalentSearchKind::Natural] {
+        for kind in [
+            TalentSearchKind::Structured,
+            TalentSearchKind::Natural,
+            TalentSearchKind::Rediscovery,
+        ] {
             // A new kind fails to compile here until its candidate view is stated.
             let stored = match kind {
                 TalentSearchKind::Structured => {
@@ -1205,9 +1220,22 @@ mod tests {
                 TalentSearchKind::Natural => {
                     r#"{"criteria":[],"talent_search":{"kind":"natural","rrf_k":60}}"#
                 }
+                TalentSearchKind::Rediscovery => {
+                    r#"{"criteria":[],"talent_search":{"kind":"rediscovery","rrf_k":60}}"#
+                }
             };
-            let weights = Weights::from_stored(stored);
-            assert_eq!(weights.talent_search.and_then(|t| t.kind), Some(kind));
+            // The filter of a run is job data, so the candidate's view drops it.
+            let mut weights = Weights::from_stored(stored);
+            if let Some(talent) = weights.talent_search.as_mut() {
+                talent.filter = Some(crate::talent::rediscovery::RunFilter {
+                    experience: Some(crate::talent::rediscovery::RunExperience { min_years: 5 }),
+                    ..Default::default()
+                });
+            }
+            assert_eq!(
+                weights.talent_search.as_ref().and_then(|t| t.kind),
+                Some(kind)
+            );
             assert_eq!(weights.candidate_view().to_stored(), stored);
         }
     }

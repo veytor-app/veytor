@@ -588,6 +588,7 @@ async fn statement(
                     periods_per_year: pay.periods_per_year,
                 }),
                 contract_types: &filters.contract_types,
+                without_job: None,
             },
             text,
             vector: query.vector.as_ref().map(|v| QueryVector {

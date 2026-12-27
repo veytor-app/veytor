@@ -1527,6 +1527,7 @@ fn search_weights() -> Weights {
         talent_search: Some(TalentSearchWeights {
             kind: Some(TalentSearchKind::Structured),
             rrf_k: Some(60),
+            filter: None,
         }),
         ..Weights::default()
     }

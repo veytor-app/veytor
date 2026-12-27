@@ -123,6 +123,8 @@ pub struct TalentJobs {
     pub repair_batch: u32,
     /// Which scopes get a dedicated vector index.
     pub index_policy: IndexPolicy,
+    /// `TALENT_AI_AUDIT_ENTRIES_PER_MINUTE_PER_ORG`, which a rediscovery run shares with search.
+    pub audit_entries_per_minute: u32,
 }
 
 /// The active grants of both purposes.
@@ -274,7 +276,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 impl TalentJobs {
-    async fn begin(&self, organization: OrganizationId) -> Result<TenantTx, DbError> {
+    pub(super) async fn begin(&self, organization: OrganizationId) -> Result<TenantTx, DbError> {
         TenantTx::begin_guarded(
             &self.pool,
             &TenantScope::new(organization),
@@ -856,6 +858,28 @@ impl TalentJobs {
         .execute(tx.conn())
         .await?
         .rows_affected();
+        // A suggestion made under an ended grant goes; an added one stays, without what it says.
+        for statement in [
+            "DELETE FROM rediscovery_suggestions
+             WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+               AND status <> 'added'
+               AND (talent_pool_grant_id IS DISTINCT FROM $4
+                    OR ai_scoring_grant_id IS DISTINCT FROM $5)",
+            "UPDATE rediscovery_suggestions SET justification = '{}'::jsonb
+             WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+               AND status = 'added' AND justification <> '{}'::jsonb
+               AND (talent_pool_grant_id IS DISTINCT FROM $4
+                    OR ai_scoring_grant_id IS DISTINCT FROM $5)",
+        ] {
+            sqlx::query(&tenant_sql(statement))
+                .bind(organization.as_uuid())
+                .bind(unit.as_uuid())
+                .bind(candidate.as_uuid())
+                .bind(pool)
+                .bind(ai)
+                .execute(tx.conn())
+                .await?;
+        }
         if deleted > 0 && pool.is_some() && ai.is_some() {
             queue::enqueue_refresh(&mut tx, unit, candidate).await?;
         }

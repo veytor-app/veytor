@@ -131,6 +131,7 @@ async fn world_limited(
         lock_timeout: Duration::from_secs(5),
         repair_batch: DEFAULT_REPAIR_BATCH,
         index_policy: IndexPolicy::default(),
+        audit_entries_per_minute: ats_core::talent::audit_budget::DEFAULT_ENTRIES_PER_MINUTE,
     };
     let w = World {
         _db: test_db,

@@ -8,11 +8,12 @@ use std::time::Duration;
 use ats_core::ai::Clock;
 use ats_core::geo::PostalGeocoder;
 use ats_core::secret::Secret;
+use ats_core::talent::audit_budget::DEFAULT_ENTRIES_PER_MINUTE;
 use ats_core::talent::hnsw::{DEFAULT_MAX_PER_ORG, IndexExecutor, IndexPolicy};
 use ats_core::talent::jobs::{DEFAULT_REPAIR_BATCH, TalentAi, TalentJobs};
 use ats_core::talent::queue::{
     BACKFILL_QUEUE, BackfillInput, MAINTAIN_QUEUE, MaintainInput, PURGE_QUEUE, PurgeTalentInput,
-    REFRESH_QUEUE, RefreshInput,
+    REDISCOVERY_QUEUE, REFRESH_QUEUE, RediscoveryInput, RefreshInput,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -56,6 +57,8 @@ pub struct TalentSettings {
     /// and drops the registered indexes itself. The role of its `DATABASE_URL` must own
     /// `talent_profile_embeddings`.
     pub inprocess_index_poll_seconds: Option<u32>,
+    /// `TALENT_AI_AUDIT_ENTRIES_PER_MINUTE_PER_ORG`.
+    pub audit_entries_per_minute: u32,
 }
 
 impl std::fmt::Debug for TalentSettings {
@@ -81,6 +84,7 @@ impl Default for TalentSettings {
             repair_batch: DEFAULT_REPAIR_BATCH,
             max_indexes_per_org: DEFAULT_MAX_PER_ORG,
             inprocess_index_poll_seconds: None,
+            audit_entries_per_minute: DEFAULT_ENTRIES_PER_MINUTE,
         }
     }
 }
@@ -131,6 +135,7 @@ pub(crate) struct TalentWorkers {
     jobs: Arc<TalentJobs>,
     refresh: Job<RefreshInput, ()>,
     purge: Job<PurgeTalentInput, ()>,
+    rediscovery: Job<RediscoveryInput, ()>,
     backfill: Job<BackfillInput, ()>,
     maintain: Job<MaintainInput, ()>,
     sweep: Job<Sweep, ()>,
@@ -156,9 +161,11 @@ impl TalentWorkers {
                 max_per_org: settings.max_indexes_per_org,
                 ..IndexPolicy::default()
             },
+            audit_entries_per_minute: settings.audit_entries_per_minute,
         });
         let refresh = talent_job!(pool, jobs, REFRESH_QUEUE, RefreshInput, refresh);
         let purge = talent_job!(pool, jobs, PURGE_QUEUE, PurgeTalentInput, purge);
+        let rediscovery = talent_job!(pool, jobs, REDISCOVERY_QUEUE, RediscoveryInput, rediscover);
         let backfill = talent_job!(pool, jobs, BACKFILL_QUEUE, BackfillInput, backfill);
         let maintain = talent_job!(pool, jobs, MAINTAIN_QUEUE, MaintainInput, maintain);
         let index = match settings.inprocess_index_poll_seconds {
@@ -189,6 +196,7 @@ impl TalentWorkers {
             jobs,
             refresh,
             purge,
+            rediscovery,
             backfill,
             maintain,
             sweep,
@@ -207,6 +215,11 @@ impl TalentWorkers {
     pub(crate) fn supervise(&self, supervisor: &mut Supervisor) {
         supervisor.add_capped(REFRESH_QUEUE, &self.refresh, REFRESH_CONCURRENCY);
         supervisor.add_capped(PURGE_QUEUE, &self.purge, HOUSEKEEPING_CONCURRENCY);
+        supervisor.add_capped(
+            REDISCOVERY_QUEUE,
+            &self.rediscovery,
+            HOUSEKEEPING_CONCURRENCY,
+        );
         supervisor.add_capped(BACKFILL_QUEUE, &self.backfill, HOUSEKEEPING_CONCURRENCY);
         supervisor.add_capped(MAINTAIN_QUEUE, &self.maintain, HOUSEKEEPING_CONCURRENCY);
         supervisor.add(SWEEP_JOB, &self.sweep);

@@ -1412,6 +1412,7 @@ impl PreparedApi {
             repair_batch: config.talent_repair_batch,
             max_indexes_per_org: config.talent_max_indexes_per_org,
             inprocess_index_poll_seconds: config.talent_inprocess_index_poll_seconds,
+            audit_entries_per_minute: config.talent_search.audit_entries_per_minute,
         };
         state.talent_search = config.talent_search.clone();
         state.talent_ai.clone_from(&talent.ai);

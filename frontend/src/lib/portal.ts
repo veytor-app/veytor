@@ -597,6 +597,7 @@ const exportMembers = {
     in_talent_pool: z.boolean(),
     desired_pay: z.record(z.string(), z.unknown()).nullable(),
     desired_contract_types: z.array(z.string()),
+    rediscovery_suggestions: rows,
   }),
   status: z.enum(["complete", "partial"]),
   omitted: rows,
