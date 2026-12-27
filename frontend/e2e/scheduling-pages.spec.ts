@@ -115,6 +115,8 @@ test("working hours and interviewer pools", async ({ app, page }, testInfo) => {
       for (const user of [ana, bruno]) {
         await page.getByTestId("pool-add-member").click();
         await page.getByTestId(`pool-option-${user.id}`).click();
+        // The list hands the focus back once its closing animation ends; a key pressed before loses it.
+        await expect(page.getByTestId("pool-add-member")).toBeFocused();
       }
       // By keyboard: the focus stays on the button that moved its row.
       await page.getByTestId(`pool-move-up-${bruno.id}`).press("Enter");
