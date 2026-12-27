@@ -1,0 +1,20 @@
+{
+  "source": "https://github.com/unicode-org/cldr/tree/release-49-1/common/subdivisions",
+  "version": "Unicode CLDR 49.1",
+  "license": "Unicode-3.0 (https://www.unicode.org/license.txt)",
+  "copyright": "Copyright © 1991-2026 Unicode, Inc.",
+  "names": {
+    "LU-CA": "Capellen",
+    "LU-CL": "Clervaux",
+    "LU-DI": "Diekirch",
+    "LU-EC": "Echternach",
+    "LU-ES": "Esch-sur-Alzette",
+    "LU-GR": "Grevenmacher",
+    "LU-LU": "Luxemburgo",
+    "LU-ME": "Mersch",
+    "LU-RD": "Redange",
+    "LU-RM": "Remich",
+    "LU-VD": "Vianden",
+    "LU-WI": "Wiltz"
+  }
+}

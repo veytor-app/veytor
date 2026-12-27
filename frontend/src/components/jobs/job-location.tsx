@@ -1,11 +1,12 @@
 import { useCountryName } from "@/components/business-units/use-country-name";
 import type { Job } from "@/lib/jobs/api";
+import { countriesWithSubdivision, useSubdivisionNames } from "@/lib/jobs/subdivision-names";
 
 import { USER_CONTENT } from "./user-content";
 
 /**
- * A job's location (job requisitions spec §5.1): the city and the subdivision code as entered, and
- * the country's name from the locale bundles.
+ * A job's location (job requisitions spec §5.1): the city as entered, the subdivision's name (its
+ * code without one), and the country's name from the locale bundles.
  */
 export function JobLocation({
   location,
@@ -17,6 +18,9 @@ export function JobLocation({
   locale?: Job["language"];
 }) {
   const countryName = useCountryName(locale);
+  const subdivisions = useSubdivisionNames(countriesWithSubdivision([location]), locale);
+  const code = location.subdivision_code;
+  const subdivision = code ? subdivisions.labelOf(code) : null;
   return (
     <span className="flex flex-wrap items-baseline gap-x-2" data-testid={testId}>
       {location.city ? (
@@ -24,13 +28,13 @@ export function JobLocation({
           {location.city}
         </span>
       ) : null}
-      {location.subdivision_code ? (
+      {subdivision ? (
         <span
-          className="text-muted-foreground font-mono text-xs"
+          className={subdivision === code ? "text-muted-foreground font-mono text-xs" : undefined}
           data-testid={`${testId}-subdivision`}
           {...USER_CONTENT}
         >
-          {location.subdivision_code}
+          {subdivision}
         </span>
       ) : null}
       <span data-testid={`${testId}-country`}>{countryName(location.country_code) ?? location.country_code}</span>
