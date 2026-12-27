@@ -192,8 +192,8 @@ Google treats the calendar scopes as sensitive, so a public client may need Goog
 verification. Disconnecting a Google calendar revokes the grant at Google. Microsoft has no
 matching endpoint: a user removes the app's access in their Microsoft account.
 
-`GOOGLE_OAUTH_BASE_URL` and `MICROSOFT_LOGIN_BASE_URL` replace the provider hosts, for tests.
-Leave them unset. A value must be `https`, or `http` on a loopback address, else the API does not
+`GOOGLE_OAUTH_BASE_URL`, `GOOGLE_CALENDAR_BASE_URL`, `MICROSOFT_LOGIN_BASE_URL` and
+`MICROSOFT_GRAPH_BASE_URL` replace the provider hosts, for tests. Leave them unset. A value must be `https`, or `http` on a loopback address, else the API does not
 start.
 
 ## Identity digest key

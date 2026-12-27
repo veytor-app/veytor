@@ -69,9 +69,10 @@ fn router_with(
 fn lookup(mock: &CalendarMock) -> impl Fn(&str) -> Option<String> + use<> {
     let url = mock.url().to_owned();
     move |name| match name {
-        "GOOGLE_OAUTH_BASE_URL" | "MICROSOFT_LOGIN_BASE_URL" | "MICROSOFT_GRAPH_BASE_URL" => {
-            Some(url.clone())
-        }
+        "GOOGLE_OAUTH_BASE_URL"
+        | "GOOGLE_CALENDAR_BASE_URL"
+        | "MICROSOFT_LOGIN_BASE_URL"
+        | "MICROSOFT_GRAPH_BASE_URL" => Some(url.clone()),
         "GOOGLE_OAUTH_CLIENT_ID" | "MICROSOFT_OAUTH_CLIENT_ID" => Some("client".to_owned()),
         "GOOGLE_OAUTH_CLIENT_SECRET" | "MICROSOFT_OAUTH_CLIENT_SECRET" => {
             Some(ats_calendar_mock::CLIENT_SECRET.to_owned())
@@ -889,13 +890,12 @@ async fn a_token_copied_to_another_organizations_row_does_not_decrypt() {
     assert!(caller.usable(&theirs).await.is_none());
 }
 
-/// Whether the provider still honours the token that `used` holds.
-async fn granted(f: &Fixture, caller: &Caller, used: &Usable) -> bool {
-    match caller.call(used).await {
+/// Whether the provider still honours the refresh token that `used` holds. A new client has no
+/// cached access token, so it must refresh.
+async fn granted(f: &Fixture, used: &Usable) -> bool {
+    match Caller::new(f).await.call(used).await {
         Some(CalendarError::NeedsReconnect { .. }) => false,
-        Some(CalendarError::Permanent {
-            code: "calendar.not_supported",
-        }) => true,
+        None => true,
         other => panic!("{other:?} from a provider at {}", f.mock.url()),
     }
 }
@@ -906,11 +906,11 @@ async fn a_disconnect_revokes_the_grant_at_google() {
     assert_eq!(connect(&f.router, &f.session, "google").await, "connected");
     let caller = Caller::new(&f).await;
     let used = caller.usable(&f).await.expect("active");
-    assert!(granted(&f, &caller, &used).await);
+    assert!(granted(&f, &used).await);
 
     call(&f.router, "DELETE", CONNECTION, &f.session, None).await;
 
-    assert!(!granted(&f, &caller, &used).await);
+    assert!(!granted(&f, &used).await);
 }
 
 #[tokio::test]
@@ -931,10 +931,10 @@ async fn a_grant_that_another_organization_holds_is_revoked_by_the_last_disconne
     let used = caller.usable(&f).await.expect("active");
 
     call(&f.router, "DELETE", CONNECTION, &f.session, None).await;
-    assert!(granted(&f, &caller, &used).await, "the other organization");
+    assert!(granted(&f, &used).await, "the other organization");
 
     call(&f.router, "DELETE", CONNECTION, &theirs, None).await;
-    assert!(!granted(&f, &caller, &used).await);
+    assert!(!granted(&f, &used).await);
 }
 
 #[tokio::test]
@@ -1021,4 +1021,249 @@ async fn a_late_refusal_never_marks_the_token_that_another_call_rotated() {
         .expect("record");
 
     assert_eq!(connection(&f.router, &f.session).await["status"], "active");
+}
+
+/// Off the slot grid, so that no slot start of an answer can equal them.
+const BUSY_TIMES: [&str; 2] = ["09:47:00", "10:29:00"];
+
+/// A pool of three: the owner on Google, a second admin on Microsoft, and a third who has no
+/// calendar. All work Tuesdays 09:00 to 12:00 UTC with no buffer.
+struct Panel {
+    f: Fixture,
+    /// The pool's availability, without a query.
+    url: String,
+    google: UserId,
+    microsoft: UserId,
+    unconnected: UserId,
+}
+
+async fn panel() -> Panel {
+    let f = fixture().await;
+    let unit = ats_core::testing::create_business_unit(&f.app.pool, f.organization, "Sales").await;
+    let mut users = vec![(f.owner, f.session.clone())];
+    for email in ["mia@mock.test", "noa@acme.test"] {
+        let user = insert_user(&f.app.pool, f.organization, email, OrgRole::Admin, None).await;
+        let session = session_for(&f.app.pool, f.organization, user).await;
+        users.push((user, session));
+    }
+    let preferences = json!({
+        "time_zone": "Etc/UTC",
+        "weekly_hours": { "tue": [{ "start": "09:00", "end": "12:00" }] },
+        "buffer_minutes": 0,
+    });
+    for (_, session) in &users {
+        let saved = call(
+            &f.router,
+            "PUT",
+            "/v1/me/scheduling-preferences",
+            session,
+            Some(preferences.clone()),
+        )
+        .await;
+        assert_eq!(saved.status, StatusCode::OK, "{}", saved.text);
+    }
+    assert_eq!(connect(&f.router, &users[0].1, "google").await, "connected");
+    f.mock.sign_in_as(Account::new("mia@mock.test"));
+    assert_eq!(
+        connect(&f.router, &users[1].1, "microsoft").await,
+        "connected"
+    );
+    let pools = format!("/v1/business-units/{}/interviewer-pools", unit.as_uuid());
+    let members: Vec<String> = users.iter().map(|(user, _)| user.to_string()).collect();
+    let created = call(
+        &f.router,
+        "POST",
+        &pools,
+        &f.session,
+        Some(json!({ "name": "Panel", "allocation": "round_robin", "member_user_ids": members })),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.text);
+    let url = format!(
+        "{pools}/{}/availability",
+        created.json()["id"].as_str().expect("an ID")
+    );
+    Panel {
+        url,
+        google: users[0].0,
+        microsoft: users[1].0,
+        unconnected: users[2].0,
+        f,
+    }
+}
+
+impl Panel {
+    async fn preview(&self, query: &str) -> common::TestResponse {
+        let url = format!("{}?{query}", self.url);
+        call(&self.f.router, "GET", &url, &self.f.session, None).await
+    }
+
+    /// Tuesday 2026-12-01, 60-minute slots.
+    async fn tuesday(&self) -> serde_json::Value {
+        let response = self
+            .preview("from=2026-12-01T00:00:00Z&to=2026-12-02T00:00:00Z&duration_minutes=60")
+            .await;
+        assert_eq!(response.status, StatusCode::OK, "{}", response.text);
+        response.json()
+    }
+}
+
+fn eligibilities(preview: &serde_json::Value) -> Vec<(String, String, u64)> {
+    preview["members"]
+        .as_array()
+        .expect("members")
+        .iter()
+        .map(|member| {
+            (
+                member["user"]["id"].as_str().expect("id").to_owned(),
+                member["eligibility"].as_str().expect("state").to_owned(),
+                member["slot_count"].as_u64().expect("count"),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_preview_shows_who_is_free_and_nothing_of_the_calendars() {
+    let panel = panel().await;
+    panel.f.mock.add_busy(
+        "interviewer@mock.test",
+        [ats_calendar_mock::BusyBlock {
+            start: "2026-12-01T09:47:00Z".parse().expect("an instant"),
+            end: "2026-12-01T10:29:00Z".parse().expect("an instant"),
+            status: None,
+        }],
+    );
+
+    let preview = panel.tuesday().await;
+
+    let (google, microsoft, unconnected) = (
+        panel.google.to_string(),
+        panel.microsoft.to_string(),
+        panel.unconnected.to_string(),
+    );
+    // Google's owner is busy until 10:29, so 10:30, 10:45, and 11:00 remain.
+    assert_eq!(
+        eligibilities(&preview),
+        [
+            (google.clone(), "eligible".to_owned(), 3),
+            (microsoft.clone(), "eligible".to_owned(), 9),
+            (unconnected, "not_connected".to_owned(), 0),
+        ]
+    );
+    let slots = preview["slots"].as_array().expect("slots");
+    assert_eq!(slots.len(), 9);
+    assert_eq!(
+        slots[0],
+        json!({ "starts_at": "2026-12-01T09:00:00Z", "user_ids": [microsoft] })
+    );
+    assert_eq!(
+        slots[6],
+        json!({ "starts_at": "2026-12-01T10:30:00Z", "user_ids": [google, microsoft] })
+    );
+    for time in BUSY_TIMES {
+        assert!(!preview.to_string().contains(time));
+    }
+    assert!(!preview.to_string().contains("busy"));
+}
+
+#[tokio::test]
+async fn a_member_whose_provider_fails_is_unavailable_and_the_others_are_still_shown() {
+    let logs = common::CapturedLogs::default();
+    let _guard = logs.install();
+    let panel = panel().await;
+    panel.f.mock.answer_next_calendar_request(
+        "interviewer@mock.test",
+        503,
+        json!({ "error": { "code": 503 } }),
+    );
+
+    let preview = panel.tuesday().await;
+
+    let states = eligibilities(&preview);
+    assert_eq!(states[0].1, "provider_unavailable");
+    assert_eq!(states[0].2, 0);
+    assert_eq!((states[1].1.as_str(), states[1].2), ("eligible", 9));
+    let logged = logs.contents();
+    assert!(logged.contains("free/busy was not read"), "{logged}");
+    for secret in ["mock-access", "mock-refresh"] {
+        assert!(!logged.contains(secret), "{secret} in a log");
+    }
+}
+
+#[tokio::test]
+async fn a_token_the_preview_finds_revoked_asks_for_a_reconnect() {
+    let panel = panel().await;
+    panel.f.mock.revoke("interviewer@mock.test");
+
+    let preview = panel.tuesday().await;
+
+    assert_eq!(eligibilities(&preview)[0].1, "needs_reconnect");
+    let shown = connection(&panel.f.router, &panel.f.session).await;
+    assert_eq!(shown["status"], "needs_reconnect");
+}
+
+#[tokio::test]
+async fn a_window_over_336_hours_is_refused_before_any_provider_call() {
+    let panel = panel().await;
+    let calls = || panel.f.mock.calendar_requests().len();
+    for (query, pointer) in [
+        (
+            "from=2026-12-01T00:00:00Z&to=2026-12-15T00:00:01Z&duration_minutes=60",
+            "/to",
+        ),
+        (
+            "from=2026-12-01T00:00:00Z&to=2026-12-01T00:00:00Z&duration_minutes=60",
+            "/to",
+        ),
+        (
+            "from=tomorrow&to=2026-12-02T00:00:00Z&duration_minutes=60",
+            "/from",
+        ),
+        (
+            "from=2026-12-01T00:00:00Z&to=2026-12-02T00:00:00Z&duration_minutes=14",
+            "/duration_minutes",
+        ),
+        (
+            "from=2026-12-01T00:00:00Z&to=2026-12-02T00:00:00Z&duration_minutes=241",
+            "/duration_minutes",
+        ),
+    ] {
+        let refused = panel.preview(query).await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{query}");
+        assert_eq!(refused.json()["errors"][0]["pointer"], pointer, "{query}");
+    }
+    assert_eq!(calls(), 0);
+
+    let longest = panel
+        .preview("from=2026-12-01T00:00:00Z&to=2026-12-15T00:00:00Z&duration_minutes=60")
+        .await;
+    assert_eq!(longest.status, StatusCode::OK, "{}", longest.text);
+    assert!(calls() > 0);
+}
+
+#[tokio::test]
+async fn the_preview_needs_scheduling_read_in_the_pools_own_organization() {
+    let panel = panel().await;
+    let query = "from=2026-12-01T00:00:00Z&to=2026-12-02T00:00:00Z&duration_minutes=60";
+    let url = format!("{}?{query}", panel.url);
+    let app = &panel.f.app;
+    let plain = insert_user(
+        &app.pool,
+        panel.f.organization,
+        "eve@acme.test",
+        OrgRole::Member,
+        None,
+    )
+    .await;
+    let plain = session_for(&app.pool, panel.f.organization, plain).await;
+    let refused = call(&panel.f.router, "GET", &url, &plain, None).await;
+    assert_ne!(refused.status, StatusCode::OK, "{}", refused.text);
+
+    let (other, _) = ats_core::testing::create_organization(&app.pool, "globex").await;
+    let outsider = insert_user(&app.pool, other, "o@globex.test", OrgRole::Owner, None).await;
+    let outsider = session_for(&app.pool, other, outsider).await;
+    let unseen = call(&panel.f.router, "GET", &url, &outsider, None).await;
+    assert_eq!(unseen.status, StatusCode::NOT_FOUND, "{}", unseen.text);
+    assert!(panel.f.mock.calendar_requests().is_empty());
 }

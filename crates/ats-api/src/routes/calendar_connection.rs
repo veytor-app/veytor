@@ -118,7 +118,7 @@ fn provider_name(kind: ProviderKind) -> CalendarProviderName {
     }
 }
 
-fn context<'a>(
+pub(crate) fn context<'a>(
     state: &'a AppState,
     keys: Option<&'a SecretKeys>,
     trace: Option<&'a TraceId>,

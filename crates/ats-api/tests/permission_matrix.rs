@@ -1414,6 +1414,16 @@ fn requirement(
             "/v1/business-units/{u}/interviewer-pools/00000000-0000-4000-8000-000000000000/archive",
             None,
         ),
+        // The window is refused, so a caller who may read gets `422` without a provider call.
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/availability",
+        ) => (
+            Unit(UnitPermission::SchedulingRead),
+            "GET",
+            "/v1/business-units/{u}/interviewer-pools/00000000-0000-4000-8000-000000000000/availability?from=2026-03-02T00:00:00Z&to=2026-03-02T00:00:00Z&duration_minutes=60",
+            None,
+        ),
         // Every signed-in user has their own proposals; a confirmation then checks the
         // permission of its gate, which `tests/gate_proposals.rs` covers.
         ("get", "/v1/me/gate-proposals") => (Nothing, "GET", "/v1/me/gate-proposals", None),
