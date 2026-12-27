@@ -8,21 +8,28 @@ mod talent_world;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ats_api::app::{AppState, AuthConfig, LayerConfig};
 use ats_core::ai::{
-    EmbedStep, EnvCredentialResolver, FakeProvider, GatewaySettings, InMemoryUsageStore,
-    LlmGateway,
-    ManualClock,
+    Clock, EmbedStep, EnvCredentialResolver, FakeProvider, GatewaySettings, InMemoryUsageStore,
+    LlmGateway, ManualClock,
 };
 use ats_core::auth::OrgRole;
 use ats_core::country_packs::Purpose;
 use ats_core::geo::FixturePostalGeocoder;
 use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId};
 use ats_core::llm_credentials::{CredentialsFallback, DbCredentialResolver};
+use ats_core::privacy::ai_audit;
 use ats_core::privacy::consents::ConsentAction;
+use ats_core::privacy::registry::{CandidateRef, CurrentKeys, PROVIDERS};
+use ats_core::storage::{
+    ConfiguredStore, ContentKind, DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore, ObjectKey,
+    ObjectStore as _,
+};
 use ats_core::talent::hnsw::IndexPolicy;
 use ats_core::talent::jobs::{DEFAULT_REPAIR_BATCH, TalentAi, TalentJobs};
 use ats_core::talent::queue::{PurgeTalentInput, REDISCOVERY_QUEUE, RediscoveryInput};
 use ats_core::testing;
+use axum::Router;
 use serde_json::{Value, json};
 use sqlx::Row;
 use talent_world::{Profile, World};
@@ -89,13 +96,7 @@ async fn org_with(fake: FakeProvider) -> Org {
         index_policy: IndexPolicy::default(),
         audit_entries_per_minute: 6_000,
     };
-    let pool = World::attach(
-        app.pool.clone(),
-        id,
-        unit,
-        owner_id,
-        common::start_time(),
-    );
+    let pool = World::attach(app.pool.clone(), id, unit, owner_id, common::start_time());
     Org {
         app,
         id,
@@ -308,7 +309,10 @@ async fn approving_a_job_suggests_the_consenting_candidates_who_did_not_apply() 
     assert_eq!(tasks.len(), 1);
     org.run(tasks[0]).await;
 
-    assert_eq!(org.suggested("suggested").await, sorted(vec![first, second]));
+    assert_eq!(
+        org.suggested("suggested").await,
+        sorted(vec![first, second])
+    );
     assert_eq!(org.outcomes().await, ["succeeded"]);
     let semantic: String = org
         .scalar("SELECT semantic FROM talent_rediscovery_runs")
@@ -330,7 +334,10 @@ async fn approving_a_job_suggests_the_consenting_candidates_who_did_not_apply() 
     let payload: String = org
         .scalar("SELECT string_agg(outcome::text, ' ') FROM ai_audit_payloads")
         .await;
-    assert!(payload.contains("rank") && !payload.contains("chip"), "{payload}");
+    assert!(
+        payload.contains("rank") && !payload.contains("chip"),
+        "{payload}"
+    );
     let completed: Value = org
         .scalar("SELECT details FROM audit_logs WHERE action = 'talent_rediscovery.completed'")
         .await;
@@ -417,9 +424,11 @@ async fn reopening_a_filled_job_runs_again_and_keeps_the_decisions() {
     }
 
     let opening = job["openings"][0]["id"].as_str().expect("an opening");
-    org.op(&job, &format!("openings/{opening}/fill"), None).await;
+    org.op(&job, &format!("openings/{opening}/fill"), None)
+        .await;
     assert!(org.take_tasks().await.is_empty());
-    org.op(&job, &format!("openings/{opening}/reopen"), None).await;
+    org.op(&job, &format!("openings/{opening}/reopen"), None)
+        .await;
     org.run_queued().await;
 
     assert_eq!(org.outcomes().await, ["succeeded", "succeeded"]);
@@ -483,14 +492,21 @@ async fn a_job_edited_and_approved_again_during_a_run_ends_that_run() {
         let republish = async {
             arrived(&started).await;
             org.op(&job, "unpublish", None).await;
-            org.sql(&format!("UPDATE jobs SET {edit} WHERE id = '{}'", id_of(&job)))
-                .await;
+            org.sql(&format!(
+                "UPDATE jobs SET {edit} WHERE id = '{}'",
+                id_of(&job)
+            ))
+            .await;
             org.publish(&job).await;
             release.notify_one();
         };
         tokio::join!(org.run(input), republish);
 
-        assert_eq!(org.outcomes().await, ["skipped:job_changed", "pending"], "{edit}");
+        assert_eq!(
+            org.outcomes().await,
+            ["skipped:job_changed", "pending"],
+            "{edit}"
+        );
         assert_eq!(org.count("rediscovery_suggestions").await, 0, "{edit}");
         assert_eq!(org.count(AUDIT).await, 0, "{edit}");
         org.run_queued().await;
@@ -529,7 +545,10 @@ async fn keys_and_numbers_in_job_text_reach_no_provider() {
 
     let sent = org.sent();
     assert!(sent.contains("Engineer"), "{sent}");
-    assert!(!sent.contains("4821") && !sent.contains("example.test"), "{sent}");
+    assert!(
+        !sent.contains("4821") && !sent.contains("example.test"),
+        "{sent}"
+    );
 }
 
 #[tokio::test]
@@ -554,8 +573,10 @@ async fn a_dismissal_that_commits_during_the_run_is_honoured() {
     let job = org.open_job().await;
     org.run_queued().await;
     let opening = job["openings"][0]["id"].as_str().expect("an opening");
-    org.op(&job, &format!("openings/{opening}/fill"), None).await;
-    org.op(&job, &format!("openings/{opening}/reopen"), None).await;
+    org.op(&job, &format!("openings/{opening}/fill"), None)
+        .await;
+    org.op(&job, &format!("openings/{opening}/reopen"), None)
+        .await;
     let input = org.take_tasks().await[0];
 
     // As a dismissal does: the candidate first, then the suggestion.
@@ -616,4 +637,165 @@ async fn a_purge_after_a_new_grant_deletes_what_the_old_one_made() {
         .scalar("SELECT justification FROM rediscovery_suggestions")
         .await;
     assert_eq!(justification, json!({}));
+}
+
+/// The app over a store that holds the candidate's resume, which an export signs.
+async fn router_with_files(org: &Org, directory: &std::path::Path) -> Router {
+    let store = Arc::new(LocalFsObjectStore::new(
+        directory.to_path_buf(),
+        b"0123456789abcdef0123456789abcdef".to_vec().into(),
+        DEFAULT_MAX_OBJECT_BYTES,
+        org.app.clock.clone(),
+    ));
+    let documents: Vec<Uuid> = org
+        .scalar("SELECT array_agg(id) FROM candidate_documents")
+        .await;
+    for id in documents {
+        let key = ObjectKey::for_organization(org.id.as_uuid(), "resumes", &id.to_string())
+            .expect("an object key");
+        store
+            .put(&key, b"%PDF-1.4\n%%EOF\n", ContentKind::Pdf)
+            .await
+            .expect("put");
+        org.sql(&format!(
+            "UPDATE candidate_documents SET object_key = '{}' WHERE id = '{id}'",
+            key.as_str()
+        ))
+        .await;
+    }
+    let state = AppState::new(org.app.pool.clone(), testing::digest_keys())
+        .with_clock(org.app.clock.clone())
+        .with_auth(AuthConfig {
+            public_origin: Some(common::ORIGIN.to_owned()),
+            ..AuthConfig::default()
+        })
+        .with_storage(ConfiguredStore::Local(store));
+    ats_api::app::router(state, LayerConfig::default())
+}
+
+#[tokio::test]
+async fn a_candidates_export_of_an_unpublished_job_holds_none_of_its_data() {
+    let org = org().await;
+    let candidate = org
+        .pool
+        .profile(Profile {
+            words: "rust engineer",
+            months: 120,
+            country: Some("US"),
+            ..Profile::default()
+        })
+        .await;
+    let job = org.job().await;
+    org.sql(&format!(
+        "UPDATE jobs SET location_postal_code = '99950', salary_min_cents = 100,
+             salary_max_cents = 19876543, salary_period = 'year',
+             match_settings = jsonb_set(match_settings, '{{seniority_level}}', '\"senior\"')
+         WHERE id = '{}'",
+        id_of(&job)
+    ))
+    .await;
+    org.publish(&job).await;
+    org.run_queued().await;
+    assert_eq!(org.suggested("suggested").await, [candidate]);
+    org.op(&job, "unpublish", None).await;
+    org.rename(&job, "Draftcanary Engineer").await;
+
+    let files = tempfile::tempdir().expect("temp dir");
+    let router = router_with_files(&org, files.path()).await;
+    let staff_uri = format!(
+        "/v1/business-units/{}/candidates/{}/export",
+        org.unit,
+        candidate.as_uuid()
+    );
+    let staff = call(&router, "POST", &staff_uri, &org.owner, None).await;
+    let (_, session) = common::portal::insert_portal_session(
+        &org.app.pool,
+        org.id,
+        org.unit,
+        candidate,
+        "rediscovery-export@acme.test",
+        org.app.clock.now(),
+    )
+    .await;
+    let cookie = session.cookie_value();
+    let me = common::portal::portal_call(&router, "GET", "/v1/portal/me", cookie, None).await;
+    let mut request = common::portal::unbound_portal_request(
+        "GET",
+        "/v1/portal/export",
+        Some(cookie),
+        None,
+        common::PEER,
+    );
+    let reference = me.json()["session_reference"]
+        .as_str()
+        .expect("a reference")
+        .parse()
+        .expect("a header");
+    request
+        .headers_mut()
+        .insert("talvoro-portal-session-reference", reference);
+    let own = common::send(&router, request).await;
+
+    assert_eq!(own.status, 200, "{}", own.text);
+    let body = own.json();
+    let suggestion = &body["talent_pool"]["rediscovery_suggestions"][0];
+    assert_eq!(suggestion["job_id"], job["id"], "{}", own.text);
+    assert_eq!(suggestion["job_title"], Value::Null);
+    assert_eq!(suggestion["status"], "suggested");
+    assert_eq!(suggestion["justification"]["distance"], Value::Null);
+    for secret in [
+        "99950",
+        "19876543",
+        "min_years",
+        "Platform Engineer",
+        "Draftcanary",
+        "chip",
+    ] {
+        assert!(!own.text.contains(secret), "{secret}: {}", own.text);
+    }
+    let evaluation = &body["ai_evaluations"][0];
+    assert_eq!(evaluation["feature"], "talent.rediscovery");
+    assert_eq!(
+        evaluation["weights"]["talent_search"],
+        json!({ "kind": "rediscovery", "rrf_k": 60 })
+    );
+
+    assert_eq!(staff.status, 200, "{}", staff.text);
+    let body = staff.json();
+    assert_eq!(
+        body["talent_pool"]["rediscovery_suggestions"][0]["job_title"],
+        "Draftcanary Engineer"
+    );
+    let filter = &body["ai_evaluations"][0]["weights"]["talent_search"]["filter"];
+    assert_eq!(filter["location"]["postal_code"], "99950", "{}", staff.text);
+}
+
+#[tokio::test]
+async fn erasure_deletes_the_suggestions_and_leaves_the_chain_whole() {
+    let org = org().await;
+    let candidate = org.candidate().await;
+    org.open_job().await;
+    org.run_queued().await;
+
+    let mut tx = testing::tenant_tx(&org.app.pool, org.id).await;
+    let reference = CandidateRef {
+        business_unit_id: org.unit,
+        candidate_id: candidate,
+        at: org.app.clock.now(),
+    };
+    for provider in PROVIDERS {
+        provider
+            .erase(&mut tx, &reference, &CurrentKeys::default())
+            .await
+            .expect("erase");
+    }
+    tx.commit().await.expect("commit");
+
+    assert_eq!(org.count("rediscovery_suggestions").await, 0);
+    let chained: String = org.scalar(&format!("SELECT weights FROM {AUDIT}")).await;
+    assert!(!chained.contains("rank"), "{chained}");
+    let mut tx = testing::tenant_tx(&org.app.pool, org.id).await;
+    let report = ai_audit::verify(&mut tx).await.expect("verify");
+    assert!(report.verified);
+    assert_eq!((report.entries, report.erased_entries), (1, 1));
 }

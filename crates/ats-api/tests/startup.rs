@@ -167,6 +167,7 @@ async fn serving_runs_the_job_workers_and_stops_them_on_shutdown() {
             ats_core::talent::queue::MAINTAIN_QUEUE.to_owned(),
             ats_workers::talent_jobs::SWEEP_JOB.to_owned(),
             ats_core::talent::queue::PURGE_QUEUE.to_owned(),
+            ats_core::talent::queue::REDISCOVERY_QUEUE.to_owned(),
             ats_core::talent::queue::REFRESH_QUEUE.to_owned(),
             ats_core::webhooks::DISPATCH_QUEUE.to_owned(),
             ats_workers::webhooks::RECOVERY_JOB.to_owned(),
