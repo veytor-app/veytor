@@ -272,6 +272,8 @@ pub struct PipelineApplicationCard {
     pub candidate: PipelineCandidate,
     #[schema(value_type = String, format = "uuid")]
     pub stage_id: Uuid,
+    /// Where the application came from.
+    pub source: crate::fast_apply_contract::ApplicationSource,
     /// Grows with every committed move; a move sends it back.
     #[serde(default)]
     #[schema(required = true)]
@@ -362,7 +364,7 @@ pub struct PipelineTransition {
     pub bulk_move_id: Option<Uuid>,
 }
 
-#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PipelineAutomationType {
     SendCandidateEmail,
@@ -421,8 +423,6 @@ pub struct PipelineApplication {
     #[serde(default)]
     #[schema(required = true)]
     pub intake: Option<crate::fast_apply_contract::ApplicationIntake>,
-    /// Where the application came from, also without submissions.
-    pub source: crate::fast_apply_contract::ApplicationSource,
     /// The resume document in effect: the selected one while it is eligible, else the newest
     /// eligible one. Null when the application has none.
     #[serde(default)]

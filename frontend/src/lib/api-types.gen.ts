@@ -1587,7 +1587,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Contract preview. The job's latest run and the suggestions of its current run that are still `suggested`, whose candidate has no application to the job, and whose two consents are the ones they were made under. Requires applications.read. */
+        /**
+         * The job's latest rediscovery run and the people it suggests.
+         * @description Lists the suggestions of the job's current run that are still `suggested`, whose candidate has
+         *     no application to the job, and whose two consents are the ones they were made under, ranked
+         *     `1…n`. Needs a user session, `applications.read`, and `candidates.pii.read` in the unit.
+         */
         get: operations["getJobRediscovery"];
         put?: never;
         post?: never;
@@ -2078,7 +2083,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Contract preview. Creates the application in the first active stage with source `talent_rediscovery`. Requires applications.manage. */
+        /**
+         * Adds a suggested person to the job's pipeline.
+         * @description Creates the application in the first active stage with source `talent_rediscovery`, only as
+         *     the confirmed plan said. Needs a user session, `applications.manage`, and
+         *     `candidates.pii.read` in the unit.
+         */
         post: operations["addRediscoverySuggestion"];
         delete?: never;
         options?: never;
@@ -2093,7 +2103,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Contract preview. What adding the suggestion would do now. Requires applications.manage. */
+        /**
+         * What adding a suggested person would do now.
+         * @description Needs a user session, `applications.manage`, and `candidates.pii.read` in the unit.
+         */
         get: operations["getRediscoveryAddPlan"];
         put?: never;
         post?: never;
@@ -2112,7 +2125,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Contract preview. Dismisses a suggestion of the job's current run. Requires applications.manage. */
+        /**
+         * Dismisses a suggestion, so that no later run suggests the person for this job again.
+         * @description Needs a user session, `applications.manage`, and `candidates.pii.read` in the unit.
+         */
         post: operations["dismissRediscoverySuggestion"];
         delete?: never;
         options?: never;
@@ -7975,8 +7991,6 @@ export interface components {
              *     eligible one. Null when the application has none.
              */
             resume_document_id: string | null;
-            /** @description Where the application came from, also without submissions. */
-            source: components["schemas"]["ApplicationSource"];
         };
         PipelineApplicationCard: {
             /** @description The resume document of the application has an authenticity warning. */
@@ -7997,6 +8011,8 @@ export interface components {
              */
             revision: number;
             scorecards: components["schemas"]["PipelineScorecardCounts"];
+            /** @description Where the application came from. */
+            source: components["schemas"]["ApplicationSource"];
             /** Format: date-time */
             stage_entered_at: string;
             /** Format: uuid */
@@ -17885,7 +17901,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden. */
+            /** @description Forbidden: an API key, or a missing permission. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -20552,7 +20568,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden. */
+            /** @description Forbidden: an API key, or a missing permission. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -20647,7 +20663,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden. */
+            /** @description Forbidden: an API key, or a missing permission. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -20724,7 +20740,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden. */
+            /** @description Forbidden: an API key, or a missing permission. */
             403: {
                 headers: {
                     [name: string]: unknown;

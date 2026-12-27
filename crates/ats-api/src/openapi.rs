@@ -33,8 +33,8 @@ use crate::routes::{
     erasure, fast_apply, files, fit, gate_proposals, inbound_email, invitations, job_workflow,
     jobs, license, llm_credentials, match_settings, mcp_keys, messaging_accounts, offer_page,
     offers, organization, password_reset, phone_enrollment, pipeline, portal, portal_applications,
-    portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, referral_links,
-    resumes, roles, scheduling, scorecards, screening_page, screening_questions,
+    portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, rediscovery,
+    referral_links, resumes, roles, scheduling, scorecards, screening_page, screening_questions,
     screening_sessions, screening_webhooks, sso, staff_intake, submission_erasure, talent_pool,
     users, webhooks,
 };
@@ -90,6 +90,10 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(talent_pool::search_talent_pool))
         .routes(routes!(talent_pool::lookup_talent_by_key))
         .routes(routes!(talent_pool::search_talent_pool_in_plain_words))
+        .routes(routes!(rediscovery::get_job_rediscovery))
+        .routes(routes!(rediscovery::get_rediscovery_add_plan))
+        .routes(routes!(rediscovery::add_rediscovery_suggestion))
+        .routes(routes!(rediscovery::dismiss_rediscovery_suggestion))
         .routes(routes!(auth::create_session))
         .routes(routes!(auth::delete_current_session))
         .routes(routes!(auth::get_me))

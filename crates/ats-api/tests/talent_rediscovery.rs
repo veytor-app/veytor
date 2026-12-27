@@ -30,7 +30,7 @@ use ats_core::talent::jobs::{DEFAULT_LEASE_RENEWAL, DEFAULT_REPAIR_BATCH, Talent
 use ats_core::talent::queue::{
     MaintainInput, PurgeTalentInput, REDISCOVERY_QUEUE, RediscoveryInput,
 };
-use ats_core::talent::rediscovery::renew_lease;
+use ats_core::talent::rediscovery::{REDISCOVERY_LIMIT, renew_lease};
 use ats_core::testing;
 use axum::Router;
 use serde_json::{Value, json};
@@ -1119,4 +1119,512 @@ async fn the_audit_log_returns_a_runs_filter() {
         "{search}"
     );
     assert_eq!(search["filter"]["contract_types"], json!(["full_time"]));
+}
+        .await;
+    assert!(fresh);
+}
+
+// The staff operations (spec §7.5, slice S3 item 3).
+
+impl Org {
+    fn suggestion_uri(&self, suggestion: &str, operation: &str) -> String {
+        format!(
+            "/v1/business-units/{}/rediscovery-suggestions/{suggestion}/{operation}",
+            self.unit
+        )
+    }
+
+    async fn get(&self, uri: &str, status: u16) -> Value {
+        let response = call(&self.app.router, "GET", uri, &self.owner, None).await;
+        assert_eq!(response.status, status, "{uri}: {}", response.text);
+        response.json()
+    }
+
+    /// An open job whose run has suggested the unit's pool.
+    async fn suggested_job(&self) -> Value {
+        let job = self.open_job().await;
+        self.run_queued().await;
+        job
+    }
+
+    async fn rediscovery(&self, job: &Value) -> Value {
+        let uri = format!("{}/{}/rediscovery", self.jobs_uri(), id_of(job));
+        self.get(&uri, 200).await
+    }
+
+    async fn suggestion_of(&self, candidate: CandidateId) -> String {
+        let id: Uuid = self
+            .scalar(&format!(
+                "SELECT id FROM rediscovery_suggestions
+                 WHERE candidate_id = '{}' AND status <> 'superseded'",
+                candidate.as_uuid()
+            ))
+            .await;
+        id.to_string()
+    }
+
+    async fn plan(&self, suggestion: &str) -> Value {
+        self.get(&self.suggestion_uri(suggestion, "add-plan"), 200)
+            .await
+    }
+
+    async fn add(&self, suggestion: &str, plan: &Value, status: u16) -> Value {
+        let body = json!({ "plan_token": plan["plan_token"] });
+        self.post(&self.suggestion_uri(suggestion, "add"), Some(body), status)
+            .await
+    }
+
+    async fn dismiss(&self, suggestion: &str, status: u16) -> Value {
+        self.post(&self.suggestion_uri(suggestion, "dismiss"), None, status)
+            .await
+    }
+
+    async fn regrant(&self, candidate: CandidateId, purpose: Purpose) {
+        for action in [ConsentAction::Withdrawn, ConsentAction::Granted] {
+            self.pool.consent(candidate, purpose, action).await;
+        }
+    }
+
+    /// Puts the automations on the job's first stage.
+    async fn automate(&self, job: &Value, automations: Value) {
+        let stages = format!("{}/{}/stages", self.jobs_uri(), id_of(job));
+        let found = self.get(&stages, 200).await;
+        let uri = format!("{stages}/{}", id_of(&found["items"][0]));
+        let response = call(
+            &self.app.router,
+            "PATCH",
+            &uri,
+            &self.owner,
+            Some(json!({ "entry_automations": automations, "expected_entry_automations": [] })),
+        )
+        .await;
+        assert_eq!(response.status, 200, "{}", response.text);
+    }
+
+    async fn status_of(&self, suggestion: &str) -> String {
+        self.scalar(&format!(
+            "SELECT status FROM rediscovery_suggestions WHERE id = '{suggestion}'"
+        ))
+        .await
+    }
+}
+
+fn email_automation() -> Value {
+    json!({ "type": "send_candidate_email", "subject": "Hello", "body": "We have a role." })
+}
+
+fn listed(body: &Value) -> Vec<(u64, String)> {
+    body["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| {
+            (
+                item["rank"].as_u64().expect("a rank"),
+                item["candidate"]["id"].as_str().expect("an ID").to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// A problem without what differs between any two requests.
+fn problem(mut body: Value) -> Value {
+    let members = body.as_object_mut().expect("a problem");
+    members.remove("instance");
+    members.remove("trace_id");
+    body
+}
+
+#[tokio::test]
+async fn the_list_is_ranked_over_what_it_shows() {
+    let org = org().await;
+    for _ in 0..3 {
+        org.candidate().await;
+    }
+    let job = org.suggested_job().await;
+    let before = org.rediscovery(&job).await;
+    let ids: Vec<String> = listed(&before).into_iter().map(|(_, id)| id).collect();
+    assert_eq!(
+        listed(&before).iter().map(|(r, _)| *r).collect::<Vec<_>>(),
+        [1, 2, 3]
+    );
+    assert_eq!(before["run"]["status"], "succeeded");
+    assert!(before["run"].get("suggested_count").is_none());
+    assert_eq!(before["items"][0]["source_channel"], "talent_rediscovery");
+
+    let first = CandidateId::from_uuid(ids[0].parse().expect("an ID"));
+    org.pool
+        .consent(first, Purpose::TalentPool, ConsentAction::Withdrawn)
+        .await;
+    assert_eq!(
+        listed(&org.rediscovery(&job).await),
+        [(1, ids[1].clone()), (2, ids[2].clone())]
+    );
+
+    org.post(
+        &format!("{}/{}/applications", org.jobs_uri(), id_of(&job)),
+        Some(json!({ "candidate_id": ids[1] })),
+        201,
+    )
+    .await;
+    assert_eq!(listed(&org.rediscovery(&job).await), [(1, ids[2].clone())]);
+}
+
+#[tokio::test]
+async fn a_suggestion_of_an_old_grant_does_not_exist_before_the_purge() {
+    let org = org().await;
+    let (with_email, without) = (org.candidate().await, org.candidate().await);
+    org.sql(&format!(
+        "UPDATE candidates SET email = NULL, linkedin_url = 'https://www.linkedin.com/in/ana'
+         WHERE id = '{}'",
+        without.as_uuid()
+    ))
+    .await;
+    let job = org.suggested_job().await;
+    let unknown = Uuid::new_v4().to_string();
+    for (candidate, purpose) in [
+        (with_email, Purpose::AiScoring),
+        (without, Purpose::TalentPool),
+    ] {
+        let suggestion = org.suggestion_of(candidate).await;
+        let plan = org.plan(&suggestion).await;
+        org.regrant(candidate, purpose).await;
+
+        let stale = org
+            .get(&org.suggestion_uri(&suggestion, "add-plan"), 404)
+            .await;
+        let none = org
+            .get(&org.suggestion_uri(&unknown, "add-plan"), 404)
+            .await;
+        assert_eq!(problem(stale), problem(none));
+        let stale = org.dismiss(&suggestion, 404).await;
+        assert_eq!(problem(stale), problem(org.dismiss(&unknown, 404).await));
+        let refused = org.add(&suggestion, &plan, 409).await;
+        assert_eq!(refused["type"], "urn:talvoro:problem:consent-required");
+        assert_eq!(refused["code"], "ai_scoring");
+        assert_eq!(org.status_of(&suggestion).await, "suggested");
+
+        org.pool
+            .consent(candidate, Purpose::TalentPool, ConsentAction::Withdrawn)
+            .await;
+        let refused = org.add(&suggestion, &plan, 409).await;
+        assert_eq!(refused["code"], "talent_pool");
+    }
+    assert!(listed(&org.rediscovery(&job).await).is_empty());
+    assert_eq!(org.count("applications").await, 0);
+}
+
+#[tokio::test]
+async fn an_add_creates_the_application_and_decides_the_suggestion_once() {
+    let org = org().await;
+    let candidate = org.candidate().await;
+    let job = org.suggested_job().await;
+    org.automate(&job, json!([email_automation()])).await;
+    let suggestion = org.suggestion_of(candidate).await;
+    let plan = org.plan(&suggestion).await;
+    assert_eq!(plan["automations"][0]["outcome"], "runs");
+    assert_eq!(plan["automations"][0]["kind"], "send_candidate_email");
+
+    let added = org.add(&suggestion, &plan, 201).await;
+
+    assert_eq!(added["source"], "talent_rediscovery");
+    assert_eq!(added["unconfirmed"], false);
+    assert_eq!(added["stage_id"], plan["stage"]["id"]);
+    assert_eq!(org.status_of(&suggestion).await, "added");
+    assert_eq!(
+        org.count("stage_automation_runs WHERE status = 'pending'")
+            .await,
+        1
+    );
+    assert_eq!(
+        org.count("audit_logs WHERE action = 'rediscovery_suggestion.added'")
+            .await,
+        1
+    );
+    let board = org
+        .get(&format!("{}/{}/pipeline", org.jobs_uri(), id_of(&job)), 200)
+        .await;
+    assert_eq!(
+        board["stages"][0]["items"][0]["source"],
+        "talent_rediscovery"
+    );
+    assert_eq!(
+        org.add(&suggestion, &plan, 409).await["type"],
+        "urn:talvoro:problem:conflict"
+    );
+    org.dismiss(&suggestion, 409).await;
+    assert!(listed(&org.rediscovery(&job).await).is_empty());
+}
+
+#[tokio::test]
+async fn a_candidate_without_an_email_is_added_and_is_sent_nothing() {
+    let org = org().await;
+    let candidate = org.candidate().await;
+    org.sql(&format!(
+        "UPDATE candidates SET email = NULL, linkedin_url = 'https://www.linkedin.com/in/ana'
+         WHERE id = '{}'",
+        candidate.as_uuid()
+    ))
+    .await;
+    let job = org.suggested_job().await;
+    let owner: Uuid = org.scalar("SELECT id FROM users").await;
+    org.automate(
+        &job,
+        json!([email_automation(), { "type": "notify_users", "user_ids": [owner] }]),
+    )
+    .await;
+    let list = org.rediscovery(&job).await;
+    assert_eq!(list["items"][0]["candidate"]["email"], Value::Null);
+    assert_eq!(
+        list["items"][0]["candidate"]["linkedin_url"],
+        "https://www.linkedin.com/in/ana"
+    );
+    let suggestion = org.suggestion_of(candidate).await;
+    let plan = org.plan(&suggestion).await;
+    assert_eq!(plan["automations"][0]["outcome"], "unavailable_no_email");
+    assert_eq!(plan["automations"][1]["outcome"], "runs");
+
+    org.add(&suggestion, &plan, 201).await;
+
+    assert_eq!(
+        org.count("stage_automation_runs WHERE status = 'skipped' AND outcome_code = 'no_email'")
+            .await,
+        1
+    );
+    assert_eq!(
+        org.count("stage_automation_runs WHERE status = 'pending'")
+            .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn an_add_does_only_what_the_confirmed_plan_of_this_suggestion_and_actor_said() {
+    let org = org().await;
+    let (first, second) = (org.candidate().await, org.candidate().await);
+    org.sql(
+        "UPDATE candidates SET email = NULL,
+             linkedin_url = 'https://www.linkedin.com/in/' || id::text",
+    )
+    .await;
+    let job = org.suggested_job().await;
+    org.automate(&job, json!([email_automation()])).await;
+    let suggestion = org.suggestion_of(first).await;
+    let other = org.suggestion_of(second).await;
+    let stale = org.plan(&suggestion).await;
+
+    // The same plan of another suggestion, and of another actor.
+    let admin =
+        testing::insert_user(&org.app.pool, org.id, "a@example.com", OrgRole::Admin, None).await;
+    let admin = common::session_for(&org.app.pool, org.id, admin).await;
+    let theirs = call(
+        &org.app.router,
+        "GET",
+        &org.suggestion_uri(&suggestion, "add-plan"),
+        &admin,
+        None,
+    )
+    .await
+    .json();
+    for foreign in [org.plan(&other).await, theirs] {
+        let refused = org.add(&suggestion, &foreign, 409).await;
+        assert_eq!(refused["type"], "urn:talvoro:problem:add-plan-changed");
+    }
+
+    org.sql(&format!(
+        "UPDATE candidates SET email = 'late@acme.test' WHERE id = '{}'",
+        first.as_uuid()
+    ))
+    .await;
+    let refused = org.add(&suggestion, &stale, 409).await;
+    assert_eq!(refused["type"], "urn:talvoro:problem:add-plan-changed");
+    assert_eq!(refused["add_plan"]["automations"][0]["outcome"], "runs");
+    assert_eq!(org.count("applications").await, 0);
+    assert_eq!(org.count("stage_automation_runs").await, 0);
+    assert_eq!(org.status_of(&suggestion).await, "suggested");
+    org.post(
+        &org.suggestion_uri(&suggestion, "add"),
+        Some(json!({})),
+        422,
+    )
+    .await;
+
+    org.add(&suggestion, &refused["add_plan"], 201).await;
+}
+
+#[tokio::test]
+async fn a_dismissal_answers_the_listed_place_and_one_decision_wins() {
+    let org = org().await;
+    for _ in 0..3 {
+        org.candidate().await;
+    }
+    let job = org.suggested_job().await;
+    let list = org.rediscovery(&job).await;
+    let second = list["items"][1]["id"].as_str().expect("an ID");
+
+    let dismissed = org.dismiss(second, 200).await;
+
+    assert_eq!(dismissed["rank"], 2);
+    assert_eq!(dismissed["status"], "dismissed");
+    assert_eq!(
+        org.count("audit_logs WHERE action = 'rediscovery_suggestion.dismissed'")
+            .await,
+        1
+    );
+    org.dismiss(second, 409).await;
+
+    let first = list["items"][0]["id"].as_str().expect("an ID");
+    let plan = org.plan(first).await;
+    let (add_uri, dismiss_uri) = (
+        org.suggestion_uri(first, "add"),
+        org.suggestion_uri(first, "dismiss"),
+    );
+    let (added, dropped) = tokio::join!(
+        call(
+            &org.app.router,
+            "POST",
+            &add_uri,
+            &org.owner,
+            Some(json!({ "plan_token": plan["plan_token"] })),
+        ),
+        call(&org.app.router, "POST", &dismiss_uri, &org.owner, None),
+    );
+    let mut statuses = [added.status.as_u16(), dropped.status.as_u16()];
+    statuses.sort_unstable();
+    assert!(
+        statuses == [200, 409] || statuses == [201, 409],
+        "{statuses:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_job_that_changed_or_closed_takes_no_decision() {
+    let org = org().await;
+    let candidate = org.candidate().await;
+    let job = org.suggested_job().await;
+    let suggestion = org.suggestion_of(candidate).await;
+    let plan = org.plan(&suggestion).await;
+
+    org.rename(&job, "Data Engineer").await;
+    assert!(listed(&org.rediscovery(&job).await).is_empty());
+    org.dismiss(&suggestion, 409).await;
+    org.add(&suggestion, &plan, 409).await;
+    assert_eq!(org.status_of(&suggestion).await, "suggested");
+
+    org.rename(&job, "Platform Engineer").await;
+    org.op(&job, "close", None).await;
+    let refused = org.add(&suggestion, &plan, 409).await;
+    assert_eq!(refused["type"], "urn:talvoro:problem:job-state-conflict");
+    assert_eq!(org.count("applications").await, 0);
+}
+
+#[tokio::test]
+async fn an_api_key_and_another_organization_reach_nothing() {
+    let org = org().await;
+    let candidate = org.candidate().await;
+    let job = org.suggested_job().await;
+    let suggestion = org.suggestion_of(candidate).await;
+    let requests = [
+        (
+            "GET",
+            format!("{}/{}/rediscovery", org.jobs_uri(), id_of(&job)),
+        ),
+        ("GET", org.suggestion_uri(&suggestion, "add-plan")),
+        ("POST", org.suggestion_uri(&suggestion, "add")),
+        ("POST", org.suggestion_uri(&suggestion, "dismiss")),
+    ];
+
+    let key = org
+        .post(
+            "/v1/api-keys",
+            Some(json!({ "name": "CI", "grant": { "role": "admin" } })),
+            201,
+        )
+        .await;
+    let key = key["key"].as_str().expect("a key");
+    let (other, other_unit) = testing::create_organization(&org.app.pool, "globex").await;
+    let owner = testing::insert_user(
+        &org.app.pool,
+        other,
+        "owner@globex.test",
+        OrgRole::Owner,
+        None,
+    )
+    .await;
+    let outsider = common::session_for(&org.app.pool, other, owner).await;
+
+    for (method, uri) in &requests {
+        let body = json!({ "plan_token": "any" }).to_string();
+        let request = axum::http::Request::builder()
+            .method(*method)
+            .uri(uri)
+            .header("authorization", format!("Bearer {key}"))
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body.clone()))
+            .expect("a request");
+        let response = common::send(&org.app.router, request).await;
+        assert_eq!(response.status, 403, "{uri}: {}", response.text);
+
+        let body = uri
+            .ends_with("/add")
+            .then(|| json!({ "plan_token": "any" }));
+        let response = call(&org.app.router, method, uri, &outsider, body).await;
+        assert_eq!(response.status, 404, "{uri}: {}", response.text);
+        // The same ID under a unit the outsider does hold.
+        let own = uri.replace(&org.unit.to_string(), &other_unit.to_string());
+        let body = own
+            .ends_with("/add")
+            .then(|| json!({ "plan_token": "any" }));
+        let response = call(&org.app.router, method, &own, &outsider, body).await;
+        assert_eq!(response.status, 404, "{own}: {}", response.text);
+    }
+    assert_eq!(org.status_of(&suggestion).await, "suggested");
+}
+
+#[tokio::test]
+async fn a_run_recovered_past_a_budget_window_commits_within_what_that_window_admitted() {
+    let mut org = org().await;
+    org.candidate().await;
+    org.candidate().await;
+    org.open_job().await;
+    let input = org.take_tasks().await[0];
+    // A ten-second window holds exactly one run's reservation.
+    org.jobs.audit_entries_per_minute = 4 * REDISCOVERY_LIMIT;
+    let (started, release) = org.gate();
+
+    // The first worker stops at the provider, the window passes, its claim and its reservation
+    // end, and a second delivery takes the run over.
+    let recovery = async {
+        arrived(&started).await;
+        org.app.clock.advance(Duration::from_secs(61));
+        org.sql(
+            "UPDATE talent_rediscovery_leases
+             SET expires_at = clock_timestamp() - interval '1 second'",
+        )
+        .await;
+        org.sql(
+            "UPDATE talent_rediscovery_runs
+             SET budget_reserved_at = clock_timestamp() - interval '1 minute'",
+        )
+        .await;
+        org.run(input).await;
+        release.notify_one();
+    };
+    tokio::join!(org.run(input), recovery);
+
+    assert_eq!(org.outcomes().await, ["succeeded"]);
+    assert_eq!(org.count(AUDIT).await, 2);
+    // The window of the commit, the latest one, holds one reservation, which covers the rows.
+    let admitted: Vec<i32> = org
+        .scalar(
+            "SELECT array_agg(count ORDER BY window_start, count) FROM password_reset_windows
+             WHERE window_start = (SELECT max(window_start) FROM password_reset_windows)",
+        )
+        .await;
+    let limit = i32::try_from(REDISCOVERY_LIMIT).expect("a small limit");
+    assert!(
+        admitted.iter().all(|weight| *weight == limit),
+        "{admitted:?}"
+    );
+    assert!(!admitted.is_empty());
 }
