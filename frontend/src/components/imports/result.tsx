@@ -27,6 +27,7 @@ export function ImportResult({ businessUnitId, batch }: { businessUnitId: string
       action: undefined,
       warningsOnly: false,
       changedOnly,
+      finishedAt: batch.finished_at,
     }),
   );
   const download = useMutation({
