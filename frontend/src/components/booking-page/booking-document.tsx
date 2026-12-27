@@ -59,11 +59,10 @@ export function BookingDocument({
             {title}
           </span>
         </h1>
-        <p className="text-muted-foreground text-sm">
+        <p className="text-muted-foreground flex flex-wrap gap-x-4 text-sm">
           <span {...USER_CONTENT} data-testid="booking-job">
             {state.job_title}
           </span>
-          {" · "}
           <span data-testid="booking-duration">
             {t("bookingPage.duration", { count: state.interview.duration_minutes })}
           </span>

@@ -202,6 +202,7 @@ const USER_CONTENT_FILES = [
   "src/components/auth/accept-invitation-page.tsx",
   "src/components/booking-page/booked-view.tsx",
   "src/components/booking-page/booking-document.tsx",
+  "src/components/booking-page/slot-booking.tsx",
   "src/components/business-units/active-unit-card.tsx",
   "src/components/business-units/business-unit-page.tsx",
   "src/components/business-units/business-units-page.tsx",

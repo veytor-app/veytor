@@ -96,10 +96,12 @@ export function BookedView({
       <h2 className="font-display text-lg font-semibold">{t("bookingPage.booked.title")}</h2>
       <dl className="divide-y text-sm">
         <Row label={t("bookingPage.booked.when")}>
-          <span data-testid="booking-when" className="font-mono">
-            {formatMoment(booking.starts_at, booking.time_zone, i18n.language)}
+          <span {...USER_CONTENT}>
+            <span data-testid="booking-when" className="font-mono">
+              {formatMoment(booking.starts_at, booking.time_zone, i18n.language)}
+            </span>
+            <span className="text-muted-foreground"> ({booking.time_zone})</span>
           </span>
-          <span className="text-muted-foreground"> ({booking.time_zone})</span>
         </Row>
         <Row label={t("bookingPage.booked.interviewer")}>
           <span {...USER_CONTENT} data-testid="booking-interviewer">
@@ -109,6 +111,7 @@ export function BookedView({
         <Row label={t("bookingPage.booked.video")}>
           {videoUrl ? (
             <a
+              {...USER_CONTENT}
               href={videoUrl}
               target="_blank"
               rel="noreferrer"

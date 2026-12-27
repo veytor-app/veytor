@@ -4,6 +4,7 @@ import { useInfiniteQuery, useMutation } from "@tanstack/react-query";
 
 import { useTranslation } from "react-i18next";
 
+import { USER_CONTENT } from "@/components/jobs/user-content";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -134,7 +135,7 @@ export function SlotBooking({
                         setStart(undefined);
                       }}
                     >
-                      {formatDay(list[0] ?? "", timeZone, i18n.language)}
+                      <span {...USER_CONTENT}>{formatDay(list[0] ?? "", timeZone, i18n.language)}</span>
                     </Button>
                   </li>
                 ))}
@@ -153,7 +154,7 @@ export function SlotBooking({
                         notify(null);
                       }}
                     >
-                      {formatTime(instant, timeZone, i18n.language)}
+                      <span {...USER_CONTENT}>{formatTime(instant, timeZone, i18n.language)}</span>
                     </Button>
                   </li>
                 ))}
@@ -279,10 +280,12 @@ function BookingForm({
     <form data-testid="booking-form" onSubmit={submit} className="bg-card space-y-4 rounded-md border p-4">
       <p className="text-sm">
         <span className="text-muted-foreground">{t("bookingPage.form.chosen")} </span>
-        <span data-testid="booking-chosen" className="font-mono">
-          {formatMoment(start, timeZone, i18n.language)}
+        <span {...USER_CONTENT}>
+          <span data-testid="booking-chosen" className="font-mono">
+            {formatMoment(start, timeZone, i18n.language)}
+          </span>
+          <span className="text-muted-foreground"> ({timeZone})</span>
         </span>
-        <span className="text-muted-foreground"> ({timeZone})</span>
       </p>
       <fieldset className="space-y-2">
         <legend className="text-sm font-medium">{t("bookingPage.form.reminder")}</legend>
@@ -302,6 +305,7 @@ function BookingForm({
               {entry.consent_text && (
                 <span
                   data-testid={`booking-consent-${entry.channel}`}
+                  {...USER_CONTENT}
                   className="text-muted-foreground block whitespace-pre-line"
                 >
                   {entry.consent_text}
