@@ -1,6 +1,6 @@
 //! Portal sessions (consent and privacy spec §7.3, decision P9; ADR 0004 §6).
 //!
-//! The browser holds the session token in the `__Host-talvoro_portal` cookie; the table stores
+//! The browser holds the session token in the `__Host-veytor_portal` cookie; the table stores
 //! only its SHA-256. A session belongs to one candidate, ends 2 hours after it was opened and
 //! after 30 minutes without use, both on the injectable clock. It ends at once if the candidate
 //! is anonymized or the key it proved changes. [`authenticate`] is the system-scope lookup: it hands out the

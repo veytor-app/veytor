@@ -138,8 +138,8 @@ Then edit `$HOME/veytor/veytor.env`:
   [license key](enterprise-license.md#setting-the-key).
 - Set `PUBLIC_ORIGIN` to the address people type in the browser, without a path.
 
-Back up this file with the database. The identity digest key cannot be replaced, and a database
-cannot start with another one. [Configuration](configuration.md) describes every setting.
+Keep a backup of this file. The identity digest key cannot be replaced, and a database cannot
+start with another one. [Back up and restore](backup.md) says what else belongs to a backup. [Configuration](configuration.md) describes every setting.
 
 ## 5. Migrate and create the first organization
 
@@ -255,6 +255,12 @@ the top of the `Caddyfile`, so that Caddy does not also need port 80:
 
 Caddy signs this certificate itself, so your browser warns about it until you trust Caddy's local
 authority (`caddy trust`).
+
+### Updating from 1.0.0
+
+Cookie and header names changed from `talvoro` to `veytor` (ADR 0019). The update signs nobody out: the new release accepts the 1.0.0 names until 2.0. If a reverse proxy, firewall or log rule names one of these cookies or headers, add the new name before the update and keep the old one.
+
+Replace every instance of 1.0.0 at the same time. A 1.0.0 instance does not read a cookie that a newer instance set, so with both behind one address, a user who signs in during the update can be asked to sign in again.
 
 ## 7. Check it
 

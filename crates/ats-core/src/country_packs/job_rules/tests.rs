@@ -73,6 +73,22 @@ fn every_pack_parses_with_phrases_in_both_languages() {
     }
 }
 
+/// A finding shows its rule's legal reference to the person editing the job, so it cites the
+/// law and never one of the pack's own files.
+#[test]
+fn no_legal_reference_names_a_pack_file() {
+    for pack in CountryPackRegistry::packs() {
+        for rule in &pack.job_rules().rules {
+            assert!(
+                !rule.legal_reference.contains(".tsv"),
+                "{}: {}",
+                rule.id,
+                rule.legal_reference
+            );
+        }
+    }
+}
+
 /// AC 4: a pack has vectors for exactly the languages it has phrases for, and they name only
 /// rules of the pack or the baseline. A pack without vectors for a language it has phrases for
 /// fails here.

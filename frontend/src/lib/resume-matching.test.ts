@@ -68,7 +68,7 @@ describe("pollPending", () => {
     const stopPolling = pollPending(client, options.queryKey);
     await vi.advanceTimersByTimeAsync(6000);
     const headers = get.mock.calls.map((call) => (call[1] as { headers?: unknown }).headers);
-    const marked = { "X-Talvoro-Background": "1" };
+    const marked = { "X-Veytor-Background": "1" };
     // The first read is the person opening the page.
     expect(headers).toEqual([undefined, marked, marked]);
     stopPolling();
@@ -93,7 +93,7 @@ describe("the documents read", () => {
     onlineManager.setOnline(true);
     await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
     const headers = get.mock.calls.map((call) => (call[1] as { headers?: unknown }).headers);
-    expect(headers).toEqual([undefined, { "X-Talvoro-Background": "1" }]);
+    expect(headers).toEqual([undefined, { "X-Veytor-Background": "1" }]);
     stopReading();
     client.unmount();
     client.clear();

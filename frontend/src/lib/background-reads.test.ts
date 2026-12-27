@@ -37,7 +37,7 @@ it("marks retries of automatic reads without marking an overlapping user search"
   );
   release();
   await pending;
-  expect(headers).toEqual(Array(2).fill({ headers: { "X-Talvoro-Background": "1" } }));
+  expect(headers).toEqual(Array(2).fill({ headers: { "X-Veytor-Background": "1" } }));
   unsubscribe();
   client.clear();
 });
@@ -71,7 +71,7 @@ it("replaces an unfinished first read and never publishes its pre-erasure notes"
         await pending;
         return { notes: "Private feedback" };
       }
-      expect(backgroundHeaders(context)).toEqual({ headers: { "X-Talvoro-Background": "1" } });
+      expect(backgroundHeaders(context)).toEqual({ headers: { "X-Veytor-Background": "1" } });
       return { notes: "" };
     },
   });
@@ -114,7 +114,7 @@ it("marks focus, reconnect and visible pages but not explicit pagination", async
   loadVisiblePage(client, key);
   await query.promise;
   await observer.fetchNextPage();
-  const marked = { headers: { "X-Talvoro-Background": "1" } };
+  const marked = { headers: { "X-Veytor-Background": "1" } };
   expect(reads).toEqual([{}, marked, marked, marked, {}]);
   expect(observer.getCurrentResult().data?.pages).toEqual([0, 1, 2]);
   stop();
@@ -142,7 +142,7 @@ it("marks stale panel members on focus and reconnect only", async () => {
   query.onOnline();
   await query.promise;
   await observer.refetch();
-  const marked = { "X-Talvoro-Background": "1" };
+  const marked = { "X-Veytor-Background": "1" };
   expect(reads).toEqual([undefined, marked, marked, undefined]);
   stop();
   client.clear();
@@ -169,7 +169,7 @@ it("reads once more after a focus or reconnect that found an older read in fligh
   expect(reads).toHaveLength(1);
   releases[0]?.();
   await vi.waitFor(() => expect(reads).toHaveLength(2));
-  expect(reads[1]).toEqual({ headers: { "X-Talvoro-Background": "1" } });
+  expect(reads[1]).toEqual({ headers: { "X-Veytor-Background": "1" } });
   releases[1]?.();
   await query.promise;
   expect(observers[0]?.getCurrentResult().data).toBe(2);
@@ -250,7 +250,7 @@ it("starts a marked first read that the view's observer joins", async () => {
   const observer = new QueryObserver(client, options);
   const stop = observer.subscribe(() => {});
   await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe("numbers"));
-  expect(reads).toEqual([{ headers: { "X-Talvoro-Background": "1" } }]);
+  expect(reads).toEqual([{ headers: { "X-Veytor-Background": "1" } }]);
   stop();
   client.clear();
 });

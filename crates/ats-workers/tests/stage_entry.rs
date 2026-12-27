@@ -201,20 +201,34 @@ async fn deliver_transition(maximum: bool) {
         );
     } else {
         assert_eq!(notification.payload(), "pending");
-        let (attempts, initial, maximum_interval, coefficient, delay): (i32, i32, i32, f64, f64) =
+        let (attempts, initial, maximum_interval, coefficient): (i32, i32, i32, f64) =
             sqlx::query_as(
                 "SELECT (retry_policy).max_attempts, (retry_policy).initial_interval_ms,
-                (retry_policy).max_interval_ms, (retry_policy).backoff_coefficient,
-                extract(epoch FROM delay)::float8 FROM underway.task WHERE task_queue_name = $1",
+                (retry_policy).max_interval_ms, (retry_policy).backoff_coefficient
+                FROM underway.task WHERE task_queue_name = $1",
             )
             .bind(STAGE_ENTRY_JOB)
             .fetch_one(&pool)
             .await
             .unwrap();
         assert_eq!(
-            (attempts, initial, maximum_interval, coefficient, delay),
-            (6, 30_000, 900_000, 2.0, 30.0)
+            (attempts, initial, maximum_interval, coefficient),
+            (6, 30_000, 900_000, 2.0)
         );
+        // Due one backoff after the failure, which fell between the attempt's start and now.
+        let due_one_backoff_after_the_failure: bool = sqlx::query_scalar(
+            "SELECT t.created_at + t.delay - interval '30 seconds'
+                 BETWEEN a.started_at AND clock_timestamp()
+             FROM underway.task t
+             JOIN underway.task_attempt a
+               ON a.task_queue_name = t.task_queue_name AND a.task_id = t.id
+             WHERE t.task_queue_name = $1",
+        )
+        .bind(STAGE_ENTRY_JOB)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(due_one_backoff_after_the_failure);
         sqlx::query("UPDATE underway.task SET delay = interval '0' WHERE task_queue_name = $1")
             .bind(STAGE_ENTRY_JOB)
             .execute(&pool)

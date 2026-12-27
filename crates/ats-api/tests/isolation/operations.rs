@@ -867,6 +867,92 @@ fn pipeline_plans(
     Some(requests)
 }
 
+/// Preferences name no ID. Pools are addressed by unit and pool, and a create or a change
+/// names users.
+fn scheduling_plans(
+    method: &str,
+    path: &str,
+    own: &Tenant,
+    caller: &User,
+    target: &Tenant,
+) -> Option<Vec<Plan>> {
+    if path == "/v1/me/scheduling-preferences" {
+        return Some(vec![match method {
+            "get" => Plan::own("GET", path, None),
+            _ => Plan::own(
+                "PUT",
+                path,
+                Some(json!({
+                    "time_zone": "Etc/UTC",
+                    "weekly_hours": { "tue": [{ "start": "09:00", "end": "12:00" }] },
+                })),
+            ),
+        }]);
+    }
+    let suffix = path.strip_prefix("/v1/business-units/{business_unit_id}/interviewer-pools")?;
+    let (verb, action, body) = match (method, suffix) {
+        ("get", "") => ("GET", "", None),
+        ("post", "") => (
+            "POST",
+            "",
+            Some(json!({
+                "name": "Isolation",
+                "allocation": "least_busy",
+                "member_user_ids": [caller.id],
+            })),
+        ),
+        ("get", "/{pool_id}") => ("GET", "", None),
+        ("patch", "/{pool_id}") => ("PATCH", "", Some(json!({ "allocation": "least_busy" }))),
+        ("post", "/{pool_id}/archive") => ("POST", "/archive", None),
+        _ => return None,
+    };
+    let uri = |unit: &str, pool: uuid::Uuid| {
+        let root = format!("/v1/business-units/{unit}/interviewer-pools");
+        if suffix.is_empty() {
+            root
+        } else {
+            format!("{root}/{pool}{action}")
+        }
+    };
+    let unit_id = readable_unit(own, caller).unwrap_or(own.units[0].id);
+    let unit = unit_id.to_string();
+    let mut plans: Vec<Plan> = foreign_ids(target)
+        .into_iter()
+        .map(|foreign| Plan::foreign(verb, uri(&foreign, target.interviewer_pool), body.clone()))
+        .collect();
+    if !suffix.is_empty() {
+        use ats_core::auth::permissions::{Permissions, UnitPermission};
+        let permission = if verb == "GET" {
+            UnitPermission::SchedulingRead
+        } else {
+            UnitPermission::SchedulingManage
+        };
+        let held =
+            Permissions::for_user(caller.role, &caller.memberships).has_in(unit_id, permission);
+        // A caller without the permission is refused with `403` before any lookup, whatever the
+        // pool (spec `interview-scheduling.md` §7.1 and S1 item 8): that request has to leak and
+        // change nothing, and cannot answer `404`.
+        let plan = if held { Plan::foreign } else { Plan::own };
+        plans.push(plan(
+            verb,
+            uri(&unit, target.interviewer_pool),
+            body.clone(),
+        ));
+    }
+    // Another organization's user is refused as any user without access is.
+    if matches!(verb, "POST" | "PATCH") && action.is_empty() {
+        let mut foreign_member = body.clone().unwrap_or_default();
+        foreign_member["member_user_ids"] = json!([target.users[0].id]);
+        plans.push(Plan::own(
+            verb,
+            uri(&unit, own.interviewer_pool),
+            Some(foreign_member),
+        ));
+    }
+    plans.push(Plan::own(verb, uri(&unit, own.interviewer_pool), body));
+    Some(plans)
+}
+
 /// The requests for one documented operation, or `None` when it has no builder. `own` is the
 /// caller's organization, for operations that take a foreign ID in the body or a deeper path
 /// segment next to an own ID in the path.
@@ -878,6 +964,9 @@ fn plans(
     target: &Tenant,
     n: u32,
 ) -> Option<Vec<Plan>> {
+    if let Some(plans) = scheduling_plans(method, path, own, caller, target) {
+        return Some(plans);
+    }
     if let Some(plans) = webhook_plans(method, path, own, target) {
         return Some(plans);
     }
@@ -1700,6 +1789,9 @@ fn plans(
         // A staff session is not a link token: `400`, whatever the offer.
         ("get", "/v1/offers/current") => {
             vec![Plan::own("GET", "/v1/offers/current", None)]
+        }
+        ("get", "/v1/screening/current") => {
+            vec![Plan::own("GET", "/v1/screening/current", None)]
         }
         ("post", "/v1/offers/current/accept") => vec![Plan::own(
             "POST",
@@ -2583,6 +2675,8 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/v1/countries/{country_code}/job-profile")
             | ("get", "/v1/public/organizations/{organization_slug}/jobs")
             | ("get", "/v1/public/organizations/{organization_slug}/feeds/jobs.xml")
+            // A person's own preferences.
+            | ("get" | "put", "/v1/me/scheduling-preferences")
             // Referral links belong to a user: no key holds `referrals.create`.
             | ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links")
             | ("get", "/v1/business-units/{business_unit_id}/referral-links")
@@ -2637,6 +2731,9 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/v1/offers/current")
             | ("post", "/v1/offers/current/accept")
             | ("post", "/v1/offers/current/decline")
+            // Its link token names the only session it reads: `screening_page.rs` covers a
+            // second organization.
+            | ("get", "/v1/screening/current")
     )
 }
 
@@ -3405,6 +3502,7 @@ fn every_documented_operation_has_a_request_builder() {
         api_key: ats_core::ids::ApiKeyId::new(),
         mcp_key: ats_core::ids::ApiKeyId::new(),
         gate_proposal: uuid::Uuid::new_v4(),
+        interviewer_pool: uuid::Uuid::new_v4(),
         account: ats_core::ids::ChannelAccountId::new(),
         question_sets: vec![ats_core::ids::ScreeningQuestionSetId::new()],
         screening_session: uuid::Uuid::new_v4(),

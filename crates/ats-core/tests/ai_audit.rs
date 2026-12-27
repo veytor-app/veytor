@@ -1816,7 +1816,11 @@ async fn erasing_a_ranked_candidate_keeps_the_chain_and_no_ranking_in_the_row() 
             .await
             .unwrap();
     tx.commit().await.unwrap();
-    assert!(!chained.contains("424242"), "{chained}");
+    // The rank as a JSON member, from jsonb or from JSON kept as text: bare digits can
+    // also occur inside a random row hash.
+    for rank in [": 424242", ":424242"] {
+        assert!(!chained.contains(rank), "{chained}");
+    }
     assert!(!chained.contains("matched-rust-marker"), "{chained}");
 }
 

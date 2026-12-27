@@ -250,6 +250,10 @@ static MESSAGES: MessageFiles = MessageFiles {
 };
 
 impl CountryPack for BrPack {
+    fn header_synonyms(&self) -> &'static str {
+        include_str!("imports/header_synonyms.tsv")
+    }
+
     fn injection_phrases(&self) -> &'static [crate::resumes::authenticity::PhraseList] {
         &[crate::resumes::authenticity::PhraseList {
             phrases: include_str!("injection_phrases.pt-BR.tsv"),

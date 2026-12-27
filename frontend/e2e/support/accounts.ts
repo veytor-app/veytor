@@ -148,3 +148,8 @@ export function phoneAccountsFor(projectName: string): BootstrapAccount[] {
 export function phoneApplyAccountFor(projectName: string): BootstrapAccount {
   return accountFor(`apply-phone-${projectName}`);
 }
+
+/** The owner of the organization whose WhatsApp account the screening scenarios set up. */
+export function screeningAccountFor(projectName: string): BootstrapAccount {
+  return accountFor(`screening-${projectName}`);
+}

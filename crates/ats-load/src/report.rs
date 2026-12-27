@@ -121,6 +121,8 @@ pub struct Report {
     pub sessions: usize,
     pub operations: u64,
     pub elapsed_secs: f64,
+    /// The queues of the daily jobs that the run held, so it measured none of them.
+    pub held_daily_jobs: Vec<&'static str>,
     pub results: Vec<OperationResult>,
     pub heap_fetches: Vec<HeapFetches>,
     /// `match-ranking` only, and not of a run of one operation or whose fan-out did not finish.
@@ -312,6 +314,13 @@ impl Report {
             crate::paced::PEOPLE,
             crate::paced::EVERY.as_secs()
         );
+        if !self.held_daily_jobs.is_empty() {
+            let _ = writeln!(
+                out,
+                "Daily jobs held, so not measured: `{}`.\n",
+                self.held_daily_jobs.join("`, `")
+            );
+        }
         table(&mut out, &self.results);
         out.push_str(&slowest_line(self.slowest_statement.as_ref()));
         for heap in &self.heap_fetches {
@@ -521,6 +530,7 @@ mod tests {
             sessions: 1,
             operations: 1,
             elapsed_secs: 1.0,
+            held_daily_jobs: vec!["resumes.recover", "webhooks.retention"],
             results: Vec::new(),
             heap_fetches: vec![HeapFetches {
                 count: "time bounds",
@@ -542,6 +552,9 @@ mod tests {
             passed: true,
             failures: Vec::new(),
         };
+        assert!(report.markdown().contains(
+            "Daily jobs held, so not measured: `resumes.recover`, `webhooks.retention`."
+        ));
         assert!(report.markdown().contains(
             "Matched count of the board, time bounds: 95109 heap fetches for 120000 rows \
              counted (reported only)."

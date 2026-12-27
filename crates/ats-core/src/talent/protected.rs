@@ -205,6 +205,55 @@ mod tests {
     }
 
     #[test]
+    fn plurals_and_other_forms_are_found_with_their_category_and_span() {
+        use RuleCategory::{Age, SexOrGender};
+
+        for (word, category) in [
+            ("males", SexOrGender),
+            ("females", SexOrGender),
+            ("mans", SexOrGender),
+            ("mens", SexOrGender),
+            ("womans", SexOrGender),
+            ("womens", SexOrGender),
+            ("manly", SexOrGender),
+            ("womanly", SexOrGender),
+            ("masculine", SexOrGender),
+            ("feminine", SexOrGender),
+            ("younger", Age),
+        ] {
+            for typed in [word.to_owned(), word.to_uppercase()] {
+                let text = format!("java {typed} nurse");
+                let terms = protected_terms(&text);
+
+                assert_eq!(found(&text), [(typed.clone(), category)], "{text}");
+                assert_eq!(
+                    (terms[0].start, terms[0].end),
+                    (5, 5 + typed.len()),
+                    "{text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_words_of_a_job_stay() {
+        for text in [
+            "womens health",
+            "mens health",
+            "womens fashion",
+            "mens fashion",
+            "feminine hygiene",
+            "youth worker",
+            "elder care",
+            "manned guarding",
+            "home care",
+        ] {
+            assert!(found(text).is_empty(), "{text}");
+            assert_eq!(without_protected_terms(text), text);
+        }
+    }
+
+    #[test]
     fn a_text_of_only_such_words_is_left_empty() {
         assert_eq!(without_protected_terms("male, young"), "");
         assert_eq!(without_protected_terms("nurse male"), "nurse");

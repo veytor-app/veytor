@@ -16,6 +16,7 @@ import {
   otherAccountFor,
   phoneAccountsFor,
   phoneApplyAccountFor,
+  screeningAccountFor,
   ssoAccountFor,
 } from "./accounts";
 import { enterpriseAppOrigin, identityProviderOrigin } from "./editions";
@@ -72,6 +73,7 @@ export default async function globalSetup(config: FullConfig): Promise<() => Pro
           ["ee", expiredLicenseAccountFor(name)],
           ["ee", noWhiteLabelAccountFor(name)],
           ["ce", phoneApplyAccountFor(name)],
+          ["ce", screeningAccountFor(name)],
         ] as const);
     for (const [edition, account] of accounts) {
       // A license names one organization ID, so every Enterprise organization has a fixed one.

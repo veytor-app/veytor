@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 111] = [
+pub const SWITCH_STEPS: [(&str, &str); 115] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -69,6 +69,19 @@ pub const SWITCH_STEPS: [(&str, &str); 111] = [
     ("patch", "/v1/business-units/{business_unit_id}"),
     ("post", "/v1/business-units/{business_unit_id}/archive"),
     ("post", "/v1/business-units/{business_unit_id}/unarchive"),
+    ("put", "/v1/me/scheduling-preferences"),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/interviewer-pools",
+    ),
+    (
+        "patch",
+        "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/archive",
+    ),
     ("post", "/v1/business-units/{business_unit_id}/candidates"),
     (
         "patch",
@@ -557,6 +570,7 @@ struct Caller {
     api_key: Option<String>,
     mcp_key: Option<String>,
     webhook: Option<String>,
+    pool: Option<String>,
     account: Option<String>,
     /// The offer, and the revision and recipient tag its last submission returned.
     offer: Option<String>,
@@ -958,6 +972,7 @@ impl Caller {
             ("{api_key_id}", &self.api_key, "API key"),
             ("{mcp_key_id}", &self.mcp_key, "MCP key"),
             ("{endpoint_id}", &self.webhook, "webhook endpoint"),
+            ("{pool_id}", &self.pool, "interviewer pool"),
             ("{account_id}", &self.account, "messaging account"),
             ("{session_id}", &self.screening_session, "screening session"),
             ("{invitation_id}", &self.invitation, "invitation"),
@@ -1087,6 +1102,7 @@ async fn run_switch_pass(
             api_key: None,
             mcp_key: None,
             webhook: None,
+            pool: None,
             account: None,
             offer: None,
             offer_revision: 0,
@@ -1188,6 +1204,32 @@ async fn switch(
             let name = format!("Switched {n} {}", caller.index);
             names.get_mut(&own_id).unwrap().0 = name.clone();
             (Auth::Staff, Some(json!({ "name": name })), 200)
+        }
+        ("put", "/v1/me/scheduling-preferences") => (
+            Auth::Staff,
+            Some(json!({
+                "time_zone": "Etc/UTC",
+                "weekly_hours": { "mon": [{ "start": "09:00", "end": "17:00" }] },
+                "daily_cap": caller.index % 20 + 1,
+            })),
+            200,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/interviewer-pools") => (
+            Auth::Staff,
+            Some(json!({
+                "name": format!("Switch {n} {}", caller.index),
+                "allocation": "round_robin",
+                "member_user_ids": [caller.owner],
+            })),
+            201,
+        ),
+        ("patch", "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}") => (
+            Auth::Staff,
+            Some(json!({ "allocation": "least_busy" })),
+            200,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/archive") => {
+            (Auth::Staff, None, 200)
         }
         ("post", "/v1/webhook-endpoints") => (
             Auth::Staff,
@@ -1863,6 +1905,25 @@ async fn switch(
     // A deletion may leave no row.
     let mut may_be_gone = false;
     match (method, path) {
+        ("put", "/v1/me/scheduling-preferences") => {
+            assert_eq!(json["daily_cap"], caller.index % 20 + 1, "{what}");
+            let id = caller.owner.to_string();
+            stored = Some(("scheduling_preferences", "user_id", id));
+        }
+        ("post", "/v1/business-units/{business_unit_id}/interviewer-pools") => {
+            let id = json["id"].as_str().expect("a pool ID").to_owned();
+            caller.created.insert(id.clone());
+            caller.pool = Some(id.clone());
+            stored = Some(("interviewer_pools", "id", id));
+        }
+        ("patch", "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}")
+        | ("post", "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/archive") => {
+            let id = Caller::id(&caller.pool, "interviewer pool");
+            assert_eq!(json["id"], id.as_str(), "{what}");
+            assert_eq!(json["allocation"], "least_busy", "{what}");
+            assert_eq!(json["archived_at"].is_null(), method == "patch", "{what}");
+            stored = Some(("interviewer_pools", "id", id));
+        }
         ("post", "/v1/webhook-endpoints") => {
             let id = json["id"].as_str().expect("an endpoint ID").to_owned();
             caller.created.insert(id.clone());

@@ -382,6 +382,7 @@ fn requirement(
             Some(json!({})),
         ),
         ("get", "/v1/offers/current") => (Nothing, "GET", "/v1/offers/current", None),
+        ("get", "/v1/screening/current") => (Nothing, "GET", "/v1/screening/current", None),
         ("post", "/v1/offers/current/accept") => (
             Nothing,
             "POST",
@@ -1345,6 +1346,51 @@ fn requirement(
             "/v1/mcp-keys/00000000-0000-4000-8000-000000000000",
             None,
         ),
+        ("get", "/v1/me/scheduling-preferences") => {
+            (Nothing, "GET", "/v1/me/scheduling-preferences", None)
+        }
+        ("put", "/v1/me/scheduling-preferences") => (
+            Nothing,
+            "PUT",
+            "/v1/me/scheduling-preferences",
+            Some(json!({
+                "time_zone": "Etc/UTC",
+                "weekly_hours": { "mon": [{ "start": "09:00", "end": "17:00" }] },
+            })),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/interviewer-pools") => (
+            Unit(UnitPermission::SchedulingRead),
+            "GET",
+            "/v1/business-units/{u}/interviewer-pools",
+            None,
+        ),
+        // Names no member, so a caller who may create gets `422`.
+        ("post", "/v1/business-units/{business_unit_id}/interviewer-pools") => (
+            Unit(UnitPermission::SchedulingManage),
+            "POST",
+            "/v1/business-units/{u}/interviewer-pools",
+            Some(
+                json!({ "name": "Panel {k}", "allocation": "round_robin", "member_user_ids": [] }),
+            ),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}") => (
+            Unit(UnitPermission::SchedulingRead),
+            "GET",
+            "/v1/business-units/{u}/interviewer-pools/00000000-0000-4000-8000-000000000000",
+            None,
+        ),
+        ("patch", "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}") => (
+            Unit(UnitPermission::SchedulingManage),
+            "PATCH",
+            "/v1/business-units/{u}/interviewer-pools/00000000-0000-4000-8000-000000000000",
+            Some(json!({})),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/archive") => (
+            Unit(UnitPermission::SchedulingManage),
+            "POST",
+            "/v1/business-units/{u}/interviewer-pools/00000000-0000-4000-8000-000000000000/archive",
+            None,
+        ),
         // Every signed-in user has their own proposals; a confirmation then checks the
         // permission of its gate, which `tests/gate_proposals.rs` covers.
         ("get", "/v1/me/gate-proposals") => (Nothing, "GET", "/v1/me/gate-proposals", None),
@@ -2020,6 +2066,15 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                             (
                                 "GET",
                                 "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses/{parse_id}",
+                            ) => 404,
+                            ("POST", "/v1/business-units/{business_unit_id}/interviewer-pools") => {
+                                422
+                            }
+                            // The matrix names no stored pool.
+                            (
+                                _,
+                                "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}"
+                                | "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/archive",
                             ) => 404,
                             // A job of an archived unit takes no applications, so it gets no link.
                             (

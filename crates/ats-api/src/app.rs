@@ -1016,6 +1016,9 @@ pub fn with_layers(router: Router, config: LayerConfig) -> Router {
         .fallback(|| async { ApiError::NotFound })
         .layer(DefaultBodyLimit::max(config.max_body_bytes))
         .layer(CatchPanicLayer::custom(error::panic_response))
+        .layer(middleware::from_fn(
+            crate::renamed::refuse_conflicting_headers,
+        ))
         .layer(middleware::from_fn(error::problem_details))
         .layer(middleware::from_fn(log_request))
         .layer(middleware::from_fn(request_id::request_id))
@@ -1275,6 +1278,11 @@ impl PreparedApi {
         if let Err(err) = check_database_role(&pool, config.allow_rls_bypass).await {
             pool.close().await;
             return Err(err);
+        }
+        // Before anything writes: an older build ignores the rules a newer version brought.
+        if let Some(version) = db::first_unknown_applied_version(&pool).await? {
+            pool.close().await;
+            return Err(DbError::NewerDatabase { version }.into());
         }
         if config.migrate_on_start {
             let report = db::migrate(&pool).await?;

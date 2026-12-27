@@ -1,11 +1,12 @@
 import { type ReactNode, useState } from "react";
 
 import { useIsMutating, useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useRouterState } from "@tanstack/react-router";
 
 import { ArrowLeft, Lock } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { PersonAvatar } from "@/components/brand/person-avatar";
 import { useCountryName } from "@/components/business-units/use-country-name";
 import { CandidateApplicationsSection } from "@/components/pipeline/intake";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate, useFormatDateTime } from "@/components/privacy/portal-format";
@@ -22,6 +23,7 @@ import { isApiError } from "@/lib/api-client";
 import {
   CANDIDATE_KEYS,
   type Candidate,
+  type CandidateHistoryState,
   candidateAiAuditQueryOptions,
   candidateQueryOptions,
   candidateWriteMutationKey,
@@ -105,6 +107,7 @@ function UnitCandidatePage({ unit, candidateId }: { unit: MeBusinessUnit; candid
     >
       <BackLink />
       <PageHeader
+        media={<PersonAvatar id={candidate.data.id} name={candidate.data.full_name} size="lg" />}
         title={<CandidateName candidate={candidate.data} testId="candidate-heading" />}
         actions={
           canEdit ? (
@@ -185,10 +188,10 @@ function Card({
     <section
       aria-labelledby={`${id}-title`}
       data-testid={id}
-      className="bg-card text-card-foreground flex flex-col gap-3 rounded-md border p-5"
+      className="bg-card text-card-foreground flex flex-col gap-3 shadow-card rounded-xl border p-5"
     >
       <header className="flex flex-col gap-1">
-        <h2 id={`${id}-title`} className="font-display text-base font-semibold tracking-tight">
+        <h2 id={`${id}-title`} className="font-display text-xl font-bold tracking-tight">
           {title}
         </h2>
         {description ? <p className="text-muted-foreground text-sm">{description}</p> : null}
@@ -212,7 +215,7 @@ function Section({
   return (
     <section aria-labelledby={`${id}-title`} data-testid={id} className="flex flex-col gap-3">
       <header className="flex flex-col gap-1">
-        <h2 id={`${id}-title`} className="font-display text-lg font-semibold tracking-tight">
+        <h2 id={`${id}-title`} className="font-display text-xl font-bold tracking-tight">
           {title}
         </h2>
         <p className="text-muted-foreground text-sm">{description}</p>
@@ -306,7 +309,7 @@ function Restricted({ testId, text }: { testId: string; text: string }) {
   return (
     <div
       data-testid={testId}
-      className="bg-card text-muted-foreground flex items-start gap-3 rounded-md border p-4 text-sm"
+      className="bg-card text-muted-foreground flex items-start gap-3 shadow-card rounded-xl border p-5 text-sm"
     >
       <Lock size={16} strokeWidth={1.75} aria-hidden="true" className="mt-0.5 shrink-0" />
       <p>{text}</p>
@@ -375,7 +378,10 @@ function CandidateRequests({
   }
   if (requests.data.length === 0) {
     return (
-      <p data-testid="candidate-requests-empty" className="bg-card text-muted-foreground rounded-md border p-4 text-sm">
+      <p
+        data-testid="candidate-requests-empty"
+        className="bg-card text-muted-foreground shadow-card rounded-xl border p-5 text-sm"
+      >
         {t("candidates.detail.requestsEmpty")}
       </p>
     );
@@ -410,7 +416,7 @@ function RequestsTable({
   const formatDate = useFormatDate();
 
   return (
-    <div className="bg-card overflow-x-auto rounded-md border">
+    <div className="bg-card overflow-x-auto shadow-card rounded-xl border">
       {result && (
         <p
           role={result === "uncertain" || result === "notSent" ? "alert" : "status"}
@@ -540,13 +546,16 @@ function AiEvaluations({ businessUnitId, candidateId }: { businessUnitId: string
   }
   if (entries.data.items.length === 0) {
     return (
-      <p data-testid="candidate-ai-empty" className="bg-card text-muted-foreground rounded-md border p-4 text-sm">
+      <p
+        data-testid="candidate-ai-empty"
+        className="bg-card text-muted-foreground shadow-card rounded-xl border p-5 text-sm"
+      >
         {t("candidates.detail.aiEmpty")}
       </p>
     );
   }
   return (
-    <div className="bg-card overflow-x-auto rounded-md border">
+    <div className="bg-card overflow-x-auto shadow-card rounded-xl border">
       <Table data-testid="candidate-ai-table">
         <TableHeader>
           <TableRow>
@@ -593,10 +602,17 @@ function AiEvaluations({ businessUnitId, candidateId }: { businessUnitId: string
 
 function BackLink() {
   const { t } = useTranslation();
+  const fromWaitingReview = useRouterState({
+    select: (state) => (state.location.state as CandidateHistoryState).fromWaitingReview,
+  });
   return (
     <div className="mb-4">
       <Button asChild variant="ghost" size="sm" className="-ml-2">
-        <Link to="/candidates" data-testid="candidate-back">
+        <Link
+          to="/candidates"
+          search={{ review: fromWaitingReview ? "waiting" : undefined }}
+          data-testid="candidate-back"
+        >
           <ArrowLeft size={16} strokeWidth={1.75} aria-hidden="true" />
           {t("candidates.detail.back")}
         </Link>

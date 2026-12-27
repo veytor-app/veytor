@@ -92,11 +92,11 @@ function CandidateDocuments({ unit, candidate }: { unit: string; candidate: stri
     setDecided(null);
   }, [decided, waiting]);
   return (
-    <section className="bg-card grid gap-3 rounded-md border p-4" data-testid="candidate-documents">
+    <section className="bg-card grid gap-3 shadow-card rounded-xl border p-5" data-testid="candidate-documents">
       <h2
         ref={heading}
         tabIndex={-1}
-        className="font-display focus-visible:ring-ring rounded-sm text-base font-semibold outline-none focus-visible:ring-2"
+        className="font-display focus-visible:ring-ring rounded-sm text-xl font-bold outline-none focus-visible:ring-2"
         data-testid="candidate-documents-title"
       >
         {t("jobs.fastApply.documents.title")}

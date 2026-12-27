@@ -102,7 +102,7 @@ export function ApplyPage({
   if (form.isPending) return <QueryLoading testId="apply-loading" label={t("jobs.fastApply.loading")} />;
   if (gone) {
     return (
-      <div className="bg-card grid gap-2 rounded-md border p-5" data-testid="apply-not-found">
+      <div className="bg-card grid gap-2 shadow-card rounded-xl border p-5" data-testid="apply-not-found">
         <h1 className="font-display text-2xl font-semibold">{t("jobs.careers.notFoundTitle")}</h1>
         <p className="text-muted-foreground">{t("jobs.careers.notFoundDescription")}</p>
       </div>
@@ -517,7 +517,7 @@ const ERROR_NAMES: Partial<Record<keyof ApplyFields, string>> = {
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="grid gap-4 border-t pt-6">
-      <h2 className="font-display text-lg font-semibold tracking-tight">{title}</h2>
+      <h2 className="font-display text-xl font-bold tracking-tight">{title}</h2>
       {children}
     </section>
   );
@@ -601,7 +601,7 @@ function PhoneField({
       </Label>
       <div className="flex gap-2">
         <select
-          className="border-input bg-background focus-visible:ring-ring/50 h-9 w-1/2 min-w-0 rounded-md border px-2 text-sm outline-none focus-visible:ring-[3px]"
+          className="border-input bg-card shadow-control focus-visible:ring-ring/50 h-11 w-1/2 min-w-0 rounded-md border px-3 text-sm outline-none focus-visible:ring-[3px]"
           aria-label={t("jobs.fastApply.fields.phoneCountry")}
           data-testid="apply-phone-country"
           value={fields.phoneCountry}

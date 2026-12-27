@@ -189,7 +189,7 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
         onSubmit={form.handleSubmit(submit)}
         data-testid="privacy-review-form"
         data-locked={unconfirmed ? "true" : undefined}
-        className="bg-card text-card-foreground flex flex-col gap-5 rounded-md border p-5"
+        className="bg-card text-card-foreground flex flex-col gap-5 shadow-card rounded-xl border p-5"
       >
         <fieldset disabled={frozen} className="flex min-w-0 flex-col gap-5">
           <FieldShell

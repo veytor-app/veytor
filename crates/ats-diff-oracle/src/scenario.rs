@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 
 use crate::normalize::{Editions, Normalizer};
 use ats_channel_inspector::{Inspector, OPENING, RESUME, WhatsappAccount};
+use ats_core::messaging::tokens::PageTokenKey;
 
 use crate::server::{self, Binary, EmailApi, Server};
 
@@ -50,6 +51,8 @@ struct Request {
     shown_body: Option<Value>,
     without_origin: bool,
     portal_session_reference: Option<String>,
+    /// The token of a screening page link, never shown.
+    screening_token: Option<String>,
     /// The token of an offer link, never shown.
     offer_token: Option<String>,
 }
@@ -68,7 +71,7 @@ impl Request {
 struct Answer {
     status: u16,
     session_cookie: Option<String>,
-    /// The value of a `__Host-talvoro_portal` cookie the answer set.
+    /// The value of a `__Host-veytor_portal` cookie the answer set.
     portal_cookie: Option<String>,
     body: Value,
 }
@@ -125,12 +128,15 @@ impl Run {
         if request.offer_token.is_some() {
             let _ = writeln!(self.out, "> authorization: Offer <offer-token>");
         }
+        if request.screening_token.is_some() {
+            let _ = writeln!(self.out, "> authorization: Screening <screening-token>");
+        }
         if request.without_origin {
             let _ = writeln!(self.out, "> (no Origin)");
         }
         if let Some(reference) = &request.portal_session_reference {
             let shown = self.normalizer.text(reference);
-            let _ = writeln!(self.out, "> talvoro-portal-session-reference: {shown}");
+            let _ = writeln!(self.out, "> veytor-portal-session-reference: {shown}");
         }
         if let Some(body) = request.shown_body.as_ref().or(request.body.as_ref()) {
             self.json_lines("> ", body);
@@ -145,10 +151,10 @@ impl Run {
         }
         match who {
             As::User(cookie) => {
-                builder = builder.header(COOKIE, format!("__Host-talvoro_session={cookie}"));
+                builder = builder.header(COOKIE, format!("__Host-veytor_session={cookie}"));
             }
             As::Portal(cookie) => {
-                builder = builder.header(COOKIE, format!("__Host-talvoro_portal={cookie}"));
+                builder = builder.header(COOKIE, format!("__Host-veytor_portal={cookie}"));
             }
             As::Key(key) => {
                 builder = builder.header(AUTHORIZATION, format!("Bearer {key}"));
@@ -158,8 +164,11 @@ impl Run {
         if let Some(token) = &request.offer_token {
             builder = builder.header(AUTHORIZATION, format!("Offer {token}"));
         }
+        if let Some(token) = &request.screening_token {
+            builder = builder.header(AUTHORIZATION, format!("Screening {token}"));
+        }
         if let Some(reference) = &request.portal_session_reference {
-            builder = builder.header("talvoro-portal-session-reference", reference);
+            builder = builder.header("veytor-portal-session-reference", reference);
         }
         if let Some(body) = &request.body {
             builder = builder
@@ -199,8 +208,8 @@ impl Run {
             let shown = self.normalizer.set_cookie(header);
             let _ = writeln!(self.out, "< set-cookie: {shown}");
         }
-        let session_cookie = cookie_value(&set_cookie, "__Host-talvoro_session");
-        let portal_cookie = cookie_value(&set_cookie, "__Host-talvoro_portal");
+        let session_cookie = cookie_value(&set_cookie, "__Host-veytor_session");
+        let portal_cookie = cookie_value(&set_cookie, "__Host-veytor_portal");
         if !body.is_null() {
             self.json_lines("< ", &body);
         }
@@ -224,7 +233,7 @@ impl Run {
                 let response = self
                     .client
                     .get(&url)
-                    .header(COOKIE, format!("__Host-talvoro_session={cookie}"))
+                    .header(COOKIE, format!("__Host-veytor_session={cookie}"))
                     .send()
                     .await
                     .expect("read the candidate's notice")
@@ -642,6 +651,26 @@ async fn started_screening(run: &mut Run, owner: As<'_>, engineering: &str) {
         )
         .await;
     assert_eq!(started.status, 201, "{}", started.body);
+    // The candidate's page, with the token the opening's link carries. It reads the same
+    // whether the opening has been delivered or not.
+    let page_key =
+        PageTokenKey::from_lookup(&|_| Some(server::SCREENING_PAGE_TOKEN_KEY.to_owned()))
+            .expect("a valid page key")
+            .expect("a page key");
+    let session = id(&started.body["id"]).parse().expect("a session ID");
+    let page = run
+        .call(
+            "the candidate reads the screening page with the link",
+            As::Anonymous,
+            Method::GET,
+            "/v1/screening/current",
+            Request {
+                screening_token: Some(page_key.page_token(session).expose().to_owned()),
+                ..Request::default()
+            },
+        )
+        .await;
+    assert_eq!(page.status, 200, "{}", page.body);
 }
 
 /// Runs the scenario against `binary` on a fresh database and returns the normalized
@@ -1674,6 +1703,22 @@ pub async fn run(binary: &Binary, editions: Editions) -> String {
         .await;
     assert_eq!(links.status, 200, "{}", links.body);
 
+    // Interviewer pools (ATS-012 S1).
+    let pool = run
+        .call(
+            "the owner creates an interviewer pool",
+            owner,
+            Method::POST,
+            &format!("/v1/business-units/{engineering}/interviewer-pools"),
+            Request::json(json!({
+                "name": "Engineering panel",
+                "allocation": "round_robin",
+                "member_user_ids": [owner_id],
+            })),
+        )
+        .await;
+    assert_eq!(pool.status, 201, "{}", pool.body);
+
     let stages = run
         .call(
             "list the job's default pipeline stages",
@@ -2106,15 +2151,15 @@ mod tests {
     #[test]
     fn both_cookies_of_one_response_are_kept() {
         let headers = vec![
-            "__Host-talvoro_session=s3ss; Path=/; Secure; HttpOnly".to_owned(),
-            "__Host-talvoro_portal=p0rt; Path=/; Secure; HttpOnly".to_owned(),
+            "__Host-veytor_session=s3ss; Path=/; Secure; HttpOnly".to_owned(),
+            "__Host-veytor_portal=p0rt; Path=/; Secure; HttpOnly".to_owned(),
         ];
         assert_eq!(
-            cookie_value(&headers, "__Host-talvoro_session").as_deref(),
+            cookie_value(&headers, "__Host-veytor_session").as_deref(),
             Some("s3ss")
         );
         assert_eq!(
-            cookie_value(&headers, "__Host-talvoro_portal").as_deref(),
+            cookie_value(&headers, "__Host-veytor_portal").as_deref(),
             Some("p0rt")
         );
     }
@@ -2122,9 +2167,9 @@ mod tests {
     #[test]
     fn a_cleared_cookie_has_no_value_and_names_match_exactly() {
         let headers = vec![
-            "__Host-talvoro_session=; Max-Age=0; Path=/".to_owned(),
-            "__Host-talvoro_session_other=x; Path=/".to_owned(),
+            "__Host-veytor_session=; Max-Age=0; Path=/".to_owned(),
+            "__Host-veytor_session_other=x; Path=/".to_owned(),
         ];
-        assert_eq!(cookie_value(&headers, "__Host-talvoro_session"), None);
+        assert_eq!(cookie_value(&headers, "__Host-veytor_session"), None);
     }
 }

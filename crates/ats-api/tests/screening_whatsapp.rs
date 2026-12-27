@@ -440,12 +440,41 @@ async fn a_text_screening_runs_through_the_inspector() {
     assert_eq!(kinds, ["template", "text", "text", "text", "text"]);
     let opening = sent["messages"][0]["text"].as_str().unwrap();
     assert!(opening.contains("/screening/open#token=") && opening.contains("Reply 1"));
+    // The link of the opening, and of the acknowledgement, opens the page.
+    for message in [0, 1] {
+        let text = sent["messages"][message]["text"].as_str().unwrap();
+        assert_eq!(
+            page_of(&world, text).await["ai_review"],
+            "declined",
+            "{text}"
+        );
+    }
     // The provider's IDs encode the number, and none is kept.
     let stored = world
         .text("SELECT string_agg(row_to_json(m)::text, '') FROM messaging_messages m")
         .await;
     assert!(!stored.contains("wamid"));
     workers.shutdown().await.unwrap();
+}
+
+/// The page read with the token of the link in `text`, as the candidate's browser sends it.
+async fn page_of(world: &World, text: &str) -> Value {
+    let (_, rest) = text
+        .split_once("/screening/open#token=")
+        .expect("the message carries the link");
+    let token: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .collect();
+    let mut request = Request::get("/v1/screening/current")
+        .header("authorization", format!("Screening {token}"))
+        .body(Body::empty())
+        .unwrap();
+    request = common::from_peer(request, "203.0.113.9");
+    let response = world.router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "{text}");
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    serde_json::from_slice(&bytes).unwrap()
 }
 
 /// Criterion 5: the button of the opening grants only for an enrolled number.
@@ -491,6 +520,108 @@ async fn the_opening_button_grants_only_for_an_enrolled_number() {
             assert!(acknowledgement.contains("/screening/open#token="));
         }
         workers.shutdown().await.unwrap();
+    }
+}
+
+/// A candidate who allowed AI review over WhatsApp is erased by staff and through the portal.
+#[tokio::test]
+async fn a_candidate_who_allowed_ai_review_over_whatsapp_can_be_erased() {
+    for through_portal in [false, true] {
+        let world = World::screening().await;
+        let application = world.application("a@example.test").await;
+        world
+            .fixture
+            .run(
+                "UPDATE candidates SET phone_enrolled_at = now(),
+                     phone_enrollment_seq = nextval('identity_order_seq')",
+            )
+            .await;
+        let queue = RecordingQueue::default();
+        let started = world
+            .fixture
+            .start(&queue, application, ChannelKind::Whatsapp, true)
+            .await
+            .unwrap();
+        assert_eq!(
+            world.deliver(started.opening, &Instant::now).await,
+            Outcome::Sent
+        );
+        world
+            .accept(&world.message(taps("1", world.last_sent())).await)
+            .await;
+        let fixture = &world.fixture;
+        let grants = "SELECT count(*) FROM privacy_consents
+             WHERE source = 'screening' AND action = 'granted'";
+        assert_eq!(fixture.count(grants).await, 2);
+        let candidate =
+            ats_core::ids::CandidateId::from_uuid(fixture.uuid("SELECT id FROM candidates").await);
+
+        let response = if through_portal {
+            let (_, token) = testing::insert_portal_session(
+                &fixture.pool,
+                fixture.org,
+                fixture.unit,
+                candidate,
+                "link@ats.veytor.test",
+                start_time(),
+            )
+            .await;
+            let me = common::portal::portal_call(
+                &world.router,
+                "GET",
+                "/v1/portal/me",
+                token.cookie_value(),
+                None,
+            )
+            .await;
+            common::portal::portal_call(
+                &world.router,
+                "POST",
+                "/v1/portal/erasure",
+                token.cookie_value(),
+                Some(json!({
+                    "confirm": true,
+                    "session_reference": me.json()["session_reference"],
+                })),
+            )
+            .await
+        } else {
+            let owner = testing::insert_user(
+                &fixture.pool,
+                fixture.org,
+                "owner@erasure.example",
+                OrgRole::Owner,
+                None,
+            )
+            .await;
+            let token = session_for(&fixture.pool, fixture.org, owner).await;
+            let path = format!(
+                "/v1/business-units/{}/candidates/{}/erasure",
+                fixture.unit,
+                candidate.as_uuid()
+            );
+            call(
+                &world.router,
+                "POST",
+                &path,
+                &token,
+                Some(json!({ "confirm": true })),
+            )
+            .await
+        };
+
+        assert!(response.status.is_success(), "{}", response.text);
+        assert!(
+            response.json()["request_id"].is_string(),
+            "{}",
+            response.text
+        );
+        assert_eq!(
+            fixture
+                .count("SELECT count(*) FROM privacy_consents WHERE action = 'withdrawn'")
+                .await,
+            2
+        );
     }
 }
 
@@ -739,6 +870,7 @@ async fn a_window_that_closes_between_claim_and_dispatch_sends_the_template() {
     let sent = world.inspector.sent();
     assert_eq!(sent.len(), sends + 1);
     assert_eq!(sent[sends].payload["template"]["name"], "resume");
+    assert_eq!(page_of(&world, &sent[sends].text).await["open"], true);
 }
 
 proptest! {

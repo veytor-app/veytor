@@ -602,7 +602,7 @@ async fn revoked_expired_deactivated_and_mixed_credentials_do_not_authenticate()
     assert_eq!(response.status, 401, "{}", response.text);
 
     let bearer = format!("Bearer {live}");
-    let cookie = format!("__Host-talvoro_session={session}");
+    let cookie = format!("__Host-veytor_session={session}");
     let status = async |extra: (&str, &str)| {
         let headers = [
             ("authorization", bearer.as_str()),
@@ -1172,7 +1172,7 @@ fn every_body_gets_one_well_formed_answer() {
         let acme = org(&app, "acme-envelope").await;
         (app, acme.session)
     });
-    let cookie = format!("__Host-talvoro_session={session}");
+    let cookie = format!("__Host-veytor_session={session}");
     let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig::with_cases(400));
     runner
         .run(&any_body(), |body| {

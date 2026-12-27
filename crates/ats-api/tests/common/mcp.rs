@@ -40,7 +40,7 @@ pub async fn with_key(app: &AuthApp, key: &str, body: &Value) -> TestResponse {
 
 /// Sends `body` with a session cookie and the public `Origin`, as the playground does.
 pub async fn with_session(app: &AuthApp, token: &str, body: &Value) -> TestResponse {
-    let cookie = format!("__Host-talvoro_session={token}");
+    let cookie = format!("__Host-veytor_session={token}");
     send(
         &app.router,
         request(

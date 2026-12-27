@@ -122,7 +122,7 @@ export function ResumeSection({
   return (
     <section aria-labelledby="resume-title" data-testid="resume-section" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="resume-title" className="font-display text-base font-semibold tracking-tight">
+        <h2 id="resume-title" className="font-display text-xl font-bold tracking-tight">
           {t("candidates.resume.title")}
         </h2>
         {canManage ? (
@@ -189,11 +189,14 @@ export function ResumeSection({
           onRetry={() => void failed.refetch()}
         />
       ) : !newest || !read ? (
-        <p className="bg-card text-muted-foreground rounded-md border p-4 text-sm" data-testid="resume-empty">
+        <p
+          className="bg-card text-muted-foreground shadow-card rounded-xl border p-5 text-sm"
+          data-testid="resume-empty"
+        >
           {t(resumeDocumentId ? "candidates.resume.unread" : "candidates.resume.empty")}
         </p>
       ) : (
-        <div className="bg-card flex flex-col gap-2 rounded-md border p-4" data-testid="resume-latest">
+        <div className="bg-card flex flex-col gap-2 shadow-card rounded-xl border p-5" data-testid="resume-latest">
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <Badge variant="outline" data-testid="resume-status" data-status={newest.status} role="status">
               {t(`candidates.resume.status.${newest.status}`)}
@@ -204,7 +207,7 @@ export function ResumeSection({
                 {t("candidates.resume.warnings.count", { count: read.warning_codes.length })}
               </span>
             ) : null}
-            <time dateTime={newest.created_at} className="text-muted-foreground ms-auto font-mono text-xs tabular-nums">
+            <time dateTime={newest.created_at} className="text-muted-foreground ms-auto text-xs tabular-nums">
               {formatDate(newest.created_at)}
             </time>
           </div>

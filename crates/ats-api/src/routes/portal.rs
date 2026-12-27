@@ -50,7 +50,7 @@ use uuid::Uuid;
 use crate::app::AppState;
 use crate::auth::ClientIp;
 use crate::auth::portal::{
-    PortalSession, admit_portal_request, cleared_confirmation_cookie, cleared_portal_cookie,
+    PortalSession, admit_portal_request, cleared_confirmation_cookies, cleared_portal_cookies,
     confirmation_token, portal_cookie, portal_token,
 };
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
@@ -741,7 +741,7 @@ impl LinkRecord {
 
 /// Open a privacy portal session with a link.
 ///
-/// The link works once. On success the response sets the `__Host-talvoro_portal` cookie
+/// The link works once. On success the response sets the `__Host-veytor_portal` cookie
 /// (`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, no `Domain`). The session belongs to the
 /// link's candidate, lasts at most 2 hours, and ends after 30 minutes without activity. The
 /// request must carry `Origin` equal to the public origin.
@@ -756,7 +756,7 @@ impl LinkRecord {
             status = 200,
             description = "Signed in to the portal.",
             body = PortalMe,
-            headers(("Set-Cookie" = String, description = "The `__Host-talvoro_portal` session cookie.")),
+            headers(("Set-Cookie" = String, description = "The `__Host-veytor_portal` session cookie.")),
         ),
         (status = 400, description = "Invalid Token: the link is unknown, expired, or used.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, description = "Unauthenticated: the request carries an `Authorization` header, which no portal request may.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -857,7 +857,7 @@ fn after_link_consumed(err: DbError) -> ApiError {
         (
             status = 204,
             description = "Signed out, or there was no applicant session. Both cookies are cleared.",
-            headers(("Set-Cookie" = String, description = "Clears the `__Host-talvoro_portal` and `__Host-talvoro_confirmation` cookies.")),
+            headers(("Set-Cookie" = String, description = "Clears the `__Host-veytor_portal` and `__Host-veytor_confirmation` cookies, and their 1.0.0 names.")),
         ),
         (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin. The sessions are kept.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Service Unavailable: too many portal requests are in progress. The sessions and cookies are kept; retry the request.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -892,8 +892,12 @@ pub async fn delete_current_portal_session(
     }
     let mut response = StatusCode::NO_CONTENT.into_response();
     let response_headers = response.headers_mut();
-    response_headers.append(SET_COOKIE, cleared_portal_cookie());
-    response_headers.append(SET_COOKIE, cleared_confirmation_cookie());
+    for cookie in cleared_portal_cookies()
+        .into_iter()
+        .chain(cleared_confirmation_cookies())
+    {
+        response_headers.append(SET_COOKIE, cookie);
+    }
     Ok(response)
 }
 

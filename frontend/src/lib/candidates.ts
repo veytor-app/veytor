@@ -57,6 +57,12 @@ export type PrivacyRequestStatus = (typeof PRIVACY_REQUEST_STATUSES)[number];
 /** The longest answer to a review request (spec §5.6). */
 export const RESPONSE_MAX_LENGTH = 4000;
 
+/**
+ * History state of a candidate opened from the list: whether that list showed only the resumes that
+ * wait for review, so "Back to candidates" returns to it.
+ */
+export type CandidateHistoryState = { fromWaitingReview?: boolean };
+
 /** Overrides the app's 30-second freshness: see the module comment. */
 const ALWAYS_STALE = { staleTime: 0 } as const;
 
@@ -103,6 +109,14 @@ export function candidatesQueryOptions(businessUnitId: string, client: ApiClient
       ),
     }),
   });
+}
+
+/**
+ * The candidates with a resume that waits for a person's review, whatever brought it (email or an
+ * API key). The list carries the count, so this needs no request of its own.
+ */
+export function waitingForResumeReview(candidates: readonly Candidate[]): Candidate[] {
+  return candidates.filter((candidate) => (candidate.resume?.pending_review_count ?? 0) > 0);
 }
 
 /** `GET /v1/business-units/{bu}/candidates/{candidate_id}`. */

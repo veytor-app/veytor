@@ -368,7 +368,7 @@ pub(crate) fn spawn_delivery(state: &AppState, challenge_id: uuid::Uuid, trace: 
 /// Check a sign-in code.
 ///
 /// A correct code for a number that one candidate holds opens a portal session and sets the
-/// `__Host-talvoro_portal` cookie. For a number held in several units it opens none and lists the
+/// `__Host-veytor_portal` cookie. For a number held in several units it opens none and lists the
 /// units, each with a selection token. Every failure is the same `422 code.invalid`: a wrong,
 /// expired, used, exhausted, revoked, throttled or unknown code, and one that was never sent.
 #[utoipa::path(
@@ -382,7 +382,7 @@ pub(crate) fn spawn_delivery(state: &AppState, challenge_id: uuid::Uuid, trace: 
             status = 200,
             description = "Signed in (the overview, with the cookie), the units to choose from, or the confirmation of an application (no cookie).",
             body = PortalCodeVerified,
-            headers(("Set-Cookie" = String, description = "The `__Host-talvoro_portal` session cookie, when signed in.")),
+            headers(("Set-Cookie" = String, description = "The `__Host-veytor_portal` session cookie, when signed in.")),
         ),
         (status = 401, description = "Unauthenticated: the request carries an `Authorization` header, which no portal request may.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -454,7 +454,7 @@ pub async fn verify_portal_code(
 ///
 /// The handle comes from the link of the recovery message (its fragment, never a query) and the
 /// code from the same message. A correct pair opens a portal session on the one candidate the user
-/// sent it for and sets the `__Host-talvoro_portal` cookie; the number is never matched to other
+/// sent it for and sets the `__Host-veytor_portal` cookie; the number is never matched to other
 /// units. Every failure is the same `422 code.invalid`, including an unknown handle, which charges
 /// nothing.
 #[utoipa::path(
@@ -468,7 +468,7 @@ pub async fn verify_portal_code(
             status = 200,
             description = "Signed in to the candidate's record, with the cookie.",
             body = PortalMe,
-            headers(("Set-Cookie" = String, description = "The `__Host-talvoro_portal` session cookie.")),
+            headers(("Set-Cookie" = String, description = "The `__Host-veytor_portal` session cookie.")),
         ),
         (status = 401, description = "Unauthenticated: the request carries an `Authorization` header, which no portal request may.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -509,7 +509,7 @@ pub async fn recover_portal_code(
             status = 200,
             description = "Signed in to that unit's record.",
             body = PortalMe,
-            headers(("Set-Cookie" = String, description = "The `__Host-talvoro_portal` session cookie.")),
+            headers(("Set-Cookie" = String, description = "The `__Host-veytor_portal` session cookie.")),
         ),
         (status = 400, description = "Invalid Token: the token is unknown, expired or used, or its candidate no longer holds the number.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, description = "Unauthenticated: the request carries an `Authorization` header, which no portal request may.", body = ProblemDetails, content_type = "application/problem+json"),

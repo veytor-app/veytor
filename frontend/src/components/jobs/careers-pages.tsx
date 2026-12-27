@@ -53,7 +53,7 @@ export function CareersList({ organizationSlug }: { organizationSlug: string }) 
       {listings.length > 0 && (
         <section className="grid gap-3">
           <h2 className="font-display text-xl font-semibold">{t("jobs.careerSite.sites")}</h2>
-          <ul className="bg-card divide-y rounded-md border">
+          <ul className="bg-card divide-y shadow-card rounded-xl border">
             {listings.map((site) => (
               <li key={site.career_site_slug} className="p-4">
                 <Link
@@ -71,7 +71,7 @@ export function CareersList({ organizationSlug }: { organizationSlug: string }) 
         </section>
       )}
       {items.length > 0 && (
-        <ul className="bg-card divide-y rounded-md border">
+        <ul className="bg-card divide-y shadow-card rounded-xl border">
           {items.map((job) => (
             <li key={job.id} className="grid gap-2 px-4 py-4 sm:px-5" data-testid={`careers-job-${job.id}`}>
               <h2 className="text-lg font-semibold">
@@ -263,7 +263,7 @@ function JobMetadata({ job }: { job: PublicJobSummary }) {
         </span>
       ) : null}
       {salary ? (
-        <span className="text-foreground font-mono tabular-nums" data-testid="careers-job-pay">
+        <span className="text-foreground tabular-nums" data-testid="careers-job-pay">
           {salary}
         </span>
       ) : null}
@@ -278,7 +278,7 @@ export function CareersStatus({ query }: { query: UseQueryResult }) {
   }
   if (isApiError(query.error) && query.error.status === 404) {
     return (
-      <div className="bg-card grid gap-2 rounded-md border p-5 sm:p-6">
+      <div className="bg-card grid gap-2 shadow-card rounded-xl border p-5 sm:p-6">
         <h1 className="text-2xl font-semibold" data-testid="careers-not-found">
           {t("jobs.careers.notFoundTitle")}
         </h1>
