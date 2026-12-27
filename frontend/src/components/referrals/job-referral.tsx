@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { Share2 } from "lucide-react";
@@ -5,7 +7,8 @@ import { useTranslation } from "react-i18next";
 
 import { USER_CONTENT } from "@/components/jobs/user-content";
 import { Button } from "@/components/ui/button";
-import { isApiError } from "@/lib/api-client";
+import { isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
+import { onlineWrites, writeFailureKey } from "@/lib/not-sent";
 import { getReferralLink } from "@/lib/referrals";
 
 import { CopyLinkButton } from "./copy-link-button";
@@ -14,7 +17,8 @@ import { CopyLinkButton } from "./copy-link-button";
 export function JobReferral({ businessUnitId, jobId }: { businessUnitId: string; jobId: string }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const link = useMutation({ mutationFn: () => getReferralLink(queryClient, businessUnitId, jobId) });
+  const [write] = useState(() => onlineWrites(isWriteOutcomeUnknown));
+  const link = useMutation({ mutationFn: () => write(() => getReferralLink(queryClient, businessUnitId, jobId)) });
 
   return (
     <div className="mb-4 flex flex-col items-start gap-2" data-testid="job-referral">
@@ -39,9 +43,16 @@ export function JobReferral({ businessUnitId, jobId }: { businessUnitId: string;
       )}
       {link.isError ? (
         <p role="alert" className="text-destructive text-sm" data-testid="job-referral-error">
-          {isApiError(link.error) && link.error.status === 409 ? t("referrals.jobNotOpen") : t("referrals.getFailed")}
+          {t(failureKey(link.error))}
         </p>
       ) : null}
     </div>
   );
+}
+
+function failureKey(error: unknown) {
+  if (isApiError(error) && error.status === 409) return "referrals.jobNotOpen";
+  const key = writeFailureKey(error, "referrals.getFailed" as const);
+  // Asking again returns the same link, so the text can say to try again.
+  return key === "errors.unconfirmed" ? "referrals.unconfirmed" : key;
 }
