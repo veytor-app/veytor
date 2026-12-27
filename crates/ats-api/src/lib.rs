@@ -21,6 +21,7 @@ pub mod request_id;
 pub mod resume_matching_contract;
 pub mod routes;
 pub mod safe_cause;
+pub mod booking_page_contract;
 pub mod scheduling_contract;
 pub mod screening;
 pub mod screening_contract;

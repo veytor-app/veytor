@@ -127,6 +127,17 @@ fn every_operation_lists_its_error_responses_with_the_problem_details_schema() {
                     assert_eq!(schema, "#/components/schemas/SchedulingLinkCreateRefusal");
                     &doc["components"]["schemas"]["SchedulingLinkCreateRefusal"]["allOf"][0]["$ref"]
                 }
+                (
+                    Some(
+                        "bookSchedulingSlot"
+                        | "rescheduleSchedulingBooking"
+                        | "cancelSchedulingBooking",
+                    ),
+                    "409",
+                ) => {
+                    assert_eq!(schema, "#/components/schemas/SchedulingConflict");
+                    &doc["components"]["schemas"]["SchedulingConflict"]["allOf"][0]["$ref"]
+                }
                 _ => schema,
             };
             assert_eq!(

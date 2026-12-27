@@ -68,6 +68,7 @@ use crate::routes::{
         (name = "jobs", description = "Job requisitions of a business unit: drafts, content, and openings."),
         (name = "license", description = "The license status of the organization."),
         (name = "offers", description = "Offers of employment and their human approval gate."),
+        (name = "scheduling", description = "Interview scheduling: the candidate's booking page."),
         (name = "roles", description = "The built-in roles and the role matrix."),
         (name = "api-keys", description = "Management of an organization's API keys."),
         (name = "team", description = "Invitations, users, roles, and business unit memberships."),
@@ -398,6 +399,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     crate::resume_matching_contract::add_to(&mut document);
     crate::talent_pool_contract::add_to(&mut document);
     crate::scheduling_contract::add_to(&mut document);
+    crate::booking_page_contract::add_to(&mut document);
     for item in document.paths.paths.values_mut() {
         for operation in [
             &mut item.get,
