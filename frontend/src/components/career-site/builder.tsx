@@ -424,7 +424,7 @@ function Builder({
         <DialogContent className="top-1/2 -translate-y-1/2 p-5" data-testid="career-leave">
           <DialogTitle>{t("jobs.careerSite.leave.title")}</DialogTitle>
           <DialogDescription>{t("jobs.careerSite.leave.description")}</DialogDescription>
-          <div className="flex flex-wrap justify-end gap-2">
+          <div className="mt-4 flex flex-wrap justify-end gap-2">
             <Button variant="outline" onClick={() => leaving.reset?.()} data-testid="career-leave-stay">
               {t("jobs.careerSite.leave.stay")}
             </Button>
