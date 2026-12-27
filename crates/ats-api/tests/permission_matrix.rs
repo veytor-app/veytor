@@ -1348,6 +1348,29 @@ fn requirement(
         ),
         // Every signed-in user has their own proposals; a confirmation then checks the
         // permission of its gate, which `tests/gate_proposals.rs` covers.
+        ("get", "/v1/me/calendar-connection") => {
+            (Nothing, "GET", "/v1/me/calendar-connection", None)
+        }
+        // No provider is configured, so a signed-in user gets `422`.
+        ("post", "/v1/me/calendar-connection/authorize") => (
+            Nothing,
+            "POST",
+            "/v1/me/calendar-connection/authorize",
+            Some(json!({ "provider": "google" })),
+        ),
+        ("delete", "/v1/me/calendar-connection") => {
+            (Nothing, "DELETE", "/v1/me/calendar-connection", None)
+        }
+        // Answers every caller with a redirect.
+        ("get", "/v1/calendar/oauth/callback") => {
+            (Nothing, "GET", "/v1/calendar/oauth/callback", None)
+        }
+        ("delete", "/v1/users/{user_id}/calendar-connection") => (
+            Organization(OrgPermission::UsersManage),
+            "DELETE",
+            "/v1/users/{target}/calendar-connection",
+            None,
+        ),
         ("get", "/v1/me/scheduling-preferences") => {
             (Nothing, "GET", "/v1/me/scheduling-preferences", None)
         }

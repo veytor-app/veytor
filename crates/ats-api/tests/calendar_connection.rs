@@ -595,15 +595,15 @@ impl Caller {
             .expect("a live session");
         let mut providers = CalendarProviders::default();
         for settings in [
-            google::settings(&lookup(&f.mock)),
-            microsoft::settings(&lookup(&f.mock)),
+            google::settings(lookup(&f.mock)),
+            microsoft::settings(lookup(&f.mock)),
         ] {
             let settings = settings.expect("settings").expect("configured");
             let client = OAuthClient::new(settings, f.app.clock.clone()).expect("client");
             providers.insert(Arc::new(client));
         }
         Self {
-            scope: session.scope().clone(),
+            scope: *session.scope(),
             providers,
             keys: test_secret_keys(),
         }
@@ -613,7 +613,7 @@ impl Caller {
         Context {
             pool: &f.app.pool,
             providers: &self.providers,
-            keys: &self.keys,
+            keys: Some(&self.keys),
             guard: Guard {
                 clock: f.app.clock.as_ref(),
                 lock_timeout: std::time::Duration::from_millis(300),

@@ -879,6 +879,20 @@ fn scheduling_plans(
     caller: &User,
     target: &Tenant,
 ) -> Option<Vec<Plan>> {
+    match (method, path) {
+        ("get" | "delete", "/v1/me/calendar-connection") => {
+            let verb = if method == "get" { "GET" } else { "DELETE" };
+            return Some(vec![Plan::own(verb, path, None)]);
+        }
+        ("post", "/v1/me/calendar-connection/authorize") => {
+            let body = Some(json!({ "provider": "google" }));
+            return Some(vec![Plan::own("POST", path, body)]);
+        }
+        ("get", "/v1/calendar/oauth/callback") => {
+            return Some(vec![Plan::own("GET", path, None)]);
+        }
+        _ => {}
+    }
     if path == "/v1/me/scheduling-preferences" {
         return Some(vec![match method {
             "get" => Plan::own("GET", path, None),
@@ -1692,6 +1706,9 @@ fn plans(
         }
         ("post", "/v1/users/{user_id}/reactivate") => {
             under("/v1/users", "POST", "/reactivate", None)
+        }
+        ("delete", "/v1/users/{user_id}/calendar-connection") => {
+            under("/v1/users", "DELETE", "/calendar-connection", None)
         }
         // A portal link for an address the other organization does not have: `202`, nothing of
         // it changes. (A link for one of its candidates would rightly be stored there.)
@@ -2664,6 +2681,10 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/v1/countries/{country_code}/job-profile")
             | ("get", "/v1/public/organizations/{organization_slug}/jobs")
             | ("get", "/v1/public/organizations/{organization_slug}/feeds/jobs.xml")
+            // A person's own calendar, and the provider's redirect to their browser.
+            | ("get" | "delete", "/v1/me/calendar-connection")
+            | ("post", "/v1/me/calendar-connection/authorize")
+            | ("get", "/v1/calendar/oauth/callback")
             // A person's own preferences.
             | ("get" | "put", "/v1/me/scheduling-preferences")
             // Referral links belong to a user: no key holds `referrals.create`.
@@ -2809,7 +2830,7 @@ const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 20] = [
 /// a unit key holds (`business_units.manage`, `organization.manage`, `roles.read`,
 /// `users.read`, `privacy.read`). The admin pair is counted on its `2xx`; the unit
 /// pairs are dropped from the expected set and their `403` is asserted separately.
-const KEY_ADMIN_ONLY: [(&str, &str); 18] = [
+const KEY_ADMIN_ONLY: [(&str, &str); 19] = [
     ("delete", "/v1/invitations/{invitation_id}"),
     ("get", "/v1/ai-audit-logs"),
     ("get", "/v1/audit-logs"),
@@ -2828,12 +2849,13 @@ const KEY_ADMIN_ONLY: [(&str, &str); 18] = [
     ("post", "/v1/users/{user_id}/deactivate"),
     ("post", "/v1/users/{user_id}/reactivate"),
     ("put", "/v1/users/{user_id}/memberships"),
+    ("delete", "/v1/users/{user_id}/calendar-connection"),
 ];
 
 /// The §7.5 operations that need `users.manage` (S8a3, item 5): an organization-wide `admin` key
 /// resolves their scope and answers `404` for a foreign ID; a business unit key lacks the
 /// permission, which is checked before any lock and any lookup, and answers `403`.
-const KEY_TEAM_OPERATIONS: [(&str, &str); 8] = [
+const KEY_TEAM_OPERATIONS: [(&str, &str); 9] = [
     ("delete", "/v1/invitations/{invitation_id}"),
     ("get", "/v1/invitations"),
     ("patch", "/v1/users/{user_id}"),
@@ -2842,6 +2864,7 @@ const KEY_TEAM_OPERATIONS: [(&str, &str); 8] = [
     ("post", "/v1/users/{user_id}/deactivate"),
     ("post", "/v1/users/{user_id}/reactivate"),
     ("put", "/v1/users/{user_id}/memberships"),
+    ("delete", "/v1/users/{user_id}/calendar-connection"),
 ];
 
 /// Added to the session phase's plan numbering so the key phases create units, users

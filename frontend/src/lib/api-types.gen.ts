@@ -2192,7 +2192,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Calendar connection contract preview. The provider's redirect, a top-level browser navigation with the session cookie and the state cookie. Every answer clears the state cookie. */
+        /** Where the provider sends the browser back. Every answer clears the state cookie. */
         get: operations["completeCalendarAuthorization"];
         put?: never;
         post?: never;
@@ -2593,11 +2593,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Calendar connection contract preview. Your own connection; a user session only. */
+        /** Your calendar connection, or `null`, and the providers you can connect. */
         get: operations["getMyCalendarConnection"];
         put?: never;
         post?: never;
-        /** @description Calendar connection contract preview. A user session only. */
+        /** Disconnect your calendar. A user session only. */
         delete: operations["disconnectMyCalendar"];
         options?: never;
         head?: never;
@@ -3845,7 +3845,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** @description Calendar connection contract preview. Removes another user's connection. Needs `users.manage`. */
+        /** Remove another user's calendar connection. Needs `users.manage`. */
         delete: operations["disconnectUserCalendar"];
         options?: never;
         head?: never;
