@@ -64,7 +64,38 @@ Variables, in order: `{{1}}` job title, `{{2}}` organization name, `{{3}}` link.
 
 ## 3. Add the account and the webhook
 
-1. Create the account with `POST /v1/messaging/accounts`: `kind` `whatsapp`, the phone number ID as `sender_id`, the business account ID as `provider_account_id`, the access token as `access_secret`, the app secret as `webhook_secret`, and the template names with their language codes. Veytor checks the number, the token, and the opening templates with Meta.
+1. Create the account. Permission: `messaging.manage` (an Owner or Admin with a session; an API key
+   cannot do it). First set `ORIGIN` and sign in with the command under
+   [Run a screening](#run-a-screening), which saves the session cookie in `session.cookies`. Set
+   `PHONE_NUMBER_ID` and `BUSINESS_ACCOUNT_ID` to the IDs from [step 1](#1-create-the-meta-app), and
+   `OPENING_TEMPLATE` and `RESUME_TEMPLATE` to the names you gave the two templates. The prompts
+   take the access token and the app secret, so neither is typed into a command:
+
+   ```sh
+   read -r -s -p "Access token: " ACCESS_TOKEN
+   read -r -s -p "App secret: " APP_SECRET
+   curl --fail-with-body -X POST "$ORIGIN/v1/messaging/accounts" \
+     -b session.cookies \
+     -H "Origin: $ORIGIN" \
+     -H "Content-Type: application/json" \
+     --data-binary @- <<JSON
+   {
+     "kind": "whatsapp",
+     "display_name": "Screening",
+     "sender_id": "$PHONE_NUMBER_ID",
+     "provider_account_id": "$BUSINESS_ACCOUNT_ID",
+     "access_secret": "$ACCESS_TOKEN",
+     "webhook_secret": "$APP_SECRET",
+     "templates": {
+       "opening": {"name": "$OPENING_TEMPLATE", "languages": {"en-US": "en_US", "pt-BR": "pt_BR"}},
+       "resume": {"name": "$RESUME_TEMPLATE", "languages": {"en-US": "en_US", "pt-BR": "pt_BR"}}
+     }
+   }
+   JSON
+   unset ACCESS_TOKEN APP_SECRET
+   ```
+
+   Veytor checks the number, the token, and the opening templates with Meta.
 2. The response carries `webhook_url` and, this one time, `verify_token`.
 3. In the app's WhatsApp configuration, set the callback URL to `webhook_url` and the verify token to `verify_token`, then subscribe to the `messages` field.
 
@@ -165,6 +196,25 @@ for another application), or `unavailable`. `email` is listed too, and is `not_c
 
 Permissions: as in step 3. `contact_attestation` is your statement that the candidate agreed to
 receive messages on this number.
+
+Do not start a screening for a candidate whose erasure is `scheduled`, which means that it waits
+behind a legal hold, and [cancel](#6-cancel-a-screening) one that is already open. 1.0.0 does
+neither by itself: a new screening can be started, an open one goes on, and a `1` from the
+candidate gets no reply. This call lists those requests, each with its `candidate_id` and
+`business_unit_id` (permission `privacy.read`: Owner or Admin):
+
+```sh
+curl --fail-with-body "$ORIGIN/v1/privacy-requests?kind=erasure&status=scheduled" -b session.cookies
+```
+
+To find an open screening, list the candidate's applications as shown above, then the sessions of
+each application:
+
+```sh
+curl --fail-with-body "$ORIGIN/v1/business-units/$UNIT_ID/applications/$APPLICATION_ID/screening-sessions" -b session.cookies
+```
+
+To start a screening:
 
 ```sh
 curl --fail-with-body -X POST "$ORIGIN/v1/business-units/$UNIT_ID/applications/$APPLICATION_ID/screening-sessions" \
