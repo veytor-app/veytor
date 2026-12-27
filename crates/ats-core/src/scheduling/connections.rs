@@ -21,7 +21,7 @@ use crate::auth::api_keys::Guard;
 use crate::auth::link_token::LinkToken;
 use crate::auth::sessions::SessionPrincipal;
 use crate::db::DbError;
-use crate::ids::{CalendarConnectionId, UserId};
+use crate::ids::{CalendarConnectionId, OrganizationId, UserId};
 use crate::privacy::audit::{
     Actor, AuditEvent, CalendarDisconnectedBy, NewAuditEntry, Subject, TraceId,
 };
@@ -372,7 +372,7 @@ async fn store(
     let id = same_account.unwrap_or_else(CalendarConnectionId::new);
     let refresh_token = keys.encrypt(
         grant.refresh_token.expose().as_bytes(),
-        &refresh_token_context(&tx, id),
+        &refresh_token_context(tx.organization_id(), id),
     )?;
     let row = GrantRow {
         account_email: grant.account_email.as_deref(),
@@ -420,7 +420,7 @@ async fn store(
     .await?;
     tx.commit().await?;
     if let Some(old) = replaced {
-        revoke(context, caller.scope(), old).await?;
+        revoke(context, caller.scope(), old).await;
     }
     Ok(CallbackResult::Connected)
 }
@@ -448,9 +448,12 @@ async fn audit(
 }
 
 /// What the stored refresh token is bound to.
-fn refresh_token_context(tx: &TenantTx, id: CalendarConnectionId) -> SecretContext {
+fn refresh_token_context(
+    organization_id: OrganizationId,
+    id: CalendarConnectionId,
+) -> SecretContext {
     SecretContext {
-        organization_id: tx.organization_id(),
+        organization_id,
         table: "calendar_connections",
         column: "refresh_token",
         row_id: Some(id.as_uuid()),
@@ -480,21 +483,42 @@ pub async fn disconnect(
     }
     tx.commit().await?;
     if let Some(row) = removed {
-        revoke(context, scope, row).await?;
+        revoke(context, scope, row).await;
     }
     Ok(())
 }
 
-/// Best effort, after the commit that removed the row.
-async fn revoke(
-    context: Context<'_>,
-    scope: &TenantScope,
-    removed: StoredConnection,
-) -> Result<(), DbError> {
+/// Best effort, after the commit that removed the row: a failure is logged, never returned, since
+/// the removal stands.
+async fn revoke(context: Context<'_>, scope: &TenantScope, removed: StoredConnection) {
     let Some(provider) = context.providers.get(removed.provider) else {
-        return Ok(());
+        return;
     };
-    let mut system = SystemTx::begin(context.pool).await?;
+    match account_in_use(context.pool, &removed).await {
+        Ok(false) => {}
+        Ok(true) => return,
+        Err(error) => {
+            tracing::warn!(connection_id = %removed.id, %error, "a calendar token was not revoked");
+            return;
+        }
+    }
+    let secret_context = refresh_token_context(scope.organization_id(), removed.id);
+    let token = context.keys.and_then(|keys| {
+        let plain = keys.decrypt(&removed.refresh_token, &secret_context).ok()?;
+        String::from_utf8(plain.expose().to_vec()).ok()
+    });
+    let Some(token) = token else {
+        tracing::warn!(connection_id = %removed.id, "a removed calendar token did not decrypt");
+        return;
+    };
+    let credential = Credential::new(removed.id, removed.token_version, Secret::new(token));
+    if let Err(error) = provider.revoke(&credential).await {
+        tracing::warn!(connection_id = %removed.id, %error, "a calendar token was not revoked");
+    }
+}
+
+async fn account_in_use(pool: &PgPool, removed: &StoredConnection) -> Result<bool, DbError> {
+    let mut system = SystemTx::begin(pool).await?;
     let in_use = repo::calendar_connections::account_in_use(
         &mut system,
         removed.provider,
@@ -502,25 +526,7 @@ async fn revoke(
     )
     .await?;
     system.commit().await?;
-    if in_use {
-        return Ok(());
-    }
-    let tx = TenantTx::begin(context.pool, scope).await?;
-    let secret_context = refresh_token_context(&tx, removed.id);
-    drop(tx);
-    let token = context
-        .keys
-        .and_then(|keys| keys.decrypt(&removed.refresh_token, &secret_context).ok())
-        .and_then(|plain| String::from_utf8(plain.expose().to_vec()).ok());
-    let Some(token) = token else {
-        tracing::warn!(connection_id = %removed.id, "a removed calendar token did not decrypt");
-        return Ok(());
-    };
-    let credential = Credential::new(removed.id, removed.token_version, Secret::new(token));
-    if let Err(error) = provider.revoke(&credential).await {
-        tracing::warn!(connection_id = %removed.id, %error, "a calendar token was not revoked");
-    }
-    Ok(())
+    Ok(in_use)
 }
 
 /// A connection's credential for one provider call, with what the writes after the call are
@@ -545,7 +551,10 @@ pub async fn usable(
         return Ok(None);
     }
     let token = keys
-        .decrypt(&row.refresh_token, &refresh_token_context(tx, row.id))
+        .decrypt(
+            &row.refresh_token,
+            &refresh_token_context(tx.organization_id(), row.id),
+        )
         .ok()
         .and_then(|plain| String::from_utf8(plain.expose().to_vec()).ok());
     let Some(token) = token else {
@@ -584,7 +593,10 @@ pub async fn record_call(
     let now = context.guard.clock.now();
     if let Some(rotated) = rotated {
         let keys = context.keys.ok_or(ConnectError::NoKeys)?;
-        let sealed = keys.encrypt(rotated.expose().as_bytes(), &refresh_token_context(&tx, id))?;
+        let sealed = keys.encrypt(
+            rotated.expose().as_bytes(),
+            &refresh_token_context(tx.organization_id(), id),
+        )?;
         repo::calendar_connections::rotate_token(
             &mut tx,
             id,
