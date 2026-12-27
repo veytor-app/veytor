@@ -263,6 +263,16 @@ scenario("reads the history again after a lost answer, and keeps the edits", asy
   await expect(headline).toHaveValue("My unsaved headline");
 
   await page.getByTestId("career-discard").click();
+  // Another kind of write, started offline, was never sent: the lost save says nothing about it.
+  await page.getByTestId("career-publish").click();
+  await page.getByTestId("career-slug").fill(ids.careerSiteSlug);
+  await actOffline(
+    page,
+    () => page.getByTestId("career-confirm-publish").click(),
+    page.getByTestId("career-publish-error"),
+    translate(appLocale, "errors.notSent"),
+  );
+  await page.keyboard.press("Escape");
   await page.getByTestId("career-prompt").fill("Refine it");
   await loseAnswer(page, {
     url: `**${unitSite}/revisions/generate`,

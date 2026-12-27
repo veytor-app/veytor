@@ -107,7 +107,12 @@ function Builder({
   });
   const language = chosenLanguage ?? revision.data?.language ?? (i18n.language === "pt-BR" ? "pt-BR" : "en-US");
   const history = useQuery(careerHistory(unitId));
-  const [write] = useState(() => onlineWrites(isCareerWriteOutcomeUnknown));
+  // One per kind: the unknown outcome of one kind of write says nothing about another that was never sent.
+  const [writes] = useState(() => ({
+    generate: onlineWrites(isCareerWriteOutcomeUnknown),
+    save: onlineWrites(isCareerWriteOutcomeUnknown),
+    publish: onlineWrites(isCareerWriteOutcomeUnknown),
+  }));
   async function send(action: Action) {
     if (action.epoch !== getIdentityEpoch()) return;
     const sameIdentity = bindToIdentity();
@@ -127,7 +132,7 @@ function Builder({
     return sameIdentity(() => publishCareer(unitId, action.target.id, action.target.expected));
   }
   const mutation = useMutation({
-    mutationFn: (action: Action) => write(() => send(action)),
+    mutationFn: (action: Action) => writes[action.kind](() => send(action)),
     onSuccess: async (_result, action) => {
       if (action.epoch !== getIdentityEpoch()) return;
       if (action.kind === "generate") setPrompt("");
