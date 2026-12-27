@@ -384,7 +384,7 @@ identity digest, encryption, page-token, and provider keys.
 | :--- | :--- |
 | `SCREENING_PAGE_TOKEN_KEY` | 32 independent random bytes encoded in standard base64, for the tokens of the candidate's screening link and choice buttons. Unset: screening messaging is not configured. An invalid value is a startup configuration error. |
 | `SCREENING_REPLY_DAYS` | Days a candidate has to reply before the session expires: 1 to 30, default 7. |
-| `SCREENING_TURN_DEBOUNCE_SECONDS` | Seconds Veytor waits at least for further messages of the same answer: 0 to 60, default 10. In 1.0.0 the next question can take [up to about a minute](messaging.md#what-to-expect-in-100), whatever the value. |
+| `SCREENING_TURN_DEBOUNCE_SECONDS` | Seconds Veytor waits at least for further messages of the same answer: 0 to 60, default 10. In 1.0.0 the next question can take [up to about a minute more](messaging.md#what-to-expect-in-100). |
 
 The WhatsApp channel and its settings `WHATSAPP_GRAPH_BASE_URL` and `WHATSAPP_MEDIA_HOSTS` are on [Screening over WhatsApp](messaging.md).
 
