@@ -265,7 +265,7 @@ pub async fn end_guarded<T>(
         Err(refusal) => {
             if let Err(error) = tx.rollback().await {
                 tracing::warn!(
-                    error = ?crate::safe_cause::SafeCause::of(&error),
+                    error = ?crate::safe_cause::of(&error),
                     "a refused write's transaction was not rolled back"
                 );
             }

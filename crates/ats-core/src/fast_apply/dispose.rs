@@ -41,9 +41,7 @@ pub(crate) async fn queue_object(
         erasure_request_id: None,
         due: Due::AtOnce,
     };
-    object_deletions::schedule(tx, &deletion, now)
-        .await
-        .map_err(|error| DbError::Query(error.to_string().into()))?;
+    object_deletions::schedule(tx, &deletion, now).await?;
     Ok(())
 }
 

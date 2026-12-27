@@ -12,7 +12,7 @@ use std::sync::Arc;
 use ats_core::auth::link_token::LinkToken;
 use ats_core::auth::validate::normalize_slug;
 use ats_core::candidates::identity::{ProofKind, normalize_phone};
-use ats_core::country_packs::{CountryCode, NoticeLocale};
+use ats_core::country_packs::{CountryCode, CountryPackRegistry, NoticeLocale};
 use ats_core::fast_apply::confirmation::phone::ByCode;
 use ats_core::fast_apply::confirmation::{ConfirmError, Confirming};
 use ats_core::identity::challenge::{Issued, SignInRequest, issue_sign_in, organization_by_slug};
@@ -420,6 +420,7 @@ pub async fn verify_portal_code(
         resumes: state.resume_queue().await?,
         clock: state.clock.as_ref(),
         trace_id: TraceId::parse(&trace),
+        privacy_profile: CountryPackRegistry::privacy_profile,
     };
     match confirming.by_code(challenge).await {
         Ok(ByCode::NotSubmission) => {}

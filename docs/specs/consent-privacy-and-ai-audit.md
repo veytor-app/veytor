@@ -305,6 +305,8 @@ A candidate is governed by the profile of their business unit's country and, whe
 
 It is commutative in every field except notices, idempotent, and never weaker than either input in deadlines, holds, and bounds (proptest, S1).
 
+**Talent pool validity and the notice.** The talent pool notice states the months in fixed words and is the unit's pack's. Before any pack holds fewer than 24 months, the notice must state the months that really apply (the shorter of the unit's and the candidate's country), as a change of its own with a new notice version.
+
 ### 6.4 Retention
 
 `retention_until = max(last_activity_at + retention_days, last_activity_at + legal_hold_days, latest active talent_pool expires_at)`, where `retention_days` is the unit's `retention_days` or the effective default, clamped into the effective bounds. Changing any input recomputes it. The sweeper (§7.8) anonymizes the candidate after `retention_until`.

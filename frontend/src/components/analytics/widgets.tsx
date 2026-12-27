@@ -24,7 +24,14 @@ import { cn } from "@/lib/utils";
 import { analyticsLabel, barLabel } from "./labels";
 
 /** A bar or cell the reader asked to see: the element gets the focus back when the list closes. */
-export type Drill = (request: { bar: string; label: string; measure: Measure; opener: HTMLElement }) => void;
+export type Drill = (request: {
+  bar: string;
+  label: string;
+  measure: Measure;
+  /** The number the bar or cell shows. */
+  count: number;
+  opener: HTMLElement;
+}) => void;
 
 /** KPIs that must stay at zero (spec §7.8). */
 const BACKLOGS = ["retention_backlog", "object_deletion_backlog"];
@@ -174,7 +181,7 @@ export function FunnelCard({ widget, drill }: { widget: WidgetOf<"funnel">; dril
   const rate = (value: string | null | undefined) =>
     value == null ? <NoValue /> : formatDecimal(i18n.language, value, "percent");
   const open = (bar: WidgetOf<"funnel">["bars"][number], opener: HTMLElement) =>
-    drill({ bar: bar.key, label: barLabel(t, bar), measure: "reached", opener });
+    drill({ bar: bar.key, label: barLabel(t, bar), measure: "reached", count: bar.reached, opener });
   return (
     <ChartCard
       widgetKey={widget.key}
@@ -324,7 +331,13 @@ export function BreakdownCard({
           count: text,
         })}
         onClick={(event) =>
-          drill({ bar: row.key, label: rowLabel(row), measure: column as Measure, opener: event.currentTarget })
+          drill({
+            bar: row.key,
+            label: rowLabel(row),
+            measure: column as Measure,
+            count: value,
+            opener: event.currentTarget,
+          })
         }
         data-testid={`analytics-cell-${widget.key}-${row.key}-${column}`}
       >
@@ -406,7 +419,13 @@ export function BreakdownCard({
               <button
                 type="button"
                 onClick={(event) =>
-                  drill({ bar: row.key, label: rowLabel(row), measure: "hires", opener: event.currentTarget })
+                  drill({
+                    bar: row.key,
+                    label: rowLabel(row),
+                    measure: "hires",
+                    count: Number(row.values.hires),
+                    opener: event.currentTarget,
+                  })
                 }
                 data-testid={`analytics-bar-${widget.key}-${row.key}`}
                 className="focus-visible:ring-ring/50 hover:bg-muted grid w-full cursor-pointer grid-cols-[minmax(0,6rem)_1fr_2.5rem] items-center gap-2 sm:grid-cols-[minmax(6rem,10rem)_1fr_4rem] sm:gap-3 rounded-md p-1 text-left text-sm outline-none focus-visible:ring-[3px]"

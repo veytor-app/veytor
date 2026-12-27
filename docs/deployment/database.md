@@ -55,6 +55,10 @@ CREATE ROLE talvoro_api LOGIN PASSWORD 'change-me-too' NOSUPERUSER NOBYPASSRLS;
 CREATE DATABASE veytor OWNER talvoro_owner;
 ```
 
+The database also needs the pgvector extension, which only a superuser can create, so the migrations
+cannot do it as `talvoro_owner`. As a superuser, connected to the new database, run
+`CREATE EXTENSION vector;`.
+
 The board search needs one more role (ADR 0003 §7). It owns a single function, cannot log in, and is
 the only role besides a superuser that bypasses row-level security; the migration gives it
 `SELECT` on four columns of `candidates` and nothing else, and lets only the roles that can read
@@ -260,6 +264,8 @@ executor: it checks only at start.
 - **After a mass purge.** HNSW does not shrink when rows are deleted. Rebuild an index with
   `REINDEX INDEX CONCURRENTLY talent_hnsw_<id>;`, run by a superuser: the event trigger refuses
   it to `talvoro_index`.
+
+### Upgrade notes
 
 The pipeline migration backfills default stages while the application fleet is stopped.
 

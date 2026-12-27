@@ -185,7 +185,7 @@ pub trait CandidateDataProvider: Send + Sync {
 
 The database change, the list of objects to delete, and the job that deletes them commit together or not at all.
 
-- The job's payload is `{ organization_id, erasure_request_id }`: no object key, no PII. It reads its rows, calls `ObjectStore::delete_permanently` for each (deleting a missing object counts as done), and deletes each row once its object is gone. Underway retries failures. The sweeper re-enqueues the job for any organization whose `object_deletions` rows are older than one day, so a lost job cannot leave an object behind.
+- The job's payload is `{ organization_id, erasure_request_id }`: no object key, no PII. It reads its rows, calls `ObjectStore::delete_permanently` for each (deleting a missing object counts as done), and deletes each row once its object is gone. Underway retries failures. An object that cannot be deleted does not stop the others: its row records the failed attempt and the time of the next one, which both this job and the scheduled deletion run wait for. The sweeper re-enqueues the job for any organization whose `object_deletions` rows are older than one day, so a lost job cannot leave an object behind.
 - Object keys contain no PII (spec §4), so the outbox holds none.
 - Until the job runs, a deleted object can still exist for seconds. Signed URLs issued earlier expire within one hour (ATS-000). The receipt is issued at the commit, because from then on Veytor no longer reads that data.
 
