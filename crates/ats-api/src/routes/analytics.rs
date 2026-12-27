@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use crate::error::Query;
 use ats_core::analytics::{
     self, AnalyticsError, AnalyticsSnapshot, Dashboard, DashboardRequest, DrilldownItem,
     DrilldownRequest, Measure, Period, Widget,
@@ -11,7 +12,7 @@ use ats_core::auth::permissions::{AuthError, OrgPermission, UnitPermission};
 use ats_core::db::DbError;
 use ats_core::extensions::pii::PiiField;
 use ats_core::ids::{BusinessUnitId, JobId, OrganizationId};
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::header;
 use axum::{Json, response::IntoResponse};
 use jiff::civil::Date;
@@ -107,7 +108,7 @@ impl Parameters {
         let mut values = self.0.iter().filter(|(key, _)| key == name);
         let value = values.next().map(|(_, value)| value.as_str());
         match values.next() {
-            Some(_) => Err(ApiError::MalformedRequest),
+            Some(_) => Err(ApiError::MalformedQuery),
             None => Ok(value),
         }
     }
@@ -119,7 +120,7 @@ impl Parameters {
                 (text.len() == 10)
                     .then(|| text.parse().ok())
                     .flatten()
-                    .ok_or(ApiError::MalformedRequest)
+                    .ok_or(ApiError::MalformedQuery)
             })
             .transpose()
     }
@@ -132,7 +133,7 @@ impl Parameters {
             .map(|(_, value)| {
                 Uuid::parse_str(value)
                     .map(BusinessUnitId::from_uuid)
-                    .map_err(|_| ApiError::MalformedRequest)
+                    .map_err(|_| ApiError::MalformedQuery)
             })
             .collect::<Result<_, _>>()?;
         units.sort_unstable_by_key(|unit| unit.as_uuid());
@@ -145,7 +146,7 @@ impl Parameters {
             .map(|text| {
                 Uuid::parse_str(text)
                     .map(JobId::from_uuid)
-                    .map_err(|_| ApiError::MalformedRequest)
+                    .map_err(|_| ApiError::MalformedQuery)
             })
             .transpose()
     }
@@ -171,7 +172,7 @@ fn filters(
     }
     let job = parameters.job()?;
     if job.is_some() && dashboard != Dashboard::JobsFunnel {
-        return Err(ApiError::MalformedRequest);
+        return Err(ApiError::MalformedQuery);
     }
     let period = Period::resolve(
         parameters.date("from")?,
@@ -263,7 +264,7 @@ fn analytics_error(
 ) -> ApiError {
     match error {
         AnalyticsError::NotFound => ApiError::NotFound,
-        AnalyticsError::NotDrillable => ApiError::MalformedRequest,
+        AnalyticsError::NotDrillable => ApiError::MalformedQuery,
         AnalyticsError::Database(DbError::BudgetExceeded) => {
             tracing::warn!(
                 dashboard = dashboard.as_str(),
@@ -340,7 +341,7 @@ pub async fn get_analytics_dashboard(
 fn page_limit(limit: Option<&str>) -> Result<u16, ApiError> {
     let limit = limit.unwrap_or("50");
     if limit.is_empty() || !limit.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(ApiError::MalformedRequest);
+        return Err(ApiError::MalformedQuery);
     }
     limit
         .parse::<u16>()
@@ -427,25 +428,25 @@ pub async fn get_analytics_drilldown(
     Query(query): Query<Vec<(String, String)>>,
 ) -> Result<impl IntoResponse, ApiError> {
     let parameters = Parameters(query);
-    let required = |name| parameters.one(name)?.ok_or(ApiError::MalformedRequest);
+    let required = |name| parameters.one(name)?.ok_or(ApiError::MalformedQuery);
     let dashboard = Dashboard::parse(required("dashboard")?)
         .filter(|dashboard| *dashboard != Dashboard::TalentPrivacy)
-        .ok_or(ApiError::MalformedRequest)?;
+        .ok_or(ApiError::MalformedQuery)?;
     let widget = required("widget")?.to_owned();
     let bar = required("bar")?.to_owned();
     let measure = parameters
         .one("measure")?
-        .map(|text| Measure::parse(text).ok_or(ApiError::MalformedRequest))
+        .map(|text| Measure::parse(text).ok_or(ApiError::MalformedQuery))
         .transpose()?;
     let cursor = parameters
         .one("cursor")?
-        .map(|text| analytics::decode_cursor(text).ok_or(ApiError::MalformedRequest))
+        .map(|text| analytics::decode_cursor(text).ok_or(ApiError::MalformedQuery))
         .transpose()?;
     let limit = page_limit(parameters.one("limit")?)?;
     let filters = filters(&state, &ctx, dashboard, &parameters)?;
     // Refused here, a request that the fixed sets cannot answer never waits at the gate.
     analytics::check_drilldown(dashboard, &widget, &bar, measure, filters.job)
-        .map_err(|_| ApiError::MalformedRequest)?;
+        .map_err(|_| ApiError::MalformedQuery)?;
     let admission = admit(&state, ctx.organization_id, filters.dashboard).await?;
 
     let mut snapshot = ctx

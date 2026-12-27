@@ -9,6 +9,7 @@
 use std::fmt;
 use std::sync::Arc;
 
+use crate::error::Query;
 use ats_core::auth::link_token::LinkToken;
 use ats_core::auth::validate::normalize_slug;
 use ats_core::candidates::identity::{ProofKind, normalize_phone};
@@ -21,7 +22,7 @@ use ats_core::identity::verify::{self, Opened, Verified};
 use ats_core::portal::PortalAccess;
 use ats_core::portal::overview;
 use ats_core::privacy::audit::TraceId;
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::header::{CACHE_CONTROL, SET_COOKIE};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};

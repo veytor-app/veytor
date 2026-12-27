@@ -522,17 +522,17 @@ pub async fn list_webhook_deliveries(
 ) -> Result<Json<WebhookDeliveryList>, ApiError> {
     manager(&ctx)?;
     let id = endpoint_id(&raw)?;
-    let Query(query) = query.map_err(|_| ApiError::MalformedRequest)?;
+    let Query(query) = query.map_err(|_| ApiError::MalformedQuery)?;
     let status = query.status.as_deref();
     if status
         .is_some_and(|status| !["pending", "succeeded", "failed", "cancelled"].contains(&status))
     {
-        return Err(ApiError::MalformedRequest);
+        return Err(ApiError::MalformedQuery);
     }
     let before = query
         .cursor
         .as_deref()
-        .map(|text| decode_cursor(text).ok_or(ApiError::MalformedRequest))
+        .map(|text| decode_cursor(text).ok_or(ApiError::MalformedQuery))
         .transpose()?;
     let mut tx = ctx.tenant_tx().await?;
     let mut rows = endpoints::deliveries(&mut tx, id, status, before, PAGE + 1)

@@ -130,15 +130,15 @@ pub async fn list_referral_links(
     query: Result<Query<ReferralLinkQuery>, QueryRejection>,
 ) -> Result<Json<ReferralLinkList>, ApiError> {
     let user = referrer(&scope)?;
-    let Query(query) = query.map_err(|_| ApiError::MalformedRequest)?;
+    let Query(query) = query.map_err(|_| ApiError::MalformedQuery)?;
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
     if !(1..=MAX_LIMIT).contains(&limit) {
-        return Err(ApiError::MalformedRequest);
+        return Err(ApiError::MalformedQuery);
     }
     let after = query
         .cursor
         .as_deref()
-        .map(|text| ListCursor::decode(text).ok_or(ApiError::MalformedRequest))
+        .map(|text| ListCursor::decode(text).ok_or(ApiError::MalformedQuery))
         .transpose()?;
     let mut tx = scope.ctx.tenant_read_snapshot().await?;
     let links = referrals::list(&mut tx, scope.business_unit.id, user, after, limit).await?;

@@ -78,7 +78,7 @@ fn scorecard_error(error: ScorecardError, state: &AppState) -> ApiError {
         ScorecardError::Anonymized => ApiError::CandidateAnonymized,
         ScorecardError::Conflict(detail) => ApiError::PipelineConflict { detail },
         ScorecardError::JobState(status) => ApiError::JobTransitionConflict { status },
-        ScorecardError::MalformedCursor => ApiError::MalformedRequest,
+        ScorecardError::MalformedCursor => ApiError::MalformedQuery,
         ScorecardError::Invalid(issues) => ApiError::Validation(
             issues
                 .into_iter()
@@ -334,7 +334,7 @@ pub async fn list_scorecard_requests(
     scope
         .ctx
         .require_in(unit, UnitPermission::InterviewsFeedbackWrite)?;
-    let Query(query) = query.map_err(|_| ApiError::MalformedRequest)?;
+    let Query(query) = query.map_err(|_| ApiError::MalformedQuery)?;
     let mut tx = scope.ctx.tenant_read_snapshot().await?;
     let mut page = scorecards::list_requests(
         &mut tx,

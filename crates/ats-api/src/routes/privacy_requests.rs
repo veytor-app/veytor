@@ -260,12 +260,12 @@ impl UnitFilters {
             status: self
                 .status
                 .as_deref()
-                .map(|status| RequestStatus::parse(status).ok_or(ApiError::MalformedRequest))
+                .map(|status| RequestStatus::parse(status).ok_or(ApiError::MalformedQuery))
                 .transpose()?,
             kind: self
                 .kind
                 .as_deref()
-                .map(|kind| RequestKind::parse(kind).ok_or(ApiError::MalformedRequest))
+                .map(|kind| RequestKind::parse(kind).ok_or(ApiError::MalformedQuery))
                 .transpose()?,
             ..Default::default()
         })
@@ -641,7 +641,7 @@ pub async fn list_unit_requests(
     scope
         .ctx
         .require_in(scope.business_unit.id, UnitPermission::CandidatesManage)?;
-    let Query(query) = query.map_err(|_| ApiError::MalformedRequest)?;
+    let Query(query) = query.map_err(|_| ApiError::MalformedQuery)?;
     let mut filter = query.filter()?;
     filter.unit = Some(scope.business_unit.id);
     Ok(no_store(
@@ -674,7 +674,7 @@ pub async fn list_requests(
     query: Result<Query<RegisterFilters>, QueryRejection>,
 ) -> Result<impl IntoResponse, ApiError> {
     ctx.require(OrgPermission::PrivacyRead)?;
-    let Query(query) = query.map_err(|_| ApiError::MalformedRequest)?;
+    let Query(query) = query.map_err(|_| ApiError::MalformedQuery)?;
     let mut filter = query.filters.filter()?;
     filter.unit = query.business_unit_id.map(BusinessUnitId::from_uuid);
     filter.overdue = query.overdue;

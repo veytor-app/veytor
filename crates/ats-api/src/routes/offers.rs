@@ -729,16 +729,16 @@ pub async fn list_offers(
 ) -> Result<Json<OfferPage>, ApiError> {
     let unit = scope.business_unit.id;
     scope.ctx.require_in(unit, UnitPermission::OffersRead)?;
-    let Query(filters) = filters.map_err(|_| ApiError::MalformedRequest)?;
+    let Query(filters) = filters.map_err(|_| ApiError::MalformedQuery)?;
     let job: Option<JobId> = filters.job_id.as_deref().map(job_id).transpose()?;
     let after = filters
         .cursor
         .as_deref()
-        .map(|cursor| offers::parse_cursor(cursor).ok_or(ApiError::MalformedRequest))
+        .map(|cursor| offers::parse_cursor(cursor).ok_or(ApiError::MalformedQuery))
         .transpose()?;
     let limit = filters.limit.unwrap_or(DEFAULT_LIMIT);
     if !(1..=MAX_LIMIT).contains(&limit) {
-        return Err(ApiError::MalformedRequest);
+        return Err(ApiError::MalformedQuery);
     }
     let mut tx = scope.ctx.tenant_read_snapshot().await?;
     let page = offers::list(
@@ -1018,11 +1018,11 @@ pub async fn list_my_offer_approvals(
     filters: Result<Query<MyOfferApprovalFilters>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<OfferPage>, ApiError> {
     let user = decider(&ctx)?;
-    let Query(filters) = filters.map_err(|_| ApiError::MalformedRequest)?;
+    let Query(filters) = filters.map_err(|_| ApiError::MalformedQuery)?;
     let after = filters
         .cursor
         .as_deref()
-        .map(|cursor| offers::parse_cursor(cursor).ok_or(ApiError::MalformedRequest))
+        .map(|cursor| offers::parse_cursor(cursor).ok_or(ApiError::MalformedQuery))
         .transpose()?;
     let mut tx = ctx.tenant_read_snapshot().await?;
     // The permissions of this request: a lowered role or a removed membership hides the offer,

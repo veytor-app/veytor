@@ -19,6 +19,7 @@ use std::fmt;
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::error::Query;
 use ats_core::auth::permissions::UnitPermission;
 use ats_core::candidates::identity::KeyKind;
 use ats_core::candidates::preferences;
@@ -39,7 +40,7 @@ use ats_core::privacy::notice::{self, AuditContext as NoticeAudit, NoticeStatus,
 use ats_core::repo;
 use ats_core::repo::candidates::{Candidate, CreatedBy, KeyHolder, WriteError};
 use ats_core::tenancy::TenantTx;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
@@ -1172,12 +1173,12 @@ pub async fn list_candidates(
         .require_in(scope.business_unit.id, UnitPermission::CandidatesRead)?;
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
     if !(1..=MAX_LIMIT).contains(&limit) {
-        return Err(ApiError::MalformedRequest);
+        return Err(ApiError::MalformedQuery);
     }
     let after = query
         .cursor
         .as_deref()
-        .map(|text| ListCursor::decode(text).ok_or(ApiError::MalformedRequest))
+        .map(|text| ListCursor::decode(text).ok_or(ApiError::MalformedQuery))
         .transpose()?;
     let mut tx = scope.ctx.tenant_tx().await?;
     // One more than the page, to know whether another page follows.

@@ -18,6 +18,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::error::Query;
 use ats_core::auth::link_token::LinkToken;
 use ats_core::auth::validate;
 use ats_core::country_packs::{NoticeKind, NoticeLocale, Purpose};
@@ -34,7 +35,7 @@ use ats_core::portal::throttle::PortalLinkThrottle;
 use ats_core::portal::{message_domain, open_path};
 use ats_core::privacy::audit::TraceId;
 use ats_core::privacy::consents::{ConsentState, ConsentStatus};
-use axum::extract::{FromRequestParts, Path, Query, State};
+use axum::extract::{FromRequestParts, Path, State};
 use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, SET_COOKIE};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
@@ -1011,12 +1012,12 @@ pub async fn list_portal_ai_evaluations(
     ctx.require_link_session()?;
     let limit = query.limit.unwrap_or(overview::LATEST_EVALUATIONS);
     if !(1..=MAX_EVALUATIONS).contains(&limit) {
-        return Err(ApiError::MalformedRequest);
+        return Err(ApiError::MalformedQuery);
     }
     let after = query
         .cursor
         .as_deref()
-        .map(|text| EvaluationCursor::decode(text).ok_or(ApiError::MalformedRequest))
+        .map(|text| EvaluationCursor::decode(text).ok_or(ApiError::MalformedQuery))
         .transpose()?;
     let mut tx = ctx.tenant_tx(PortalAccess::Read).await?;
     let now = state.clock.now();

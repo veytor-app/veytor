@@ -10,6 +10,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::error::Query;
 use ats_core::auth::access_version::access_version;
 use ats_core::auth::mcp_keys;
 use ats_core::auth::permissions::{BusinessUnitRole, OrgPermission};
@@ -23,7 +24,7 @@ use ats_core::privacy::audit::{self, TraceId};
 use ats_core::repo;
 use ats_core::repo::users::User;
 use ats_core::tenancy::TenantTx;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};

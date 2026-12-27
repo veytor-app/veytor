@@ -276,6 +276,11 @@ proxy rule, check `/healthz` and `/readyz` as in
 Jobs that need an outside service now fail or wait. A resume parse that is tried while the
 connections are blocked can end as failed; staff then start a new parse.
 
+The live updates of the pipeline board compare transaction numbers of the PostgreSQL server. When
+the server starts, and every minute after, Veytor drops the stored ones that are ahead of this
+server's numbers and logs one warning with their counts. Boards that were open reload once. These
+rows are only notices for open boards: no move and no candidate data is lost.
+
 ### 5. Repeat the erasures and withdrawals
 
 Take your newest `.csv` file **that was made from the old installation**, not one made after the

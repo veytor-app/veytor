@@ -274,15 +274,14 @@ pub async fn list_public_jobs(
     filters: Result<Query<CareerSiteJobFilters>, QueryRejection>,
 ) -> Result<Response, PublicRouteError> {
     let Path(slug) = slug.map_err(|_| PublicRouteError::NotFound)?;
-    let Query(query) = query.map_err(|_| PublicRouteError::Other(ApiError::MalformedRequest))?;
-    let Query(filters) =
-        filters.map_err(|_| PublicRouteError::Other(ApiError::MalformedRequest))?;
+    let Query(query) = query.map_err(|_| PublicRouteError::Other(ApiError::MalformedQuery))?;
+    let Query(filters) = filters.map_err(|_| PublicRouteError::Other(ApiError::MalformedQuery))?;
     if [&filters.country_code, &filters.department]
         .into_iter()
         .flatten()
         .any(|value| drafts::has_control_characters(value, false))
     {
-        return Err(PublicRouteError::Other(ApiError::MalformedRequest));
+        return Err(PublicRouteError::Other(ApiError::MalformedQuery));
     }
     let filters = JobFilters {
         career_site: filters.career_site,
@@ -291,12 +290,12 @@ pub async fn list_public_jobs(
     };
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
     if !(1..=MAX_LIMIT).contains(&limit) {
-        return Err(PublicRouteError::Other(ApiError::MalformedRequest));
+        return Err(PublicRouteError::Other(ApiError::MalformedQuery));
     }
     let after = query
         .cursor
         .as_deref()
-        .map(|text| ListCursor::decode(text).ok_or(ApiError::MalformedRequest))
+        .map(|text| ListCursor::decode(text).ok_or(ApiError::MalformedQuery))
         .transpose()
         .map_err(PublicRouteError::Other)?;
     let list = public::list_open(&state.pool, &slug, Page { after, limit }, &filters).await?;
@@ -365,7 +364,7 @@ pub async fn get_job_feed(
     query: Result<Query<FeedQuery>, QueryRejection>,
 ) -> Result<Response, PublicRouteError> {
     let Path(slug) = slug.map_err(|_| PublicRouteError::NotFound)?;
-    let Query(query) = query.map_err(|_| PublicRouteError::Other(ApiError::MalformedRequest))?;
+    let Query(query) = query.map_err(|_| PublicRouteError::Other(ApiError::MalformedQuery))?;
     let found = public::feed(&state.pool, &slug, query.career_site.as_deref()).await?;
     let origin = state.auth.public_origin.as_deref().ok_or_else(|| {
         PublicRouteError::Other(ApiError::service_unavailable(

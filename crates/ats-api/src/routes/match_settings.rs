@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use crate::error::Query;
 use ats_core::ai::EmbeddingSupport;
 use ats_core::ai::LlmError;
 use ats_core::auth::permissions::UnitPermission;
@@ -18,7 +19,7 @@ use ats_core::fit::{MatchSettings, MatchWeights, SeniorityLevel};
 use ats_core::messaging::guard::{self, Caller, GuardError};
 use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, Subject, TraceId};
 use ats_core::repo;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::{Extension, Json};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -281,7 +282,7 @@ pub struct RankingParams {
 fn ranking_query(params: &RankingParams) -> Result<RankingQuery, ApiError> {
     let id = |text: &Option<String>| {
         text.as_deref()
-            .map(|text| Uuid::parse_str(text).map_err(|_| ApiError::MalformedRequest))
+            .map(|text| Uuid::parse_str(text).map_err(|_| ApiError::MalformedQuery))
             .transpose()
     };
     let weights = params
@@ -320,7 +321,7 @@ fn ranking_query(params: &RankingParams) -> Result<RankingQuery, ApiError> {
         cursor: params
             .cursor
             .as_deref()
-            .map(|text| RankCursor::decode(text).ok_or(ApiError::MalformedRequest))
+            .map(|text| RankCursor::decode(text).ok_or(ApiError::MalformedQuery))
             .transpose()?,
         not_scored_cursor: id(&params.not_scored_cursor)?,
         limit,
