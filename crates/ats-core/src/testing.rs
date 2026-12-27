@@ -2,6 +2,7 @@
 //! test bucket. Enabled with the `test-support` feature.
 
 pub mod ai_feature;
+pub mod calendar_sync;
 pub mod compliance;
 pub mod erasure;
 pub mod fake_calendar;

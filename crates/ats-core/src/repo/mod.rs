@@ -16,6 +16,7 @@ pub mod api_keys;
 pub mod applications;
 pub mod audit_logs;
 pub mod authorization;
+pub mod booking;
 pub mod business_units;
 pub(crate) mod candidate_data;
 pub mod candidates;
