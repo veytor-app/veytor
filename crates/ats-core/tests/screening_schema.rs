@@ -6,6 +6,7 @@ use ats_core::db;
 use ats_core::ids::{BusinessUnitId, OrganizationId};
 use ats_core::testing::{self, TestDatabase};
 use sqlx::PgPool;
+use sqlx::migrate::Migrator;
 use uuid::Uuid;
 
 struct Tenant {
@@ -229,4 +230,50 @@ async fn the_ledger_takes_a_screening_row_only_with_our_own_message_id() {
     run(&pool, &t, &row("portal", "'a@example.test'"), id(), id())
         .await
         .unwrap();
+}
+
+/// The role of the reply to a voice note joins a database that already holds messages.
+#[tokio::test]
+async fn the_request_for_text_role_is_added_over_stored_messages() {
+    let database = TestDatabase::create().await;
+    let pool = db::connect(&database.settings()).await.unwrap();
+    let earlier = db::MIGRATOR
+        .iter()
+        .filter(|migration| migration.version < 20_261_231_002_800)
+        .cloned()
+        .collect::<Vec<_>>();
+    Migrator {
+        migrations: earlier.into(),
+        ..Migrator::DEFAULT
+    }
+    .run(&pool)
+    .await
+    .unwrap();
+    let t = tenant(&pool, "screening-upgrade").await;
+    let session = Uuid::new_v4();
+    run(&pool, &t, SESSION, session, Uuid::nil()).await.unwrap();
+    run(&pool, &t, MESSAGE, Uuid::new_v4(), session)
+        .await
+        .unwrap();
+    run(&pool, &t, PROMPT, Uuid::new_v4(), session)
+        .await
+        .unwrap();
+    let request = PROMPT.replace("'question'", "'text_only'");
+    assert_eq!(
+        run(&pool, &t, &request, Uuid::new_v4(), session).await,
+        Err("23514".to_owned())
+    );
+
+    db::migrate(&pool).await.unwrap();
+
+    run(&pool, &t, &request, Uuid::new_v4(), session)
+        .await
+        .unwrap();
+    let inbound = MESSAGE
+        .replace("'answer'", "'text_only'")
+        .replace("'cd'", "'ef'");
+    assert_eq!(
+        run(&pool, &t, &inbound, Uuid::new_v4(), session).await,
+        Err("23514".to_owned())
+    );
 }

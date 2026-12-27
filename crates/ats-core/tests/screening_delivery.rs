@@ -143,6 +143,17 @@ impl World {
         button: Option<Digit>,
         context: Option<&str>,
     ) -> Received {
+        let content = Content::Text(Secret::new(text.to_owned()));
+        self.arrive(id, content, button, context).await
+    }
+
+    async fn arrive(
+        &self,
+        id: &str,
+        content: Content,
+        button: Option<Digit>,
+        context: Option<&str>,
+    ) -> Received {
         let account = Account {
             id: ats_core::ids::ChannelAccountId::from_uuid(
                 self.fixture
@@ -163,7 +174,7 @@ impl World {
                 provider_message_id: Secret::new(id.to_owned()),
                 received_at: now,
                 precision: Duration::from_secs(1),
-                content: Content::Text(Secret::new(text.to_owned())),
+                content,
                 context_id: context.map(|id| Secret::new(id.to_owned())),
                 button_payload: button
                     .map(|digit| self.fixture.page_key.choice_payload(self.session, digit)),
@@ -497,6 +508,36 @@ async fn a_closed_window_sends_a_resume_template_instead() {
         &sends.last().unwrap().body,
         RecordedBody::Template { name, buttons, .. } if name == "resume" && buttons.is_empty()
     ));
+}
+
+#[tokio::test]
+async fn a_request_for_text_that_misses_the_window_is_skipped_without_a_resume() {
+    let world = World::start(ChannelKind::Whatsapp).await;
+    world.choose().await;
+    let question = world.newest("question").await;
+    assert_eq!(world.deliver(question).await, Outcome::Sent);
+    world
+        .arrive("wamid.voice", Content::Audio, None, None)
+        .await;
+    world
+        .fixture
+        .run("UPDATE messaging_sessions SET last_inbound_at = now() - interval '24 hours'")
+        .await;
+
+    let request = world.newest("text_only").await;
+    assert_eq!(world.deliver(request).await, Outcome::Skipped);
+
+    assert_eq!(world.message(request).await, "skipped:window_closed:0");
+    assert_eq!(
+        world
+            .fixture
+            .count(
+                "SELECT count(*) FROM messaging_messages m, messaging_sessions s
+                 WHERE m.role = 'resume' OR s.resume_pending"
+            )
+            .await,
+        0
+    );
 }
 
 #[tokio::test]

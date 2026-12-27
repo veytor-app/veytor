@@ -8831,6 +8831,11 @@ export interface components {
             outcome_code?: string | null;
             /** Format: uuid */
             question_id?: string | null;
+            /**
+             * @description Outbound: `opening`, `question`, `follow_up`, `resume`, `closing`, `opt_out_ack`,
+             *     `consent_ack`, `text_only`. Inbound: `choice`, `answer`, `follow_up_answer`,
+             *     `resume_reply`, `opt_out`, `ignored`.
+             */
             role: string;
             sender_unverified: boolean;
             template?: {

@@ -259,6 +259,25 @@ pub fn floor(at: Timestamp, precision: Duration) -> Timestamp {
     Timestamp::from_microsecond(micros - micros.rem_euclid(step)).unwrap_or(at)
 }
 
+/// Whether a voice note gets the reply that asks for text (spec §6.1): the session is in the
+/// choice or in the questions, its prompt is sent, the reply deadline has not passed, and the
+/// note can have been recorded after the opening.
+pub fn asks_for_text(
+    session: &SessionView,
+    received_at: Timestamp,
+    precision: Duration,
+    now: Timestamp,
+) -> bool {
+    matches!(
+        session.status,
+        SessionStatus::AwaitingConsent | SessionStatus::InQuestionLoop
+    ) && session.prompt.sent
+        && !session.reply_due_at.is_some_and(|due| now >= due)
+        && session
+            .opening_first_claimed_at
+            .is_some_and(|claimed| received_at >= floor(claimed, precision))
+}
+
 /// Decides what an inbound message is (spec §6.1, ADR 0018 A3). `now` is the database clock.
 pub fn decide(session: &SessionView, message: &Inbound, now: Timestamp) -> Decision {
     const IGNORED: Decision = Decision::Ignore { reprompt: false };

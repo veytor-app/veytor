@@ -194,8 +194,10 @@ async fn claim(
     let acknowledgement = row.role == "opt_out_ack" && held.status == SessionStatus::OptedOut;
     let owed =
         acknowledgement || (row.role == "closing" && held.status == SessionStatus::Completed);
-    let overdue = matches!(row.role.as_str(), "question" | "follow_up" | "resume")
-        && held.row.reply_due_at.is_some_and(|due| now >= due);
+    let overdue = matches!(
+        row.role.as_str(),
+        "question" | "follow_up" | "resume" | "text_only"
+    ) && held.row.reply_due_at.is_some_and(|due| now >= due);
     let skip = if held.anonymized || facts.recipient_address.is_none() {
         Some("candidate_erased")
     } else if (!held.status.is_open() && !owed) || overdue {
@@ -273,7 +275,10 @@ async fn claim(
             None,
         )
         .await?;
-        resume(tx, settings, &held, account.as_ref(), now).await?;
+        // A late request for text has nothing to resume: the prompt it follows was sent.
+        if row.role != "text_only" {
+            resume(tx, settings, &held, account.as_ref(), now).await?;
+        }
         // Without a reminder to replace it, the question still goes its own way.
         release_question(tx, settings, &held, &row.role).await?;
         return done(Outcome::Skipped);

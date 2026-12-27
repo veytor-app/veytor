@@ -148,6 +148,9 @@ pub struct ScreeningTimelineEntry {
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
     pub direction: String,
+    /// Outbound: `opening`, `question`, `follow_up`, `resume`, `closing`, `opt_out_ack`,
+    /// `consent_ack`, `text_only`. Inbound: `choice`, `answer`, `follow_up_answer`,
+    /// `resume_reply`, `opt_out`, `ignored`.
     pub role: String,
     pub turn: i32,
     #[schema(value_type = Option<String>, format = "uuid")]

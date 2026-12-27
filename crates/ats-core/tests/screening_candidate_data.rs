@@ -3,6 +3,7 @@
 
 use ats_core::db;
 use ats_core::ids::OrganizationId;
+use ats_core::messaging::view;
 use ats_core::privacy::ExportAudience;
 use ats_core::privacy::registry::{CandidateRef, CurrentKeys, PROVIDERS};
 use ats_core::testing::{self, TestDatabase, pipeline::insert_application};
@@ -120,6 +121,43 @@ async fn export_lists_sessions_and_erasure_removes_their_content() {
         tx.commit().await.unwrap();
     }
 
+    // A stop and its confirmation share their turn and time, and their IDs are random.
+    let mut tx = begin(&pool, org).await;
+    sqlx::query(
+        "INSERT INTO messaging_messages
+            (id, organization_id, business_unit_id, session_id, candidate_id, channel,
+             direction, role, turn, content_kind, body, delivery_status, received_at,
+             created_at, updated_at)
+         SELECT gen_random_uuid(), $1, $2, $3, $4, 'email', direction, role, turn, 'text',
+             'open-stop-canary', status, CASE WHEN direction = 'inbound' THEN at END, at, at
+         FROM generate_series(2, 41) AS turn,
+             (VALUES ('outbound', 'opt_out_ack', 'sent'), ('inbound', 'opt_out', NULL))
+                 AS pair (direction, role, status),
+             (VALUES ('2026-01-02T00:03:00Z'::timestamptz)) AS clock (at)",
+    )
+    .bind(org.as_uuid())
+    .bind(unit.as_uuid())
+    .bind(open)
+    .bind(candidate.as_uuid())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let stops = ["opt_out", "opt_out_ack"].repeat(40);
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let timeline = view::session(&mut tx, unit, open, true)
+        .await
+        .unwrap()
+        .unwrap()
+        .timeline;
+    drop(tx);
+    let listed: Vec<&str> = timeline
+        .iter()
+        .filter(|entry| entry.turn > 1)
+        .map(|entry| entry.role.as_str())
+        .collect();
+    assert_eq!(listed, stops);
+
     let provider = PROVIDERS
         .iter()
         .find(|provider| provider.tables().contains(&"messaging_sessions"))
@@ -155,6 +193,14 @@ async fn export_lists_sessions_and_erasure_removes_their_content() {
     drop(tx);
     let screenings = section["screenings"].as_array().unwrap();
     assert_eq!(screenings.len(), 2);
+    let exported: Vec<&str> = screenings
+        .iter()
+        .filter_map(|entry| entry["messages"].as_array())
+        .flatten()
+        .filter(|message| message["turn"].as_i64() > Some(1))
+        .filter_map(|message| message["role"].as_str())
+        .collect();
+    assert_eq!(exported, stops);
     let text = serde_json::to_string(screenings).unwrap();
     for canary in ["open-answer", "open-greeting", "open-template"] {
         assert!(text.contains(canary), "{canary} is missing: {text}");

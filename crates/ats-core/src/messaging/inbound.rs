@@ -255,6 +255,12 @@ pub async fn receive(
         progress.ended_at = Some(now);
     }
     apply(tx, services, &held, decision, message, progress, now).await?;
+    if matches!(event.content, Content::Audio)
+        && held.channel == ChannelKind::Whatsapp
+        && session::asks_for_text(&view, event.received_at, event.precision, now)
+    {
+        ask_for_text(tx, services, &held, &address_hash, now).await?;
+    }
     let candidate = repo::candidates::get_for_update(tx, held.unit, held.candidate)
         .await?
         .ok_or_else(|| invalid("candidate"))?;
@@ -730,6 +736,43 @@ async fn write(
     )
     .await?;
     Ok(id)
+}
+
+/// Answers a voice note with the pack's request for text, at most once per turn: the session
+/// lock the caller holds decides it. A suppressed number and a candidate with a scheduled erasure
+/// get nothing. The message is no prompt, so nothing of the session moves.
+async fn ask_for_text(
+    tx: &mut TenantTx,
+    services: &Services<'_>,
+    held: &Held,
+    address_hash: &[u8; 32],
+    now: Timestamp,
+) -> Result<(), DbError> {
+    if sessions::asked_for_text(tx, held.unit, held.id, held.turn).await?
+        || repo::privacy_requests::erasure_scheduled(tx, held.unit, held.candidate).await?
+    {
+        return Ok(());
+    }
+    sessions::lock_address(tx, address_hash).await?;
+    if sessions::suppression(tx, held.channel, address_hash)
+        .await?
+        .is_some()
+    {
+        return Ok(());
+    }
+    let kind = if held.status == SessionStatus::AwaitingConsent {
+        MessageKind::TextOnlyChoice
+    } else {
+        MessageKind::TextOnly
+    };
+    let body = message_text(held, kind)?;
+    let message = Outgoing {
+        role: "text_only",
+        turn: held.turn,
+        question_id: None,
+        body: &body,
+    };
+    send(tx, services, held, message, now).await
 }
 
 /// The stop of spec §6.1: the address is suppressed, nothing pending is sent, and the channels

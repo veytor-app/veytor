@@ -234,6 +234,26 @@ static MESSAGES: MessageFiles = MessageFiles {
             include_str!("messaging/closing.pt-BR.txt"),
         ),
         (
+            MessageKind::TextOnly,
+            NoticeLocale::EnUs,
+            include_str!("messaging/text_only.en-US.txt"),
+        ),
+        (
+            MessageKind::TextOnly,
+            NoticeLocale::PtBr,
+            include_str!("messaging/text_only.pt-BR.txt"),
+        ),
+        (
+            MessageKind::TextOnlyChoice,
+            NoticeLocale::EnUs,
+            include_str!("messaging/text_only_choice.en-US.txt"),
+        ),
+        (
+            MessageKind::TextOnlyChoice,
+            NoticeLocale::PtBr,
+            include_str!("messaging/text_only_choice.pt-BR.txt"),
+        ),
+        (
             MessageKind::Resume,
             NoticeLocale::EnUs,
             include_str!("messaging/resume.en-US.txt"),

@@ -78,7 +78,7 @@ JOIN messaging_sessions s ON (s.organization_id, s.business_unit_id, s.id) =
     (m.organization_id, m.business_unit_id, m.session_id)
 WHERE /*tenant*/m.organization_id = $1 AND m.business_unit_id = $2 AND m.candidate_id = $3
     AND s.recipient_unverified_at IS NULL
-ORDER BY m.session_id, m.turn, m.created_at, m.id";
+ORDER BY m.session_id, m.turn, m.created_at, m.direction, m.id";
     Ok(sqlx::query_as(&tenant_sql(MESSAGES))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
@@ -481,6 +481,25 @@ ORDER BY turn, created_at, id";
         .bind(unit.as_uuid())
         .bind(session)
         .fetch_all(tx.conn())
+        .await?)
+}
+
+/// Whether `turn` already has its reply to a voice note.
+pub(crate) async fn asked_for_text(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    session: Uuid,
+    turn: i32,
+) -> Result<bool, DbError> {
+    const ASKED: &str = "SELECT EXISTS (SELECT 1 FROM messaging_messages
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND session_id = $3
+    AND turn = $4 AND direction = 'outbound' AND role = 'text_only')";
+    Ok(sqlx::query_scalar(&tenant_sql(ASKED))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(session)
+        .bind(turn)
+        .fetch_one(tx.conn())
         .await?)
 }
 
@@ -1594,7 +1613,7 @@ pub(crate) async fn timeline(
     (extract(epoch FROM coalesce(received_at, created_at)) * 1000000)::bigint AS at_micros
 FROM messaging_messages
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND session_id = $3
-ORDER BY turn, created_at, id";
+ORDER BY turn, created_at, direction, id";
     Ok(sqlx::query_as(&tenant_sql(TIMELINE))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())

@@ -30,6 +30,11 @@ pub enum MessageKind {
     /// The default probe when staff wrote none.
     FollowUp,
     Closing,
+    /// Answers a voice note during the questions: it asks for a typed answer.
+    TextOnly,
+    /// Answers a voice note before the choice: it asks for a tap on a button of the opening, and
+    /// reads as no way to consent.
+    TextOnlyChoice,
     /// Confirms a stop request, on the channels where the provider sends none.
     OptOutAck,
     /// Sent after a window closed, to continue.
@@ -40,7 +45,7 @@ pub enum MessageKind {
 }
 
 impl MessageKind {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::Opening,
         Self::OpeningSms,
         Self::Prompt,
@@ -48,6 +53,8 @@ impl MessageKind {
         Self::ConsentAckUnverifiedNumber,
         Self::FollowUp,
         Self::Closing,
+        Self::TextOnly,
+        Self::TextOnlyChoice,
         Self::OptOutAck,
         Self::Resume,
         Self::ContactAttestation,
@@ -63,6 +70,8 @@ impl MessageKind {
             Self::ConsentAckUnverifiedNumber => "consent_ack_unverified_number",
             Self::FollowUp => "follow_up",
             Self::Closing => "closing",
+            Self::TextOnly => "text_only",
+            Self::TextOnlyChoice => "text_only_choice",
             Self::OptOutAck => "opt_out_ack",
             Self::Resume => "resume",
             Self::ContactAttestation => "contact_attestation",

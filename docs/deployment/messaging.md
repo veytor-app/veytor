@@ -220,11 +220,12 @@ rm session.cookies
   opening, the session expires. You can also cancel it and start a new one.
 - **No answer is transcribed or scored.** The opening message says that AI may transcribe and score
   the answers. 1.0.0 does neither: people read the typed answers.
-- **A voice note is not an answer.** The opening message asks for text only. If a candidate sends a
-  voice note anyway, nothing answers it and it is not downloaded, so staff cannot hear it. The
-  session's `timeline` lists it with `content_kind` `audio` and the role `ignored`. Tell the
-  candidate, outside Veytor, to type the answer. A voice note does not extend the reply deadline:
-  without a typed answer the session expires with the reason `no_reply`.
+- **A voice note is not an answer.** The opening message asks for text only. A candidate who sends
+  a voice note anyway gets a short message, at most once per question, that asks for a typed answer;
+  before the choice, it asks for a tap on a button of the opening message. The voice note is not
+  downloaded, so staff cannot hear it. The session's `timeline` lists it with `content_kind` `audio`
+  and the role `ignored`, and the reply with the role `text_only`. A voice note does not extend the
+  reply deadline: without a typed answer the session expires with the reason `no_reply`.
 - **A `1` still has effects.** From an enrolled number it records both consents, AI evaluation and
   interview transcription. The AI evaluation consent is used at once for the candidate's resume:
   the parses that waited for it start, and so does the scoring. Know this before you start a

@@ -879,3 +879,218 @@ async fn a_start_and_an_answer_are_the_candidates_activity_and_audit_holds_no_co
         assert!(!audit.contains(content), "{content}: {audit}");
     }
 }
+
+/// The requests for text queued for voice notes, as `turn: body`, oldest turn first.
+const REQUESTS: &str = "SELECT coalesce(string_agg(turn || ': ' || body, E'\\n' ORDER BY turn), '')
+    FROM messaging_messages WHERE role = 'text_only' AND direction = 'outbound'
+    AND delivery_status = 'pending'";
+
+/// Everything a voice note must leave as it is.
+const UNMOVED: &str = "SELECT concat_ws(' ', status, turn, reply_due_at,
+    (SELECT count(*) FROM messaging_messages WHERE counted),
+    (SELECT count(*) FROM privacy_consents)) FROM messaging_sessions";
+
+fn pack_text(kind: MessageKind) -> &'static str {
+    CountryPackRegistry::for_country(CountryCode::parse("BR").unwrap())
+        .messaging_files()
+        .text(kind, NoticeLocale::EnUs)
+        .unwrap()
+}
+
+impl Conversation {
+    async fn voice(&self, id: &str, received: &str) -> Received {
+        self.receive_content(id, Content::Audio, received, None)
+            .await
+    }
+
+    /// A WhatsApp session in the question loop with its first question sent.
+    async fn asked() -> Self {
+        let conversation = Self::start(ChannelKind::Whatsapp, false).await;
+        conversation.sent(CLAIMED).await;
+        conversation
+            .receive("choice", "2", "2026-02-01T09:01:00Z", Some("opening-1"))
+            .await;
+        conversation.sent("2026-02-01T09:02:00Z").await;
+        conversation
+    }
+
+    async fn requests(&self) -> String {
+        self.fixture.text(REQUESTS).await
+    }
+}
+
+#[tokio::test]
+async fn a_voice_note_before_the_choice_asks_for_a_button_once_per_turn() {
+    let conversation = Conversation::start(ChannelKind::Whatsapp, false).await;
+    conversation.sent(CLAIMED).await;
+    let before = conversation.fixture.text(UNMOVED).await;
+
+    conversation.voice("v1", "2026-02-01T09:01:00Z").await;
+    assert_eq!(
+        conversation.voice("v1", "2026-02-01T09:01:00Z").await,
+        Received::Duplicate
+    );
+    conversation.voice("v2", "2026-02-01T09:01:10Z").await;
+
+    let text = pack_text(MessageKind::TextOnlyChoice);
+    assert_eq!(conversation.requests().await, format!("1: {text}"));
+    assert_eq!(conversation.fixture.text(UNMOVED).await, before);
+    assert_eq!(conversation.delivery.enqueued.lock().unwrap().len(), 2);
+
+    // The opening sent again starts a turn, which gets one request of its own.
+    conversation
+        .receive("yes", "yes", "2026-02-01T09:02:00Z", None)
+        .await;
+    conversation.sent("2026-02-01T09:03:00Z").await;
+    conversation.voice("v3", "2026-02-01T09:04:00Z").await;
+    conversation.voice("v4", "2026-02-01T09:04:10Z").await;
+    assert_eq!(
+        conversation
+            .count("SELECT count(*) FROM messaging_messages WHERE role = 'text_only'")
+            .await,
+        2
+    );
+}
+
+#[tokio::test]
+async fn a_voice_note_to_a_question_asks_for_text_and_the_typed_answer_counts() {
+    let conversation = Conversation::asked().await;
+    let before = conversation.fixture.text(UNMOVED).await;
+
+    conversation.voice("v1", "2026-02-01T09:03:00Z").await;
+    conversation.voice("v2", "2026-02-01T09:03:10Z").await;
+
+    let text = pack_text(MessageKind::TextOnly);
+    assert_eq!(conversation.requests().await, format!("2: {text}"));
+    assert_eq!(conversation.fixture.text(UNMOVED).await, before);
+
+    // A reply that quotes the request counts for the question, as one that quotes nothing.
+    conversation.sent("2026-02-01T09:03:20Z").await;
+    conversation
+        .receive(
+            "typed",
+            "Because",
+            "2026-02-01T09:04:00Z",
+            Some("text_only-2"),
+        )
+        .await;
+    assert_eq!(
+        conversation.inbound().await.last().unwrap(),
+        "answer 2 true false"
+    );
+    assert_eq!(conversation.turns.enqueued.lock().unwrap().len(), 1);
+
+    // The next turn gets one again.
+    conversation
+        .fixture
+        .run("UPDATE messaging_sessions SET turn = turn + 1")
+        .await;
+    conversation.voice("v3", "2026-02-01T09:05:00Z").await;
+    assert_eq!(conversation.requests().await, format!("3: {text}"));
+}
+
+/// A voice note to a sent question, after `change`, gets nothing back.
+async fn unanswered(change: &str) {
+    let conversation = Conversation::asked().await;
+    conversation.fixture.run(change).await;
+
+    conversation.voice("v1", "2026-02-01T09:03:00Z").await;
+
+    assert_eq!(conversation.requests().await, "", "{change}");
+}
+
+#[tokio::test]
+async fn a_voice_note_after_the_deadline_gets_nothing() {
+    unanswered("UPDATE messaging_sessions SET reply_due_at = '2026-02-01T09:02:59Z'").await;
+}
+
+#[tokio::test]
+async fn a_voice_note_to_an_ended_session_gets_nothing() {
+    unanswered("UPDATE messaging_sessions SET status = 'completed', ended_at = now()").await;
+}
+
+#[tokio::test]
+async fn a_voice_note_from_a_suppressed_number_gets_nothing() {
+    unanswered(
+        "INSERT INTO messaging_suppressions
+             (organization_id, channel, address_hash, source, created_at)
+         SELECT organization_id, channel, address_hash, 'keyword', now()
+         FROM messaging_sessions",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_voice_note_with_a_scheduled_erasure_gets_nothing() {
+    unanswered(SCHEDULE_ERASURE).await;
+}
+
+#[tokio::test]
+async fn a_voice_note_before_the_prompt_is_sent_and_other_kinds_get_nothing() {
+    let conversation = Conversation::start(ChannelKind::Whatsapp, false).await;
+    conversation.voice("early", "2026-02-01T09:00:10Z").await;
+    conversation.sent(CLAIMED).await;
+    conversation
+        .receive_content("image", Content::Other, "2026-02-01T09:01:00Z", None)
+        .await;
+    conversation
+        .receive("choice", "2", "2026-02-01T09:02:00Z", Some("opening-1"))
+        .await;
+    // The first question is still pending.
+    conversation.voice("pending", "2026-02-01T09:02:10Z").await;
+
+    assert_eq!(conversation.requests().await, "");
+}
+
+#[tokio::test]
+async fn two_voice_notes_at_once_queue_one_request() {
+    let conversation = Conversation::asked().await;
+    let keys = ats_core::testing::digest_keys();
+    let services = Services {
+        hash_key: &conversation.fixture.hash_key,
+        delivery: &conversation.delivery,
+        turns: &conversation.turns,
+        page_key: &conversation.fixture.page_key,
+        resumes: Hooks {
+            keys: &keys,
+            queue: &conversation.resumes,
+        },
+    };
+    let note = |id: &str| InboundEvent {
+        sender: Secret::new(PHONE.to_owned()),
+        provider_message_id: Secret::new(id.to_owned()),
+        received_at: at("2026-02-01T09:03:00Z"),
+        precision: Duration::from_secs(1),
+        content: Content::Audio,
+        context_id: None,
+        button_payload: None,
+    };
+    let pool = &conversation.fixture.pool;
+    let org = conversation.fixture.org;
+    let now = at("2026-02-01T09:03:00Z");
+
+    let mut first = tenant_tx(pool, org).await;
+    receive(&mut first, &services, conversation.account, note("v1"), now)
+        .await
+        .unwrap();
+    let holder = testing::backend_pid(&mut first).await;
+    let second = async {
+        let mut tx = tenant_tx(pool, org).await;
+        receive(&mut tx, &services, conversation.account, note("v2"), now)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    };
+    let release = async {
+        testing::until_someone_waits_on(pool, holder).await;
+        first.commit().await.unwrap();
+    };
+    tokio::join!(second, release);
+
+    assert_eq!(
+        conversation
+            .count("SELECT count(*) FROM messaging_messages WHERE role = 'text_only'")
+            .await,
+        1
+    );
+}
