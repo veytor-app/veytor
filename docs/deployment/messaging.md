@@ -211,6 +211,9 @@ rm session.cookies
 
 ## What to expect in 1.0.0
 
+- **The next message can be slow.** After an answer, Veytor waits at least
+  `SCREENING_TURN_DEBOUNCE_SECONDS` before the next question, or the closing message, and can take
+  up to about a minute more. Versions after 1.0.0 do not have this extra minute.
 - **A typed `1` or `2` is not taken.** The choice counts only when the candidate taps a button, or
   answers the opening message with WhatsApp's reply function. Otherwise Veytor sends the opening
   again, at most twice, and then nothing more. The session stays in `awaiting_consent`, and the
@@ -220,12 +223,14 @@ rm session.cookies
   opening, the session expires. You can also cancel it and start a new one.
 - **No answer is transcribed or scored.** The opening message says that AI may transcribe and score
   the answers. 1.0.0 does neither: people read the typed answers.
-- **A voice note is not an answer.** The opening message asks for text only. A candidate who sends
-  a voice note anyway gets a short message, at most once per question, that asks for a typed answer;
-  before the choice, it asks for a tap on a button of the opening message. The voice note is not
-  downloaded, so staff cannot hear it. The session's `timeline` lists it with `content_kind` `audio`
-  and the role `ignored`, and the reply with the role `text_only`. A voice note does not extend the
-  reply deadline: without a typed answer the session expires with the reason `no_reply`.
+- **A voice note is not an answer.** The opening message asks for text only. If a candidate sends a
+  voice note anyway, nothing answers it and it is not downloaded, so staff cannot hear it. The
+  session's `timeline` lists it with `content_kind` `audio` and the role `ignored`. Tell the
+  candidate, outside Veytor, to type the answer. A voice note does not extend the reply deadline:
+  without a typed answer the session expires with the reason `no_reply`. Versions after 1.0.0
+  reply with a short message, at most once per question, that asks for a typed answer, or, before
+  the choice, for a tap on a button of the opening message. The `timeline` lists that reply with
+  the role `text_only`.
 - **A `1` still has effects.** From an enrolled number it records both consents, AI evaluation and
   interview transcription. The AI evaluation consent is used at once for the candidate's resume:
   the parses that waited for it start, and so does the scoring. Know this before you start a
@@ -237,7 +242,7 @@ rm session.cookies
 | :--- | :--- |
 | `SCREENING_PAGE_TOKEN_KEY` | 32 random bytes in standard base64, for the candidate's screening link and the choice buttons. Without it, screening messaging is not configured. Changing it invalidates every link and button already sent: there is no previous-key setting, so change it only when no session is open, or expect candidates of open sessions to be unable to use them. |
 | `SCREENING_REPLY_DAYS` | Days a candidate has to reply before the session expires: 1 to 30, default 7. |
-| `SCREENING_TURN_DEBOUNCE_SECONDS` | Seconds Veytor waits at least for further messages of the same answer: 0 to 60, default 10. |
+| `SCREENING_TURN_DEBOUNCE_SECONDS` | Seconds Veytor waits at least for further messages of the same answer: 0 to 60, default 10. In 1.0.0 the next question can take [up to about a minute more](#what-to-expect-in-100). |
 | `WHATSAPP_GRAPH_BASE_URL` | The Graph API, default `https://graph.facebook.com/v21.0`. A version below `v21.0`, or plain HTTP to another machine, stops the server at startup. |
 | `WHATSAPP_MEDIA_HOSTS` | Comma-separated hosts that voice notes may be downloaded from, default `lookaside.fbsbx.com`. 1.0.0 downloads no voice note. The access token is sent only to these hosts and to the Graph API, only over HTTPS, and redirects are not followed. |
 
