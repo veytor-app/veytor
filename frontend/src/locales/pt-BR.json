@@ -4284,7 +4284,8 @@
         "matched": "Encontrado por",
         "reasons": "Motivos e avisos"
       },
-      "openCandidate": "Abrir candidato"
+      "openCandidate": "Abrir candidato",
+      "holderLine": "Linha {{line}} deste arquivo"
     },
     "skip": {
       "already_imported": "Já importada. Nada a fazer.",

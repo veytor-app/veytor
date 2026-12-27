@@ -71,7 +71,7 @@ const base: Schema["ImportBatch"] = {
   preview_revision: null,
   processed_rows: 0,
   purged_at: null,
-  row_count: 6,
+  row_count: 8,
   size_bytes: 412,
   status: "needs_mapping",
   suggested_mapping: { full_name: 0, email: 1, phone: 2, job: 3, stage: 4 },
@@ -79,11 +79,11 @@ const base: Schema["ImportBatch"] = {
 };
 
 const summary: Schema["ImportPreviewSummary"] = {
-  rows: 6,
+  rows: 8,
   create: 1,
   merge: 1,
   skip: 1,
-  error: 3,
+  error: 5,
   with_warnings: 1,
   candidates_to_create: 1,
   applications_to_create: 2,
@@ -149,6 +149,8 @@ export const previewRows: Schema["ImportRow"][] = [
   }),
   row(6, "error", { errors: [{ code: "candidate.phone_match_unconfirmed", candidate_id: ids.otherCandidate }] }),
   row(7, "error", { errors: [{ code: "last_activity_on.past_retention", field: "last_activity_on" }] }),
+  row(8, "error", { errors: [{ code: "candidate.key_held", conflicts: [{ key: "email", holder_line: 2 }] }] }),
+  row(9, "error", { errors: [{ code: "candidate.phone_match_unconfirmed", holder_line: 2 }] }),
 ];
 
 export type ImportFixture = {
