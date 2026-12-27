@@ -4381,6 +4381,172 @@
       "country_code_differs": "O país difere do salvo. O salvo é mantido.",
       "locale_differs": "O idioma difere do salvo. O salvo é mantido.",
       "stage_differs": "A candidatura está em outra etapa. Ela não é movida."
+    },
+    "title": "Importar candidatos",
+    "description": "Veja o que o arquivo faria antes de gravar qualquer coisa.",
+    "loading": "Carregando a importação",
+    "loadFailed": "Não foi possível carregar esta importação. Tente de novo.",
+    "retry": "Tentar de novo",
+    "fileId": "ID do arquivo",
+    "inspecting": "Lendo o seu arquivo",
+    "validating": "Verificando cada linha",
+    "stepper": {
+      "label": "Etapas da importação",
+      "upload": "Envio",
+      "columns": "Mapear colunas",
+      "values": "Mapear valores",
+      "preview": "Prévia",
+      "import": "Importação"
+    },
+    "upload": {
+      "description": "Envie um arquivo CSV ou JSON. Nada é gravado até você confirmar.",
+      "drop": "Solte o arquivo aqui",
+      "limits": "CSV ou JSON, até 25 MiB e 50.000 linhas.",
+      "choose": "Escolher arquivo",
+      "progress": "Enviando: {{percent}}%",
+      "wrongType": "Escolha um arquivo .csv ou .json.",
+      "tooLarge": "O arquivo tem mais de 25 MiB. Divida-o em arquivos menores e envie um de cada vez.",
+      "limit": "Esta unidade já tem 10 importações em andamento. Conclua ou cancele uma e envie de novo.",
+      "tooMany": "Muitos envios em pouco tempo. Aguarde alguns minutos e envie de novo.",
+      "storageUnavailable": "O armazenamento de arquivos está indisponível. Nada foi salvo. Tente mais tarde.",
+      "outcomeUnknown": "A conexão caiu, então o arquivo pode ter sido recebido. Envie de novo; uma importação sem uso expira em 14 dias.",
+      "failed": "Não foi possível enviar o arquivo. Tente de novo."
+    },
+    "ended": {
+      "failed": "Não foi possível importar este arquivo",
+      "cancelled": "Esta importação foi cancelada",
+      "expired": "Esta importação expirou",
+      "description": "O arquivo foi excluído. Envie-o de novo para importar.",
+      "again": "Enviar outro arquivo"
+    },
+    "cancel": {
+      "action": "Cancelar importação",
+      "title": "Cancelar esta importação?",
+      "description": "O arquivo e a prévia são excluídos. Nenhum candidato foi alterado.",
+      "keep": "Manter a importação",
+      "confirm": "Cancelar e excluir",
+      "failed": "Não foi possível cancelar. Confira o status e tente de novo."
+    },
+    "parser": {
+      "title": "Como o arquivo é lido",
+      "format": "Formato",
+      "encoding": "Codificação do texto",
+      "delimiter": "Separador",
+      "comma": "Vírgula",
+      "semicolon": "Ponto e vírgula",
+      "tab": "Tabulação",
+      "pipe": "Barra vertical",
+      "readAgain": "Ler o arquivo de novo"
+    },
+    "mapping": {
+      "column": "Coluna",
+      "samples": "Exemplos de valores",
+      "target": "Importar como",
+      "targetOf": "Importar a coluna {{column}} como",
+      "ignore": "Não importar",
+      "suggested": "Sugerido",
+      "continue": "Continuar para os valores",
+      "preview": "Ver prévia",
+      "back": "Voltar às colunas",
+      "conflict": "Esta importação mudou nesse meio-tempo. Confira o status e mapeie de novo.",
+      "unknown": "A resposta se perdeu, então o mapeamento pode ter sido salvo. Confira o status antes de tentar de novo.",
+      "failed": "Não foi possível salvar o mapeamento. Tente de novo."
+    },
+    "defaults": {
+      "title": "Valores para linhas sem valor próprio",
+      "unit": "Padrão da unidade de negócio",
+      "country": "País padrão",
+      "locale": "Idioma padrão",
+      "dateFormat": "Formato de data no arquivo",
+      "locales": {
+        "en-US": "Inglês (Estados Unidos)",
+        "pt-BR": "Português (Brasil)"
+      }
+    },
+    "targets": {
+      "full_name": "Nome completo",
+      "first_name": "Nome",
+      "last_name": "Sobrenome",
+      "email": "E-mail",
+      "phone": "Telefone",
+      "linkedin_url": "URL do LinkedIn",
+      "tax_id": "Documento fiscal",
+      "country_code": "País",
+      "locale": "Idioma",
+      "last_activity_on": "Data da última atividade",
+      "job": "Vaga",
+      "stage": "Etapa"
+    },
+    "keys": {
+      "email": "E-mail",
+      "phone": "Telefone",
+      "tax_id": "Documento fiscal",
+      "linkedin_url": "URL do LinkedIn"
+    },
+    "values": {
+      "loading": "Carregando os valores do arquivo",
+      "loadFailed": "Não foi possível carregar os valores. Tente de novo.",
+      "truncated": "Só os 500 valores mais frequentes aparecem. Linhas com outros valores são recusadas; divida o arquivo se precisar delas.",
+      "jobValue": "Vaga no arquivo",
+      "rows": "Linhas",
+      "job": "Vaga na Veytor",
+      "jobOf": "Vaga para {{value}}",
+      "unset": "Não escolhida (linhas recusadas)",
+      "without": "Importar sem candidatura",
+      "notOpen": "não está aberta",
+      "stagesOf": "Etapas de",
+      "stageValue": "Etapa no arquivo",
+      "stage": "Etapa na Veytor",
+      "stageOf": "Etapa para {{value}}"
+    },
+    "tiles": {
+      "create": "Novos candidatos",
+      "merge": "Mesclados",
+      "applications": "Novas candidaturas",
+      "keys": "Chaves de contato adicionadas",
+      "skip": "Ignorados",
+      "error": "Recusados",
+      "noticeEmail": "Avisos de privacidade por e-mail",
+      "noticePhone": "Avisos de privacidade por telefone",
+      "noticeNone": "Avisos de privacidade sem canal",
+      "keyChange": "Avisos de mudança de contato"
+    },
+    "preview": {
+      "filter": "Linhas por ação",
+      "tabs": {
+        "all": "Todas",
+        "create": "Novas",
+        "merge": "Mescladas",
+        "skip": "Ignoradas",
+        "error": "Recusadas"
+      },
+      "actions": {
+        "create": "Novo",
+        "merge": "Mesclar",
+        "skip": "Ignorar",
+        "error": "Recusada"
+      },
+      "warningsOnly": "Só linhas com avisos",
+      "editMapping": "Alterar mapeamento",
+      "download": "Baixar CSV de erros",
+      "downloadFailed": "Não foi possível baixar o CSV de erros. Tente de novo.",
+      "loading": "Carregando as linhas",
+      "loadFailed": "Não foi possível carregar as linhas. Tente de novo.",
+      "empty": "Nenhuma linha corresponde a este filtro.",
+      "table": "Linhas da prévia",
+      "columns": {
+        "line": "Linha",
+        "name": "Nome",
+        "keys": "Chaves de contato",
+        "action": "Ação",
+        "matched": "Encontrado por",
+        "reasons": "Motivos e avisos"
+      },
+      "openCandidate": "Abrir candidato"
+    },
+    "skip": {
+      "already_imported": "Já importada. Nada a fazer.",
+      "no_change": "O candidato já tem tudo desta linha. Nada a fazer."
     }
   }
 }
