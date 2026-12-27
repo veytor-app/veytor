@@ -101,7 +101,13 @@ async function expectRouteShell(app: AppDriver, route: RouteCase): Promise<void>
     await expect(emptyState).toHaveCount(1);
     await expect(emptyState.locator("svg")).toBeVisible();
     await expect(emptyState.getByRole("heading")).toHaveText(app.t(`${route.emptyPrefix}.empty.title`));
-    await expect(emptyState.getByText(app.t(`${route.emptyPrefix}.empty.descriptionManage`))).toBeVisible();
+    await expect(
+      emptyState.getByText(
+        app.t(
+          route.key === "interviews" ? "interviews.empty.description" : `${route.emptyPrefix}.empty.descriptionManage`,
+        ),
+      ),
+    ).toBeVisible();
   }
 
   await expect(page.getByTestId("breadcrumb")).toHaveText(
