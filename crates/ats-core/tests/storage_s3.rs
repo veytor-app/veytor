@@ -9,8 +9,7 @@ use std::time::Duration;
 
 use ats_core::ai::ManualClock;
 use ats_core::storage::{
-    ATTACHMENT, ContentKind, DEFAULT_MAX_OBJECT_BYTES, ObjectStore, S3ObjectStore, S3Settings,
-    StorageError,
+    ContentKind, DEFAULT_MAX_OBJECT_BYTES, ObjectStore, S3ObjectStore, S3Settings, StorageError,
 };
 use ats_core::testing::s3::S3TestPrefix;
 use jiff::Timestamp;
@@ -48,6 +47,17 @@ async fn fetch(url: &str) -> (u16, Option<String>, Option<String>, Vec<u8>) {
         disposition,
         response.bytes().await.unwrap().to_vec(),
     )
+}
+
+/// Literal values: a download is named after its content kind and nothing else (spec §5.5).
+fn expected_disposition(kind: ContentKind) -> &'static str {
+    match kind {
+        ContentKind::Pdf => r#"attachment; filename="document.pdf""#,
+        ContentKind::Docx => r#"attachment; filename="document.docx""#,
+        ContentKind::Png => r#"attachment; filename="document.png""#,
+        ContentKind::Jpeg => r#"attachment; filename="document.jpg""#,
+        ContentKind::Ogg => r#"attachment; filename="document.ogg""#,
+    }
 }
 
 #[tokio::test]
@@ -142,7 +152,11 @@ async fn ac9_put_head_get_and_a_signed_url_return_the_same_bytes() {
         let (status, content_type, disposition, body) = fetch(&signed.url).await;
         assert_eq!(status, 200, "{kind}");
         assert_eq!(content_type.as_deref(), Some(kind.media_type()), "{kind}");
-        assert_eq!(disposition.as_deref(), Some(ATTACHMENT), "{kind}");
+        assert_eq!(
+            disposition.as_deref(),
+            Some(expected_disposition(kind)),
+            "{kind}"
+        );
         assert_eq!(body, sample, "{kind}");
     }
 }

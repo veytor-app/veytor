@@ -9,7 +9,7 @@
 //! - **Metadata.** The canonical media type is the object's `Content-Type`, and the SHA-256
 //!   is stored as `x-amz-meta-sha256`, so `head` needs one request.
 //! - **Signed URLs** are presigned `GET`s that force the canonical `Content-Type` and
-//!   `Content-Disposition: attachment` through the `response-content-*` parameters. Their
+//!   [`ContentKind::content_disposition`] through the `response-content-*` parameters. Their
 //!   validity window comes from the store's [`Clock`]. Every other request is signed with the
 //!   wall clock, because S3 refuses a request signed more than 15 minutes off.
 //! - **Hard delete** lists every version and delete marker of the key and deletes each one by
@@ -27,8 +27,8 @@ use reqwest::header::{CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderName, Heade
 use reqwest::{Method, StatusCode, Url};
 
 use super::{
-    ATTACHMENT, BackendFailure, BoxFuture, ContentKind, ErasureReceipt, ObjectContent, ObjectKey,
-    ObjectStore, SignedUrl, StorageError, StoredObject, check_ttl, sha256_hex, validate,
+    BackendFailure, BoxFuture, ContentKind, ErasureReceipt, ObjectContent, ObjectKey, ObjectStore,
+    SignedUrl, StorageError, StoredObject, check_ttl, sha256_hex, validate,
 };
 use crate::ai::Clock;
 use crate::secret::Secret;
@@ -503,7 +503,10 @@ impl ObjectStore for S3ObjectStore {
                 ttl_secs,
                 &[
                     ("response-content-type", object.content_kind.media_type()),
-                    ("response-content-disposition", ATTACHMENT),
+                    (
+                        "response-content-disposition",
+                        object.content_kind.content_disposition(),
+                    ),
                 ],
             )?;
             Ok(SignedUrl { url, expires_at })

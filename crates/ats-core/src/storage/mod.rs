@@ -11,7 +11,8 @@
 //!   before anything is written. A rejected file leaves nothing behind.
 //! - **Immutability.** `put` never overwrites: an existing key is [`StorageError::AlreadyExists`].
 //! - **Signed URLs.** Read access to one object until `expires_at`, served as an attachment with
-//!   the canonical media type. A signed URL is never logged in full.
+//!   the canonical media type and a fixed name per kind ([`ContentKind::content_disposition`]).
+//!   A signed URL is never logged in full.
 //! - **Hard delete.** [`ObjectStore::delete_permanently`] removes every copy of the bytes,
 //!   including every version on a versioned bucket.
 //!
@@ -50,8 +51,6 @@ pub const DEFAULT_MAX_OBJECT_BYTES: u64 = 25 * 1024 * 1024;
 pub const MIN_SIGNED_URL_TTL: Duration = Duration::from_secs(1);
 /// The longest signed URL lifetime.
 pub const MAX_SIGNED_URL_TTL: Duration = Duration::from_secs(60 * 60);
-/// The `Content-Disposition` every signed download is served with.
-pub const ATTACHMENT: &str = "attachment";
 
 /// The kinds of file the store accepts. Each has one canonical media type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -74,6 +73,19 @@ impl ContentKind {
             Self::Png => "image/png",
             Self::Jpeg => "image/jpeg",
             Self::Ogg => "audio/ogg",
+        }
+    }
+
+    /// The `Content-Disposition` every signed download of this kind is served with: an
+    /// attachment under one fixed, neutral name. A signed URL reaches the logs of proxies and
+    /// storage providers, so the name never comes from a candidate, an uploaded file or an ID.
+    pub fn content_disposition(self) -> &'static str {
+        match self {
+            Self::Pdf => r#"attachment; filename="document.pdf""#,
+            Self::Docx => r#"attachment; filename="document.docx""#,
+            Self::Png => r#"attachment; filename="document.png""#,
+            Self::Jpeg => r#"attachment; filename="document.jpg""#,
+            Self::Ogg => r#"attachment; filename="document.ogg""#,
         }
     }
 

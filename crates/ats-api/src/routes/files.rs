@@ -6,7 +6,6 @@
 //! was erased, all get the same `404 not-found`, so a probe cannot tell them apart. The token
 //! is never logged: the request log carries the route template only.
 
-use ats_core::storage::ATTACHMENT;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::HeaderValue;
@@ -43,7 +42,8 @@ pub(crate) struct StorageNotConfigured;
 
 /// Download a file through a signed URL.
 ///
-/// Always an attachment with the canonical media type. Served by the local storage backend only.
+/// Always an attachment with the canonical media type, named `document` with the extension of
+/// its kind. Served by the local storage backend only.
 #[utoipa::path(
     get,
     path = "/v1/files/{token}",
@@ -64,7 +64,7 @@ pub(crate) struct StorageNotConfigured;
                 (FileContent = "audio/ogg"),
             ),
             headers(
-                ("Content-Disposition" = String, description = "Always `attachment`."),
+                ("Content-Disposition" = String, description = "`attachment; filename=\"document.<ext>\"`, where `<ext>` is `pdf`, `docx`, `png`, `jpg` or `ogg`, from the kind of the content."),
             ),
         ),
         (status = 404, description = "Not Found: the token is malformed, tampered with, expired, or unknown, or the file was erased. These cases are indistinguishable.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -82,11 +82,15 @@ pub async fn download_file(
         return Err(ApiError::NotFound);
     };
     let content = store.open_download(&token).await?;
-    let media_type = HeaderValue::from_static(content.object.content_kind.media_type());
+    let kind = content.object.content_kind;
+    let media_type = HeaderValue::from_static(kind.media_type());
     Ok((
         [
             (CONTENT_TYPE, media_type),
-            (CONTENT_DISPOSITION, HeaderValue::from_static(ATTACHMENT)),
+            (
+                CONTENT_DISPOSITION,
+                HeaderValue::from_static(kind.content_disposition()),
+            ),
             (CACHE_CONTROL, HeaderValue::from_static("private, no-store")),
             (X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
         ],

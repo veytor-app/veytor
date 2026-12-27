@@ -20,6 +20,8 @@ use uuid::Uuid;
 const PDF: &[u8] = include_bytes!("../../ats-core/tests/fixtures/storage/sample.pdf");
 const PNG: &[u8] = include_bytes!("../../ats-core/tests/fixtures/storage/sample.png");
 const DOCX: &[u8] = include_bytes!("../../ats-core/tests/fixtures/storage/sample.docx");
+const JPEG: &[u8] = include_bytes!("../../ats-core/tests/fixtures/storage/sample.jpg");
+const OGG: &[u8] = include_bytes!("../../ats-core/tests/fixtures/storage/sample.ogg");
 
 struct Local {
     _dir: tempfile::TempDir,
@@ -101,10 +103,12 @@ async fn download(router: &Router, url: &str) -> (u16, axum::http::HeaderMap, Ve
 #[tokio::test]
 async fn a_signed_url_downloads_the_stored_bytes_as_an_attachment() {
     let local = local();
-    for (bytes, kind) in [
-        (PDF, ContentKind::Pdf),
-        (PNG, ContentKind::Png),
-        (DOCX, ContentKind::Docx),
+    for (bytes, kind, file_name) in [
+        (PDF, ContentKind::Pdf, "document.pdf"),
+        (PNG, ContentKind::Png, "document.png"),
+        (DOCX, ContentKind::Docx, "document.docx"),
+        (JPEG, ContentKind::Jpeg, "document.jpg"),
+        (OGG, ContentKind::Ogg, "document.ogg"),
     ] {
         let (_, url) = put_and_sign(&local, bytes, kind).await;
         assert!(url.starts_with("/v1/files/"), "{url}");
@@ -114,7 +118,10 @@ async fn a_signed_url_downloads_the_stored_bytes_as_an_attachment() {
         assert_eq!(status, 200);
         let header = |name: &str| headers[name].to_str().unwrap().to_owned();
         assert_eq!(header("content-type"), kind.media_type());
-        assert_eq!(header("content-disposition"), "attachment");
+        assert_eq!(
+            header("content-disposition"),
+            format!("attachment; filename=\"{file_name}\"")
+        );
         assert_eq!(header("cache-control"), "private, no-store");
         assert_eq!(header("x-content-type-options"), "nosniff");
         assert_eq!(body, bytes, "{kind}");

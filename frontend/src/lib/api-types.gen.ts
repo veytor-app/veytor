@@ -2246,7 +2246,8 @@ export interface paths {
         };
         /**
          * Download a file through a signed URL.
-         * @description Always an attachment with the canonical media type. Served by the local storage backend only.
+         * @description Always an attachment with the canonical media type, named `document` with the extension of
+         *     its kind. Served by the local storage backend only.
          */
         get: operations["downloadFile"];
         put?: never;
@@ -19935,7 +19936,7 @@ export interface operations {
             /** @description The file, as an attachment with the canonical media type of its kind. */
             200: {
                 headers: {
-                    /** @description Always `attachment`. */
+                    /** @description `attachment; filename="document.<ext>"`, where `<ext>` is `pdf`, `docx`, `png`, `jpg` or `ogg`, from the kind of the content. */
                     "Content-Disposition"?: string;
                     [name: string]: unknown;
                 };
