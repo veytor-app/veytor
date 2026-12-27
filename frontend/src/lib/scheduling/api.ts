@@ -171,12 +171,12 @@ export type InvitationState = "pending" | "email" | "whatsapp" | "sms" | "shared
 
 export function invitationState(link: Pick<SchedulingLink, "invitation_channel" | "invitation_delivery">) {
   const { invitation_channel: channel, invitation_delivery: delivery } = link;
-  if (delivery === "Shared") return "shared" satisfies InvitationState;
-  if (delivery === "Pending" || delivery === "Sending") return "pending" satisfies InvitationState;
-  if (delivery === "Sent") {
-    if (channel === "Email") return "email" satisfies InvitationState;
-    if (channel === "Whatsapp") return "whatsapp" satisfies InvitationState;
-    if (channel === "Sms") return "sms" satisfies InvitationState;
+  if (delivery === "shared") return "shared" satisfies InvitationState;
+  if (delivery === "pending" || delivery === "sending") return "pending" satisfies InvitationState;
+  if (delivery === "sent") {
+    if (channel === "email") return "email" satisfies InvitationState;
+    if (channel === "whatsapp") return "whatsapp" satisfies InvitationState;
+    if (channel === "sms") return "sms" satisfies InvitationState;
   }
   return "notSent" satisfies InvitationState;
 }

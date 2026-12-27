@@ -21,11 +21,11 @@ describe("self-scheduling helpers", () => {
   });
 
   it("says that an invitation that reached nobody was not sent", () => {
-    expect(invitationState({ invitation_channel: "Email", invitation_delivery: "Sent" })).toBe("email");
-    expect(invitationState({ invitation_channel: "Email", invitation_delivery: "Failed" })).toBe("notSent");
-    expect(invitationState({ invitation_channel: "None", invitation_delivery: "NoChannel" })).toBe("notSent");
-    expect(invitationState({ invitation_channel: "Sms", invitation_delivery: "RecipientChanged" })).toBe("notSent");
-    expect(invitationState({ invitation_channel: "Shared", invitation_delivery: "Shared" })).toBe("shared");
+    expect(invitationState({ invitation_channel: "email", invitation_delivery: "sent" })).toBe("email");
+    expect(invitationState({ invitation_channel: "email", invitation_delivery: "failed" })).toBe("notSent");
+    expect(invitationState({ invitation_channel: "none", invitation_delivery: "no_channel" })).toBe("notSent");
+    expect(invitationState({ invitation_channel: "sms", invitation_delivery: "recipient_changed" })).toBe("notSent");
+    expect(invitationState({ invitation_channel: "shared", invitation_delivery: "shared" })).toBe("shared");
   });
 
   it("names the refusals, and never calls a lost answer safe to repeat", () => {

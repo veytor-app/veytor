@@ -263,7 +263,7 @@ function LinkItem({
 }) {
   const { t } = useTranslation();
   const formatDate = useFormatDateTime();
-  const live = link.status === "Open" || link.status === "Booked";
+  const live = link.status === "open" || link.status === "booked";
   const invitation = invitationState(link);
   const person = link.interviewer?.display_name ?? link.pool?.name;
   return (
@@ -282,7 +282,7 @@ function LinkItem({
           {t(`interviews.scheduling.link.status.${link.status}`)}
         </Badge>
       </div>
-      {link.status === "Open" ? (
+      {link.status === "open" ? (
         <p className="text-muted-foreground text-xs">
           {t("interviews.scheduling.link.expires")}{" "}
           <time dateTime={link.expires_at} className="font-mono tabular-nums">
@@ -311,12 +311,12 @@ function LinkItem({
           <VideoLink interview={interview} />
           <CalendarSyncState interview={interview} />
           <Reminders interview={interview} />
-          {interview.cancel_reason === "Staff" && !interview.candidate_notified ? (
+          {interview.cancel_reason === "staff" && !interview.candidate_notified ? (
             <p role="status" className="text-destructive text-xs" data-testid="interview-not-told">
               {t("interviews.scheduling.interview.notTold")}
             </p>
           ) : null}
-          {canManage && interview.status === "Confirmed" ? (
+          {canManage && interview.status === "confirmed" ? (
             <Button
               variant="outline"
               size="sm"

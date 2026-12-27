@@ -1905,11 +1905,11 @@
       },
       "link": {
         "status": {
-          "Open": "Waiting for booking",
-          "Booked": "Booked",
-          "Cancelled": "Cancelled",
-          "Expired": "Expired",
-          "Completed": "Completed"
+          "open": "Waiting for booking",
+          "booked": "Booked",
+          "cancelled": "Cancelled",
+          "expired": "Expired",
+          "completed": "Completed"
         },
         "expires": "Link expires on",
         "invitation": {
@@ -1926,60 +1926,60 @@
       },
       "interview": {
         "status": {
-          "Confirmed": "Confirmed",
-          "Cancelled": "Cancelled"
+          "confirmed": "Confirmed",
+          "cancelled": "Cancelled"
         },
         "video": "Join video call",
         "cancel": "Cancel interview",
         "notTold": "The candidate was not told",
         "sync": {
-          "Pending": "Calendar update pending",
-          "Sending": "Updating the calendar",
-          "Synced": "Calendar up to date",
-          "Failed": "Calendar not updated."
+          "pending": "Calendar update pending",
+          "sending": "Updating the calendar",
+          "synced": "Calendar up to date",
+          "failed": "Calendar not updated."
         },
         "syncReason": {
-          "NoCredential": "The calendar is not connected.",
-          "AccessRevoked": "Access to the calendar was revoked.",
-          "ProviderError": "The provider returned an error.",
-          "Conflict": "The event was changed in the calendar.",
-          "Unverified": "The result could not be confirmed. Check the calendar."
+          "no_credential": "The calendar is not connected.",
+          "access_revoked": "Access to the calendar was revoked.",
+          "provider_error": "The provider returned an error.",
+          "conflict": "The event was changed in the calendar.",
+          "unverified": "The result could not be confirmed. Check the calendar."
         }
       },
       "reminders": {
         "line": "{{offset}} reminder to {{recipient}}, {{channel}}: {{status}}.",
         "offset": {
-          "Day": "24-hour",
-          "Hour": "1-hour"
+          "24h": "24-hour",
+          "1h": "1-hour"
         },
         "recipient": {
-          "Candidate": "the candidate",
-          "Interviewer": "the interviewer"
+          "candidate": "the candidate",
+          "interviewer": "the interviewer"
         },
         "channel": {
-          "Email": "by email",
-          "Whatsapp": "by WhatsApp",
-          "Sms": "by SMS",
-          "None": "no channel"
+          "email": "by email",
+          "whatsapp": "by WhatsApp",
+          "sms": "by SMS",
+          "none": "no channel"
         },
         "status": {
-          "Pending": "scheduled",
-          "Sending": "sending",
-          "Sent": "sent",
-          "Skipped": "skipped",
-          "Failed": "failed"
+          "pending": "scheduled",
+          "sending": "sending",
+          "sent": "sent",
+          "skipped": "skipped",
+          "failed": "failed"
         },
         "outcome": {
-          "EventCancelled": "The interview was cancelled.",
-          "TooLate": "It was too late to send it.",
-          "CandidateErased": "The candidate's data was erased.",
-          "NoAddress": "There is no address to send to.",
-          "NoChannel": "No channel was available.",
-          "SuppressedFallbackEmail": "The number is blocked, so email was used.",
-          "ChannelUnavailableFallbackEmail": "The channel was unavailable, so email was used.",
-          "DestinationChangedFallbackEmail": "The contact changed, so email was used.",
-          "AccessRevoked": "The interviewer's access was removed.",
-          "SendFailed": "Sending failed."
+          "event_cancelled": "The interview was cancelled.",
+          "too_late": "It was too late to send it.",
+          "candidate_erased": "The candidate's data was erased.",
+          "no_address": "There is no address to send to.",
+          "no_channel": "No channel was available.",
+          "suppressed_fallback_email": "The number is blocked, so email was used.",
+          "channel_unavailable_fallback_email": "The channel was unavailable, so email was used.",
+          "destination_changed_fallback_email": "The contact changed, so email was used.",
+          "access_revoked": "The interviewer's access was removed.",
+          "send_failed": "Sending failed."
         }
       },
       "confirm": {

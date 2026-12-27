@@ -18,7 +18,7 @@ export function InterviewTime({ interview }: { interview: ScheduledInterview }) 
 export function VideoLink({ interview }: { interview: ScheduledInterview }) {
   const { t } = useTranslation();
   const url = webUrl(interview.video_url);
-  return url && interview.status === "Confirmed" ? (
+  return url && interview.status === "confirmed" ? (
     <a
       href={url}
       target="_blank"
@@ -42,7 +42,7 @@ export function InterviewStatus({ interview }: { interview: ScheduledInterview }
 
 export function CalendarSyncState({ interview }: { interview: ScheduledInterview }) {
   const { t } = useTranslation();
-  const failed = interview.calendar_sync === "Failed";
+  const failed = interview.calendar_sync === "failed";
   return (
     <p
       className={failed ? "text-destructive text-xs" : "text-muted-foreground text-xs"}

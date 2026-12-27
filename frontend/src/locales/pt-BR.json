@@ -1905,11 +1905,11 @@
       },
       "link": {
         "status": {
-          "Open": "Aguardando agendamento",
-          "Booked": "Agendada",
-          "Cancelled": "Cancelado",
-          "Expired": "Expirado",
-          "Completed": "Concluído"
+          "open": "Aguardando agendamento",
+          "booked": "Agendada",
+          "cancelled": "Cancelado",
+          "expired": "Expirado",
+          "completed": "Concluído"
         },
         "expires": "Link expira em",
         "invitation": {
@@ -1926,60 +1926,60 @@
       },
       "interview": {
         "status": {
-          "Confirmed": "Confirmada",
-          "Cancelled": "Cancelada"
+          "confirmed": "Confirmada",
+          "cancelled": "Cancelada"
         },
         "video": "Entrar na videochamada",
         "cancel": "Cancelar entrevista",
         "notTold": "A pessoa candidata não foi avisada",
         "sync": {
-          "Pending": "Atualização do calendário pendente",
-          "Sending": "Atualizando o calendário",
-          "Synced": "Calendário atualizado",
-          "Failed": "Calendário não atualizado."
+          "pending": "Atualização do calendário pendente",
+          "sending": "Atualizando o calendário",
+          "synced": "Calendário atualizado",
+          "failed": "Calendário não atualizado."
         },
         "syncReason": {
-          "NoCredential": "O calendário não está conectado.",
-          "AccessRevoked": "O acesso ao calendário foi revogado.",
-          "ProviderError": "O provedor retornou um erro.",
-          "Conflict": "O evento foi alterado no calendário.",
-          "Unverified": "Não foi possível confirmar o resultado. Verifique o calendário."
+          "no_credential": "O calendário não está conectado.",
+          "access_revoked": "O acesso ao calendário foi revogado.",
+          "provider_error": "O provedor retornou um erro.",
+          "conflict": "O evento foi alterado no calendário.",
+          "unverified": "Não foi possível confirmar o resultado. Verifique o calendário."
         }
       },
       "reminders": {
         "line": "Lembrete de {{offset}} para {{recipient}}, {{channel}}: {{status}}.",
         "offset": {
-          "Day": "24 horas",
-          "Hour": "1 hora"
+          "24h": "24 horas",
+          "1h": "1 hora"
         },
         "recipient": {
-          "Candidate": "a pessoa candidata",
-          "Interviewer": "o entrevistador"
+          "candidate": "a pessoa candidata",
+          "interviewer": "o entrevistador"
         },
         "channel": {
-          "Email": "por e-mail",
-          "Whatsapp": "por WhatsApp",
-          "Sms": "por SMS",
-          "None": "sem canal"
+          "email": "por e-mail",
+          "whatsapp": "por WhatsApp",
+          "sms": "por SMS",
+          "none": "sem canal"
         },
         "status": {
-          "Pending": "programado",
-          "Sending": "enviando",
-          "Sent": "enviado",
-          "Skipped": "ignorado",
-          "Failed": "falhou"
+          "pending": "programado",
+          "sending": "enviando",
+          "sent": "enviado",
+          "skipped": "ignorado",
+          "failed": "falhou"
         },
         "outcome": {
-          "EventCancelled": "A entrevista foi cancelada.",
-          "TooLate": "Era tarde demais para enviar.",
-          "CandidateErased": "Os dados da pessoa candidata foram apagados.",
-          "NoAddress": "Não há endereço para envio.",
-          "NoChannel": "Nenhum canal estava disponível.",
-          "SuppressedFallbackEmail": "O número está bloqueado, então usamos e-mail.",
-          "ChannelUnavailableFallbackEmail": "O canal estava indisponível, então usamos e-mail.",
-          "DestinationChangedFallbackEmail": "O contato mudou, então usamos e-mail.",
-          "AccessRevoked": "O acesso do entrevistador foi removido.",
-          "SendFailed": "O envio falhou."
+          "event_cancelled": "A entrevista foi cancelada.",
+          "too_late": "Era tarde demais para enviar.",
+          "candidate_erased": "Os dados da pessoa candidata foram apagados.",
+          "no_address": "Não há endereço para envio.",
+          "no_channel": "Nenhum canal estava disponível.",
+          "suppressed_fallback_email": "O número está bloqueado, então usamos e-mail.",
+          "channel_unavailable_fallback_email": "O canal estava indisponível, então usamos e-mail.",
+          "destination_changed_fallback_email": "O contato mudou, então usamos e-mail.",
+          "access_revoked": "O acesso do entrevistador foi removido.",
+          "send_failed": "O envio falhou."
         }
       },
       "confirm": {
