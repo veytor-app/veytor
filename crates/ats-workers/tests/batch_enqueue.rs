@@ -66,3 +66,78 @@ async fn a_batch_row_is_the_row_of_a_single_enqueue() {
             .unwrap();
     assert_eq!(job_ids, 3, "each row has its own job run ID");
 }
+
+/// Rows and index entries of `underway.task` that the current transaction has read.
+const READ: &str = "SELECT sum(pg_stat_get_xact_tuples_returned(r))::bigint FROM (
+    SELECT 'underway.task'::regclass::oid
+    UNION ALL
+    SELECT indexrelid FROM pg_index WHERE indrelid = 'underway.task'::regclass
+) AS relations(r)";
+
+#[tokio::test]
+async fn the_unstarted_lookup_does_not_read_every_waiting_task() {
+    const WAITING: i32 = 20_000;
+    const BATCH: u32 = 500;
+    let database = TestDatabase::create().await;
+    let pool = db::connect(&database.settings()).await.expect("connect");
+    db::migrate(&pool).await.expect("migrate");
+    let job = Job::builder()
+        .step(|_, _: Input| async move { To::done() })
+        .name("batch_enqueue")
+        .pool(pool.clone())
+        .build()
+        .await
+        .unwrap();
+    // The statistics must stay as this test takes them.
+    sqlx::query("ALTER TABLE underway.task SET (autovacuum_enabled = false)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("ANALYZE underway.task")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO underway.task (id, task_queue_name, input, concurrency_key)
+         SELECT gen_random_uuid(), 'batch_enqueue', '{}', n || ':waiting'
+         FROM generate_series(1, $1) AS n",
+    )
+    .bind(WAITING)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    for (statistics, save) in [("stale", "a"), ("fresh", "b")] {
+        if statistics == "fresh" {
+            sqlx::query("ANALYZE underway.task")
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        // Every other child has a waiting task of an older save, which absorbs it.
+        let batch: Vec<_> = (0..BATCH)
+            .map(|n| {
+                let application = if n % 2 == 0 {
+                    format!("{}", n + 1)
+                } else {
+                    format!("{save}{n}")
+                };
+                (Input { n }, format!("{application}:{save}"))
+            })
+            .collect();
+
+        let mut tx = pool.begin().await.unwrap();
+        let written = job
+            .enqueue_unless_unstarted_multi_using(&mut *tx, &batch)
+            .await
+            .unwrap();
+        let read: i64 = sqlx::query_scalar(READ).fetch_one(&mut *tx).await.unwrap();
+        tx.rollback().await.unwrap();
+
+        assert_eq!(written, u64::from(BATCH / 2), "{statistics} statistics");
+        assert!(
+            read <= i64::from(BATCH),
+            "{statistics} statistics: {read} rows and index entries read for {BATCH} children"
+        );
+    }
+}

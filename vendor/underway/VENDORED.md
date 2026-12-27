@@ -41,7 +41,7 @@ These annotations preserve the existing lifetime inference. The crate is exclude
 
 `Queue::enqueue_if_absent_multi` and `Job::enqueue_if_absent_multi_using` do the same for many tasks in one statement, each under its own key and job ID. The upstream `enqueue_multi` writes one key for all rows. `crates/ats-workers/tests/batch_enqueue.rs` covers it.
 
-`Queue::enqueue_unless_unstarted_multi` and `Job::enqueue_unless_unstarted_multi_using` are that batch, and they also skip a task while a task of the queue that was never started (`pending`, `last_attempt_at` null) has the same key up to the first `:` (ADR 0011 section 5). The lookup needs our index `veytor_task_unstarted_idx` (`crates/ats-core/src/db.rs`). `crates/ats-api/tests/job_match_settings/rescore_absorb.rs` covers it.
+`Queue::enqueue_unless_unstarted_multi` and `Job::enqueue_unless_unstarted_multi_using` are that batch, and they also skip a task while a task of the queue that was never started (`pending`, `last_attempt_at` null) has the same key up to the first `:` (ADR 0011 section 5). The lookup needs our index `veytor_task_unstarted_idx` (`crates/ats-core/src/db.rs`). Its subquery ends with `offset 0`, which keeps PostgreSQL from turning it into a join: with stale statistics the join read every waiting task of the queue for each batch. Keep it. `crates/ats-api/tests/job_match_settings/rescore_absorb.rs` covers what is written and skipped, and `crates/ats-workers/tests/batch_enqueue.rs` what is read.
 
 ## Why
 
