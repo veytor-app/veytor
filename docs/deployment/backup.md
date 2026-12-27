@@ -239,6 +239,21 @@ PostgreSQL. Then create the database from the dump:
 pg_restore -h localhost -U postgres -d postgres --create --exit-on-error "$BACKUP/veytor.dump"
 ```
 
+**Reset the live updates of the pipeline board.** They compare transaction numbers of the PostgreSQL
+server, and a new server counts from the start again. Without this step, every open board keeps
+reloading, and can say "Not live: reconnecting", until the new server has passed the numbers of the
+old one, which can take very long:
+
+```bash
+psql -h localhost -U postgres -d veytor -v ON_ERROR_STOP=1 --single-transaction \
+  -c "DELETE FROM pipeline_events" \
+  -c "DELETE FROM pipeline_event_horizons" \
+  -c "UPDATE pipeline_event_frontier SET frontier = 0"
+```
+
+The last command prints `UPDATE 1`. These tables hold only notices for boards that were open, no
+moves and no candidate data. Run this only while Veytor is stopped.
+
 Put the settings file of that backup back, readable only by the account that runs the server:
 
 ```bash
