@@ -25,10 +25,26 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::country_packs::privacy::{NoticeLocale, Purpose};
+use crate::db::DbError;
 use crate::ids::{
     ApplicationSubmissionId, BusinessUnitId, CandidateDocumentId, CandidateId, JobId,
 };
-use crate::jobs::DisqualifyingAnswer;
+use crate::jobs::{DisqualifyingAnswer, accepts_applications};
+use crate::repo;
+use crate::tenancy::TenantTx;
+
+/// Whether `job` of `unit` takes applications: it is open and the unit is not archived. Plain
+/// reads that lock nothing, for what is about to send a code or a confirmation email: a send
+/// that overlaps the closing or the archive may go out, and the confirmation refuses it.
+async fn takes_applications(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    job: JobId,
+) -> Result<bool, DbError> {
+    let job = repo::jobs::get(tx, unit, job).await?;
+    Ok(job.is_some_and(|job| accepts_applications(&job))
+        && !repo::business_units::is_archived(tx, unit).await?)
+}
 
 /// A closed set of stored names.
 macro_rules! stored_names {

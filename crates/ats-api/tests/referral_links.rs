@@ -94,6 +94,7 @@ fn the_public_job_serves_its_job_posting() {
 
 /// An organization with an owner's session and one open job.
 struct World {
+    organization: ats_core::ids::OrganizationId,
     owner: String,
     unit: String,
     job: String,
@@ -135,7 +136,12 @@ async fn world(app: &AuthApp, slug: &str) -> World {
     let pending = send(format!("{jobs}/{job}/submit"), None).await;
     let approval = json!({ "approval_id": pending["pending_approval"]["id"] });
     send(format!("{jobs}/{job}/approve"), Some(approval)).await;
-    World { owner, unit, job }
+    World {
+        organization: id,
+        owner,
+        unit,
+        job,
+    }
 }
 
 #[tokio::test]
@@ -192,6 +198,39 @@ async fn a_user_gets_one_link_per_job_and_lists_it_with_its_count() {
     assert!(closed.status.is_success(), "{}", closed.text);
     let refused = call(&app.router, "POST", &create, &acme.owner, None).await;
     assert_eq!(refused.status, 409, "{}", refused.text);
+}
+
+#[tokio::test]
+async fn an_archived_units_open_job_takes_no_referral_link_until_it_is_unarchived() {
+    let app = AuthApp::new().await;
+    let acme = world(&app, "acme").await;
+    testing::create_business_unit(&app.pool, acme.organization, "second").await;
+    let unit = format!("/v1/business-units/{}", acme.unit);
+    let create = format!("{unit}/jobs/{}/referral-links", acme.job);
+    let post = async |uri: &str| call(&app.router, "POST", uri, &acme.owner, None).await;
+    let archive = format!("{unit}/archive");
+    let unarchive = format!("{unit}/unarchive");
+    let refused_as_closed = |response: &common::TestResponse| {
+        assert_eq!(response.status, 409, "{}", response.text);
+        let body = response.json();
+        let kind = body["type"].as_str().unwrap();
+        assert!(kind.ends_with("job-state-conflict"), "{body}");
+        assert_eq!(body["detail"], "The job does not accept applications.");
+    };
+
+    assert_eq!(post(&archive).await.status, 200);
+    refused_as_closed(&post(&create).await);
+    assert_eq!(post(&unarchive).await.status, 200);
+    // The refusal stored nothing, so this is the first link.
+    let made = post(&create).await;
+    assert_eq!(made.status, 201, "{}", made.text);
+
+    assert_eq!(post(&archive).await.status, 200);
+    refused_as_closed(&post(&create).await);
+    assert_eq!(post(&unarchive).await.status, 200);
+    let kept = post(&create).await;
+    assert_eq!(kept.status, 200, "{}", kept.text);
+    assert_eq!(kept.json()["url"], made.json()["url"]);
 }
 
 #[tokio::test]

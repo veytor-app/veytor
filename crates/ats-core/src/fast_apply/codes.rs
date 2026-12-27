@@ -11,9 +11,10 @@ use crate::candidates::identity::Digest;
 use crate::country_packs::privacy::NoticeLocale;
 use crate::db::DbError;
 use crate::email::BoxFuture;
+use crate::fast_apply::takes_applications;
 use crate::identity::challenge::{self, SubmissionCode};
 use crate::identity::delivery::{SubmissionContact, SubmissionDirectory};
-use crate::ids::{BusinessUnitId, OrganizationId};
+use crate::ids::{BusinessUnitId, JobId, OrganizationId};
 use crate::repo::{micros, record_query, tenant_sql};
 use crate::storage::sha256_hex;
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
@@ -21,14 +22,16 @@ use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 /// How long an unconfirmed submission can be confirmed.
 pub const CONFIRMABLE_FOR: SignedDuration = SignedDuration::from_hours(48);
 
-const LOCK_BY_TOKEN: &str = "SELECT id, contact_key_digest, privacy_notice ->> 'locale' AS locale
+const LOCK_BY_TOKEN: &str = "SELECT id, business_unit_id, job_id, contact_key_digest,
+    privacy_notice ->> 'locale' AS locale
 FROM application_submissions
 WHERE /*tenant*/organization_id = $1 AND confirmation_token_sha256 = $2
   AND contact_key_kind = 'phone' AND confirmed_at IS NULL
   AND created_at > to_timestamp($3::float8 / 1000000)
 FOR UPDATE";
 
-const CONTACT: &str = "SELECT business_unit_id, submitted_contact ->> 'phone' AS phone
+const CONTACT: &str = "SELECT organization_id, business_unit_id, job_id,
+    submitted_contact ->> 'phone' AS phone
 FROM application_submissions WHERE id = $1 AND confirmed_at IS NULL";
 
 /// What `application_submissions.confirmation_token_sha256` holds for `token`.
@@ -55,7 +58,8 @@ impl Requested {
 }
 
 /// Requests a new code for the unconfirmed phone submission `confirmation_token` belongs to. An
-/// unknown token, a confirmed or expired submission, and a spent limit store nothing.
+/// unknown token, a confirmed or expired submission, one whose job takes no applications, and a
+/// spent limit store nothing.
 pub async fn resend(
     pool: &PgPool,
     organization: OrganizationId,
@@ -73,7 +77,15 @@ pub async fn resend(
         .bind(micros(oldest))
         .fetch_optional(tx.conn())
         .await?;
-    let challenge_id = match submission {
+    let open = match &submission {
+        Some(row) => {
+            let unit = BusinessUnitId::from_uuid(row.try_get("business_unit_id")?);
+            let job = JobId::from_uuid(row.try_get("job_id")?);
+            takes_applications(&mut tx, unit, job).await?
+        }
+        None => false,
+    };
+    let challenge_id = match submission.filter(|_| open) {
         Some(row) => {
             let digest = Digest::from_bytes(&row.try_get::<Vec<u8>, _>("contact_key_digest")?)
                 .ok_or_else(|| DbError::Query("a contact key digest is not 32 bytes".into()))?;
@@ -121,13 +133,23 @@ impl SubmissionDirectory for SubmissionContacts {
                 .fetch_optional(tx.conn())
                 .await?;
             tx.rollback().await?;
-            row.map(|row| {
-                Ok(SubmissionContact {
-                    business_unit_id: BusinessUnitId::from_uuid(row.try_get("business_unit_id")?),
-                    phone: row.try_get("phone")?,
-                })
-            })
-            .transpose()
+            let Some(row) = row else {
+                return Ok(None);
+            };
+            let organization = OrganizationId::from_uuid(row.try_get("organization_id")?);
+            let business_unit_id = BusinessUnitId::from_uuid(row.try_get("business_unit_id")?);
+            let job = JobId::from_uuid(row.try_get("job_id")?);
+            let scope = TenantScope::new(organization);
+            let mut tx = TenantTx::begin_read_committed(&self.pool, &scope).await?;
+            let open = takes_applications(&mut tx, business_unit_id, job).await?;
+            tx.rollback().await?;
+            if !open {
+                return Ok(None);
+            }
+            Ok(Some(SubmissionContact {
+                business_unit_id,
+                phone: row.try_get("phone")?,
+            }))
         })
     }
 }
