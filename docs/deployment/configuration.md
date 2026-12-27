@@ -130,8 +130,8 @@ provider. `LLM_CREDENTIALS_FALLBACK` sets this:
 | `none` (default) | Nothing: its AI calls answer as not configured. |
 | `env` | The provider set by the variables below. It is meant for single-company self-hosting. |
 
-Any other value stops the startup. `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`, and `LLM_BASE_URL`
-serve organizations only with `env`.
+Any other value stops the startup. `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`, `LLM_BASE_URL`, and
+`LLM_EMBEDDING_MODEL` serve organizations only with `env`.
 
 `LLM_PROVIDER` is `openai-compatible`, `anthropic`, `gemini`, or `ollama`. The value `fake` is a
 test provider and is not for production.
@@ -140,6 +140,16 @@ test provider and is not for production.
 | :--- | :--- | :--- |
 | `LLM_MODEL` | `LLM_PROVIDER` is set | The model name. |
 | `LLM_API_KEY` | `LLM_PROVIDER` is `openai-compatible`, `anthropic`, or `gemini` | The API key of the provider. |
+| `LLM_EMBEDDING_MODEL` | Never: it is optional | The name of the provider's embedding model. |
+
+Without an embedding model, resumes are still read, but no application gets a match score, and
+talent search cannot rank by meaning. Anthropic offers no embeddings. The same holds for an
+organization's own configuration in **Settings > AI provider**, where the embedding model is
+optional too.
+
+After you change these variables, the applications of open jobs that wait for a score are queued
+by an hourly job, at 17 minutes past the hour. Until then they show as pending. A change in
+**Settings > AI provider** queues them at once.
 
 `LLM_BASE_URL` optionally replaces the provider's endpoint with another `http` or `https` URL.
 
@@ -216,8 +226,8 @@ so changing the key is a break-glass operation:
 - the digests of open portal links and sessions are discarded, which signs every candidate out;
 - `identity_key_check` must be cleared by the operator before the new key can start.
 
-Keep a backup of the key with the database backups. A database restored without its key cannot be
-started with another one for the reasons above.
+Keep a backup of the key too, [apart from the database backups](backup.md#what-belongs-to-one-backup).
+A database restored without its key cannot be started with another one for the reasons above.
 
 ## Upgrading an installation
 
