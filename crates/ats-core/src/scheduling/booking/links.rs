@@ -114,7 +114,7 @@ pub fn validate(input: LinkInput) -> Result<ValidLink, Vec<Violation>> {
         ));
     }
     let duration = input.duration_minutes;
-    if !(15..=240).contains(&duration) || duration % 15 != 0 {
+    if !(15..=240).contains(&duration) || !duration.is_multiple_of(15) {
         violations.push(violation(
             "/duration_minutes",
             "scheduling.duration_invalid",
