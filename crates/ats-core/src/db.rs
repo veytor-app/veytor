@@ -7,6 +7,7 @@ use sqlx::migrate::{Migrate, MigrateError, Migrator};
 use sqlx::postgres::PgPoolOptions;
 
 use crate::config::DatabaseSettings;
+use crate::safe_cause::SafeCause;
 
 /// The SQL files in `migrations/`, embedded in the binary at compile time.
 pub static MIGRATOR: Migrator = sqlx::migrate!("../../migrations");
@@ -44,6 +45,22 @@ pub enum DbError {
     /// Any other database failure.
     #[error("a database operation failed")]
     Query(#[source] Box<dyn std::error::Error + Send + Sync>),
+}
+
+impl DbError {
+    /// Whether this is the fault of no single row: the database is out of reach or ends the
+    /// session (SQLSTATE classes `08` and `57P`), it ran out of a resource such as disk, memory
+    /// or connections (class `53`), or a lock or the time ran out.
+    pub fn is_no_single_rows_fault(&self) -> bool {
+        matches!(
+            self,
+            Self::Unavailable(_) | Self::LockTimeout | Self::BudgetExceeded
+        ) || SafeCause::of(self).sqlstate.is_some_and(|code| {
+            ["08", "53", "57P"]
+                .iter()
+                .any(|class| code.starts_with(class))
+        })
+    }
 }
 
 impl From<sqlx::Error> for DbError {
