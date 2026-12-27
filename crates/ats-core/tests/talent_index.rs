@@ -547,6 +547,7 @@ async fn the_export_says_whether_the_candidate_is_in_the_pool_and_what_they_pref
                 "in_talent_pool": true,
                 "desired_pay": { "min_cents": 900000, "currency": "BRL", "period": "month" },
                 "desired_contract_types": ["pj"],
+                "rediscovery_suggestions": [],
             }
         })
     );
