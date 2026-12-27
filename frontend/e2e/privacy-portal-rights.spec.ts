@@ -28,7 +28,7 @@ import { OwnerApi } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
-const EXPORT_HEADER = "talvoro-portal-session-reference";
+const EXPORT_HEADER = "veytor-portal-session-reference";
 
 type CandidateExport = {
   format: string;

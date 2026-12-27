@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::{AuthApp, ORIGIN, TestResponse};
 
 /// The portal cookie's name.
-pub const PORTAL_COOKIE: &str = "__Host-talvoro_portal";
+pub const PORTAL_COOKIE: &str = "__Host-veytor_portal";
 
 // Existing route fixtures keep the binding of the session they created. This lets lock and
 // expiry tests submit the action directly, without an extra overview read that could itself block
@@ -102,7 +102,7 @@ pub fn portal_request(
     let mut request = unbound_portal_request(method, uri, portal_token, body.as_ref(), peer);
     if let (true, Some(reference)) = (uri == "/v1/portal/export", reference) {
         request.headers_mut().insert(
-            "talvoro-portal-session-reference",
+            "veytor-portal-session-reference",
             reference.parse().unwrap(),
         );
     }
@@ -178,7 +178,7 @@ pub async fn redeem(router: &Router, token: &str) -> TestResponse {
 }
 
 impl TestResponse {
-    /// The portal session token of a `Set-Cookie: __Host-talvoro_portal=…` response.
+    /// The portal session token of a `Set-Cookie: __Host-veytor_portal=…` response.
     pub fn portal_cookie(&self) -> String {
         let value = self.set_cookie();
         let pair = value.split(';').next().unwrap();

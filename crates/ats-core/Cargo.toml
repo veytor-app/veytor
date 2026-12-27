@@ -24,10 +24,17 @@ zeroize = "1.9"
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
 # Already in the tree through Underway; the LLM gateway uses it for UTC windows and timestamps.
 jiff = "0.1"
+# The time zone database scheduling reads, and no other (ADR 0023 A3): pinned exactly, so an update
+# is a visible change. Unlicense OR MIT. Already in the lock file through jiff.
+jiff-tzdb = "=0.1.10"
 # Default features off: no HTTP or file resolution of remote `$ref`s, so no HTTP client.
 jsonschema = { version = "0.20", default-features = false }
 # RFC 2047 encoded words and base64 body wrapping for the messages the SMTP sender composes.
 email-encoding = "0.4"
+# The importer's CSV and Windows-1252 files (migration importer spec §6.1). `csv` is Unlicense
+# OR MIT; `encoding_rs` is already in the tree.
+csv = "1"
+encoding_rs = "0.8"
 # Object storage: lowercase hex of SHA-256 digests and SigV4 signatures. Already in the tree
 # through SQLx.
 hex = "0.4"

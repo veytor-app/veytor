@@ -182,7 +182,7 @@ async fn a_reviewer_invitation_that_lost_its_only_grant_is_refused_at_acceptance
                     .unwrap()
                     .split(';')
                     .next()?
-                    .strip_prefix("__Host-talvoro_session=")
+                    .strip_prefix("__Host-veytor_session=")
             });
         let directory = app.send("GET", "/v1/users", session, Value::Null).await;
         assert_problem(&directory, 401, "unauthenticated");

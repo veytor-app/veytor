@@ -176,7 +176,7 @@ test.describe("App shell", () => {
     await toggle.click();
     await app.expectTheme(next);
     await expect(page.locator("body")).toHaveCSS("background-color", BACKGROUND[next]);
-    expect(await page.evaluate(() => localStorage.getItem("talvoro.theme"))).toBe(next);
+    expect(await page.evaluate(() => localStorage.getItem("veytor.theme"))).toBe(next);
     expect(app.monitor.consoleErrors).toEqual([]);
 
     // With every script bundle blocked, only the inline head script can apply the stored theme and

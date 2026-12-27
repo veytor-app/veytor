@@ -32,7 +32,10 @@ pub use smtp::{SmtpCredentials, SmtpSender, SmtpSettings, SmtpTls};
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// The header that carries [`OutboundEmail::idempotency_key`] on every message.
-pub const IDEMPOTENCY_HEADER: &str = "X-Talvoro-Idempotency-Key";
+pub const IDEMPOTENCY_HEADER: &str = "X-Veytor-Idempotency-Key";
+/// The name of [`IDEMPOTENCY_HEADER`] in 1.0.0. Every message carries it too, with the same
+/// value, until 2.0.
+pub const OLD_IDEMPOTENCY_HEADER: &str = "X-Talvoro-Idempotency-Key";
 /// The most recipients one message may have.
 pub const MAX_RECIPIENTS: usize = 50;
 /// The longest subject, in characters (the RFC 5322 line limit).
