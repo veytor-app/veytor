@@ -4,6 +4,8 @@ use uuid::Uuid;
 use super::*;
 use crate::imports::test_support::{Setup, country, digest};
 
+type Row<'a> = &'a [(Target, &'a str)];
+
 const NAME: (Target, &str) = (Target::FullName, "Ana Souza");
 const EMAIL: (Target, &str) = (Target::Email, "ana@example.com");
 const PHONE: (Target, &str) = (Target::Phone, "+5511987654321");
@@ -310,7 +312,7 @@ fn notices(email: u64, phone: u64, undelivered: u64) -> NoticeCounts {
 fn a_new_candidate_is_counted_once_by_its_final_channel() {
     let mut setup = Setup::new();
     let none = existing(Vec::new());
-    let cases: [(&[(Target, &str)], bool, NoticeCounts); 4] = [
+    let cases: [(Row<'_>, bool, NoticeCounts); 4] = [
         (&[NAME, EMAIL, PHONE], true, notices(1, 0, 0)),
         (&[NAME, PHONE], true, notices(0, 1, 0)),
         (&[NAME, PHONE], false, notices(0, 0, 1)),
