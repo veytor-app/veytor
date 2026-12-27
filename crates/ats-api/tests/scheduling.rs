@@ -252,7 +252,7 @@ async fn a_pool_shows_why_each_member_cannot_be_booked() {
             "INSERT INTO calendar_connections (id, organization_id, user_id, provider,
                  provider_account_id, refresh_token, granted_scopes, status, revision,
                  token_version, created_at, updated_at)
-             VALUES (gen_random_uuid(), '{org}', '{user}', 'fake', '{user}', '\\x00', '{{}}',
+             VALUES (gen_random_uuid(), '{org}', '{user}', 'google', '{user}', '\\x00', '{{}}',
                  'active', 1, 1, now(), now())"
         );
         execute(&fixture.app, connect).await;
@@ -376,6 +376,38 @@ async fn member_and_name_rules_refuse_and_the_cursor_follows_its_member() {
     ] {
         assert_eq!(audit.matches(action).count(), count, "{action}: {audit}");
     }
+}
+
+#[tokio::test]
+async fn a_member_needs_access_in_the_unit_of_the_pool() {
+    let fixture = Pools::new("unit-access").await;
+    let (pool, org) = (&fixture.app.pool, fixture.org);
+    let insert =
+        async |email: &str| testing::insert_user(pool, org, email, OrgRole::Member, None).await;
+    let outsider = insert("nora@acme.example").await;
+    let elsewhere = insert("eli@acme.example").await;
+    let other_unit = testing::create_business_unit(pool, org, "Support").await;
+    let role = BusinessUnitRole::Interviewer;
+    testing::insert_membership(pool, org, elsewhere, other_unit, role).await;
+
+    for user in [outsider, elsewhere] {
+        let refused = fixture.create("Panel", &[fixture.second, user]).await;
+        assert_eq!(refused.status, 422, "{}", refused.text);
+        assert_eq!(
+            refused.json()["errors"][0]["code"],
+            "pool.member_without_access"
+        );
+    }
+
+    let created = fixture.create("Panel", &[fixture.interviewer]).await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    let removed = format!(
+        "DELETE FROM business_unit_memberships WHERE user_id = '{}'",
+        fixture.interviewer
+    );
+    execute(&fixture.app, removed).await;
+    let listed = fixture.send("GET", &fixture.pools, None).await.json();
+    assert_eq!(eligibility(&listed["items"][0]), ["no_access"]);
 }
 
 #[tokio::test]

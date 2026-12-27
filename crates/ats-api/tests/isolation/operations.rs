@@ -867,9 +867,6 @@ fn pipeline_plans(
     Some(requests)
 }
 
-/// The requests for one documented operation, or `None` when it has no builder. `own` is the
-/// caller's organization, for operations that take a foreign ID in the body or a deeper path
-/// segment next to an own ID in the path.
 /// Preferences name no ID. Pools are addressed by unit and pool, and a create or a change
 /// names users.
 fn scheduling_plans(
@@ -945,6 +942,9 @@ fn scheduling_plans(
     Some(plans)
 }
 
+/// The requests for one documented operation, or `None` when it has no builder. `own` is the
+/// caller's organization, for operations that take a foreign ID in the body or a deeper path
+/// segment next to an own ID in the path.
 fn plans(
     method: &str,
     path: &str,
