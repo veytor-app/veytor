@@ -122,6 +122,7 @@ async function expectPage(app: AppDriver, page: Page, locale: AppLocale, choice:
   await expect(page.getByTestId("screening-job-title")).toHaveText("Support Analyst");
   await expect(page.getByTestId("screening-state")).toHaveText(app.t("screeningPage.open"));
   await expect(page.getByTestId("screening-choice")).toContainText(app.t(`screeningPage.choice.${choice}`));
+  await expect(page.getByTestId("screening-people-review")).toHaveText(app.t("screeningPage.choice.peopleReview"));
   await expect(page.getByTestId("screening-stop")).toContainText(STOP_WORD[locale]);
   await expect(page.getByTestId("screening-withdraw")).toContainText(app.t("screeningPage.withdraw.portal"));
   for (const kind of ["privacy", "ai_scoring", "interview_recording"]) {

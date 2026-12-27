@@ -4013,7 +4013,8 @@
       "declined": "You chose that only people review your answers.",
       "unverified": "Only people review your answers, because your number is not verified for AI review.",
       "pending": "No choice is recorded yet. Reply 1 or 2 in the chat.",
-      "none": "No choice was recorded."
+      "none": "No choice was recorded.",
+      "peopleReview": "In this version, people review the answers. AI does not transcribe or score them."
     },
     "stop": {
       "title": "How to stop",

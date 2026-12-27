@@ -4013,7 +4013,8 @@
       "declined": "Você escolheu que apenas pessoas revisem as suas respostas.",
       "unverified": "Apenas pessoas revisam as suas respostas, porque o seu número não está verificado para a avaliação por IA.",
       "pending": "Nenhuma escolha foi registrada ainda. Responda 1 ou 2 na conversa.",
-      "none": "Nenhuma escolha foi registrada."
+      "none": "Nenhuma escolha foi registrada.",
+      "peopleReview": "Nesta versão, pessoas revisam as respostas. A IA não as transcreve nem as avalia."
     },
     "stop": {
       "title": "Como parar",

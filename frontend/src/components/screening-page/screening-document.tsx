@@ -48,6 +48,8 @@ export function ScreeningDocument({ screening }: { screening: CurrentScreening }
         </header>
         <Section testId="screening-choice" title={t("screeningPage.choice.title")}>
           <p>{t(choiceKey(screening))}</p>
+          {/* For every choice, until answers are transcribed and scored (ATS-008 S3). */}
+          <p data-testid="screening-people-review">{t("screeningPage.choice.peopleReview")}</p>
         </Section>
         <Section testId="screening-stop" title={t("screeningPage.stop.title")}>
           <p>{t("screeningPage.stop.body")}</p>
