@@ -124,10 +124,18 @@ REVOKE DELETE, TRUNCATE ON consent_notice_minimums FROM talvoro_api;
 ```
 
 **Upgrading an installation that already uses the two roles.** An earlier version of this page
-granted no sequence. Run the two blocks of this section that grant to `talvoro_api` again as
-`talvoro_owner`. Until you do, the API answers `500` when it saves or changes a phone number, also
-when it erases a candidate who has one, and the erasure changes nothing. No restart, migration,
-or data change is needed.
+granted no sequence, and nothing applies the grants for you: `ats-api migrate` and the start of the
+server do not run them. As `talvoro_owner`:
+
+- **Tenant-schema-only layout:** run the two blocks of this section that grant to `talvoro_api`
+  again.
+- **Protected layout:** do not run the two blocks, because one of them holds the blanket table
+  grant. Run only their two statements for sequences, once for each serving login. They grant
+  nothing on a table or on the job queue.
+
+Until you do, the API answers `500` when it saves or changes a phone number, also when it erases a
+candidate who has one, and the erasure changes nothing. No restart, migration, or data change is
+needed.
 
 ### Job queue grants (tenant-schema-only layout only)
 
