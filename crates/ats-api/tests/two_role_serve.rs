@@ -220,6 +220,14 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
             })),
         ),
         (
+            ats_core::imports::jobs::DRY_RUN_QUEUE,
+            value(serde_json::to_value(ats_core::imports::jobs::ImportJob {
+                organization_id: org,
+                batch_id: id,
+                revision: 1,
+            })),
+        ),
+        (
             REFRESH_QUEUE,
             value(serde_json::to_value(RefreshInput {
                 organization_id: org,

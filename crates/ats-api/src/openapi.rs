@@ -342,6 +342,10 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         )
         .routes(routes!(imports::put_import_mapping).layer(map_response(imports::private_no_store)))
         .routes(routes!(imports::cancel_import).layer(map_response(imports::private_no_store)))
+        .routes(routes!(imports::list_import_rows).layer(map_response(imports::private_no_store)))
+        .routes(
+            routes!(imports::download_import_errors).layer(map_response(imports::private_no_store)),
+        )
         .routes(routes!(inbound_email::review_candidate_document))
         .routes(
             routes!(inbound_email::receive_inbound_email)

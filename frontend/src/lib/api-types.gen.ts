@@ -1181,7 +1181,17 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Confirm the preview and import its rows. */
+        /**
+         * Upload a file to import.
+         *     The unit's imports, newest first.
+         *     One import.
+         *     The distinct values of a column, to map jobs and stages.
+         *     Store the mapping and compute a preview.
+         *     Cancel an import, or stop it while it commits.
+         *     The rows of the preview, by line, with what the commit did.
+         *     The errors as CSV, one record per error, in the caller's locale.
+         *     Confirm the preview and import its rows.
+         */
         post: operations["commitImport"];
         delete?: never;
         options?: never;
@@ -1196,7 +1206,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The errors as CSV, one record per error, in the caller's locale. */
+        /** The errors of an import as a CSV file, one record for each error. */
         get: operations["downloadImportErrors"];
         put?: never;
         post?: never;
@@ -1234,15 +1244,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Upload a file to import.
-         *     The unit's imports, newest first.
-         *     One import.
-         *     The distinct values of a column, to map jobs and stages.
-         *     Store the mapping and compute a preview.
-         *     Cancel an import, or stop it while it commits.
-         *     The rows of the preview, by line, with what the commit did.
-         */
+        /** The rows of a preview, by line, with what the commit did. */
         get: operations["listImportRows"];
         put?: never;
         post?: never;
@@ -7185,6 +7187,11 @@ export interface components {
             changed_since_preview: boolean;
             committed_action: null | components["schemas"]["ImportCommittedAction"];
             errors: components["schemas"]["ImportRowError"][];
+            /**
+             * Format: uuid
+             * @description The job of `application_id`. It stays after the file content is deleted.
+             */
+            job_id: string | null;
             /** Format: int64 */
             line: number;
             matched_on: components["schemas"]["ImportKey"][];

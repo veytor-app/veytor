@@ -510,6 +510,8 @@ pub struct Row {
     pub committed_warnings: Vec<RowWarning>,
     pub candidate_id: Option<CandidateId>,
     pub application_id: Option<ApplicationId>,
+    /// The job of `application_id`, which stays after `values` are deleted.
+    pub job_id: Option<JobId>,
 }
 
 impl Row {

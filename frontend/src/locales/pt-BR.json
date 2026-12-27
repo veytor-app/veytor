@@ -4264,5 +4264,94 @@
       "title": "Você recusou esta proposta",
       "at": "Recusada em"
     }
+  },
+  "imports": {
+    "codes": {
+      "holder_line": "A linha {{line}} do arquivo já o usa.",
+      "file": {
+        "unreadable": "Não foi possível ler o arquivo. Salve-o de novo como CSV ou lista JSON e envie.",
+        "not_an_array": "O arquivo JSON precisa ser uma lista de objetos. Ajuste e envie de novo.",
+        "duplicate_member": "Um objeto do arquivo repete um nome de campo. Remova a repetição e envie de novo.",
+        "json_member_limit": "Um objeto do arquivo tem campos demais ou um nome de campo longo demais. Reduza e envie de novo.",
+        "no_header": "O arquivo não tem cabeçalho. Coloque os nomes das colunas na primeira linha e envie de novo.",
+        "too_many_rows": "O arquivo tem mais de 50.000 linhas. Divida-o e envie cada parte.",
+        "too_many_columns": "O arquivo tem mais de 200 colunas. Remova as desnecessárias e envie de novo.",
+        "cell_too_long": "Um valor do arquivo tem mais de 10.000 caracteres. Encurte-o e envie de novo.",
+        "nested_too_deep": "O JSON tem níveis demais. Simplifique a estrutura e envie de novo."
+      },
+      "permission_revoked": "A importação parou porque a permissão de quem a iniciou foi removida. Peça acesso a um administrador e envie de novo.",
+      "job_failed": "A importação parou por um problema no servidor. Envie o arquivo de novo; linhas já importadas são ignoradas.",
+      "mapping": {
+        "identity_key_required": "Mapeie ao menos um entre e-mail, telefone, documento fiscal ou URL do LinkedIn.",
+        "name_required": "Mapeie o nome completo, ou o nome ou sobrenome.",
+        "name_conflict": "Mapeie o nome completo ou nome e sobrenome, não os dois.",
+        "stage_without_job": "Uma etapa precisa de uma vaga. Mapeie também a coluna de vaga ou não importe a etapa.",
+        "tax_id_unsupported": "O país padrão não tem documento fiscal pessoal. Mapeie uma coluna de país, escolha outro país padrão ou não importe o documento.",
+        "unknown_job": "Uma vaga escolhida não está mais nesta unidade. Escolha outra.",
+        "unknown_stage": "Uma etapa escolhida não faz mais parte da vaga. Escolha outra.",
+        "stage_not_active": "Uma importação não pode colocar alguém em etapa de contratado ou reprovado. Escolha uma etapa ativa.",
+        "column_reused": "Uma coluna foi usada duas vezes. Escolha outra coluna para um dos campos.",
+        "unknown_column": "Uma coluna mapeada não existe no arquivo. Mapeie as colunas de novo."
+      },
+      "country_code": {
+        "unknown": "Código de país desconhecido. Use um código ISO de duas ou três letras, como BR ou US."
+      },
+      "locale": {
+        "unsupported": "Idioma não suportado. Use en-US ou pt-BR."
+      },
+      "row": {
+        "cell_count": "A linha tem um número de campos diferente do cabeçalho. Corrija a linha no arquivo.",
+        "preview_changed": "Os dados mudaram depois da prévia. Envie o arquivo de novo para ver o novo resultado."
+      },
+      "value": {
+        "array_not_supported": "Um valor é uma lista. Coloque um único valor no campo."
+      },
+      "candidate": {
+        "identity_required": "A linha não tem e-mail, telefone, documento ou LinkedIn válido. Adicione um.",
+        "key_held": "As chaves pertencem a mais de um candidato. Corrija a linha; candidatos nunca são unidos.",
+        "phone_match_unconfirmed": "Só o telefone coincide com um candidato. Confira quem é e adicione o e-mail ou outra chave à linha."
+      },
+      "email": {
+        "invalid": "O e-mail não é válido. Corrija."
+      },
+      "full_name": {
+        "invalid_length": "O nome deve ter de 1 a 200 caracteres.",
+        "control_characters": "O nome tem caracteres de controle ocultos. Digite-o de novo."
+      },
+      "phone": {
+        "invalid_format": "O telefone não é válido. Escreva-o com o código do país."
+      },
+      "linkedin_url": {
+        "invalid": "Use um endereço de perfil como https://www.linkedin.com/in/nome."
+      },
+      "tax_id": {
+        "unsupported_kind": "Este país não tem documento fiscal pessoal. Deixe o campo vazio.",
+        "invalid_format": "O documento fiscal está no formato errado. Corrija.",
+        "invalid_checksum": "Os dígitos verificadores do documento não conferem. Corrija.",
+        "invalid_value": "Este documento não é um número real. Corrija."
+      },
+      "last_activity_on": {
+        "invalid": "A data não segue o formato escolhido. Corrija a data ou o formato.",
+        "in_future": "A data da última atividade está no futuro. Corrija.",
+        "past_retention": "O prazo de retenção desta pessoa já passou, então ela não pode ser importada. Remova a linha."
+      },
+      "job": {
+        "unmapped_value": "Nenhuma vaga foi escolhida para este valor. Altere o mapeamento.",
+        "not_open": "A vaga não está aberta. Abra-a e confira a prévia de novo."
+      },
+      "stage": {
+        "unmapped_value": "Nenhuma etapa foi escolhida para este valor. Altere o mapeamento.",
+        "archived": "A etapa foi arquivada. Escolha outra.",
+        "not_active": "A etapa é de contratado ou reprovado. Escolha uma etapa ativa."
+      },
+      "full_name_differs": "O nome difere do salvo. O nome salvo é mantido.",
+      "email_differs": "O e-mail difere do salvo. O e-mail salvo é mantido.",
+      "phone_differs": "O telefone difere do salvo. O telefone salvo é mantido.",
+      "tax_id_differs": "O documento difere do salvo. O salvo é mantido.",
+      "linkedin_url_differs": "A URL do LinkedIn difere da salva. A salva é mantida.",
+      "country_code_differs": "O país difere do salvo. O salvo é mantido.",
+      "locale_differs": "O idioma difere do salvo. O salvo é mantido.",
+      "stage_differs": "A candidatura está em outra etapa. Ela não é movida."
+    }
   }
 }

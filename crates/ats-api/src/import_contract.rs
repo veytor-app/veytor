@@ -415,7 +415,7 @@ pub struct ImportColumnValues {
     pub truncated: bool,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Deserialize, Serialize, ToSchema)]
 pub struct ImportKeyConflict {
     pub key: ImportKey,
     /// The candidate that holds the key. Exactly one of this and `holder_line` is set.
@@ -428,13 +428,13 @@ pub struct ImportKeyConflict {
     pub holder_line: Option<u64>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Deserialize, Serialize, ToSchema)]
 pub struct ImportRowError {
     pub code: ImportRowErrorCode,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub field: Option<ImportTarget>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schema(required = false)]
     pub conflicts: Vec<ImportKeyConflict>,
     /// The holder of `candidate.phone_match_unconfirmed`. At most one of this and
@@ -448,7 +448,7 @@ pub struct ImportRowError {
     pub holder_line: Option<u64>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Deserialize, Serialize, ToSchema)]
 pub struct ImportRowWarning {
     pub code: ImportRowWarningCode,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -496,6 +496,9 @@ pub struct ImportRow {
     pub candidate_id: Option<Uuid>,
     #[schema(value_type = Option<String>, format = "uuid", required = true)]
     pub application_id: Option<Uuid>,
+    /// The job of `application_id`. It stays after the file content is deleted.
+    #[schema(value_type = Option<String>, format = "uuid", required = true)]
+    pub job_id: Option<Uuid>,
     #[schema(required = true)]
     pub committed_action: Option<ImportCommittedAction>,
     pub changed_since_preview: bool,
@@ -515,47 +518,7 @@ pub struct ImportRowPage {
 /// Store the mapping and compute a preview.
 /// Cancel an import, or stop it while it commits.
 /// The rows of the preview, by line, with what the commit did.
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/imports/{import_id}/rows", tag = "imports",
-    operation_id = "listImportRows",
-    params(
-        ("business_unit_id" = String, Path, description = "The business unit."),
-        ("import_id" = String, Path, description = "The import."),
-        ("action" = Option<ImportRowAction>, Query, description = "The preview action."),
-        ("has_warnings" = Option<bool>, Query, description = "Only rows with a warning."),
-        ("changed_since_preview" = Option<bool>, Query, description = "Only rows the commit refused because the data changed."),
-        ("cursor" = Option<String>, Query, description = "From `next_cursor`."),
-        ("limit" = Option<u32>, Query, minimum = 1, maximum = 200, description = "100 when absent."),
-    ),
-    responses(
-        (status = 200, description = "A page of rows.", body = ImportRowPage),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not Found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "`import-state-conflict`: there is no preview yet.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation Failed.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-fn list_import_rows() {}
-
 /// The errors as CSV, one record per error, in the caller's locale.
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/imports/{import_id}/errors.csv", tag = "imports",
-    operation_id = "downloadImportErrors",
-    params(
-        ("business_unit_id" = String, Path, description = "The business unit."),
-        ("import_id" = String, Path, description = "The import."),
-    ),
-    responses(
-        (status = 200, description = "`line, field, column, code, message`, then the row's values, with a byte order mark.", body = String, content_type = "text/csv; charset=utf-8"),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not Found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "`import-state-conflict`: there is no preview yet.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-fn download_import_errors() {}
-
 /// Confirm the preview and import its rows.
 #[utoipa::path(
     post, path = "/v1/business-units/{business_unit_id}/imports/{import_id}/commit", tag = "imports",
@@ -578,7 +541,7 @@ fn commit_import() {}
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(list_import_rows, download_import_errors, commit_import,),
+    paths(commit_import,),
     components(schemas(ImportMappingCode, ImportCommitCode))
 )]
 struct ImportContract;
