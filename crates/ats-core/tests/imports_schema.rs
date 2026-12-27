@@ -6,12 +6,10 @@ use std::collections::BTreeMap;
 
 use ats_core::auth::OrgRole;
 use ats_core::db;
-use ats_core::ids::{
-    BusinessUnitId, CandidateId, ImportBatchId, ImportRowId, OrganizationId, UserId,
-};
+use ats_core::ids::{BusinessUnitId, CandidateId, ImportBatchId, OrganizationId, UserId};
 use ats_core::imports::finish;
 use ats_core::imports::model::{
-    BatchStatus, CommittedAction, KeyConflict, KeyName, Mapping, PreviewSummary, RowAction,
+    BatchStatus, CommittedAction, KeyConflict, KeyName, Mapping, PreviewSummary, Row, RowAction,
     RowError, RowErrorCode, RowOutcome, RowPlan, RowTaxId, RowValues,
 };
 use ats_core::imports::reader::Delimiter;
@@ -181,12 +179,11 @@ impl World {
         started
     }
 
-    async fn row_ids(&self, id: ImportBatchId) -> Vec<ImportRowId> {
+    async fn rows(&self, id: ImportBatchId) -> Vec<Row> {
         let mut tx = testing::tenant_tx(&self.pool, self.org).await;
-        let rows = imports::rows(&mut tx, self.unit, id, RowFilter::default(), 0, 10)
+        imports::rows(&mut tx, self.unit, id, RowFilter::default(), 0, 10)
             .await
-            .unwrap();
-        rows.iter().map(|row| row.id).collect()
+            .unwrap()
     }
 
     /// A second candidate of the unit, whom no row targets.
@@ -217,7 +214,7 @@ impl World {
 
     /// The write of one row as the commit worker orders it: the candidate, then the batch, then
     /// the claim. `false` when the batch no longer commits.
-    async fn import_row(&self, batch: ImportBatchId, row: ImportRowId) -> bool {
+    async fn import_row(&self, batch: ImportBatchId, row: &Row) -> bool {
         let mut tx = testing::tenant_tx(&self.pool, self.org).await;
         ats_core::repo::candidates::get_for_update(&mut tx, self.unit, self.candidate)
             .await
@@ -325,9 +322,9 @@ async fn a_unit_commits_one_batch_at_a_time() {
 async fn a_row_is_claimed_once_and_the_end_counts_it_and_deletes_the_content() {
     let world = World::new().await;
     let id = world.committing().await;
-    let rows = world.row_ids(id).await;
-    assert!(world.import_row(id, rows[0]).await);
-    assert!(!world.import_row(id, rows[0]).await);
+    let rows = world.rows(id).await;
+    assert!(world.import_row(id, &rows[0]).await);
+    assert!(!world.import_row(id, &rows[0]).await);
 
     let mut tx = testing::tenant_tx(&world.pool, world.org).await;
     let batch = imports::get(&mut tx, world.unit, id)
@@ -435,7 +432,7 @@ async fn an_erasure_of_a_holder_found_at_commit_ends_the_batch() {
     let world = World::new().await;
     let holder = world.holder().await;
     let id = world.committing().await;
-    let rows = world.row_ids(id).await;
+    let rows = world.rows(id).await;
     let mut tx = testing::tenant_tx(&world.pool, world.org).await;
     imports::lock(&mut tx, world.unit, id).await.unwrap();
     let outcome = RowOutcome {
@@ -448,7 +445,7 @@ async fn an_erasure_of_a_holder_found_at_commit_ends_the_batch() {
         keys_added: 0,
     };
     assert!(
-        imports::record_outcome(&mut tx, world.unit, id, rows[1], &outcome)
+        imports::record_outcome(&mut tx, world.unit, id, &rows[1], &outcome)
             .await
             .unwrap()
     );
@@ -471,10 +468,10 @@ async fn an_erasure_of_a_holder_found_at_commit_ends_the_batch() {
 async fn an_erasure_after_a_row_ends_the_committing_batch() {
     let world = World::new().await;
     let id = world.committing().await;
-    let rows = world.row_ids(id).await;
-    assert!(world.import_row(id, rows[0]).await);
+    let rows = world.rows(id).await;
+    assert!(world.import_row(id, &rows[0]).await);
     world.erase().await;
-    assert!(!world.import_row(id, rows[1]).await);
+    assert!(!world.import_row(id, &rows[1]).await);
     assert_eq!(
         world.text("SELECT status FROM import_batches").await,
         "cancelled"
@@ -486,8 +483,8 @@ async fn an_erasure_after_a_row_ends_the_committing_batch() {
 async fn an_erasure_and_a_row_of_the_same_candidate_both_end() {
     let world = World::new().await;
     let id = world.committing().await;
-    let row = world.row_ids(id).await[0];
-    tokio::join!(world.erase(), world.import_row(id, row));
+    let row = world.rows(id).await.remove(0);
+    tokio::join!(world.erase(), world.import_row(id, &row));
     assert_eq!(
         world.text("SELECT status FROM import_batches").await,
         "cancelled"

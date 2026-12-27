@@ -782,13 +782,15 @@ pub async fn record_outcome(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     id: ImportBatchId,
-    row: ImportRowId,
+    row: &Row,
     outcome: &RowOutcome,
 ) -> Result<bool, DbError> {
+    // The claim names the whole unique key of the row. A batch without statistics is otherwise
+    // planned on the key's prefix, and every claim then reads every row of the batch.
     const CLAIM: &str = "UPDATE import_rows
 SET committed_action = $5, committed_errors = $6, committed_warnings = $7, candidate_id = $8,
     application_id = $9, applications_added = $10, keys_added = $11
-WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND batch_id = $3 AND id = $4
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND batch_id = $3 AND line = $4
     AND committed_action IS NULL";
     const COUNT: &str = "UPDATE import_batches SET processed_rows = processed_rows + 1
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
@@ -797,7 +799,7 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
         .bind(organization)
         .bind(unit.as_uuid())
         .bind(id.as_uuid())
-        .bind(row.as_uuid())
+        .bind(i64::try_from(row.line).unwrap_or(i64::MAX))
         .bind(outcome.action.as_str())
         .bind(Json(&outcome.errors))
         .bind(Json(&outcome.warnings))

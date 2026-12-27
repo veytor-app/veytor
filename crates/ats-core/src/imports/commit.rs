@@ -596,7 +596,7 @@ async fn in_row(
         ));
     }
     let candidate = outcome.candidate_id;
-    if !store::record_outcome(tx, run.unit, run.id, row.id, &outcome).await? {
+    if !store::record_outcome(tx, run.unit, run.id, row, &outcome).await? {
         return Ok(Attempt::Claimed);
     }
     match after {
