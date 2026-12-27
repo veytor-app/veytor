@@ -34,6 +34,10 @@ fn environment(url: &str, migrate_on_start: bool) -> [(&'static str, String); 6]
         ),
         ("OFFER_LINK_KEY", testing::TEST_OFFER_LINK_KEY.to_owned()),
         (
+            "SCHEDULING_LINK_KEY",
+            testing::TEST_SCHEDULING_LINK_KEY.to_owned(),
+        ),
+        (
             "TALENT_SEARCH_CURSOR_KEY",
             testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned(),
         ),

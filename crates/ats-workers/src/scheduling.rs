@@ -136,7 +136,9 @@ pub(crate) async fn add_sweep(
                 sweep::sweep(&pool, queue, lock_timeout)
                     .await
                     .map_err(|_| {
-                        underway::task::Error::Retryable("the scheduling sweep needs a retry".into())
+                        underway::task::Error::Retryable(
+                            "the scheduling sweep needs a retry".into(),
+                        )
                     })?;
                 To::done()
             }

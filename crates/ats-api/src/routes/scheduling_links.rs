@@ -224,11 +224,7 @@ fn link_body(
     })
 }
 
-fn masker<'a>(
-    state: &'a AppState,
-    ctx: &'a AuthContext,
-    unit: BusinessUnitId,
-) -> PersonMasker<'a> {
+fn masker<'a>(state: &'a AppState, ctx: &'a AuthContext, unit: BusinessUnitId) -> PersonMasker<'a> {
     PersonMasker {
         masker: state.extensions.pii_masker.as_ref(),
         viewer: ctx.viewer(),
@@ -351,8 +347,9 @@ pub async fn list_scheduling_links(
     let masker = masker(&state, &scope.ctx, unit);
     let mut items = Vec::with_capacity(found.len());
     for link in found {
-        let (mine, others): (Vec<_>, Vec<_>) =
-            events.into_iter().partition(|event| event.link_id == link.id);
+        let (mine, others): (Vec<_>, Vec<_>) = events
+            .into_iter()
+            .partition(|event| event.link_id == link.id);
         events = others;
         let mine = mine
             .into_iter()
@@ -491,9 +488,7 @@ pub async fn cancel_scheduling_link(
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let link = links::cancel(&mut tx, unit, id, &writer)
         .await
-        .map_err(|error| {
-            link_error(error, ApiError::SchedulingChangeClosed, state.lock_timeout)
-        })?;
+        .map_err(|error| link_error(error, ApiError::SchedulingChangeClosed, state.lock_timeout))?;
     let body = with_events(&state, &scope, &mut tx, link, Vec::new()).await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
     Ok(Json(body))

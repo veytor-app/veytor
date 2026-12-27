@@ -42,8 +42,8 @@ use ats_core::storage::{ConfiguredStore, StorageError, StorageSettings};
 use ats_core::webhooks::WebhookQueue;
 use ats_core::webhooks::settings::WebhookSettings;
 use ats_workers::offers::OfferEmailProducer;
-use ats_workers::scheduling::InvitationProducer;
 use ats_workers::resume_jobs::{ResumeQueues, ResumeSettings, SandboxExtractor};
+use ats_workers::scheduling::InvitationProducer;
 use ats_workers::screening::{ScreeningQueues, ScreeningSettings};
 use ats_workers::stage_entry::{StageEntryJob, StageEntrySettings};
 use ats_workers::webhook_transport::HttpWebhookTransport;
@@ -1396,8 +1396,8 @@ impl PreparedApi {
         );
         state.scheduling_link_key = SchedulingLinkKey::parse(config.scheduling_link_key.expose())
             .map_err(|_| ConfigError::Invalid {
-                name: ats_core::scheduling::booking::link::KEY_VARIABLE,
-            })?;
+            name: ats_core::scheduling::booking::link::KEY_VARIABLE,
+        })?;
         state.offer_link_key =
             OfferLinkKey::parse(config.offer_link_key.expose()).map_err(|_| {
                 ConfigError::Invalid {
