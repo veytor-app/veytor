@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
 import { FileX2 } from "lucide-react";
@@ -10,24 +10,17 @@ import { MONO_CLASSES, USER_CONTENT } from "@/components/privacy/portal-format";
 import { EmptyState } from "@/components/shell/empty-state";
 import { PageHeader } from "@/components/shell/page-header";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { useActiveBusinessUnit } from "@/lib/active-business-unit";
-import { cancelImport, type ImportBatch, importKey, importQueryOptions } from "@/lib/imports";
+import { type ImportBatch, importQueryOptions } from "@/lib/imports";
 
+import { BatchActionDialog } from "./batch-actions";
 import { isFileCode } from "./codes";
+import { ImportConfirm } from "./confirm";
 import { MappingEditor, type MappingStep } from "./mapping-editor";
 import { ImportPreview } from "./preview";
+import { ImportProgress } from "./progress";
+import { ImportResult } from "./result";
 import { type ImportStep, ImportStepper } from "./stepper";
 
 /** `/candidates/import/$importId` (migration importer spec §9 S3, criterion 2). */
@@ -41,6 +34,8 @@ function ImportBatchPage({ businessUnitId, importId }: { businessUnitId: string;
   const batch = useQuery(importQueryOptions(businessUnitId, importId));
   /** The mapping step on screen, or nothing when the preview is. */
   const [editing, setEditing] = useState<MappingStep>();
+  /** The preview revision whose confirmation is on screen: a new preview goes back to its rows. */
+  const [confirming, setConfirming] = useState<number>();
 
   if (batch.isPending) {
     return <QueryLoading testId="import-loading" label={t("imports.loading")} />;
@@ -57,16 +52,29 @@ function ImportBatchPage({ businessUnitId, importId }: { businessUnitId: string;
     );
   }
   const data = batch.data;
-  const step = stepOf(data, editing);
+  const confirm =
+    data.status === "previewed" &&
+    !editing &&
+    confirming === data.preview_revision &&
+    data.available_actions.includes("commit");
+  const step = confirm ? "import" : stepOf(data, editing);
+  const committed = data.committed_at !== null;
   return (
     <div data-testid="page-import" className="flex flex-col">
       <PageHeader
         title={t("imports.title")}
-        description={t("imports.description")}
+        description={t(committed ? "imports.committedDescription" : "imports.description")}
         actions={
-          data.available_actions.includes("cancel") ? (
-            <CancelImport businessUnitId={businessUnitId} importId={importId} />
-          ) : null
+          <>
+            <Button variant="ghost" asChild>
+              <Link to="/candidates/import" data-testid="import-history-link">
+                {t("imports.history.link")}
+              </Link>
+            </Button>
+            {data.available_actions.includes("cancel") ? (
+              <BatchActionDialog businessUnitId={businessUnitId} importId={importId} kind="cancel" />
+            ) : null}
+          </>
         }
       />
       <p className="text-muted-foreground -mt-4 mb-4 text-sm">
@@ -89,7 +97,20 @@ function ImportBatchPage({ businessUnitId, importId }: { businessUnitId: string;
           onStep={setEditing}
         />
       ) : data.status === "previewed" ? (
-        <ImportPreview businessUnitId={businessUnitId} batch={data} onEdit={() => setEditing("columns")} />
+        confirm ? (
+          <ImportConfirm businessUnitId={businessUnitId} batch={data} onBack={() => setConfirming(undefined)} />
+        ) : (
+          <ImportPreview
+            businessUnitId={businessUnitId}
+            batch={data}
+            onEdit={() => setEditing("columns")}
+            onContinue={() => setConfirming(data.preview_revision ?? undefined)}
+          />
+        )
+      ) : data.status === "committing" ? (
+        <ImportProgress businessUnitId={businessUnitId} batch={data} stale={batch.isError} />
+      ) : committed ? (
+        <ImportResult businessUnitId={businessUnitId} batch={data} />
       ) : data.status === "failed" || data.status === "cancelled" || data.status === "expired" ? (
         <Ended batch={data} />
       ) : null}
@@ -98,6 +119,7 @@ function ImportBatchPage({ businessUnitId, importId }: { businessUnitId: string;
 }
 
 function stepOf(batch: ImportBatch, editing: MappingStep | undefined): ImportStep {
+  if (batch.committed_at !== null) return "import";
   switch (batch.status) {
     case "inspecting":
     case "failed":
@@ -135,43 +157,6 @@ function Ended({ batch }: { batch: ImportBatch }) {
           </Button>
         }
       />
-    </div>
-  );
-}
-
-function CancelImport({ businessUnitId, importId }: { businessUnitId: string; importId: string }) {
-  const { t } = useTranslation();
-  const queryClient = useQueryClient();
-  const cancel = useMutation({
-    mutationFn: () => cancelImport(businessUnitId, importId),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: importKey(businessUnitId, importId) }),
-  });
-  return (
-    <div className="flex flex-col items-end gap-1">
-      <AlertDialog>
-        <AlertDialogTrigger asChild>
-          <Button variant="outline" disabled={cancel.isPending} data-testid="import-cancel">
-            {t("imports.cancel.action")}
-          </Button>
-        </AlertDialogTrigger>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("imports.cancel.title")}</AlertDialogTitle>
-            <AlertDialogDescription>{t("imports.cancel.description")}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("imports.cancel.keep")}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => cancel.mutate()} data-testid="import-cancel-confirm">
-              {t("imports.cancel.confirm")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-      {cancel.isError ? (
-        <p role="alert" className="text-destructive text-sm" data-testid="import-cancel-error">
-          {t("imports.cancel.failed")}
-        </p>
-      ) : null}
     </div>
   );
 }
