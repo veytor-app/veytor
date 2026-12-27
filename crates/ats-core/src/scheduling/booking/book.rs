@@ -229,8 +229,14 @@ impl Booking<'_> {
             still_eligible(tx, context, &members, &request.snapshot, &connections).await?;
         let mut contenders = Vec::with_capacity(eligible.len());
         for (snapshot, preferences) in &eligible {
-            let time_zone = tz::zone(&preferences.values.time_zone)
-                .map_err(|_| BookingError::SlotUnavailable)?;
+            // A stored value that this build cannot read drops its interviewer, not the pool.
+            let (Ok(time_zone), Ok(buffer_minutes), Ok(daily_cap)) = (
+                tz::zone(&preferences.values.time_zone),
+                u16::try_from(preferences.values.buffer_minutes),
+                u16::try_from(preferences.values.daily_cap),
+            ) else {
+                continue;
+            };
             let booked = repo::booking::confirmed_events(
                 tx,
                 snapshot.interviewer,
@@ -241,32 +247,31 @@ impl Booking<'_> {
             contenders.push(Contender {
                 interviewer: snapshot.interviewer,
                 time_zone,
+                buffer_minutes,
+                daily_cap,
                 booked,
             });
         }
 
-        let order = allocation::order(allocation, &members, cursor, start, &contenders);
-        let (chosen, preferences, zone) = order
-            .iter()
-            .find_map(|user| {
-                let (snapshot, preferences) =
-                    eligible.iter().find(|(s, _)| s.interviewer == *user)?;
-                let contender = contenders.iter().find(|c| c.interviewer == *user)?;
-                allocation::bookings_allow(
-                    start,
-                    link.duration_minutes,
-                    &contender.time_zone,
-                    u16::try_from(preferences.values.buffer_minutes).ok()?,
-                    u16::try_from(preferences.values.daily_cap).ok()?,
-                    &contender.booked,
-                )
-                .then_some((*snapshot, preferences, &contender.time_zone))
-            })
-            .ok_or(BookingError::SlotUnavailable)?;
+        let chosen = allocation::choose(
+            allocation,
+            &members,
+            cursor,
+            start,
+            link.duration_minutes,
+            &contenders,
+        )
+        .ok_or(BookingError::SlotUnavailable)?;
+        let (Some((chosen, _)), Some(contender)) = (
+            eligible.iter().find(|(s, _)| s.interviewer == chosen),
+            contenders.iter().find(|c| c.interviewer == chosen),
+        ) else {
+            return Err(BookingError::SlotUnavailable);
+        };
 
         let event_id = ScheduledEventId::new();
         let ends_at = start + SignedDuration::from_mins(link.duration_minutes.into());
-        let buffer = SignedDuration::from_mins(preferences.values.buffer_minutes.into());
+        let buffer = SignedDuration::from_mins(contender.buffer_minutes.into());
         let inserted = repo::booking::insert_event(
             tx,
             unit,
@@ -281,7 +286,7 @@ impl Booking<'_> {
                 starts_at: start,
                 ends_at,
                 blocked_until: ends_at + buffer,
-                interviewer_time_zone: zone.name(),
+                interviewer_time_zone: contender.time_zone.name(),
                 candidate_time_zone,
                 reminder_channel: request.reminder_channel,
                 booked_at: now,
