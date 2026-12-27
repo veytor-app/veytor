@@ -411,6 +411,116 @@ pub struct Summary {
     pub commit: Option<CommitSummary>,
 }
 
+/// Why a batch ended as `failed` (§5.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BatchFailure {
+    File(FileError),
+    PermissionRevoked,
+    JobFailed,
+}
+
+impl BatchFailure {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::File(error) => error.code(),
+            Self::PermissionRevoked => "permission_revoked",
+            Self::JobFailed => "job_failed",
+        }
+    }
+}
+
+/// A batch as stored (§5.1). Every member that holds file content is `None` once purged.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Batch {
+    pub id: ImportBatchId,
+    pub business_unit_id: BusinessUnitId,
+    pub status: BatchStatus,
+    pub format: Option<Format>,
+    pub encoding: Option<Encoding>,
+    pub delimiter: Option<Delimiter>,
+    pub object_key: Option<String>,
+    pub size_bytes: Option<u64>,
+    pub file_digest: Vec<u8>,
+    pub mapping_digest: Option<Vec<u8>>,
+    pub row_count: Option<u64>,
+    pub processed_rows: u64,
+    pub columns: Option<Vec<BatchColumn>>,
+    pub suggested_mapping: Option<BTreeMap<Target, u32>>,
+    pub mapping: Option<Mapping>,
+    pub mapping_revision: i32,
+    pub preview_revision: Option<i32>,
+    pub summary: Summary,
+    pub stop_requested_at: Option<Timestamp>,
+    pub failure_code: Option<String>,
+    pub confirmation_version: Option<i32>,
+    pub created_by: UserId,
+    pub committed_by: Option<UserId>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    pub committed_at: Option<Timestamp>,
+    pub finished_at: Option<Timestamp>,
+    pub expires_at: Timestamp,
+    pub purged_at: Option<Timestamp>,
+}
+
+impl Batch {
+    pub fn available_actions(&self) -> Vec<AvailableAction> {
+        self.status.available_actions(
+            self.preview_revision == Some(self.mapping_revision),
+            self.stop_requested_at.is_some(),
+        )
+    }
+}
+
+/// The commit's decision for one row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowOutcome {
+    pub action: CommittedAction,
+    pub errors: Vec<RowError>,
+    pub warnings: Vec<RowWarning>,
+    /// What the row created or joined.
+    pub candidate_id: Option<CandidateId>,
+    pub application_id: Option<ApplicationId>,
+    pub applications_added: u32,
+    pub keys_added: u32,
+}
+
+impl RowOutcome {
+    /// Every candidate the outcome names as result or conflict.
+    pub fn candidate_ids(&self) -> Vec<Uuid> {
+        named(&self.errors, self.candidate_id)
+    }
+}
+
+/// A row as stored (§5.2). `values` is `None` once purged.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub id: ImportRowId,
+    pub line: u64,
+    pub values: Option<RowValues>,
+    pub preview_action: RowAction,
+    pub preview_errors: Vec<RowError>,
+    pub preview_warnings: Vec<RowWarning>,
+    pub matched_on: Vec<KeyName>,
+    pub skip_reason: Option<SkipReason>,
+    pub target_candidate_id: Option<CandidateId>,
+    pub target_line: Option<u64>,
+    pub committed_action: Option<CommittedAction>,
+    pub committed_errors: Vec<RowError>,
+    pub committed_warnings: Vec<RowWarning>,
+    pub candidate_id: Option<CandidateId>,
+    pub application_id: Option<ApplicationId>,
+}
+
+impl Row {
+    /// Whether the commit refused the row because the data moved after the preview.
+    pub fn changed_since_preview(&self) -> bool {
+        self.committed_errors
+            .iter()
+            .any(|error| error.code == RowErrorCode::PreviewChanged)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -571,115 +681,5 @@ mod tests {
             target_line: None,
         };
         assert_eq!(plan.candidate_ids(), [id.as_uuid()]);
-    }
-}
-
-/// Why a batch ended as `failed` (§5.1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BatchFailure {
-    File(FileError),
-    PermissionRevoked,
-    JobFailed,
-}
-
-impl BatchFailure {
-    pub fn code(self) -> &'static str {
-        match self {
-            Self::File(error) => error.code(),
-            Self::PermissionRevoked => "permission_revoked",
-            Self::JobFailed => "job_failed",
-        }
-    }
-}
-
-/// A batch as stored (§5.1). Every member that holds file content is `None` once purged.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Batch {
-    pub id: ImportBatchId,
-    pub business_unit_id: BusinessUnitId,
-    pub status: BatchStatus,
-    pub format: Option<Format>,
-    pub encoding: Option<Encoding>,
-    pub delimiter: Option<Delimiter>,
-    pub object_key: Option<String>,
-    pub size_bytes: Option<u64>,
-    pub file_digest: Vec<u8>,
-    pub mapping_digest: Option<Vec<u8>>,
-    pub row_count: Option<u64>,
-    pub processed_rows: u64,
-    pub columns: Option<Vec<BatchColumn>>,
-    pub suggested_mapping: Option<BTreeMap<Target, u32>>,
-    pub mapping: Option<Mapping>,
-    pub mapping_revision: i32,
-    pub preview_revision: Option<i32>,
-    pub summary: Summary,
-    pub stop_requested_at: Option<Timestamp>,
-    pub failure_code: Option<String>,
-    pub confirmation_version: Option<i32>,
-    pub created_by: UserId,
-    pub committed_by: Option<UserId>,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
-    pub committed_at: Option<Timestamp>,
-    pub finished_at: Option<Timestamp>,
-    pub expires_at: Timestamp,
-    pub purged_at: Option<Timestamp>,
-}
-
-impl Batch {
-    pub fn available_actions(&self) -> Vec<AvailableAction> {
-        self.status.available_actions(
-            self.preview_revision == Some(self.mapping_revision),
-            self.stop_requested_at.is_some(),
-        )
-    }
-}
-
-/// The commit's decision for one row.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RowOutcome {
-    pub action: CommittedAction,
-    pub errors: Vec<RowError>,
-    pub warnings: Vec<RowWarning>,
-    /// What the row created or joined.
-    pub candidate_id: Option<CandidateId>,
-    pub application_id: Option<ApplicationId>,
-    pub applications_added: u32,
-    pub keys_added: u32,
-}
-
-impl RowOutcome {
-    /// Every candidate the outcome names as result or conflict.
-    pub fn candidate_ids(&self) -> Vec<Uuid> {
-        named(&self.errors, self.candidate_id)
-    }
-}
-
-/// A row as stored (§5.2). `values` is `None` once purged.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Row {
-    pub id: ImportRowId,
-    pub line: u64,
-    pub values: Option<RowValues>,
-    pub preview_action: RowAction,
-    pub preview_errors: Vec<RowError>,
-    pub preview_warnings: Vec<RowWarning>,
-    pub matched_on: Vec<KeyName>,
-    pub skip_reason: Option<SkipReason>,
-    pub target_candidate_id: Option<CandidateId>,
-    pub target_line: Option<u64>,
-    pub committed_action: Option<CommittedAction>,
-    pub committed_errors: Vec<RowError>,
-    pub committed_warnings: Vec<RowWarning>,
-    pub candidate_id: Option<CandidateId>,
-    pub application_id: Option<ApplicationId>,
-}
-
-impl Row {
-    /// Whether the commit refused the row because the data moved after the preview.
-    pub fn changed_since_preview(&self) -> bool {
-        self.committed_errors
-            .iter()
-            .any(|error| error.code == RowErrorCode::PreviewChanged)
     }
 }
