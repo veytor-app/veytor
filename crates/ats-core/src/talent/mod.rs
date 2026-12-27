@@ -1,12 +1,13 @@
 //! The talent pool index (talent-pool-search-and-rediscovery spec §§5 and 6; ADR 0012 sections 1
-//! and 2): its storage types, and what is indexed and embedded. The search and the index executor
-//! belong to their slices.
+//! and 2): its storage types, what is indexed and embedded, and the dedicated vector indexes. The
+//! search belongs to its slice.
 //!
 //! The row types leave out the `tsvector` and `vector` columns, which only SQL reads. Rows that
 //! hold candidate PII have no `Debug`.
 
 pub mod audit_budget;
 mod embedding_config;
+pub mod hnsw;
 mod identity_runs;
 pub mod jobs;
 pub mod lookup;

@@ -28,6 +28,7 @@ impl World {
             vector: None,
             after: None,
             rows: 50,
+            exact_only: false,
         }
     }
 }

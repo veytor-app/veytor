@@ -2,6 +2,8 @@
 // Each test binary uses its own part of this module.
 #![allow(dead_code)]
 
+pub mod seeded;
+
 use std::time::Duration;
 
 use ats_core::auth::OrgRole;
