@@ -6538,7 +6538,41 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   ]
 < }
 
-## 140. the candidate accepts the offer
+## 140. the candidate reads the screening page with the link
+
+> GET /v1/screening/current
+> authorization: Screening <screening-token>
+< 200 application/json
+< {
+<   "ai_review": "pending",
+<   "ai_review_refusal": null,
+<   "channel": "whatsapp",
+<   "job_title": "Support Analyst",
+<   "locale": "pt-BR",
+<   "notices": [
+<     {
+<       "kind": "privacy",
+<       "text": "# Aviso de privacidade\n\nAcme Recruiting (Acme Engineering) é responsável pelos dados pessoais que você fornece ao se candidatar a uma vaga e os trata no Veytor, o seu sistema de recrutamento.\n\n**O que tratamos:** o seu nome, os seus dados de contato, os documentos que você envia e o que as pessoas recrutadoras escrevem sobre a sua candidatura.\n\n**Por quê:** para considerar você para a vaga à qual se candidatou e para conduzir um processo seletivo justo.\n\n**IA e consentimento:** nenhuma IA avalia, classifica ou resume os seus dados, nenhuma entrevista é gravada ou analisada com IA e os seus dados não ficam em um banco de talentos sem a sua adesão. Cada um desses usos precisa do seu próprio consentimento, que você pode retirar a qualquer momento.\n\n**Por quanto tempo:** mantemos os seus dados pelo tempo que a lei e a nossa política de retenção permitirem. Para saber o prazo que se aplica a você, fale com Acme Recruiting.\n\n**Os seus direitos:** conforme a lei de privacidade do seu estado (por exemplo, a CCPA na Califórnia), você pode saber quais dados mantemos e acessá-los, exportá-los, corrigi-los e eliminá-los. Respondemos em até 45 dias.\n\n**Contato:** https://ats.veytor.test/privacy/acme. Use o portal de privacidade para ver os seus consentimentos, exportar os seus dados, pedir uma revisão ou solicitar a eliminação: https://ats.veytor.test/privacy/acme\n",
+<       "version": 2
+<     },
+<     {
+<       "kind": "ai_scoring",
+<       "text": "# Consentimento para avaliação por IA\n\nCom o seu consentimento, Acme Recruiting usa IA para avaliar, classificar, comparar ou resumir os dados da sua candidatura para vagas em Acme Engineering. Toda avaliação por IA fica registrada em um log de auditoria à prova de adulteração, e os critérios, pesos e notas dela fazem parte da exportação dos seus dados.\n\nVocê pode pedir que uma pessoa revise qualquer avaliação por IA sobre você e explique como ela foi feita, no portal de privacidade.\n\nEste consentimento é opcional. Se você não o der, ou retirá-lo depois, nenhuma IA avalia os seus dados e uma pessoa recrutadora analisa a sua candidatura pessoalmente. Retirar o consentimento não afeta a sua candidatura. Você pode retirá-lo a qualquer momento no portal de privacidade: https://ats.veytor.test/privacy/acme\n\nDúvidas: https://ats.veytor.test/privacy/acme\n",
+<       "version": 1
+<     },
+<     {
+<       "kind": "interview_recording",
+<       "text": "# Consentimento para gravação de entrevistas e análise por IA\n\nCom o seu consentimento, Acme Recruiting grava as suas entrevistas para vagas em Acme Engineering e usa IA para transcrevê-las e analisá-las. Toda análise por IA fica registrada em um log de auditoria à prova de adulteração.\n\nVocê pode pedir que uma pessoa revise qualquer avaliação por IA sobre você e explique como ela foi feita, no portal de privacidade.\n\nEste consentimento é opcional. Se você não o der, ou retirá-lo depois, as suas entrevistas não são gravadas nem analisadas por IA. Retirar o consentimento não afeta a sua candidatura. Você pode retirá-lo a qualquer momento no portal de privacidade: https://ats.veytor.test/privacy/acme\n\nDúvidas: https://ats.veytor.test/privacy/acme\n",
+<       "version": 1
+<     }
+<   ],
+<   "open": true,
+<   "organization_name": "Acme Engineering",
+<   "privacy_contact_email": null,
+<   "privacy_portal_url": "https://ats.veytor.test/privacy/acme"
+< }
+
+## 141. the candidate accepts the offer
 
 > POST /v1/offers/current/accept
 > authorization: Offer <offer-token>

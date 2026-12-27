@@ -28,7 +28,7 @@ use crate::tenancy::TenantTx;
 const CONTACT_ATTESTATION_VERSION: u32 = 1;
 
 /// The notices a candidate is shown (spec §5.3, `notice_snapshot`).
-const NOTICES: [NoticeKind; 3] = [
+pub(super) const NOTICES: [NoticeKind; 3] = [
     NoticeKind::Privacy,
     NoticeKind::Purpose(Purpose::AiScoring),
     NoticeKind::Purpose(Purpose::InterviewRecording),

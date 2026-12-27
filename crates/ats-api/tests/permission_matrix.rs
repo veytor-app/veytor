@@ -382,6 +382,7 @@ fn requirement(
             Some(json!({})),
         ),
         ("get", "/v1/offers/current") => (Nothing, "GET", "/v1/offers/current", None),
+        ("get", "/v1/screening/current") => (Nothing, "GET", "/v1/screening/current", None),
         ("post", "/v1/offers/current/accept") => (
             Nothing,
             "POST",

@@ -440,12 +440,41 @@ async fn a_text_screening_runs_through_the_inspector() {
     assert_eq!(kinds, ["template", "text", "text", "text", "text"]);
     let opening = sent["messages"][0]["text"].as_str().unwrap();
     assert!(opening.contains("/screening/open#token=") && opening.contains("Reply 1"));
+    // The link of the opening, and of the acknowledgement, opens the page.
+    for message in [0, 1] {
+        let text = sent["messages"][message]["text"].as_str().unwrap();
+        assert_eq!(
+            page_of(&world, text).await["ai_review"],
+            "declined",
+            "{text}"
+        );
+    }
     // The provider's IDs encode the number, and none is kept.
     let stored = world
         .text("SELECT string_agg(row_to_json(m)::text, '') FROM messaging_messages m")
         .await;
     assert!(!stored.contains("wamid"));
     workers.shutdown().await.unwrap();
+}
+
+/// The page read with the token of the link in `text`, as the candidate's browser sends it.
+async fn page_of(world: &World, text: &str) -> Value {
+    let (_, rest) = text
+        .split_once("/screening/open#token=")
+        .expect("the message carries the link");
+    let token: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .collect();
+    let mut request = Request::get("/v1/screening/current")
+        .header("authorization", format!("Screening {token}"))
+        .body(Body::empty())
+        .unwrap();
+    request = common::from_peer(request, "203.0.113.9");
+    let response = world.router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "{text}");
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    serde_json::from_slice(&bytes).unwrap()
 }
 
 /// Criterion 5: the button of the opening grants only for an enrolled number.
@@ -739,6 +768,7 @@ async fn a_window_that_closes_between_claim_and_dispatch_sends_the_template() {
     let sent = world.inspector.sent();
     assert_eq!(sent.len(), sends + 1);
     assert_eq!(sent[sends].payload["template"]["name"], "resume");
+    assert_eq!(page_of(&world, &sent[sends].text).await["open"], true);
 }
 
 proptest! {

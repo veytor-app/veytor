@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -7,9 +7,9 @@ import { I18nextProvider, useTranslation } from "react-i18next";
 import { AuthCard, AuthNotice } from "@/components/auth/auth-card";
 import { AuthLayout } from "@/components/auth/auth-layout";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
+import { useContentLanguage } from "@/lib/content-language";
 import { isEmptyLinkToken, useLinkToken } from "@/lib/link-token";
 import { type OfferPageView, offerPageApi, offerToken } from "@/lib/offer-page";
-import { resolveLocale } from "@/lib/preferences";
 
 import { OfferDocument } from "./offer-document";
 import { PrivacyLink } from "./parts";
@@ -47,24 +47,7 @@ export function CandidateOfferPage() {
     refetchOnReconnect: false,
   });
   const view = query.data;
-  // A refusal carries no language, so the page keeps the one it was already written in.
-  const [language, setLanguage] = useState<string>();
-  const viewLanguage = languageOf(view);
-  if (viewLanguage && viewLanguage !== language) setLanguage(viewLanguage);
-  const { i18n } = useTranslation();
-  const offerI18n = useMemo(
-    () => (language ? i18n.cloneInstance({ lng: resolveLocale(language) }) : null),
-    [i18n, language],
-  );
-  const appLanguage = i18n.language;
-
-  useEffect(() => {
-    if (!offerI18n) return;
-    document.documentElement.lang = offerI18n.language;
-    return () => {
-      document.documentElement.lang = appLanguage;
-    };
-  }, [offerI18n, appLanguage]);
+  const offerI18n = useContentLanguage(languageOf(view));
 
   const page = (
     <AuthLayout page={PAGE} standalone localeSwitcher={!offerI18n}>

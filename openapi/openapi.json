@@ -4813,6 +4813,67 @@
           }
         ]
       },
+      "CurrentScreening": {
+        "description": "What the holder of a screening link reads. It names no candidate, question, or ID.",
+        "properties": {
+          "ai_review": {
+            "description": "`pending`, `granted`, or `declined`.",
+            "type": "string"
+          },
+          "ai_review_refusal": {
+            "description": "`number_unverified`, when a choice of AI review could not be recorded.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "channel": {
+            "type": "string"
+          },
+          "job_title": {
+            "type": "string"
+          },
+          "locale": {
+            "description": "`en-US` or `pt-BR`.",
+            "type": "string"
+          },
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/ScreeningPageNotice"
+            },
+            "type": "array"
+          },
+          "open": {
+            "description": "False once the screening has ended.",
+            "type": "boolean"
+          },
+          "organization_name": {
+            "type": "string"
+          },
+          "privacy_contact_email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "privacy_portal_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "organization_name",
+          "job_title",
+          "locale",
+          "channel",
+          "open",
+          "ai_review",
+          "ai_review_refusal",
+          "notices",
+          "privacy_portal_url",
+          "privacy_contact_email"
+        ],
+        "type": "object"
+      },
       "DeadlineAdherence": {
         "properties": {
           "kind": {
@@ -14631,6 +14692,30 @@
           }
         },
         "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "ScreeningPageNotice": {
+        "description": "A notice on the candidate's screening page.",
+        "properties": {
+          "kind": {
+            "description": "`privacy`, `ai_scoring`, or `interview_recording`.",
+            "type": "string"
+          },
+          "text": {
+            "description": "Markdown, in the session's locale.",
+            "type": "string"
+          },
+          "version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "version",
           "text"
         ],
         "type": "object"
@@ -37587,6 +37672,97 @@
         "summary": "The role matrix.",
         "tags": [
           "roles"
+        ]
+      }
+    },
+    "/v1/screening/current": {
+      "get": {
+        "description": "What the screening link of a message shows: the privacy notices, the recorded choice, and whether the screening is open. Public and read only. A link stays readable after its screening has ended.",
+        "operationId": "getCurrentScreening",
+        "parameters": [
+          {
+            "description": "`Screening <token>`, from the link.",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CurrentScreening"
+                }
+              }
+            },
+            "description": "The page of the link's screening.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid-token: one body for every refusal."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited.",
+            "headers": {
+              "Retry-After": {
+                "description": "When the client may retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable: service unavailable."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "tags": [
+          "screening"
         ]
       }
     },

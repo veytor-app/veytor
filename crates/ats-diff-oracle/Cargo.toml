@@ -9,6 +9,8 @@ publish = false
 
 # Every dependency is already in the tree.
 [dependencies]
+# The page-token derivation, for the candidate's screening link.
+ats-core = { path = "../ats-core", version = "1.0.0" }
 # The loopback stand-in for the WhatsApp provider.
 ats-channel-inspector = { path = "../ats-channel-inspector", version = "1.0.0" }
 # The loopback stand-in for the email provider.
