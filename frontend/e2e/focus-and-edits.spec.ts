@@ -2,8 +2,14 @@
 // edits are dropped.
 
 import { expect, test } from "./support/app-test";
-import { createActiveUnit, createOpenJob, fastApply, publishSite, visitorOnPhone } from "./support/career-journey";
-import { emailedConfirmationLink } from "./support/mailpit";
+import {
+  confirmByEmail,
+  createActiveUnit,
+  createOpenJob,
+  fastApply,
+  publishSite,
+  visitorOnPhone,
+} from "./support/career-journey";
 import { OwnerApi, uniqueEmail } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 
@@ -44,6 +50,7 @@ test("focus returns from a dialog, and unsaved job edits are asked about", async
     await expect(page.getByTestId("job-back")).toBeFocused();
     await page.goBack();
     await page.getByTestId("job-leave-stay").click();
+    await expect(question).toHaveCount(0);
     expect(page.url()).toBe(editor);
 
     const asked = page.waitForEvent("dialog");
@@ -78,7 +85,7 @@ test("focus returns from a dialog, and unsaved job edits are asked about", async
     // Created through the API, so no key is ever on screen or in the video.
     const created = await page.request.post(new URL("v1/api-keys", app.monitor.apiBase).toString(), {
       headers: { Origin: app.monitor.appOrigin },
-      data: { name, role: "admin" },
+      data: { name, grant: { role: "admin" } },
     });
     expect(created.status(), "create a key").toBe(201);
     await page.reload();
@@ -111,9 +118,7 @@ test("focus goes to the sent application's receipt and to the column a card move
     await page.getByRole("link", { name: job.title }).click();
     await fastApply(page, app, { name: "Focus Candidate", contact: { email } });
     await expect(page.getByTestId("apply-receipt-title")).toBeFocused();
-    await page.goto(await (await emailedConfirmationLink(email, account.organizationSlug)).toString());
-    await page.getByTestId("confirm-application-submit").click();
-    await expect(page.getByTestId("confirm-application-done")).toBeVisible();
+    await confirmByEmail(page, app, email, 1);
 
     await app.open(`/jobs/${job.id}/pipeline`);
     for (const bulk of [false, true]) {
