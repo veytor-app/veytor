@@ -9,7 +9,9 @@ name: Volume run
 # criterion. Run it on demand from the Actions tab (Run workflow) on the commit to measure.
 on:
   schedule:
-    - cron: "17 3 * * 1"
+    # Monday 04:30 UTC: after the product's daily maintenance jobs (03:00 to 04:00 UTC). The run
+    # holds them in its own database, and this keeps a run from starting just before them.
+    - cron: "30 4 * * 1"
   workflow_dispatch:
 
 concurrency:
