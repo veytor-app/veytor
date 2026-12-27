@@ -8,8 +8,8 @@ use ats_core::ids::{BusinessUnitId, OrganizationId, SchedulingLinkId, UserId};
 use ats_core::portal::sessions;
 use ats_core::privacy::ExportAudience;
 use ats_core::privacy::registry::{CandidateRef, PROVIDERS};
-use ats_core::scheduling::booking::access;
 use ats_core::scheduling::booking::link::{LinkToken, SchedulingLinkKey};
+use ats_core::scheduling::booking::{self, access};
 use ats_core::testing::pipeline::{PipelineApplicationFixture, insert_application};
 use ats_core::testing::{self, TestDatabase};
 use jiff::Timestamp;
@@ -217,6 +217,56 @@ async fn an_event_names_its_links_application() {
         .await
         .unwrap_err();
     assert_eq!(refused, "scheduled_events_link_of_application");
+}
+
+#[tokio::test]
+async fn a_link_names_its_applications_candidate() {
+    let world = world().await;
+    let application = &world.applications[0];
+    let other_candidate = world.applications[1].candidate_id.as_uuid().to_string();
+    let wrong = world.link_sql(Uuid::new_v4(), 0).replace(
+        &application.candidate_id.as_uuid().to_string(),
+        &other_candidate,
+    );
+    assert_eq!(
+        run(&world, &wrong).await.unwrap_err(),
+        "scheduling_links_candidate_of_application"
+    );
+}
+
+/// The published contract and the stored value use one word for each member of a closed set.
+#[test]
+fn every_closed_set_publishes_its_stored_words() {
+    macro_rules! check {
+        ($($set:ident),+) => {$({
+            let stored: Vec<&str> = booking::$set::ALL.iter().map(|word| word.as_str()).collect();
+            let schema = serde_json::to_value(
+                <booking::$set as utoipa::PartialSchema>::schema(),
+            )
+            .unwrap();
+            assert_eq!(schema["enum"], serde_json::json!(stored), stringify!($set));
+            let wire = serde_json::to_value(booking::$set::ALL).unwrap();
+            assert_eq!(wire, serde_json::json!(stored), stringify!($set));
+        })+};
+    }
+    check!(
+        SchedulingLinkStatus,
+        SchedulingLinkCancelReason,
+        InvitationChannel,
+        InvitationDelivery,
+        ScheduledEventStatus,
+        ScheduledEventCancelReason,
+        CalendarSync,
+        CalendarSyncOperation,
+        CalendarSyncReason,
+        ReminderChannel,
+        ConfirmationChannel,
+        ConfirmationDelivery,
+        ReminderRecipient,
+        ReminderOffset,
+        ReminderStatus,
+        ReminderOutcome
+    );
 }
 
 #[tokio::test]
@@ -516,6 +566,88 @@ async fn export_lists_the_interviews_and_erasure_ends_them() {
         [
             "cancelled|candidate_erased|cancelled|candidate_erased|pending|purge|2|true|skipped,sent",
             "booked|Interview|confirmed|Etc/UTC|synced|create|1|false|pending,sent",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn erasure_purges_every_event_a_provider_may_hold() {
+    let world = world().await;
+    // One event per link; only one link of an application and stage is open at a time.
+    for hour in [6, 10, 12, 14] {
+        let link = world.link(0).await;
+        run(&world, &world.event_sql(link, 0, 0, "account-1", hour))
+            .await
+            .unwrap();
+        run(&world, "UPDATE scheduling_links SET status = 'completed'")
+            .await
+            .unwrap();
+    }
+    let at_hour = |hour: u8| format!("WHERE starts_at = '2026-06-02T{hour:02}:00:00Z'");
+    // Ended before the erasure, and written to the calendar.
+    run(
+        &world,
+        &format!(
+            "UPDATE scheduled_events SET calendar_sync = 'synced', provider_event_id = 'past' {}",
+            at_hour(6)
+        ),
+    )
+    .await
+    .unwrap();
+    // The event at 10:00 stays as booked: never attempted. The one at 12:00 is cancelled, and
+    // its delete is done.
+    run(
+        &world,
+        &format!(
+            "{CANCEL}, sync_operation = 'delete', calendar_sync = 'synced', sync_generation = 2 {}",
+            at_hour(12)
+        ),
+    )
+    .await
+    .unwrap();
+    // A create that was queued again: an earlier attempt may have reached the provider.
+    run(
+        &world,
+        &format!(
+            "UPDATE scheduled_events SET sync_generation = 2 {}",
+            at_hour(14)
+        ),
+    )
+    .await
+    .unwrap();
+
+    let candidate = CandidateRef {
+        business_unit_id: world.unit,
+        candidate_id: world.applications[0].candidate_id,
+        at: "2026-06-02T09:00:00Z".parse().unwrap(),
+    };
+    let provider = PROVIDERS
+        .iter()
+        .find(|provider| provider.tables().contains(&"scheduled_events"))
+        .unwrap();
+    let mut tx = testing::tenant_tx(&world.pool, world.org).await;
+    provider
+        .erase(&mut tx, &candidate, &Default::default())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let mut tx = begin(&world).await;
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws('|', status, cancel_reason, sync_operation, calendar_sync,
+                (purge_requested_at IS NOT NULL)::text)
+         FROM scheduled_events ORDER BY starts_at",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        [
+            "confirmed|purge|pending|true",
+            "cancelled|candidate_erased|delete|synced|false",
+            "cancelled|staff|purge|pending|true",
+            "cancelled|candidate_erased|purge|pending|true",
         ]
     );
 }

@@ -20,7 +20,9 @@ use std::time::Duration;
 use ats_core::ai::Clock;
 use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::BusinessUnitRole;
-use ats_core::email::RecordingEmailSender;
+use ats_core::email::{
+    BoxFuture, EmailError, EmailSender, OutboundEmail, RecordingEmailSender, SentEmail,
+};
 use ats_core::testing;
 use axum::body::Body;
 use axum::http::Request;
@@ -28,10 +30,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use common::team::{
-    self, MailpitSender, OWNER_EMAIL, accept, assert_problem, error_codes, invite, link_token,
-    lookup, org, recorded_token,
+    self, HeldSend, HoldingSender, MailpitSender, OWNER_EMAIL, Org, accept, assert_problem,
+    error_codes, invite, link_token, lookup, org, recorded_token,
 };
-use common::{AuthApp, ORIGIN};
+use common::{AuthApp, CapturedLogs, ORIGIN};
 
 const ACCEPT_PATH: &str = "/auth/accept-invitation";
 const PASSWORD: &str = "a long new password";
@@ -907,4 +909,208 @@ async fn a_resend_with_a_body_that_is_not_json_is_malformed() {
     let request = Request::from_parts(parts, Body::from("{"));
     let response = common::send(&app.router, request).await;
     assert_problem(&response, 400, "malformed-request");
+}
+
+// ---------------------------------------------------------------------------------------------
+// A client that disconnects during the send (ADR 0007 §2, "An unknown outcome").
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Issuance {
+    Creation,
+    Replacement,
+    Resend,
+}
+
+const ISSUANCES: [Issuance; 3] = [Issuance::Creation, Issuance::Replacement, Issuance::Resend];
+const INVITEE: &str = "bo@example.com";
+
+/// An application with a provider that holds sends, an admin who invites, and, unless the
+/// issuance is a creation, the pending invitation it replaces or resends.
+struct Dropped {
+    app: AuthApp,
+    mail: Arc<HoldingSender>,
+    org: Org,
+    admin: ats_core::ids::UserId,
+    admin_token: String,
+    previous: Option<(String, String)>,
+}
+
+impl Dropped {
+    async fn new(issuance: Issuance) -> Self {
+        let mail = HoldingSender::new();
+        let app = AuthApp::with_email(mail.clone()).await;
+        let org = org(&app, "acme").await;
+        let admin = testing::insert_user(
+            &app.pool,
+            org.id,
+            "admin@acme.example",
+            OrgRole::Admin,
+            None,
+        )
+        .await;
+        let admin_token = common::session_for(&app.pool, org.id, admin).await;
+        let previous = if issuance == Issuance::Creation {
+            None
+        } else {
+            let invited = invite(&app, &org.owner_token, INVITEE, "member", json!([])).await;
+            assert_eq!(invited.status, 201, "{}", invited.text);
+            let id = invited.json()["id"].as_str().unwrap().to_owned();
+            Some((id, mail.received()[0].token()))
+        };
+        // Late enough for the admin's next accepted request to record its activity.
+        app.clock.advance(Duration::from_secs(3600));
+        Self {
+            app,
+            mail,
+            org,
+            admin,
+            admin_token,
+            previous,
+        }
+    }
+
+    fn request(&self, issuance: Issuance) -> Request<Body> {
+        let (uri, body) = match (issuance, &self.previous) {
+            (Issuance::Resend, Some((id, _))) => (format!("/v1/invitations/{id}/resend"), None),
+            _ => (
+                "/v1/invitations".to_owned(),
+                Some(json!({ "email": INVITEE, "org_role": "member" })),
+            ),
+        };
+        common::session_request("POST", &uri, Some(&self.admin_token), body.as_ref())
+    }
+
+    /// Sends the admin's request and drops it once the provider holds the email, as the server
+    /// does when the client disconnects.
+    async fn drop_during_send(&self, issuance: Issuance) -> HeldSend {
+        let mut held = self.mail.hold_next();
+        let router = self.app.router.clone();
+        let request = self.request(issuance);
+        let requested = tokio::spawn(async move { common::send(&router, request).await });
+        held.held().await;
+        requested.abort();
+        assert!(requested.await.unwrap_err().is_cancelled());
+        held
+    }
+
+    async fn admin_last_seen(&self) -> String {
+        testing::snapshot(&self.app.pool, "sessions")
+            .await
+            .iter()
+            .map(|row| serde_json::from_str::<Value>(row).unwrap())
+            .find(|row| row["user_id"] == self.admin.to_string())
+            .unwrap()["last_seen_at"]
+            .to_string()
+    }
+
+    /// The link of the invitation before the dropped request still works.
+    async fn assert_previous_link_works(&self) {
+        if let Some((_, token)) = &self.previous {
+            assert_eq!(lookup(&self.app, token).await.status, 200);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_dropped_request_still_stores_the_invitation_whose_email_was_sent() {
+    let logs = CapturedLogs::default();
+    let _capture = logs.install();
+    for issuance in ISSUANCES {
+        let fx = Dropped::new(issuance).await;
+        let seen_before = fx.admin_last_seen().await;
+        let event = match issuance {
+            Issuance::Resend => "team.invitation.resent",
+            _ => "team.invitation.sent",
+        };
+        let events = || {
+            let organization = format!("organization_id={}", fx.org.id);
+            logs.contents()
+                .lines()
+                .filter(|line| {
+                    line.contains(&format!("event=\"{event}\"")) && line.contains(&organization)
+                })
+                .count()
+        };
+        let events_before = events();
+
+        let held = fx.drop_during_send(issuance).await;
+        held.deliver();
+        fx.app.background.idle().await;
+
+        let token = fx.mail.received().last().unwrap().token();
+        let preview = lookup(&fx.app, &token).await;
+        assert_eq!(preview.status, 200, "{issuance:?}: {}", preview.text);
+        if let Some((_, previous)) = &fx.previous {
+            assert_problem(&lookup(&fx.app, previous).await, 400, "invalid-token");
+        }
+        assert_eq!(events() - events_before, 1, "{issuance:?}");
+        assert_ne!(fx.admin_last_seen().await, seen_before, "{issuance:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_dropped_request_whose_send_fails_stores_nothing() {
+    for issuance in ISSUANCES {
+        let fx = Dropped::new(issuance).await;
+        let before = testing::snapshot(&fx.app.pool, "invitations").await;
+
+        let held = fx.drop_during_send(issuance).await;
+        held.fail();
+        fx.app.background.idle().await;
+
+        assert_eq!(
+            testing::snapshot(&fx.app.pool, "invitations").await,
+            before,
+            "{issuance:?}"
+        );
+        fx.assert_previous_link_works().await;
+    }
+}
+
+#[tokio::test]
+async fn a_caller_who_loses_the_permission_after_dropping_the_request_stores_nothing() {
+    for issuance in ISSUANCES {
+        let fx = Dropped::new(issuance).await;
+        let before = testing::snapshot(&fx.app.pool, "invitations").await;
+
+        let held = fx.drop_during_send(issuance).await;
+        let demoted = common::call(
+            &fx.app.router,
+            "PATCH",
+            &format!("/v1/users/{}", fx.admin),
+            &fx.org.owner_token,
+            Some(json!({ "org_role": "member" })),
+        )
+        .await;
+        assert_eq!(demoted.status, 200, "{}", demoted.text);
+        held.deliver();
+        fx.app.background.idle().await;
+
+        assert_eq!(
+            testing::snapshot(&fx.app.pool, "invitations").await,
+            before,
+            "{issuance:?}"
+        );
+        fx.assert_previous_link_works().await;
+    }
+}
+
+/// A provider whose send panics.
+struct PanickingSender;
+
+impl EmailSender for PanickingSender {
+    fn send(&self, _email: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>> {
+        Box::pin(async { panic!("secret panic text") })
+    }
+}
+
+#[tokio::test]
+async fn a_panic_during_an_issuance_is_an_internal_error_without_the_panic_text() {
+    let app = AuthApp::with_email(Arc::new(PanickingSender)).await;
+    let acme = org(&app, "acme").await;
+    let answered = invite(&app, &acme.owner_token, INVITEE, "member", json!([])).await;
+    assert_problem(&answered, 500, "internal-error");
+    assert!(!answered.text.contains("secret"), "{}", answered.text);
+    app.background.idle().await;
+    assert!(testing::snapshot(&app.pool, "invitations").await.is_empty());
 }

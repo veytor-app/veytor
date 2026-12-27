@@ -69,12 +69,13 @@ ORDER BY id FOR UPDATE";
 /// Cancels what has not ended, forgets the zone and the number, and starts the purge of every
 /// provider event that exists or may exist. The claim's deadline stays: a purge waits for a
 /// create that is still running. An event whose create was never attempted has nothing to
-/// remove.
+/// remove: the first generation of the create with no attempt. A create that was queued again
+/// has a later generation, and an earlier one may have reached the provider.
 const ERASE_EVENTS: &str = "\
 WITH old AS (
     SELECT id, status = 'confirmed' AND ends_at > $4::text::timestamptz AS live,
            NOT (sync_operation = 'create' AND calendar_sync = 'pending' AND sync_attempts = 0
-                AND provider_event_id IS NULL) AS written
+                AND sync_generation = 1 AND provider_event_id IS NULL) AS written
     FROM scheduled_events
     WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
 )

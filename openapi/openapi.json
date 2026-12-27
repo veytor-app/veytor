@@ -1856,20 +1856,20 @@
       "CalendarSync": {
         "description": "The state of the provider write that matches the event's state.",
         "enum": [
-          "Pending",
-          "Sending",
-          "Synced",
-          "Failed"
+          "pending",
+          "sending",
+          "synced",
+          "failed"
         ],
         "type": "string"
       },
       "CalendarSyncReason": {
         "enum": [
-          "NoCredential",
-          "AccessRevoked",
-          "ProviderError",
-          "Conflict",
-          "Unverified"
+          "no_credential",
+          "access_revoked",
+          "provider_error",
+          "conflict",
+          "unverified"
         ],
         "type": "string"
       },
@@ -3717,19 +3717,19 @@
       },
       "ConfirmationChannel": {
         "enum": [
-          "Email",
-          "Whatsapp",
-          "Sms"
+          "email",
+          "whatsapp",
+          "sms"
         ],
         "type": "string"
       },
       "ConfirmationDelivery": {
         "enum": [
-          "Pending",
-          "Sending",
-          "Sent",
-          "Failed",
-          "Skipped"
+          "pending",
+          "sending",
+          "sent",
+          "failed",
+          "skipped"
         ],
         "type": "string"
       },
@@ -8086,23 +8086,23 @@
       "InvitationChannel": {
         "description": "How the current issuance of a link reaches the candidate.",
         "enum": [
-          "Email",
-          "Whatsapp",
-          "Sms",
-          "Shared",
-          "None"
+          "email",
+          "whatsapp",
+          "sms",
+          "shared",
+          "none"
         ],
         "type": "string"
       },
       "InvitationDelivery": {
         "enum": [
-          "Pending",
-          "Sending",
-          "Sent",
-          "Failed",
-          "RecipientChanged",
-          "NoChannel",
-          "Shared"
+          "pending",
+          "sending",
+          "sent",
+          "failed",
+          "recipient_changed",
+          "no_channel",
+          "shared"
         ],
         "type": "string"
       },
@@ -14088,49 +14088,49 @@
       },
       "ReminderChannel": {
         "enum": [
-          "Email",
-          "Whatsapp",
-          "Sms",
-          "None"
+          "email",
+          "whatsapp",
+          "sms",
+          "none"
         ],
         "type": "string"
       },
       "ReminderOffset": {
         "enum": [
-          "Day",
-          "Hour"
+          "24h",
+          "1h"
         ],
         "type": "string"
       },
       "ReminderOutcome": {
         "enum": [
-          "EventCancelled",
-          "TooLate",
-          "CandidateErased",
-          "NoAddress",
-          "NoChannel",
-          "SuppressedFallbackEmail",
-          "ChannelUnavailableFallbackEmail",
-          "DestinationChangedFallbackEmail",
-          "AccessRevoked",
-          "SendFailed"
+          "event_cancelled",
+          "too_late",
+          "candidate_erased",
+          "no_address",
+          "no_channel",
+          "suppressed_fallback_email",
+          "channel_unavailable_fallback_email",
+          "destination_changed_fallback_email",
+          "access_revoked",
+          "send_failed"
         ],
         "type": "string"
       },
       "ReminderRecipient": {
         "enum": [
-          "Candidate",
-          "Interviewer"
+          "candidate",
+          "interviewer"
         ],
         "type": "string"
       },
       "ReminderStatus": {
         "enum": [
-          "Pending",
-          "Sending",
-          "Sent",
-          "Skipped",
-          "Failed"
+          "pending",
+          "sending",
+          "sent",
+          "skipped",
+          "failed"
         ],
         "type": "string"
       },
@@ -15011,17 +15011,17 @@
       },
       "ScheduledEventCancelReason": {
         "enum": [
-          "Candidate",
-          "Rescheduled",
-          "Staff",
-          "CandidateErased"
+          "candidate",
+          "rescheduled",
+          "staff",
+          "candidate_erased"
         ],
         "type": "string"
       },
       "ScheduledEventStatus": {
         "enum": [
-          "Confirmed",
-          "Cancelled"
+          "confirmed",
+          "cancelled"
         ],
         "type": "string"
       },
@@ -15356,9 +15356,9 @@
       },
       "SchedulingLinkCancelReason": {
         "enum": [
-          "Staff",
-          "Candidate",
-          "CandidateErased"
+          "staff",
+          "candidate",
+          "candidate_erased"
         ],
         "type": "string"
       },
@@ -15420,11 +15420,11 @@
       },
       "SchedulingLinkStatus": {
         "enum": [
-          "Open",
-          "Booked",
-          "Cancelled",
-          "Expired",
-          "Completed"
+          "open",
+          "booked",
+          "cancelled",
+          "expired",
+          "completed"
         ],
         "type": "string"
       },
