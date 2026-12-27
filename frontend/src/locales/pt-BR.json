@@ -3603,6 +3603,7 @@
     "clear": "Limpar",
     "removeChip": "Remover filtro: {{name}}",
     "findingSource": "(de “{{source}}”)",
+    "chipNotUsed": "Este filtro não é usado, porque, além de números, contém apenas palavras sobre sexo ou idade.",
     "findingWords": "Palavras:",
     "unparsed": "Não usado como filtro:",
     "notes": {
@@ -3727,7 +3728,7 @@
     "failed": "Não foi possível copiar. Selecione o link e copie.",
     "get": "Obter link de indicação",
     "getFailed": "Não foi possível criar o link de indicação. Tente novamente.",
-    "jobNotOpen": "Esta vaga não está mais aberta, então não há novo link de indicação.",
+    "jobNotOpen": "Esta vaga não está recebendo candidaturas, então não é possível criar um link de indicação.",
     "columns": {
       "job": "Vaga",
       "applications": "Candidaturas",
