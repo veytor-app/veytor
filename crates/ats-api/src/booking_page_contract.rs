@@ -163,20 +163,6 @@ macro_rules! operation {
 }
 
 operation!(
-    get_state,
-    get,
-    "/v1/scheduling/current",
-    "getSchedulingState",
-    "Candidate booking page contract preview. Public: the link token is the only credential.",
-    responses((
-        status = 200,
-        description = "The link's state.",
-        body = SchedulingState,
-        headers(("Cache-Control" = String, description = "no-store"))
-    ),)
-);
-
-operation!(
     list_slots,
     get,
     "/v1/scheduling/current/slots",
@@ -351,7 +337,6 @@ operation!(
 
 #[derive(OpenApi)]
 #[openapi(paths(
-    get_state,
     list_slots,
     book_slot,
     reschedule,

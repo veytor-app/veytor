@@ -854,6 +854,17 @@ pub async fn update(
             super::portal::revoke_proof(tx, unit, id, kind).await?;
         }
     }
+    // Scheduling links sent to a key that changed or was cleared end with this write
+    // (interview scheduling spec §7.5). A key that is only added had no link sent to it.
+    crate::scheduling::booking::links::end_links_of_keys(
+        tx,
+        unit,
+        id,
+        change.email && before.email.is_some(),
+        change.phone && before.phone.is_some(),
+        last_activity_at,
+    )
+    .await?;
     // Screening sessions that ran on the old contact, and the grants they made (screening
     // spec §6.2). Here, so that no caller can change a contact and miss it.
     crate::messaging::operations::contact_corrected(

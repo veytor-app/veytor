@@ -31,7 +31,7 @@ use crate::routes::{
     ai_audit_logs, analytics, api_keys, application_submissions, audit_logs, auth, business_units,
     candidate_exports, candidates, career_site, code_channel, compliance_exports, countries,
     erasure, fast_apply, files, fit, gate_proposals, inbound_email, invitations, job_workflow,
-    jobs, license, llm_credentials, match_settings, mcp_keys, messaging_accounts, offer_page,
+    jobs, license, llm_credentials, match_settings, mcp_keys, messaging_accounts, offer_page, booking_page, scheduling_links,
     offers, organization, password_reset, phone_enrollment, pipeline, portal, portal_applications,
     portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, referral_links,
     resumes, roles, scheduling, scorecards, screening_page, screening_questions,
@@ -198,6 +198,15 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(offers::send_offer))
         .routes(routes!(offers::resend_offer))
         .routes(routes!(offers::share_offer))
+        .routes(routes!(booking_page::get_scheduling_state))
+        .routes(routes!(
+            scheduling_links::create_scheduling_link,
+            scheduling_links::list_scheduling_links
+        ))
+        .routes(routes!(scheduling_links::resend_scheduling_link))
+        .routes(routes!(scheduling_links::share_scheduling_link))
+        .routes(routes!(scheduling_links::cancel_scheduling_link))
+        .routes(routes!(scheduling_links::list_application_interviews))
         .routes(routes!(offer_page::get_current_offer))
         .routes(routes!(offer_page::accept_current_offer))
         .routes(routes!(offer_page::decline_current_offer))
