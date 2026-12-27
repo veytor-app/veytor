@@ -5,6 +5,10 @@
 //! Lock order (ADR 0024 A1): a transaction that also locks candidates locks them first and the
 //! batch last.
 
+mod existing;
+
+pub use existing::load_existing;
+
 use std::collections::BTreeMap;
 
 use jiff::Timestamp;
