@@ -207,6 +207,7 @@ pub enum AuditAction {
     WebhookEndpointTestSent,
     WebhookDeliveryRedelivered,
     ImportFinished,
+    ImportConfirmed,
 }
 
 impl AuditAction {
@@ -322,6 +323,7 @@ impl AuditAction {
         Self::WebhookEndpointTestSent,
         Self::WebhookDeliveryRedelivered,
         Self::ImportFinished,
+        Self::ImportConfirmed,
     ];
 
     /// The stable name, such as `consent.granted`.
@@ -438,6 +440,7 @@ impl AuditAction {
             Self::WebhookEndpointTestSent => "webhook_endpoint.test_sent",
             Self::WebhookDeliveryRedelivered => "webhook_delivery.redelivered",
             Self::ImportFinished => "import.finished",
+            Self::ImportConfirmed => "import.confirmed",
         }
     }
 
@@ -1406,6 +1409,10 @@ pub enum AuditEvent {
     ImportFinished {
         status: &'static str,
     },
+    /// A person confirmed an import: the version of the text they checked (importer spec §7.6).
+    ImportConfirmed {
+        version: i32,
+    },
 }
 
 impl AuditEvent {
@@ -1418,6 +1425,7 @@ impl AuditEvent {
             Self::WebhookEndpointTestSent { .. } => AuditAction::WebhookEndpointTestSent,
             Self::WebhookDeliveryRedelivered { .. } => AuditAction::WebhookDeliveryRedelivered,
             Self::ImportFinished { .. } => AuditAction::ImportFinished,
+            Self::ImportConfirmed { .. } => AuditAction::ImportConfirmed,
             Self::CandidateCreated => AuditAction::CandidateCreated,
             Self::JobCreated => AuditAction::JobCreated,
             Self::MessagingAccountCreated { .. } => AuditAction::MessagingAccountCreated,
@@ -1553,6 +1561,7 @@ impl AuditEvent {
             Self::WebhookEndpointUpdated { fields } => json!({ "fields": fields }),
             Self::WebhookEndpointTestSent { delivery_id } => json!({ "delivery_id": delivery_id }),
             Self::ImportFinished { status } => json!({ "status": status }),
+            Self::ImportConfirmed { version } => json!({ "confirmation_version": version }),
             Self::WebhookDeliveryRedelivered {
                 delivery_id,
                 redelivery_of,

@@ -194,6 +194,47 @@ pub async fn get(
     one(tx, batch_select!("AND id = $3"), unit, id).await
 }
 
+/// The business unit of a batch of the transaction's organization, for a job whose payload
+/// names only the batch.
+pub async fn unit_of(
+    tx: &mut TenantTx,
+    id: ImportBatchId,
+) -> Result<Option<BusinessUnitId>, DbError> {
+    const UNIT: &str = "SELECT business_unit_id FROM import_batches
+WHERE /*tenant*/organization_id = $1 AND id = $2";
+    let organization = tx.organization_id().as_uuid();
+    let unit: Option<Uuid> = sqlx::query_scalar(&tenant_sql(UNIT))
+        .bind(organization)
+        .bind(id.as_uuid())
+        .fetch_optional(tx.conn())
+        .await?;
+    Ok(unit.map(BusinessUnitId::from_uuid))
+}
+
+/// Locks a candidate that a row of a commit names, `FOR UPDATE` when the row writes it and
+/// `FOR KEY SHARE` when it only names it: an erasure waits for both. `false` for a candidate
+/// that is erased or gone (ADR 0024 A1).
+pub(crate) async fn lock_named_candidate(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    for_update: bool,
+) -> Result<bool, DbError> {
+    const UPDATE: &str = "SELECT anonymized_at IS NULL FROM candidates
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 FOR UPDATE";
+    const SHARE: &str = "SELECT anonymized_at IS NULL FROM candidates
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 FOR KEY SHARE";
+    let organization = tx.organization_id().as_uuid();
+    let live: Option<bool> =
+        sqlx::query_scalar(&tenant_sql(if for_update { UPDATE } else { SHARE }))
+            .bind(organization)
+            .bind(unit.as_uuid())
+            .bind(candidate.as_uuid())
+            .fetch_optional(tx.conn())
+            .await?;
+    Ok(live == Some(true))
+}
+
 /// [`get`] under the batch lock, which a transaction takes after any candidate lock.
 pub async fn lock(
     tx: &mut TenantTx,

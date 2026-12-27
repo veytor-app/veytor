@@ -4,6 +4,7 @@
 //! ([`model`]), the one function that ends a batch ([`finish`]) and the candidate data of the
 //! rows ([`privacy`], §7.9). The stored rows are read and written by [`crate::repo::imports`].
 
+pub mod commit;
 mod end;
 mod mapping;
 pub mod model;
@@ -11,6 +12,7 @@ mod plan;
 pub(crate) mod privacy;
 pub mod reader;
 mod row;
+mod rules;
 mod suggest;
 #[cfg(test)]
 mod test_support;
@@ -24,4 +26,5 @@ pub use plan::{
     EarlierLine, Existing, ExistingCandidate, PlanRules, last_activity, plan, summarize,
 };
 pub use row::{CheckedRow, RowInput, validate_row};
+pub use rules::{UnitRules, load_unit_rules};
 pub use suggest::{Target, suggest};

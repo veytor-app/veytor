@@ -4,7 +4,7 @@
 use jiff::civil::Date;
 use jiff::tz::{TimeZone, offset};
 
-use super::mapping::{Defaults, effective_defaults, parse_locale, person_tax_id_kinds};
+use super::mapping::{Defaults, JobTarget, effective_defaults, parse_locale, person_tax_id_kinds};
 use super::model::{DateFormat, RowError, RowErrorCode, RowTaxId, RowValues};
 use super::plan::PlanRules;
 use super::reader::Cell;
@@ -239,6 +239,28 @@ impl<'a> Row<'a, '_> {
         }
         values.stage_id = Some(stage.id);
         Vec::new()
+    }
+}
+
+/// The `job.*` and `stage.*` errors of a stored row against the jobs as they are now, for the
+/// commit, which has the row's IDs and no longer its cells.
+pub(super) fn destination_now(values: &RowValues, jobs: &[JobTarget]) -> Vec<RowError> {
+    let Some(id) = values.job_id else {
+        return Vec::new();
+    };
+    let refused = |code, target| vec![error(code, Some(target))];
+    let Some(job) = jobs.iter().find(|job| job.id == id) else {
+        return refused(RowErrorCode::JobUnmapped, Target::Job);
+    };
+    if !job.open {
+        return refused(RowErrorCode::JobNotOpen, Target::Job);
+    }
+    let stage = job.stages.iter().find(|s| Some(s.id) == values.stage_id);
+    match stage {
+        None => refused(RowErrorCode::StageUnmapped, Target::Stage),
+        Some(stage) if stage.archived => refused(RowErrorCode::StageArchived, Target::Stage),
+        Some(stage) if !stage.active => refused(RowErrorCode::StageNotActive, Target::Stage),
+        Some(_) => Vec::new(),
     }
 }
 
