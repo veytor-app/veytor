@@ -18,6 +18,8 @@ use crate::country_packs::Purpose;
 use crate::extensions::compliance::Pack;
 use crate::gate_proposals::{Decision, Gate};
 use crate::ids::{
+    ApplicationId,
+    SchedulingLinkId,
     AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, CareerSiteRevisionId,
     ChannelAccountId, ConsentId, InterviewerPoolId, JobApprovalId, JobId, JobOfferId, JobOpeningId,
     LinkShareGrantId, McpGateProposalId, OfferEmailId, OrganizationId, PortalLinkId,
@@ -202,6 +204,11 @@ pub enum AuditAction {
     SchedulingPoolCreated,
     SchedulingPoolUpdated,
     SchedulingPoolArchived,
+    SchedulingLinkCreated,
+    SchedulingLinkResent,
+    SchedulingLinkShared,
+    SchedulingLinkCancelled,
+    SchedulingInvitationSent,
     CandidateDossierRead,
     CareerSiteRevisionCreated,
     CareerSitePublished,
@@ -324,6 +331,11 @@ impl AuditAction {
         Self::SchedulingPoolCreated,
         Self::SchedulingPoolUpdated,
         Self::SchedulingPoolArchived,
+        Self::SchedulingLinkCreated,
+        Self::SchedulingLinkResent,
+        Self::SchedulingLinkShared,
+        Self::SchedulingLinkCancelled,
+        Self::SchedulingInvitationSent,
         Self::CandidateDossierRead,
         Self::WebhookEndpointCreated,
         Self::WebhookEndpointUpdated,
@@ -444,6 +456,11 @@ impl AuditAction {
             Self::SchedulingPoolCreated => "scheduling.pool_created",
             Self::SchedulingPoolUpdated => "scheduling.pool_updated",
             Self::SchedulingPoolArchived => "scheduling.pool_archived",
+            Self::SchedulingLinkCreated => "scheduling.link_created",
+            Self::SchedulingLinkResent => "scheduling.link_resent",
+            Self::SchedulingLinkShared => "scheduling.link_shared",
+            Self::SchedulingLinkCancelled => "scheduling.link_cancelled",
+            Self::SchedulingInvitationSent => "scheduling.invitation_sent",
             Self::CandidateDossierRead => "candidate.dossier_read",
             Self::WebhookEndpointCreated => "webhook_endpoint.created",
             Self::WebhookEndpointUpdated => "webhook_endpoint.updated",
@@ -1418,6 +1435,26 @@ pub enum AuditEvent {
     SchedulingPoolArchived {
         pool_id: InterviewerPoolId,
     },
+    SchedulingLinkCreated {
+        link_id: SchedulingLinkId,
+        application_id: ApplicationId,
+    },
+    SchedulingLinkResent {
+        link_id: SchedulingLinkId,
+        link_version: i32,
+    },
+    SchedulingLinkShared {
+        link_id: SchedulingLinkId,
+        link_version: i32,
+    },
+    SchedulingLinkCancelled {
+        link_id: SchedulingLinkId,
+    },
+    SchedulingInvitationSent {
+        link_id: SchedulingLinkId,
+        link_version: i32,
+        channel: &'static str,
+    },
     WebhookEndpointCreated,
     /// The names of the changed fields, never a value.
     WebhookEndpointUpdated {
@@ -1441,6 +1478,11 @@ impl AuditEvent {
             Self::SchedulingPoolCreated { .. } => AuditAction::SchedulingPoolCreated,
             Self::SchedulingPoolUpdated { .. } => AuditAction::SchedulingPoolUpdated,
             Self::SchedulingPoolArchived { .. } => AuditAction::SchedulingPoolArchived,
+            Self::SchedulingLinkCreated { .. } => AuditAction::SchedulingLinkCreated,
+            Self::SchedulingLinkResent { .. } => AuditAction::SchedulingLinkResent,
+            Self::SchedulingLinkShared { .. } => AuditAction::SchedulingLinkShared,
+            Self::SchedulingLinkCancelled { .. } => AuditAction::SchedulingLinkCancelled,
+            Self::SchedulingInvitationSent { .. } => AuditAction::SchedulingInvitationSent,
             Self::WebhookEndpointCreated => AuditAction::WebhookEndpointCreated,
             Self::WebhookEndpointUpdated { .. } => AuditAction::WebhookEndpointUpdated,
             Self::WebhookEndpointDeleted => AuditAction::WebhookEndpointDeleted,
@@ -1594,6 +1636,24 @@ impl AuditEvent {
                 "removed_user_ids": removed_user_ids,
             }),
             Self::SchedulingPoolArchived { pool_id } => json!({ "pool_id": pool_id }),
+            Self::SchedulingLinkCreated {
+                link_id,
+                application_id,
+            } => json!({ "link_id": link_id, "application_id": application_id }),
+            Self::SchedulingLinkResent {
+                link_id,
+                link_version,
+            }
+            | Self::SchedulingLinkShared {
+                link_id,
+                link_version,
+            } => json!({ "link_id": link_id, "link_version": link_version }),
+            Self::SchedulingLinkCancelled { link_id } => json!({ "link_id": link_id }),
+            Self::SchedulingInvitationSent {
+                link_id,
+                link_version,
+                channel,
+            } => json!({ "link_id": link_id, "link_version": link_version, "channel": channel }),
             Self::WebhookEndpointCreated
             | Self::WebhookEndpointDeleted
             | Self::WebhookEndpointSecretRotated => json!({}),
