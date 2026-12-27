@@ -289,23 +289,28 @@ fn run_bootstrap(runtime: &tokio::runtime::Runtime, args: BootstrapArgs) -> Exit
     };
     let outcome = runtime.block_on(async {
         let pool = db::connect(&config).await.map_err(BootstrapError::from)?;
-        let result = match db::first_unapplied_version(&pool).await {
-            Ok(None) => {
-                bootstrap::bootstrap_with_id(
-                    &pool,
-                    Arc::new(Argon2Passwords::new()),
-                    input,
-                    org_id,
-                    SystemClock.now(),
-                )
-                .await
+        let result = async {
+            // As `serve` does, before any write: an older build ignores a newer version's rules.
+            if let Some(version) = db::first_unknown_applied_version(&pool).await? {
+                return Err(db::DbError::NewerDatabase { version }.into());
             }
-            Ok(Some(version)) => Err(BootstrapError::Database(db::DbError::Migration {
-                version,
-                source: None,
-            })),
-            Err(err) => Err(err.into()),
-        };
+            if let Some(version) = db::first_unapplied_version(&pool).await? {
+                return Err(db::DbError::Migration {
+                    version,
+                    source: None,
+                }
+                .into());
+            }
+            bootstrap::bootstrap_with_id(
+                &pool,
+                Arc::new(Argon2Passwords::new()),
+                input,
+                org_id,
+                SystemClock.now(),
+            )
+            .await
+        }
+        .await;
         pool.close().await;
         result
     });
