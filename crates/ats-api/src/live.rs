@@ -686,7 +686,8 @@ pub async fn open_stream(
             }
             let mut keep_alive = tokio::time::interval(settings.keep_alive);
             keep_alive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            keep_alive.tick().await;
+            // The first tick is immediate: a quiet stream sends its first byte
+            // after the replay, which some browsers wait for to report it open.
             loop {
                 let frame = tokio::select! {
                     _ = keep_alive.tick() => {
