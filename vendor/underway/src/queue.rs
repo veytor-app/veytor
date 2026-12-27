@@ -2711,45 +2711,55 @@ mod tests {
 
         let input = serde_json::json!({ "key": "value" });
         let task = TestTask;
-
-        // Enqueue a task
-        let task_id = queue.enqueue(&pool, &task, &input).await?;
-
-        // TODO: Converting PgInterval to Span may need to be revisited as minutes and
-        // seconds do no properly line up.
         let delay = 1.minute();
 
-        let mut conn = pool.acquire().await?;
-        let in_progress_task = queue.dequeue().await?.expect("A task should be dequeued");
+        // A new task, and one that is older than its backoff.
+        for age_secs in [0, 300] {
+            let task_id = queue.enqueue(&pool, &task, &input).await?;
+            sqlx::query(
+                "update underway.task set created_at = created_at - make_interval(secs => $2)
+                 where id = $1",
+            )
+            .bind(task_id as TaskId)
+            .bind(f64::from(age_secs))
+            .execute(&pool)
+            .await?;
 
-        in_progress_task.retry_after(&mut conn, delay).await?;
+            let mut conn = pool.acquire().await?;
+            let in_progress_task = queue.dequeue().await?.expect("A task should be dequeued");
 
-        // Query to verify rescheduled task
-        let dequeued_task = sqlx::query!(
-            r#"
-            select state as "state: TaskState", delay from underway.task where id = $1
-            "#,
-            task_id as TaskId
-        )
-        .fetch_optional(&pool)
-        .await?
-        .expect("Task should be available");
+            // The database's clock around the failure.
+            let clock = "select clock_timestamp() + interval '1 minute'";
+            let earliest: String = sqlx::query_scalar(&format!("select ({clock})::text"))
+                .fetch_one(&mut *conn)
+                .await?;
+            in_progress_task.retry_after(&mut conn, delay).await?;
 
-        assert_eq!(
-            in_progress_task.retry_count(&pool).await?,
-            1,
-            "Task should show one retry since it's been rescheduled"
-        );
-        assert_eq!(
-            dequeued_task.state,
-            TaskState::Pending,
-            "Task should be set to Pending so it'll be retried"
-        );
+            let due_after_backoff: bool = sqlx::query_scalar(&format!(
+                "select created_at + delay between $2::timestamptz and ({clock})
+                 from underway.task where id = $1"
+            ))
+            .bind(task_id as TaskId)
+            .bind(earliest)
+            .fetch_one(&mut *conn)
+            .await?;
+            assert!(due_after_backoff, "age {age_secs}: due one backoff after the failure");
 
-        assert_eq!(
-            pg_interval_to_span(&dequeued_task.delay).compare(delay)?,
-            std::cmp::Ordering::Equal
-        );
+            let state: TaskState = sqlx::query_scalar("select state from underway.task where id = $1")
+                .bind(task_id as TaskId)
+                .fetch_one(&mut *conn)
+                .await?;
+            assert_eq!(
+                in_progress_task.retry_count(&pool).await?,
+                1,
+                "Task should show one retry since it's been rescheduled"
+            );
+            assert_eq!(
+                state,
+                TaskState::Pending,
+                "Task should be set to Pending so it'll be retried"
+            );
+        }
 
         Ok(())
     }

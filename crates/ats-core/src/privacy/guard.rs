@@ -223,6 +223,29 @@ fn decide(
     })
 }
 
+/// The purposes of `purposes` that have no active consent at `now`, in the order given, for a read
+/// that only reports them. It decides as the guard does, but takes no lock on the candidate's row,
+/// so no consent writer waits for it. It authorizes nothing: it returns no proof. The caller has
+/// found the candidate, not anonymized.
+pub(crate) async fn inactive_purposes(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    purposes: &[Purpose],
+    now: Timestamp,
+) -> Result<Vec<Purpose>, DbError> {
+    let scheduled = repo::privacy_requests::erasure_scheduled(tx, unit, candidate).await?;
+    let min_versions = effective_min_notice_versions(tx, unit, purposes).await?;
+    let mut inactive = Vec::new();
+    for (purpose, min_version) in purposes.iter().zip(min_versions) {
+        let latest = repo::privacy_consents::latest(tx, unit, candidate, *purpose).await?;
+        if scheduled || decide(tx, unit, candidate, *purpose, latest, now, min_version).is_none() {
+            inactive.push(*purpose);
+        }
+    }
+    Ok(inactive)
+}
+
 /// [`require_active_consent`] of every purpose of `purposes` for many candidates of `unit`, in a
 /// fixed number of statements (ADR 0012 section 5). It locks the candidates' rows `FOR SHARE` in
 /// ascending ID order, in one statement. A candidate is in the answer, with one proof per purpose

@@ -42,10 +42,16 @@ pub async fn get_current_screening(
         .await?
         .map_err(|retry_after| ApiError::RateLimited { retry_after })?;
     let origin = state.auth.public_origin.as_deref().unwrap_or_default();
-    let page = page::read(&state.pool, session, origin, state.lock_timeout)
-        .await
-        .map_err(|error| crate::routes::team::database_error(error, state.lock_timeout))?
-        .ok_or(ApiError::InvalidToken)?;
+    let page = page::read(
+        &state.pool,
+        session,
+        origin,
+        state.lock_timeout,
+        state.clock.now(),
+    )
+    .await
+    .map_err(|error| crate::routes::team::database_error(error, state.lock_timeout))?
+    .ok_or(ApiError::InvalidToken)?;
     let body = CurrentScreening {
         organization_name: page.organization_name,
         job_title: page.job_title,
@@ -54,6 +60,11 @@ pub async fn get_current_screening(
         open: page.open,
         ai_review: page.ai_review,
         ai_review_refusal: page.ai_review_refusal,
+        ai_consents_ended: page
+            .ai_consents_ended
+            .into_iter()
+            .map(|purpose| purpose.as_str().to_owned())
+            .collect(),
         notices: page
             .notices
             .into_iter()

@@ -4816,6 +4816,13 @@
       "CurrentScreening": {
         "description": "What the holder of a screening link reads. It names no candidate, question, or ID.",
         "properties": {
+          "ai_consents_ended": {
+            "description": "`ai_scoring` and `interview_recording`: each one that a `granted` `ai_review` covered and\nthat has no active consent now. Empty in every other state.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "ai_review": {
             "description": "`pending`, `granted`, or `declined`.",
             "type": "string"
@@ -4868,6 +4875,7 @@
           "open",
           "ai_review",
           "ai_review_refusal",
+          "ai_consents_ended",
           "notices",
           "privacy_portal_url",
           "privacy_contact_email"

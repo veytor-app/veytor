@@ -18,12 +18,13 @@ use uuid::Uuid;
 use crate::auth::throttle::ip_key;
 use crate::candidates;
 use crate::country_packs::{
-    CountryCode, CountryPackRegistry, NoticeKind, NoticeLocale, NoticeValues,
+    CountryCode, CountryPackRegistry, NoticeKind, NoticeLocale, NoticeValues, Purpose,
 };
 use crate::db::DbError;
-use crate::ids::{BusinessUnitId, JobId, OrganizationId};
+use crate::ids::{BusinessUnitId, CandidateId, JobId, OrganizationId};
 use crate::offers::access::take;
 use crate::portal::portal_path;
+use crate::privacy::guard;
 use crate::repo::{self, messaging_sessions as sessions};
 use crate::tenancy::{TenantScope, TenantTx};
 
@@ -33,6 +34,9 @@ use super::start::NOTICES;
 
 /// Reads per client IP per minute (ADR 0018 A9).
 pub const IP_LIMIT: i32 = 60;
+
+/// The purposes that a choice of AI review grants.
+const AI_PURPOSES: [Purpose; 2] = [Purpose::AiScoring, Purpose::InterviewRecording];
 
 /// A notice as the page shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +58,8 @@ pub struct Page {
     pub ai_review: String,
     /// `number_unverified`, when a grant was refused.
     pub ai_review_refusal: Option<String>,
+    /// The purposes of a granted `ai_review` that have no active consent now.
+    pub ai_consents_ended: Vec<Purpose>,
     pub notices: Vec<PageNotice>,
     pub privacy_portal_url: String,
     pub privacy_contact_email: Option<String>,
@@ -84,13 +90,14 @@ pub async fn read(
     session: Uuid,
     public_origin: &str,
     lock_timeout: Duration,
+    now: Timestamp,
 ) -> Result<Option<Page>, DbError> {
     let Some(organization) = sessions::organization_of(pool, session).await? else {
         return Ok(None);
     };
     let scope = TenantScope::new(OrganizationId::from_uuid(organization));
     let mut tx = TenantTx::begin_guarded(pool, &scope, lock_timeout).await?;
-    let page = load(&mut tx, session, public_origin).await?;
+    let page = load(&mut tx, session, public_origin, now).await?;
     tx.commit().await?;
     Ok(page)
 }
@@ -103,6 +110,7 @@ async fn load(
     tx: &mut TenantTx,
     session: Uuid,
     public_origin: &str,
+    now: Timestamp,
 ) -> Result<Option<Page>, DbError> {
     let Some(row) = sessions::page(tx, session).await? else {
         return Ok(None);
@@ -156,6 +164,12 @@ async fn load(
             }
         })
         .collect();
+    let ai_consents_ended = if row.ai_review == "granted" {
+        let candidate = CandidateId::from_uuid(row.candidate_id);
+        guard::inactive_purposes(tx, unit_id, candidate, &AI_PURPOSES, now).await?
+    } else {
+        Vec::new()
+    };
     Ok(Some(Page {
         // The name the chat messages give.
         organization_name: unit.branding_config.display_name.unwrap_or(unit.name),
@@ -167,6 +181,7 @@ async fn load(
             .is_open(),
         ai_review: row.ai_review,
         ai_review_refusal: row.ai_review_refusal,
+        ai_consents_ended,
         notices,
         privacy_portal_url,
         privacy_contact_email,

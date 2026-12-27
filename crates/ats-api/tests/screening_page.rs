@@ -172,7 +172,7 @@ async fn an_open_session_shows_its_notices_and_nothing_about_the_candidate() {
         .keys()
         .map(String::as_str)
         .collect();
-    assert_eq!(members.len(), 10, "{members:?}");
+    assert_eq!(members.len(), 11, "{members:?}");
 
     let serialized = body.to_string();
     let ids = fixture

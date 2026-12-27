@@ -4010,6 +4010,10 @@
     "choice": {
       "title": "What is recorded",
       "granted": "You allowed AI to transcribe and score your answers.",
+      "ended": {
+        "ai_scoring": "Your AI evaluation consent was withdrawn or has ended. It is no longer active.",
+        "interview_recording": "Your interview recording consent was withdrawn or has ended. It is no longer active."
+      },
       "declined": "You chose that only people review your answers.",
       "unverified": "Only people review your answers, because your number is not verified for AI review.",
       "pending": "No choice is recorded yet. In the chat, tap button 1 or 2 under the message that asks for your choice.",

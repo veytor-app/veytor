@@ -5487,6 +5487,11 @@ export interface components {
         CurrentOffer: components["schemas"]["OfferState"] | components["schemas"]["ExpiredOfferState"];
         /** @description What the holder of a screening link reads. It names no candidate, question, or ID. */
         CurrentScreening: {
+            /**
+             * @description `ai_scoring` and `interview_recording`: each one that a `granted` `ai_review` covered and
+             *     that has no active consent now. Empty in every other state.
+             */
+            ai_consents_ended: string[];
             /** @description `pending`, `granted`, or `declined`. */
             ai_review: string;
             /** @description `number_unverified`, when a choice of AI review could not be recorded. */
