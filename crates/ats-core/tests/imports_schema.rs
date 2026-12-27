@@ -14,6 +14,7 @@ use ats_core::imports::model::{
     BatchStatus, CommittedAction, Mapping, PreviewSummary, RowAction, RowOutcome, RowPlan,
     RowTaxId, RowValues,
 };
+use ats_core::imports::reader::Delimiter;
 use ats_core::portal::PortalAccess;
 use ats_core::privacy::ExportAudience;
 use ats_core::privacy::erasure::{Erasure, Requester};
@@ -88,7 +89,7 @@ impl World {
         let found = imports::Inspection {
             format: ats_core::imports::reader::Format::Csv,
             encoding: Some(ats_core::imports::reader::Encoding::Utf8),
-            delimiter: Some(';'),
+            delimiter: Some(Delimiter::Semicolon),
             row_count: 2,
             columns: &[],
             suggested_mapping: &BTreeMap::new(),

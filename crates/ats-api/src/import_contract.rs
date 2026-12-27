@@ -6,6 +6,7 @@
 #![allow(dead_code)] // The stubs only carry their documentation.
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use utoipa::openapi::header::HeaderBuilder;
@@ -216,7 +217,7 @@ pub struct ImportDefaults {
     pub date_format: Option<ImportDateFormat>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Default, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ImportValueMappings {
     /// File value to job ID; `null` imports the candidate without an application.
@@ -227,6 +228,14 @@ pub struct ImportValueMappings {
     #[serde(default)]
     #[schema(value_type = BTreeMap<String, BTreeMap<String, String>>)]
     pub stage: BTreeMap<String, BTreeMap<String, Uuid>>,
+}
+
+/// The keys are file values, so `Debug` shows none of them.
+impl fmt::Debug for ImportValueMappings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ImportValueMappings")
+            .finish_non_exhaustive()
+    }
 }
 
 fn job_values() -> utoipa::openapi::Object {

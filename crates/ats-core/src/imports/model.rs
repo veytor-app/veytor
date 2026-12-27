@@ -2,13 +2,14 @@
 //! form is both what the database stores and what the API answers.
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::Target;
-use super::reader::{Encoding, FileError, Format};
+use super::reader::{Delimiter, Encoding, FileError, Format};
 use crate::candidates::identity::KeyKind;
 use crate::ids::{
     ApplicationId, BusinessUnitId, CandidateId, ImportBatchId, ImportRowId, JobId, PipelineStageId,
@@ -185,7 +186,7 @@ pub struct Mapping {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encoding: Option<Encoding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delimiter: Option<char>,
+    pub delimiter: Option<Delimiter>,
     /// Target to column index.
     pub fields: BTreeMap<Target, u32>,
     #[serde(default)]
@@ -206,7 +207,7 @@ pub struct MappingDefaults {
 }
 
 /// What the file's job and stage values stand for. Keys are trimmed file values.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ValueMappings {
     /// `None` imports the candidate without an application.
@@ -216,8 +217,21 @@ pub struct ValueMappings {
     pub stage: BTreeMap<JobId, BTreeMap<String, PipelineStageId>>,
 }
 
+/// `Debug` without members, for the types that hold candidate data or file values.
+macro_rules! redacted {
+    ($($name:ident),+) => {$(
+        impl fmt::Debug for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.debug_struct(stringify!($name)).finish_non_exhaustive()
+            }
+        }
+    )+};
+}
+
+redacted!(ValueMappings, BatchColumn, RowTaxId, RowValues);
+
 /// A column as the mapping page shows it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BatchColumn {
     pub label: String,
     /// The member names of a JSON column; empty for CSV. It never leaves the server.
@@ -228,7 +242,7 @@ pub struct BatchColumn {
 }
 
 /// A person's tax ID as a row keeps it: never the value itself.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RowTaxId {
     pub kind: String,
     /// Hexadecimal keyed digest (ADR 0010 §2).
@@ -236,7 +250,7 @@ pub struct RowTaxId {
 }
 
 /// The mapped, normalized values of a row (§6.3).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RowValues {
     pub full_name: Option<String>,
@@ -423,6 +437,58 @@ mod tests {
     }
 
     #[test]
+    fn debug_output_holds_nothing_from_the_file() {
+        let text = || "MARKER".to_owned();
+        let values = RowValues {
+            full_name: Some(text()),
+            email: Some(text()),
+            phone: Some(text()),
+            linkedin_url: Some(text()),
+            country_code: Some(text()),
+            locale: Some(text()),
+            last_activity_on: Some(text()),
+            job_id: None,
+            stage_id: None,
+            tax_id: Some(RowTaxId {
+                kind: text(),
+                digest: text(),
+            }),
+        };
+        let column = BatchColumn {
+            label: text(),
+            path: vec![text()],
+            samples: vec![text()],
+        };
+        let mapped = ValueMappings {
+            job: BTreeMap::from([(text(), None)]),
+            stage: BTreeMap::from([(
+                JobId::new(),
+                BTreeMap::from([(text(), PipelineStageId::new())]),
+            )]),
+        };
+        let mapping = Mapping {
+            values: mapped.clone(),
+            ..Mapping::default()
+        };
+        let plan = RowPlan {
+            line: 2,
+            values: values.clone(),
+            action: RowAction::Create,
+            skip_reason: None,
+            errors: Vec::new(),
+            warnings: Vec::new(),
+            matched_on: Vec::new(),
+            target_candidate_id: None,
+            target_line: None,
+        };
+        let shown = format!(
+            "{values:?} {:?} {column:?} {mapped:?} {mapping:?} {plan:?}",
+            values.tax_id
+        );
+        assert!(!shown.contains("MARKER"), "{shown}");
+    }
+
+    #[test]
     fn both_holders_survive_the_stored_json() {
         let id = CandidateId::new();
         for (candidate_id, holder_line) in [(Some(id), None), (None, Some(2))] {
@@ -530,7 +596,7 @@ pub struct Batch {
     pub status: BatchStatus,
     pub format: Option<Format>,
     pub encoding: Option<Encoding>,
-    pub delimiter: Option<char>,
+    pub delimiter: Option<Delimiter>,
     pub object_key: Option<String>,
     pub size_bytes: Option<u64>,
     pub file_digest: Vec<u8>,

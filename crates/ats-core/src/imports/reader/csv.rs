@@ -6,8 +6,8 @@ use std::io::{self, BufRead, Read};
 
 use super::split::{Splitter, Step};
 use super::{
-    Cell, Column, Dialect, Encoding, FileError, MAX_COLUMNS, MAX_RECORDS, MAX_VALUE_CHARS,
-    ReadError, Record, unique_label,
+    Cell, Column, Delimiter, Dialect, Encoding, FileError, MAX_COLUMNS, MAX_RECORDS,
+    MAX_VALUE_CHARS, ReadError, Record, unique_label,
 };
 
 /// Turns Windows-1252 into UTF-8; UTF-8 passes through.
@@ -143,7 +143,7 @@ pub(super) fn read<R: BufRead>(
     dialect: Dialect,
     mut record: impl FnMut(Record),
 ) -> Result<Vec<Column>, ReadError> {
-    let delimiter = dialect.delimiter.unwrap_or(b',');
+    let delimiter = dialect.delimiter.unwrap_or(Delimiter::Comma).byte();
     let guard = Guard {
         source: Utf8Source {
             source,
