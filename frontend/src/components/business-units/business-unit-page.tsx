@@ -17,7 +17,7 @@ import { useCountryName } from "./use-country-name";
 /** Values from the organization's data, or formatted from it by `Intl`: not app copy. */
 const USER_CONTENT = { "data-user-content": "", translate: "no" } as const;
 
-const CODE_CLASSES = "text-muted-foreground font-mono text-xs tabular-nums";
+const CODE_CLASSES = "text-muted-foreground text-xs tabular-nums";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -93,10 +93,10 @@ function BusinessUnitDetails({ businessUnitId }: { businessUnitId: string }) {
       />
       <section
         aria-labelledby="business-unit-details-title"
-        className="bg-card mb-6 flex flex-col gap-4 rounded-md border p-4"
+        className="bg-card mb-6 flex flex-col gap-4 shadow-card rounded-xl border p-5"
       >
         <header className="flex items-center gap-2">
-          <h2 id="business-unit-details-title" className="font-display text-card-foreground text-base font-semibold">
+          <h2 id="business-unit-details-title" className="font-display text-card-foreground text-xl font-bold">
             {t("businessUnit.detailsTitle")}
           </h2>
           {data.is_external_client ? <ExternalClientBadge testId="business-unit-external" /> : null}
@@ -134,7 +134,7 @@ function BusinessUnitDetails({ businessUnitId }: { businessUnitId: string }) {
       </section>
       <section aria-labelledby="business-unit-members-title" className="flex flex-col gap-3">
         <div className="flex flex-col gap-1">
-          <h2 id="business-unit-members-title" className="font-display text-foreground text-base font-semibold">
+          <h2 id="business-unit-members-title" className="font-display text-foreground text-xl font-bold">
             {t("businessUnit.members.title")}
           </h2>
           <p className="text-muted-foreground text-sm">{t("businessUnit.members.description")}</p>
@@ -152,7 +152,7 @@ function BusinessUnitDetails({ businessUnitId }: { businessUnitId: string }) {
           />
         ) : null}
         {members.data ? (
-          <div className="bg-card rounded-md border">
+          <div className="bg-card shadow-card rounded-xl border">
             <Table data-testid="business-unit-members-table">
               <TableHeader>
                 <TableRow>

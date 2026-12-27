@@ -115,7 +115,7 @@ function ScorecardBody({ unit, applicationId, stageId }: { unit: string; applica
   const entry = scorecards.data.stages.find((stage) => stage.stage_id === stageId);
   if (!entry) {
     return (
-      <p className="text-muted-foreground px-4 text-sm" data-testid="scorecard-unavailable">
+      <p className="text-muted-foreground px-6 text-sm" data-testid="scorecard-unavailable">
         {t("pipeline.scorecards.unavailable")}
       </p>
     );
@@ -142,7 +142,7 @@ function StageScorecardView({
   const draft = drawer?.open === entry.stage_id ? drawer : local;
   const stored = entry.submissions.find(({ interviewer }) => interviewer.id === me?.user?.id);
   return (
-    <div className="space-y-5 px-4 pb-4" data-testid="scorecard-stage" data-locked={entry.locked}>
+    <div className="space-y-6 px-6 pb-6" data-testid="scorecard-stage" data-locked={entry.locked}>
       <div>
         <h3 className="font-display text-lg font-semibold break-words">
           <bdi {...USER_CONTENT}>{data.candidate.full_name ?? t("pipeline.maskedCandidate")}</bdi>
@@ -187,13 +187,13 @@ export function PanelList({ panel }: { panel: PanelMember[] }) {
   const formatDate = useFormatDateTime();
   return (
     <div>
-      <h3 className="font-display mb-2 text-sm font-semibold">{t("pipeline.scorecards.panel")}</h3>
+      <h3 className="font-display mb-2 text-base font-semibold">{t("pipeline.scorecards.panel")}</h3>
       {panel.length === 0 ? (
         <p className="text-muted-foreground text-sm" data-testid="scorecard-panel-empty">
           {t("pipeline.scorecards.panelEmpty")}
         </p>
       ) : (
-        <ul className="bg-card divide-y rounded-md border" data-testid="scorecard-panel">
+        <ul className="bg-card divide-y shadow-card rounded-xl border" data-testid="scorecard-panel">
           {panel.map(({ user, status, submitted_at }) => (
             <li
               key={user.id}
@@ -206,7 +206,7 @@ export function PanelList({ panel }: { panel: PanelMember[] }) {
               </span>
               <span className="flex items-center gap-2">
                 {submitted_at && (
-                  <time dateTime={submitted_at} className="text-muted-foreground font-mono text-xs tabular-nums">
+                  <time dateTime={submitted_at} className="text-muted-foreground text-xs tabular-nums">
                     {formatDate(submitted_at)}
                   </time>
                 )}
@@ -226,7 +226,7 @@ function SubmissionList({ submissions }: { submissions: VisibleSubmission[] }) {
   const { t } = useTranslation();
   return (
     <div className="space-y-3">
-      <h3 className="font-display text-sm font-semibold">{t("pipeline.scorecards.submitted")}</h3>
+      <h3 className="font-display text-base font-semibold">{t("pipeline.scorecards.submitted")}</h3>
       {submissions.length === 0 ? (
         <p className="text-muted-foreground text-sm" data-testid="scorecard-none">
           {t("pipeline.scorecards.none")}
@@ -243,7 +243,7 @@ function SubmissionCard({ submission }: { submission: VisibleSubmission }) {
   const formatDate = useFormatDateTime();
   return (
     <article
-      className="bg-card space-y-3 rounded-md border p-3"
+      className="bg-card space-y-3 shadow-card rounded-xl border p-3"
       data-testid={`scorecard-submission-${submission.interviewer.id}`}
     >
       <header className="flex flex-wrap items-center justify-between gap-2">
@@ -254,7 +254,7 @@ function SubmissionCard({ submission }: { submission: VisibleSubmission }) {
           {t(`pipeline.scorecards.rating.${submission.recommendation}`)}
         </Badge>
       </header>
-      <time dateTime={submission.submitted_at} className="text-muted-foreground block font-mono text-xs tabular-nums">
+      <time dateTime={submission.submitted_at} className="text-muted-foreground block text-xs tabular-nums">
         {formatDate(submission.submitted_at)}
       </time>
       <ul className="divide-y text-sm">
@@ -439,9 +439,13 @@ function ScorecardForm({
         if (recommendation && !busy) setConfirming(true);
       }}
     >
-      <h3 className="font-display text-sm font-semibold">{t("pipeline.scorecards.yourScorecard")}</h3>
+      <h3 className="font-display text-base font-semibold">{t("pipeline.scorecards.yourScorecard")}</h3>
       {attributes.map((attribute) => (
-        <div key={attribute.id} className="bg-card space-y-2 rounded-md border p-3" data-testid="scorecard-attribute">
+        <div
+          key={attribute.id}
+          className="bg-card space-y-2 shadow-card rounded-xl border p-3"
+          data-testid="scorecard-attribute"
+        >
           <ChoiceGroup
             legend={attribute.name}
             name={`rating-${attribute.id}`}

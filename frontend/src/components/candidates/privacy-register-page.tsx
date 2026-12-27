@@ -87,7 +87,7 @@ function RegisterTable({
   const unitName = (id: string) => me?.business_units.find((unit) => unit.id === id)?.name ?? null;
 
   return (
-    <div className="bg-card overflow-x-auto rounded-md border">
+    <div className="bg-card overflow-x-auto shadow-card rounded-xl border">
       <Table data-testid="privacy-register-table">
         <TableHeader>
           <TableRow>

@@ -95,14 +95,14 @@ function ViewerBody({
   }, [client, unit, candidateId, parseId, pending]);
   if (parse.isPending) {
     return (
-      <div className="px-4">
+      <div className="px-6">
         <QueryLoading testId="resume-viewer-loading" label={t("candidates.resume.loading")} />
       </div>
     );
   }
   if (!parse.data || (parse.isError && !keepsContent(parse))) {
     return (
-      <div className="px-4">
+      <div className="px-6">
         <QueryError
           error={parse.error}
           testId="resume-viewer-error"
@@ -152,14 +152,14 @@ function ParseContent({
   }, [citation, showCitation]);
 
   return (
-    <div className="flex flex-col gap-4 px-4 pb-4">
+    <div className="flex flex-col gap-4 px-6 pb-4">
       {warnings.length > 0 ? (
         <section
           aria-labelledby="resume-warnings-title"
           data-testid="resume-viewer-warnings"
           className="bg-warning-subtle flex flex-col gap-3 rounded-md border p-4"
         >
-          <h3 id="resume-warnings-title" className="font-display flex items-center gap-2 text-sm font-semibold">
+          <h3 id="resume-warnings-title" className="font-display flex items-center gap-2 text-base font-semibold">
             <TriangleAlert size={16} strokeWidth={1.75} aria-hidden="true" className="text-warning" />
             {t("candidates.resume.warnings.title")}
           </h3>
@@ -191,7 +191,7 @@ function ParseContent({
                   </ul>
                 ) : null}
                 {warning.excerpt !== null ? (
-                  <figure className="bg-card rounded-md border p-3">
+                  <figure className="bg-card shadow-card rounded-xl border p-3">
                     <figcaption className="text-muted-foreground text-xs">
                       {t(
                         warning.code === "hidden_text"
@@ -326,7 +326,10 @@ function SourceText({
   const text = parse.source_text;
   if (text === null) {
     return (
-      <p className="bg-card text-muted-foreground rounded-md border p-4 text-sm" data-testid="resume-viewer-no-text">
+      <p
+        className="bg-card text-muted-foreground shadow-card rounded-xl border p-5 text-sm"
+        data-testid="resume-viewer-no-text"
+      >
         {t(parse.masked_fields.length > 0 ? "candidates.resume.viewer.masked" : "candidates.resume.viewer.noText")}
       </p>
     );
@@ -380,7 +383,7 @@ function SourceText({
         ref={register(`page-${page.page}`)}
         tabIndex={-1}
         aria-label={t("candidates.resume.viewer.page", { page: page.page })}
-        className="bg-card rounded-md border p-4"
+        className="bg-card shadow-card rounded-xl border p-5"
         data-testid={`resume-viewer-page-${page.page}`}
       >
         <p className="text-muted-foreground mb-2 font-mono text-xs">
@@ -433,7 +436,7 @@ function Profile({ parse }: { parse: ResumeParse }) {
           : "noProfile";
     return (
       <aside
-        className="bg-card self-start rounded-md border p-4 text-sm"
+        className="bg-card self-start shadow-card rounded-xl border p-5 text-sm"
         data-testid="resume-viewer-no-profile"
         data-reason={reason}
       >
@@ -446,8 +449,11 @@ function Profile({ parse }: { parse: ResumeParse }) {
     .filter(Boolean)
     .join(", ");
   return (
-    <aside className="bg-card flex flex-col gap-4 self-start rounded-md border p-4" data-testid="resume-viewer-profile">
-      <h3 className="font-display text-sm font-semibold">{t("candidates.resume.profile.title")}</h3>
+    <aside
+      className="bg-card flex flex-col gap-4 self-start shadow-card rounded-xl border p-5"
+      data-testid="resume-viewer-profile"
+    >
+      <h3 className="font-display text-base font-semibold">{t("candidates.resume.profile.title")}</h3>
       <span className="text-muted-foreground flex items-center gap-1 text-xs">
         {t("candidates.resume.profile.consent")}
         <ConsentStatusBadge status="active" testId="resume-viewer-consent" />
@@ -469,7 +475,7 @@ function Profile({ parse }: { parse: ResumeParse }) {
                 {position.employer}
               </span>
             ) : null}
-            <span className="text-muted-foreground font-mono text-xs tabular-nums">{months(position)}</span>
+            <span className="text-muted-foreground text-xs tabular-nums">{months(position)}</span>
           </li>
         ))}
       </ProfileList>
@@ -482,7 +488,7 @@ function Profile({ parse }: { parse: ResumeParse }) {
             </span>
             {skill.windows.map((entry, at) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: model output can repeat an entry, and the list never reorders.
-              <span key={at} className="text-muted-foreground block font-mono text-xs tabular-nums">
+              <span key={at} className="text-muted-foreground block text-xs tabular-nums">
                 {months(entry)}
               </span>
             ))}

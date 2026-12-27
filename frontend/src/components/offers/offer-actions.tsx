@@ -142,7 +142,7 @@ export function OfferActions({
   return (
     <div className="space-y-3">
       {deciding ? (
-        <div className="bg-card rounded-md border p-3 text-sm" data-testid="offer-recipient">
+        <div className="bg-card shadow-card rounded-xl border p-3 text-sm" data-testid="offer-recipient">
           <p className="text-muted-foreground">{t("offers.recipient.title")}</p>
           {offer.recipient.has_email ? (
             <p {...USER_CONTENT} className="font-mono break-all">
@@ -159,7 +159,7 @@ export function OfferActions({
         </p>
       ) : null}
       {canApprove && !changed && offer.recipient.tag && unread ? (
-        <div className="bg-card space-y-2 rounded-md border p-3 text-sm">
+        <div className="bg-card space-y-2 shadow-card rounded-xl border p-3 text-sm">
           <p role="alert" data-testid="offer-approve-revised" className="text-destructive font-medium">
             {otherOffer
               ? t("offers.approveRevised.otherOfferMessage")

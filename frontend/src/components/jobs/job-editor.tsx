@@ -441,7 +441,7 @@ function LocationSection() {
               name="location_subdivision_code"
               render={({ field }) =>
                 names.pending ? (
-                  <Skeleton className="h-9 w-full" />
+                  <Skeleton className="h-11 w-full" />
                 ) : (
                   <Select
                     value={field.value === "" ? NONE : field.value}
@@ -529,7 +529,7 @@ function SalarySection() {
               data-testid="field-job-salary-min"
               inputMode="decimal"
               autoComplete="off"
-              className="font-mono tabular-nums"
+              className="tabular-nums"
               {...register("salary_min")}
             />
           )}
@@ -546,7 +546,7 @@ function SalarySection() {
               data-testid="field-job-salary-max"
               inputMode="decimal"
               autoComplete="off"
-              className="font-mono tabular-nums"
+              className="tabular-nums"
               {...register("salary_max")}
             />
           )}
@@ -697,7 +697,7 @@ function OpeningsSection() {
                   <Input
                     {...props}
                     type="date"
-                    className="font-mono tabular-nums sm:w-56"
+                    className="tabular-nums sm:w-56"
                     data-testid={`field-job-opening-${index}-date`}
                     {...register(`openings.${index}.target_start_date`)}
                   />
@@ -799,7 +799,7 @@ function CriteriaSection() {
                       {...props}
                       inputMode="numeric"
                       autoComplete="off"
-                      className="font-mono tabular-nums"
+                      className="tabular-nums"
                       data-testid={`field-job-criterion-${index}-weight`}
                       {...register(`criteria.${index}.weight`)}
                     />
@@ -849,7 +849,7 @@ function CriteriaSection() {
           <p className="text-sm" data-testid="job-criteria-total-row">
             <span className="text-muted-foreground">{t("jobs.editor.criteria.total")}</span>{" "}
             <span
-              className={cn("font-mono font-medium tabular-nums", balanced ? "text-foreground" : "text-destructive")}
+              className={cn("font-medium tabular-nums", balanced ? "text-foreground" : "text-destructive")}
               data-testid="job-criteria-total"
               data-balanced={balanced}
               aria-live="polite"
@@ -1110,7 +1110,7 @@ function RemoveButton({ label, testId, onClick }: { label: string; testId: strin
       type="button"
       variant="ghost"
       size="icon"
-      className="size-9 shrink-0"
+      className="size-11 shrink-0"
       aria-label={label}
       title={label}
       onClick={onClick}

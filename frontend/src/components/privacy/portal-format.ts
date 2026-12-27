@@ -7,8 +7,8 @@ import { useTranslation } from "react-i18next";
  */
 export const USER_CONTENT = { "data-user-content": "", translate: "no" } as const;
 
-/** Dates and IDs use the mono face with tabular figures (`FRONTEND_GUIDELINES.md`). */
-export const MONO_CLASSES = "font-mono text-xs tabular-nums";
+/** Dates and IDs use tabular figures (`FRONTEND_GUIDELINES.md`). */
+export const MONO_CLASSES = "text-xs tabular-nums";
 
 /** A date in the app's locale, such as "Dec 2, 2026". */
 export function useFormatDate(): (iso: string) => string {

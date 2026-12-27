@@ -235,8 +235,8 @@ enterpriseTest.describe("Single sign-on (Enterprise)", () => {
           const viewport = page.viewportSize();
           for (const width of [1440, 1024, 768, 390]) {
             await page.setViewportSize({ width, height: 900 });
-            await expect(remove).toHaveCSS("width", "24px");
-            await expect(remove).toHaveCSS("height", "24px");
+            await expect(remove).toHaveCSS("width", "32px");
+            await expect(remove).toHaveCSS("height", "32px");
             await screenshot(page, `sso-domain-${width}-${testInfo.project.name}.png`, (name) =>
               testInfo.outputPath(name),
             );
