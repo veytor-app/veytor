@@ -1,7 +1,6 @@
 //! The rules and rows that the tests of the mapping, the validation and the planner share.
 
 use jiff::Timestamp;
-use jiff::tz::TimeZone;
 
 use super::mapping::{JobTarget, StageTarget};
 use super::model::Mapping;
@@ -67,7 +66,6 @@ pub(crate) struct Setup {
     pub jobs: Vec<JobTarget>,
     pub unit_country: CountryCode,
     pub now: Timestamp,
-    pub time_zone: TimeZone,
     pub unit_retention_days: Option<u32>,
     pub code_channel: bool,
 }
@@ -93,7 +91,6 @@ impl Setup {
             jobs: vec![engineer],
             unit_country: country("BR"),
             now: "2027-01-10T12:00:00Z".parse().unwrap(),
-            time_zone: TimeZone::UTC,
             unit_retention_days: Some(365),
             code_channel: false,
         }
@@ -104,7 +101,6 @@ impl Setup {
             mapping: &self.mapping,
             unit_country: self.unit_country,
             unit_retention_days: self.unit_retention_days,
-            time_zone: self.time_zone.clone(),
             now: self.now,
             jobs: &self.jobs,
             code_channel: self.code_channel,

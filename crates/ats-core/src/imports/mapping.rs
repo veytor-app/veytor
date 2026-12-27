@@ -78,9 +78,9 @@ fn check_columns(mapping: &Mapping, column_count: usize, issues: &mut Vec<Mappin
     for (target, column) in &mapping.fields {
         let pointer = format!("/fields/{}", target.as_str());
         if usize::try_from(*column).map_or(true, |column| column >= column_count) {
-            issue(issues, "mapping.unknown_column", pointer);
+            issue(issues, MappingCode::UnknownColumn.as_str(), pointer);
         } else if !used.insert(*column) {
-            issue(issues, "mapping.column_reused", pointer);
+            issue(issues, MappingCode::ColumnReused.as_str(), pointer);
         }
     }
 }
