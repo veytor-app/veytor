@@ -14,6 +14,7 @@ pub use oauth::{
     AccessGrant, OAuthClient, ProviderSettings, SetupError, TokenError, code_challenge,
 };
 
+pub use super::Interval;
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -83,19 +84,6 @@ pub enum CalendarError {
     /// Retrying cannot help. `code` is one of Veytor's own fixed codes.
     #[error("the calendar provider refused the call ({code})")]
     Permanent { code: &'static str },
-}
-
-/// A half-open span of time, `start` included and `end` excluded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Interval {
-    pub start: Timestamp,
-    pub end: Timestamp,
-}
-
-impl Interval {
-    pub fn overlaps(&self, other: &Self) -> bool {
-        self.start < other.end && other.start < self.end
-    }
 }
 
 /// What the authorization page is asked for (authorization code flow with PKCE, `S256`). The

@@ -975,14 +975,9 @@ async fn no_email_is_sent_under_the_organization_lock() {
                     )
                     .await;
                     assert_eq!(reset.status, 202, "{}", reset.text);
-                    fx.app.background.idle().await;
-                    assert!(
-                        fx.mail
-                            .received()
-                            .iter()
-                            .any(|mail| mail.subject == "Reset your Veytor password"),
-                        "the reset email reaches the double while the invitation email is held"
-                    );
+                    // The reset email reaches the double while the invitation email is held.
+                    // `background.idle` would also wait for the held issuance.
+                    fx.mail.wait_for("Reset your Veytor password").await;
                     held.deliver();
                 });
             assert!(
