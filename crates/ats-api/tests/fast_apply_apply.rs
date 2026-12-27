@@ -225,25 +225,6 @@ async fn another_organizations_job_is_not_found_under_this_slug() {
 }
 
 impl Fixture {
-    /// The link token of the one queued confirmation email.
-    async fn queued_token(&self) -> String {
-        let mut tx = self.app.pool.begin().await.unwrap();
-        sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
-            .execute(&mut *tx)
-            .await
-            .unwrap();
-        let (link, nonce): (uuid::Uuid, Vec<u8>) =
-            sqlx::query_as("SELECT portal_link_id, token_nonce FROM confirmation_email_outbox")
-                .fetch_one(&mut *tx)
-                .await
-                .unwrap();
-        tx.commit().await.unwrap();
-        testing::digest_keys()
-            .confirmation_token(self.organization, link, &nonce)
-            .expose()
-            .to_owned()
-    }
-
     async fn portal(
         &self,
         method: &str,

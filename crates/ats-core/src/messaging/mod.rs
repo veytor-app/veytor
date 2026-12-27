@@ -19,6 +19,7 @@ pub mod hash_key;
 pub mod inbound;
 pub mod ingress;
 pub mod operations;
+pub mod page;
 pub mod routing;
 pub mod screening;
 pub mod session;

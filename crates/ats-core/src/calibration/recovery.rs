@@ -71,8 +71,9 @@ WHERE task_queue_name = $1 AND state IN ('pending', 'in_progress')
 /// under the key of this run.
 const LIVE_RESCORES: &str = "\
 SELECT split_part(concurrency_key, ':', 1) FROM underway.task
-WHERE task_queue_name = $1 AND state = 'pending' AND last_attempt_at IS NULL
-  AND concurrency_key IS NOT NULL AND split_part(concurrency_key, ':', 1) = ANY($2::uuid[]::text[])
+WHERE (CASE WHEN state = 'pending' AND last_attempt_at IS NULL
+         THEN task_queue_name || ':' || split_part(concurrency_key, ':', 1) END)
+  = ANY(ARRAY(SELECT $1 || ':' || application FROM unnest($2::uuid[]) AS application))
 UNION ALL
 SELECT split_part(concurrency_key, ':', 1) FROM underway.task
 WHERE task_queue_name = $1 AND state IN ('pending', 'in_progress') AND concurrency_key = ANY($3)";
@@ -639,42 +640,134 @@ async fn settle(jobs: &FitJobs, input: &RescoreJobInput, pass: Pass) -> Result<(
 
 #[cfg(test)]
 mod tests {
-    use sqlx::Row;
+    use sqlx::{PgPool, Row};
+    use uuid::Uuid;
 
     use super::LIVE_RESCORES;
     use crate::db;
     use crate::testing::TestDatabase;
 
-    #[tokio::test]
-    async fn the_waiting_rescore_children_are_found_through_their_indexes() {
-        let database = TestDatabase::create().await;
-        let pool = db::connect(&database.settings()).await.expect("a pool");
-        db::migrate(&pool).await.expect("the schema");
-        sqlx::raw_sql(
-            "INSERT INTO underway.task_queue (name) VALUES ('fit.rescore_application');
-             INSERT INTO underway.task (id, task_queue_name, input, timeout, heartbeat, ttl,
-                 delay, retry_policy, concurrency_key, priority)
-             SELECT gen_random_uuid(), 'fit.rescore_application', '{}', '1 min', '1 min',
-                 '1 day', '0', (1, 1, 1.0, 1)::underway.task_retry_policy,
-                 gen_random_uuid()::text || ':1:0', 0
-             FROM generate_series(1, 5000);
-             ANALYZE underway.task;",
+    const QUEUE: &str = "fit.rescore_application";
+
+    /// Rows and index entries of `underway.task` that the current transaction has read.
+    const READ: &str = "SELECT sum(pg_stat_get_xact_tuples_returned(r))::bigint FROM (
+        SELECT 'underway.task'::regclass::oid
+        UNION ALL
+        SELECT indexrelid FROM pg_index WHERE indrelid = 'underway.task'::regclass
+    ) AS relations(r)";
+
+    /// What the statistics of `underway.task` were taken from.
+    #[derive(Clone, Copy, Debug)]
+    enum Statistics {
+        NeverTaken,
+        EmptyTable,
+        Fresh,
+        /// Waiting tasks of another queue and none of this one.
+        OtherQueueOnly,
+    }
+
+    async fn seed_waiting(pool: &PgPool, queue: &str, applications: &[Uuid]) {
+        sqlx::query(
+            "INSERT INTO underway.task (id, task_queue_name, input, concurrency_key)
+             SELECT gen_random_uuid(), $1, '{}', a::text || ':1:0' FROM unnest($2::uuid[]) AS a",
         )
-        .execute(&pool)
+        .bind(queue)
+        .bind(applications)
+        .execute(pool)
         .await
-        .expect("a backlog");
-        let plan: Vec<String> = sqlx::query(&format!("EXPLAIN {LIVE_RESCORES}"))
-            .bind("fit.rescore_application")
-            .bind(vec![uuid::Uuid::new_v4()])
-            .bind(vec![format!("{}:1:0", uuid::Uuid::new_v4())])
-            .fetch_all(&pool)
+        .expect("waiting tasks");
+    }
+
+    async fn analyze(pool: &PgPool) {
+        sqlx::query("ANALYZE underway.task")
+            .execute(pool)
             .await
-            .expect("the plan")
-            .iter()
-            .map(|row| row.get(0))
-            .collect();
-        let plan = plan.join("\n");
-        assert!(plan.contains("veytor_task_unstarted_idx"), "{plan}");
-        assert!(!plan.contains("Seq Scan"), "{plan}");
+            .expect("statistics");
+    }
+
+    #[tokio::test]
+    async fn the_waiting_rescore_children_are_found_without_reading_the_queue() {
+        const PAGE: usize = 500;
+        for (statistics, waiting) in [
+            (Statistics::EmptyTable, 20_000),
+            (Statistics::Fresh, 20_000),
+            (Statistics::NeverTaken, 2_500),
+            (Statistics::OtherQueueOnly, 2_500),
+            (Statistics::OtherQueueOnly, 20_000),
+        ] {
+            let database = TestDatabase::create().await;
+            let pool = db::connect(&database.settings()).await.expect("a pool");
+            db::migrate(&pool).await.expect("the schema");
+            sqlx::raw_sql(
+                "ALTER TABLE underway.task SET (autovacuum_enabled = false);
+                 INSERT INTO underway.task_queue (name)
+                 VALUES ('fit.rescore_application'), ('other');",
+            )
+            .execute(&pool)
+            .await
+            .expect("the queues");
+            let queued: Vec<Uuid> = (0..waiting).map(|_| Uuid::new_v4()).collect();
+            match statistics {
+                Statistics::NeverTaken => seed_waiting(&pool, QUEUE, &queued).await,
+                Statistics::EmptyTable => {
+                    analyze(&pool).await;
+                    seed_waiting(&pool, QUEUE, &queued).await;
+                }
+                Statistics::Fresh => {
+                    seed_waiting(&pool, QUEUE, &queued).await;
+                    analyze(&pool).await;
+                }
+                Statistics::OtherQueueOnly => {
+                    // Without a key, as most queues write their tasks.
+                    sqlx::query(
+                        "INSERT INTO underway.task (id, task_queue_name, input)
+                         SELECT gen_random_uuid(), 'other', '{}' FROM generate_series(1, 30)",
+                    )
+                    .execute(&pool)
+                    .await
+                    .expect("another queue");
+                    analyze(&pool).await;
+                    seed_waiting(&pool, QUEUE, &queued).await;
+                }
+            }
+            // Every other application of the page has a waiting child.
+            let page: Vec<Uuid> = (0..PAGE)
+                .map(|n| {
+                    if n % 2 == 0 {
+                        queued[n]
+                    } else {
+                        Uuid::new_v4()
+                    }
+                })
+                .collect();
+            // The lookup of the waiting children. The one of the started children, after it,
+            // has its own index.
+            let (waiting_children, _) = LIVE_RESCORES.split_once("UNION ALL").expect("two parts");
+
+            let mut tx = pool.begin().await.expect("a transaction");
+            let found = sqlx::query(waiting_children)
+                .bind(QUEUE)
+                .bind(&page)
+                .fetch_all(&mut *tx)
+                .await
+                .expect("the lookup");
+            let read: i64 = sqlx::query_scalar(READ)
+                .fetch_one(&mut *tx)
+                .await
+                .expect("the reads");
+
+            let state = format!("{statistics:?} statistics, {waiting} waiting");
+            assert_eq!(found.len(), PAGE / 2, "{state}");
+            assert!(
+                found
+                    .iter()
+                    .all(|row| page.contains(&row.get::<String, _>(0).parse().expect("an id"))),
+                "{state}"
+            );
+            assert!(
+                read <= PAGE as i64,
+                "{state}: {read} rows and index entries read for {PAGE} applications"
+            );
+        }
     }
 }

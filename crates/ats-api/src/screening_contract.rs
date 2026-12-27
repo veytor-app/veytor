@@ -174,3 +174,34 @@ pub struct ScreeningSessionBody {
     pub questions: Vec<ScreeningSessionQuestion>,
     pub timeline: Vec<ScreeningTimelineEntry>,
 }
+
+/// A notice on the candidate's screening page.
+#[derive(Serialize, ToSchema)]
+pub struct ScreeningPageNotice {
+    /// `privacy`, `ai_scoring`, or `interview_recording`.
+    pub kind: String,
+    pub version: u32,
+    /// Markdown, in the session's locale.
+    pub text: String,
+}
+
+/// What the holder of a screening link reads. It names no candidate, question, or ID.
+#[derive(Serialize, ToSchema)]
+pub struct CurrentScreening {
+    pub organization_name: String,
+    pub job_title: String,
+    /// `en-US` or `pt-BR`.
+    pub locale: String,
+    pub channel: String,
+    /// False once the screening has ended.
+    pub open: bool,
+    /// `pending`, `granted`, or `declined`.
+    pub ai_review: String,
+    /// `number_unverified`, when a choice of AI review could not be recorded.
+    #[schema(required)]
+    pub ai_review_refusal: Option<String>,
+    pub notices: Vec<ScreeningPageNotice>,
+    pub privacy_portal_url: String,
+    #[schema(required)]
+    pub privacy_contact_email: Option<String>,
+}

@@ -28,7 +28,7 @@ use crate::country_packs::{CountryCode, CountryPackRegistry, PrivacyProfile, Pur
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId, ConsentId, PortalSessionId, UserId};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
-use crate::privacy::consents::{ConsentAction, ConsentRecord, next_occurred_at};
+use crate::privacy::consents::{ConsentAction, ConsentRecord, ConsentSource, next_occurred_at};
 use crate::privacy::jobs::{self, DeleteObjects, DeleteObjectsJob};
 use crate::privacy::registry::{
     CandidateDataProvider, CandidateRef, CurrentKeys, PROVIDERS, PrivacyError,
@@ -49,7 +49,8 @@ fn active_hold_end(activity: Timestamp, days: u32, now: Timestamp) -> Option<Tim
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Requester {
     /// The candidate, through a portal session. The withdrawals it writes carry the session's
-    /// evidence, as the candidate's own withdrawals do.
+    /// evidence, as the candidate's own withdrawals do, except those of a `screening` grant,
+    /// which carry the grant's own.
     Candidate {
         session_id: PortalSessionId,
         evidence_message_id: String,
@@ -595,8 +596,9 @@ async fn note_phone_submissions(
 }
 
 /// Writes a `withdrawn` row for every pair whose latest row is a grant that has not expired, with
-/// the grant's notice and source (ADR 0004 §7 step 3), and returns those purposes. The caller
-/// holds the candidate's row.
+/// the grant's notice and source (ADR 0004 §7 step 3), and returns those purposes. The evidence
+/// is the requester's, but a `screening` row's is the ID of the message that made the choice, so
+/// its withdrawal carries the grant's. The caller holds the candidate's row.
 async fn withdraw_active_consents(
     tx: &mut TenantTx,
     reference: &CandidateRef,
@@ -624,6 +626,12 @@ async fn withdraw_active_consents(
         if !live {
             continue;
         }
+        let evidence_message_id = match latest.source {
+            ConsentSource::Screening => latest.evidence_message_id.clone(),
+            ConsentSource::Portal
+            | ConsentSource::StaffRecorded
+            | ConsentSource::ApplicationForm => evidence.clone(),
+        };
         let record = ConsentRecord {
             id: ConsentId::new(),
             business_unit_id: unit,
@@ -632,7 +640,7 @@ async fn withdraw_active_consents(
             action: ConsentAction::Withdrawn,
             notice: latest.notice.clone(),
             source: latest.source,
-            evidence_message_id: evidence.clone(),
+            evidence_message_id,
             expires_at: None,
             occurred_at: next_occurred_at(Some(latest.occurred_at), now),
         };

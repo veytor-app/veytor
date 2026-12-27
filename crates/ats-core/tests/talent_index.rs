@@ -33,8 +33,8 @@ use ats_core::talent::jobs::{
     BACKFILL_BATCH, BACKFILL_DELAY, DEFAULT_REPAIR_BATCH, INDEX_VERSION, TalentAi, TalentJobs,
 };
 use ats_core::talent::queue::{
-    BACKFILL_QUEUE, BackfillInput, MaintainInput, PURGE_QUEUE, PurgeTalentInput, REFRESH_QUEUE,
-    RefreshInput,
+    BACKFILL_QUEUE, BackfillInput, MAINTAIN_QUEUE, MaintainInput, PURGE_QUEUE, PurgeTalentInput,
+    REFRESH_QUEUE, RefreshInput,
 };
 use ats_core::testing::ai_feature::append_consent;
 use ats_core::testing::resumes::RecordingResumeQueue;
@@ -281,6 +281,7 @@ impl World {
                 business_unit_id: self.unit.as_uuid(),
                 candidate_id: self.candidate.as_uuid(),
                 attempt: 0,
+                refused: 0,
             })
             .await
             .expect("refresh");
@@ -780,6 +781,7 @@ async fn a_task_of_another_organization_reads_and_changes_nothing() {
         business_unit_id: w.unit.as_uuid(),
         candidate_id: w.candidate.as_uuid(),
         attempt: 0,
+        refused: 0,
     };
 
     w.jobs.refresh(foreign).await.expect("refresh");
@@ -1565,4 +1567,351 @@ async fn a_refresh_the_budget_refused_is_left_to_the_repair() {
 
     assert_eq!((w.profiles().await, w.embeddings().await), (1, 0));
     assert_eq!(w.tasks(REFRESH_QUEUE).await, 0);
+}
+
+/// The candidates of the pending tasks of `queue`, in the order they are due.
+async fn due_candidates(w: &World, queue: &str) -> Vec<Uuid> {
+    sqlx::query_scalar(
+        "SELECT (input->'step_input'->>'candidate_id')::uuid FROM underway.task
+         WHERE task_queue_name = $1 ORDER BY delay",
+    )
+    .bind(queue)
+    .fetch_all(&w.pool)
+    .await
+    .expect("the candidates")
+}
+
+async fn pending_inputs(w: &World, queue: &str) -> Vec<serde_json::Value> {
+    sqlx::query_scalar("SELECT input->'step_input' FROM underway.task WHERE task_queue_name = $1")
+        .bind(queue)
+        .fetch_all(&w.pool)
+        .await
+        .expect("the inputs")
+}
+
+/// Makes the profiles those of the release before this one.
+const AGE_PROFILES: &str =
+    "UPDATE talent_profiles SET index_version = 0, built_from_digest = sha256('older')";
+
+const CURRENT_PROFILES: &str = "SELECT count(*) FROM talent_profiles WHERE index_version = ";
+
+/// A rolling deployment: the marker is claimed by a newer release, whose batch this process takes.
+#[tokio::test]
+async fn a_backfill_batch_of_a_newer_version_is_left_for_a_newer_process() {
+    let w = world().await;
+    w.join_pool().await;
+    w.jobs.start_backfills().await.expect("start");
+    w.execute("UPDATE talent_index_state SET claimed_version = claimed_version + 1")
+        .await;
+    take_tasks(&w).await;
+    const MARKER: &str = "SELECT count(*) FROM talent_index_state
+         WHERE index_version = 0 AND claimed_version = 2 AND cursor IS NULL
+           AND backfilled_at IS NULL";
+    assert_eq!(w.count(MARKER).await, 1);
+    let input = BackfillInput {
+        organization_id: w.org.as_uuid(),
+        index_version: INDEX_VERSION + 1,
+        after: None,
+    };
+
+    w.jobs.backfill(input).await.expect("a success");
+
+    assert_eq!(w.count(MARKER).await, 1);
+    assert_eq!(w.tasks(REFRESH_QUEUE).await, 0);
+    assert_eq!(
+        pending_inputs(&w, BACKFILL_QUEUE).await,
+        vec![serde_json::to_value(input).expect("JSON")]
+    );
+    assert_eq!(delays(&w, BACKFILL_QUEUE).await, vec![BACKFILL_DELAY]);
+}
+
+async fn an_older_profile_is_refreshed_once(w: World) {
+    w.join_pool().await;
+    w.refresh().await;
+    w.finish_backfill().await;
+    w.execute(AGE_PROFILES).await;
+    take_tasks(&w).await;
+
+    w.maintain().await;
+
+    assert_eq!(
+        due_candidates(&w, REFRESH_QUEUE).await,
+        vec![w.candidate.as_uuid()]
+    );
+    w.refresh().await;
+    let current = format!("{CURRENT_PROFILES}{INDEX_VERSION}");
+    let mut tx = w.raw().await;
+    let count: i64 = sqlx::query_scalar(&current)
+        .fetch_one(&mut *tx)
+        .await
+        .expect("count");
+    drop(tx);
+    assert_eq!(count, 1);
+    take_tasks(&w).await;
+    w.maintain().await;
+    assert_eq!(w.tasks(REFRESH_QUEUE).await, 0, "it is up to date");
+}
+
+#[tokio::test]
+async fn the_repair_refreshes_a_profile_of_an_older_version() {
+    an_older_profile_is_refreshed_once(world().await).await;
+}
+
+#[tokio::test]
+async fn the_repair_refreshes_an_older_profile_without_an_embedding_configuration() {
+    let mut w = world().await;
+    w.jobs.ai = None;
+    an_older_profile_is_refreshed_once(w).await;
+}
+
+#[tokio::test]
+async fn older_profiles_and_missing_embeddings_share_one_pace_and_one_limit() {
+    let mut w = paced_world(2).await;
+    w.jobs.repair_batch = 3;
+    w.refresh().await;
+    w.finish_backfill().await;
+    // The embedding of this one is current, and it was looked at before the seeded ones.
+    w.execute(AGE_PROFILES).await;
+    seed_profiles(&w, 5).await;
+    take_tasks(&w).await;
+
+    w.maintain().await;
+
+    let minute = Duration::from_secs(60);
+    assert_eq!(
+        delays(&w, REFRESH_QUEUE).await,
+        vec![Duration::ZERO, minute, minute * 2]
+    );
+    assert_eq!(
+        due_candidates(&w, REFRESH_QUEUE).await.first(),
+        Some(&w.candidate.as_uuid())
+    );
+}
+
+async fn insert_claim(w: &World, candidate: CandidateId, until: Timestamp) {
+    let mut tx = w.raw().await;
+    sqlx::query(
+        "INSERT INTO talent_refresh_claims (organization_id, business_unit_id, candidate_id,
+             input_digest, claim_id, claimed_until)
+         VALUES ($1, $2, $3, sha256('x'), gen_random_uuid(),
+             to_timestamp($4::float8 / 1000000))",
+    )
+    .bind(w.org.as_uuid())
+    .bind(w.unit.as_uuid())
+    .bind(candidate.as_uuid())
+    .bind(until.as_microsecond() as f64)
+    .execute(&mut *tx)
+    .await
+    .expect("a claim");
+    tx.commit().await.expect("commit");
+}
+
+async fn claimed(w: &World) -> Vec<Uuid> {
+    let mut tx = w.raw().await;
+    sqlx::query_scalar("SELECT candidate_id FROM talent_refresh_claims ORDER BY 1")
+        .fetch_all(&mut *tx)
+        .await
+        .expect("the claims")
+}
+
+#[tokio::test]
+async fn the_repair_deletes_the_expired_claims_of_an_organization_that_has_only_claims() {
+    let mut w = world().await;
+    let (first, expired) = (w.org, w.candidate);
+    let held = testing::insert_candidate(
+        &w.pool,
+        w.org,
+        w.unit,
+        w.owner,
+        "Bo Lima",
+        "bo@acme.test",
+        start(),
+    )
+    .await;
+    let now = w.clock.now();
+    insert_claim(&w, expired, now).await;
+    insert_claim(&w, held, now + SignedDuration::from_secs(1)).await;
+    let (org, unit) = testing::create_organization(&w.pool, "globex").await;
+    let owner = testing::insert_user(&w.pool, org, "owner@globex.test", OrgRole::Owner, None).await;
+    let other = testing::insert_candidate(
+        &w.pool,
+        org,
+        unit,
+        owner,
+        "Cy Dias",
+        "cy@globex.test",
+        start(),
+    )
+    .await;
+    (w.org, w.unit) = (org, unit);
+    insert_claim(&w, other, now).await;
+    w.org = first;
+    take_tasks(&w).await;
+
+    w.jobs.sweep().await.expect("sweep");
+
+    assert!(
+        pending_inputs(&w, MAINTAIN_QUEUE)
+            .await
+            .contains(&serde_json::json!({ "organization_id": first.as_uuid() }))
+    );
+    w.maintain().await;
+    let mut left = vec![held.as_uuid(), other.as_uuid()];
+    left.sort();
+    assert_eq!(claimed(&w).await, left);
+}
+
+#[tokio::test]
+async fn each_refusal_by_the_rate_limit_is_counted_and_widens_the_delay() {
+    let (w, usage) = world_limited(FakeProvider::new(), None, 1, u64::MAX / 4).await;
+    w.join_pool().await;
+    use ats_core::ai::UsageStore as _;
+    let (window, _) = ats_core::ai::usage::rate_window(w.clock.now());
+    assert!(
+        usage
+            .take_rate_slot(w.org.as_uuid(), window, 1)
+            .await
+            .expect("a slot")
+    );
+    take_tasks(&w).await;
+
+    w.jobs
+        .refresh(RefreshInput {
+            organization_id: w.org.as_uuid(),
+            business_unit_id: w.unit.as_uuid(),
+            candidate_id: w.candidate.as_uuid(),
+            attempt: 1,
+            refused: 2,
+        })
+        .await
+        .expect("refresh");
+
+    let inputs = pending_inputs(&w, REFRESH_QUEUE).await;
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(
+        (&inputs[0]["attempt"], &inputs[0]["refused"]),
+        (&serde_json::json!(1), &serde_json::json!(3))
+    );
+    let retry_after = Duration::from_secs(60 - (w.clock.now().as_second() % 60) as u64);
+    let delay = delays(&w, REFRESH_QUEUE).await[0];
+    assert!(delay >= retry_after && delay <= retry_after + Duration::from_secs(240));
+}
+
+#[test]
+fn a_task_of_an_older_release_counts_no_refusal() {
+    let input: RefreshInput = serde_json::from_value(serde_json::json!({
+        "organization_id": Uuid::nil(),
+        "business_unit_id": Uuid::nil(),
+        "candidate_id": Uuid::nil(),
+        "attempt": 2,
+    }))
+    .expect("an input");
+    assert_eq!((input.attempt, input.refused), (2, 0));
+}
+
+#[tokio::test]
+async fn the_eighth_refusal_of_a_chain_leaves_the_candidate_to_the_repair() {
+    let (w, usage) = world_limited(FakeProvider::new(), None, 1, u64::MAX / 4).await;
+    w.join_pool().await;
+    w.finish_backfill().await;
+    use ats_core::ai::UsageStore as _;
+    let (window, _) = ats_core::ai::usage::rate_window(w.clock.now());
+    assert!(
+        usage
+            .take_rate_slot(w.org.as_uuid(), window, 1)
+            .await
+            .expect("a slot")
+    );
+    let refused = |refused| RefreshInput {
+        organization_id: w.org.as_uuid(),
+        business_unit_id: w.unit.as_uuid(),
+        candidate_id: w.candidate.as_uuid(),
+        attempt: 0,
+        refused,
+    };
+    take_tasks(&w).await;
+
+    w.jobs.refresh(refused(6)).await.expect("the seventh");
+
+    let inputs = pending_inputs(&w, REFRESH_QUEUE).await;
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0]["refused"], serde_json::json!(7));
+    take_tasks(&w).await;
+
+    w.jobs.refresh(refused(7)).await.expect("the eighth");
+
+    assert_eq!(w.tasks(REFRESH_QUEUE).await, 0);
+    assert_eq!((w.profiles().await, w.embeddings().await), (1, 0));
+
+    w.maintain().await;
+
+    assert_eq!(
+        due_candidates(&w, REFRESH_QUEUE).await,
+        vec![w.candidate.as_uuid()]
+    );
+}
+
+/// The first backfill refreshes every profile the repair of that day would have.
+#[tokio::test]
+async fn a_first_backfill_of_the_sweep_takes_the_place_of_that_days_refreshes() {
+    let mut w = world().await;
+    w.join_pool().await;
+    w.refresh().await;
+    let missing = w.candidate;
+    w.candidate = testing::insert_candidate(
+        &w.pool,
+        w.org,
+        w.unit,
+        w.owner,
+        "Bo Lima",
+        "bo@acme.test",
+        start(),
+    )
+    .await;
+    let ended = w.candidate;
+    w.parse().await;
+    w.join_pool().await;
+    w.refresh().await;
+    w.consent(Purpose::TalentPool, ConsentAction::Withdrawn)
+        .await;
+    let mut raw = w.raw().await;
+    sqlx::query(
+        "DELETE FROM talent_profile_embeddings WHERE talent_profile_id IN
+             (SELECT id FROM talent_profiles WHERE candidate_id = $1)",
+    )
+    .bind(missing.as_uuid())
+    .execute(&mut *raw)
+    .await
+    .expect("lose the embedding");
+    raw.commit().await.expect("commit");
+    assert_eq!(w.count("SELECT count(*) FROM talent_index_state").await, 0);
+    take_tasks(&w).await;
+
+    w.jobs.sweep().await.expect("sweep");
+    w.maintain().await;
+    w.backfill().await;
+
+    assert_eq!(
+        due_candidates(&w, REFRESH_QUEUE).await,
+        vec![missing.as_uuid()]
+    );
+    assert_eq!(due_candidates(&w, PURGE_QUEUE).await, vec![ended.as_uuid()]);
+    w.purge().await;
+    assert_eq!(w.profiles().await, 1);
+}
+
+/// The last batch's refreshes have not run yet, so only the daily repair can count them.
+#[tokio::test]
+async fn the_daily_repair_and_not_the_backfill_registers_a_dedicated_index() {
+    let mut w = world().await;
+    w.jobs.index_policy.exact_scan_limit = 0;
+    w.join_pool().await;
+    w.refresh().await;
+
+    w.finish_backfill().await;
+    assert_eq!(w.count("SELECT count(*) FROM talent_hnsw_indexes").await, 0);
+    w.refresh().await;
+    w.maintain().await;
+
+    assert_eq!(w.count("SELECT count(*) FROM talent_hnsw_indexes").await, 1);
 }

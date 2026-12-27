@@ -480,7 +480,9 @@ pub async fn update_business_unit(
 /// Archive a business unit.
 ///
 /// Needs `business_units.manage`. Archived units are hidden from the switcher and refuse new
-/// memberships; their data is kept. Archiving an archived unit changes nothing.
+/// memberships; their data is kept. The unit's open jobs and career site go offline, no job's
+/// status changes, and pending applications can no longer be confirmed while the unit is
+/// archived. Archiving an archived unit changes nothing.
 #[utoipa::path(
     post,
     path = "/v1/business-units/{business_unit_id}/archive",
@@ -520,7 +522,8 @@ pub async fn archive_business_unit(
 
 /// Unarchive a business unit.
 ///
-/// Needs `business_units.manage`. Unarchiving an active unit changes nothing.
+/// Needs `business_units.manage`. The unit's open jobs and career site come back online, and no
+/// job's status changes. Unarchiving an active unit changes nothing.
 #[utoipa::path(
     post,
     path = "/v1/business-units/{business_unit_id}/unarchive",

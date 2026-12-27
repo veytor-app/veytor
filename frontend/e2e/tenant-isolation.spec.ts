@@ -133,14 +133,24 @@ test.describe("Tenant isolation", () => {
     app.signedIn();
     await app.open("/");
 
-    // Without a unit, the unit pages leave the sidebar; Overview, Inbox, and Documents stay.
+    // Without a unit, the unit pages leave the sidebar; the Overview stays.
     await expect(page.getByTestId("active-business-unit-none")).toHaveText(app.t("overview.unit.none"));
-    for (const hidden of ["nav-jobs", "nav-candidates", "nav-pipeline", "nav-interviews"]) {
+    for (const hidden of [
+      "nav-jobs",
+      "nav-candidates",
+      "nav-pipeline",
+      "nav-interviews",
+      "nav-inbox",
+      "nav-documents",
+    ]) {
       await expect(page.getByTestId(hidden)).toHaveCount(0);
     }
-    for (const shown of ["nav-overview", "nav-inbox", "nav-documents", "nav-settings"]) {
+    for (const shown of ["nav-overview", "nav-settings"]) {
       await expect(page.getByTestId(shown)).toBeVisible();
     }
+    // The Overview sends a member without a unit to the menu, never to Jobs.
+    await expect(page.getByTestId("empty-state")).toContainText(app.t("overview.empty.description"));
+    await expect(page.getByTestId("overview-open-jobs")).toHaveCount(0);
 
     // The palette offers the same pages.
     await page.keyboard.press("ControlOrMeta+k");

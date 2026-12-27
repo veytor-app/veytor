@@ -133,6 +133,17 @@ impl Conversation {
         received: &str,
         context: Option<&str>,
     ) -> Received {
+        let content = Content::Text(Secret::new(text.to_owned()));
+        self.receive_content(id, content, received, context).await
+    }
+
+    async fn receive_content(
+        &self,
+        id: &str,
+        content: Content,
+        received: &str,
+        context: Option<&str>,
+    ) -> Received {
         let keys = ats_core::testing::digest_keys();
         let services = Services {
             hash_key: &self.fixture.hash_key,
@@ -154,7 +165,7 @@ impl Conversation {
                 provider_message_id: Secret::new(id.to_owned()),
                 received_at: at(received),
                 precision: Duration::from_secs(1),
-                content: Content::Text(Secret::new(text.to_owned())),
+                content,
                 context_id: context.map(|id| Secret::new(id.to_owned())),
                 button_payload: None,
             },
@@ -306,6 +317,43 @@ async fn a_text_session_takes_the_choice_and_then_answers() {
     assert_eq!(turns[0].turn, 2);
     // The opening and the acknowledgement: the delivery of the latter enqueues the question.
     assert_eq!(conversation.delivery.enqueued.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_voice_note_is_ignored_and_a_typed_answer_still_counts() {
+    let conversation = Conversation::start(ChannelKind::Whatsapp, false).await;
+    conversation.sent(CLAIMED).await;
+    conversation
+        .receive("choice", "2", "2026-02-01T09:01:00Z", Some("opening-1"))
+        .await;
+    conversation.sent("2026-02-01T09:02:00Z").await;
+
+    conversation
+        .receive_content("voice", Content::Audio, "2026-02-01T09:03:00Z", None)
+        .await;
+    assert!(conversation.turns.enqueued.lock().unwrap().is_empty());
+
+    conversation
+        .receive("typed", "Because", "2026-02-01T09:04:00Z", None)
+        .await;
+    assert_eq!(
+        conversation.inbound().await,
+        [
+            "choice 1 true false",
+            "ignored 2 false false",
+            "answer 2 true false",
+        ]
+    );
+    assert_eq!(
+        conversation
+            .count(
+                "SELECT count(*) FROM messaging_messages
+                 WHERE role = 'ignored' AND content_kind = 'audio' AND body IS NULL"
+            )
+            .await,
+        1
+    );
+    assert_eq!(conversation.turns.enqueued.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -497,6 +545,64 @@ async fn a_stop_ends_the_session_and_suppresses_the_number() {
     ] {
         assert_eq!(conversation.count(sql).await, 1, "{sql}");
     }
+}
+
+#[tokio::test]
+async fn a_stop_with_a_period_ends_the_question_loop() {
+    let conversation = Conversation::start(ChannelKind::Whatsapp, false).await;
+    conversation.sent(CLAIMED).await;
+    conversation
+        .receive("choice", "2", "2026-02-01T09:01:00Z", Some("opening-1"))
+        .await;
+    conversation.sent("2026-02-01T09:02:00Z").await;
+    assert!(
+        conversation
+            .session()
+            .await
+            .starts_with("in_question_loop ")
+    );
+
+    conversation
+        .receive("stop", "Parar.", "2026-02-01T09:03:00Z", None)
+        .await;
+
+    assert!(conversation.session().await.starts_with("opted_out "));
+    assert!(conversation.turns.enqueued.lock().unwrap().is_empty());
+    for (sql, rows) in [
+        ("SELECT count(*) FROM messaging_suppressions", 1),
+        (
+            "SELECT count(*) FROM messaging_messages WHERE role = 'opt_out_ack'
+                 AND delivery_status = 'pending'",
+            1,
+        ),
+        (
+            "SELECT count(*) FROM messaging_messages WHERE direction = 'outbound'
+                 AND delivery_status = 'pending' AND role <> 'opt_out_ack'",
+            0,
+        ),
+    ] {
+        assert_eq!(conversation.count(sql).await, rows, "{sql}");
+    }
+}
+
+#[tokio::test]
+async fn a_stop_with_a_period_from_an_unknown_number_is_honoured() {
+    let conversation = Conversation::start(ChannelKind::Sms, false).await;
+    conversation
+        .fixture
+        .run("UPDATE messaging_sessions SET status = 'completed', ended_at = now()")
+        .await;
+
+    let outcome = conversation.receive("a", "STOP.", CLAIMED, None).await;
+
+    assert_eq!(outcome, Received::NoSession);
+    assert!(conversation.inbound().await.is_empty());
+    assert_eq!(
+        conversation
+            .count("SELECT count(*) FROM messaging_suppressions WHERE source = 'keyword'")
+            .await,
+        1
+    );
 }
 
 #[tokio::test]

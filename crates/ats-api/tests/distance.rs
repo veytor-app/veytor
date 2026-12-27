@@ -526,6 +526,7 @@ async fn a_viewer_who_may_not_see_addresses_gets_neither_code_nor_distance() {
         assert_eq!(response.status, 200, "{}", response.text);
         assert_eq!(response.json()[field], Value::Null);
         assert_eq!(response.json()["masked_fields"], json!([field]));
-        assert!(!response.text.contains("94103"), "{}", response.text);
+        // Quoted as a JSON value: bare digits can also occur inside a random UUID.
+        assert!(!response.text.contains("\"94103\""), "{}", response.text);
     }
 }

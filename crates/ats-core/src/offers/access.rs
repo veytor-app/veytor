@@ -134,7 +134,7 @@ fn counter_key(scope: &[u8], value: &[u8]) -> [u8; 32] {
 }
 
 /// Takes one use of the window of `length` that holds `now`, or says how long it lasts still.
-async fn take(
+pub(crate) async fn take(
     pool: &PgPool,
     key: [u8; 32],
     limit: i32,

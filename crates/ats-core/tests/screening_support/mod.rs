@@ -196,15 +196,21 @@ impl Fixture {
     }
 
     pub async fn whatsapp_account(&self) {
+        self.whatsapp_account_of("100", "200", "ef").await;
+    }
+
+    /// A WhatsApp account with the number `sender`, the business account `business`, and an app
+    /// secret whose digest is the byte `digest`.
+    pub async fn whatsapp_account_of(&self, sender: &str, business: &str, digest: &str) {
         let languages = r#""languages": {"en-US": "en_US", "pt-BR": "pt_BR"}"#;
         self.run(&format!(
             "INSERT INTO messaging_channel_accounts
                 (id, organization_id, kind, adapter, display_name, sender_id,
                  provider_account_id, access_secret, webhook_secret, webhook_secret_digest,
                  verify_token, templates, created_at, updated_at)
-             VALUES (gen_random_uuid(), '{}', 'whatsapp', 'whatsapp_cloud', 'WhatsApp', '100',
-                 '200', decode('{}', 'hex'), decode('{}', 'hex'),
-                 decode(repeat('ef', 32), 'hex'), decode(repeat('12', 40), 'hex'),
+             VALUES (gen_random_uuid(), '{}', 'whatsapp', 'whatsapp_cloud', 'WhatsApp', '{sender}',
+                 '{business}', decode('{}', 'hex'), decode('{}', 'hex'),
+                 decode(repeat('{digest}', 32), 'hex'), decode(repeat('12', 40), 'hex'),
                  '{{\"opening\": {{\"name\": \"opening\", {languages}}},
                     \"resume\": {{\"name\": \"resume\", {languages}}}}}'::jsonb,
                  now(), now())",

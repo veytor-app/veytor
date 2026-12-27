@@ -494,15 +494,15 @@ enterpriseTest.describe("Single sign-on (Enterprise)", () => {
       const recruiter = await arrange(app);
       await useOwnClientAddress(page);
       const startUrl = api(app, "v1/auth/sso/start");
-      await app.open("/auth/sign-in?redirect=%2Finbox", { layout: "auth" });
+      await app.open("/auth/sign-in?redirect=%2Fpipeline", { layout: "auth" });
       const started = page.waitForRequest((request) => request.url() === startUrl);
       await startSso(app, recruiter.email);
-      expect((await started).postDataJSON()).toMatchObject({ redirect: "/inbox" });
+      expect((await started).postDataJSON()).toMatchObject({ redirect: "/pipeline" });
       await expectProviderLogin(page);
       await page.getByTestId("idp-sign-in").click();
       app.signedIn();
-      await expect(page).toHaveURL(`${app.monitor.appOrigin}/inbox`);
-      await expect(page.getByTestId("page-inbox")).toBeVisible();
+      await expect(page).toHaveURL(`${app.monitor.appOrigin}/pipeline`);
+      await expect(page.getByTestId("page-pipeline")).toBeVisible();
     },
   );
 
