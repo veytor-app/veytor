@@ -123,7 +123,7 @@ role or database, and do not start Veytor yet.
 ### 2. Keep people and providers out
 
 The restored data still holds the people and consents that you have not repeated yet, and its queued
-jobs run as soon as the server starts. Do both of these before step 5.
+jobs run as soon as the server starts. Do all of this in the order below, before you start Veytor.
 
 **Close the reverse proxy to everyone but yourself.** With Caddy, put the whole site inside a
 `route` block, and refuse other addresses first. Use every address that you connect from, IPv4 and IPv6:
@@ -147,6 +147,18 @@ ats.example.com {
 	}
 }
 ```
+
+**Start the proxy now, so that it gets its certificate.** The firewall rule below also stops Caddy
+from reaching the certificate authority. For a public host name, point the name at this machine,
+then start or reload Caddy with the closed configuration
+([Reverse proxy and HTTPS](install.md#reverse-proxy-and-https)), and run this until it prints a
+status code instead of a certificate or connection error:
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' https://ats.example.com/
+```
+
+On the machine itself it prints `503`, because the proxy refuses that address. That is expected.
 
 **Block the connections that leave the server.** No setting holds everything:
 
@@ -227,8 +239,9 @@ With `STORAGE_BACKEND=s3`, from the backup bucket into an empty bucket:
 
 ### 4. Start
 
-Do not run `ats-api migrate`: the dump already has the schema. Start the server and the proxy
-([Start](install.md#6-start)), check `/healthz` and `/readyz` as in
+Do not run `ats-api migrate`: the dump already has the schema. The proxy already runs. Start the
+server ([Start](install.md#6-start)). Then, **from your own computer**, one with an address in the
+proxy rule, check `/healthz` and `/readyz` as in
 [Check it](install.md#7-check-it), and download one resume in the app.
 
 Jobs that need an outside service now fail or wait. A resume parse that is tried while the
@@ -254,6 +267,9 @@ Do the withdrawals first, then the erasures:
 | `erasure.completed`, `erasure.scheduled` | Erase the candidate. Where a legal hold applies, Veytor schedules the erasure again. |
 | `application.submissions_erased` | A user erased the unconfirmed applications of one email address. The row does not hold the address: ask the organization for it, and erase again, as below. |
 
+Do all of this from your own computer, not on the server: there the firewall and the proxy refuse
+your host name.
+
 The candidate's page has both actions. The page's address contains the `business_unit_id` and the
 `candidate_id` of the row. To use the API instead, sign in with your own origin and account:
 
@@ -271,12 +287,13 @@ Then, for each row, with the IDs of the row:
 ```bash
 UNIT=00000000-0000-0000-0000-000000000000        # business_unit_id
 CANDIDATE=00000000-0000-0000-0000-000000000000   # candidate_id
+PURPOSE=ai_scoring   # purpose, for a consent.withdrawn row
 CANDIDATE_URL="$ORIGIN/v1/business-units/$UNIT/candidates/$CANDIDATE"
 
-# consent.withdrawn: purpose is the row's; received_on is the day of occurred_at
+# consent.withdrawn: set PURPOSE to the row's purpose; received_on is the day of occurred_at
 curl -sS -b cookies.txt -H "Origin: $ORIGIN" -H 'Content-Type: application/json' \
   --data '{"received_via":"other","received_on":"2026-01-31","identity_checked":true}' \
-  "$CANDIDATE_URL/consents/ai_scoring/withdrawal"
+  "$CANDIDATE_URL/consents/$PURPOSE/withdrawal"
 
 # erasure.completed or erasure.scheduled
 curl -sS -b cookies.txt -H "Origin: $ORIGIN" -H 'Content-Type: application/json' \
@@ -334,5 +351,6 @@ storage, and once without data with one role. These were not tested:
 - a large database or file store;
 - point-in-time recovery, and backups by file system snapshot;
 - the [protected layout](database.md#assessment-signing-registry-and-maintenance-gate);
+- a public host name and its certificate;
 - the Enterprise build;
 - emails other than application confirmations that wait during a restore, and WhatsApp messages.
