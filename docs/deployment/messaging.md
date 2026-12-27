@@ -231,6 +231,13 @@ rm session.cookies
   reply with a short message, at most once per question, that asks for a typed answer, or, before
   the choice, for a tap on a button of the opening message. The `timeline` lists that reply with
   the role `text_only`.
+- **An erasure that waits for a legal hold does not stop a screening.** Only the choice `1` is
+  refused. The next questions and the closing message are still sent, and staff can start a new
+  screening. Cancel the open screening, and start none for that candidate. Versions after 1.0.0
+  end the open screenings when the erasure is scheduled, as a cancel does, send nothing more
+  (except a message that is already being sent), and refuse a new one: the start answers `409`
+  with the code `messaging-channel-unavailable`, and `channels` lists each channel as
+  `unavailable`.
 - **A `1` still has effects.** From an enrolled number it records both consents, AI evaluation and
   interview transcription. The AI evaluation consent is used at once for the candidate's resume:
   the parses that waited for it start, and so does the scoring. Know this before you start a

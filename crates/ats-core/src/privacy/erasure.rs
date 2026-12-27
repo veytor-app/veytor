@@ -409,7 +409,7 @@ impl Erasure {
                             DbError::Query("an open erasure changed under its lock".into())
                         })?;
                 note_phone_submissions(tx, reference, request.id).await?;
-                self.withdraw_under_hold(tx, reference, &requester, trace_id.clone())
+                self.stop_under_hold(tx, reference, &requester, trace_id.clone())
                     .await?;
                 audit(
                     tx,
@@ -456,7 +456,7 @@ impl Erasure {
         repo::privacy_requests::insert(tx, &request).await?;
         if let Some(hold_until) = hold {
             note_phone_submissions(tx, reference, request.id).await?;
-            self.withdraw_under_hold(tx, reference, &requester, trace_id.clone())
+            self.stop_under_hold(tx, reference, &requester, trace_id.clone())
                 .await?;
             audit(
                 tx,
@@ -478,16 +478,26 @@ impl Erasure {
         Ok(ErasureReceipt::of(&completed)?)
     }
 
-    /// The withdrawals of an erasure that waits for a legal hold. The data stays until then,
+    /// What an erasure that waits for a legal hold ends at once: the open screenings and the
+    /// consents. The data stays until then,
     /// except what the `ai_scoring` consent covered: that is purged, and open boards read again,
     /// as after any withdrawal.
-    async fn withdraw_under_hold(
+    async fn stop_under_hold(
         &self,
         tx: &mut TenantTx,
         reference: &CandidateRef,
         requester: &Requester,
         trace_id: Option<TraceId>,
     ) -> Result<(), PrivacyError> {
+        crate::messaging::operations::erasure_scheduled(
+            tx,
+            reference.business_unit_id,
+            reference.candidate_id,
+            requester.actor(reference.candidate_id),
+            trace_id.clone(),
+            reference.at,
+        )
+        .await?;
         let withdrawn = withdraw_active_consents(tx, reference, requester, trace_id).await?;
         if withdrawn.contains(&Purpose::AiScoring) {
             let (unit, candidate) = (reference.business_unit_id, reference.candidate_id);

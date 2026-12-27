@@ -12,7 +12,7 @@ use super::hash_key::HashKey;
 use crate::candidates::identity::{normalize_email, normalize_phone};
 use crate::country_packs::{CountryCode, CountryPackRegistry};
 use crate::db::DbError;
-use crate::ids::{BusinessUnitId, ChannelAccountId};
+use crate::ids::{BusinessUnitId, CandidateId, ChannelAccountId};
 use crate::repo;
 use crate::tenancy::TenantTx;
 
@@ -73,7 +73,8 @@ struct UnknownCountry;
 
 /// The channels of the pack of the application's job, in the pack's order; `None` when the unit
 /// has no such application. A channel is configured only when this process has an adapter for it
-/// (`served`), the screening key, and, for a phone channel, an active account.
+/// (`served`), the screening key, and, for a phone channel, an active account. While the
+/// candidate's erasure is scheduled, no channel can be used (§6.2).
 pub async fn channels(
     tx: &mut TenantTx,
     key: Option<&HashKey>,
@@ -89,6 +90,12 @@ pub async fn channels(
     let country = CountryCode::parse(&row.country_code)
         .ok_or_else(|| DbError::Query(Box::new(UnknownCountry)))?;
     let accounts = repo::messaging_accounts::list(tx).await?;
+    let erasure_scheduled = repo::privacy_requests::erasure_scheduled(
+        tx,
+        unit,
+        CandidateId::from_uuid(row.candidate_id),
+    )
+    .await?;
     let mut routes = Vec::new();
     for &channel in CountryPackRegistry::for_country(country).screening_channels(country) {
         let account = accounts
@@ -118,6 +125,11 @@ pub async fn channels(
                 };
                 check_address(tx, scope, channel, application, target).await?
             }
+        };
+        let target = if erasure_scheduled {
+            Err(Unavailable::Unavailable)
+        } else {
+            target
         };
         routes.push(Route { channel, target });
     }

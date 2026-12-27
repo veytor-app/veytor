@@ -10,12 +10,16 @@ use ats_core::country_packs::{CountryPackRegistry, Purpose};
 use ats_core::ids::{CandidateId, ChannelAccountId, ConsentId, PortalSessionId};
 use ats_core::messaging::ChannelKind;
 use ats_core::messaging::inbound::{Account, Content, InboundEvent, Services, receive};
+use ats_core::messaging::routing::{self, CallerScope, Unavailable};
+use ats_core::messaging::start::{Services as StartServices, Start, StartError, Started, start};
 use ats_core::privacy::consents::{ConsentAction, ConsentRecord, ConsentSource};
 use ats_core::privacy::erasure::{Erasure, ErasureReceipt, ErasureStatus, Requester};
 use ats_core::privacy::registry::CandidateRef;
 use ats_core::privacy::sweep;
 use ats_core::repo;
+use ats_core::repo::candidates::CreatedBy;
 use ats_core::secret::Secret;
+use ats_core::tenancy::TenantTx;
 use ats_core::testing::{self, tenant_tx};
 use jiff::{SignedDuration, Timestamp};
 use screening_support::{Fixture, PHONE, RecordingQueue, RecordingTurns};
@@ -432,6 +436,242 @@ async fn every_source_and_requester_writes_a_withdrawal_the_ledger_accepts() {
                 withdrawal.evidence_message_id, expected,
                 "{source:?} {by:?}"
             );
+        }
+    }
+}
+
+/// The open screening of the candidate ended as a staff cancel ends one, and nothing waits to
+/// be sent.
+async fn assert_screening_cancelled(fixture: &Fixture, by: By) {
+    assert_eq!(
+        fixture
+            .text(
+                "SELECT string_agg(status || ' ' || coalesce(end_reason, ''), ',')
+                 FROM messaging_sessions"
+            )
+            .await,
+        "expired cancelled",
+        "{by:?}"
+    );
+    assert_eq!(
+        fixture
+            .count(
+                "SELECT count(*) FROM messaging_messages
+                 WHERE delivery_status IN ('pending', 'sending')"
+            )
+            .await,
+        0,
+        "{by:?}"
+    );
+    let actor = match by {
+        By::Staff => "user",
+        By::Portal => "candidate",
+        By::Retention => "system",
+    };
+    for action in ["screening.cancelled", "screening.status_changed"] {
+        let written = fixture
+            .count(&format!(
+                "SELECT count(*) FROM audit_logs
+                 WHERE action = '{action}' AND actor ->> 'kind' = '{actor}'
+                     AND xmin = (SELECT xmin FROM privacy_requests)"
+            ))
+            .await;
+        assert_eq!(written, 1, "{action} {by:?}");
+    }
+}
+
+#[tokio::test]
+async fn scheduling_an_erasure_ends_the_open_screening_of_the_candidate() {
+    for by in [By::Staff, By::Portal] {
+        let (fixture, candidate) = allowed_ai_review().await;
+        assert!(
+            fixture
+                .count("SELECT count(*) FROM messaging_messages WHERE delivery_status = 'pending'")
+                .await
+                > 0
+        );
+
+        let receipt = erase(&fixture, &erasure(&fixture, 30), candidate, by, erased_at()).await;
+
+        assert_eq!(receipt.status, ErasureStatus::Scheduled);
+        assert_screening_cancelled(&fixture, by).await;
+    }
+}
+
+#[tokio::test]
+async fn scheduling_an_erasure_skips_the_closing_of_a_screening_that_has_ended() {
+    let (fixture, candidate) = allowed_ai_review().await;
+    fixture
+        .run(
+            "UPDATE messaging_sessions SET status = 'completed', ended_at = now(),
+                 reply_due_at = NULL",
+        )
+        .await;
+
+    erase(
+        &fixture,
+        &erasure(&fixture, 30),
+        candidate,
+        By::Staff,
+        erased_at(),
+    )
+    .await;
+
+    assert_eq!(
+        fixture
+            .count("SELECT count(*) FROM messaging_messages WHERE delivery_status = 'pending'")
+            .await,
+        0
+    );
+    assert_eq!(
+        fixture.text("SELECT status FROM messaging_sessions").await,
+        "completed"
+    );
+}
+
+/// A candidate with a phone number who can be screened by SMS, under a legal hold.
+async fn screenable() -> (Fixture, Uuid, CandidateId) {
+    let fixture = Fixture::new().await;
+    fixture.sms_account().await;
+    let application = fixture.application("a@example.test").await;
+    fixture.questions(application).await;
+    fixture
+        .run("UPDATE candidates SET last_activity_at = '2026-02-01T00:00:00Z'")
+        .await;
+    let candidate =
+        CandidateId::from_uuid(fixture.uuid("SELECT candidate_id FROM applications").await);
+    (fixture, application, candidate)
+}
+
+async fn start_in(
+    tx: &mut TenantTx,
+    fixture: &Fixture,
+    application: Uuid,
+) -> Result<Started, StartError> {
+    let queue = RecordingQueue::default();
+    let services = StartServices {
+        hash_key: Some(&fixture.hash_key),
+        digest_keys: &fixture.digest_keys,
+        queue: &queue,
+    };
+    let input = Start {
+        application,
+        channel: Some(ChannelKind::Sms),
+        contact_attestation: true,
+        started_by: CreatedBy::User(fixture.user),
+        scope: CallerScope::Organization,
+        served: ChannelKind::ALL.to_vec(),
+        trace_id: None,
+        at: erased_at(),
+    };
+    start(tx, &services, fixture.unit, input).await
+}
+
+async fn schedule_in(tx: &mut TenantTx, fixture: &Fixture, candidate: CandidateId) {
+    let reference = CandidateRef {
+        business_unit_id: fixture.unit,
+        candidate_id: candidate,
+        at: erased_at(),
+    };
+    let receipt = erasure(fixture, 30)
+        .erase(tx, &reference, requester(fixture, By::Staff), None)
+        .await
+        .unwrap();
+    assert_eq!(receipt.status, ErasureStatus::Scheduled);
+}
+
+#[tokio::test]
+async fn an_erasure_that_waits_for_a_start_ends_the_session_it_opened() {
+    let (fixture, application, candidate) = screenable().await;
+    let mut starting = tenant_tx(&fixture.pool, fixture.org).await;
+    start_in(&mut starting, &fixture, application)
+        .await
+        .unwrap();
+
+    let holder = testing::backend_pid(&mut starting).await;
+    let scheduling = async {
+        let mut tx = tenant_tx(&fixture.pool, fixture.org).await;
+        schedule_in(&mut tx, &fixture, candidate).await;
+        tx.commit().await.unwrap();
+    };
+    let release = async {
+        testing::until_someone_waits_on(&fixture.pool, holder).await;
+        starting.commit().await.unwrap();
+    };
+    tokio::join!(scheduling, release);
+
+    assert_screening_cancelled(&fixture, By::Staff).await;
+}
+
+#[tokio::test]
+async fn a_start_that_waits_for_a_scheduling_erasure_is_refused() {
+    let (fixture, application, candidate) = screenable().await;
+    let mut scheduling = tenant_tx(&fixture.pool, fixture.org).await;
+    schedule_in(&mut scheduling, &fixture, candidate).await;
+
+    let holder = testing::backend_pid(&mut scheduling).await;
+    let starting = async {
+        let mut tx = tenant_tx(&fixture.pool, fixture.org).await;
+        start_in(&mut tx, &fixture, application).await
+    };
+    let release = async {
+        testing::until_someone_waits_on(&fixture.pool, holder).await;
+        scheduling.commit().await.unwrap();
+    };
+    let (outcome, ()) = tokio::join!(starting, release);
+
+    assert!(
+        matches!(
+            &outcome,
+            Err(StartError::ChannelUnavailable(reasons))
+                if reasons == &[(ChannelKind::Sms, Unavailable::Unavailable)]
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        fixture
+            .count("SELECT count(*) FROM messaging_sessions")
+            .await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn the_channels_of_a_scheduled_erasure_are_unavailable_for_that_candidate_only() {
+    let (fixture, application, candidate) = screenable().await;
+    // The unit holds one candidate per number.
+    fixture
+        .run("UPDATE candidates SET phone = '+14155550199'")
+        .await;
+    let other = fixture.application("b@example.test").await;
+    let mut tx = tenant_tx(&fixture.pool, fixture.org).await;
+    schedule_in(&mut tx, &fixture, candidate).await;
+    tx.commit().await.unwrap();
+
+    for (application, scheduled) in [(application, true), (other, false)] {
+        let mut tx = tenant_tx(&fixture.pool, fixture.org).await;
+        let routes = routing::channels(
+            &mut tx,
+            Some(&fixture.hash_key),
+            fixture.unit,
+            application,
+            &CallerScope::Organization,
+            &ChannelKind::ALL,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let reasons: Vec<Option<Unavailable>> =
+            routes.iter().map(routing::Route::unavailable).collect();
+        if scheduled {
+            assert!(
+                reasons
+                    .iter()
+                    .all(|reason| *reason == Some(Unavailable::Unavailable)),
+                "{reasons:?}"
+            );
+        } else {
+            assert_eq!(reasons, [None, None]);
         }
     }
 }

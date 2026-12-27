@@ -78,7 +78,7 @@ JOIN messaging_sessions s ON (s.organization_id, s.business_unit_id, s.id) =
     (m.organization_id, m.business_unit_id, m.session_id)
 WHERE /*tenant*/m.organization_id = $1 AND m.business_unit_id = $2 AND m.candidate_id = $3
     AND s.recipient_unverified_at IS NULL
-ORDER BY m.session_id, m.turn, m.created_at, m.direction, m.id";
+ORDER BY m.session_id, m.turn, m.created_at, m.direction, m.role <> 'consent_ack', m.id";
     Ok(sqlx::query_as(&tenant_sql(MESSAGES))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
@@ -137,6 +137,7 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id 
 /// What routing reads about an application.
 #[derive(sqlx::FromRow)]
 pub(crate) struct RoutedApplication {
+    pub candidate_id: Uuid,
     pub country_code: String,
     pub email: Option<String>,
     pub phone: Option<String>,
@@ -149,7 +150,8 @@ pub(crate) async fn routed_application(
     unit: BusinessUnitId,
     application: Uuid,
 ) -> Result<Option<RoutedApplication>, DbError> {
-    const APPLICATION: &str = "SELECT j.location_country_code AS country_code, c.email, c.phone
+    const APPLICATION: &str =
+        "SELECT j.location_country_code AS country_code, c.id AS candidate_id, c.email, c.phone
 FROM applications a
 JOIN jobs j ON (j.organization_id, j.business_unit_id, j.id) =
     (a.organization_id, a.business_unit_id, a.job_id)
@@ -804,6 +806,46 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND session_id = 
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
         .bind(session)
+        .bind(micros(now))
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+/// The open sessions of `candidate`, in ID order.
+pub(crate) async fn open_sessions_of_candidate(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+) -> Result<Vec<CorrectedRow>, DbError> {
+    const OPEN: &str = "SELECT id, application_id, status FROM messaging_sessions
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+    AND status IN ('initiated', 'awaiting_consent', 'in_question_loop')
+ORDER BY id";
+    Ok(sqlx::query_as(&tenant_sql(OPEN))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .fetch_all(tx.conn())
+        .await?)
+}
+
+/// [`skip_pending`] for every session of `candidate`, the ended ones included: a closing may
+/// still wait to be sent.
+pub(crate) async fn skip_pending_of_candidate(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    const SKIP: &str = "UPDATE messaging_messages SET delivery_status = 'skipped',
+    outcome_code = 'session_ended', updated_at = to_timestamp($4::float8 / 1000000)
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+    AND delivery_status = 'pending'";
+    sqlx::query(&tenant_sql(SKIP))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
         .bind(micros(now))
         .execute(tx.conn())
         .await?;
@@ -1613,7 +1655,7 @@ pub(crate) async fn timeline(
     (extract(epoch FROM coalesce(received_at, created_at)) * 1000000)::bigint AS at_micros
 FROM messaging_messages
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND session_id = $3
-ORDER BY turn, created_at, direction, id";
+ORDER BY turn, created_at, direction, role <> 'consent_ack', id";
     Ok(sqlx::query_as(&tenant_sql(TIMELINE))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())

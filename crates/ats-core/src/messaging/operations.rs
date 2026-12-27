@@ -47,17 +47,75 @@ pub async fn cancel(
     let from = SessionStatus::parse(&row.status)
         .filter(|status| status.is_open())
         .ok_or(OperationError::Conflict)?;
-    let candidate = CandidateId::from_uuid(subject.candidate_id);
-    let entry = |event| NewAuditEntry {
-        business_unit_id: Some(unit),
+    let by = Cancelling {
+        unit,
+        candidate: CandidateId::from_uuid(subject.candidate_id),
         actor,
-        subject: Subject::Candidate(candidate),
-        event,
-        trace_id: trace_id.clone(),
-        occurred_at: now,
+        trace_id,
+        now,
     };
-    sessions::end(tx, unit, session, "expired", Some("cancelled"), now).await?;
-    sessions::skip_pending(tx, unit, session, now).await?;
+    expire_as_cancelled(tx, &by, session, from).await?;
+    Ok(())
+}
+
+/// Ends every open session of a candidate whose erasure is now scheduled, as a staff cancel
+/// does, and skips whatever still waits to be sent to them (spec §6.2). The caller holds the
+/// candidate row.
+pub(crate) async fn erasure_scheduled(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    actor: Actor,
+    trace_id: Option<TraceId>,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    let by = Cancelling {
+        unit,
+        candidate,
+        actor,
+        trace_id,
+        now,
+    };
+    for row in sessions::open_sessions_of_candidate(tx, unit, candidate).await? {
+        sessions::lock_application(tx, unit, row.application_id).await?;
+        let locked = sessions::lock_session(tx, unit, row.id).await?;
+        // It may have ended while this waited for its lock.
+        if let Some(from) = locked
+            .and_then(|locked| SessionStatus::parse(&locked.status))
+            .filter(|status| status.is_open())
+        {
+            expire_as_cancelled(tx, &by, row.id, from).await?;
+        }
+    }
+    sessions::skip_pending_of_candidate(tx, unit, candidate, now).await
+}
+
+/// Who cancels sessions of which candidate, for their audit rows.
+struct Cancelling {
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    actor: Actor,
+    trace_id: Option<TraceId>,
+    now: Timestamp,
+}
+
+/// Ends the open, locked `session`: `expired` (`cancelled`), and nothing pending is sent.
+async fn expire_as_cancelled(
+    tx: &mut TenantTx,
+    by: &Cancelling,
+    session: Uuid,
+    from: SessionStatus,
+) -> Result<(), DbError> {
+    let entry = |event| NewAuditEntry {
+        business_unit_id: Some(by.unit),
+        actor: by.actor,
+        subject: Subject::Candidate(by.candidate),
+        event,
+        trace_id: by.trace_id.clone(),
+        occurred_at: by.now,
+    };
+    sessions::end(tx, by.unit, session, "expired", Some("cancelled"), by.now).await?;
+    sessions::skip_pending(tx, by.unit, session, by.now).await?;
     repo::audit_logs::append(
         tx,
         &entry(AuditEvent::ScreeningCancelled {

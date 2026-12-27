@@ -142,8 +142,27 @@ async fn export_lists_sessions_and_erasure_removes_their_content() {
     .execute(&mut *tx)
     .await
     .unwrap();
+    // So do an acknowledgement and the first question, both outbound.
+    sqlx::query(
+        "INSERT INTO messaging_messages
+            (id, organization_id, business_unit_id, session_id, candidate_id, channel,
+             direction, role, turn, content_kind, body, delivery_status, created_at, updated_at)
+         SELECT gen_random_uuid(), $1, $2, $3, $4, 'email', 'outbound', role, turn, 'text',
+             'open-stop-canary', 'sent', at, at
+         FROM generate_series(42, 81) AS turn,
+             (VALUES ('question'), ('consent_ack')) AS pair (role),
+             (VALUES ('2026-01-02T00:03:00Z'::timestamptz)) AS clock (at)",
+    )
+    .bind(org.as_uuid())
+    .bind(unit.as_uuid())
+    .bind(open)
+    .bind(candidate.as_uuid())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
-    let stops = ["opt_out", "opt_out_ack"].repeat(40);
+    let mut stops = ["opt_out", "opt_out_ack"].repeat(40);
+    stops.extend(["consent_ack", "question"].repeat(40));
     let mut tx = testing::tenant_tx(&pool, org).await;
     let timeline = view::session(&mut tx, unit, open, true)
         .await

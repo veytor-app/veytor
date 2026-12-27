@@ -37,11 +37,6 @@ fn at(value: &str) -> Timestamp {
 impl Conversation {
     /// A started session on `channel` whose opening has not been claimed.
     async fn start(channel: ChannelKind, enrolled: bool) -> Self {
-        Self::start_after(channel, enrolled, None).await
-    }
-
-    /// As [`Self::start`], with `before` run before the session starts.
-    async fn start_after(channel: ChannelKind, enrolled: bool, before: Option<&str>) -> Self {
         let fixture = Fixture::new().await;
         match channel {
             ChannelKind::Sms => fixture.sms_account().await,
@@ -62,9 +57,6 @@ impl Conversation {
                          phone_enrollment_seq = nextval('identity_order_seq')",
                 )
                 .await;
-        }
-        if let Some(before) = before {
-            fixture.run(before).await;
         }
         let delivery = RecordingQueue::default();
         fixture
@@ -783,20 +775,6 @@ async fn five_messages_count_for_one_answer() {
             .await,
         1
     );
-}
-
-#[tokio::test]
-async fn a_session_started_during_a_scheduled_erasure_grants_nothing() {
-    let conversation =
-        Conversation::start_after(ChannelKind::Whatsapp, true, Some(SCHEDULE_ERASURE)).await;
-    conversation.sent(CLAIMED).await;
-
-    conversation
-        .receive("choice", "1", "2026-02-01T09:02:00Z", Some("opening-1"))
-        .await;
-
-    assert_eq!(conversation.count(LEDGER).await, 0);
-    assert_eq!(conversation.inbound().await, ["ignored 1 false false"]);
 }
 
 #[tokio::test]
