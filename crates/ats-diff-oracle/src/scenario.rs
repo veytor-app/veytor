@@ -359,6 +359,172 @@ async fn candidate_email(email: &EmailApi, to: &str, kind: &str) -> Value {
     .expect("the recipient's email")
 }
 
+/// Resume matching and talent pool search, as the owner. The run has no LLM provider and no
+/// object storage, so nobody has a parsed resume or a score: what is compared is that each
+/// edition serves the operation. Nothing recorded depends on whether a job has run.
+async fn matching_and_talent_search(
+    run: &mut Run,
+    owner: As<'_>,
+    unit: &str,
+    job: &str,
+    application: &str,
+    candidate: &str,
+) {
+    let settings_path = format!("{job}/match-settings");
+    let parses = format!("/v1/business-units/{unit}/candidates/{candidate}/resume-parses");
+    let fit = format!("/v1/business-units/{unit}/applications/{application}/fit");
+    let pool = format!("/v1/business-units/{unit}/talent-pool");
+
+    let listed = run
+        .call(
+            "the owner lists the candidate's resume parses",
+            owner,
+            Method::GET,
+            &parses,
+            Request::default(),
+        )
+        .await;
+    assert_eq!(listed.status, 200, "{}", listed.body);
+    let parse = run
+        .call(
+            "a parse of a document the candidate does not have is refused",
+            owner,
+            Method::POST,
+            &parses,
+            Request::json(json!({ "document_id": "0199c0de-0000-7000-8000-0000000000d0" })),
+        )
+        .await;
+    assert_eq!(parse.status, 422, "{}", parse.body);
+
+    let read = run
+        .call(
+            "the owner reads the job's match settings",
+            owner,
+            Method::GET,
+            &settings_path,
+            Request::default(),
+        )
+        .await;
+    assert_eq!(read.status, 200, "{}", read.body);
+    let save = |overall_skill: u8, recent_skill: u8| {
+        Request::json(json!({
+            "weights": {
+                "overall_skill": overall_skill, "recent_skill": recent_skill, "seniority": 10,
+            },
+            "recency_window_months": 24,
+            "seniority_level": "senior",
+            "expected_version": read.body["version"],
+        }))
+    };
+    let saved = run
+        .call(
+            "the owner changes the match weights",
+            owner,
+            Method::PUT,
+            &settings_path,
+            save(60, 30),
+        )
+        .await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    let outdated = run
+        .call(
+            "a save from the outdated version is refused",
+            owner,
+            Method::PUT,
+            &settings_path,
+            save(20, 70),
+        )
+        .await;
+    assert_eq!(outdated.status, 409, "{}", outdated.body);
+    assert_eq!(
+        outdated.body["type"],
+        "urn:talvoro:problem:match-settings-changed"
+    );
+    let reread = run
+        .call(
+            "the match settings still hold the first save",
+            owner,
+            Method::GET,
+            &settings_path,
+            Request::default(),
+        )
+        .await;
+    assert_eq!(reread.status, 200, "{}", reread.body);
+    assert_eq!(reread.body, saved.body);
+
+    let ranking = run
+        .call(
+            "the owner reads the job's ranking",
+            owner,
+            Method::GET,
+            &format!("{job}/ranking"),
+            Request::default(),
+        )
+        .await;
+    assert_eq!(ranking.status, 200, "{}", ranking.body);
+    let detail = run
+        .call(
+            "the owner reads the application's fit",
+            owner,
+            Method::GET,
+            &fit,
+            Request::default(),
+        )
+        .await;
+    assert_eq!(detail.status, 200, "{}", detail.body);
+    let evaluation = run
+        .call(
+            "an evaluation without the candidate's consent is refused",
+            owner,
+            Method::POST,
+            &format!("{fit}/evaluate"),
+            Request::default(),
+        )
+        .await;
+    assert_eq!(evaluation.status, 409, "{}", evaluation.body);
+    assert_eq!(
+        evaluation.body["type"],
+        "urn:talvoro:problem:consent-required"
+    );
+
+    // Nobody agreed to the talent pool, so the search and the lookup find nobody, indexed or not.
+    let searched = run
+        .call(
+            "the owner searches the talent pool",
+            owner,
+            Method::POST,
+            &format!("{pool}/search"),
+            Request::json(json!({ "semantic_text": "platform engineer", "filter": {} })),
+        )
+        .await;
+    assert_eq!(searched.status, 200, "{}", searched.body);
+    let looked_up = run
+        .call(
+            "the owner looks a candidate up by email address",
+            owner,
+            Method::POST,
+            &format!("{pool}/lookup"),
+            Request::json(json!({ "key": "carla@candidates.example" })),
+        )
+        .await;
+    assert_eq!(looked_up.status, 200, "{}", looked_up.body);
+    assert_eq!(looked_up.body["items"], json!([]));
+    let plain_words = run
+        .call(
+            "a search in plain words needs an AI provider",
+            owner,
+            Method::POST,
+            &format!("{pool}/natural-search"),
+            Request::json(json!({ "query": "platform engineers who know Rust" })),
+        )
+        .await;
+    assert_eq!(plain_words.status, 409, "{}", plain_words.body);
+    assert_eq!(
+        plain_words.body["type"],
+        "urn:talvoro:problem:ai-not-configured"
+    );
+}
+
 /// A screening session started on WhatsApp (ATS-008 S2): a Brazilian job, the messaging
 /// account, and a candidate with a phone. It comes last, because the opening is delivered in the
 /// background: nothing recorded depends on when.
@@ -1898,6 +2064,15 @@ pub async fn run(binary: &Binary, editions: Editions) -> String {
         )
         .await;
     assert_eq!(endpoint.status, 201, "{}", endpoint.body);
+    matching_and_talent_search(
+        &mut run,
+        owner,
+        &engineering,
+        &job,
+        &id(&application.body["id"]),
+        &candidate,
+    )
+    .await;
     started_screening(&mut run, owner, &engineering).await;
     // Last: it fills the job's opening.
     let accepted_offer = run
