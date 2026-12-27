@@ -2764,6 +2764,88 @@
         "create": "No answer had arrived when you closed the window, so the endpoint may exist. If it is in the list, rotate its secret to get a new one.",
         "save": "No answer had arrived when you closed the window, so the change may or may not be saved. Check the list."
       }
+    },
+    "workingHours": {
+      "pageTitle": "Calendar",
+      "pageDescription": "Set when candidates can book interviews with you.",
+      "title": "Working hours",
+      "description": "Candidates are offered times inside these hours only.",
+      "loading": "Loading your working hours",
+      "loadError": "Your working hours could not be loaded.",
+      "retry": "Try again",
+      "timeZone": "Time zone",
+      "timeHint": "Use 24-hour times on quarter hours, such as 09:00 or 17:45. A day can end at 24:00.",
+      "days": {
+        "mon": "Monday",
+        "tue": "Tuesday",
+        "wed": "Wednesday",
+        "thu": "Thursday",
+        "fri": "Friday",
+        "sat": "Saturday",
+        "sun": "Sunday"
+      },
+      "off": "Not available",
+      "add": "Add hours",
+      "copy": "Copy to weekdays",
+      "start": "{{day}}, interval {{number}}, start",
+      "end": "{{day}}, interval {{number}}, end",
+      "remove": "Remove interval {{number}} of {{day}}",
+      "buffer": "Buffer between interviews (minutes)",
+      "bufferHint": "Free time kept before and after each interview.",
+      "dailyCap": "Maximum interviews a day",
+      "save": "Save working hours",
+      "saved": "Your working hours are saved.",
+      "saveError": "Your working hours were not saved. Try again.",
+      "unconfirmed": "No answer came back, so your working hours may or may not be saved. Reload the page to check."
+    },
+    "interviewerPools": {
+      "title": "Interviewer pools",
+      "description": "Group interviewers so that a candidate can book any of them.",
+      "createTitle": "New pool",
+      "editTitle": "Edit pool",
+      "formDescription": "A pool has 1 to 20 interviewers.",
+      "name": "Name",
+      "allocation": "How an interviewer is chosen",
+      "allocations": {
+        "round_robin": {
+          "label": "Round robin",
+          "explanation": "Takes turns, in the order of the list."
+        },
+        "least_busy": {
+          "label": "Least busy",
+          "explanation": "Chooses who has the fewest upcoming interviews."
+        }
+      },
+      "members": "Interviewers",
+      "addMember": "Add an interviewer",
+      "moveUp": "Move {{name}} up",
+      "moveDown": "Move {{name}} down",
+      "remove": "Remove {{name}}",
+      "unnamed": "Name hidden",
+      "candidatesError": "The list of interviewers could not be loaded.",
+      "create": "Create pool",
+      "save": "Save changes",
+      "cancel": "Cancel",
+      "edit": "Edit",
+      "archive": "Archive",
+      "archived": "Archived",
+      "showArchived": "Show archived pools",
+      "archiveTitle": "Archive this pool?",
+      "archiveDescription": "New interviews can no longer use it. Interviews already booked stay.",
+      "emptyTitle": "No interviewer pools yet",
+      "emptyDescription": "Pools of this business unit appear here.",
+      "loading": "Loading interviewer pools",
+      "loadError": "The interviewer pools could not be loaded.",
+      "retry": "Try again",
+      "saveError": "The change was not saved. Try again.",
+      "unconfirmed": "No answer came back, so the change may or may not be saved. Check the list before you try again.",
+      "eligibility": {
+        "eligible": "Can be booked",
+        "not_connected": "No calendar connected",
+        "needs_reconnect": "Calendar needs reconnecting",
+        "no_preferences": "No working hours set",
+        "no_access": "No interviewer access"
+      }
     }
   },
   "auth": {
@@ -3102,6 +3184,19 @@
       },
       "postal_code": {
         "invalid": "Enter a valid postal code."
+      },
+      "scheduling": {
+        "time_zone_unknown": "Choose a time zone by its IANA name, such as America/Sao_Paulo.",
+        "hours_invalid": "Set at least one interval in the week. Each day takes up to 3 intervals, in order, without overlap, on quarter hours.",
+        "buffer_invalid": "Use 0 to 120 minutes, in steps of 5.",
+        "daily_cap_invalid": "Use 1 to 20 interviews a day."
+      },
+      "pool": {
+        "name_invalid": "Use 1 to 80 characters.",
+        "name_taken": "A pool with this name already exists.",
+        "member_count": "Choose 1 to 20 interviewers.",
+        "member_duplicate": "Each interviewer can be in the pool only once.",
+        "member_without_access": "This person cannot interview in this business unit."
       }
     }
   },

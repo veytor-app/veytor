@@ -2764,6 +2764,88 @@
         "create": "Nenhuma resposta havia chegado quando você fechou a janela, então o endpoint pode existir. Se ele estiver na lista, troque o segredo para obter um novo.",
         "save": "Nenhuma resposta havia chegado quando você fechou a janela, então a alteração pode ou não ter sido salva. Confira a lista."
       }
+    },
+    "workingHours": {
+      "pageTitle": "Calendário",
+      "pageDescription": "Defina quando candidatos podem marcar entrevistas com você.",
+      "title": "Horário de trabalho",
+      "description": "Candidatos só veem horários dentro deste período.",
+      "loading": "Carregando seu horário de trabalho",
+      "loadError": "Não foi possível carregar seu horário de trabalho.",
+      "retry": "Tentar novamente",
+      "timeZone": "Fuso horário",
+      "timeHint": "Use horários de 24 horas em quartos de hora, como 09:00 ou 17:45. Um dia pode terminar às 24:00.",
+      "days": {
+        "mon": "Segunda-feira",
+        "tue": "Terça-feira",
+        "wed": "Quarta-feira",
+        "thu": "Quinta-feira",
+        "fri": "Sexta-feira",
+        "sat": "Sábado",
+        "sun": "Domingo"
+      },
+      "off": "Indisponível",
+      "add": "Adicionar horário",
+      "copy": "Copiar para dias úteis",
+      "start": "{{day}}, intervalo {{number}}, início",
+      "end": "{{day}}, intervalo {{number}}, fim",
+      "remove": "Remover o intervalo {{number}} de {{day}}",
+      "buffer": "Folga entre entrevistas (minutos)",
+      "bufferHint": "Tempo livre reservado antes e depois de cada entrevista.",
+      "dailyCap": "Máximo de entrevistas por dia",
+      "save": "Salvar horário",
+      "saved": "Seu horário de trabalho foi salvo.",
+      "saveError": "Seu horário de trabalho não foi salvo. Tente novamente.",
+      "unconfirmed": "Não houve resposta, então seu horário pode ou não ter sido salvo. Recarregue a página para conferir."
+    },
+    "interviewerPools": {
+      "title": "Grupos de entrevistadores",
+      "description": "Agrupe entrevistadores para que a pessoa candidata possa marcar com qualquer um deles.",
+      "createTitle": "Novo grupo",
+      "editTitle": "Editar grupo",
+      "formDescription": "Um grupo tem de 1 a 20 entrevistadores.",
+      "name": "Nome",
+      "allocation": "Como o entrevistador é escolhido",
+      "allocations": {
+        "round_robin": {
+          "label": "Rodízio",
+          "explanation": "Reveza, na ordem da lista."
+        },
+        "least_busy": {
+          "label": "Menos ocupado",
+          "explanation": "Escolhe quem tem menos entrevistas futuras."
+        }
+      },
+      "members": "Entrevistadores",
+      "addMember": "Adicionar entrevistador",
+      "moveUp": "Mover {{name}} para cima",
+      "moveDown": "Mover {{name}} para baixo",
+      "remove": "Remover {{name}}",
+      "unnamed": "Nome oculto",
+      "candidatesError": "Não foi possível carregar a lista de entrevistadores.",
+      "create": "Criar grupo",
+      "save": "Salvar alterações",
+      "cancel": "Cancelar",
+      "edit": "Editar",
+      "archive": "Arquivar",
+      "archived": "Arquivado",
+      "showArchived": "Mostrar grupos arquivados",
+      "archiveTitle": "Arquivar este grupo?",
+      "archiveDescription": "Novas entrevistas não poderão mais usá-lo. Entrevistas já marcadas continuam.",
+      "emptyTitle": "Ainda não há grupos de entrevistadores",
+      "emptyDescription": "Os grupos desta unidade de negócio aparecem aqui.",
+      "loading": "Carregando grupos de entrevistadores",
+      "loadError": "Não foi possível carregar os grupos de entrevistadores.",
+      "retry": "Tentar novamente",
+      "saveError": "A alteração não foi salva. Tente novamente.",
+      "unconfirmed": "Não houve resposta, então a alteração pode ou não ter sido salva. Confira a lista antes de tentar de novo.",
+      "eligibility": {
+        "eligible": "Disponível para agendamento",
+        "not_connected": "Nenhum calendário conectado",
+        "needs_reconnect": "Calendário precisa ser reconectado",
+        "no_preferences": "Sem horário de trabalho definido",
+        "no_access": "Sem acesso de entrevistador"
+      }
     }
   },
   "auth": {
@@ -3102,6 +3184,19 @@
       },
       "postal_code": {
         "invalid": "Informe um código postal válido."
+      },
+      "scheduling": {
+        "time_zone_unknown": "Escolha um fuso horário pelo nome IANA, como America/Sao_Paulo.",
+        "hours_invalid": "Defina ao menos um intervalo na semana. Cada dia aceita até 3 intervalos, em ordem, sem sobreposição, em quartos de hora.",
+        "buffer_invalid": "Use de 0 a 120 minutos, em passos de 5.",
+        "daily_cap_invalid": "Use de 1 a 20 entrevistas por dia."
+      },
+      "pool": {
+        "name_invalid": "Use de 1 a 80 caracteres.",
+        "name_taken": "Já existe um grupo com este nome.",
+        "member_count": "Escolha de 1 a 20 entrevistadores.",
+        "member_duplicate": "Cada entrevistador pode estar no grupo apenas uma vez.",
+        "member_without_access": "Esta pessoa não pode entrevistar nesta unidade de negócio."
       }
     }
   },
