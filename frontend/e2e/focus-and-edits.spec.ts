@@ -1,6 +1,8 @@
 // Focus after dialogs, saves, moves and a sent application, and the question before unsaved job
 // edits are dropped.
 
+import type { Locator, Page } from "@playwright/test";
+
 import { expect, test } from "./support/app-test";
 import {
   confirmByEmail,
@@ -10,6 +12,7 @@ import {
   publishSite,
   visitorOnPhone,
 } from "./support/career-journey";
+import { signInToPortal } from "./support/portal";
 import { OwnerApi, uniqueEmail } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 
@@ -97,6 +100,43 @@ test("focus returns from a dialog, and unsaved job edits are asked about", async
   } finally {
     await owner.dispose();
   }
+});
+
+// Safari does not focus a button on click. `dispatchEvent` clicks without focusing in the same way.
+async function closesBackToItsButton(page: Page, button: Locator, dialog: Locator) {
+  await page.setViewportSize({ width: 1280, height: 360 });
+  await button.evaluate((element) => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    element.scrollIntoView({ block: "center" });
+  });
+  const scrolled = await page.evaluate(() => window.scrollY);
+  expect(scrolled, "the page is scrolled").toBeGreaterThan(0);
+  await button.dispatchEvent("click");
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(button).toBeFocused();
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
+}
+
+test("a button that a click did not focus gets focus back from its dialog", async ({ app, page, account }) => {
+  const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+  try {
+    await app.signIn();
+    await createActiveUnit(app, owner);
+    await app.open("/jobs");
+    // Opened by state.
+    await closesBackToItsButton(page, page.getByTestId("job-create"), page.getByTestId("job-create-dialog"));
+  } finally {
+    await owner.dispose();
+  }
+});
+
+test("a dialog trigger that a click did not focus gets focus back", async ({ app, page, account }) => {
+  await signInToPortal(app, account);
+  await page.getByTestId("privacy-erase-open").click();
+  // Opened by a Radix trigger.
+  await closesBackToItsButton(page, page.getByTestId("privacy-erase-start"), page.getByTestId("privacy-erase-dialog"));
 });
 
 test("focus goes to the sent application's receipt and to the column a card moved to", async ({

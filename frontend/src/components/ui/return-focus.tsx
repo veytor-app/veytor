@@ -1,11 +1,32 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 
+/**
+ * The control activated last. Safari, and Firefox on macOS, do not focus a button on click, so
+ * `document.activeElement` alone cannot tell what opened a dialog there.
+ */
+let activated: HTMLElement | null = null;
+
+if (typeof document !== "undefined") {
+  document.addEventListener(
+    "click",
+    (event) => {
+      if (!(event.target instanceof Element)) return;
+      const control = event.target.closest<HTMLElement>('button, a[href], [role="button"], [role^="menuitem"]');
+      if (control) activated = control;
+    },
+    true,
+  );
+}
+
 /** The element that opens a dialog. A menu item goes away with its menu, so its menu's button counts. */
 function openerNow(): HTMLElement | null {
-  const active = document.activeElement;
-  if (!(active instanceof HTMLElement) || active === document.body) return null;
-  const labelledBy = active.closest('[role="menu"]')?.getAttribute("aria-labelledby");
-  return (labelledBy ? document.getElementById(labelledBy) : null) ?? active;
+  const focused = document.activeElement;
+  // A click that did not focus its control leaves focus on the body, or on a container around it.
+  const clicked = activated?.isConnected && (focused === document.body || focused?.contains(activated));
+  const element = clicked ? activated : focused;
+  if (!(element instanceof HTMLElement) || element === document.body) return null;
+  const labelledBy = element.closest('[role="menu"]')?.getAttribute("aria-labelledby");
+  return (labelledBy ? document.getElementById(labelledBy) : null) ?? element;
 }
 
 /** Goes inside the dialog's content, so it renders at each opening, before anything in the dialog takes focus. */
@@ -21,12 +42,13 @@ function focusPage() {
   const target = document.querySelector<HTMLElement>("main h1") ?? document.querySelector<HTMLElement>("main");
   if (!target) return;
   if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
-  target.focus();
+  // The reader stays where they were on the page.
+  target.focus({ preventScroll: true });
 }
 
-function returnFocus(opener: HTMLElement | null) {
-  if (opener?.isConnected) opener.focus();
-  if (opener && document.activeElement === opener) {
+function returnFocus(opener: HTMLElement) {
+  if (opener.isConnected) opener.focus();
+  if (document.activeElement === opener) {
     // A list read again after the dialog closed can still remove the opener, a deleted row's button.
     const stop = () => {
       observer.disconnect();
@@ -57,7 +79,8 @@ export function useReturnFocus(onCloseAutoFocus?: (event: Event) => void) {
     remember: <RememberOpener into={opener} />,
     onCloseAutoFocus: (event: Event) => {
       onCloseAutoFocus?.(event);
-      if (event.defaultPrevented) return;
+      // With no known opener, Radix's own return to a dialog's trigger stands.
+      if (event.defaultPrevented || !opener.current) return;
       event.preventDefault();
       returnFocus(opener.current);
     },
