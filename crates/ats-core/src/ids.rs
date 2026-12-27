@@ -49,6 +49,10 @@ impl From<Uuid> for StageAutomationRunId {
 }
 
 typed_ids! {
+    /// One upload of the migration importer.
+    ImportBatchId;
+    /// One record of an uploaded file.
+    ImportRowId;
     /// An offer of employment to the candidate of one application.
     JobOfferId;
     /// One approver's row for one submitted revision of an offer.

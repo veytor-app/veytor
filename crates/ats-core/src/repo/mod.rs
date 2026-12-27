@@ -23,6 +23,7 @@ pub mod career_site_public;
 pub mod career_site_revisions;
 pub mod export_requests;
 pub mod identity_quota;
+pub mod imports;
 pub mod invitations;
 pub(crate) mod job_gate;
 pub mod job_public;

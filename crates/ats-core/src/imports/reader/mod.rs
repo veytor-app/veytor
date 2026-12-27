@@ -12,6 +12,8 @@ mod split;
 use std::collections::BTreeSet;
 use std::io::{self, BufRead};
 
+use serde::{Deserialize, Serialize};
+
 pub use detect::detect;
 
 pub const MAX_RECORDS: u64 = 50_000;
@@ -28,16 +30,19 @@ pub const MAX_NAME_BYTES: usize = 1_024;
 
 const BOM: &[u8] = b"\xef\xbb\xbf";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Format {
     Csv,
     Json,
 }
 
 /// The encoding of a CSV file. JSON is always UTF-8.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Encoding {
+    #[serde(rename = "utf-8")]
     Utf8,
+    #[serde(rename = "windows-1252")]
     Windows1252,
 }
 
