@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useState } from "react";
+import { type KeyboardEvent, useRef, useState } from "react";
 
 import { useTranslation } from "react-i18next";
 
@@ -40,6 +40,7 @@ export function FitBadge({
   const { t } = useTranslation();
   const scoreText = useScoreText();
   const [reasonOpen, setReasonOpen] = useState(false);
+  const reasonButton = useRef<HTMLButtonElement>(null);
   const reason = fit.reason ? t(`jobs.matching.reasons.${fit.reason}`) : null;
   if (fit.status === "scored" && fit.score !== null && fit.tier) {
     return (
@@ -70,9 +71,15 @@ export function FitBadge({
       {reason ? (
         // A card row cuts a long reason: focus, hover or a tap shows all of it.
         <TooltipProvider>
-          <Tooltip open={reasonOpen} onOpenChange={setReasonOpen}>
+          <Tooltip
+            open={reasonOpen}
+            // Focus can scroll the card into view, and a scroll closes a tooltip. The reason stays
+            // open while its button has the focus; blur and Escape close it.
+            onOpenChange={(open) => setReasonOpen(open || document.activeElement === reasonButton.current)}
+          >
             <TooltipTrigger asChild>
               <button
+                ref={reasonButton}
                 type="button"
                 className="text-muted-foreground focus-visible:outline-ring min-w-0 truncate rounded-md text-start text-xs focus-visible:outline-2 focus-visible:-outline-offset-2"
                 data-testid={`${testId}-reason`}
@@ -88,7 +95,16 @@ export function FitBadge({
                 {reason}
               </button>
             </TooltipTrigger>
-            <TooltipContent data-testid={`${testId}-reason-full`}>{reason}</TooltipContent>
+            <TooltipContent
+              data-testid={`${testId}-reason-full`}
+              hideWhenDetached
+              onEscapeKeyDown={(event) => {
+                event.preventDefault();
+                setReasonOpen(false);
+              }}
+            >
+              {reason}
+            </TooltipContent>
           </Tooltip>
         </TooltipProvider>
       ) : null}

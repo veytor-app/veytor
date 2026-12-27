@@ -441,7 +441,7 @@ function LocationSection() {
               name="location_subdivision_code"
               render={({ field }) =>
                 names.pending ? (
-                  <Skeleton className="h-9 w-full" />
+                  <Skeleton className="h-11 w-full" />
                 ) : (
                   <Select
                     value={field.value === "" ? NONE : field.value}
