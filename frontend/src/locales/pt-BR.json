@@ -265,8 +265,6 @@
     "talentPool": "Banco de talentos",
     "pipeline": "Funil",
     "interviews": "Entrevistas",
-    "inbox": "Caixa de entrada",
-    "documents": "Documentos",
     "settings": "Configurações",
     "settingsTeam": "Equipe",
     "settingsRoles": "Papéis",
@@ -313,7 +311,9 @@
   "overview": {
     "empty": {
       "title": "Boas-vindas ao Veytor",
-      "description": "Sua área de recrutamento está pronta. Vagas, candidatos e entrevistas vão aparecer aqui."
+      "description": "Use o menu para abrir as páginas a que você tem acesso.",
+      "jobsDescription": "Comece por uma vaga. Crie a vaga na página Vagas e abra-a para receber candidaturas.",
+      "openJobs": "Abrir Vagas"
     },
     "unit": {
       "title": "Unidade de negócio ativa",
@@ -1816,18 +1816,6 @@
     "group": {
       "requested": "Aguardando sua ficha",
       "submitted": "Enviadas"
-    }
-  },
-  "inbox": {
-    "empty": {
-      "title": "Sua caixa de entrada está vazia",
-      "description": "As mensagens com candidatos e com sua equipe vão aparecer aqui."
-    }
-  },
-  "documents": {
-    "empty": {
-      "title": "Nenhum documento ainda",
-      "description": "Cartas-oferta, contratos e outros arquivos de contratação vão aparecer aqui."
     }
   },
   "settings": {

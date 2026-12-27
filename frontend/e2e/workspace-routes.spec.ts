@@ -24,17 +24,17 @@ type RouteCase = {
  * each shows the same heading and empty state as a route shell, after one request for the list,
  * which every audit below declares.
  */
-const WORKSPACE_ROUTES: readonly RouteCase[] = (
-  ["jobs", "candidates", "pipeline", "interviews", "inbox", "documents"] as const
-).map((key) => ({
-  key,
-  path: `/${key}`,
-  testId: `page-${key}`,
-  headingKey: `nav.${key}`,
-  emptyPrefix: key,
-  breadcrumbGroupKey: "nav.groups.workspace",
-  sidebarNav: `nav-${key}`,
-}));
+const WORKSPACE_ROUTES: readonly RouteCase[] = (["jobs", "candidates", "pipeline", "interviews"] as const).map(
+  (key) => ({
+    key,
+    path: `/${key}`,
+    testId: `page-${key}`,
+    headingKey: `nav.${key}`,
+    emptyPrefix: key,
+    breadcrumbGroupKey: "nav.groups.workspace",
+    sidebarNav: `nav-${key}`,
+  }),
+);
 
 /**
  * Every settings page has its own spec now: Team in `team.spec.ts`, Business units and Roles in
@@ -268,8 +268,8 @@ test.describe("Command palette", () => {
   });
 
   test("Esc closes the palette and returns focus to the element that had it", async ({ app, page }) => {
-    await app.open("/inbox");
-    const link = page.getByTestId("nav-documents");
+    await app.open("/pipeline");
+    const link = page.getByTestId("nav-interviews");
     await link.focus();
     await expect(link).toBeFocused();
 
@@ -281,7 +281,7 @@ test.describe("Command palette", () => {
     await page.keyboard.press("Escape");
     await expect(palette).toBeHidden();
     await expect(link).toBeFocused();
-    await expect(page).toHaveURL("/inbox");
+    await expect(page).toHaveURL("/pipeline");
 
     // The header trigger opens it from the keyboard as well, and focus returns to the trigger.
     const trigger = page.getByTestId("command-palette-trigger");

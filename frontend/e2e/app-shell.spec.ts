@@ -3,6 +3,8 @@ import type { Page } from "@playwright/test";
 import { type AppTheme, expect, test } from "./support/app-test";
 import { focusRingUsesRingToken } from "./support/audits";
 import { translate } from "./support/locale-bundles";
+import { OwnerApi, signInAs } from "./support/team-api";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -10,17 +12,7 @@ const BRAND_DIR = join(import.meta.dirname, "..", "..", "assets", "brand");
 const SIDEBAR_EXPANDED_PX = 240;
 const SIDEBAR_COLLAPSED_PX = 56;
 const HEADER_HEIGHT_PX = 52;
-const WORKSPACE_NAV = [
-  "overview",
-  "jobs",
-  "candidates",
-  "pipeline",
-  "interviews",
-  "analytics",
-  "inbox",
-  "documents",
-  "referrals",
-] as const;
+const WORKSPACE_NAV = ["overview", "jobs", "candidates", "pipeline", "interviews", "analytics", "referrals"] as const;
 
 const BACKGROUND: Record<AppTheme, string> = { light: "rgb(248, 250, 252)", dark: "rgb(9, 9, 11)" };
 
@@ -59,7 +51,10 @@ test.describe("App shell", () => {
     await expect(emptyState).toHaveCount(1);
     await expect(emptyState.locator("svg")).toBeVisible();
     await expect(emptyState.getByRole("heading")).toHaveText(app.t("overview.empty.title"));
-    await expect(emptyState.getByText(app.t("overview.empty.description"))).toBeVisible();
+    await expect(emptyState.getByText(app.t("overview.empty.jobsDescription"))).toBeVisible();
+    // The owner manages jobs in the default unit, so the Overview links to Jobs.
+    await expect(emptyState.getByTestId("overview-open-jobs")).toHaveText(app.t("overview.empty.openJobs"));
+    await expect(emptyState.getByTestId("overview-open-jobs")).toHaveAttribute("href", "/jobs");
 
     // AC-S1: the theme's mark, every Workspace link plus Settings, and the active link.
     const mark = page.getByTestId(appTheme === "dark" ? "sidebar-mark-dark-theme" : "sidebar-mark-light-theme");
@@ -107,6 +102,46 @@ test.describe("App shell", () => {
     await expect(page).toHaveURL("/");
     await expect(page.getByTestId("page-overview")).toBeVisible();
     await expect(page).toHaveTitle(app.t("common.titleTemplate", { page: app.t("nav.overview") }));
+    expect(app.monitor.consoleErrors).toEqual([]);
+  });
+
+  test("the Overview's link to Jobs opens the page from the keyboard", async ({ app, page }) => {
+    await app.open("/");
+    await tabTo(page, "overview-open-jobs");
+    await expect.poll(() => focusRingUsesRingToken(page)).toBe(true);
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL("/jobs");
+    await expect(page.getByTestId("page-jobs")).toBeVisible();
+    expect(app.monitor.consoleErrors).toEqual([]);
+  });
+
+  test("the Overview sends a user who cannot manage jobs to the menu", async ({ app, page, account }, testInfo) => {
+    const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+    const unit = await owner.createUnit(`Overview ${randomUUID().slice(0, 8)}`);
+    try {
+      const member = await owner.createUser("overview", "member", [{ business_unit_id: unit, role: "interviewer" }]);
+      await signInAs(page, app.monitor.appOrigin, member);
+      app.signedIn();
+      await app.open("/");
+
+      const emptyState = page.getByTestId("page-overview").getByTestId("empty-state");
+      await expect(emptyState.getByText(app.t("overview.empty.description"))).toBeVisible();
+      await expect(page.getByTestId("overview-open-jobs")).toHaveCount(0);
+      await expect(page.getByTestId("nav-inbox")).toHaveCount(0);
+      await expect(page.getByTestId("nav-documents")).toHaveCount(0);
+      await app.expectGlobalCriteria("nav.overview");
+      await page.screenshot({ path: testInfo.outputPath(`overview-member-${testInfo.project.name}.png`) });
+    } finally {
+      await owner.archiveUnit(unit);
+      await owner.dispose();
+    }
+  });
+
+  test("the removed Inbox and Documents addresses show the not-found page", async ({ app, page }) => {
+    for (const path of ["/inbox", "/documents"]) {
+      await app.open(path);
+      await expect(page.getByTestId("page-not-found")).toBeVisible();
+    }
     expect(app.monitor.consoleErrors).toEqual([]);
   });
 
