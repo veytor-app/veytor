@@ -67,6 +67,11 @@ impl ObjectKey {
         Ok(Self(raw.to_owned()))
     }
 
+    /// A key read back from a column that holds keys this application built.
+    pub fn parse_stored(raw: &str) -> Result<Self, KeyError> {
+        Self::parse(raw)
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }

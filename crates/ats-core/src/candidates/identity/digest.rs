@@ -180,6 +180,20 @@ impl DigestKeys {
         hmac(self.root.expose(), &message)
     }
 
+    /// The digest of an import file's bytes, for the re-import rule (migration importer spec
+    /// §6.4). Keyed: the file is candidate data.
+    pub fn import_file(&self, organization: OrganizationId, bytes: &[u8]) -> [u8; 32] {
+        hmac(&self.organization_key("import-file", organization), bytes)
+    }
+
+    /// The digest of the canonical serialization of an import's mapping (ADR 0024 A1).
+    pub fn import_mapping(&self, organization: OrganizationId, mapping: &[u8]) -> [u8; 32] {
+        hmac(
+            &self.organization_key("import-mapping", organization),
+            mapping,
+        )
+    }
+
     /// The `form_revision` of a job's application form (career-site-and-fast-apply §7.6): a keyed
     /// digest of the knockout questions in order, each with its ID, wording and disqualifying
     /// answer. It is keyed because a plain digest of a few yes-or-no questions could be searched

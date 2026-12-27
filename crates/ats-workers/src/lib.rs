@@ -10,6 +10,7 @@
 
 pub mod extraction;
 pub mod fast_apply_jobs;
+pub mod import_jobs;
 pub mod offers;
 pub mod queue_upkeep;
 pub mod resume_jobs;
@@ -759,7 +760,10 @@ impl Workers {
             )
             .await?;
         }
+        import_jobs::add_sweep(&mut supervisor, pool.clone(), settings.clock.clone()).await?;
         if let Some((store, clock)) = upload_sweep {
+            import_jobs::add_inspect(&mut supervisor, pool.clone(), store.clone(), clock.clone())
+                .await?;
             fast_apply_jobs::add_upload_sweep(&mut supervisor, pool.clone(), store, clock).await?;
         }
         if let Some(mail) = settings.confirmation_mail {
