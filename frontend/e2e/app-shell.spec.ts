@@ -317,4 +317,21 @@ test.describe("App shell", () => {
     await expect(page.getByTestId("sidebar-more")).toBeHidden();
     expect(app.monitor.consoleErrors).toEqual([]);
   });
+
+  test("a change of language keeps a scrolled settings page where it is", async ({ app, page }) => {
+    await page.setViewportSize({ width: 1280, height: 420 });
+    await app.open("/settings/team");
+    await expect(page.getByTestId("settings-subnav")).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const before = await page.evaluate(() => window.scrollY);
+    expect(before).toBeGreaterThan(200);
+
+    const other = app.locale === "en-US" ? "pt-BR" : "en-US";
+    await app.switchLocale(other);
+    await expect(page.locator("html")).toHaveAttribute("lang", other);
+    // Two frames, so an effect that runs after the new names render has run.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(200);
+    expect(app.monitor.consoleErrors).toEqual([]);
+  });
 });
