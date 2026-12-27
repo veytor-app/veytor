@@ -2,7 +2,7 @@
 //! in an email link session, the explanation of each in plain language. Never a score, a tier, a
 //! weight or a rank.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use jiff::Timestamp;
 use sqlx::Row;
@@ -156,20 +156,32 @@ pub async fn applications(
         .bind(candidate.as_uuid())
         .fetch_all(tx.conn())
         .await?;
+    // Only the applications that may show an explanation are asked for, and only with consent.
+    let mut visible: Vec<Uuid> = Vec::new();
+    if consented {
+        for row in &rows {
+            if row.try_get("candidate_explanation_visible")? {
+                visible.push(row.try_get("id")?);
+            }
+        }
+    }
+    let mut explanations = HashMap::new();
+    if !visible.is_empty() {
+        let inputs =
+            fit::current_explanation_inputs(tx, principal.keys(), support, unit, &visible).await?;
+        let wanted: Vec<_> = inputs
+            .into_iter()
+            .map(|(application, input)| (application, input.input_hash))
+            .collect();
+        explanations = fit::current_explanations(tx, unit, &wanted, now).await?;
+    }
     let mut items = Vec::new();
     let mut withheld = 0;
     for row in &rows {
         let id: Uuid = row.try_get("id")?;
         let mut evaluation = None;
         if consented && row.try_get("candidate_explanation_visible")? {
-            let input =
-                fit::current_explanation_input(tx, principal.keys(), support, unit, id).await?;
-            let explanation = match input {
-                Some(input) => {
-                    fit::current_explanation(tx, unit, id, &input.input_hash, now).await?
-                }
-                None => None,
-            };
+            let explanation = explanations.remove(&id);
             let shown = explanation.and_then(|explanation| {
                 (explanation.status == ExplanationStatus::Succeeded)
                     .then_some(())

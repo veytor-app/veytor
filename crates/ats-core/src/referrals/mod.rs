@@ -13,7 +13,7 @@ use crate::db::DbError;
 use crate::ids::{BusinessUnitId, JobId, ReferralLinkId, UserId};
 use crate::jobs::JobStatus;
 use crate::jobs::drafts::ListCursor;
-use crate::repo::{from_micros, jobs, micros, record_query, tenant_sql};
+use crate::repo::{business_units, from_micros, jobs, micros, record_query, tenant_sql};
 use crate::tenancy::TenantTx;
 
 const CODE_LENGTH: usize = 22;
@@ -81,6 +81,8 @@ pub enum CreateError {
     NotFound,
     #[error("the job is not open")]
     JobState(JobStatus),
+    #[error("the job's business unit is archived")]
+    UnitArchived,
     #[error(transparent)]
     Db(#[from] DbError),
 }
@@ -143,8 +145,8 @@ fn has_code_form(code: &str) -> bool {
     code.len() == CODE_LENGTH && code.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
-/// The link of `referrer` to the open job `job`, made now when there is none. Concurrent calls
-/// make one link.
+/// The link of `referrer` to the open job `job` of a unit that is not archived, made now when
+/// there is none. Concurrent calls make one link.
 pub async fn create(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
@@ -157,6 +159,9 @@ pub async fn create(
         .ok_or(CreateError::NotFound)?;
     if found.status != JobStatus::Open {
         return Err(CreateError::JobState(found.status));
+    }
+    if business_units::is_archived(tx, unit).await? {
+        return Err(CreateError::UnitArchived);
     }
     let organization = tx.organization_id().as_uuid();
     record_query(INSERT);

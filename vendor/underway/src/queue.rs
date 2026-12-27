@@ -634,6 +634,9 @@ impl<T: Task> Queue<T> {
     where
         E: PgExecutor<'a>,
     {
+        // `offset 0` keeps the subquery from becoming a join, so it stays one index probe per
+        // input row. As a join, stale statistics make PostgreSQL read every waiting task of the
+        // queue, while the caller holds its locks.
         let filter = r#"
             where not exists (
               select from underway.task p
@@ -642,6 +645,7 @@ impl<T: Task> Queue<T> {
                 and p.last_attempt_at is null
                 and p.concurrency_key is not null
                 and split_part(p.concurrency_key, ':', 1) = split_part(t.concurrency_key, ':', 1)
+              offset 0
             )"#;
         self.insert_multi_if_absent(executor, task, inputs, filter)
             .await

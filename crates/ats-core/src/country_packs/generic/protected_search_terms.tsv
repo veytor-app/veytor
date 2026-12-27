@@ -1,5 +1,7 @@
 # Words for sex or age that a talent search does not rank by (talent pool search spec §7.2).
 # `keep` is a phrase in which its words stay. English and Portuguese together.
+# Not listed, as ordinary words of a job or of another meaning, though some stem like a listed
+# word: youth(s), elder(s), manned, manning, home(s), mania, mali, malaria.
 sex	male
 sex	female
 sex	man
@@ -18,6 +20,16 @@ sex	feminino
 sex	feminina
 sex	femininos
 sex	femininas
+sex	males
+sex	females
+sex	mans
+sex	mens
+sex	womans
+sex	womens
+sex	manly
+sex	womanly
+sex	masculine
+sex	feminine
 age	young
 age	youthful
 age	elderly
@@ -27,10 +39,16 @@ age	idoso
 age	idosa
 age	idosos
 age	idosas
+age	younger
 keep	women's health
 keep	men's health
 keep	women's fashion
 keep	men's fashion
+keep	mens health
+keep	womens health
+keep	mens fashion
+keep	womens fashion
+keep	feminine hygiene
 keep	saúde da mulher
 keep	saúde do homem
 keep	moda feminina

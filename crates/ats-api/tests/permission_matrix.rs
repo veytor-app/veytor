@@ -2021,6 +2021,11 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                                 "GET",
                                 "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses/{parse_id}",
                             ) => 404,
+                            // A job of an archived unit takes no applications, so it gets no link.
+                            (
+                                "POST",
+                                "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links",
+                            ) if archived => 409,
                             ("POST", _) => 201,
                             _ => 200,
                         };

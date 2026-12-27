@@ -620,7 +620,9 @@ export interface paths {
         /**
          * Archive a business unit.
          * @description Needs `business_units.manage`. Archived units are hidden from the switcher and refuse new
-         *     memberships; their data is kept. Archiving an archived unit changes nothing.
+         *     memberships; their data is kept. The unit's open jobs and career site go offline, no job's
+         *     status changes, and pending applications can no longer be confirmed while the unit is
+         *     archived. Archiving an archived unit changes nothing.
          */
         post: operations["archiveBusinessUnit"];
         delete?: never;
@@ -2105,7 +2107,8 @@ export interface paths {
         put?: never;
         /**
          * Unarchive a business unit.
-         * @description Needs `business_units.manage`. Unarchiving an active unit changes nothing.
+         * @description Needs `business_units.manage`. The unit's open jobs and career site come back online, and no
+         *     job's status changes. Unarchiving an active unit changes nothing.
          */
         post: operations["unarchiveBusinessUnit"];
         delete?: never;
@@ -16354,7 +16357,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Job-state-conflict: the job is not open. */
+            /** @description Job-state-conflict: the job is not open, or its business unit is archived. */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -2042,6 +2042,36 @@ fn a_moved_header_run_under_a_shape_of_the_body_is_kept_with_a_limit() {
     assert!(limited(&extraction, HiddenTextLimit::UnreadConstruct));
 }
 
+/// How the header and the footer of a page lie over each other is not certain, so a moved run of
+/// one may lie anywhere among the shapes of the other, also under one that is drawn in front. Its
+/// contrast is then not judged: the white run that the white page would hide is kept.
+#[test]
+fn a_moved_run_beside_a_shape_of_the_other_part_is_kept_with_a_limit() {
+    let raised = r#"<w:color w:val="FFFFFF"/><w:position w:val="24"/>"#;
+    let moved = paragraph(&run(raised, "Name"));
+    let apart = paragraph(&anchored(
+        0,
+        (8000, 8000),
+        (500, 500),
+        &rectangle("101010", 100_000),
+    ));
+    for (of_run, of_shape) in [("header", "footer"), ("footer", "header")] {
+        let body = line("Body")
+            + &section(&(reference(of_run, "default", "r") + &reference(of_shape, "default", "s")));
+        let parts = [
+            Part("r", of_run, "part1.xml", moved.clone()),
+            Part("s", of_shape, "part2.xml", apart.clone()),
+        ];
+        let extraction = read_parts(&body, &parts);
+        assert!(extraction.source_text.contains("Name"), "{of_run}");
+        assert_eq!(extraction.hidden_text_removed, 0, "{of_run}");
+        assert!(
+            limited(&extraction, HiddenTextLimit::UnreadConstruct),
+            "{of_run}"
+        );
+    }
+}
+
 /// A group holding one rectangle of `color`.
 fn group(color: &str) -> String {
     format!(

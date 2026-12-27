@@ -14,8 +14,6 @@ import { Route as AuthRouteImport } from './routes/auth'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppSplatRouteImport } from './routes/_app/$'
 import { Route as AppAnalyticsRouteImport } from './routes/_app/analytics'
-import { Route as AppDocumentsRouteImport } from './routes/_app/documents'
-import { Route as AppInboxRouteImport } from './routes/_app/inbox'
 import { Route as AppInterviewsRouteImport } from './routes/_app/interviews'
 import { Route as AppOffersRouteImport } from './routes/_app/offers'
 import { Route as AppPipelineRouteImport } from './routes/_app/pipeline'
@@ -84,16 +82,6 @@ const AppSplatRoute = AppSplatRouteImport.update({
 const AppAnalyticsRoute = AppAnalyticsRouteImport.update({
   id: '/analytics',
   path: '/analytics',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppDocumentsRoute = AppDocumentsRouteImport.update({
-  id: '/documents',
-  path: '/documents',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppInboxRoute = AppInboxRouteImport.update({
-  id: '/inbox',
-  path: '/inbox',
   getParentRoute: () => AppRoute,
 } as any)
 const AppInterviewsRoute = AppInterviewsRouteImport.update({
@@ -345,8 +333,6 @@ export interface FileRoutesByFullPath {
   '/settings': typeof AppSettingsRouteRouteWithChildren
   '/$': typeof AppSplatRoute
   '/analytics': typeof AppAnalyticsRoute
-  '/documents': typeof AppDocumentsRoute
-  '/inbox': typeof AppInboxRoute
   '/interviews': typeof AppInterviewsRoute
   '/offers': typeof AppOffersRoute
   '/pipeline': typeof AppPipelineRoute
@@ -395,8 +381,6 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/$': typeof AppSplatRoute
   '/analytics': typeof AppAnalyticsRoute
-  '/documents': typeof AppDocumentsRoute
-  '/inbox': typeof AppInboxRoute
   '/interviews': typeof AppInterviewsRoute
   '/offers': typeof AppOffersRoute
   '/pipeline': typeof AppPipelineRoute
@@ -448,8 +432,6 @@ export interface FileRoutesById {
   '/_app/settings': typeof AppSettingsRouteRouteWithChildren
   '/_app/$': typeof AppSplatRoute
   '/_app/analytics': typeof AppAnalyticsRoute
-  '/_app/documents': typeof AppDocumentsRoute
-  '/_app/inbox': typeof AppInboxRoute
   '/_app/interviews': typeof AppInterviewsRoute
   '/_app/offers': typeof AppOffersRoute
   '/_app/pipeline': typeof AppPipelineRoute
@@ -504,8 +486,6 @@ export interface FileRouteTypes {
     | '/settings'
     | '/$'
     | '/analytics'
-    | '/documents'
-    | '/inbox'
     | '/interviews'
     | '/offers'
     | '/pipeline'
@@ -554,8 +534,6 @@ export interface FileRouteTypes {
   to:
     | '/$'
     | '/analytics'
-    | '/documents'
-    | '/inbox'
     | '/interviews'
     | '/offers'
     | '/pipeline'
@@ -606,8 +584,6 @@ export interface FileRouteTypes {
     | '/_app/settings'
     | '/_app/$'
     | '/_app/analytics'
-    | '/_app/documents'
-    | '/_app/inbox'
     | '/_app/interviews'
     | '/_app/offers'
     | '/_app/pipeline'
@@ -698,20 +674,6 @@ declare module '@tanstack/react-router' {
       path: '/analytics'
       fullPath: '/analytics'
       preLoaderRoute: typeof AppAnalyticsRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/documents': {
-      id: '/_app/documents'
-      path: '/documents'
-      fullPath: '/documents'
-      preLoaderRoute: typeof AppDocumentsRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/inbox': {
-      id: '/_app/inbox'
-      path: '/inbox'
-      fullPath: '/inbox'
-      preLoaderRoute: typeof AppInboxRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/interviews': {
@@ -1067,8 +1029,6 @@ interface AppRouteChildren {
   AppSettingsRouteRoute: typeof AppSettingsRouteRouteWithChildren
   AppSplatRoute: typeof AppSplatRoute
   AppAnalyticsRoute: typeof AppAnalyticsRoute
-  AppDocumentsRoute: typeof AppDocumentsRoute
-  AppInboxRoute: typeof AppInboxRoute
   AppInterviewsRoute: typeof AppInterviewsRoute
   AppOffersRoute: typeof AppOffersRoute
   AppPipelineRoute: typeof AppPipelineRoute
@@ -1089,8 +1049,6 @@ const AppRouteChildren: AppRouteChildren = {
   AppSettingsRouteRoute: AppSettingsRouteRouteWithChildren,
   AppSplatRoute: AppSplatRoute,
   AppAnalyticsRoute: AppAnalyticsRoute,
-  AppDocumentsRoute: AppDocumentsRoute,
-  AppInboxRoute: AppInboxRoute,
   AppInterviewsRoute: AppInterviewsRoute,
   AppOffersRoute: AppOffersRoute,
   AppPipelineRoute: AppPipelineRoute,

@@ -14,6 +14,7 @@ import {
   publishSite,
   visitorOnPhone,
 } from "./support/career-journey";
+import { emailedConfirmationLink } from "./support/mailpit";
 import { phoneDeliveries } from "./support/phone-delivery";
 import { phoneDirectory } from "./support/phone-launch";
 import { OwnerApi, uniqueEmail } from "./support/team-api";
@@ -61,6 +62,64 @@ test("a visitor applies twice by email, once by referral, and the recruiter sees
     await expect(app.page.getByTestId("intake-source")).toContainText(app.t("jobs.fastApply.intake.sources.referral"));
     await expect(app.page.getByTestId("intake-referrer")).toContainText("Ada Lovelace");
     expect(visitor.errors).toEqual([]);
+  } finally {
+    await visitor.close();
+    await owner.dispose();
+  }
+});
+
+test("a first-time applicant whose link is used applies again and is not sent to the portal", async ({
+  app,
+  account,
+  browser,
+}, testInfo) => {
+  test.setTimeout(240_000);
+  const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+  await app.signIn();
+  const unit = await createActiveUnit(app, owner);
+  const job = await createOpenJob(app, unit, "Support Engineer");
+  const slug = account.organizationSlug;
+  const jobPage = `/careers/${slug}/jobs/${job.id}`;
+  const email = uniqueEmail(account, "first-time");
+  const applicant = { name: "First Time Candidate", contact: { email } };
+  const visitor = await visitorOnPhone(browser, app, testInfo);
+  try {
+    const { page } = visitor;
+    const expectNoOverflow = async () =>
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+    await page.goto(jobPage);
+    await fastApply(page, app, applicant);
+    await expect(page.getByTestId("apply-receipt-fallback")).toHaveText(app.t("jobs.fastApply.receipt.emailFallback"));
+    await expectNoOverflow();
+    await page.screenshot({ path: testInfo.outputPath("receipt-fallback.png"), fullPage: true });
+
+    // Opening the link spends it. The applicant leaves without confirming and comes back to it.
+    const link = (await emailedConfirmationLink(email, slug, 1)).toString();
+    await page.goto(link);
+    await expect(page.getByTestId(/^submission-confirm-/)).toHaveCount(1);
+    await page.context().clearCookies();
+    await page.goto("about:blank");
+    await page.goto(link);
+    await expect(page.getByTestId("page-privacy-confirm-invalid")).toContainText(
+      app.t("jobs.fastApply.toConfirm.invalid"),
+    );
+    await expectNoOverflow();
+    await page.screenshot({ path: testInfo.outputPath("link-cannot-be-used.png"), fullPage: true });
+
+    // With no confirmed application, the portal answers as for any address and names the other way.
+    await page.goto(`/privacy/${slug}`);
+    await page.getByTestId("field-email").fill(email);
+    await page.getByTestId("privacy-request-submit").click();
+    await expect(page.getByTestId("privacy-request-confirmation")).toContainText(
+      app.t("privacy.request.sentDescription"),
+    );
+    await expectNoOverflow();
+
+    // Applying again is that other way: it sends a link that works.
+    await page.goto(jobPage);
+    await fastApply(page, app, applicant);
+    await confirmByEmail(page, app, email, 2);
   } finally {
     await visitor.close();
     await owner.dispose();
