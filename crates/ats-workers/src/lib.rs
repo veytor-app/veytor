@@ -10,6 +10,7 @@
 
 pub mod extraction;
 pub mod fast_apply_jobs;
+mod import_commit_job;
 pub mod offers;
 pub mod queue_upkeep;
 pub mod resume_jobs;
@@ -25,6 +26,7 @@ use std::sync::Arc;
 use ats_core::ai::{Clock, PgUsageStore, SystemClock};
 use ats_core::candidates::identity::{DigestKeys, KeyError};
 use ats_core::fast_apply::delivery::ConfirmationMail;
+use ats_core::imports::commit::CommitSettings;
 use ats_core::portal::email_intents::{self, Confirmations};
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::{
@@ -439,8 +441,11 @@ impl WorkerSettings {
     }
 }
 
+/// How long a row of an import waits for a lock before its run is retried.
+const IMPORT_LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
-pub const JOB_WORKERS: u32 = 43;
+pub const JOB_WORKERS: u32 = 44;
 
 /// The jobs that also have a schedule, and so a running scheduler.
 pub const SCHEDULERS: u32 = 19;
@@ -654,6 +659,27 @@ impl Workers {
             Some(dispatcher) => Some(privacy_jobs::deliver_notice_job(dispatcher).await?),
             None => None,
         };
+        let commit_settings = CommitSettings {
+            keys: settings.digest_keys.clone(),
+            clock: settings.clock.clone(),
+            lock_timeout: IMPORT_LOCK_TIMEOUT,
+            public_origin: dispatcher
+                .as_ref()
+                .map(|dispatcher| dispatcher.public_origin.clone())
+                .or_else(|| {
+                    settings
+                        .phone_notices
+                        .as_ref()
+                        .map(|lane| lane.origin.clone())
+                }),
+            email: dispatcher
+                .as_ref()
+                .map(|dispatcher| dispatcher.sender.clone()),
+            deliver_notice: deliver_notice.clone(),
+            phone: settings.phone_notices.clone(),
+            resumes: Arc::new(resume_jobs::ResumeQueues::build(pool.clone()).await?),
+        };
+        import_commit_job::add(&mut supervisor, pool.clone(), commit_settings).await?;
         let sweep_organization = privacy_jobs::sweep_organization_job(
             Erasure::new(pool.clone(), settings.digest_keys.clone()),
             settings.clock.clone(),

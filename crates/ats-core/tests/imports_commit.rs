@@ -742,3 +742,29 @@ async fn an_erasure_and_a_row_that_names_the_candidate_end_in_both_orders() {
         );
     }
 }
+
+/// Spec §10: the same bytes with the same mapping create and merge nothing, also after one
+/// created candidate was erased.
+#[tokio::test]
+async fn the_same_file_again_writes_nothing_and_recreates_no_erased_line() {
+    let world = World::new().await;
+    let lines = [
+        ["Bia New", "bia@example.test", "", "", "eng", ""],
+        line("Cal New", "cal@example.test"),
+    ];
+    let first = world.committing(1, &lines).await;
+    world.run(first).await;
+    let bia: uuid::Uuid = world
+        .text("SELECT id::text FROM candidates WHERE email = 'bia@example.test'")
+        .await
+        .parse()
+        .unwrap();
+    world.erase(CandidateId::from_uuid(bia)).await;
+
+    let again = world.previewed(1, &lines).await;
+
+    assert_eq!(
+        world.confirm(again, Some(1)).await,
+        Requested::NothingToCommit
+    );
+}
