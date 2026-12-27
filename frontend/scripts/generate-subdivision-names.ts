@@ -4,7 +4,8 @@
  * `pnpm --dir frontend generate:subdivision-names` reads CLDR's subdivision names at the pinned
  * release and writes, per UI locale, the names of the codes that the Country Packs'
  * `subdivisions.tsv` files list, and no other. A code CLDR has no name for in a language is left
- * out. CLDR's XML is read rather than its JSON packages, which omit the names marked provisional,
+ * out, and so are the superscript
+ * digits CLDR appends to tell entries with the same name apart. CLDR's XML is read rather than its JSON packages, which omit the names marked provisional,
  * and with them almost every Portuguese one.
  */
 
@@ -16,6 +17,8 @@ const CLDR_VERSION = "49.1";
 const SOURCE = `https://github.com/unicode-org/cldr/tree/${CLDR_TAG}/common/subdivisions`;
 const LANGUAGES = { "en-US": "en", "pt-BR": "pt" } as const;
 const PACKS = ["br", "eu", "us"];
+
+const SUPERSCRIPT_MARKER = /\s*[¹²³⁰⁴-⁹]+$/;
 
 const FRONTEND_ROOT = join(import.meta.dirname, "..");
 const PACKS_ROOT = join(FRONTEND_ROOT, "..", "crates", "ats-core", "src", "country_packs");
@@ -44,10 +47,9 @@ async function cldrNames(language: string): Promise<Map<string, string>> {
     /<subdivision type="(\w+)"([^>]*)>([^<]*)</g,
   )) {
     if (!attributes.includes("alt=")) {
-      names.set(
-        key,
-        name.replace(/&(?:amp|lt|gt|quot|apos);/g, (entity) => ENTITIES[entity] ?? entity),
-      );
+      const text = name.replace(/&(?:amp|lt|gt|quot|apos);/g, (entity) => ENTITIES[entity] ?? entity);
+      // The job editor tells equal names apart by their code instead.
+      names.set(key, text.replace(SUPERSCRIPT_MARKER, ""));
     }
   }
   return names;
@@ -67,7 +69,7 @@ for (const [locale, language] of Object.entries(LANGUAGES)) {
     copyright: "Copyright © 1991-2025 Unicode, Inc.",
     names: Object.fromEntries(listed),
   };
-  const path = join(FRONTEND_ROOT, "src", "lib", "jobs", "subdivision-names", `${locale}.json`);
+  const path = join(FRONTEND_ROOT, "src", "locales", "subdivision-names", `${locale}.json`);
   await writeFile(path, `${JSON.stringify(file, null, 2)}\n`);
   console.log(`${locale}: ${listed.length} of ${codes.length} codes named`);
 }

@@ -3,8 +3,8 @@
  * (`scripts/generate-subdivision-names.ts`). Only the job editor imports this module, so the names
  * stay out of the public career pages; they show the code.
  */
-import en from "./subdivision-names/en-US.json";
-import pt from "./subdivision-names/pt-BR.json";
+import en from "@/locales/subdivision-names/en-US.json";
+import pt from "@/locales/subdivision-names/pt-BR.json";
 
 type Names = Readonly<Record<string, string>>;
 

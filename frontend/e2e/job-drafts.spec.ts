@@ -15,6 +15,8 @@
  */
 import type { Locator, Page } from "@playwright/test";
 
+import enSubdivisions from "../src/locales/subdivision-names/en-US.json" with { type: "json" };
+import ptSubdivisions from "../src/locales/subdivision-names/pt-BR.json" with { type: "json" };
 import { type AppDriver, expect, test } from "./support/app-test";
 import { jobsListRequests } from "./support/jobs-list";
 import { OwnerApi, signInAs } from "./support/team-api";
@@ -22,11 +24,12 @@ import { randomUUID } from "node:crypto";
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
 
+const SUBDIVISION_NAMES = { "en-US": enSubdivisions, "pt-BR": ptSubdivisions };
+
 /** The draft the recruiter writes. Names and texts are the organization's own content. */
 const DRAFT = {
   city: "Campinas",
   subdivision: "BR-SP",
-  subdivisionName: "São Paulo",
   salaryMin: "8000",
   salaryMax: "12000.50",
   /** Two billion reais is 2 * 10^11 cents, above the API's limit of 10^11 minor units. */
@@ -115,7 +118,9 @@ async function expectDraftInEditor(app: AppDriver, title: string): Promise<void>
   await expect(page.getByTestId("field-job-contract-type")).toHaveAttribute("data-pack", "br");
   await expect(page.getByTestId("field-job-workplace-type")).toHaveText(app.t("jobs.workplaceTypes.hybrid"));
   await expect(page.getByTestId("field-job-country")).toHaveText(app.t("common.countries.BR"));
-  await expect(page.getByTestId("field-job-subdivision")).toHaveText(DRAFT.subdivisionName);
+  await expect(page.getByTestId("field-job-subdivision")).toHaveText(
+    SUBDIVISION_NAMES[app.locale].names[DRAFT.subdivision],
+  );
   await expect(page.getByTestId("field-job-city")).toHaveValue(DRAFT.city);
   await expect(page.getByTestId("field-job-salary-min")).toHaveValue(DRAFT.salaryMin);
   await expect(page.getByTestId("field-job-salary-max")).toHaveValue(DRAFT.salaryMax);

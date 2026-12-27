@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 
+import en from "@/locales/subdivision-names/en-US.json";
+import pt from "@/locales/subdivision-names/pt-BR.json";
+
 import { subdivisionsOf } from "./reference-data";
 import { subdivisionName, subdivisionOptions } from "./subdivision-names";
-import en from "./subdivision-names/en-US.json";
-import pt from "./subdivision-names/pt-BR.json";
 
 const COUNTRIES_OF_THE_TABLES = [
   ...["BR", "US"],
@@ -27,9 +28,26 @@ describe("subdivision names", () => {
     expect(codes.filter((code) => !Object.hasOwn(en.names, code))).toEqual([]);
   });
 
+  it.each([
+    ["en-US", en],
+    ["pt-BR", pt],
+  ])("no name in the %s file carries a superscript marker", (_, file) => {
+    expect(Object.values(file.names).filter((name) => /[¹²³⁰-₟]/.test(name))).toEqual([]);
+  });
+
+  it("tells the two Washingtons apart in Portuguese by their codes", () => {
+    const washingtons = subdivisionOptions(["US-WA", "US-DC"], "pt-BR");
+
+    expect(washingtons).toEqual([
+      { code: "US-DC", name: "Washington", ambiguous: true },
+      { code: "US-WA", name: "Washington", ambiguous: true },
+    ]);
+  });
+
   it("names a subdivision in the UI language", () => {
     expect(subdivisionName("US-CA", "en-US")).toBe("California");
-    expect(subdivisionName("US-CA", "pt-BR")).toBe("Califórnia");
+    expect(subdivisionName("US-CA", "pt-BR")).toBe(pt.names["US-CA"]);
+    expect(pt.names["US-CA"]).not.toBe(en.names["US-CA"]);
   });
 
   it("falls back to the English name, then to the code", () => {
@@ -43,7 +61,7 @@ describe("subdivision names", () => {
     const codes = ["US-NY", "US-NC", "US-CA"];
 
     expect(subdivisionOptions(codes, "en-US").map((option) => option.code)).toEqual(["US-CA", "US-NY", "US-NC"]);
-    // "Carolina do Norte" and "Califórnia" sort before "Nova Iorque".
+    // In Portuguese, both Carolina and California sort before New York.
     expect(subdivisionOptions(codes, "pt-BR").map((option) => option.code)).toEqual(["US-CA", "US-NC", "US-NY"]);
   });
 
