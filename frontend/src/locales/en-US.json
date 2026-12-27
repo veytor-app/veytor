@@ -4352,6 +4352,172 @@
       "country_code_differs": "The country differs from the stored one. The stored one is kept.",
       "locale_differs": "The language differs from the stored one. The stored one is kept.",
       "stage_differs": "The application is in another stage. It is not moved."
+    },
+    "title": "Import candidates",
+    "description": "Check what the file would do before anything is written.",
+    "loading": "Loading the import",
+    "loadFailed": "This import could not be loaded. Try again.",
+    "retry": "Try again",
+    "fileId": "File ID",
+    "inspecting": "Reading your file",
+    "validating": "Checking every row",
+    "stepper": {
+      "label": "Import steps",
+      "upload": "Upload",
+      "columns": "Map columns",
+      "values": "Map values",
+      "preview": "Preview",
+      "import": "Import"
+    },
+    "upload": {
+      "description": "Upload a CSV or JSON file. Nothing is written until you confirm.",
+      "drop": "Drop your file here",
+      "limits": "CSV or JSON, at most 25 MiB and 50,000 rows.",
+      "choose": "Choose a file",
+      "progress": "Uploading: {{percent}}%",
+      "wrongType": "Choose a .csv or .json file.",
+      "tooLarge": "The file is larger than 25 MiB. Split it into smaller files and upload each one.",
+      "limit": "This unit already has 10 imports in progress. Finish or cancel one, then upload again.",
+      "tooMany": "Too many uploads in a short time. Wait a few minutes, then upload again.",
+      "storageUnavailable": "File storage is not available. Nothing was stored. Try again later.",
+      "outcomeUnknown": "The connection was lost, so the file may have been received. Upload it again; an unused import expires after 14 days.",
+      "failed": "The file could not be uploaded. Try again."
+    },
+    "ended": {
+      "failed": "This file could not be imported",
+      "cancelled": "This import was cancelled",
+      "expired": "This import expired",
+      "description": "The file was deleted. Upload it again to import it.",
+      "again": "Upload another file"
+    },
+    "cancel": {
+      "action": "Cancel import",
+      "title": "Cancel this import?",
+      "description": "The file and its preview are deleted. No candidate was changed.",
+      "keep": "Keep the import",
+      "confirm": "Cancel and delete",
+      "failed": "The import could not be cancelled. Check its status and try again."
+    },
+    "parser": {
+      "title": "How the file is read",
+      "format": "Format",
+      "encoding": "Text encoding",
+      "delimiter": "Delimiter",
+      "comma": "Comma",
+      "semicolon": "Semicolon",
+      "tab": "Tab",
+      "pipe": "Vertical bar",
+      "readAgain": "Read the file again"
+    },
+    "mapping": {
+      "column": "Column",
+      "samples": "Sample values",
+      "target": "Import as",
+      "targetOf": "Import column {{column}} as",
+      "ignore": "Do not import",
+      "suggested": "Suggested",
+      "continue": "Continue to values",
+      "preview": "Preview import",
+      "back": "Back to columns",
+      "conflict": "This import changed in the meantime. Check its status and map it again.",
+      "unknown": "The answer was lost, so the mapping may have been saved. Check the status before trying again.",
+      "failed": "The mapping could not be saved. Try again."
+    },
+    "defaults": {
+      "title": "Values for rows that do not have their own",
+      "unit": "Business unit default",
+      "country": "Default country",
+      "locale": "Default language",
+      "dateFormat": "Date format in the file",
+      "locales": {
+        "en-US": "English (United States)",
+        "pt-BR": "Portuguese (Brazil)"
+      }
+    },
+    "targets": {
+      "full_name": "Full name",
+      "first_name": "First name",
+      "last_name": "Last name",
+      "email": "Email",
+      "phone": "Phone",
+      "linkedin_url": "LinkedIn URL",
+      "tax_id": "Tax ID",
+      "country_code": "Country",
+      "locale": "Language",
+      "last_activity_on": "Last activity date",
+      "job": "Job",
+      "stage": "Stage"
+    },
+    "keys": {
+      "email": "Email",
+      "phone": "Phone",
+      "tax_id": "Tax ID",
+      "linkedin_url": "LinkedIn URL"
+    },
+    "values": {
+      "loading": "Loading the values of your file",
+      "loadFailed": "The values could not be loaded. Try again.",
+      "truncated": "Only the 500 most frequent values are listed. Rows with other values are refused; split the file if you need them.",
+      "jobValue": "Job in the file",
+      "rows": "Rows",
+      "job": "Job in Veytor",
+      "jobOf": "Job for {{value}}",
+      "unset": "Not chosen (rows are refused)",
+      "without": "Import without an application",
+      "notOpen": "not open",
+      "stagesOf": "Stages of",
+      "stageValue": "Stage in the file",
+      "stage": "Stage in Veytor",
+      "stageOf": "Stage for {{value}}"
+    },
+    "tiles": {
+      "create": "New candidates",
+      "merge": "Merged",
+      "applications": "New applications",
+      "keys": "Contact keys added",
+      "skip": "Skipped",
+      "error": "Refused",
+      "noticeEmail": "Privacy notices by email",
+      "noticePhone": "Privacy notices by phone",
+      "noticeNone": "Privacy notices with no route",
+      "keyChange": "Contact change notices"
+    },
+    "preview": {
+      "filter": "Rows by action",
+      "tabs": {
+        "all": "All",
+        "create": "New",
+        "merge": "Merged",
+        "skip": "Skipped",
+        "error": "Refused"
+      },
+      "actions": {
+        "create": "New",
+        "merge": "Merge",
+        "skip": "Skip",
+        "error": "Refused"
+      },
+      "warningsOnly": "Only rows with warnings",
+      "editMapping": "Change mapping",
+      "download": "Download error CSV",
+      "downloadFailed": "The error CSV could not be downloaded. Try again.",
+      "loading": "Loading the rows",
+      "loadFailed": "The rows could not be loaded. Try again.",
+      "empty": "No rows match this filter.",
+      "table": "Preview rows",
+      "columns": {
+        "line": "Line",
+        "name": "Name",
+        "keys": "Contact keys",
+        "action": "Action",
+        "matched": "Matched by",
+        "reasons": "Reasons and warnings"
+      },
+      "openCandidate": "Open candidate"
+    },
+    "skip": {
+      "already_imported": "Already imported. Nothing to do.",
+      "no_change": "This candidate already has everything in this row. Nothing to do."
     }
   }
 }
