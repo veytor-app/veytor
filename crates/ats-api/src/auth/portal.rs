@@ -260,6 +260,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_old_portal_cookie_names_count_alone_and_the_new_ones_win() {
+        type Read = fn(&HeaderMap) -> Option<SessionToken>;
+        for (read, new, old) in [
+            (
+                portal_token as Read,
+                "__Host-veytor_portal",
+                "__Host-talvoro_portal",
+            ),
+            (
+                confirmation_token as Read,
+                "__Host-veytor_confirmation",
+                "__Host-talvoro_confirmation",
+            ),
+        ] {
+            let (current, previous) = (SessionToken::generate(), SessionToken::generate());
+            let sent = |value: String| {
+                let mut headers = HeaderMap::new();
+                headers.append(COOKIE, HeaderValue::from_str(&value).unwrap());
+                read(&headers)
+            };
+            let previous_pair = format!("{old}={}", previous.cookie_value());
+            let current_pair = format!("{new}={}", current.cookie_value());
+            let both = format!("{previous_pair}; {current_pair}");
+            assert_eq!(sent(previous_pair), Some(previous), "{old}");
+            assert_eq!(sent(both), Some(current), "{new}");
+        }
+    }
+
+    #[test]
     fn the_portal_cookie_is_separate_from_the_staff_cookie() {
         let token = SessionToken::generate();
         assert_eq!(

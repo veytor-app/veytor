@@ -255,3 +255,24 @@ async fn complete(
 fn flow_cookie(headers: &HeaderMap) -> Option<FlowCookie> {
     renamed::cookie(headers, FLOW_COOKIE, OLD_FLOW_COOKIE).and_then(FlowCookie::parse)
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::header::COOKIE;
+
+    use super::*;
+
+    #[test]
+    fn the_old_flow_cookie_counts_alone_and_the_new_one_wins() {
+        let (current, previous) = (FlowCookie::generate(), FlowCookie::generate());
+        let sent = |value: String| {
+            let mut headers = HeaderMap::new();
+            headers.append(COOKIE, HeaderValue::from_str(&value).unwrap());
+            flow_cookie(&headers).map(|cookie| cookie.expose().to_owned())
+        };
+        let previous_pair = format!("__Host-talvoro_sso={}", previous.expose());
+        let both = format!("{previous_pair}; __Host-veytor_sso={}", current.expose());
+        assert_eq!(sent(previous_pair).as_deref(), Some(previous.expose()));
+        assert_eq!(sent(both).as_deref(), Some(current.expose()));
+    }
+}

@@ -17,7 +17,7 @@ const ALLOWED: RegExp[] = [
   /\btalvoro_(?!(?:session|portal(?:_org)?|confirmation|sso)\b)[a-z0-9_*{}]*/g,
   /\btalvoro\.(?:organization_id|system_access)\b/g,
   // Versioned hash, HMAC and key-derivation domains.
-  /\btalvoro[.:/-](?:ai-audit|ai-audit-verify|ai-inputs|criteria-digest|embedding-config|fit-criteria|fit-inputs|login-throttle|mcp|mcp-calls|messaging-webhook-secret|offer-link|password-reset|portal-link|rediscovery-query|rescore-evidence|screening-address|screening-key-check|screening-message-id|screening-page|identity|secret|file-download)\b[a-z0-9_.:-]*/g,
+  /\btalvoro[.:/-](?:ai-audit|ai-audit-verify|ai-inputs|criteria-digest|fit-criteria|fit-inputs|login-throttle|mcp|mcp-calls|messaging-webhook-secret|offer-link|password-reset|portal-link|rediscovery-query|rescore-evidence|screening-address|screening-key-check|screening-message-id|screening-page|identity|secret|file-download)\b[a-z0-9_.:-]*/g,
   // Persisted content identifiers.
   /\btalvoro(?:-disc-v1|\.candidate-export)\b/g,
   // Environment variable fallbacks.

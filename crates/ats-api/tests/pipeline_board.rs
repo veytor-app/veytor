@@ -1539,12 +1539,15 @@ async fn live_board_counts_open_bodies_and_returns_retry_after_on_the_sixth() {
 async fn live_board_background_marker_only_suppresses_idle_extension_on_get() {
     use ats_core::auth::SessionSettings;
     use std::time::Duration;
+    const NEW: Option<&str> = Some("x-veytor-background");
+    const OLD: Option<&str> = Some("x-talvoro-background");
     for (method, background, survives, members) in [
-        ("GET", true, false, false),
-        ("GET", true, false, true),
-        ("GET", false, true, true),
-        ("GET", false, true, false),
-        ("POST", true, true, false),
+        ("GET", NEW, false, false),
+        ("GET", NEW, false, true),
+        ("GET", OLD, false, false),
+        ("GET", None, true, true),
+        ("GET", None, true, false),
+        ("POST", NEW, true, false),
     ] {
         let board = Board::new().await;
         board.app.clock.advance(Duration::from_secs(120));
@@ -1570,10 +1573,8 @@ async fn live_board_background_marker_only_suppresses_idle_extension_on_get() {
                 None,
             )
         };
-        if background {
-            request
-                .headers_mut()
-                .insert("x-veytor-background", "1".parse().unwrap());
+        if let Some(name) = background {
+            request.headers_mut().insert(name, "1".parse().unwrap());
         }
         let response = common::send(&board.app.router, request).await;
         assert!(response.status.is_success(), "{}", response.text);
@@ -1585,7 +1586,7 @@ async fn live_board_background_marker_only_suppresses_idle_extension_on_get() {
         assert_eq!(
             me.status,
             if survives { 200 } else { 401 },
-            "{method} background={background}"
+            "{method} background={background:?}"
         );
     }
 }

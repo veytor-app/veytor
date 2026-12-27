@@ -81,7 +81,7 @@ function pipelineSql(organization: string, variables: string[], sql: string) {
         PGUSER: decodeURIComponent(parsed.username),
         PGPASSWORD: decodeURIComponent(parsed.password),
       },
-      input: `BEGIN;\nSET LOCAL veytor.organization_id = :'organization';\n${sql}\nCOMMIT;\n`,
+      input: `BEGIN;\nSET LOCAL talvoro.organization_id = :'organization';\n${sql}\nCOMMIT;\n`,
       encoding: "utf8",
     },
   ).trim();

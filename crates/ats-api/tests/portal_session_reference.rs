@@ -148,6 +148,34 @@ fn assert_conflict(response: &TestResponse, references: &[&str]) {
 }
 
 #[tokio::test]
+async fn the_export_accepts_the_old_reference_header_and_refuses_two_different_ones() {
+    const NEW: &str = "veytor-portal-session-reference";
+    const OLD: &str = "talvoro-portal-session-reference";
+    let app = AuthApp::with_email(Arc::new(RecordingEmailSender::new())).await;
+    let acme = org(&app, "acme").await;
+    let target = candidate(&app, &acme, "target@example.com").await;
+    let (cookie, me) = sign_in(&app, &acme, target).await;
+    let current = reference(&me);
+    let export = |cookie: Option<&str>, headers: &[(&'static str, &str)]| {
+        let mut request =
+            unbound_portal_request("GET", "/v1/portal/export", cookie, None, common::PEER);
+        for (name, value) in headers {
+            request.headers_mut().insert(*name, value.parse().unwrap());
+        }
+        common::send(&app.router, request)
+    };
+
+    for headers in [vec![(OLD, current)], vec![(NEW, current), (OLD, current)]] {
+        let response = export(Some(&cookie), &headers).await;
+        assert_eq!(response.status, 200, "{}", response.text);
+    }
+    for session in [Some(cookie.as_str()), None] {
+        let response = export(session, &[(NEW, current), (OLD, "other")]).await;
+        assert_problem(&response, 400, "malformed-request");
+    }
+}
+
+#[tokio::test]
 async fn every_protected_action_rejects_all_three_genuine_foreign_references_without_effects() {
     let sender = Arc::new(RecordingEmailSender::new());
     let app = AuthApp::with_email(sender.clone()).await;
