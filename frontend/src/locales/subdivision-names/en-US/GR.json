@@ -1,0 +1,22 @@
+{
+  "source": "https://github.com/unicode-org/cldr/tree/release-49-1/common/subdivisions",
+  "version": "Unicode CLDR 49.1",
+  "license": "Unicode-3.0 (https://www.unicode.org/license.txt)",
+  "copyright": "Copyright © 1991-2026 Unicode, Inc.",
+  "names": {
+    "GR-69": "Mount Athos",
+    "GR-A": "East Macedonia and Thrace",
+    "GR-B": "Central Macedonia",
+    "GR-C": "West Macedonia",
+    "GR-D": "Epirus",
+    "GR-E": "Thessaly",
+    "GR-F": "Ionian Islands",
+    "GR-G": "West Greece",
+    "GR-H": "Central Greece",
+    "GR-I": "Attica",
+    "GR-J": "Peloponnese",
+    "GR-K": "North Aegean",
+    "GR-L": "South Aegean",
+    "GR-M": "Crete"
+  }
+}
