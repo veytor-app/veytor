@@ -9,6 +9,7 @@ use crate::candidates::identity::{normalize_email, normalize_linkedin_url};
 use crate::resumes::ParsedProfile;
 use crate::resumes::profile::{Month, last_used};
 
+use super::protected::without_protected_terms;
 use super::skills::profile_skill_keys;
 use super::text::{canonical_text, without, without_numbers};
 
@@ -101,19 +102,26 @@ pub fn profile(parse: &ParsedProfile, source_text: &str, received: Month) -> Pro
             .filter(|language| !language.is_empty()),
     );
 
-    let mut source_text = clean(&source);
+    // The search document leaves out the words a query leaves out, so that no word of another
+    // meaning that stems like one of them finds it (spec §6.2). The skill keys and the embedded
+    // text keep them.
+    let ranked = |fields: &[String]| {
+        fields
+            .iter()
+            .map(|field| without_protected_terms(field))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let employers: Vec<String> = employers.iter().map(|employer| clean(employer)).collect();
+    let mut source_text = without_protected_terms(&clean(&source));
     if let Some((cut, _)) = source_text.char_indices().nth(SOURCE_TEXT_INDEX_CHARS) {
         source_text.truncate(cut);
     }
     ProfileInputs {
         skill_keys: profile_skill_keys(names.iter().map(String::as_str)),
-        skills: names.join("\n"),
-        titles: titles.join("\n"),
-        employers: employers
-            .iter()
-            .map(|employer| clean(employer))
-            .collect::<Vec<_>>()
-            .join("\n"),
+        skills: ranked(&names),
+        titles: ranked(&titles),
+        employers: ranked(&employers),
         source_text,
         embedded: embedded.join("\n"),
     }
@@ -648,6 +656,37 @@ mod tests {
             "Engineer (2019-03 – present)\nJava\nEnglish"
         );
         assert_eq!(inputs.skill_keys, ["java"]);
+    }
+
+    #[test]
+    fn the_search_document_leaves_out_words_for_sex_or_age_and_nothing_else_does() {
+        let inputs = profile(
+            &parse("Male grooming", "Female Nurse", "Young Minds"),
+            "A man who worked in women's health in Le Mans",
+            received(),
+        );
+
+        assert_eq!(inputs.skills, "grooming");
+        assert_eq!(inputs.titles, "Nurse");
+        assert_eq!(inputs.employers, "Minds");
+        assert_eq!(
+            inputs.source_text,
+            "A   who worked in women's health in Le Mans"
+        );
+        assert_eq!(
+            inputs.embedded,
+            "Female Nurse (2019-03 – present)\nMale grooming\nEnglish"
+        );
+        assert_eq!(inputs.skill_keys, ["grooming", "male", "male grooming"]);
+    }
+
+    #[test]
+    fn a_long_resume_is_cut_after_the_words_for_sex_or_age_are_left_out() {
+        let text = format!("{}{}", "male ".repeat(100), "é".repeat(100_050));
+
+        let inputs = profile(&parse("a", "b", "c"), &text, received());
+
+        assert_eq!(inputs.source_text, "é".repeat(SOURCE_TEXT_INDEX_CHARS));
     }
 
     #[test]

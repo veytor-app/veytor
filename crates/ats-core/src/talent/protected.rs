@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::sync::LazyLock;
 
 use crate::country_packs::{PROTECTED_SEARCH_TERMS, RuleCategory};
-use crate::jobs::guardrail::matcher::{PhraseToken, matches_at, phrase_tokens, words};
+use crate::jobs::guardrail::matcher::{PhraseToken, Word, matches_at, phrase_tokens, words};
 
 use super::text::{canonical_text, without_numbers};
 
@@ -62,13 +62,25 @@ static TERMS: LazyLock<Terms> = LazyLock::new(|| {
     terms
 });
 
+#[cfg(test)]
+thread_local! {
+    /// How many times a listed or kept phrase was tried at a word.
+    static COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn tried_at(phrase: &[PhraseToken], words: &[Word], at: usize) -> bool {
+    #[cfg(test)]
+    COMPARISONS.set(COMPARISONS.get() + 1);
+    matches_at(phrase, words, at)
+}
+
 /// The words of `text` that are not ranked by, in order.
 pub fn protected_terms(text: &str) -> Vec<ProtectedTerm> {
     let words = words(text);
     let mut kept = vec![false; words.len()];
     for phrase in &TERMS.kept {
         for at in 0..words.len() {
-            if matches_at(phrase, &words, at) {
+            if tried_at(phrase, &words, at) {
                 kept[at..at + phrase.len()].fill(true);
             }
         }
@@ -79,7 +91,7 @@ pub fn protected_terms(text: &str) -> Vec<ProtectedTerm> {
             let (category, _) = TERMS
                 .listed
                 .iter()
-                .find(|(_, term)| matches_at(term, &words, at))?;
+                .find(|(_, term)| tried_at(term, &words, at))?;
             let word = &words[at];
             Some(ProtectedTerm {
                 pointer: String::new(),
@@ -247,6 +259,7 @@ mod tests {
             "elder care",
             "manned guarding",
             "home care",
+            "engineer Le Mans",
         ] {
             assert!(found(text).is_empty(), "{text}");
             assert_eq!(without_protected_terms(text), text);
@@ -291,6 +304,21 @@ mod tests {
             "---",
         ] {
             assert!(!only_protected_terms(chip), "{chip:?}");
+        }
+    }
+
+    #[test]
+    fn the_work_of_a_long_text_of_listed_words_is_linear() {
+        let phrases = TERMS.kept.len() + TERMS.listed.len();
+        for word in ["male ", "idosas ", "women's ", "le mans "] {
+            let text = word.repeat(100_000 / word.len());
+            let count = words(&text).len();
+            COMPARISONS.set(0);
+
+            without_protected_terms(&text);
+
+            let made = COMPARISONS.get();
+            assert!(made > 0 && made <= count * phrases, "{word}: {made}");
         }
     }
 

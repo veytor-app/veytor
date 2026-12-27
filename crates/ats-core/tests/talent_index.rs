@@ -26,6 +26,7 @@ use ats_core::privacy::consents::ConsentAction;
 use ats_core::privacy::registry::{CandidateRef, CurrentKeys, PROVIDERS};
 use ats_core::repo;
 use ats_core::resumes::hooks::Hooks;
+use ats_core::resumes::profile::Month;
 use ats_core::secret::Secret;
 use ats_core::secrets::{SecretKeys, test_key_entry};
 use ats_core::talent::hnsw::IndexPolicy;
@@ -36,6 +37,7 @@ use ats_core::talent::queue::{
     BACKFILL_QUEUE, BackfillInput, MAINTAIN_QUEUE, MaintainInput, PURGE_QUEUE, PurgeTalentInput,
     REFRESH_QUEUE, RefreshInput,
 };
+use ats_core::talent::sanitize;
 use ats_core::testing::ai_feature::append_consent;
 use ats_core::testing::resumes::RecordingResumeQueue;
 use ats_core::testing::{self, TestDatabase};
@@ -1605,7 +1607,7 @@ async fn a_backfill_batch_of_a_newer_version_is_left_for_a_newer_process() {
         .await;
     take_tasks(&w).await;
     const MARKER: &str = "SELECT count(*) FROM talent_index_state
-         WHERE index_version = 0 AND claimed_version = 2 AND cursor IS NULL
+         WHERE index_version = 0 AND claimed_version = 3 AND cursor IS NULL
            AND backfilled_at IS NULL";
     assert_eq!(w.count(MARKER).await, 1);
     let input = BackfillInput {
@@ -1686,6 +1688,86 @@ async fn older_profiles_and_missing_embeddings_share_one_pace_and_one_limit() {
         due_candidates(&w, REFRESH_QUEUE).await.first(),
         Some(&w.candidate.as_uuid())
     );
+}
+
+/// Whether the search document of a resume with `text` matches `query`, as the text branch of a
+/// search matches it (spec §6.2).
+async fn resume_matches(
+    tx: &mut Transaction<'_, Postgres>,
+    cfg: &str,
+    text: &str,
+    query: &str,
+) -> bool {
+    let parse =
+        serde_json::from_str(r#"{"version":1,"positions":[],"skills":[]}"#).expect("a parse");
+    let received = Month::parse("2026-07").expect("a month");
+    sqlx::query_scalar(
+        "SELECT to_tsvector($1::regconfig, $2) @@ talvoro_or_tsquery($1::regconfig, $3)",
+    )
+    .bind(cfg)
+    .bind(sanitize::profile(&parse, text, received).source_text)
+    .bind(query)
+    .fetch_one(&mut **tx)
+    .await
+    .expect("a match")
+}
+
+#[tokio::test]
+async fn a_word_for_sex_or_age_in_a_resume_is_not_a_text_match_for_a_word_that_stems_like_it() {
+    let w = world().await;
+    let mut tx = w.raw().await;
+    for (cfg, text, query, matches) in [
+        ("portuguese", "Sou um homem organizado", "home care", false),
+        ("portuguese", "Experiência em home care", "home care", true),
+        ("english", "A youthful team player", "youth worker", false),
+        (
+            "english",
+            "Youth worker for a charity",
+            "youth worker",
+            true,
+        ),
+        (
+            "english",
+            "Years spent with the elderly",
+            "elder care",
+            false,
+        ),
+        ("english", "Elder care at night", "elder care", true),
+        ("english", "Nurse in women's health", "women's health", true),
+        ("portuguese", "Saúde da mulher", "saúde da mulher", true),
+    ] {
+        assert_eq!(
+            resume_matches(&mut tx, cfg, text, query).await,
+            matches,
+            "{text:?} for {query:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_version_1_profile_is_backfilled_once_and_no_embedding_is_paid_for_again() {
+    let w = world().await;
+    w.join_pool().await;
+    w.refresh().await;
+    w.finish_backfill().await;
+    w.execute("UPDATE talent_profiles SET index_version = 1, built_from_digest = sha256('v1')")
+        .await;
+    w.execute("UPDATE talent_index_state SET index_version = 1, claimed_version = 1")
+        .await;
+    take_tasks(&w).await;
+
+    assert_eq!(w.jobs.start_backfills().await.expect("start"), 1);
+    w.backfill().await;
+    assert_eq!(w.jobs.start_backfills().await.expect("start"), 0);
+    w.refresh().await;
+
+    assert_eq!(
+        w.count("SELECT count(*) FROM talent_profiles WHERE index_version = 2")
+            .await,
+        1
+    );
+    assert_eq!(w.fake.embed_requests().len(), 1);
+    assert_eq!(w.embeddings().await, 1);
 }
 
 async fn insert_claim(w: &World, candidate: CandidateId, until: Timestamp) {

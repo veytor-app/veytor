@@ -253,6 +253,10 @@ not own `talent_profile_embeddings`. A single-role install, whose one role owns 
 
 ### Upgrade notes
 
+The first start of the release that leaves words for sex or age out of the talent search rebuilds
+the search documents of every organization in the background. Searches answer during the rebuild,
+and a profile whose embedded text is unchanged makes no embedding call.
+
 The pipeline migration backfills default stages while the application fleet is stopped.
 
 The candidate search key migration adds the stored column `candidates.search_key`, a folded copy

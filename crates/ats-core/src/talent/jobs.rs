@@ -40,7 +40,7 @@ use super::{LocationSource, TextConfig};
 
 /// The version of the profile's weights, configuration, sanitizing and skill keys. Raising it
 /// backfills every organization.
-pub const INDEX_VERSION: i16 = 1;
+pub const INDEX_VERSION: i16 = 2;
 /// The refreshes of one candidate that may discard their result before the chain ends and leaves
 /// the candidate to the repair sweep.
 const MAX_DISCARDS: u8 = 3;
