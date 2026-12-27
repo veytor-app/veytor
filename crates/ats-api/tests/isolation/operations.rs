@@ -535,6 +535,42 @@ fn pipeline_plans(
             None,
             UnitPermission::CandidatesManage,
         ),
+        ("post", "/v1/business-units/{business_unit_id}/imports") => (
+            "POST",
+            "/imports".to_owned(),
+            None,
+            UnitPermission::ImportsManage,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/imports") => (
+            "GET",
+            "/imports".to_owned(),
+            None,
+            UnitPermission::ImportsManage,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/imports/{import_id}") => (
+            "GET",
+            "/imports/00000000-0000-0000-0000-000000000000".to_owned(),
+            None,
+            UnitPermission::ImportsManage,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/imports/{import_id}/values") => (
+            "GET",
+            "/imports/00000000-0000-0000-0000-000000000000/values?column=0".to_owned(),
+            None,
+            UnitPermission::ImportsManage,
+        ),
+        ("put", "/v1/business-units/{business_unit_id}/imports/{import_id}/mapping") => (
+            "PUT",
+            "/imports/00000000-0000-0000-0000-000000000000/mapping".to_owned(),
+            Some(json!({ "expected_mapping_revision": 0, "mapping": { "fields": {} } })),
+            UnitPermission::ImportsManage,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/imports/{import_id}/cancel") => (
+            "POST",
+            "/imports/00000000-0000-0000-0000-000000000000/cancel".to_owned(),
+            None,
+            UnitPermission::ImportsManage,
+        ),
         (
             "put",
             "/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document",

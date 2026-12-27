@@ -11,6 +11,7 @@ use ats_core::imports::jobs::{self, INSPECT_QUEUE, ImportJob};
 use ats_core::storage::{
     ConfiguredStore, DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore, ObjectStore,
 };
+use ats_core::testing::snapshot;
 use axum::Router;
 use axum::body::Body;
 use axum::http::Request;
@@ -133,13 +134,6 @@ impl World {
                 .unwrap();
         }
     }
-
-    async fn column_of_text(&self, query: &'static str) -> Vec<String> {
-        sqlx::query_scalar(query)
-            .fetch_all(&self.app.pool)
-            .await
-            .unwrap()
-    }
 }
 
 fn mapping(revision: i64, mapping: Value) -> Value {
@@ -156,7 +150,7 @@ async fn an_upload_is_inspected_mapped_and_cancelled() {
     assert_eq!(w.batch(&id).await["status"], "inspecting");
     let early = w.call("GET", &format!("/{id}/values?column=2"), None).await;
     early.assert_problem(
-        "import-state-conflict",
+        "urn:talvoro:problem:import-state-conflict",
         "Import State Conflict",
         409,
         &format!("{}/{id}/values", w.base),
@@ -240,19 +234,20 @@ async fn an_upload_is_inspected_mapped_and_cancelled() {
     assert_eq!(gone.status, 410, "{}", gone.text);
     let again = w.call("POST", &format!("/{id}/cancel"), None).await;
     assert_eq!(again.status, 409, "{}", again.text);
-    let deletions = w
-        .column_of_text("SELECT object_key FROM object_deletions")
-        .await;
+    let deletions = snapshot(&w.app.pool, "object_deletions").await;
     assert_eq!(deletions.len(), 1);
     assert!(deletions[0].contains("/imports/"));
 
     // No file content in logs, audit rows or job payloads.
-    let payloads = w
-        .column_of_text("SELECT input::text FROM underway.task")
-        .await;
-    let audit = w
-        .column_of_text("SELECT to_jsonb(a)::text FROM audit_logs a")
-        .await;
+    let payloads: Vec<String> = w
+        .tasks(INSPECT_QUEUE)
+        .await
+        .into_iter()
+        .chain(w.tasks(jobs::DRY_RUN_QUEUE).await)
+        .map(|input| input.to_string())
+        .collect();
+    assert!(!payloads.is_empty());
+    let audit = snapshot(&w.app.pool, "audit_logs").await;
     for text in payloads.iter().chain(&audit).chain([&logs.contents()]) {
         assert!(!text.to_lowercase().contains("canary"), "{text}");
     }
@@ -337,4 +332,40 @@ async fn the_sweep_fails_a_lost_job_and_expires_a_due_batch() {
     let batch = w.batch(&waiting).await;
     assert_eq!(batch["status"], "expired");
     assert!(batch["columns"].is_null());
+}
+
+#[tokio::test]
+async fn another_organization_or_unit_finds_no_import() {
+    let w = World::new().await;
+    let id = w.uploaded(FILE.as_bytes()).await;
+    w.inspect().await;
+    let other = w
+        .app
+        .bootstrap(
+            "globex",
+            "owner@globex.test",
+            "correct horse battery staple",
+        )
+        .await;
+    let theirs = session_for(&w.app.pool, other.organization_id, other.owner_id).await;
+    let unit = other.business_unit_id.as_uuid();
+    let units = [
+        (w.base.clone(), &theirs, 404),
+        (format!("/v1/business-units/{unit}/imports"), &theirs, 404),
+        (format!("/v1/business-units/{unit}/imports"), &w.owner, 404),
+    ];
+    let put = mapping(0, json!({ "fields": { "full_name": 0, "email": 1 } }));
+    for (base, token, status) in units {
+        for (method, path, body) in [
+            ("GET", "", None),
+            ("GET", "/values?column=0", None),
+            ("PUT", "/mapping", Some(put.clone())),
+            ("POST", "/cancel", None),
+        ] {
+            let uri = format!("{base}/{id}{path}");
+            let response = call(&w.router, method, &uri, token, body).await;
+            assert_eq!(response.status, status, "{method} {uri}: {}", response.text);
+        }
+    }
+    assert_eq!(w.batch(&id).await["status"], "needs_mapping");
 }

@@ -1121,10 +1121,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The unit's imports, newest first. */
+        /** List the imports of a business unit, newest first. */
         get: operations["listImports"];
         put?: never;
-        /** Upload a file to import. */
+        /**
+         * Upload a file to import.
+         * @description The whole file is checked before an import exists.
+         */
         post: operations["createImport"];
         delete?: never;
         options?: never;
@@ -1139,7 +1142,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One import. */
+        /** Read an import. */
         get: operations["getImport"];
         put?: never;
         post?: never;
@@ -1158,7 +1161,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Cancel an import, or stop it while it commits. */
+        /**
+         * Cancel an import, or stop one that is committing.
+         * @description Cancelling deletes the file content.
+         */
         post: operations["cancelImport"];
         delete?: never;
         options?: never;
@@ -1208,7 +1214,11 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Store the mapping and compute a preview. */
+        /**
+         * Map the file's columns and values.
+         * @description Changing the format, encoding or delimiter reads the file again. Any other mapping starts the
+         *     dry run.
+         */
         put: operations["putImportMapping"];
         post?: never;
         delete?: never;
@@ -1224,7 +1234,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The rows of the preview, by line, with what the commit did. */
+        /**
+         * Upload a file to import.
+         *     The unit's imports, newest first.
+         *     One import.
+         *     The distinct values of a column, to map jobs and stages.
+         *     Store the mapping and compute a preview.
+         *     Cancel an import, or stop it while it commits.
+         *     The rows of the preview, by line, with what the commit did.
+         */
         get: operations["listImportRows"];
         put?: never;
         post?: never;
@@ -1241,7 +1259,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The distinct values of a column, to map jobs and stages. */
+        /** The distinct values of a column, most frequent first. */
         get: operations["getImportColumnValues"];
         put?: never;
         post?: never;
