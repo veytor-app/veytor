@@ -51,8 +51,9 @@ struct Request {
     shown_body: Option<Value>,
     without_origin: bool,
     portal_session_reference: Option<String>,
-    /// The token of an offer link, never shown.
+    /// The token of a screening page link, never shown.
     screening_token: Option<String>,
+    /// The token of an offer link, never shown.
     offer_token: Option<String>,
 }
 

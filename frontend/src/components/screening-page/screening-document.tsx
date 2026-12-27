@@ -70,6 +70,7 @@ export function ScreeningDocument({ screening }: { screening: CurrentScreening }
               {t("screeningPage.withdraw.contact")}{" "}
               <a
                 href={`mailto:${screening.privacy_contact_email}`}
+                data-testid="screening-privacy-contact-link"
                 className="focus-visible:ring-ring/50 rounded-sm underline underline-offset-4 outline-hidden focus-visible:ring-[3px]"
                 {...USER_CONTENT}
               >

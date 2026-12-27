@@ -4012,7 +4012,7 @@
       "granted": "You allowed AI to transcribe and score your answers.",
       "declined": "You chose that only people review your answers.",
       "unverified": "Only people review your answers, because your number is not verified for AI review.",
-      "pending": "No choice is recorded yet. Reply 1 or 2 in the chat.",
+      "pending": "No choice is recorded yet. In the chat, tap button 1 or 2 under the message that asks for your choice.",
       "none": "No choice was recorded.",
       "peopleReview": "In this version, people review the answers. AI does not transcribe or score them."
     },
