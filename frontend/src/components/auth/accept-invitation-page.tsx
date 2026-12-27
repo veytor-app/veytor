@@ -51,7 +51,10 @@ export function AcceptInvitationPage() {
     refetchOnWindowFocus: false,
   });
 
-  if (!token || (lookup.isError && isInvalidLink(lookup.error))) {
+  if (!token) {
+    return <InvalidLinkCard kind="invitation" missing />;
+  }
+  if (lookup.isError && isInvalidLink(lookup.error)) {
     return <InvalidLinkCard kind="invitation" />;
   }
   if (lookup.isError) {

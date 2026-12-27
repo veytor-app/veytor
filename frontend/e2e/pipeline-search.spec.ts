@@ -155,7 +155,11 @@ test("recruiters search and filter a board, share the view, and clear it in one 
   }
 });
 
-test("hides the search field for a viewer who cannot search and keeps the filters", async ({ app, page, account }) => {
+test("hides the search field for a viewer who cannot search and keeps the filters", async ({
+  app,
+  page,
+  account,
+}, info) => {
   test.setTimeout(120_000);
   const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
   try {
@@ -187,15 +191,20 @@ test("hides the search field for a viewer who cannot search and keeps the filter
     await expect(page.getByTestId("pipeline-board")).toBeVisible();
     await expect(page.getByTestId("pipeline-search")).toHaveCount(0);
     await expect(page).not.toHaveURL(/q=/);
+    const refused = page.getByTestId("pipeline-search-unavailable");
+    await expect(refused).toHaveText(app.t("pipeline.search.unavailable"));
+    await page.screenshot({ path: info.outputPath("search-unavailable.png") });
     await expect(page.getByTestId("pipeline-filter-entered")).toBeVisible();
     await expect(page.getByTestId("pipeline-filter-scorecards")).toBeVisible();
     await choose(page, "pipeline-filter-scorecards", "pipeline-filter-scorecards-none");
     await expect(page).toHaveURL(/scorecards=none/);
+    await expect(refused).toHaveText(app.t("pipeline.search.unavailableFiltered"));
     // The refusal belongs to the page load, not to the browser tab: a viewer who may search gets the field back.
     await page.unrouteAll({ behavior: "ignoreErrors" });
     await page.reload();
     await expect(page.getByTestId("pipeline-board")).toBeVisible();
     await expect(page.getByTestId("pipeline-search")).toBeVisible();
+    await expect(refused).toHaveCount(0);
   } finally {
     await owner.dispose();
   }

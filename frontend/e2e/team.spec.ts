@@ -237,6 +237,18 @@ test.describe("Team page", () => {
       await app.expectGlobalCriteria("auth.acceptInvitation.title", { apiRequests: calls });
       await screenshot(page, `accept-invitation-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
 
+      // A reload has no token: it is stored nowhere, and the page says to open the link again.
+      await page.reload();
+      await expect(page.getByTestId("invalid-link")).toHaveText(app.t("auth.missingLink.message"));
+      expect(await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]))).not.toContain(
+        token,
+      );
+      await screenshot(page, `invitation-missing-link-${testInfo.project.name}.png`, (name) =>
+        testInfo.outputPath(name),
+      );
+      await page.goto(link.toString());
+      await expect(page.getByTestId("invitation-email")).toHaveText(email);
+
       // A password the API refuses is caught in the browser first.
       await page.getByTestId("field-display-name").fill(displayName);
       await page.getByTestId("field-password").fill("too short");
@@ -602,8 +614,9 @@ test.describe("Password reset", () => {
     // No token: the page says so at once and asks the API nothing.
     await app.open("/auth/accept-invitation", { layout: "auth" });
     await expect(page.getByTestId("page-auth-invalid-link").getByRole("heading", { level: 1 })).toHaveText(
-      app.t("auth.invalidLink.invitationTitle"),
+      app.t("auth.missingLink.invitationTitle"),
     );
+    await expect(page.getByTestId("invalid-link")).toHaveText(app.t("auth.missingLink.message"));
     await app.expectGlobalCriteria("auth.acceptInvitation.title");
     await page.getByTestId("auth-link-sign-in").click();
     await expect(page).toHaveURL("/auth/sign-in");
@@ -621,7 +634,9 @@ test.describe("Password reset", () => {
     // A reset page without a token offers a new link.
     await page.goto("/auth/reset-password");
     const invalid = page.getByTestId("page-auth-invalid-link");
-    await expect(invalid.getByRole("heading", { level: 1 })).toHaveText(app.t("auth.invalidLink.resetTitle"));
+    await expect(invalid.getByRole("heading", { level: 1 })).toHaveText(app.t("auth.missingLink.resetTitle"));
+    await expect(page.getByTestId("invalid-link")).toHaveText(app.t("auth.missingLink.message"));
+    await page.screenshot({ path: test.info().outputPath("reset-password-missing-link.png") });
     await invalid.getByTestId("auth-link-forgot-password").click();
     await expect(page).toHaveURL("/auth/forgot-password");
     await app.expectGlobalCriteria("auth.forgotPassword.title", { apiRequests: [lookupUrl] });

@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useBlocker } from "@tanstack/react-router";
 
 import { Monitor, Smartphone } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -101,6 +102,14 @@ function Builder({
   // The revision that unsaved edits started from. It outlives a newer revision made elsewhere.
   const [editedRevision, setEditedRevision] = useState<CareerRevision | null>(null);
   const unsaved = editedRevision !== null;
+  // Leaving would drop them. A change of session is not a choice to leave: it goes on without a question.
+  const [openedBy] = useState(getIdentityEpoch);
+  const mayLose = () => unsaved && openedBy === getIdentityEpoch();
+  const leaving = useBlocker({
+    shouldBlockFn: ({ current, next }) => mayLose() && current.pathname !== next.pathname,
+    enableBeforeUnload: mayLose,
+    withResolver: true,
+  });
   const revision = useQuery({
     ...careerRevision(unitId, settings.latest_revision_id ?? ""),
     enabled: !!settings.latest_revision_id,
@@ -411,6 +420,20 @@ function Builder({
           </ul>
         )}
       </section>
+      <Dialog open={leaving.status === "blocked"} onOpenChange={(open) => !open && leaving.reset?.()}>
+        <DialogContent className="top-1/2 -translate-y-1/2 p-5" data-testid="career-leave">
+          <DialogTitle>{t("jobs.careerSite.leave.title")}</DialogTitle>
+          <DialogDescription>{t("jobs.careerSite.leave.description")}</DialogDescription>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="outline" onClick={() => leaving.reset?.()} data-testid="career-leave-stay">
+              {t("jobs.careerSite.leave.stay")}
+            </Button>
+            <Button variant="destructive" onClick={() => leaving.proceed?.()} data-testid="career-leave-confirm">
+              {t("jobs.careerSite.leave.confirm")}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
       <Dialog
         open={!!target}
         onOpenChange={(open) => {

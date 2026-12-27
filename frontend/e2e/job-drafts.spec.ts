@@ -183,7 +183,7 @@ test.describe("Job drafts", () => {
         // AC 1: the empty state, the status filter, and New job for `jobs.manage`.
         const empty = page.getByTestId("empty-state");
         await expect(empty.getByRole("heading")).toHaveText(app.t("jobs.empty.title"));
-        await expect(empty).toContainText(app.t("jobs.empty.description"));
+        await expect(empty).toContainText(app.t("jobs.empty.descriptionManage"));
         await expect(page.getByTestId("jobs-status-filter")).toHaveText(app.t("jobs.filter.all"));
         await expect(page.getByTestId("job-create")).toHaveText(app.t("jobs.newJob"));
         await app.expectGlobalCriteria("nav.jobs", { apiRequests: calls.list() });

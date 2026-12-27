@@ -87,6 +87,43 @@ test("a generated career site becomes public only when published, and can be rol
     await page.getByTestId("career-publish").click();
     await page.getByTestId("career-confirm-publish").click();
     await expect(page.getByTestId("career-publish")).toBeDisabled();
+    await test.step("leaving asks first, and only while manual edits are unsaved", async () => {
+      // The browser asks on a reload or a close exactly when the page cancels this event.
+      const asksOnClose = () =>
+        page.evaluate(() => {
+          const event = new Event("beforeunload", { cancelable: true });
+          window.dispatchEvent(event);
+          return event.defaultPrevented;
+        });
+      const dialog = page.getByTestId("career-leave");
+      const color = page.getByTestId("career-brand-color");
+      const edit = async () => {
+        await page.getByTestId("career-edit-document").click();
+        await color.fill("#123456");
+      };
+      const leave = () => page.getByTestId("nav-jobs").click();
+      // After the save above there is nothing to lose.
+      expect(await asksOnClose()).toBe(false);
+      await edit();
+      expect(await asksOnClose()).toBe(true);
+      await leave();
+      await expect(dialog).toContainText(app.t("jobs.careerSite.leave.description"));
+      await page.screenshot({ path: testInfo.outputPath("leave-unsaved.png") });
+      await page.getByTestId("career-leave-stay").click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page).toHaveURL("/settings/career-site");
+      await expect(color).toHaveValue("#123456");
+      await page.getByTestId("career-discard").click();
+      expect(await asksOnClose()).toBe(false);
+      await leave();
+      await expect(page).toHaveURL("/jobs");
+      await app.open("/settings/career-site");
+      await edit();
+      await leave();
+      await page.getByTestId("career-leave-confirm").click();
+      await expect(page).toHaveURL("/jobs");
+      await app.open("/settings/career-site");
+    });
     await visitor.addInitScript(
       ({ locale, theme }) => {
         localStorage.setItem("veytor.locale", locale);

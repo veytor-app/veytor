@@ -101,12 +101,13 @@ async function expectRouteShell(app: AppDriver, route: RouteCase): Promise<void>
   await expect(root.getByRole("heading", { level: 1 })).toHaveText(app.t(route.headingKey));
   if (route.key === "pipeline") {
     await expect(root.getByTestId("pipeline-no-jobs")).toHaveText(app.t("pipeline.noJobs"));
+    await expect(root.getByTestId("pipeline-no-jobs-action")).toHaveText(app.t("pipeline.noJobsAction"));
   } else {
     const emptyState = root.getByTestId("empty-state");
     await expect(emptyState).toHaveCount(1);
     await expect(emptyState.locator("svg")).toBeVisible();
     await expect(emptyState.getByRole("heading")).toHaveText(app.t(`${route.emptyPrefix}.empty.title`));
-    await expect(emptyState.getByText(app.t(`${route.emptyPrefix}.empty.description`))).toBeVisible();
+    await expect(emptyState.getByText(app.t(`${route.emptyPrefix}.empty.descriptionManage`))).toBeVisible();
   }
 
   await expect(page.getByTestId("breadcrumb")).toHaveText(

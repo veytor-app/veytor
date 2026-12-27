@@ -20,7 +20,7 @@ import { offerErrorKey, offerErrorWait } from "@/lib/offers/errors";
 
 import { OfferActions, type ReadTerms } from "./offer-actions";
 import { OfferDeliveries } from "./offer-delivery";
-import { LetterText, OfferStatusBadge, useFormatAmount, useFormatDay } from "./offer-display";
+import { LetterText, OfferDeadline, OfferStatusBadge, useFormatAmount, useFormatDay } from "./offer-display";
 
 /** The application drawer's Offer section (spec S5 item 1). */
 export function OfferSection({ unit, job, applicationId }: { unit: string; job: string; applicationId: string }) {
@@ -219,6 +219,7 @@ function OfferSummary({
           {t("offers.revision", { revision: offer.revision })}
         </span>
       </div>
+      <OfferDeadline offer={offer} />
       {offer.answer ? <AnswerRecord answer={offer.answer} /> : null}
       <dl className="bg-card divide-y shadow-card rounded-xl border">
         <Term

@@ -573,5 +573,8 @@ test("a job action whose answer is lost is unconfirmed, never failed, and offlin
     await page.getByTestId("job-unpublish").click();
     await expect(error).toHaveText(unconfirmed);
     await expect(status).toHaveText(app.t("jobs.statuses.draft"));
+
+    // Another action was never sent: the lost answer of the unpublish says nothing about it.
+    await actOffline(page, () => page.getByTestId("job-submit").click(), error, app.t("errors.notSent"));
   });
 });

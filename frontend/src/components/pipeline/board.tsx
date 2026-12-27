@@ -450,6 +450,14 @@ function UnitBoard({
         />
       </div>
       <IntakeDrops unit={unit} job={job} />
+      {/* Always in the DOM, so screen readers announce the message when it appears. */}
+      <div role="status">
+        {searchBlocked ? (
+          <p className="bg-warning-subtle mb-4 rounded-md border p-3 text-sm" data-testid="pipeline-search-unavailable">
+            {t(filtered ? "pipeline.search.unavailableFiltered" : "pipeline.search.unavailable")}
+          </p>
+        ) : null}
+      </div>
       <FilterBar view={effectiveView} stages={stages} canSearch={!searchBlocked} change={(next) => changeView(next)} />
       {selected.size > 0 && canMove && (
         <div className="bg-card mb-3 flex flex-wrap items-center gap-2 shadow-card rounded-xl border p-2">
