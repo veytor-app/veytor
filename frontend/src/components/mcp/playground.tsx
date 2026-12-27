@@ -37,6 +37,7 @@ import { assertOnline, isNotSent } from "@/lib/not-sent";
 
 import { ConfirmAction, type ConfirmRequest } from "./confirm-action";
 import { ErrorText, Section } from "./shared";
+import { ToolDoc } from "./tool-doc";
 import { ToolForm } from "./tool-form";
 import { CODE_CLASSES, CodeBlock, USER_CONTENT } from "./user-content";
 
@@ -106,8 +107,8 @@ function ToolButton({ tool, selected, onSelect }: { tool: McpTool; selected: boo
       <span className="font-mono text-xs font-medium break-all" {...USER_CONTENT}>
         {tool.title ?? tool.name}
       </span>
-      <span className="text-muted-foreground text-xs" {...USER_CONTENT}>
-        {tool.description}
+      <span className="text-muted-foreground text-xs">
+        {tool.description ? <ToolDoc tool={tool.name} fallback={tool.description} /> : null}
       </span>
       <Badge variant={readOnly ? "outline" : "secondary"} className="font-normal">
         {t(readOnly ? "settings.mcp.playground.readOnly" : "settings.mcp.playground.writes")}
@@ -264,6 +265,7 @@ function ToolRunner({ tool }: { tool: McpTool }) {
       {raw === null ? (
         variant ? (
           <ToolForm
+            tool={tool.name}
             variant={variant}
             values={values}
             onChange={(name, value) => setValues((current) => ({ ...current, [name]: value }))}

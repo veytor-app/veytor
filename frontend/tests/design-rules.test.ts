@@ -235,6 +235,7 @@ const USER_CONTENT_FILES = [
   "src/components/mcp/decisions-section.tsx",
   "src/components/mcp/keys-section.tsx",
   "src/components/mcp/playground.tsx",
+  "src/components/mcp/tool-doc.tsx",
   "src/components/mcp/tool-form.tsx",
   "src/components/mcp/user-content.tsx",
   "src/components/mcp/webhook-deliveries.tsx",

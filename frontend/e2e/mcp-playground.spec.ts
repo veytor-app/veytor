@@ -97,6 +97,11 @@ test("a recruiter creates an MCP key and runs the job tools in the playground", 
 
     await test.step("a read-only tool runs without confirmation", async () => {
       await page.getByTestId("mcp-tool-ats_list_open_jobs").click();
+      const docs = "settings.mcp.playground.toolDocs.ats_list_open_jobs";
+      await expect(page.getByTestId("mcp-tool-ats_list_open_jobs")).toContainText(app.t(`${docs}.description`));
+      await expect(page.getByTestId("mcp-arg-limit").and(page.locator("input"))).toHaveAccessibleDescription(
+        app.t(`${docs}.args.limit`),
+      );
       await runTool(app, false);
       await expect(page.getByTestId("mcp-result")).toContainText("Pipeline test role");
       await expect(page.getByTestId("mcp-rpc-request")).toContainText("tools/call");

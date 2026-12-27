@@ -199,6 +199,13 @@ test.describe("AI provider settings", () => {
       await expect(page.getByTestId("field-provider")).toHaveText(app.t("settings.ai.providers.openai-compatible"));
       await expectKeyRequired(app, true);
       await app.expectGlobalCriteria("nav.settingsAi", { apiRequests: [url] });
+      const embedding = page.getByTestId("field-embedding-model");
+      await page.getByTestId("field-provider").click();
+      await page.getByTestId("provider-option-anthropic").click();
+      await expect(embedding).toHaveAccessibleDescription(app.t("settings.ai.form.embeddingModelHintAnthropic"));
+      await page.getByTestId("field-provider").click();
+      await page.getByTestId("provider-option-openai-compatible").click();
+      await expect(embedding).toHaveAccessibleDescription(app.t("settings.ai.form.embeddingModelHint"));
       await screenshot(page, `ai-settings-empty-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
 
       // A provider that needs a key cannot be saved without one; the page says so on the key field.

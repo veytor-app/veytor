@@ -371,7 +371,11 @@ function AiSettingsForm({
           <FieldShell
             testId="embedding-model"
             label={t("settings.ai.form.embeddingModel")}
-            hint={t("settings.ai.form.embeddingModelHint")}
+            hint={t(
+              provider === "anthropic"
+                ? "settings.ai.form.embeddingModelHintAnthropic"
+                : "settings.ai.form.embeddingModelHint",
+            )}
             error={errorText(errors.embedding_model?.message)}
           >
             {(control) => (

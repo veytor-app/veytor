@@ -320,6 +320,8 @@ test("a variant change keeps the raw arguments", async ({ app, page }) => {
     await variant.click();
     await page.getByRole("option", { name: gate }).click();
   };
+  // A tool the page has no translation of shows the server's text.
+  await expect(page.getByTestId(`mcp-tool-${GATED_TOOL.name}`)).toContainText(GATED_TOOL.description);
   await page.getByTestId("mcp-raw-toggle").click();
 
   await test.step("the gate changes and every other member stays", async () => {

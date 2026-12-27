@@ -2277,7 +2277,8 @@
         "baseUrlPlaceholder": "Provider default",
         "model": "Model",
         "embeddingModel": "Embedding model",
-        "embeddingModelHint": "Optional. Leave empty if your organization does not use embeddings.",
+        "embeddingModelHint": "Optional. Without an embedding model, applications get no match score and talent search does not rank by meaning.",
+        "embeddingModelHintAnthropic": "Anthropic offers no embeddings, so this field has no effect: applications get no match score and talent search does not rank by meaning.",
         "apiKey": "API key (optional)",
         "apiKeyRequired": "API key",
         "apiKeyHintRequired": "Required for this provider. The key is write-only: it is stored encrypted and never shown again.",
@@ -2590,6 +2591,71 @@
           "not-found": "Not found",
           "conflict": "Conflicts with the current state",
           "rate-limited": "Too many requests"
+        },
+        "toolDocs": {
+          "ats_list_open_jobs": {
+            "description": "List open jobs, latest opened first.",
+            "args": {
+              "business_unit_id": "Only the jobs of this business unit. Without it, every unit where you may read jobs.",
+              "cursor": "The `next_cursor` of the previous page.",
+              "limit": "1 to 50. Default 20."
+            }
+          },
+          "ats_create_job_draft": {
+            "description": "Create a draft job in a business unit. Only `title` and `business_unit_id` are required. A draft is not published: a person submits and approves it.",
+            "args": {
+              "autopilot_mode": "Only `off` exists.",
+              "business_unit_id": "The business unit that gets the job.",
+              "contract_type": "A contract type ID of the pack of `location_country_code`.",
+              "currency": "ISO 4217. Default: the business unit's currency.",
+              "department": "1 to 80 characters after trimming.",
+              "description": "Plain text, at most 20,000 characters.",
+              "knockout_questions": "At most 10.",
+              "language": "Default `en-US`.",
+              "location_city": "1 to 120 characters after trimming.",
+              "location_country_code": "ISO 3166-1 alpha-2, uppercase. Default: the business unit's country.",
+              "location_postal_code": "A postal code of `location_country_code`, stored in its pack's form.",
+              "location_subdivision_code": "ISO 3166-2, a subdivision of `location_country_code`, such as `US-CO`.",
+              "openings": "1 to 100 openings. Default: one opening without a target start date.",
+              "requirements_json": "The job's weighted criteria: 0 to 20 while a draft.",
+              "salary_min_cents": "Minor units of `currency`. Both bounds or neither; `0 ≤ min ≤ max ≤ 100000000000`.",
+              "salary_period": "Required with a salary, and only with one.",
+              "scorecard_template": "The scorecard template: at most 20 attributes.",
+              "title": "1 to 200 characters after trimming.",
+              "workplace_type": "Default `onsite`."
+            }
+          },
+          "ats_search_talent_pool": {
+            "description": "Search the candidates of a business unit who agreed to be in its talent pool. Give a text, a filter, or both. Each candidate returned is recorded in the audit trail.",
+            "args": {
+              "business_unit_id": "The business unit to search.",
+              "cursor": "The `next_cursor` of the previous page.",
+              "limit": "1 to 50. Default 25.",
+              "semantic_text": "What to look for, in words: at most 500 characters."
+            }
+          },
+          "ats_submit_human_gate_decision": {
+            "description": "Propose the decision on a job that waits for approval. It decides nothing: the person you act for confirms the proposal in Veytor within one hour.",
+            "args": {
+              "approval_id": "The pending approval, as `pending_approval.id` of the job names it.",
+              "business_unit_id": "The business unit of the job.",
+              "comment": "Required for `reject`: at most 1,000 characters."
+            }
+          },
+          "ats_get_candidate_dossier": {
+            "description": "Read a candidate's record and applications. The read is recorded in the audit trail.",
+            "args": {
+              "business_unit_id": "The business unit of the candidate."
+            }
+          },
+          "ats_move_application_stage": {
+            "description": "Move an application to another stage of its job. The move runs the automations of the destination stage, which can email the candidate without another confirmation. A move into or out of a rejecting or hiring stage is refused: a person does that in Veytor.",
+            "args": {
+              "application_id": "The application to move.",
+              "business_unit_id": "The business unit of the application.",
+              "expected_revision": "The application's `revision` as the caller read it."
+            }
+          }
         }
       },
       "decisions": {

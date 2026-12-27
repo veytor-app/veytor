@@ -7,16 +7,19 @@ import { Textarea } from "@/components/ui/textarea";
 import { useMe } from "@/lib/access";
 import type { ToolField, ToolVariant } from "@/lib/mcp";
 
+import { ToolDoc } from "./tool-doc";
 import { USER_CONTENT } from "./user-content";
 
 /** Radix refuses an empty item value, so "not set" has a value of its own. */
 const UNSET = "__unset__";
 
 export function ToolForm({
+  tool,
   variant,
   values,
   onChange,
 }: {
+  tool: string;
   variant: ToolVariant;
   values: Readonly<Record<string, string>>;
   onChange: (name: string, value: string) => void;
@@ -27,17 +30,19 @@ export function ToolForm({
       data-testid="mcp-tool-form"
     >
       {variant.fields.map((field) => (
-        <Field key={field.name} field={field} value={values[field.name] ?? ""} onChange={onChange} />
+        <Field key={field.name} tool={tool} field={field} value={values[field.name] ?? ""} onChange={onChange} />
       ))}
     </div>
   );
 }
 
 function Field({
+  tool,
   field,
   value,
   onChange,
 }: {
+  tool: string;
   field: ToolField;
   value: string;
   onChange: (name: string, value: string) => void;
@@ -45,7 +50,7 @@ function Field({
   const { t } = useTranslation();
   const me = useMe();
   const testId = `mcp-arg-${field.name}`;
-  // Argument names and descriptions are the tool's own, from `tools/list`, not app copy.
+  // Argument names are the tool's own, from `tools/list`, not app copy.
   const label = (
     <>
       <span {...USER_CONTENT}>{field.name}</span>
@@ -58,7 +63,7 @@ function Field({
     field.kind === "strings" || field.description ? (
       <>
         {field.kind === "strings" ? `${t("settings.mcp.playground.onePerLine")} ` : null}
-        {field.description ? <span {...USER_CONTENT}>{field.description}</span> : null}
+        {field.description ? <ToolDoc tool={tool} argument={field.name} fallback={field.description} /> : null}
       </>
     ) : undefined;
 

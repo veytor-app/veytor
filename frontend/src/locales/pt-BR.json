@@ -2277,7 +2277,8 @@
         "baseUrlPlaceholder": "Padrão do provedor",
         "model": "Modelo",
         "embeddingModel": "Modelo de embeddings",
-        "embeddingModelHint": "Opcional. Deixe em branco se a sua organização não usa embeddings.",
+        "embeddingModelHint": "Opcional. Sem um modelo de embeddings, as candidaturas não recebem nota de aderência e a busca de talentos não ordena por significado.",
+        "embeddingModelHintAnthropic": "A Anthropic não oferece embeddings, portanto este campo não tem efeito: as candidaturas não recebem nota de aderência e a busca de talentos não ordena por significado.",
         "apiKey": "Chave de API (opcional)",
         "apiKeyRequired": "Chave de API",
         "apiKeyHintRequired": "Obrigatória para este provedor. A chave é somente de escrita: é armazenada criptografada e nunca é exibida de novo.",
@@ -2590,6 +2591,71 @@
           "not-found": "Não encontrado",
           "conflict": "Conflito com o estado atual",
           "rate-limited": "Muitas solicitações"
+        },
+        "toolDocs": {
+          "ats_list_open_jobs": {
+            "description": "Lista as vagas abertas, da abertura mais recente para a mais antiga.",
+            "args": {
+              "business_unit_id": "Somente as vagas desta unidade de negócio. Sem ela, todas as unidades em que você pode ler vagas.",
+              "cursor": "O `next_cursor` da página anterior.",
+              "limit": "De 1 a 50. O padrão é 20."
+            }
+          },
+          "ats_create_job_draft": {
+            "description": "Cria um rascunho de vaga em uma unidade de negócio. Somente `title` e `business_unit_id` são obrigatórios. Um rascunho não é publicado: uma pessoa envia e aprova a vaga.",
+            "args": {
+              "autopilot_mode": "Existe somente `off`.",
+              "business_unit_id": "A unidade de negócio que recebe a vaga.",
+              "contract_type": "O ID de um tipo de contrato do pacote de `location_country_code`.",
+              "currency": "ISO 4217. Padrão: a moeda da unidade de negócio.",
+              "department": "De 1 a 80 caracteres, sem contar os espaços nas pontas.",
+              "description": "Texto simples, com no máximo 20.000 caracteres.",
+              "knockout_questions": "No máximo 10.",
+              "language": "O padrão é `en-US`.",
+              "location_city": "De 1 a 120 caracteres, sem contar os espaços nas pontas.",
+              "location_country_code": "ISO 3166-1 alfa-2, em maiúsculas. Padrão: o país da unidade de negócio.",
+              "location_postal_code": "Um código postal de `location_country_code`, armazenado no formato do pacote do país.",
+              "location_subdivision_code": "ISO 3166-2, uma subdivisão de `location_country_code`, como `US-CO`.",
+              "openings": "De 1 a 100 posições. Padrão: uma posição sem data de início prevista.",
+              "requirements_json": "Os critérios ponderados da vaga: de 0 a 20 enquanto for rascunho.",
+              "salary_min_cents": "Em unidades menores de `currency`. Informe os dois limites ou nenhum; `0 ≤ min ≤ max ≤ 100000000000`.",
+              "salary_period": "Obrigatório quando há salário, e só nesse caso.",
+              "scorecard_template": "O modelo do scorecard de avaliação: no máximo 20 atributos.",
+              "title": "De 1 a 200 caracteres, sem contar os espaços nas pontas.",
+              "workplace_type": "O padrão é `onsite`."
+            }
+          },
+          "ats_search_talent_pool": {
+            "description": "Pesquisa os candidatos de uma unidade de negócio que concordaram em fazer parte do banco de talentos dela. Informe um texto, um filtro ou ambos. Cada candidato retornado é registrado na trilha de auditoria.",
+            "args": {
+              "business_unit_id": "A unidade de negócio a pesquisar.",
+              "cursor": "O `next_cursor` da página anterior.",
+              "limit": "De 1 a 50. O padrão é 25.",
+              "semantic_text": "O que procurar, em palavras: no máximo 500 caracteres."
+            }
+          },
+          "ats_submit_human_gate_decision": {
+            "description": "Propõe a decisão sobre uma vaga que aguarda aprovação. Não decide nada: a pessoa em nome de quem você age confirma a proposta no Veytor em até uma hora.",
+            "args": {
+              "approval_id": "A aprovação pendente, conforme indicada em `pending_approval.id` da vaga.",
+              "business_unit_id": "A unidade de negócio da vaga.",
+              "comment": "Obrigatório para `reject`: no máximo 1.000 caracteres."
+            }
+          },
+          "ats_get_candidate_dossier": {
+            "description": "Lê o registro e as candidaturas de um candidato. A leitura é registrada na trilha de auditoria.",
+            "args": {
+              "business_unit_id": "A unidade de negócio do candidato."
+            }
+          },
+          "ats_move_application_stage": {
+            "description": "Move uma candidatura para outra etapa da vaga. A movimentação executa as automações da etapa de destino, que podem enviar e-mail ao candidato sem outra confirmação. Mover para dentro ou para fora de uma etapa de reprovação ou de contratação é recusado: uma pessoa faz isso no Veytor.",
+            "args": {
+              "application_id": "A candidatura a mover.",
+              "business_unit_id": "A unidade de negócio da candidatura.",
+              "expected_revision": "A `revision` da candidatura conforme lida por quem faz a chamada."
+            }
+          }
         }
       },
       "decisions": {
