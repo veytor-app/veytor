@@ -221,8 +221,9 @@ function EndpointRow({
           <Send size={16} strokeWidth={1.75} aria-hidden="true" />
           {t("settings.webhooks.test")}
         </Button>
+        {/* A successful test event opens the log by itself, so the button shows that it is open. */}
         <Button
-          variant="outline"
+          variant={showLog ? "secondary" : "outline"}
           size="sm"
           aria-expanded={showLog}
           onClick={() => setShowLog(!showLog)}
