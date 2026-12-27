@@ -160,12 +160,17 @@ WhatsApp can be used when its entry has `"available": true`. Otherwise `reason` 
 - `not_configured`: no active account, or a setting is missing.
 - `no_address`: no usable phone number.
 - `suppressed`: the person asked to stop.
-- `address_busy`: the number has an open screening for another application. Only an Owner or Admin
-  gets this reason.
+- `address_busy`: the number has an open screening for another application. Only an Owner, an Admin
+  or an organization-wide `admin` API key gets this reason.
 - `unavailable`: the number cannot be used now, and your role may not learn why. Staff who work in
-  single business units get it in two cases: the number has an open screening for another
-  application, in any unit, or the person asked to stop in a unit that is not theirs. An Owner or
-  Admin who makes the same call gets the exact reason.
+  single business units get it in three cases:
+  - The number has an open screening for another application, in any unit.
+  - The person asked to stop during a screening of a unit that is not theirs.
+  - The person asked to stop when the number had no open screening, for example after a screening had
+    ended. Such a stop belongs to no unit, so staff of the unit that ran the screening get
+    `unavailable` too.
+
+  An Owner, an Admin or an organization-wide `admin` API key gets the exact reason from the same call.
 
 `email` is listed too, and is `not_configured` in 1.0.0.
 
