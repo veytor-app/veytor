@@ -1,6 +1,7 @@
 import type { ParseKeys } from "i18next";
 
-import { isApiError } from "@/lib/api-client";
+import { isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
+import { isNotSent, writeFailureKey } from "@/lib/not-sent";
 
 /**
  * The translated message for a failed API key write that no form field shows (spec §7.7): a `409`
@@ -11,6 +12,10 @@ export function apiKeyGeneralError(
   error: unknown,
   context: "create" | "revoke",
 ): { key: ParseKeys; seconds: number | undefined } {
+  // Creating a key has its own notice for a lost answer: the key must then be revoked.
+  if (context === "revoke" && (isNotSent(error) || isWriteOutcomeUnknown(error))) {
+    return { key: writeFailureKey(error, "settings.apiKeys.errors.failed" as const), seconds: undefined };
+  }
   if (!isApiError(error)) {
     return { key: "settings.apiKeys.errors.failed", seconds: undefined };
   }
