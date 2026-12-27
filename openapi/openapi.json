@@ -1853,6 +1853,39 @@
         ],
         "type": "string"
       },
+      "CalendarSync": {
+        "description": "The state of the provider write that matches the event's state.",
+        "enum": [
+          "Pending",
+          "Sending",
+          "Synced",
+          "Failed"
+        ],
+        "type": "string"
+      },
+      "CalendarSyncReason": {
+        "enum": [
+          "NoCredential",
+          "AccessRevoked",
+          "ProviderError",
+          "Conflict",
+          "Unverified"
+        ],
+        "type": "string"
+      },
+      "CancelInterview": {
+        "additionalProperties": false,
+        "properties": {
+          "reopen_link": {
+            "description": "Whether the candidate may book again with the same link.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "reopen_link"
+        ],
+        "type": "object"
+      },
       "CandidateApplications": {
         "properties": {
           "items": {
@@ -3674,6 +3707,24 @@
         },
         "type": "object"
       },
+      "ConfirmationChannel": {
+        "enum": [
+          "Email",
+          "Whatsapp",
+          "Sms"
+        ],
+        "type": "string"
+      },
+      "ConfirmationDelivery": {
+        "enum": [
+          "Pending",
+          "Sending",
+          "Sent",
+          "Failed",
+          "Skipped"
+        ],
+        "type": "string"
+      },
       "ConfirmationEmailUsage": {
         "properties": {
           "daily_ceiling": {
@@ -4675,6 +4726,74 @@
         "required": [
           "session_reference",
           "kind"
+        ],
+        "type": "object"
+      },
+      "CreateSchedulingLink": {
+        "additionalProperties": false,
+        "description": "Names exactly one of `pool_id` and `interviewer_user_id`.",
+        "properties": {
+          "duration_minutes": {
+            "description": "A multiple of 15.",
+            "format": "int32",
+            "maximum": 240,
+            "minimum": 15,
+            "type": "integer"
+          },
+          "expires_in_days": {
+            "default": 7,
+            "format": "int32",
+            "maximum": 30,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "horizon_days": {
+            "default": 14,
+            "format": "int32",
+            "maximum": 60,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "interviewer_user_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "min_notice_minutes": {
+            "default": 720,
+            "format": "int32",
+            "maximum": 10080,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pool_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Shown to the candidate and used as the event's title.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "duration_minutes"
         ],
         "type": "object"
       },
@@ -7529,6 +7648,76 @@
         ],
         "type": "object"
       },
+      "InterviewCandidate": {
+        "properties": {
+          "full_name": {
+            "description": "Masked as the caller's permissions say. Null after erasure.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "full_name"
+        ],
+        "type": "object"
+      },
+      "InterviewJob": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "type": "object"
+      },
+      "InterviewReminder": {
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/ReminderChannel"
+          },
+          "offset_kind": {
+            "$ref": "#/components/schemas/ReminderOffset"
+          },
+          "outcome_code": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ReminderOutcome"
+              }
+            ]
+          },
+          "recipient": {
+            "$ref": "#/components/schemas/ReminderRecipient"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ReminderStatus"
+          }
+        },
+        "required": [
+          "recipient",
+          "offset_kind",
+          "channel",
+          "status",
+          "outcome_code"
+        ],
+        "type": "object"
+      },
       "InventoryItem": {
         "properties": {
           "evaluations": {
@@ -7627,6 +7816,29 @@
           "expired"
         ],
         "type": "object"
+      },
+      "InvitationChannel": {
+        "description": "How the current issuance of a link reaches the candidate.",
+        "enum": [
+          "Email",
+          "Whatsapp",
+          "Sms",
+          "Shared",
+          "None"
+        ],
+        "type": "string"
+      },
+      "InvitationDelivery": {
+        "enum": [
+          "Pending",
+          "Sending",
+          "Sent",
+          "Failed",
+          "RecipientChanged",
+          "NoChannel",
+          "Shared"
+        ],
+        "type": "string"
       },
       "InvitationList": {
         "description": "Pending invitations.",
@@ -13507,6 +13719,54 @@
         ],
         "type": "object"
       },
+      "ReminderChannel": {
+        "enum": [
+          "Email",
+          "Whatsapp",
+          "Sms",
+          "None"
+        ],
+        "type": "string"
+      },
+      "ReminderOffset": {
+        "enum": [
+          "Day",
+          "Hour"
+        ],
+        "type": "string"
+      },
+      "ReminderOutcome": {
+        "enum": [
+          "EventCancelled",
+          "TooLate",
+          "CandidateErased",
+          "NoAddress",
+          "NoChannel",
+          "SuppressedFallbackEmail",
+          "ChannelUnavailableFallbackEmail",
+          "DestinationChangedFallbackEmail",
+          "AccessRevoked",
+          "SendFailed"
+        ],
+        "type": "string"
+      },
+      "ReminderRecipient": {
+        "enum": [
+          "Candidate",
+          "Interviewer"
+        ],
+        "type": "string"
+      },
+      "ReminderStatus": {
+        "enum": [
+          "Pending",
+          "Sending",
+          "Sent",
+          "Skipped",
+          "Failed"
+        ],
+        "type": "string"
+      },
       "RequestEntry": {
         "properties": {
           "ai_audit_entry_id": {
@@ -13725,6 +13985,21 @@
                 "$ref": "#/components/schemas/NoticeLocaleName",
                 "description": "The language of the invitation email: the one of the interface that sends the request.\nDefault `en-US`, whatever the language of the earlier emails."
               }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "ResendSchedulingLink": {
+        "additionalProperties": false,
+        "properties": {
+          "expires_in_days": {
+            "format": "int32",
+            "maximum": 30,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
             ]
           }
         },
@@ -14364,6 +14639,377 @@
         "required": [
           "language",
           "document"
+        ],
+        "type": "object"
+      },
+      "ScheduledEventCancelReason": {
+        "enum": [
+          "Candidate",
+          "Rescheduled",
+          "Staff",
+          "CandidateErased"
+        ],
+        "type": "string"
+      },
+      "ScheduledEventStatus": {
+        "enum": [
+          "Confirmed",
+          "Cancelled"
+        ],
+        "type": "string"
+      },
+      "ScheduledInterview": {
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "booked_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "calendar_sync": {
+            "$ref": "#/components/schemas/CalendarSync"
+          },
+          "calendar_sync_reason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CalendarSyncReason"
+              }
+            ]
+          },
+          "cancel_reason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScheduledEventCancelReason"
+              }
+            ]
+          },
+          "cancelled_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "candidate": {
+            "$ref": "#/components/schemas/InterviewCandidate"
+          },
+          "candidate_notified": {
+            "description": "False only for a staff cancel that no channel could carry.",
+            "type": "boolean"
+          },
+          "candidate_time_zone": {
+            "description": "Null after erasure.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confirmation_channel": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ConfirmationChannel"
+              }
+            ]
+          },
+          "confirmation_delivery": {
+            "$ref": "#/components/schemas/ConfirmationDelivery"
+          },
+          "ends_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "interviewer": {
+            "$ref": "#/components/schemas/SchedulingInterviewer"
+          },
+          "job": {
+            "$ref": "#/components/schemas/InterviewJob"
+          },
+          "link_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "pool": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SchedulingPoolName"
+              }
+            ]
+          },
+          "reminder_channel": {
+            "$ref": "#/components/schemas/ReminderChannel"
+          },
+          "reminders": {
+            "items": {
+              "$ref": "#/components/schemas/InterviewReminder"
+            },
+            "type": "array"
+          },
+          "starts_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ScheduledEventStatus"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "video_url": {
+            "format": "uri",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "link_id",
+          "application_id",
+          "candidate",
+          "job",
+          "title",
+          "starts_at",
+          "ends_at",
+          "interviewer",
+          "pool",
+          "status",
+          "cancel_reason",
+          "calendar_sync",
+          "calendar_sync_reason",
+          "video_url",
+          "candidate_time_zone",
+          "reminder_channel",
+          "confirmation_channel",
+          "confirmation_delivery",
+          "candidate_notified",
+          "reminders",
+          "booked_at",
+          "cancelled_at"
+        ],
+        "type": "object"
+      },
+      "ScheduledInterviewList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ScheduledInterview"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "SchedulingInterviewer": {
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "display_name"
+        ],
+        "type": "object"
+      },
+      "SchedulingLink": {
+        "description": "A scheduling link. It never carries the token or the booking URL.",
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "$ref": "#/components/schemas/CreatedByBody"
+          },
+          "duration_minutes": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/ScheduledInterview"
+            },
+            "type": "array"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "horizon_days": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "interviewer": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SchedulingInterviewer"
+              }
+            ]
+          },
+          "invitation_channel": {
+            "$ref": "#/components/schemas/InvitationChannel"
+          },
+          "invitation_delivery": {
+            "$ref": "#/components/schemas/InvitationDelivery"
+          },
+          "link_version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "min_notice_minutes": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pool": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SchedulingPoolName"
+              }
+            ]
+          },
+          "reschedule_count": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "shared_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stage_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SchedulingLinkStatus"
+          },
+          "title": {
+            "description": "Null only after the candidate's erasure.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title_findings": {
+            "description": "The guardrail's warnings on the title; only the answer to a create has any.",
+            "items": {
+              "$ref": "#/components/schemas/FindingBody"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "application_id",
+          "stage_id",
+          "pool",
+          "interviewer",
+          "title",
+          "title_findings",
+          "duration_minutes",
+          "min_notice_minutes",
+          "horizon_days",
+          "status",
+          "expires_at",
+          "link_version",
+          "reschedule_count",
+          "invitation_channel",
+          "invitation_delivery",
+          "shared_at",
+          "created_by",
+          "created_at",
+          "events"
+        ],
+        "type": "object"
+      },
+      "SchedulingLinkList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SchedulingLink"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "SchedulingLinkStatus": {
+        "enum": [
+          "Open",
+          "Booked",
+          "Cancelled",
+          "Expired",
+          "Completed"
+        ],
+        "type": "string"
+      },
+      "SchedulingPoolName": {
+        "description": "An interviewer pool or an interviewer, as a link or an interview names them.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
         ],
         "type": "object"
       },
@@ -15521,6 +16167,24 @@
         },
         "required": [
           "offer",
+          "url"
+        ],
+        "type": "object"
+      },
+      "SharedSchedulingLink": {
+        "description": "The one answer that holds a booking credential.",
+        "properties": {
+          "link": {
+            "$ref": "#/components/schemas/SchedulingLink"
+          },
+          "url": {
+            "description": "The booking link. Anyone who holds it can book, reschedule, and cancel.",
+            "format": "uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "link",
           "url"
         ],
         "type": "object"
@@ -20033,6 +20697,90 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/interviews": {
+      "get": {
+        "description": "Scheduling contract preview. Needs `scheduling.read`.",
+        "operationId": "listApplicationInterviews",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The application's ID.",
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledInterviewList"
+                }
+              }
+            },
+            "description": "Newest first."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller lacks `scheduling.read`."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: not in this business unit of your organization."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "scheduling"
+        ],
+        "x-contract-only": true
+      }
+    },
     "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage": {
       "post": {
         "description": "Move one application. Requires applications.manage. An API key never moves an application into or out of a stage of category rejected or hired: 422 validation-failed, code gate-required.",
@@ -20524,6 +21272,232 @@
         "tags": [
           "pipeline"
         ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/scheduling-links": {
+      "get": {
+        "description": "Scheduling contract preview. Needs `scheduling.read`.",
+        "operationId": "listSchedulingLinks",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The application's ID.",
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingLinkList"
+                }
+              }
+            },
+            "description": "The application's links with their interviews."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller lacks `scheduling.read`."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: not in this business unit of your organization."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "scheduling"
+        ],
+        "x-contract-only": true
+      },
+      "post": {
+        "description": "Scheduling contract preview. Needs `scheduling.manage`. A candidate without an email or a phone is never a reason to refuse.",
+        "operationId": "createSchedulingLink",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The application's ID.",
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSchedulingLink"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingLink"
+                }
+              }
+            },
+            "description": "The link."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller lacks `scheduling.manage`; or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: not in this business unit of your organization."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Calendar-not-connected (no eligible interviewer, with the reason per user) or application-held."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Candidate-anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: the body, `scheduling.link_exists`, an archived pool, an interviewer without `interviews.feedback.write` in the unit, or a guardrail finding at `/title`."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "scheduling"
+        ],
+        "x-contract-only": true
       }
     },
     "/v1/business-units/{business_unit_id}/applications/{application_id}/scorecards": {
@@ -24461,6 +25435,140 @@
         "tags": [
           "candidates"
         ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/interviews/{event_id}/cancel": {
+      "post": {
+        "description": "Scheduling contract preview. Needs `scheduling.manage`.",
+        "operationId": "cancelInterview",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The interview's ID.",
+            "in": "path",
+            "name": "event_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelInterview"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledInterview"
+                }
+              }
+            },
+            "description": "The interview."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller lacks `scheduling.manage`; or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: not in this business unit of your organization."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Scheduling-change-closed: already cancelled or started."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "scheduling"
+        ],
+        "x-contract-only": true
       }
     },
     "/v1/business-units/{business_unit_id}/jobs": {
@@ -30512,6 +31620,396 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/cancel": {
+      "post": {
+        "description": "Scheduling contract preview. Needs `scheduling.manage`. Also cancels the confirmed interview of the link.",
+        "operationId": "cancelSchedulingLink",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The scheduling link's ID.",
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingLink"
+                }
+              }
+            },
+            "description": "The link."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller lacks `scheduling.manage`; or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: not in this business unit of your organization."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Scheduling-change-closed: the interview has started."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "scheduling"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/resend": {
+      "post": {
+        "description": "Scheduling contract preview. Needs `scheduling.manage`. Ends every older link and sends a new one.",
+        "operationId": "resendSchedulingLink",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The scheduling link's ID.",
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResendSchedulingLink"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingLink"
+                }
+              }
+            },
+            "description": "The link."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller lacks `scheduling.manage`; or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: not in this business unit of your organization."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict: a cancelled or expired link cannot be resent."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Candidate-anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "scheduling"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/share": {
+      "post": {
+        "description": "Scheduling contract preview. Needs `scheduling.manage`. Ends every older link and answers the new booking URL, once.",
+        "operationId": "shareSchedulingLink",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The scheduling link's ID.",
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedSchedulingLink"
+                }
+              }
+            },
+            "description": "The link and its URL. Never stored.",
+            "headers": {
+              "Cache-Control": {
+                "description": "`no-store`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller lacks `scheduling.manage`; or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: not in this business unit of your organization."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict: a cancelled, expired, or completed link cannot be shared."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Candidate-anonymized."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "scheduling"
+        ],
+        "x-contract-only": true
+      }
+    },
     "/v1/business-units/{business_unit_id}/scorecard-requests": {
       "get": {
         "operationId": "listScorecardRequests",
@@ -33370,6 +34868,90 @@
         "tags": [
           "mcp"
         ]
+      }
+    },
+    "/v1/me/interviews": {
+      "get": {
+        "description": "Scheduling contract preview. Your own confirmed interviews, each only while you have access to its business unit and hold `interviews.feedback.write` there. A user session only.",
+        "operationId": "listMyInterviews",
+        "parameters": [
+          {
+            "description": "Only interviews that start at or after this instant.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only interviews that start before this instant.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledInterviewList"
+                }
+              }
+            },
+            "description": "The interviews."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller is an API key."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: a bad instant."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "scheduling"
+        ],
+        "x-contract-only": true
       }
     },
     "/v1/me/mcp-keys": {
