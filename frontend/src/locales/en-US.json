@@ -3182,6 +3182,7 @@
       "body": "Ask the hiring team if you want to book again."
     },
     "notices": {
+      "bookingFailed": "We could not book that time. Choose another one.",
       "slotTaken": "This time was just taken. Choose another one.",
       "destinationChanged": "Your phone number changed. Check the reminder choice and confirm again.",
       "alreadyBooked": "This link already has a booking.",

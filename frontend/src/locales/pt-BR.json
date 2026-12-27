@@ -3182,6 +3182,7 @@
       "body": "Fale com a equipe de contratação se quiser marcar de novo."
     },
     "notices": {
+      "bookingFailed": "Não foi possível marcar esse horário. Escolha outro.",
       "slotTaken": "Este horário acabou de ser ocupado. Escolha outro.",
       "destinationChanged": "Seu número de telefone mudou. Confira a opção de lembrete e confirme novamente.",
       "alreadyBooked": "Este link já tem um agendamento.",

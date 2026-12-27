@@ -108,7 +108,8 @@ export function SlotBooking({
           testId="booking-slots-error"
           message={t("bookingPage.slots.failed")}
           retryLabel={t("bookingPage.retry")}
-          onRetry={() => void (slots.data ? slots.fetchNextPage() : slots.refetch())}
+          // Only a later window that failed is asked for alone. A failed reload reads them all again.
+          onRetry={() => void (slots.isFetchNextPageError ? slots.fetchNextPage() : slots.refetch())}
         />
       )}
       {slots.data && (
@@ -255,8 +256,9 @@ function BookingForm({
         const view = await reload();
         if (view?.kind !== "state" || view.state.status === "open") setProblem("failed");
       } else {
-        // A slot the server no longer takes, such as one inside the minimum notice by now.
-        setProblem("failed");
+        // A slot the server no longer takes, such as one inside the minimum notice by now. The
+        // form closes with the slot, so the page says it.
+        notify("bookingFailed");
         onTaken();
       }
     },

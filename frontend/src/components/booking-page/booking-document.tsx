@@ -12,6 +12,7 @@ import { SlotBooking } from "./slot-booking";
 /** What the page says above its content after something happened. */
 export type BookingNotice =
   | "slotTaken"
+  | "bookingFailed"
   | "destinationChanged"
   | "alreadyBooked"
   | "bookingChanged"
@@ -19,7 +20,7 @@ export type BookingNotice =
   | "changeClosed"
   | "unconfirmed";
 
-const ERRORS: BookingNotice[] = ["slotTaken", "changeClosed", "unconfirmed"];
+const ERRORS: BookingNotice[] = ["slotTaken", "bookingFailed", "changeClosed", "unconfirmed"];
 
 export type BookingActions = {
   api: BookingPageApi;

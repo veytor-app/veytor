@@ -6,6 +6,7 @@ import {
   bookingPageTokens,
   fixtureSlots,
   maskedNumber,
+  newConsent,
   useBookingPageFixture,
   whatsappConsent,
 } from "./support/booking-page";
@@ -114,6 +115,98 @@ test("a slot taken meanwhile is said and no longer listed", async ({ app, appLoc
   await expect(page.getByTestId("booking-notice-slotTaken")).toBeVisible();
   await expect(page.getByTestId(`booking-slot-${first}`)).toHaveCount(0);
   await expect(page.getByTestId("booking-form")).toHaveCount(0);
+});
+
+test("a booking the server refuses says so", async ({ app, appLocale, page }) => {
+  const now = Date.now();
+  const fixture = await useBookingPageFixture(page, { locale: appLocale, now });
+  app.monitor.expectErrorResponse({ url: api(app, "/book"), status: 422 });
+  fixture.failNext("book", 422, "validation-failed");
+  await openLink(app, bookingPageTokens.open);
+  const [first = ""] = fixtureSlots(now, 1);
+  await page.getByTestId(`booking-slot-${first}`).click();
+  await page.getByTestId("booking-confirm").click();
+  await expect(page.getByTestId("booking-notice-bookingFailed")).toBeVisible();
+  await expect(page.getByTestId("booking-form")).toHaveCount(0);
+});
+
+test("a failed reload of the slots reads them again on retry", async ({ app, appLocale, page }) => {
+  const now = Date.now();
+  const fixture = await useBookingPageFixture(page, { locale: appLocale, now });
+  app.monitor.expectErrorResponse({ url: api(app, "/book"), status: 409 });
+  await openLink(app, bookingPageTokens.open);
+  const [first = ""] = fixtureSlots(now, 1);
+  await page.getByTestId(`booking-slot-${first}`).click();
+  // Every window is loaded, so a retry has no later one to ask for.
+  await page.getByTestId("booking-slots-more").click();
+  await expect(page.getByTestId(/^booking-day-/)).toHaveCount(3);
+  await expect(page.getByTestId("booking-slots-more")).toHaveCount(0);
+  app.monitor.expectErrorResponse({ url: /\/scheduling\/current\/slots\?/, status: 503 });
+  fixture.take(first);
+  fixture.failNext("slots", 503, "calendar-unavailable");
+  await page.getByTestId("booking-confirm").click();
+  await expect(page.getByTestId("booking-slots-error")).toBeVisible();
+  await page.getByTestId("booking-slots-error-retry").click();
+  await expect(page.getByTestId("booking-slots-error")).toHaveCount(0);
+  await expect(page.getByTestId(`booking-slot-${first}`)).toHaveCount(0);
+});
+
+test("a calendar that cannot be read at booking offers a retry that books", async ({ app, appLocale, page }) => {
+  const now = Date.now();
+  const fixture = await useBookingPageFixture(page, { locale: appLocale, now });
+  app.monitor.expectErrorResponse({ url: api(app, "/book"), status: 503 });
+  fixture.failNext("book", 503, "calendar-unavailable");
+  await openLink(app, bookingPageTokens.open);
+  const [first = ""] = fixtureSlots(now, 1);
+  await page.getByTestId(`booking-slot-${first}`).click();
+  await page.getByTestId("booking-confirm").click();
+  await expect(page.getByTestId("booking-error-unavailable")).toBeVisible();
+  await page.getByTestId("booking-confirm").click();
+  await expect(page.getByTestId("booking-booked")).toBeVisible();
+});
+
+test("a changed number is shown, and the reminder choice starts again", async ({ app, appLocale, page }) => {
+  const now = Date.now();
+  const fixture = await useBookingPageFixture(page, { locale: appLocale, now });
+  const bodies = bookBodies(page);
+  app.monitor.expectErrorResponse({ url: api(app, "/book"), status: 409 });
+  await openLink(app, bookingPageTokens.whatsapp);
+  const [first = ""] = fixtureSlots(now, 1);
+  await page.getByTestId(`booking-slot-${first}`).click();
+  await page.getByTestId("booking-channel-whatsapp").check();
+  fixture.changeNumber(bookingPageTokens.whatsapp);
+  await page.getByTestId("booking-confirm").click();
+  await expect(page.getByTestId("booking-notice-destinationChanged")).toBeVisible();
+  await expect(page.getByTestId("booking-consent-whatsapp")).toHaveText(newConsent);
+  await expect(page.getByTestId("booking-channel-email")).toBeChecked();
+  await page.getByTestId("booking-channel-whatsapp").check();
+  await page.getByTestId("booking-confirm").click();
+  await expect(page.getByTestId("booking-booked")).toBeVisible();
+  expect(bodies.at(-1)).toEqual(expect.objectContaining({ reminder_channel: "whatsapp", reminder_offer: "offer-2" }));
+});
+
+test("a link booked meanwhile shows its booking", async ({ app, appLocale, page }) => {
+  const now = Date.now();
+  const fixture = await useBookingPageFixture(page, { locale: appLocale, now });
+  app.monitor.expectErrorResponse({ url: api(app, "/book"), status: 409 });
+  await openLink(app, bookingPageTokens.open);
+  const [first = "", second = ""] = fixtureSlots(now, 1);
+  await page.getByTestId(`booking-slot-${first}`).click();
+  fixture.bookElsewhere(bookingPageTokens.open, second);
+  await page.getByTestId("booking-confirm").click();
+  await expect(page.getByTestId("booking-notice-alreadyBooked")).toBeVisible();
+  await expect(page.getByTestId("booking-booked")).toBeVisible();
+});
+
+test("a change that is closed is said, and the booking stays", async ({ app, appLocale, page }) => {
+  const fixture = await useBookingPageFixture(page, { locale: appLocale });
+  app.monitor.expectErrorResponse({ url: api(app, "/cancel"), status: 409 });
+  fixture.failNext("cancel", 409, "scheduling-change-closed");
+  await openLink(app, bookingPageTokens.booked);
+  await page.getByTestId("booking-cancel").click();
+  await page.getByTestId("booking-cancel-confirm").click();
+  await expect(page.getByTestId("booking-notice-changeClosed")).toBeVisible();
+  await expect(page.getByTestId("booking-booked")).toBeVisible();
 });
 
 test("the whatsapp choice shows its consent text, and email still books", async ({ app, appLocale, page }) => {

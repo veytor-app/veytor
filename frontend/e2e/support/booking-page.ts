@@ -20,6 +20,11 @@ export const bookingPageTokens = {
 export const maskedNumber = "•• •• 42";
 export const whatsappConsent = `Send a WhatsApp reminder to ${maskedNumber}. You can reply STOP at any time.`;
 
+export const newMaskedNumber = "•• •• 77";
+export const newConsent = `Send a WhatsApp reminder to ${newMaskedNumber}. You can reply STOP at any time.`;
+
+type FixtureRoute = "slots" | "book" | "reschedule" | "cancel";
+
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
@@ -103,6 +108,31 @@ export function bookingPageFixture({ locale = "en-US", now = Date.now() } = {}) 
   const taken = new Set<string>();
   const cancelled = new Set<string>();
 
+  /** The answers the next requests of a route get instead of the fixture's own. */
+  const failures = new Map<FixtureRoute, Response[]>();
+  const failNext = (route: FixtureRoute, status: number, slug: string) =>
+    failures.set(route, [...(failures.get(route) ?? []), problem(status, slug)]);
+
+  /** The candidate's number is corrected: the offer the page holds no longer matches. */
+  const changeNumber = (token: string) => {
+    const state = states.get(token);
+    if (!state) return;
+    states.set(token, {
+      ...state,
+      reminder_channels: state.reminder_channels.map((option) =>
+        option.channel === "whatsapp"
+          ? { ...option, destination_hint: newMaskedNumber, reminder_offer: "offer-2", consent_text: newConsent }
+          : option,
+      ),
+    });
+  };
+
+  /** Another tab books on the same link. */
+  const bookElsewhere = (token: string, startsAt: string) => {
+    const state = states.get(token);
+    if (state) states.set(token, { ...state, status: "booked", booking: booking(startsAt, "UTC", "email") });
+  };
+
   /** Another candidate books this instant. */
   const take = (startsAt: string) => taken.add(startsAt);
 
@@ -112,6 +142,8 @@ export function bookingPageFixture({ locale = "en-US", now = Date.now() } = {}) 
     const token = request.headers.get("Authorization")?.replace(/^Scheduling /, "") ?? "";
     const state = states.get(token);
     if (!state || cancelled.has(token)) return problem(401, "invalid-token");
+    const failure = failures.get(url.pathname.split("/").pop() as FixtureRoute)?.shift();
+    if (failure) return failure;
     if (route === "GET /v1/scheduling/current") return Response.json(state);
 
     if (route === "GET /v1/scheduling/current/slots") {
@@ -141,6 +173,10 @@ export function bookingPageFixture({ locale = "en-US", now = Date.now() } = {}) 
       const body = (await request.json()) as Schema["BookSchedulingSlot"];
       if (state.booking) return problem(409, "link-already-booked");
       if (taken.has(body.starts_at)) return problem(409, "slot-unavailable");
+      const offered = state.reminder_channels.find((option) => option.channel === body.reminder_channel);
+      if (offered?.reminder_offer && offered.reminder_offer !== body.reminder_offer) {
+        return problem(409, "reminder-destination-changed", { scheduling: state });
+      }
       const next: Schema["SchedulingState"] = {
         ...state,
         status: "booked",
@@ -174,7 +210,7 @@ export function bookingPageFixture({ locale = "en-US", now = Date.now() } = {}) 
     if (state?.booking) states.set(token, { ...state, booking: { ...state.booking, id: crypto.randomUUID() } });
   };
 
-  return { handle, take, replaceBooking };
+  return { handle, take, replaceBooking, failNext, changeNumber, bookElsewhere };
 }
 
 export type BookingPageFixture = ReturnType<typeof bookingPageFixture>;
