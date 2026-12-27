@@ -176,7 +176,7 @@ fn page_request<'a>(
         (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Ai-not-configured.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 413, description = "Payload too large.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation failed. `talent_search.empty_query`: the translation left no filter and no search text.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 429, description = "Rate limited.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 500, description = "Internal error.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 502, description = "The AI provider failed.", body = ProblemDetails, content_type = "application/problem+json"),

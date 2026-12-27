@@ -2,7 +2,8 @@
 # The talent index role (ADR 0012 section 2), confined by the event trigger of
 # docs/deployment/database.md. Only a superuser can create an event trigger and the Rust tests run
 # as none, so this runs the documented statements as the service superuser, migrates as
-# `talvoro_owner` and asserts each refusal. It needs an empty cluster: PGHOST and, for the
+# `talvoro_owner` and asserts each refusal, then that the executor command starts only while the trigger
+# is armed. It needs an empty cluster: PGHOST and, for the
 # superuser, PGUSER and PGPASSWORD. It creates roles and a database, and removes none of them.
 set -euo pipefail
 
@@ -161,6 +162,64 @@ as talvoro_index \
   -c "CREATE INDEX CONCURRENTLY talent_kept_idx ON $table
       USING hnsw ((embedding::vector(3)) vector_cosine_ops) WHERE dimensions = 3" \
   -c "DROP INDEX CONCURRENTLY talent_kept_idx" || fail "talvoro_index cannot create and drop an index"
+
+# The executor command starts only while the trigger confines its role.
+cargo build --locked -p ats-api --no-default-features
+executor() ( # executor <seconds>: the command as talvoro_index, stopped after <seconds>
+  export TALENT_INDEX_DDL_DATABASE_URL="postgres://talvoro_index:change-me-as-well@$PGHOST:${PGPORT:-5432}/$PGDATABASE"
+  export TALENT_INDEX_EXECUTOR_POLL_SECONDS=1
+  exec timeout "$1" cargo run -q --locked -p ats-api --no-default-features -- talent-index-executor 2>&1
+)
+
+as superuser > /dev/null <<SQL
+INSERT INTO talent_hnsw_indexes (id, organization_id, business_unit_id, config_digest,
+    dimensions, state, created_at, state_changed_at)
+  VALUES ('00000000-0000-0000-0001-000000000008', '00000000-0000-0000-0001-000000000001',
+    '00000000-0000-0000-0001-000000000002', repeat('b', 64), 768, 'building', now(), now());
+SQL
+state() { as superuser -Atc 'SELECT state FROM talent_hnsw_indexes'; }
+built() { as superuser -Atc "SELECT to_regclass('talent_hnsw_00000000000000000001000000000008') IS NOT NULL"; }
+
+unguarded() { # unguarded <label>: the command exits with its message and builds nothing
+  local output status=0
+  output=$(executor 60) || status=$?
+  [ "$status" = 1 ] && grep -q 'talvoro_index_guard does not confine' <<< "$output" \
+    || fail "$1: the executor was not refused (status $status)"$'\n'"$output"
+  [ "$(state) $(built)" = "building f" ] || fail "$1: the executor built something"
+}
+
+as superuser -c 'ALTER EVENT TRIGGER talvoro_index_guard DISABLE'
+unguarded 'a disabled trigger'
+as superuser -c 'ALTER EVENT TRIGGER talvoro_index_guard ENABLE REPLICA'
+unguarded 'a trigger for replica sessions only'
+as superuser -c 'DROP EVENT TRIGGER talvoro_index_guard'
+unguarded 'no trigger'
+as superuser -c "CREATE EVENT TRIGGER talvoro_index_guard ON ddl_command_start
+  WHEN TAG IN ('ALTER TABLE') EXECUTE FUNCTION talvoro_index_guard()"
+unguarded 'a trigger with a tag filter'
+as superuser -c 'DROP EVENT TRIGGER talvoro_index_guard' \
+  -c 'CREATE EVENT TRIGGER talvoro_index_guard ON ddl_command_end
+    EXECUTE FUNCTION talvoro_index_guard()'
+unguarded 'a trigger on another event'
+
+# Enabled always passes too: the command keeps running and builds the registered index.
+as superuser -c 'DROP EVENT TRIGGER talvoro_index_guard' \
+  -c 'CREATE EVENT TRIGGER talvoro_index_guard ON ddl_command_start
+    EXECUTE FUNCTION talvoro_index_guard()' \
+  -c 'ALTER EVENT TRIGGER talvoro_index_guard ENABLE ALWAYS'
+for enabled in ALWAYS ORIGIN; do
+  [ "$enabled" = ALWAYS ] || as superuser -c 'ALTER EVENT TRIGGER talvoro_index_guard ENABLE' \
+    -c 'DROP INDEX talent_hnsw_00000000000000000001000000000008' \
+    -c "UPDATE talent_hnsw_indexes SET state = 'building'"
+  executor 60 > executor.log &
+  running=$!
+  # Every turn is a round trip; the executor polls each second.
+  until [ "$(state)" = ready ] || ! kill -0 "$running" 2> /dev/null; do :; done
+  [ "$(state) $(built)" = "ready t" ] || fail "enabled $enabled: nothing was built"$'\n'"$(cat executor.log)"
+  kill "$running" 2> /dev/null || true
+  wait "$running" || true
+done
+rm -f executor.log
 
 [ "$failures" -eq 0 ] || exit 1
 echo "talent index role checks passed"

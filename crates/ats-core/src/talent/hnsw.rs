@@ -39,6 +39,10 @@ const TABLE_LOCK: &str = "talent_hnsw_table";
 /// The startup message of an executor whose role does not own the embeddings table.
 pub const NOT_THE_OWNER: &str =
     "the index executor's role does not own talent_profile_embeddings; see the deployment guide";
+/// The startup message of an executor whose role the deployment guide's event trigger does not
+/// confine: it is missing or disabled.
+pub const NOT_GUARDED: &str = "the event trigger talvoro_index_guard does not confine the index \
+     executor's role; see the deployment guide";
 
 /// Who gets a dedicated index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -253,6 +257,8 @@ pub async fn maintain(
 pub enum ExecutorError {
     #[error("{NOT_THE_OWNER}")]
     NotTheOwner,
+    #[error("{NOT_GUARDED}")]
+    NotGuarded,
     #[error("the index executor's database work failed")]
     Database(#[source] sqlx::Error),
     #[error("building or dropping {0} talent pool indexes failed; the next poll tries again")]
@@ -350,6 +356,27 @@ impl IndexExecutor {
         match owns {
             Some(true) => Ok(()),
             _ => Err(ExecutorError::NotTheOwner),
+        }
+    }
+
+    /// Fails unless this database holds the event trigger that confines the index role: it fires
+    /// on `ddl_command_start`, for every tag, in ordinary sessions. Only the executor that runs as
+    /// that role needs it, so a single-role install does not call this.
+    pub async fn check_guard(&self) -> Result<(), ExecutorError> {
+        let mut connection = self.connect().await?;
+        let guarded: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM pg_catalog.pg_event_trigger
+                 WHERE evtname = 'talvoro_index_guard' AND evtevent = 'ddl_command_start'
+                   AND evttags IS NULL AND evtenabled IN ('O', 'A'))",
+        )
+        .fetch_one(&mut connection)
+        .await?;
+        connection.close().await?;
+        if guarded {
+            Ok(())
+        } else {
+            Err(ExecutorError::NotGuarded)
         }
     }
 

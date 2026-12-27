@@ -756,6 +756,58 @@ async fn the_executor_command_refuses_to_start_without_its_role() {
 }
 
 #[tokio::test]
+async fn the_executor_command_refuses_an_owner_that_no_event_trigger_confines() {
+    let test_db = TestDatabase::create().await;
+    let config = api_config_with(&test_db, &[]).expect("config");
+    PreparedApi::prepare(&config).await.expect("prepare");
+    let pool = db::connect(&test_db.settings()).await.expect("connect");
+    let mut tx = pool.begin().await.expect("begin");
+    sqlx::raw_sql(
+        "SET LOCAL talvoro.system_access = 'on';
+         INSERT INTO talent_hnsw_indexes (id, organization_id, business_unit_id, config_digest,
+             dimensions, state, created_at, state_changed_at)
+         VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), repeat('a', 64), 768,
+             'building', now(), now())",
+    )
+    .execute(&mut *tx)
+    .await
+    .expect("a registered scope");
+    tx.commit().await.expect("commit");
+
+    // The test role owns the table, and only a superuser could have created the trigger.
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_ats-api"));
+    command
+        .env_clear()
+        .arg("talent-index-executor")
+        .env("TALENT_INDEX_DDL_DATABASE_URL", test_db.url())
+        .kill_on_drop(true);
+    let refused = tokio::time::timeout(std::time::Duration::from_secs(30), command.output())
+        .await
+        .expect("the executor refused to start")
+        .expect("run ats-api");
+
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains(ats_core::talent::hnsw::NOT_GUARDED),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("postgres://"), "{stderr}");
+    let mut tx = pool.begin().await.expect("begin");
+    sqlx::raw_sql("SET LOCAL talvoro.system_access = 'on'")
+        .execute(&mut *tx)
+        .await
+        .expect("system access");
+    let state: String = sqlx::query_scalar("SELECT state FROM talent_hnsw_indexes")
+        .fetch_one(&mut *tx)
+        .await
+        .expect("the row");
+    assert_eq!(state, "building");
+    drop(tx);
+    pool.close().await;
+}
+
+#[tokio::test]
 async fn a_single_role_install_builds_its_indexes_in_process() {
     let test_db = TestDatabase::create().await;
     let config = api_config_with(
