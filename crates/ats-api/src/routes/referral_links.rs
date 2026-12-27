@@ -59,7 +59,7 @@ fn link_id(id: ReferralLinkId) -> Uuid {
         (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Job-state-conflict: the job is not open.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Job-state-conflict: the job is not open, or its business unit is archived.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn create_referral_link(

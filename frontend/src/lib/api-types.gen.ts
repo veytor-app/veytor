@@ -16357,7 +16357,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Job-state-conflict: the job is not open. */
+            /** @description Job-state-conflict: the job is not open, or its business unit is archived. */
             409: {
                 headers: {
                     [name: string]: unknown;
