@@ -97,6 +97,8 @@ pub(crate) struct State {
     pub key_number: u32,
     pub key_fetches: u32,
     pub issued: u64,
+    /// The time written into ID tokens; `None` for the system clock's.
+    pub now: Option<jiff::Timestamp>,
 }
 
 pub(crate) struct Shared {
@@ -139,6 +141,11 @@ impl CalendarMock {
     /// The base URL of every provider host.
     pub fn url(&self) -> &str {
         &self.shared.url
+    }
+
+    /// Signs later ID tokens at `now`, for a caller that runs on a manual clock.
+    pub fn set_time(&self, now: jiff::Timestamp) {
+        self.shared.state().now = Some(now);
     }
 
     pub fn sign_in_as(&self, account: Account) {

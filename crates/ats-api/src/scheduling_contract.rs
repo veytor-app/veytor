@@ -1,11 +1,8 @@
-//! Calendar connection contracts (interview scheduling spec §7.3, ADR 0023 A2), published for
-//! clients before the handlers ship. An operation declared here is not served yet.
+//! The bodies of the calendar connection operations (interview scheduling spec §7.3).
 
 use serde::{Deserialize, Serialize};
-use utoipa::{OpenApi, ToSchema};
+use utoipa::ToSchema;
 use uuid::Uuid;
-
-use crate::error::ProblemDetails;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -63,90 +60,4 @@ pub struct CalendarAuthorization {
     /// Where the browser goes to grant access.
     #[schema(format = "uri")]
     pub authorization_url: String,
-}
-
-#[utoipa::path(
-    get, path = "/v1/me/calendar-connection", tag = "scheduling",
-    operation_id = "getMyCalendarConnection",
-    description = "Calendar connection contract preview. Your own connection; a user session only.",
-    responses(
-        (status = 200, description = "The connection, or null.", body = MyCalendarConnection),
-        (status = 401, description = "Unauthenticated: no live user session.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden: the caller is an API key.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn get_my_calendar_connection() {}
-
-#[utoipa::path(
-    get, path = "/v1/calendar/oauth/callback", tag = "scheduling",
-    operation_id = "completeCalendarAuthorization",
-    description = "Calendar connection contract preview. The provider's redirect, a top-level browser navigation with the session cookie and the state cookie. Every answer clears the state cookie.",
-    params(
-        ("code" = Option<String>, Query, description = "The authorization code, when the user agreed."),
-        ("state" = Option<String>, Query, description = "The request's state."),
-        ("error" = Option<String>, Query, description = "The provider's error, instead of `code`."),
-    ),
-    responses(
-        (status = 303, description = "To `/settings/calendar?result=<result>`: `connected`, `denied`, `expired`, `invalid_state`, `scope_missing`, `exchange_failed`, or `already_connected`. Only `connected` stores anything.", headers(("Location" = String, description = "The settings page."), ("Set-Cookie" = String, description = "Clears the state cookie."))),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn complete_calendar_authorization() {}
-
-#[utoipa::path(
-    delete, path = "/v1/me/calendar-connection", tag = "scheduling",
-    operation_id = "disconnectMyCalendar",
-    description = "Calendar connection contract preview. A user session only.",
-    responses(
-        (status = 204, description = "Disconnected, now or before."),
-        (status = 401, description = "Unauthenticated: no live user session.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden: the caller is an API key; or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "A database lock wait timed out. Retry the request.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds to wait before retrying."))),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn disconnect_my_calendar() {}
-
-#[utoipa::path(
-    delete, path = "/v1/users/{user_id}/calendar-connection", tag = "scheduling",
-    operation_id = "disconnectUserCalendar",
-    description = "Calendar connection contract preview. Removes another user's connection. Needs `users.manage`.",
-    params(("user_id" = String, Path, format = "uuid", description = "The user's ID.")),
-    responses(
-        (status = 204, description = "Disconnected, now or before."),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden: the caller lacks `users.manage`; or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not Found: no such user in your organization.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "A database lock wait timed out. Retry the request.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds to wait before retrying."))),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn disconnect_user_calendar() {}
-
-#[derive(OpenApi)]
-#[openapi(paths(
-    get_my_calendar_connection,
-    complete_calendar_authorization,
-    disconnect_my_calendar,
-    disconnect_user_calendar,
-))]
-struct SchedulingContract;
-
-/// Adds the unserved operations, marked `x-contract-only`, and their schemas.
-pub(crate) fn add_to(document: &mut utoipa::openapi::OpenApi) {
-    let mut preview = SchedulingContract::openapi();
-    for path in preview.paths.paths.values_mut() {
-        for operation in [&mut path.get, &mut path.post, &mut path.delete]
-            .into_iter()
-            .flatten()
-        {
-            operation.extensions = Some(
-                [("x-contract-only", serde_json::Value::Bool(true))]
-                    .into_iter()
-                    .collect(),
-            );
-        }
-    }
-    document.merge(preview);
 }

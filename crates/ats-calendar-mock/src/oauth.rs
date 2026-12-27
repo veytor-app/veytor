@@ -243,7 +243,7 @@ fn id_token(shared: &Shared, state: &State, code: &PendingCode) -> String {
         account,
         scope,
     } = &code.granted;
-    let now = Timestamp::now().as_second();
+    let now = state.now.unwrap_or_else(Timestamp::now).as_second();
     let mut claims = json!({
         "aud": client_id, "nonce": code.nonce, "iat": now, "exp": now + 3600,
     });

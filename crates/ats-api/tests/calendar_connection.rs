@@ -5,37 +5,62 @@ mod common;
 use std::sync::Arc;
 
 use ats_api::app::{AppState, AuthConfig, LayerConfig};
-use ats_calendar_mock::CalendarMock;
-use ats_core::auth::SessionSettings;
+use ats_calendar_mock::{Account, CalendarMock, Fault};
+use ats_core::auth::{OrgRole, SessionSettings};
+use ats_core::ids::{OrganizationId, UserId};
 use ats_core::scheduling::calendar::OAuthClient;
-use ats_core::scheduling::calendar::adapters::google;
+use ats_core::scheduling::calendar::adapters::{google, microsoft};
 use ats_core::secrets::SecretKeys;
+use ats_core::testing::insert_user;
 use axum::Router;
+use axum::body::Body;
+use axum::http::Request;
 use axum::http::StatusCode;
-use common::{AuthApp, ORIGIN, call, session_for, test_secret_keys};
+use common::{AuthApp, ORIGIN, call, send, session_for, test_secret_keys};
 use serde_json::json;
 
 const AUTHORIZE: &str = "/v1/me/calendar-connection/authorize";
+const CONNECTION: &str = "/v1/me/calendar-connection";
 
-/// A router with a Google client that talks to `mock`.
+/// A router with a client per provider that talks to `mock`.
 fn router(app: &AuthApp, mock: &CalendarMock, secrets: Option<Arc<SecretKeys>>) -> Router {
-    let settings = google::settings(|name| match name {
-        "GOOGLE_OAUTH_BASE_URL" => Some(mock.url().to_owned()),
-        "GOOGLE_OAUTH_CLIENT_ID" => Some("client".to_owned()),
-        "GOOGLE_OAUTH_CLIENT_SECRET" => Some("secret".to_owned()),
+    router_with(app, mock, secrets, &["google"])
+}
+
+fn router_with(
+    app: &AuthApp,
+    mock: &CalendarMock,
+    secrets: Option<Arc<SecretKeys>>,
+    providers: &[&str],
+) -> Router {
+    mock.set_time(common::start_time());
+    let lookup = |name: &str| match name {
+        "GOOGLE_OAUTH_BASE_URL" | "MICROSOFT_LOGIN_BASE_URL" | "MICROSOFT_GRAPH_BASE_URL" => {
+            Some(mock.url().to_owned())
+        }
+        "GOOGLE_OAUTH_CLIENT_ID" | "MICROSOFT_OAUTH_CLIENT_ID" => Some("client".to_owned()),
+        "GOOGLE_OAUTH_CLIENT_SECRET" | "MICROSOFT_OAUTH_CLIENT_SECRET" => {
+            Some(ats_calendar_mock::CLIENT_SECRET.to_owned())
+        }
         _ => None,
-    })
-    .expect("settings")
-    .expect("configured");
-    let client = OAuthClient::new(settings, app.clock.clone()).expect("client");
+    };
     let mut state = AppState::new(app.pool.clone(), ats_core::testing::digest_keys())
         .with_clock(app.clock.clone())
         .with_auth(AuthConfig {
             public_origin: Some(ORIGIN.to_owned()),
             sessions: SessionSettings::default(),
             trusted_proxies: Vec::new(),
-        })
-        .with_calendar_provider(Arc::new(client));
+        });
+    for provider in providers {
+        let settings = match *provider {
+            "google" => google::settings(lookup),
+            _ => microsoft::settings(lookup),
+        }
+        .expect("settings")
+        .expect("configured");
+        let client = OAuthClient::new(settings, app.clock.clone()).expect("client");
+        state = state.with_calendar_provider(Arc::new(client));
+    }
     state.secrets = secrets;
     ats_api::app::router(state, LayerConfig::default())
 }
@@ -157,4 +182,385 @@ async fn authorize_stores_nothing_without_keys_or_a_client() {
     assert!(response.text.contains("provider.not_configured"));
 
     assert!(stored_requests(&app).await.is_empty());
+}
+
+/// An authorization the browser has been through: the provider's redirect, not yet followed.
+struct Pending {
+    cookie: String,
+    /// The path and query of the callback.
+    callback: String,
+}
+
+/// `authorize`, then the mock's page, which approves at once.
+async fn begin(router: &Router, session: &str, provider: &str) -> Pending {
+    let response = call(
+        router,
+        "POST",
+        AUTHORIZE,
+        session,
+        Some(json!({ "provider": provider })),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text);
+    let cookie = response.set_cookie().split(';').next().expect("a pair");
+    let page = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("client")
+        .get(response.json()["authorization_url"].as_str().expect("url"))
+        .send()
+        .await
+        .expect("the authorization page");
+    let location = page.headers()["location"].to_str().expect("ascii");
+    Pending {
+        cookie: cookie.to_owned(),
+        callback: location
+            .strip_prefix(ORIGIN)
+            .expect("our redirect URI")
+            .to_owned(),
+    }
+}
+
+/// Follows the redirect with the session, and returns the `result`.
+async fn finish(router: &Router, session: Option<&str>, pending: &Pending) -> String {
+    let mut cookies = pending.cookie.clone();
+    if let Some(session) = session {
+        cookies = format!("__Host-talvoro_session={session}; {cookies}");
+    }
+    let request = Request::get(&pending.callback)
+        .header("cookie", cookies)
+        .body(Body::empty())
+        .expect("a request");
+    let response = send(router, request).await;
+    assert_eq!(response.status, StatusCode::SEE_OTHER, "{}", response.text);
+    assert!(response.set_cookie().contains("Max-Age=0"));
+    response.headers["location"]
+        .to_str()
+        .expect("ascii")
+        .strip_prefix("/settings/calendar?result=")
+        .expect("the settings page")
+        .to_owned()
+}
+
+async fn connect(router: &Router, session: &str, provider: &str) -> String {
+    let pending = begin(router, session, provider).await;
+    finish(router, Some(session), &pending).await
+}
+
+async fn connection(router: &Router, session: &str) -> serde_json::Value {
+    let response = call(router, "GET", CONNECTION, session, None).await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text);
+    response.json()["connection"].clone()
+}
+
+async fn system_rows(app: &AuthApp, query: &str) -> Vec<String> {
+    let mut tx = app.pool.begin().await.expect("begin");
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .expect("system access");
+    sqlx::query_scalar(query)
+        .fetch_all(&mut *tx)
+        .await
+        .expect("rows")
+}
+
+async fn system_execute(app: &AuthApp, query: &str) {
+    let mut tx = app.pool.begin().await.expect("begin");
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .expect("system access");
+    sqlx::query(query).execute(&mut *tx).await.expect("update");
+    tx.commit().await.expect("commit");
+}
+
+async fn connections_stored(app: &AuthApp) -> usize {
+    system_rows(app, "SELECT id::text FROM calendar_connections")
+        .await
+        .len()
+}
+
+async fn calendar_audit(app: &AuthApp) -> Vec<String> {
+    system_rows(
+        app,
+        "SELECT action || ' ' || coalesce(details ->> 'by', '') FROM audit_logs
+         WHERE action LIKE 'scheduling.calendar%' ORDER BY occurred_at, action DESC",
+    )
+    .await
+}
+
+struct Fixture {
+    app: AuthApp,
+    mock: CalendarMock,
+    router: Router,
+    organization: OrganizationId,
+    owner: UserId,
+    session: String,
+}
+
+async fn fixture() -> Fixture {
+    let app = AuthApp::new().await;
+    let mock = CalendarMock::start().await.expect("mock");
+    let router = router_with(
+        &app,
+        &mock,
+        Some(test_secret_keys()),
+        &["google", "microsoft"],
+    );
+    let org = app
+        .bootstrap("acme", "owner@acme.test", "correct horse battery staple")
+        .await;
+    let session = session_for(&app.pool, org.organization_id, org.owner_id).await;
+    Fixture {
+        app,
+        mock,
+        router,
+        organization: org.organization_id,
+        owner: org.owner_id,
+        session,
+    }
+}
+
+impl Fixture {
+    /// A second member of the organization, signed in.
+    async fn colleague(&self) -> (String, String) {
+        let user = insert_user(
+            &self.app.pool,
+            self.organization,
+            "colleague@acme.test",
+            OrgRole::Member,
+            None,
+        )
+        .await;
+        let session = session_for(&self.app.pool, self.organization, user).await;
+        (user.to_string(), session)
+    }
+
+    async fn needs_reconnect(&self) {
+        system_execute(
+            &self.app,
+            "UPDATE calendar_connections
+             SET status = 'needs_reconnect', status_reason = 'token_revoked',
+                 revision = revision + 1",
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn each_provider_connects_disconnects_and_stores_the_token_encrypted() {
+    let f = fixture().await;
+    for provider in ["google", "microsoft"] {
+        assert_eq!(connect(&f.router, &f.session, provider).await, "connected");
+        let shown = connection(&f.router, &f.session).await;
+        assert_eq!(shown["provider"], provider);
+        assert_eq!(shown["status"], "active");
+        assert_eq!(shown["account_email"], "interviewer@mock.test");
+        let sealed = system_rows(
+            &f.app,
+            "SELECT encode(substring(refresh_token FROM 1 FOR 1), 'hex')
+             FROM calendar_connections",
+        )
+        .await;
+        assert_eq!(sealed, ["01"], "the encrypted layout");
+
+        let again = call(
+            &f.router,
+            "POST",
+            AUTHORIZE,
+            &f.session,
+            Some(json!({ "provider": provider })),
+        )
+        .await;
+        assert_eq!(again.status, StatusCode::CONFLICT, "{}", again.text);
+
+        let gone = call(&f.router, "DELETE", CONNECTION, &f.session, None).await;
+        assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.text);
+        assert!(connection(&f.router, &f.session).await.is_null());
+    }
+    assert_eq!(
+        calendar_audit(&f.app).await.len(),
+        4,
+        "two connects and two disconnects"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_callback_stores_nothing() {
+    let f = fixture().await;
+    for (fault, result) in [
+        (Fault::Denied, "denied"),
+        (Fault::MissingScope, "scope_missing"),
+        (Fault::NoRefreshToken, "exchange_failed"),
+        (Fault::WrongNonce, "exchange_failed"),
+        (Fault::WrongAudience, "exchange_failed"),
+        (Fault::BadSignature, "exchange_failed"),
+    ] {
+        f.mock.fail_next_authorization(fault);
+        assert_eq!(
+            connect(&f.router, &f.session, "google").await,
+            result,
+            "{fault:?}"
+        );
+    }
+    let pending = begin(&f.router, &f.session, "google").await;
+    f.mock.fail_next_token_request(500);
+    assert_eq!(
+        finish(&f.router, Some(&f.session), &pending).await,
+        "exchange_failed"
+    );
+    assert_eq!(connections_stored(&f.app).await, 0);
+}
+
+#[tokio::test]
+async fn a_request_works_once_for_the_session_that_made_it_for_ten_minutes() {
+    let f = fixture().await;
+    let pending = begin(&f.router, &f.session, "google").await;
+
+    assert_eq!(finish(&f.router, None, &pending).await, "expired");
+    let other = session_for(&f.app.pool, f.organization, f.owner).await;
+    assert_eq!(
+        finish(&f.router, Some(&other), &pending).await,
+        "invalid_state"
+    );
+    let (_, colleague) = f.colleague().await;
+    assert_eq!(
+        finish(&f.router, Some(&colleague), &pending).await,
+        "invalid_state"
+    );
+    let without_cookie = Pending {
+        cookie: "unrelated=1".to_owned(),
+        callback: pending.callback.clone(),
+    };
+    assert_eq!(
+        finish(&f.router, Some(&f.session), &without_cookie).await,
+        "invalid_state"
+    );
+    assert_eq!(connections_stored(&f.app).await, 0);
+
+    assert_eq!(
+        finish(&f.router, Some(&f.session), &pending).await,
+        "connected"
+    );
+    assert_eq!(
+        finish(&f.router, Some(&f.session), &pending).await,
+        "invalid_state",
+        "a replay"
+    );
+
+    call(&f.router, "DELETE", CONNECTION, &f.session, None).await;
+    let late = begin(&f.router, &f.session, "google").await;
+    f.app.clock.advance(std::time::Duration::from_secs(600));
+    assert_eq!(finish(&f.router, Some(&f.session), &late).await, "expired");
+    assert_eq!(connections_stored(&f.app).await, 0);
+}
+
+/// What happens while the code exchange is held (ADR 0023 A2).
+#[derive(Debug)]
+enum Meanwhile {
+    SignOut,
+    Deactivation,
+    Disconnect,
+}
+
+#[tokio::test]
+async fn a_sign_out_a_deactivation_or_a_disconnect_during_the_exchange_wins() {
+    for meanwhile in [
+        Meanwhile::SignOut,
+        Meanwhile::Deactivation,
+        Meanwhile::Disconnect,
+    ] {
+        let f = fixture().await;
+        let pending = begin(&f.router, &f.session, "google").await;
+        let mut hold = f.mock.hold_next_code_exchange();
+        let during = async {
+            hold.reached().await;
+            match meanwhile {
+                Meanwhile::SignOut => {
+                    let out = common::sign_out(&f.router, Some(&f.session), Some(ORIGIN)).await;
+                    assert_eq!(out.status, StatusCode::NO_CONTENT, "{}", out.text);
+                }
+                Meanwhile::Deactivation => {
+                    system_execute(&f.app, "UPDATE users SET status = 'deactivated'").await;
+                }
+                Meanwhile::Disconnect => {
+                    let gone = call(&f.router, "DELETE", CONNECTION, &f.session, None).await;
+                    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.text);
+                }
+            }
+            hold.release();
+        };
+        let (result, ()) = tokio::join!(finish(&f.router, Some(&f.session), &pending), during);
+        assert_eq!(result, "expired", "{meanwhile:?}");
+        assert_eq!(connections_stored(&f.app).await, 0, "{meanwhile:?}");
+    }
+}
+
+#[tokio::test]
+async fn one_calendar_serves_one_user() {
+    let f = fixture().await;
+    assert_eq!(connect(&f.router, &f.session, "google").await, "connected");
+    let (user, colleague) = f.colleague().await;
+    assert_eq!(
+        connect(&f.router, &colleague, "google").await,
+        "already_connected"
+    );
+    assert_eq!(connections_stored(&f.app).await, 1);
+
+    // The same holds for a reconnect of an account that another user connected meanwhile.
+    f.needs_reconnect().await;
+    assert_eq!(connect(&f.router, &colleague, "google").await, "connected");
+    assert_eq!(
+        connect(&f.router, &f.session, "google").await,
+        "already_connected"
+    );
+
+    let admin = format!("/v1/users/{user}/calendar-connection");
+    let forbidden = call(&f.router, "DELETE", &admin, &colleague, None).await;
+    assert_eq!(
+        forbidden.status,
+        StatusCode::FORBIDDEN,
+        "{}",
+        forbidden.text
+    );
+    let removed = call(&f.router, "DELETE", &admin, &f.session, None).await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.text);
+    assert!(connection(&f.router, &colleague).await.is_null());
+    let unknown = call(
+        &f.router,
+        "DELETE",
+        "/v1/users/00000000-0000-4000-8000-000000000000/calendar-connection",
+        &f.session,
+        None,
+    )
+    .await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND, "{}", unknown.text);
+    assert!(
+        calendar_audit(&f.app)
+            .await
+            .contains(&"scheduling.calendar_disconnected admin".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn a_reconnect_keeps_the_row_only_for_the_same_account() {
+    let f = fixture().await;
+    assert_eq!(connect(&f.router, &f.session, "google").await, "connected");
+    let first = connection(&f.router, &f.session).await["id"].clone();
+
+    f.needs_reconnect().await;
+    assert_eq!(connect(&f.router, &f.session, "google").await, "connected");
+    assert_eq!(connection(&f.router, &f.session).await["id"], first);
+    let revision = system_rows(&f.app, "SELECT revision::text FROM calendar_connections").await;
+    assert_eq!(revision, ["3"]);
+
+    f.needs_reconnect().await;
+    f.mock.sign_in_as(Account::new("second@mock.test"));
+    assert_eq!(connect(&f.router, &f.session, "google").await, "connected");
+    let second = connection(&f.router, &f.session).await;
+    assert_ne!(second["id"], first);
+    assert_eq!(second["account_email"], "second@mock.test");
+    let audit = calendar_audit(&f.app).await;
+    assert!(audit.contains(&"scheduling.calendar_disconnected reconnect".to_owned()));
 }
