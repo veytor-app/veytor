@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useState } from "react";
 
 import { Link } from "@tanstack/react-router";
 
@@ -65,7 +65,7 @@ export function AppSidebar() {
     items: testIds.flatMap((testId) => WORKSPACE_NAV.filter((item) => item.testId === testId && canOpen(item))),
   })).filter(({ items }) => items.length > 0);
   const showSettings = SETTINGS_SUB_NAV.some(canOpen);
-  const content = useRef<HTMLDivElement>(null);
+  const [content, setContent] = useState<HTMLDivElement | null>(null);
   useCurrentLinkInView(content, sections.flatMap(({ items }) => items).length);
   const more = useMoreBelow(content);
 
@@ -103,7 +103,7 @@ export function AppSidebar() {
         <BusinessUnitSwitcher />
       </SidebarHeader>
       <SidebarContent
-        ref={content}
+        ref={setContent}
         className="scrollbar-none gap-1 overflow-x-hidden pt-5 [@media(min-width:768px)_and_(max-height:879px)]:pt-3"
         data-testid="sidebar-content"
       >

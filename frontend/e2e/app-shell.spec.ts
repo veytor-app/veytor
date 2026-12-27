@@ -315,6 +315,14 @@ test.describe("App shell", () => {
     // At the end of the list there is nothing more to point to.
     await page.getByTestId("sidebar-content").evaluate((list) => list.scrollTo(0, list.scrollHeight));
     await expect(page.getByTestId("sidebar-more")).toBeHidden();
+
+    // A window narrowed to the phone layout and widened again mounts a new list.
+    await page.setViewportSize({ width: 600, height: 560 });
+    await expect(page.getByTestId("app-sidebar")).toBeHidden();
+    await page.setViewportSize({ width: 1280, height: 560 });
+    await expect(page.getByTestId("nav-referrals")).toBeInViewport({ ratio: 1 });
+    await page.getByTestId("sidebar-content").evaluate((list) => list.scrollTo(0, 0));
+    await expect(page.getByTestId("sidebar-more")).toBeVisible();
     expect(app.monitor.consoleErrors).toEqual([]);
   });
 

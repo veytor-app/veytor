@@ -1,11 +1,13 @@
-import { type RefObject, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
-/** Whether a scrolling list has more below what it shows, for a list whose scrollbar is hidden. */
-export function useMoreBelow(list: RefObject<HTMLElement | null>): boolean {
+/**
+ * Whether a scrolling list has more below what it shows, for a list whose scrollbar is hidden. It takes
+ * the node, not a ref: the menu mounts a new list when the window crosses the phone breakpoint.
+ */
+export function useMoreBelow(element: HTMLElement | null): boolean {
   const [more, setMore] = useState(false);
 
   useEffect(() => {
-    const element = list.current;
     if (!element) {
       return;
     }
@@ -29,7 +31,7 @@ export function useMoreBelow(list: RefObject<HTMLElement | null>): boolean {
       groups.disconnect();
       element.removeEventListener("scroll", measure);
     };
-  }, [list]);
+  }, [element]);
 
   return more;
 }

@@ -1,27 +1,26 @@
-import { type RefObject, useEffect } from "react";
+import { useEffect } from "react";
 
 import { useLocation } from "@tanstack/react-router";
 
 import { useTranslation } from "react-i18next";
 
 /** Scrolls a menu to the link of the open page, which a short window or a narrow row would leave out of sight. */
-export function useCurrentLinkInView(menu: RefObject<HTMLElement | null>, links: number) {
+export function useCurrentLinkInView(menu: HTMLElement | null, links: number) {
   const pathname = useLocation({ select: (location) => location.pathname });
 
   const language = useTranslation().i18n.resolvedLanguage;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new page, links that arrive with the permissions, and names in another language move the mark
   useEffect(() => {
-    const scroller = menu.current;
-    const link = scroller?.querySelector<HTMLElement>('[aria-current="page"]');
-    if (!scroller || !link) {
+    const link = menu?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!menu || !link) {
       return;
     }
     // Only the menu moves. `scrollIntoView` would also scroll the page under a reader.
-    const view = scroller.getBoundingClientRect();
+    const view = menu.getBoundingClientRect();
     const box = link.getBoundingClientRect();
     const margin = getComputedStyle(link);
-    scroller.scrollBy({
+    menu.scrollBy({
       top: distance(
         box.top - (Number.parseFloat(margin.scrollMarginTop) || 0),
         box.bottom + (Number.parseFloat(margin.scrollMarginBottom) || 0),
