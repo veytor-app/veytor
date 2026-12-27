@@ -6,7 +6,8 @@ the features below. An empty value counts as unset. When a setting is missing or
 stops and names the variable, without printing its value. Database roles and connection limits are
 on [database.md](database.md).
 
-Before you install or update, read the [v1 release notes](../releases/v1.md).
+Before you install or update, read the [v1 release notes](../releases/v1.md). For a new
+installation, follow [Install Veytor](install.md).
 
 ## Always required
 
