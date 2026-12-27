@@ -46,7 +46,8 @@ pub struct PageNotice {
     pub text: String,
 }
 
-/// What a link's holder reads. It holds nothing about the candidate but their recorded choice.
+/// What a link's holder reads. It holds nothing about the candidate but their
+/// recorded choice and the AI consents of that choice that have ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Page {
     pub organization_name: String,

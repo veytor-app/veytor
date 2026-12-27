@@ -12,12 +12,16 @@ use ats_api::app::{AppState, AuthConfig, LayerConfig};
 use ats_api::screening::ScreeningConfig;
 use ats_core::ai::ManualClock;
 use ats_core::auth::SessionSettings;
+use ats_core::country_packs::Purpose;
+use ats_core::ids::CandidateId;
 use ats_core::messaging::ChannelKind;
+use ats_core::privacy::consents::ConsentAction;
 use ats_core::testing;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt as _;
+use jiff::SignedDuration;
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 use uuid::Uuid;
@@ -380,9 +384,28 @@ async fn one_address_reads_sixty_times_a_minute() {
 async fn each_link_shows_its_own_organization() {
     let (mut fixture, router) = world().await;
     let (first, _) = session(&fixture, "a@example.test").await;
+    let first_org = fixture.org;
     fixture
         .run("UPDATE organizations SET name = 'First Org'")
         .await;
+    // Only the first organization's candidate has active AI consents.
+    let candidate = fixture
+        .uuid("SELECT candidate_id FROM messaging_sessions")
+        .await;
+    for purpose in [Purpose::AiScoring, Purpose::InterviewRecording] {
+        testing::ai_feature::append_consent(
+            &fixture.pool,
+            fixture.org,
+            fixture.unit,
+            CandidateId::from_uuid(candidate),
+            purpose,
+            ConsentAction::Granted,
+            100,
+            Some(start_time() + SignedDuration::from_hours(24)),
+            start_time(),
+        )
+        .await;
+    }
     let (org, unit) = testing::create_organization(&fixture.pool, "screening-other").await;
     (fixture.org, fixture.unit) = (org, unit);
     fixture.user = ats_core::ids::UserId::new();
@@ -396,13 +419,23 @@ async fn each_link_shows_its_own_organization() {
     fixture.whatsapp_account_of("101", "201", "cd").await;
     let (second, _) = session(&fixture, "b@example.test").await;
 
-    for (session, name, other) in [
-        (first, "First Org", "Second Org"),
-        (second, "Second Org", "First Org"),
+    fixture
+        .run("UPDATE messaging_sessions SET ai_review = 'granted'")
+        .await;
+    fixture.org = first_org;
+    fixture
+        .run("UPDATE messaging_sessions SET ai_review = 'granted'")
+        .await;
+
+    let both = json!(["ai_scoring", "interview_recording"]);
+    for (session, name, other, ended) in [
+        (first, "First Org", "Second Org", json!([])),
+        (second, "Second Org", "First Org", both),
     ] {
         let answer = read(&fixture, &router, session).await;
         assert_eq!(answer.status, StatusCode::OK);
         let body = answer.body.to_string();
         assert!(body.contains(name) && !body.contains(other), "{body}");
+        assert_eq!(answer.body["ai_consents_ended"], ended, "{name}");
     }
 }

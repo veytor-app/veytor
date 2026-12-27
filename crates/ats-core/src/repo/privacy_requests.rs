@@ -355,7 +355,8 @@ pub async fn erasure_request(
 
 /// Whether the candidate's erasure is `scheduled`: a legal hold delays it, and until it runs the
 /// candidate can grant no consent and no AI processing happens (consent and privacy spec §7.6).
-/// The caller holds the candidate's row, so a scheduling erasure cannot slip in between.
+/// A caller that writes on the answer holds the candidate's row, so a scheduling erasure cannot
+/// slip in between. A caller that only reads takes no lock.
 pub(crate) async fn erasure_scheduled(
     tx: &mut TenantTx,
     unit: BusinessUnitId,

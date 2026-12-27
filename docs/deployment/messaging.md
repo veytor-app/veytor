@@ -102,6 +102,10 @@ curl --fail-with-body "$ORIGIN/v1/business-units/$UNIT_ID/candidates" -b session
 curl --fail-with-body "$ORIGIN/v1/business-units/$UNIT_ID/candidates/$CANDIDATE_ID/applications" -b session.cookies
 ```
 
+Listing the business units needs no permission: it returns the units you can see. The other lists
+need `jobs.read`, `candidates.read`, and `applications.read` (also the recruiter and the hiring
+manager of the unit).
+
 ### 1. Save the job's questions
 
 Permission: `jobs.manage` (also the recruiter of the unit). Send 1 to 10 questions, each with 1 to
@@ -127,6 +131,9 @@ identity and that the person holds the phone number on the candidate record. A `
 consent only when the number was enrolled **before** the screening was started, and enrolled less
 than 12 months ago. It also grants nothing while another candidate record holds the same number.
 Without the enrollment the screening still runs, and a `1` grants nothing.
+
+When a number that several records held is held by one record again, an enrollment made before
+that moment no longer counts. Enroll the phone again before you start the screening.
 
 Read the candidate and set `PHONE_REVISION` to its `phone_revision`:
 
@@ -193,8 +200,9 @@ cancelled one reads `cancelled`.
 
 ### 6. Cancel a screening
 
-Permission: `applications.manage`. Only an open screening can be cancelled: a `completed` or
-otherwise ended one answers `409`. Nothing pending is sent.
+Permission: `applications.manage` (also the recruiter and the hiring manager of the unit). Only an
+open screening can be cancelled: a `completed` or otherwise ended one answers `409`. Nothing
+pending is sent.
 
 ```sh
 curl --fail-with-body -X POST "$ORIGIN/v1/business-units/$UNIT_ID/screening-sessions/$SESSION_ID/cancel" \
