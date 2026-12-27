@@ -6544,6 +6544,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 > authorization: Screening <screening-token>
 < 200 application/json
 < {
+<   "ai_consents_ended": [],
 <   "ai_review": "pending",
 <   "ai_review_refusal": null,
 <   "channel": "whatsapp",

@@ -200,6 +200,9 @@ pub struct CurrentScreening {
     /// `number_unverified`, when a choice of AI review could not be recorded.
     #[schema(required)]
     pub ai_review_refusal: Option<String>,
+    /// `ai_scoring` and `interview_recording`: each one that a `granted` `ai_review` covered and
+    /// that has no active consent now. Empty in every other state.
+    pub ai_consents_ended: Vec<String>,
     pub notices: Vec<ScreeningPageNotice>,
     pub privacy_portal_url: String,
     #[schema(required)]

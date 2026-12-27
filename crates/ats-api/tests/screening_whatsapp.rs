@@ -15,9 +15,9 @@ use ats_channel_inspector::{
     Inbound, Inspector, OPENING, RESUME, Receipt, Webhook, WhatsappAccount, documented_templates,
     sign,
 };
-use ats_core::ai::{BoxFuture, ManualClock};
+use ats_core::ai::{BoxFuture, Clock as _, ManualClock};
 use ats_core::auth::{OrgRole, SessionSettings};
-use ats_core::ids::ChannelAccountId;
+use ats_core::ids::{CandidateId, ChannelAccountId};
 use ats_core::messaging::accounts::AccountValidators;
 use ats_core::messaging::adapters::whatsapp_cloud::{GraphSettings, WhatsappCloud};
 use ats_core::messaging::adapters::whatsapp_webhook;
@@ -71,6 +71,7 @@ struct World {
     inspector: Inspector,
     adapter: Arc<WhatsappCloud>,
     router: Router,
+    clock: Arc<ManualClock>,
     server: tokio::task::JoinHandle<()>,
 }
 
@@ -91,13 +92,14 @@ impl World {
         })
         .unwrap();
         let adapter = Arc::new(WhatsappCloud::direct(settings, None).unwrap());
+        let clock = Arc::new(ManualClock::new(start_time()));
         let mut state = AppState::new(fixture.pool.clone(), testing::digest_keys())
             .with_auth(AuthConfig {
                 public_origin: Some(ORIGIN.to_owned()),
                 sessions: SessionSettings::default(),
                 trusted_proxies: Vec::new(),
             })
-            .with_clock(Arc::new(ManualClock::new(start_time())))
+            .with_clock(clock.clone())
             .with_account_validators(
                 AccountValidators::default().with(ChannelKind::Whatsapp, adapter.clone()),
             );
@@ -121,6 +123,7 @@ impl World {
             inspector,
             adapter,
             router,
+            clock,
             server,
         }
     }
@@ -623,6 +626,181 @@ async fn a_candidate_who_allowed_ai_review_over_whatsapp_can_be_erased() {
             2
         );
     }
+}
+
+const AI: [&str; 2] = ["ai_scoring", "interview_recording"];
+
+/// An opened screening of a candidate who tapped `button` under the opening, when there is one.
+/// It returns the world, the session, and the candidate's ID.
+async fn chosen(button: Option<&str>, enrolled: bool) -> (World, Uuid, Uuid) {
+    let world = World::screening().await;
+    let application = world.application("a@example.test").await;
+    // Before the start: a proof older than the enrollment grants nothing.
+    if enrolled {
+        world
+            .fixture
+            .run(
+                "UPDATE candidates SET phone_enrolled_at = now(),
+                     phone_enrollment_seq = nextval('identity_order_seq')",
+            )
+            .await;
+    }
+    let queue = RecordingQueue::default();
+    let started = world
+        .fixture
+        .start(&queue, application, ChannelKind::Whatsapp, true)
+        .await
+        .unwrap();
+    assert_eq!(
+        world.deliver(started.opening, &Instant::now).await,
+        Outcome::Sent
+    );
+    if let Some(button) = button {
+        world
+            .accept(&world.message(taps(button, world.last_sent())).await)
+            .await;
+    }
+    let session = world
+        .fixture
+        .uuid("SELECT id FROM messaging_sessions")
+        .await;
+    let candidate = world
+        .fixture
+        .uuid("SELECT candidate_id FROM messaging_sessions")
+        .await;
+    (world, session, candidate)
+}
+
+async fn page(world: &World, session: Uuid) -> Value {
+    let link = format!(
+        "/screening/open#token={}",
+        world.fixture.page_key.page_token(session).expose()
+    );
+    page_of(world, &link).await
+}
+
+async fn portal(world: &World, candidate: Uuid) -> String {
+    let (_, token) = common::portal::insert_portal_session(
+        &world.fixture.pool,
+        world.fixture.org,
+        world.fixture.unit,
+        CandidateId::from_uuid(candidate),
+        "page-read@ats.veytor.test",
+        world.clock.now(),
+    )
+    .await;
+    token.cookie_value().to_owned()
+}
+
+/// A decision in the privacy portal, on the notice the portal shows.
+async fn decide(world: &World, token: &str, purpose: &str, action: &str) {
+    let me = common::portal::portal_call(&world.router, "GET", "/v1/portal/me", token, None)
+        .await
+        .json();
+    let notice = &me["notices"][purpose];
+    let answer = common::portal::portal_call(
+        &world.router,
+        "PUT",
+        &format!("/v1/portal/consents/{purpose}"),
+        token,
+        Some(json!({
+            "action": action,
+            "notice_version": notice["version"],
+            "notice_sha256": notice["sha256"],
+        })),
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.json());
+}
+
+#[tokio::test]
+async fn the_page_lists_the_ai_consents_that_were_withdrawn_after_the_choice() {
+    for first in AI {
+        let (world, session, candidate) = chosen(Some("1"), true).await;
+        let body = page(&world, session).await;
+        assert_eq!(body["ai_review"], "granted");
+        assert_eq!(body["ai_consents_ended"], json!([]));
+
+        let token = portal(&world, candidate).await;
+        decide(&world, &token, first, "withdraw").await;
+        let body = page(&world, session).await;
+        assert_eq!(body["ai_review"], "granted");
+        assert_eq!(body["ai_consents_ended"], json!([first]));
+
+        let second = AI.into_iter().find(|purpose| *purpose != first).unwrap();
+        decide(&world, &token, second, "withdraw").await;
+        assert_eq!(page(&world, session).await["ai_consents_ended"], json!(AI));
+
+        // Granted again elsewhere: active, so it is not listed.
+        decide(&world, &token, first, "grant").await;
+        assert_eq!(
+            page(&world, session).await["ai_consents_ended"],
+            json!([second])
+        );
+    }
+}
+
+/// No AI notice sets an expiry today, so the ledger row that carries one is written directly.
+#[tokio::test]
+async fn the_page_lists_an_expired_ai_consent() {
+    let (world, session, _) = chosen(Some("1"), true).await;
+    let expiry = world.clock.now() + jiff::SignedDuration::from_hours(1);
+    world
+        .fixture
+        .run(&format!(
+            "INSERT INTO privacy_consents
+             SELECT (jsonb_populate_record(c, jsonb_build_object('id', gen_random_uuid(),
+                 'occurred_at', c.occurred_at + interval '1 microsecond',
+                 'expires_at', '{expiry}'))).*
+             FROM privacy_consents c WHERE c.purpose = 'ai_scoring'"
+        ))
+        .await;
+    assert_eq!(page(&world, session).await["ai_consents_ended"], json!([]));
+    world.clock.advance(Duration::from_secs(3600));
+    assert_eq!(
+        page(&world, session).await["ai_consents_ended"],
+        json!(["ai_scoring"])
+    );
+}
+
+/// Only a recorded grant can end: every other state lists nothing, though no consent is active.
+#[tokio::test]
+async fn the_page_lists_no_ended_consent_without_a_recorded_grant() {
+    for (button, enrolled, review, refusal) in [
+        (None, true, "pending", None),
+        (Some("2"), true, "declined", None),
+        (Some("1"), false, "declined", Some("number_unverified")),
+    ] {
+        let (world, session, _) = chosen(button, enrolled).await;
+        let body = page(&world, session).await;
+        assert_eq!(body["ai_review"], review);
+        assert_eq!(body["ai_review_refusal"], json!(refusal));
+        assert_eq!(body["ai_consents_ended"], json!([]), "{review}");
+    }
+}
+
+/// A consent writer holds the candidate's row `FOR UPDATE`: the read does not wait for it, and
+/// writes nothing.
+#[tokio::test]
+async fn the_page_read_waits_for_no_consent_writer_and_writes_nothing() {
+    let (world, session, _) = chosen(Some("1"), true).await;
+    let versions = "SELECT string_agg(v, ',' ORDER BY v) FROM (
+        SELECT 's' || xmin::text AS v FROM messaging_sessions
+        UNION ALL SELECT 'c' || xmin::text || xmax::text FROM candidates
+        UNION ALL SELECT 'p' || xmin::text FROM privacy_consents
+        UNION ALL SELECT 'a' || xmin::text FROM audit_logs) rows";
+    let before = world.text(versions).await;
+    assert_eq!(page(&world, session).await["ai_consents_ended"], json!([]));
+    assert_eq!(world.text(versions).await, before);
+
+    let mut writer = world.fixture.begin().await;
+    sqlx::query("SELECT id FROM candidates FOR UPDATE")
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    // A read that waited would answer 503 at the page's lock timeout.
+    assert_eq!(page(&world, session).await["ai_consents_ended"], json!([]));
+    writer.rollback().await.unwrap();
 }
 
 /// Criterion 5: a `1` that does not answer this session's opening grants nothing.

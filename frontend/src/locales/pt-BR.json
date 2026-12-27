@@ -4020,6 +4020,10 @@
     "choice": {
       "title": "O que está registrado",
       "granted": "Você permitiu que a IA transcreva e avalie as suas respostas.",
+      "ended": {
+        "ai_scoring": "O seu consentimento para avaliação por IA foi retirado ou terminou. Ele não está mais ativo.",
+        "interview_recording": "O seu consentimento para gravação de entrevistas foi retirado ou terminou. Ele não está mais ativo."
+      },
       "declined": "Você escolheu que apenas pessoas revisem as suas respostas.",
       "unverified": "Apenas pessoas revisam as suas respostas, porque o seu número não está verificado para a avaliação por IA.",
       "pending": "Nenhuma escolha foi registrada ainda. Na conversa, toque no botão 1 ou 2 abaixo da mensagem que pede a sua escolha.",

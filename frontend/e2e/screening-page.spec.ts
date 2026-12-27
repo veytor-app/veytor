@@ -191,15 +191,33 @@ test("the link of each message opens the privacy notices without a sign-in", asy
   await expectPage(app, page, appLocale, "unverified");
 
   // A recorded grant, and an ended screening, over the page's real answer.
+  let ended: Schema["CurrentScreening"]["ai_consents_ended"] = [];
   await page.route("**/v1/screening/current", async (route) => {
     const response = await route.fetch();
     const body = (await response.json()) as Schema["CurrentScreening"];
-    await route.fulfill({ response, json: { ...body, ai_review: "granted", ai_review_refusal: null, open: false } });
+    await route.fulfill({
+      response,
+      json: { ...body, ai_review: "granted", ai_review_refusal: null, ai_consents_ended: ended, open: false },
+    });
   });
   await openLink(app, unverified.link);
   await expect(page.getByTestId("screening-choice")).toContainText(app.t("screeningPage.choice.granted"));
   await expect(page.getByTestId("screening-state")).toHaveText(app.t("screeningPage.ended"));
+  await expect(page.getByTestId(/^screening-consent-ended-/)).toHaveCount(0);
   await audit(app, page, appLocale);
+
+  // The same grant after a withdrawal: the recorded choice stays, and the page says which
+  // consent is no longer active.
+  ended = ["ai_scoring", "interview_recording"];
+  await openLink(app, unverified.link);
+  await expect(page.getByTestId("screening-choice")).toContainText(app.t("screeningPage.choice.granted"));
+  for (const purpose of ended) {
+    await expect(page.getByTestId(`screening-consent-ended-${purpose}`)).toHaveText(
+      app.t(`screeningPage.choice.ended.${purpose}`),
+    );
+  }
+  await audit(app, page, appLocale);
+  await page.screenshot({ path: testInfo.outputPath("screening-page-consent-ended.png"), fullPage: true });
   await page.unrouteAll();
 
   await inspector.dispose();

@@ -1367,6 +1367,7 @@ pub(crate) async fn organization_of(pool: &PgPool, session: Uuid) -> Result<Opti
 #[derive(sqlx::FromRow)]
 pub(crate) struct PageRow {
     pub business_unit_id: Uuid,
+    pub candidate_id: Uuid,
     pub job_id: Uuid,
     pub channel: String,
     pub status: String,
@@ -1380,7 +1381,8 @@ pub(crate) struct PageRow {
 
 pub(crate) async fn page(tx: &mut TenantTx, session: Uuid) -> Result<Option<PageRow>, DbError> {
     // One statement: the session and its candidate are of one snapshot.
-    const PAGE: &str = "SELECT s.business_unit_id, s.job_id, s.channel, s.status, s.end_reason,
+    const PAGE: &str =
+        "SELECT s.business_unit_id, s.candidate_id, s.job_id, s.channel, s.status, s.end_reason,
     s.recipient_unverified_at IS NOT NULL AS recipient_unverified,
     c.anonymized_at IS NOT NULL AS anonymized, s.locale, s.ai_review, s.ai_review_refusal
 FROM messaging_sessions s

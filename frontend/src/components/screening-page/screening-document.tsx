@@ -9,6 +9,7 @@ import type { CurrentScreening } from "@/lib/screening-page";
 const USER_CONTENT = { "data-user-content": "", translate: "no" } as const;
 
 const NOTICE_KINDS = ["privacy", "ai_scoring", "interview_recording"] as const;
+const AI_CONSENTS = ["ai_scoring", "interview_recording"] as const;
 
 function choiceKey({ ai_review, ai_review_refusal, open }: CurrentScreening) {
   if (ai_review === "granted") return "screeningPage.choice.granted";
@@ -48,6 +49,11 @@ export function ScreeningDocument({ screening }: { screening: CurrentScreening }
         </header>
         <Section testId="screening-choice" title={t("screeningPage.choice.title")}>
           <p>{t(choiceKey(screening))}</p>
+          {AI_CONSENTS.filter((purpose) => screening.ai_consents_ended.includes(purpose)).map((purpose) => (
+            <p key={purpose} data-testid={`screening-consent-ended-${purpose}`}>
+              {t(`screeningPage.choice.ended.${purpose}`)}
+            </p>
+          ))}
           {/* For every choice, until answers are transcribed and scored (ATS-008 S3). */}
           <p data-testid="screening-people-review">{t("screeningPage.choice.peopleReview")}</p>
         </Section>
