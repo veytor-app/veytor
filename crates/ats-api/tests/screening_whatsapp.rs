@@ -494,6 +494,108 @@ async fn the_opening_button_grants_only_for_an_enrolled_number() {
     }
 }
 
+/// A candidate who allowed AI review over WhatsApp is erased by staff and through the portal.
+#[tokio::test]
+async fn a_candidate_who_allowed_ai_review_over_whatsapp_can_be_erased() {
+    for through_portal in [false, true] {
+        let world = World::screening().await;
+        let application = world.application("a@example.test").await;
+        world
+            .fixture
+            .run(
+                "UPDATE candidates SET phone_enrolled_at = now(),
+                     phone_enrollment_seq = nextval('identity_order_seq')",
+            )
+            .await;
+        let queue = RecordingQueue::default();
+        let started = world
+            .fixture
+            .start(&queue, application, ChannelKind::Whatsapp, true)
+            .await
+            .unwrap();
+        assert_eq!(
+            world.deliver(started.opening, &Instant::now).await,
+            Outcome::Sent
+        );
+        world
+            .accept(&world.message(taps("1", world.last_sent())).await)
+            .await;
+        let fixture = &world.fixture;
+        let grants = "SELECT count(*) FROM privacy_consents
+             WHERE source = 'screening' AND action = 'granted'";
+        assert_eq!(fixture.count(grants).await, 2);
+        let candidate =
+            ats_core::ids::CandidateId::from_uuid(fixture.uuid("SELECT id FROM candidates").await);
+
+        let response = if through_portal {
+            let (_, token) = testing::insert_portal_session(
+                &fixture.pool,
+                fixture.org,
+                fixture.unit,
+                candidate,
+                "link@ats.veytor.test",
+                start_time(),
+            )
+            .await;
+            let me = common::portal::portal_call(
+                &world.router,
+                "GET",
+                "/v1/portal/me",
+                token.cookie_value(),
+                None,
+            )
+            .await;
+            common::portal::portal_call(
+                &world.router,
+                "POST",
+                "/v1/portal/erasure",
+                token.cookie_value(),
+                Some(json!({
+                    "confirm": true,
+                    "session_reference": me.json()["session_reference"],
+                })),
+            )
+            .await
+        } else {
+            let owner = testing::insert_user(
+                &fixture.pool,
+                fixture.org,
+                "owner@erasure.example",
+                OrgRole::Owner,
+                None,
+            )
+            .await;
+            let token = session_for(&fixture.pool, fixture.org, owner).await;
+            let path = format!(
+                "/v1/business-units/{}/candidates/{}/erasure",
+                fixture.unit,
+                candidate.as_uuid()
+            );
+            call(
+                &world.router,
+                "POST",
+                &path,
+                &token,
+                Some(json!({ "confirm": true })),
+            )
+            .await
+        };
+
+        assert!(response.status.is_success(), "{}", response.text);
+        assert!(
+            response.json()["request_id"].is_string(),
+            "{}",
+            response.text
+        );
+        assert_eq!(
+            fixture
+                .count("SELECT count(*) FROM privacy_consents WHERE action = 'withdrawn'")
+                .await,
+            2
+        );
+    }
+}
+
 /// Criterion 5: a `1` that does not answer this session's opening grants nothing.
 #[tokio::test]
 async fn an_unbound_one_is_ignored() {
