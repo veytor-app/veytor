@@ -233,7 +233,6 @@ function DayRows({
               key={side}
               {...invalid}
               aria-label={t(`settings.workingHours.${side}`, { day: name, number: index + 1 })}
-              placeholder="00:00"
               inputMode="numeric"
               className="min-w-0 flex-1 font-mono tabular-nums"
               value={row[side]}

@@ -42,7 +42,7 @@ export function PoolDialog({
   const client = useQueryClient();
   const addId = useId();
   const candidates = useQuery(poolCandidatesQuery(unit));
-  const [draft, setDraft] = useState(() => poolDraft(pool));
+  const [draft, setStored] = useState(() => poolDraft(pool));
   const save = useMutation({
     mutationFn: async (sent: typeof draft) => {
       if (!pool) {
@@ -54,6 +54,11 @@ export function PoolDialog({
     onSuccess: onClose,
     onSettled: () => client.invalidateQueries({ queryKey: poolsKey(unit) }),
   });
+  // A refusal describes what was sent, so it goes once the draft changes.
+  const setDraft = (next: typeof draft) => {
+    setStored(next);
+    if (save.isError) save.reset();
+  };
   const errors = poolErrors(save.error, save.variables?.members ?? []);
   const known = errors.name !== undefined || errors.members !== undefined || Object.keys(errors.member).length > 0;
   const message = (code: string | undefined) => (code === undefined ? undefined : t(fieldErrorKey(i18n, code)));
@@ -86,7 +91,10 @@ export function PoolDialog({
 
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto" data-testid="pool-dialog">
+      <DialogContent
+        className="top-1/2 max-h-[calc(100dvh-2rem)] -translate-y-1/2 gap-4 overflow-y-auto p-6"
+        data-testid="pool-dialog"
+      >
         <div className="space-y-2">
           <DialogTitle>{t(`settings.interviewerPools.${pool ? "editTitle" : "createTitle"}`)}</DialogTitle>
           <DialogDescription>{t("settings.interviewerPools.formDescription")}</DialogDescription>
@@ -133,7 +141,6 @@ export function PoolDialog({
                 {draft.members.map((id, index) => (
                   <li key={id} className="px-3 py-1" data-testid="pool-form-member" data-user={id}>
                     <div className="flex items-center gap-1">
-                      <span className="text-muted-foreground w-6 font-mono text-xs tabular-nums">{index + 1}</span>
                       <bdi {...USER_CONTENT} className="min-w-0 flex-1 truncate text-sm">
                         {nameOf(id)}
                       </bdi>
