@@ -313,6 +313,11 @@ async fn serve_runs_the_job_workers_with_the_documented_two_role_grants() {
         "ats-api migrate as the owner role: {}",
         String::from_utf8_lossy(&migrated.stderr)
     );
+    // The default privileges alone reach what the migrations created.
+    assert!(
+        may_draw_identity_order(&mut owner_conn, &api.role).await,
+        "the default privileges give the API role the sequence of phone proofs"
+    );
     let public = documented_sql("ON ALL TABLES IN SCHEMA public TO");
     let queue = documented_sql("GRANT USAGE ON SCHEMA underway TO");
     // Twice: an upgrade runs them again.
@@ -321,6 +326,7 @@ async fn serve_runs_the_job_workers_with_the_documented_two_role_grants() {
         apply_grants(&mut owner_conn, &queue, &owner.role, &api.role).await;
     }
     assert_queue_privileges(&mut owner_conn, &api.role).await;
+    assert_sequence_privileges(&mut owner_conn, &api.role).await;
 
     let owner_pool = ats_core::db::connect(&owner.settings(&test_db))
         .await
@@ -371,6 +377,7 @@ async fn serve_runs_the_job_workers_with_the_documented_two_role_grants() {
         .expect("prepare as the API role");
 
     change_email_with_a_resume(&prepared, &owner_pool, &created, &suffix).await;
+    keep_and_erase_a_phone_number(&prepared, &owner_pool, &created).await;
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -612,6 +619,81 @@ async fn change_email_with_a_resume(
     )
     .await;
     assert_eq!(changed.status, 200, "{}", changed.text);
+}
+
+/// Staff store, change, and enroll a candidate's phone number and then erase the candidate, all
+/// as the API role. Each step draws from the order sequence of phone proofs.
+async fn keep_and_erase_a_phone_number(
+    prepared: &PreparedApi,
+    owner_pool: &PgPool,
+    created: &ats_core::auth::bootstrap::Bootstrapped,
+) {
+    let now = jiff::Timestamp::now();
+    let staff =
+        testing::insert_session(owner_pool, created.organization_id, created.owner_id, now).await;
+    let candidates = format!("/v1/business-units/{}/candidates", created.business_unit_id);
+    let router = prepared.router();
+    let call = async |method: &str, path: &str, body: Value| {
+        common::call(&router, method, path, staff.cookie_value(), Some(body)).await
+    };
+
+    let added = call(
+        "POST",
+        &candidates,
+        json!({ "full_name": "Bia Example", "phone": "+5511987650101" }),
+    )
+    .await;
+    assert_eq!(added.status, 201, "{}", added.text);
+    let candidate = format!("{candidates}/{}", added.json()["id"].as_str().unwrap());
+
+    let changed = call("PATCH", &candidate, json!({ "phone": "+5511987650102" })).await;
+    assert_eq!(changed.status, 200, "{}", changed.text);
+
+    let enrolled = call(
+        "POST",
+        &format!("{candidate}/phone-enrollment"),
+        json!({
+            "identity_checked": true,
+            "phone_checked": true,
+            "phone_revision": changed.json()["phone_revision"],
+            "received_on": now.to_zoned(jiff::tz::TimeZone::UTC).date().to_string(),
+            "received_via": "in_person",
+        }),
+    )
+    .await;
+    assert_eq!(enrolled.status, 200, "{}", enrolled.text);
+
+    let erased = call(
+        "POST",
+        &format!("{candidate}/erasure"),
+        json!({ "confirm": true }),
+    )
+    .await;
+    assert_eq!(erased.status, 200, "{}", erased.text);
+}
+
+async fn may_draw_identity_order(owner: &mut PgConnection, api: &str) -> bool {
+    sqlx::query_scalar("SELECT has_sequence_privilege($1, 'public.identity_order_seq', 'USAGE')")
+        .bind(api)
+        .fetch_one(owner)
+        .await
+        .unwrap()
+}
+
+/// The API role draws from every sequence of `public`, later ones included, and sets none.
+async fn assert_sequence_privileges(owner: &mut PgConnection, api: &str) {
+    let wrong: Vec<String> = sqlx::query_scalar(
+        "SELECT c.relname::text FROM pg_class c
+         WHERE c.relkind = 'S' AND c.relnamespace = 'public'::regnamespace
+           AND (NOT has_sequence_privilege($1, c.oid, 'USAGE')
+                OR has_sequence_privilege($1, c.oid, 'UPDATE'))
+         ORDER BY 1",
+    )
+    .bind(api)
+    .fetch_all(owner)
+    .await
+    .unwrap();
+    assert_eq!(wrong, Vec::<String>::new());
 }
 
 async fn wait_until_a_task_succeeded(owner_pool: &PgPool, queue: &str) {

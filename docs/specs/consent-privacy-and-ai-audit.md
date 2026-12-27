@@ -138,7 +138,7 @@ One row per event. The current state of a (candidate, purpose) pair is its lates
 | `notice_sha256` | text | SHA-256 of the notice text as shown, in the shown locale. |
 | `locale` | text | The locale the notice was shown in. |
 | `source` | text | `portal`, or `staff_recorded` for a withdrawal staff recorded at the candidate's request (§7.11; never for a grant); later epics add `application_form`. |
-| `evidence_message_id` | text, nullable | The Veytor-generated ID of the proof that opened the portal session: the Message-ID of the magic link email, or the evidence ID minted for this candidate when a one-time code opened the session (ADR 0010 §5; both in one format that ADR pins). A code's evidence ID is never shared by two candidates, even when one code opened both. Null for `expired` and for `staff_recorded`. |
+| `evidence_message_id` | text, nullable | The Veytor-generated ID of the proof that opened the portal session: the Message-ID of the magic link email, or the evidence ID minted for this candidate when a one-time code opened the session (ADR 0010 §5; both in one format that ADR pins). A code's evidence ID is never shared by two candidates, even when one code opened both. Null for `expired` and for `staff_recorded`. A row with source `screening` holds instead the ID of the message that made the choice, also on the `withdrawn` row an erasure writes for it. |
 | `expires_at` | timestamptz, nullable | For `granted` rows of purposes with a validity period. |
 | `occurred_at` | timestamptz | |
 

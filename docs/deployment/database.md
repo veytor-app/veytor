@@ -89,6 +89,10 @@ GRANT USAGE ON SCHEMA public TO talvoro_api;
 -- creates an append-only table revokes UPDATE, DELETE, and TRUNCATE from talvoro_api again.
 ALTER DEFAULT PRIVILEGES FOR ROLE talvoro_owner IN SCHEMA public
     GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO talvoro_api;
+
+-- The same for sequences: the API draws numbers from them and never sets one.
+ALTER DEFAULT PRIVILEGES FOR ROLE talvoro_owner IN SCHEMA public
+    GRANT USAGE ON SEQUENCES TO talvoro_api;
 ```
 
 Apply the migrations as the owner, with the API binary's `migrate` command:
@@ -108,6 +112,9 @@ after that validation.
 -- Application tables in public: read and write for the API.
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO talvoro_api;
 
+-- The sequences in public: the API draws the next number and cannot set one.
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO talvoro_api;
+
 -- The append-only tables: SELECT and INSERT only.
 REVOKE UPDATE, DELETE, TRUNCATE ON privacy_consents, audit_logs, ai_scoring_audit_logs, stage_transitions FROM talvoro_api;
 GRANT SELECT, INSERT ON privacy_consents, audit_logs, ai_scoring_audit_logs, stage_transitions TO talvoro_api;
@@ -115,6 +122,12 @@ GRANT SELECT, INSERT ON privacy_consents, audit_logs, ai_scoring_audit_logs, sta
 -- The consent notice minimums: the API raises and inserts them, and never deletes one.
 REVOKE DELETE, TRUNCATE ON consent_notice_minimums FROM talvoro_api;
 ```
+
+**Upgrading an installation that already uses the two roles.** An earlier version of this page
+granted no sequence. Run the two blocks of this section that grant to `talvoro_api` again as
+`talvoro_owner`. Until you do, the API answers `500` when it saves or changes a phone number, also
+when it erases a candidate who has one, and the erasure changes nothing. No restart, migration,
+or data change is needed.
 
 ### Job queue grants (tenant-schema-only layout only)
 
