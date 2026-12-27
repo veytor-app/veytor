@@ -18,11 +18,19 @@ export const Route = createFileRoute("/_app/settings/career-site")({
 });
 
 function CareerSitePage() {
-  const { unit, select } = useActiveBusinessUnit();
+  const { unit, units, select } = useActiveBusinessUnit();
   const canAccess = useCanAccess();
   const [unsaved, setUnsaved] = useState<UnsavedSite | null>(null);
-  // Another unit was picked while this one has unsaved edits. Its builder stays until the answer.
-  const held = unsaved && unit && unsaved.unitId !== unit.id && unsaved.epoch === getIdentityEpoch() ? unsaved : null;
+  // Another unit was picked while this one has unsaved edits. Its builder stays until the answer,
+  // unless the edited unit can no longer be selected (archived): then nobody can stay on it.
+  const held =
+    unsaved &&
+    unit &&
+    unsaved.unitId !== unit.id &&
+    units.some(({ id }) => id === unsaved.unitId) &&
+    unsaved.epoch === getIdentityEpoch()
+      ? unsaved
+      : null;
   const shownId = held?.unitId ?? unit?.id;
   // Not `RequireAccess`: a unit without the permission must not replace the editor before the answer.
   if (!held && !canAccess(page.item.access)) return <ForbiddenContent />;
