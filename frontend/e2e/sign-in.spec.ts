@@ -26,7 +26,7 @@ import { endSessionThroughApi } from "./support/session";
 import { REMOTE_TAG } from "./support/target";
 import { OwnerApi } from "./support/team-api";
 
-const SESSION_COOKIE = "__Host-talvoro_session";
+const SESSION_COOKIE = "__Host-veytor_session";
 
 function field(page: Page, testId: string): Locator {
   return page.getByTestId(`field-${testId}`);
@@ -218,6 +218,44 @@ test.describe("Sign-in and sign-out", () => {
       await screenshot(page, `signed-out-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
     },
   );
+
+  test("a browser last used with 1.0.0 stays signed in and keeps its theme and language", async ({
+    app,
+    page,
+    context,
+  }, testInfo) => {
+    await app.open("/auth/sign-in", { layout: "auth" });
+    expect((await submitSignIn(app, { password: app.account.password })).status()).toBe(200);
+    app.signedIn();
+    await expectOverview(app);
+
+    // What 1.0.0 left in this browser: the session and the preferences under the old names (ADR 0019).
+    const [session] = (await context.cookies()).filter(({ name }) => name === SESSION_COOKIE);
+    if (!session) throw new Error("no session cookie after sign-in");
+    await context.clearCookies({ name: SESSION_COOKIE });
+    await context.addCookies([{ ...session, name: "__Host-talvoro_session" }]);
+    const stored = await page.evaluate(() => {
+      const names = ["theme", "locale"];
+      return names.map((name) => {
+        const value = localStorage.getItem(`veytor.${name}`);
+        if (value !== null) localStorage.setItem(`talvoro.${name}`, value);
+        localStorage.removeItem(`veytor.${name}`);
+        return value;
+      });
+    });
+    const lang = await page.locator("html").getAttribute("lang");
+    const dark = await page.locator("html.dark").count();
+
+    await page.reload();
+
+    await expectOverview(app);
+    await expect(page.locator("html")).toHaveAttribute("lang", lang ?? "");
+    await expect(page.locator("html.dark")).toHaveCount(dark);
+    await expect
+      .poll(() => page.evaluate(() => ["theme", "locale"].map((name) => localStorage.getItem(`veytor.${name}`))))
+      .toEqual(stored);
+    await screenshot(page, `from-1-0-0-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
+  });
 
   test("a wrong password shows one translated error that names no field, then signing in works", async ({
     app,

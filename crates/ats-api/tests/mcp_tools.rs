@@ -140,7 +140,7 @@ async fn session_tool(router: &axum::Router, token: &str, arguments: Value) -> V
         "tools/call",
         json!({ "name": DOSSIER, "arguments": arguments }),
     );
-    let cookie = format!("__Host-talvoro_session={token}");
+    let cookie = format!("__Host-veytor_session={token}");
     let request = common::mcp::request(
         &[
             ("cookie", &cookie),

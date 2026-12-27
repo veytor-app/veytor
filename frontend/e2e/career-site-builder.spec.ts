@@ -89,8 +89,8 @@ test("a generated career site becomes public only when published, and can be rol
     await expect(page.getByTestId("career-publish")).toBeDisabled();
     await visitor.addInitScript(
       ({ locale, theme }) => {
-        localStorage.setItem("talvoro.locale", locale);
-        localStorage.setItem("talvoro.theme", theme);
+        localStorage.setItem("veytor.locale", locale);
+        localStorage.setItem("veytor.theme", theme);
       },
       { locale: app.locale, theme: app.theme },
     );

@@ -22,7 +22,7 @@ export function loadVisiblePage(client: QueryClient, queryKey: QueryKey) {
 
 export function backgroundHeaders({ client, queryKey }: { client: QueryClient; queryKey: QueryKey }) {
   const meta = client.getQueryState(queryKey)?.fetchMeta;
-  return meta === automatic || meta === nextPage ? { headers: { "X-Talvoro-Background": "1" } } : {};
+  return meta === automatic || meta === nextPage ? { headers: { "X-Veytor-Background": "1" } } : {};
 }
 
 export function refreshActive(

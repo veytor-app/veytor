@@ -128,7 +128,7 @@ test.describe("E2E static server", () => {
     const setCookie = signedIn.headersArray().filter(({ name }) => name.toLowerCase() === "set-cookie");
     expect(setCookie).toHaveLength(1);
     const cookie = setCookie[0]?.value ?? "";
-    expect(cookie).toMatch(/^__Host-talvoro_session=[^;]+;/);
+    expect(cookie).toMatch(/^__Host-veytor_session=[^;]+;/);
     for (const attribute of [/;\s*HttpOnly\b/i, /;\s*Secure\b/i, /;\s*SameSite=Lax\b/i, /;\s*Path=\/(;|$)/i]) {
       expect(cookie).toMatch(attribute);
     }
