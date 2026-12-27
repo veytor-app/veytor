@@ -20,6 +20,7 @@ import {
   publicCareerSites,
   publicJobQueryOptions,
 } from "@/lib/jobs/careers";
+import { countriesWithSubdivision, useSubdivisionNames } from "@/lib/jobs/subdivision-names";
 import { jsonLd } from "@/lib/json-ld";
 
 import { useJobLabels } from "./job-labels";
@@ -30,6 +31,9 @@ export function CareersList({ organizationSlug }: { organizationSlug: string }) 
   const { t } = useTranslation();
   const query = useQuery(careersQueryOptions(organizationSlug));
   const sites = useQuery(publicCareerSites(organizationSlug));
+  const subdivisions = useSubdivisionNames(
+    countriesWithSubdivision(query.data?.items.map((job) => job.location) ?? []),
+  );
 
   if (query.isPending || query.isFetching) return <CareersStatus query={query} />;
   if (sites.isPending || sites.isFetching) return <CareersStatus query={sites} />;
@@ -38,6 +42,7 @@ export function CareersList({ organizationSlug }: { organizationSlug: string }) 
   const missingSites = isApiError(sites.error) && sites.error.status === 404;
   if (!query.isSuccess && !(missingJobs && listings.length > 0)) return <CareersStatus query={query} />;
   if (!sites.isSuccess && !missingSites) return <CareersStatus query={sites} />;
+  if (subdivisions.pending) return <QueryLoading testId="careers-loading" label={t("jobs.careers.loading")} />;
   const organization = query.data?.organization;
   const items = query.data?.items ?? [];
   return (
@@ -111,10 +116,18 @@ export function CareersJob({
     ...publicCareerSite(organizationSlug, careerSiteSlug ?? ""),
     enabled: careerSiteSlug !== null,
   });
+  const subdivisions = useSubdivisionNames(countriesWithSubdivision(query.data ? [query.data.location] : []));
   if (!query.isSuccess || query.isFetching || (careerSiteSlug !== null && site.isPending)) {
     return (
       <CareersChrome>
         <CareersStatus query={query.isSuccess && !query.isFetching ? site : query} />
+      </CareersChrome>
+    );
+  }
+  if (subdivisions.pending) {
+    return (
+      <CareersChrome>
+        <QueryLoading testId="careers-loading" label={t("jobs.careers.loading")} />
       </CareersChrome>
     );
   }

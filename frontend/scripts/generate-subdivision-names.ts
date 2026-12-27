@@ -2,14 +2,15 @@
  * Generates the job editor's subdivision names from Unicode CLDR.
  *
  * `pnpm --dir frontend generate:subdivision-names` reads CLDR's subdivision names at the pinned
- * release and writes, per UI locale, the names of the codes that the Country Packs'
- * `subdivisions.tsv` files list, and no other. A code CLDR has no name for in a language is left
- * out, and so are the superscript
- * digits CLDR appends to tell entries with the same name apart. CLDR's XML is read rather than its JSON packages, which omit the names marked provisional,
- * and with them almost every Portuguese one.
+ * release and writes one file per UI locale and country, with the names of the codes that the Country
+ * Packs' `subdivisions.tsv` files list, and no other. A code CLDR names only in English carries that
+ * name in every locale's file, so a page loads one language; a code it does not name is left out. The
+ * superscript digits CLDR appends to tell entries with the same name apart are removed. CLDR's XML is
+ * read rather than its JSON packages, which omit the names marked provisional, and with them almost
+ * every Portuguese one.
  */
 
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 const CLDR_TAG = "release-49-1";
@@ -56,20 +57,34 @@ async function cldrNames(language: string): Promise<Map<string, string>> {
 }
 
 const codes = await listedCodes();
+const countries = [...new Set(codes.map((code) => code.slice(0, 2)))];
+const english = await cldrNames(LANGUAGES["en-US"]);
 for (const [locale, language] of Object.entries(LANGUAGES)) {
-  const names = await cldrNames(language);
-  const listed = codes.flatMap((code) => {
-    const name = names.get(code.replace("-", "").toLowerCase());
-    return name === undefined ? [] : [[code, name] as const];
-  });
-  const file = {
-    source: SOURCE,
-    version: `Unicode CLDR ${CLDR_VERSION}`,
-    license: "Unicode-3.0 (https://www.unicode.org/license.txt)",
-    copyright: "Copyright © 1991-2025 Unicode, Inc.",
-    names: Object.fromEntries(listed),
-  };
-  const path = join(FRONTEND_ROOT, "src", "locales", "subdivision-names", `${locale}.json`);
-  await writeFile(path, `${JSON.stringify(file, null, 2)}\n`);
-  console.log(`${locale}: ${listed.length} of ${codes.length} codes named`);
+  const names = language === LANGUAGES["en-US"] ? english : await cldrNames(language);
+  const directory = join(FRONTEND_ROOT, "src", "locales", "subdivision-names", locale);
+  await rm(directory, { recursive: true, force: true });
+  await mkdir(directory, { recursive: true });
+  let translated = 0;
+  let written = 0;
+  for (const country of countries) {
+    const listed = codes.flatMap((code) => {
+      if (!code.startsWith(`${country}-`)) {
+        return [];
+      }
+      const key = code.replace("-", "").toLowerCase();
+      translated += names.has(key) ? 1 : 0;
+      const name = names.get(key) ?? english.get(key);
+      return name === undefined ? [] : [[code, name] as const];
+    });
+    written += listed.length;
+    const file = {
+      source: SOURCE,
+      version: `Unicode CLDR ${CLDR_VERSION}`,
+      license: "Unicode-3.0 (https://www.unicode.org/license.txt)",
+      copyright: "Copyright © 1991-2026 Unicode, Inc.",
+      names: Object.fromEntries(listed),
+    };
+    await writeFile(join(directory, `${country}.json`), `${JSON.stringify(file, null, 2)}\n`);
+  }
+  console.log(`${locale}: ${translated} of ${codes.length} codes named in ${language}, ${written} written`);
 }

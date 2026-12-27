@@ -39,7 +39,7 @@ Build and test tooling (not shipped):
 
 ## Data
 
-- **Unicode CLDR 49.1 subdivision names** — Unicode-3.0 (https://github.com/unicode-org/cldr/tree/release-49-1/common/subdivisions). The English and Portuguese names in `frontend/src/locales/subdivision-names/`, shipped in the browser bundle. Copyright © 1991-2025 Unicode, Inc. (the data files); the notice below is the one in the `LICENSE` of that release.
+- **Unicode CLDR 49.1 subdivision names** — Unicode-3.0 (https://github.com/unicode-org/cldr/tree/release-49-1/common/subdivisions). The English and Portuguese names in `frontend/src/locales/subdivision-names/`, shipped in the browser bundle. Copyright © 1991-2026 Unicode, Inc. (the data files); the notice below is the one in the `LICENSE` of that release.
 
 ```text
 UNICODE LICENSE V3

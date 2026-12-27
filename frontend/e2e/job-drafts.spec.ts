@@ -15,8 +15,8 @@
  */
 import type { Locator, Page } from "@playwright/test";
 
-import enSubdivisions from "../src/locales/subdivision-names/en-US.json" with { type: "json" };
-import ptSubdivisions from "../src/locales/subdivision-names/pt-BR.json" with { type: "json" };
+import enSubdivisions from "../src/locales/subdivision-names/en-US/BR.json" with { type: "json" };
+import ptSubdivisions from "../src/locales/subdivision-names/pt-BR/BR.json" with { type: "json" };
 import { type AppDriver, expect, test } from "./support/app-test";
 import { jobsListRequests } from "./support/jobs-list";
 import { OwnerApi, signInAs } from "./support/team-api";
@@ -334,7 +334,9 @@ test.describe("Job drafts", () => {
         await expect(row.getByTestId("job-row-status")).toHaveText(app.t("jobs.statuses.draft"));
         await expect(row.getByTestId("job-row-headcount")).toHaveText("2");
         await expect(row.getByTestId("job-row-location-city")).toHaveText(DRAFT.city);
-        await expect(row.getByTestId("job-row-location-subdivision")).toHaveText(DRAFT.subdivision);
+        await expect(row.getByTestId("job-row-location-subdivision")).toHaveText(
+          SUBDIVISION_NAMES[app.locale].names[DRAFT.subdivision],
+        );
         await expect(row.getByTestId("job-row-location-country")).toHaveText(app.t("common.countries.BR"));
         // AC 1: the pay with `Intl`, in the job's currency and the UI locale.
         await expect(row.getByTestId("job-row-salary")).toHaveText(await expectedSalary(app));

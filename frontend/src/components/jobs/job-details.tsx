@@ -5,7 +5,9 @@ import { useQuery } from "@tanstack/react-query";
 import { Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { QueryLoading } from "@/components/shell/query-status";
 import { type Job, jobProfileQueryOptions } from "@/lib/jobs/api";
+import { countriesWithSubdivision, useSubdivisionNames } from "@/lib/jobs/subdivision-names";
 
 import { EditorSection, EmptyList } from "./form-controls";
 import { useJobLabels } from "./job-labels";
@@ -43,6 +45,10 @@ export function JobDetails({ job, openingActions }: { job: Job; openingActions?:
     : undefined;
   const criteria = job.requirements_json.criteria;
   const salary = labels.salary(job.salary);
+  const subdivisions = useSubdivisionNames(countriesWithSubdivision([job.location]));
+  if (subdivisions.pending) {
+    return <QueryLoading testId="job-details-loading" label={t("jobs.editor.loading")} />;
+  }
 
   return (
     <div data-testid="job-details" className="flex flex-col gap-6">

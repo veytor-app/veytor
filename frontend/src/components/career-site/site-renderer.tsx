@@ -34,8 +34,10 @@ import { useCountryName } from "@/components/business-units/use-country-name";
 import { SITE_HEADING, SiteShell } from "@/components/career-site/site-shell";
 import { useJobLabels } from "@/components/jobs/job-labels";
 import { JobLocation } from "@/components/jobs/job-location";
+import { QueryLoading } from "@/components/shell/query-status";
 import type { components } from "@/lib/api-types.gen";
 import type { CareerBlock, CareerLanguage, CareerTheme } from "@/lib/career-site";
+import { countriesWithSubdivision, useSubdivisionNames } from "@/lib/jobs/subdivision-names";
 
 export const careerIcons = {
   award: Award,
@@ -99,6 +101,7 @@ export function RolesBoard({
   const { t } = useTranslation(undefined, { lng: language });
   const labels = useJobLabels(language);
   const countryName = useCountryName(language);
+  const subdivisions = useSubdivisionNames(countriesWithSubdivision(jobs.map((job) => job.location)), language);
   return (
     <div className="grid gap-4">
       <div className="grid gap-3 @md:grid-cols-2">
@@ -138,7 +141,9 @@ export function RolesBoard({
         )}
       </div>
       {children ??
-        (jobs.length === 0 ? (
+        (subdivisions.pending ? (
+          <QueryLoading testId="career-roles-loading" label={t("jobs.careers.loading")} />
+        ) : jobs.length === 0 ? (
           <p>{t("jobs.careerSite.noRoles")}</p>
         ) : (
           <ul className="divide-y rounded-md border">

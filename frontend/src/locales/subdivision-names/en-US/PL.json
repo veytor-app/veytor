@@ -1,0 +1,24 @@
+{
+  "source": "https://github.com/unicode-org/cldr/tree/release-49-1/common/subdivisions",
+  "version": "Unicode CLDR 49.1",
+  "license": "Unicode-3.0 (https://www.unicode.org/license.txt)",
+  "copyright": "Copyright © 1991-2026 Unicode, Inc.",
+  "names": {
+    "PL-02": "Lower Silesia",
+    "PL-04": "Kuyavia-Pomerania",
+    "PL-06": "Lublin",
+    "PL-08": "Lubusz",
+    "PL-10": "Łódź",
+    "PL-12": "Lesser Poland",
+    "PL-14": "Mazovia",
+    "PL-16": "Opole",
+    "PL-18": "Subcarpathia",
+    "PL-20": "Podlachia",
+    "PL-22": "Pomerania",
+    "PL-24": "Silesia",
+    "PL-26": "Holy Cross",
+    "PL-28": "Warmia-Masuria",
+    "PL-30": "Greater Poland",
+    "PL-32": "West Pomerania"
+  }
+}
