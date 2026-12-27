@@ -758,7 +758,14 @@ async fn a_loop_stopped_during_a_build_returns_and_leaves_no_session() {
         .await
         .expect("a prompt return")
         .expect("the loop");
-    assert_eq!(w.executor_sessions().await, 0);
+    // A closed connection's backend can outlive the close for a moment.
+    tokio::time::timeout(PATIENCE, async {
+        while w.executor_sessions().await > 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("no executor session is left");
     assert_eq!(w.index_is_valid(id).await, Some(false));
 
     writer.commit().await.expect("commit");

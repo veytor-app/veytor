@@ -98,29 +98,56 @@ async fn count(world: &World, table: &str) -> i64 {
         .expect("a count")
 }
 
+/// `word` without any UUID or hash in it, also one that is part of a longer name.
+fn without_ids(word: &str) -> String {
+    let mut kept = String::new();
+    let mut rest = word;
+    while let Some(first) = rest.chars().next() {
+        let run = rest
+            .find(|c: char| !(c.is_ascii_hexdigit() || c == '-'))
+            .unwrap_or(rest.len());
+        let (head, tail) = rest.split_at(run.max(first.len_utf8()));
+        if head.chars().filter(char::is_ascii_hexdigit).count() < 32 {
+            kept.push_str(head);
+        }
+        rest = tail;
+    }
+    kept
+}
+
 /// `text` without what holds digits by chance: IDs, hashes, timestamps and durations.
 fn without_varying_fields(text: &str) -> String {
-    let hex = |word: &str| word.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
     let mut duration_next = false;
     let mut kept = Vec::new();
     let separators = |c: char| c.is_whitespace() || "\"'()[]{},/\\=".contains(c);
     for word in text.split(separators) {
-        let word = word.trim_matches(':');
+        let word = without_ids(word.trim_matches(':'));
         if word.is_empty() {
             continue;
         }
-        // A UUID, or a hash.
-        let id = hex(word) && (word.len() >= 32 || (word.len() == 36 && word.contains('-')));
         let timestamp = word.len() >= 19 && word.as_bytes()[4] == b'-' && word.contains(':');
         let number = word.starts_with(|c: char| c.is_ascii_digit());
-        if !(id || timestamp || (duration_next && number)) {
-            kept.push(word);
+        if !(timestamp || (duration_next && number)) {
+            kept.push(word.clone());
         }
         duration_next = ["latency", "elapsed", "duration", "_ms"]
             .iter()
             .any(|name| word.contains(name));
     }
     kept.join(" ")
+}
+
+#[test]
+fn an_id_inside_a_longer_name_is_removed() {
+    let id = "0123456789abcdef4321987650247250";
+    let uuid = "01234567-89ab-cdef-4321-987650247250";
+
+    let text = format!("CREATE DATABASE \"talvoro_t_{id}\" x-{uuid}.y 4321");
+
+    assert_eq!(
+        without_varying_fields(&text),
+        "CREATE DATABASE talvoro_t_ x.y 4321"
+    );
 }
 
 #[tokio::test]
