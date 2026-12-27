@@ -387,7 +387,8 @@ The restored installation does not know what the old one did after the backup.
 
 After an update, the only way back is to restore the backup that you took before it, with the old
 build. Never start an older build on a database that a newer one has updated. The server
-refuses to start on it and names a migration that it does not know.
+refuses to start on it and names a migration that it does not know. `bootstrap` refuses it too,
+and writes nothing.
 
 ## Not tested
 
