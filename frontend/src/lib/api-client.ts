@@ -54,6 +54,19 @@ type PipelineConflict = Pick<
   "current_stage_id" | "items" | "application_id"
 >;
 
+/** One entry of the `interviewers` member of a `calendar-not-connected` problem. */
+export type IneligibleInterviewer = { user: { id: string; display_name: string }; eligibility: string };
+
+function ineligibleInterviewers(value: unknown): IneligibleInterviewer[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.flatMap((entry) => {
+    const { user, eligibility } = (entry ?? {}) as { user?: Record<string, unknown>; eligibility?: unknown };
+    return typeof user?.id === "string" && typeof user.display_name === "string" && typeof eligibility === "string"
+      ? [{ user: { id: user.id, display_name: user.display_name }, eligibility }]
+      : [];
+  });
+}
+
 export class ApiError extends Error implements ProblemDetails {
   override readonly name = "ApiError";
   readonly type: string;
@@ -72,9 +85,17 @@ export class ApiError extends Error implements ProblemDetails {
 
   readonly pipelineConflict?: PipelineConflict;
 
+  /** Why nobody can be booked, on a `calendar-not-connected` refusal. */
+  readonly interviewers?: IneligibleInterviewer[];
+
   constructor(
     problem: ProblemDetails,
-    options?: { cause?: unknown; retryAfterSeconds?: number; pipelineConflict?: PipelineConflict },
+    options?: {
+      cause?: unknown;
+      retryAfterSeconds?: number;
+      pipelineConflict?: PipelineConflict;
+      interviewers?: IneligibleInterviewer[] | undefined;
+    },
   ) {
     // The message carries the status and title only, never a body or a URL with query data.
     super(problem.status > 0 ? `${problem.status} ${problem.title}` : problem.title, options);
@@ -100,6 +121,7 @@ export class ApiError extends Error implements ProblemDetails {
       this.code = problem.code;
     }
     if (options?.pipelineConflict) this.pipelineConflict = options.pipelineConflict;
+    if (options?.interviewers) this.interviewers = options.interviewers;
     if (options?.retryAfterSeconds !== undefined) {
       this.retryAfterSeconds = options.retryAfterSeconds;
     }
@@ -331,6 +353,7 @@ async function toApiError(response: Response): Promise<ApiError> {
   const code = optionalString(problem.code);
   const pipelineConflict = readPipelineConflict(response.status, problem);
   const conflicts = candidateConflicts(problem.conflicts);
+  const interviewers = ineligibleInterviewers(problem.interviewers);
   return new ApiError(
     {
       type: optionalString(problem.type) || HTTP_ERROR_TYPE,
@@ -344,7 +367,7 @@ async function toApiError(response: Response): Promise<ApiError> {
       ...(conflicts === undefined ? {} : { conflicts }),
       ...(code === undefined ? {} : { code }),
     },
-    pipelineConflict ? { ...options, pipelineConflict } : options,
+    { ...options, interviewers, ...(pipelineConflict ? { pipelineConflict } : {}) },
   );
 }
 

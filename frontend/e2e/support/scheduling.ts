@@ -1,0 +1,131 @@
+// Synthetic calendar and scheduling HTTP responses for the self-scheduling pages (spec §9 S5).
+
+import type { Page } from "@playwright/test";
+
+import type { components } from "../../src/lib/api-types.gen";
+
+type Schema = components["schemas"];
+
+function id(number: number): string {
+  return `50000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
+}
+
+export const schedulingFixtureIds = { interviewer: id(1), link: id(2), event: id(3), connection: id(4) };
+
+const ids = schedulingFixtureIds;
+const at = "2026-03-02T15:00:00Z";
+
+export const sharedBookingUrl = "https://example.test/schedule#t=FixtureBookingCredential0001";
+export const authorizationUrl = "https://calendar.example.test/authorize?state=fixture";
+
+export const brokenConnection: Schema["CalendarConnection"] = {
+  id: ids.connection,
+  provider: "google",
+  account_email: "interviewer@example.test",
+  status: "needs_reconnect",
+  status_reason: "token_revoked",
+  created_at: at,
+};
+
+export function interview(application: string, job: string): Schema["ScheduledInterview"] {
+  return {
+    id: ids.event,
+    link_id: ids.link,
+    application_id: application,
+    status: "Confirmed",
+    title: "Technical interview",
+    starts_at: at,
+    ends_at: "2026-03-02T16:00:00Z",
+    booked_at: at,
+    cancelled_at: null,
+    cancel_reason: null,
+    candidate: { id: id(5), full_name: "Jordan Example" },
+    candidate_notified: true,
+    candidate_time_zone: "America/Sao_Paulo",
+    interviewer: { id: ids.interviewer, display_name: "Sam Interviewer" },
+    job: { id: job, title: "Product Designer" },
+    pool: null,
+    video_url: "https://meet.example.test/room",
+    calendar_sync: "Synced",
+    calendar_sync_reason: null,
+    confirmation_channel: "Email",
+    confirmation_delivery: "Sent",
+    reminder_channel: "Email",
+    reminders: [
+      { recipient: "Candidate", offset_kind: "Day", channel: "Email", status: "Pending", outcome_code: null },
+    ],
+  };
+}
+
+export type SchedulingFixture = {
+  /** The bodies of the writes, by the last path segment. */
+  writes: { path: string; body: unknown }[];
+};
+
+/** Serves the links of one application, and the writes on them. */
+export async function installSchedulingFixture(
+  page: Page,
+  { unit, application, job }: { unit: string; application: string; job: string },
+): Promise<SchedulingFixture> {
+  const fixture: SchedulingFixture = { writes: [] };
+  const unitPath = `/v1/business-units/${unit}`;
+  let event = interview(application, job);
+  let link: Schema["SchedulingLink"] = {
+    id: ids.link,
+    application_id: application,
+    stage_id: id(6),
+    pool: null,
+    interviewer: event.interviewer,
+    title: "Technical interview",
+    title_findings: [],
+    duration_minutes: 60,
+    min_notice_minutes: 720,
+    horizon_days: 14,
+    status: "Booked",
+    expires_at: "2026-03-09T15:00:00Z",
+    link_version: 1,
+    reschedule_count: 0,
+    invitation_channel: "None",
+    invitation_delivery: "NoChannel",
+    shared_at: null,
+    created_by: { id: ids.interviewer, kind: "user" },
+    created_at: at,
+    events: [],
+  };
+  await page.route(`**${unitPath}/members`, (route) =>
+    route.fulfill({
+      json: {
+        members: [
+          {
+            user_id: ids.interviewer,
+            access: "interviewer",
+            display_name: "Sam Interviewer",
+            email: "sam@example.test",
+            masked_fields: [],
+          },
+        ],
+      } satisfies Schema["MemberList"],
+    }),
+  );
+  await page.route(`**${unitPath}/applications/${application}/scheduling-links`, (route) => {
+    if (route.request().method() === "POST") {
+      fixture.writes.push({ path: "create", body: route.request().postDataJSON() });
+      return route.fulfill({ status: 201, json: { ...link, events: [event] } });
+    }
+    return route.fulfill({ json: { items: [{ ...link, events: [event] }] } satisfies Schema["SchedulingLinkList"] });
+  });
+  await page.route(`**${unitPath}/scheduling-links/${ids.link}/share`, (route) => {
+    fixture.writes.push({ path: "share", body: null });
+    link = { ...link, invitation_channel: "Shared", invitation_delivery: "Shared" };
+    return route.fulfill({
+      json: { link: { ...link, events: [event] }, url: sharedBookingUrl } satisfies Schema["SharedSchedulingLink"],
+      headers: { "cache-control": "no-store" },
+    });
+  });
+  await page.route(`**${unitPath}/interviews/${ids.event}/cancel`, (route) => {
+    fixture.writes.push({ path: "cancel-interview", body: route.request().postDataJSON() });
+    event = { ...event, status: "Cancelled", cancel_reason: "Staff", candidate_notified: false };
+    return route.fulfill({ json: event });
+  });
+  return fixture;
+}

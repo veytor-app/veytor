@@ -1819,7 +1819,7 @@
     "authenticityWarning": "Alerta de autenticidade no currículo. Revise você mesmo."
   },
   "interviews": {
-    "description": "As fichas que pedem para você preencher e as que você enviou.",
+    "description": "Suas próximas entrevistas e seus scorecards.",
     "empty": {
       "title": "Nenhuma ficha para mostrar",
       "description": "As fichas que pedirem para você preencher aparecem aqui."
@@ -1827,6 +1827,202 @@
     "group": {
       "requested": "Aguardando sua ficha",
       "submitted": "Enviadas"
+    },
+    "scheduling": {
+      "back": "Voltar",
+      "retry": "Tentar novamente",
+      "loading": "Carregando entrevistas",
+      "untitled": "Título removido",
+      "minutes_one": "{{count}} minuto",
+      "minutes_other": "{{count}} minutos",
+      "calendar": {
+        "title": "Calendário",
+        "description": "Conecte o calendário onde suas entrevistas são marcadas.",
+        "loading": "Carregando sua conexão de calendário",
+        "none": "Nenhum calendário conectado. Candidatos não podem marcar horário com você até que você conecte um.",
+        "noProviders": "Nenhum provedor de calendário está configurado neste servidor. Fale com o administrador.",
+        "connect": {
+          "google": "Conectar Google Agenda",
+          "microsoft": "Conectar Microsoft 365"
+        },
+        "provider": {
+          "google": "Google Agenda",
+          "microsoft": "Microsoft 365"
+        },
+        "status": {
+          "active": "Conectado",
+          "needs_reconnect": "Reconexão necessária"
+        },
+        "reason": {
+          "token_revoked": "O provedor não aceita mais esta conexão. Reconecte para continuar recebendo agendamentos.",
+          "scope_missing": "Falta uma permissão obrigatória. Reconecte e conceda todas as permissões solicitadas."
+        },
+        "connectedOn": "Conectado em",
+        "reconnect": "Reconectar",
+        "disconnect": "Desconectar",
+        "disconnectTitle": "Desconectar este calendário?",
+        "disconnectDescription": "Candidatos não poderão mais marcar horário com você. Entrevistas já marcadas continuam, mas mudanças posteriores não chegam a este calendário até você reconectar a mesma conta.",
+        "results": {
+          "connected": "Seu calendário está conectado.",
+          "denied": "A conexão foi recusada no provedor. Nada foi salvo.",
+          "expired": "A conexão demorou demais e expirou. Comece novamente.",
+          "invalid_state": "Não foi possível validar a conexão. Comece novamente por esta página.",
+          "scope_missing": "Uma permissão obrigatória não foi concedida. Comece novamente e conceda todas as permissões.",
+          "exchange_failed": "O provedor não concluiu a conexão. Tente novamente.",
+          "already_connected": "Essa conta já está conectada, por você ou por outra pessoa daqui."
+        }
+      },
+      "mine": {
+        "title": "Próximas entrevistas",
+        "empty": "Você não tem entrevistas próximas."
+      },
+      "section": {
+        "title": "Entrevistas",
+        "schedule": "Agendar entrevista",
+        "empty": "Nenhuma entrevista foi agendada para esta candidatura.",
+        "titleWarnings": "Revise o texto do título da entrevista:"
+      },
+      "form": {
+        "title": "Agendar entrevista",
+        "description": "A pessoa candidata recebe um link para escolher um horário.",
+        "interviewer": "Entrevistador",
+        "choose": "Escolha uma pessoa",
+        "interviewTitle": "Título da entrevista",
+        "titleHint": "A pessoa candidata vê este título.",
+        "duration": "Duração",
+        "min_notice_hours": "Antecedência mínima (horas)",
+        "horizon_days": "Dias à frente oferecidos",
+        "expires_in_days": "Link expira após (dias)",
+        "missing": "Escolha um entrevistador e escreva um título.",
+        "submit": "Criar link"
+      },
+      "eligibility": {
+        "not_connected": "não tem calendário conectado",
+        "needs_reconnect": "precisa reconectar o calendário",
+        "no_preferences": "não definiu o horário de trabalho",
+        "no_access": "não pode mais entrevistar nesta unidade",
+        "other": "não pode ser agendado agora"
+      },
+      "link": {
+        "status": {
+          "Open": "Aguardando agendamento",
+          "Booked": "Agendada",
+          "Cancelled": "Cancelado",
+          "Expired": "Expirado",
+          "Completed": "Concluído"
+        },
+        "expires": "Link expira em",
+        "invitation": {
+          "pending": "Enviando o convite",
+          "email": "Enviado por e-mail",
+          "whatsapp": "Enviado por WhatsApp",
+          "sms": "Enviado por SMS",
+          "shared": "Link compartilhado pela sua equipe",
+          "notSent": "Convite não enviado. Compartilhe o link."
+        },
+        "resend": "Reenviar",
+        "share": "Compartilhar link",
+        "cancel": "Cancelar link"
+      },
+      "interview": {
+        "status": {
+          "Confirmed": "Confirmada",
+          "Cancelled": "Cancelada"
+        },
+        "video": "Entrar na videochamada",
+        "cancel": "Cancelar entrevista",
+        "notTold": "A pessoa candidata não foi avisada",
+        "sync": {
+          "Pending": "Atualização do calendário pendente",
+          "Sending": "Atualizando o calendário",
+          "Synced": "Calendário atualizado",
+          "Failed": "Calendário não atualizado."
+        },
+        "syncReason": {
+          "NoCredential": "O calendário não está conectado.",
+          "AccessRevoked": "O acesso ao calendário foi revogado.",
+          "ProviderError": "O provedor retornou um erro.",
+          "Conflict": "O evento foi alterado no calendário.",
+          "Unverified": "Não foi possível confirmar o resultado. Verifique o calendário."
+        }
+      },
+      "reminders": {
+        "line": "Lembrete de {{offset}} para {{recipient}}, {{channel}}: {{status}}.",
+        "offset": {
+          "Day": "24 horas",
+          "Hour": "1 hora"
+        },
+        "recipient": {
+          "Candidate": "a pessoa candidata",
+          "Interviewer": "o entrevistador"
+        },
+        "channel": {
+          "Email": "por e-mail",
+          "Whatsapp": "por WhatsApp",
+          "Sms": "por SMS",
+          "None": "sem canal"
+        },
+        "status": {
+          "Pending": "programado",
+          "Sending": "enviando",
+          "Sent": "enviado",
+          "Skipped": "ignorado",
+          "Failed": "falhou"
+        },
+        "outcome": {
+          "EventCancelled": "A entrevista foi cancelada.",
+          "TooLate": "Era tarde demais para enviar.",
+          "CandidateErased": "Os dados da pessoa candidata foram apagados.",
+          "NoAddress": "Não há endereço para envio.",
+          "NoChannel": "Nenhum canal estava disponível.",
+          "SuppressedFallbackEmail": "O número está bloqueado, então usamos e-mail.",
+          "ChannelUnavailableFallbackEmail": "O canal estava indisponível, então usamos e-mail.",
+          "DestinationChangedFallbackEmail": "O contato mudou, então usamos e-mail.",
+          "AccessRevoked": "O acesso do entrevistador foi removido.",
+          "SendFailed": "O envio falhou."
+        }
+      },
+      "confirm": {
+        "share": {
+          "title": "Compartilhar o link de agendamento?",
+          "description": "Qualquer pessoa com o link pode agendar, alterar ou cancelar esta entrevista. Compartilhar encerra o link anterior.",
+          "accept": "Compartilhar link"
+        },
+        "cancelLink": {
+          "title": "Cancelar este link?",
+          "description": "O link deixa de funcionar, e a entrevista marcada por ele é cancelada.",
+          "accept": "Cancelar link"
+        },
+        "cancelInterview": {
+          "title": "Cancelar esta entrevista?",
+          "description": "O horário é liberado e o evento do calendário é removido.",
+          "accept": "Cancelar entrevista",
+          "reopen": "Permitir que a pessoa candidata reagende"
+        }
+      },
+      "share": {
+        "title": "Link de agendamento",
+        "once": "Copie agora. Ele é exibido apenas uma vez.",
+        "link": "Link de agendamento",
+        "copy": "Copiar link",
+        "copied": "Copiado",
+        "failed": "Falha ao copiar. Selecione o link e copie.",
+        "close": "Fechar"
+      },
+      "errors": {
+        "load": "Não foi possível carregar.",
+        "generic": "Não funcionou. Tente novamente.",
+        "outcomeUnknown": "A resposta se perdeu, então a alteração pode ter sido salva. Confira antes de tentar novamente.",
+        "stateConflict": "Isso mudou nesse meio-tempo. Confira o estado atual e tente novamente.",
+        "alreadyConnected": "Um calendário já está conectado.",
+        "notConfigured": "Conexões de calendário não estão configuradas neste servidor.",
+        "notConnected": "Este entrevistador ainda não pode ser agendado.",
+        "held": "Esta candidatura está retida, então nenhuma entrevista pode ser agendada.",
+        "anonymized": "Os dados desta pessoa candidata foram apagados.",
+        "linkExists": "Esta candidatura já tem um link aberto nesta etapa. Reenvie, compartilhe ou cancele.",
+        "validation": "Verifique os campos e tente novamente.",
+        "title": "O título contém um texto não permitido aqui. Altere-o."
+      }
     }
   },
   "settings": {

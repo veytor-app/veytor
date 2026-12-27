@@ -38,6 +38,7 @@ import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings/ind
 import { Route as AppSettingsAiRouteImport } from './routes/_app/settings/ai'
 import { Route as AppSettingsApiKeysRouteImport } from './routes/_app/settings/api-keys'
 import { Route as AppSettingsBusinessUnitsRouteImport } from './routes/_app/settings/business-units'
+import { Route as AppSettingsCalendarRouteImport } from './routes/_app/settings/calendar'
 import { Route as AppSettingsCareerSiteRouteImport } from './routes/_app/settings/career-site'
 import { Route as AppSettingsLicenseRouteImport } from './routes/_app/settings/license'
 import { Route as AppSettingsMcpAndWebhooksRouteImport } from './routes/_app/settings/mcp-and-webhooks'
@@ -208,6 +209,11 @@ const AppSettingsBusinessUnitsRoute =
     path: '/business-units',
     getParentRoute: () => AppSettingsRouteRoute,
   } as any)
+const AppSettingsCalendarRoute = AppSettingsCalendarRouteImport.update({
+  id: '/calendar',
+  path: '/calendar',
+  getParentRoute: () => AppSettingsRouteRoute,
+} as any)
 const AppSettingsCareerSiteRoute = AppSettingsCareerSiteRouteImport.update({
   id: '/career-site',
   path: '/career-site',
@@ -359,6 +365,7 @@ export interface FileRoutesByFullPath {
   '/settings/ai': typeof AppSettingsAiRoute
   '/settings/api-keys': typeof AppSettingsApiKeysRoute
   '/settings/business-units': typeof AppSettingsBusinessUnitsRoute
+  '/settings/calendar': typeof AppSettingsCalendarRoute
   '/settings/career-site': typeof AppSettingsCareerSiteRoute
   '/settings/license': typeof AppSettingsLicenseRoute
   '/settings/mcp-and-webhooks': typeof AppSettingsMcpAndWebhooksRoute
@@ -407,6 +414,7 @@ export interface FileRoutesByTo {
   '/settings/ai': typeof AppSettingsAiRoute
   '/settings/api-keys': typeof AppSettingsApiKeysRoute
   '/settings/business-units': typeof AppSettingsBusinessUnitsRoute
+  '/settings/calendar': typeof AppSettingsCalendarRoute
   '/settings/career-site': typeof AppSettingsCareerSiteRoute
   '/settings/license': typeof AppSettingsLicenseRoute
   '/settings/mcp-and-webhooks': typeof AppSettingsMcpAndWebhooksRoute
@@ -461,6 +469,7 @@ export interface FileRoutesById {
   '/_app/settings/ai': typeof AppSettingsAiRoute
   '/_app/settings/api-keys': typeof AppSettingsApiKeysRoute
   '/_app/settings/business-units': typeof AppSettingsBusinessUnitsRoute
+  '/_app/settings/calendar': typeof AppSettingsCalendarRoute
   '/_app/settings/career-site': typeof AppSettingsCareerSiteRoute
   '/_app/settings/license': typeof AppSettingsLicenseRoute
   '/_app/settings/mcp-and-webhooks': typeof AppSettingsMcpAndWebhooksRoute
@@ -515,6 +524,7 @@ export interface FileRouteTypes {
     | '/settings/ai'
     | '/settings/api-keys'
     | '/settings/business-units'
+    | '/settings/calendar'
     | '/settings/career-site'
     | '/settings/license'
     | '/settings/mcp-and-webhooks'
@@ -563,6 +573,7 @@ export interface FileRouteTypes {
     | '/settings/ai'
     | '/settings/api-keys'
     | '/settings/business-units'
+    | '/settings/calendar'
     | '/settings/career-site'
     | '/settings/license'
     | '/settings/mcp-and-webhooks'
@@ -616,6 +627,7 @@ export interface FileRouteTypes {
     | '/_app/settings/ai'
     | '/_app/settings/api-keys'
     | '/_app/settings/business-units'
+    | '/_app/settings/calendar'
     | '/_app/settings/career-site'
     | '/_app/settings/license'
     | '/_app/settings/mcp-and-webhooks'
@@ -857,6 +869,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsBusinessUnitsRouteImport
       parentRoute: typeof AppSettingsRouteRoute
     }
+    '/_app/settings/calendar': {
+      id: '/_app/settings/calendar'
+      path: '/calendar'
+      fullPath: '/settings/calendar'
+      preLoaderRoute: typeof AppSettingsCalendarRouteImport
+      parentRoute: typeof AppSettingsRouteRoute
+    }
     '/_app/settings/career-site': {
       id: '/_app/settings/career-site'
       path: '/career-site'
@@ -1018,6 +1037,7 @@ interface AppSettingsRouteRouteChildren {
   AppSettingsAiRoute: typeof AppSettingsAiRoute
   AppSettingsApiKeysRoute: typeof AppSettingsApiKeysRoute
   AppSettingsBusinessUnitsRoute: typeof AppSettingsBusinessUnitsRoute
+  AppSettingsCalendarRoute: typeof AppSettingsCalendarRoute
   AppSettingsCareerSiteRoute: typeof AppSettingsCareerSiteRoute
   AppSettingsLicenseRoute: typeof AppSettingsLicenseRoute
   AppSettingsMcpAndWebhooksRoute: typeof AppSettingsMcpAndWebhooksRoute
@@ -1032,6 +1052,7 @@ const AppSettingsRouteRouteChildren: AppSettingsRouteRouteChildren = {
   AppSettingsAiRoute: AppSettingsAiRoute,
   AppSettingsApiKeysRoute: AppSettingsApiKeysRoute,
   AppSettingsBusinessUnitsRoute: AppSettingsBusinessUnitsRoute,
+  AppSettingsCalendarRoute: AppSettingsCalendarRoute,
   AppSettingsCareerSiteRoute: AppSettingsCareerSiteRoute,
   AppSettingsLicenseRoute: AppSettingsLicenseRoute,
   AppSettingsMcpAndWebhooksRoute: AppSettingsMcpAndWebhooksRoute,
