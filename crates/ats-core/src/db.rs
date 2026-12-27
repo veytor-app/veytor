@@ -202,12 +202,22 @@ const QUEUE_INDEX: &str = "DO $$ BEGIN
      END $$;";
 
 /// A re-score fan-out writes no child for an application whose child was never started (ADR 0011
-/// section 5). This finds that child by the first part of its concurrency key, the application.
+/// section 5). This finds that child by one key of its queue and the first part of its concurrency
+/// key, the application.
+///
+/// The state is part of the key, and a lookup compares the key alone. It then implies the predicate
+/// of no other partial index, so stale statistics cannot make PostgreSQL walk the waiting tasks of
+/// a queue for each application. It replaces `veytor_task_unstarted_idx`, dropped once it exists.
 const UNSTARTED_INDEX: &str = "DO $$ BEGIN
-       IF to_regclass('underway.veytor_task_unstarted_idx') IS NULL THEN
-         CREATE INDEX veytor_task_unstarted_idx
-           ON underway.task (task_queue_name, split_part(concurrency_key, ':', 1))
-           WHERE state = 'pending' AND last_attempt_at IS NULL AND concurrency_key IS NOT NULL;
+       IF to_regclass('underway.veytor_task_unstarted_key_idx') IS NULL THEN
+         CREATE INDEX veytor_task_unstarted_key_idx
+           ON underway.task ((CASE WHEN state = 'pending' AND last_attempt_at IS NULL
+                 THEN task_queue_name || ':' || split_part(concurrency_key, ':', 1) END))
+           WHERE (CASE WHEN state = 'pending' AND last_attempt_at IS NULL
+                 THEN task_queue_name || ':' || split_part(concurrency_key, ':', 1) END) IS NOT NULL;
+       END IF;
+       IF to_regclass('underway.veytor_task_unstarted_idx') IS NOT NULL THEN
+         DROP INDEX underway.veytor_task_unstarted_idx;
        END IF;
      END $$;";
 

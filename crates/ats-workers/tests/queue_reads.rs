@@ -171,20 +171,30 @@ async fn migrating_an_existing_database_creates_the_queue_index() {
 }
 
 #[tokio::test]
-async fn migrating_an_existing_database_creates_the_unstarted_child_index() {
+async fn migrating_an_existing_database_replaces_the_unstarted_child_index() {
     let (_database, pool) = migrated().await;
-    sqlx::query("DROP INDEX underway.veytor_task_unstarted_idx")
-        .execute(&pool)
-        .await
-        .unwrap();
+    // The index of the version before.
+    sqlx::raw_sql(
+        "DROP INDEX underway.veytor_task_unstarted_key_idx;
+         CREATE INDEX veytor_task_unstarted_idx
+           ON underway.task (task_queue_name, split_part(concurrency_key, ':', 1))
+           WHERE state = 'pending' AND last_attempt_at IS NULL AND concurrency_key IS NOT NULL;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
 
     db::migrate(&pool).await.unwrap();
+    // A second run finds nothing to do.
     db::migrate(&pool).await.unwrap();
 
-    let exists: bool =
-        sqlx::query_scalar("SELECT to_regclass('underway.veytor_task_unstarted_idx') IS NOT NULL")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert!(exists);
+    let (new, old): (bool, bool) = sqlx::query_as(
+        "SELECT to_regclass('underway.veytor_task_unstarted_key_idx') IS NOT NULL,
+                to_regclass('underway.veytor_task_unstarted_idx') IS NOT NULL",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(new, "the new index exists");
+    assert!(!old, "the old index is gone");
 }

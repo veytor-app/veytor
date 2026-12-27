@@ -622,9 +622,9 @@ impl<T: Task> Queue<T> {
 
     /// Like [`enqueue_if_absent_multi`](Queue::enqueue_if_absent_multi), and it also skips a task
     /// while a task of this queue that was never started has the same key prefix, up to the first
-    /// `:`. A task that waits for a retry was started. The lookup needs an index on
-    /// `(task_queue_name, split_part(concurrency_key, ':', 1))` over the same rows. Returns how
-    /// many were written.
+    /// `:`. A task that waits for a retry was started. The lookup needs an index on the `case`
+    /// expression it compares, over the rows where that is not null. Returns how many were
+    /// written.
     pub async fn enqueue_unless_unstarted_multi<'a, E>(
         &self,
         executor: E,
@@ -634,17 +634,16 @@ impl<T: Task> Queue<T> {
     where
         E: PgExecutor<'a>,
     {
-        // `offset 0` keeps the subquery from becoming a join, so it stays one index probe per
-        // input row. As a join, stale statistics make PostgreSQL read every waiting task of the
-        // queue, while the caller holds its locks.
+        // `offset 0` keeps the subquery from becoming a join, so it stays one probe per input
+        // row. As a join, stale statistics make PostgreSQL read every waiting task of the queue,
+        // while the caller holds its locks. The single condition, with queue and state inside the
+        // key, keeps every other partial index from serving the probe, for the same reason.
         let filter = r#"
             where not exists (
               select from underway.task p
-              where p.task_queue_name = $1
-                and p.state = 'pending'
-                and p.last_attempt_at is null
-                and p.concurrency_key is not null
-                and split_part(p.concurrency_key, ':', 1) = split_part(t.concurrency_key, ':', 1)
+              where (case when p.state = 'pending' and p.last_attempt_at is null
+                       then p.task_queue_name || ':' || split_part(p.concurrency_key, ':', 1)
+                     end) = $1 || ':' || split_part(t.concurrency_key, ':', 1)
               offset 0
             )"#;
         self.insert_multi_if_absent(executor, task, inputs, filter)
@@ -683,7 +682,11 @@ impl<T: Task> Queue<T> {
               do nothing
             "#
         );
+        // Unnamed, so each run is planned for the table as it is. A cached statement can keep one
+        // general plan, and one made while the table had a page or two reads all of it for each
+        // input row after it has grown.
         let written = sqlx::query(&statement)
+        .persistent(false)
         .bind(&self.name)
         .bind(StdDuration::try_from(task.timeout())?)
         .bind(StdDuration::try_from(task.heartbeat())?)
