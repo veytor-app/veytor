@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, Pencil, Plus, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { PersonAvatar } from "@/components/brand/person-avatar";
 import { USER_CONTENT } from "@/components/jobs/user-content";
 import { EmptyState } from "@/components/shell/empty-state";
 import { PageHeader } from "@/components/shell/page-header";
@@ -157,9 +158,12 @@ function PoolCard({
               data-testid="pool-member"
               data-user={member.user.id}
             >
-              <bdi {...USER_CONTENT} className="min-w-0 text-sm break-words">
-                {member.user.display_name}
-              </bdi>
+              <div className="flex min-w-0 items-center gap-2">
+                <PersonAvatar id={member.user.id} name={member.user.display_name} size="sm" />
+                <bdi {...USER_CONTENT} className="min-w-0 text-sm break-words">
+                  {member.user.display_name}
+                </bdi>
+              </div>
               <Badge
                 variant={member.eligibility === "eligible" ? "outline" : "secondary"}
                 data-testid="pool-eligibility"

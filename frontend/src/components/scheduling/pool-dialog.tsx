@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { PersonAvatar } from "@/components/brand/person-avatar";
 import { FieldShell } from "@/components/forms/field-shell";
 import { USER_CONTENT } from "@/components/jobs/user-content";
 import { Button } from "@/components/ui/button";
@@ -146,6 +147,7 @@ export function PoolDialog({
                 {draft.members.map((id, index) => (
                   <li key={id} className="px-3 py-1" data-testid="pool-form-member" data-user={id}>
                     <div className="flex items-center gap-1">
+                      <PersonAvatar id={id} name={names.get(id)} size="sm" className="mr-1" />
                       <bdi {...USER_CONTENT} className="min-w-0 flex-1 truncate text-sm">
                         {nameOf(id)}
                       </bdi>
