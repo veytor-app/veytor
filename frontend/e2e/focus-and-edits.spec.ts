@@ -104,10 +104,10 @@ test("focus returns from a dialog, and unsaved job edits are asked about", async
 
 // Safari does not focus a button on click. `dispatchEvent` clicks without focusing in the same way.
 async function closesBackToItsButton(page: Page, button: Locator, dialog: Locator) {
-  await page.setViewportSize({ width: 1280, height: 360 });
+  await page.setViewportSize({ width: 1280, height: 240 });
   await button.evaluate((element) => {
     (document.activeElement as HTMLElement | null)?.blur();
-    element.scrollIntoView({ block: "center" });
+    window.scrollBy(0, element.getBoundingClientRect().top - 8);
   });
   const scrolled = await page.evaluate(() => window.scrollY);
   expect(scrolled, "the page is scrolled").toBeGreaterThan(0);
