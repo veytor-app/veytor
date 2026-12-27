@@ -15,14 +15,13 @@ export function ThemeToggle() {
     <Button
       variant="ghost"
       size="icon"
-      className="size-8"
       data-testid="theme-toggle"
       data-theme={theme}
       aria-label={label}
       title={label}
       onClick={() => setTheme(next)}
     >
-      {theme === "dark" ? <Sun size={16} strokeWidth={1.75} /> : <Moon size={16} strokeWidth={1.75} />}
+      {theme === "dark" ? <Sun size={18} strokeWidth={1.75} /> : <Moon size={18} strokeWidth={1.75} />}
     </Button>
   );
 }

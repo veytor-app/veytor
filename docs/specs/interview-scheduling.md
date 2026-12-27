@@ -95,7 +95,7 @@ At most one per user (P1), and at most one `active` connection per real calendar
 | :--- | :--- | :--- |
 | `id` | uuid | Primary key. |
 | `organization_id`, `user_id` | uuid | Composite foreign key to `users`; unique `(organization_id, user_id)`; row-level security. |
-| `provider` | text | `google` or `microsoft`. The fake provider of tests (§7.2) is `fake` and exists only in builds with the `test-support` feature; a `CHECK` allows it, and the API refuses to start in production mode with a `fake` row present. |
+| `provider` | text | `google` or `microsoft`; the fake of tests (§7.2) stands in for one of them and has no value of its own. |
 | `provider_account_id` | text | The provider's stable identity of the account: Google's OpenID `sub`; Microsoft's `tid` and `oid` joined by `:`. Read from the verified ID token of the code exchange. Never changes for a row (§7.3, reconnect). |
 | `account_email` | text, nullable | The calendar account's address as the provider reports it, shown to the user and admins. A label, never an identity; null when the provider gives none (ADR 0023 A1). |
 | `refresh_token` | bytea | The OAuth refresh token, encrypted (§4). Never readable through the API. |
@@ -227,7 +227,7 @@ A start `s` with end `e = s + duration` is free for interviewer `I` when all of 
 
 1. **Working hours.** Every instant of `[s, e)` has a wall-clock time in `I.time_zone` that lies inside one interval of `weekly_hours` for that wall-clock date's weekday. An interval ending `24:00` is contiguous with an interval starting `00:00` the next day. Defined on instants, this is exact across daylight saving time: on a spring-forward day the skipped wall-clock hour contains no instant, and on a fall-back day the repeated hour contains twice as many instants, all inside or outside the interval by their wall-clock time.
 2. **Busy intervals plus buffer.** `[s, e)` does not intersect `[b.start − buffer, b.end + buffer)` for any provider busy interval `b`.
-3. **Veytor bookings plus buffer.** `[s, e + buffer)` does not intersect the `blocked_range` of any `booked` event, and `[s, e)` does not intersect `[x.start − buffer, x.end)` for any booked event `x`. So between any two of the interviewer's interviews there are at least `buffer` minutes, whichever was booked first.
+3. **Veytor bookings plus buffer.** `[s, e + buffer)` does not intersect the `blocked_range` of any `booked` event, and `[s, e)` does not intersect `[x.start − buffer, x.end + buffer)` for any booked event `x`. So between any two of the interviewer's interviews there are at least `buffer` minutes, whichever was booked first; after a booking, the longer of the buffer at its booking and today's holds.
 4. **Daily cap.** The number of `booked` events whose start falls on the same wall-clock date in `I.time_zone` as `s` is less than `daily_cap`. Only Veytor interviews count (P4).
 5. **Notice and window.** `s ≥ not_before` and `s ≥ from` and `s < to`.
 

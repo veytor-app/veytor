@@ -483,7 +483,7 @@ async fn the_entries_of_a_search_show_their_ranking_settings_and_none_of_its_wor
         common::PEER,
     );
     request.headers_mut().insert(
-        "talvoro-portal-session-reference",
+        "veytor-portal-session-reference",
         me.json()["session_reference"]
             .as_str()
             .expect("a reference")

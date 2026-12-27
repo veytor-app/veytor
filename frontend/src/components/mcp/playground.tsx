@@ -101,7 +101,7 @@ function ToolButton({ tool, selected, onSelect }: { tool: McpTool; selected: boo
       aria-pressed={selected}
       onClick={onSelect}
       data-testid={`mcp-tool-${tool.name}`}
-      className="bg-card hover:bg-secondary focus-visible:ring-ring aria-pressed:border-foreground flex w-full flex-col items-start gap-1 rounded-md border p-3 text-left outline-hidden focus-visible:ring-2"
+      className="bg-card hover:bg-secondary focus-visible:ring-ring aria-pressed:border-foreground flex w-full flex-col items-start gap-1 shadow-card rounded-xl border p-3 text-left outline-hidden focus-visible:ring-2"
     >
       <span className="font-mono text-xs font-medium break-all" {...USER_CONTENT}>
         {tool.title ?? tool.name}

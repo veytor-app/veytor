@@ -331,11 +331,14 @@ function Ranking({
   return (
     <>
       {data.items.length === 0 ? (
-        <p className="bg-card text-muted-foreground rounded-md border p-4 text-sm" data-testid="matches-empty">
+        <p
+          className="bg-card text-muted-foreground shadow-card rounded-xl border p-5 text-sm"
+          data-testid="matches-empty"
+        >
           {t("jobs.matching.empty")}
         </p>
       ) : (
-        <div className="bg-card overflow-x-auto rounded-md border">
+        <div className="bg-card overflow-x-auto shadow-card rounded-xl border">
           <Table data-testid="matches-table">
             <TableHeader>
               {table.getHeaderGroups().map((group) => (
@@ -368,11 +371,11 @@ function Ranking({
           data-testid="matches-not-scored"
           className="flex flex-col gap-2"
         >
-          <h2 id="matches-not-scored-title" className="font-display text-base font-semibold tracking-tight">
+          <h2 id="matches-not-scored-title" className="font-display text-xl font-bold tracking-tight">
             {t("jobs.matching.notScored")}
           </h2>
           <p className="text-muted-foreground text-sm">{t("jobs.matching.notScoredNote")}</p>
-          <ul className="bg-card divide-y rounded-md border">
+          <ul className="bg-card divide-y shadow-card rounded-xl border">
             {data.not_scored.map((row) => (
               <li
                 key={row.application_id}

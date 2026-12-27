@@ -20,7 +20,7 @@ export function PortalSection({
   return (
     <section aria-labelledby={`${id}-title`} data-testid={id} className="flex flex-col gap-3">
       <header className="flex flex-col gap-1">
-        <h2 id={`${id}-title`} className="font-display text-lg font-semibold tracking-tight">
+        <h2 id={`${id}-title`} className="font-display text-xl font-bold tracking-tight">
           {title}
         </h2>
         {description ? <p className="text-muted-foreground text-sm">{description}</p> : null}

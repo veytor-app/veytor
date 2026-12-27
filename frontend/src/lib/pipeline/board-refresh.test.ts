@@ -146,7 +146,7 @@ it.each(["applications_moved", "candidates_changed", "resync"])(
     await reads.refresh({ client, unit: "unit", job: "job" }, kind === "resync" ? undefined : { ...moved, kind });
 
     await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(1));
-    expect(get.mock.calls[0]?.[1]).toMatchObject({ headers: { "X-Talvoro-Background": "1" } });
+    expect(get.mock.calls[0]?.[1]).toMatchObject({ headers: { "X-Veytor-Background": "1" } });
     get.mockRestore();
   },
 );

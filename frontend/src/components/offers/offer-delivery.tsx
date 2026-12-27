@@ -45,7 +45,7 @@ export function OfferDeliveries({ offer }: { offer: Offer }) {
   const warn = changed && offer.link_delivery !== "no_email" && link !== "offers.delivery.email.recipientChanged";
   if (!link && !receipt) return null;
   return (
-    <div className="bg-card divide-y rounded-md border text-sm">
+    <div className="bg-card divide-y shadow-card rounded-xl border text-sm">
       {link ? (
         <p className="p-3" data-testid="offer-delivery-link" data-delivery={offer.link_delivery}>
           {t(link)}

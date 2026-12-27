@@ -75,7 +75,7 @@ export function JobDetails({ job, openingActions }: { job: Job; openingActions?:
             {salary ?? <NotSet />}
           </Detail>
           <Detail testId="job-details-headcount" term={t("jobs.columns.headcount")}>
-            <span className="font-mono tabular-nums" {...USER_CONTENT}>
+            <span className="tabular-nums" {...USER_CONTENT}>
               {job.headcount.total - job.headcount.cancelled}
             </span>
           </Detail>
@@ -117,7 +117,7 @@ export function JobDetails({ job, openingActions }: { job: Job; openingActions?:
                       {t("jobs.workflow.startDate")}{" "}
                       <time
                         dateTime={opening.target_start_date}
-                        className="font-mono tabular-nums"
+                        className="tabular-nums"
                         data-testid={`job-details-opening-${index}-date`}
                         {...USER_CONTENT}
                       >
@@ -154,7 +154,7 @@ export function JobDetails({ job, openingActions }: { job: Job; openingActions?:
                     {criterion.name}
                   </span>
                   <span
-                    className="font-mono text-sm tabular-nums"
+                    className="text-sm tabular-nums"
                     data-testid={`job-details-criterion-${index}-weight`}
                     {...USER_CONTENT}
                   >

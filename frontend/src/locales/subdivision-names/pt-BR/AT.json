@@ -1,0 +1,17 @@
+{
+  "source": "https://github.com/unicode-org/cldr/tree/release-49-1/common/subdivisions",
+  "version": "Unicode CLDR 49.1",
+  "license": "Unicode-3.0 (https://www.unicode.org/license.txt)",
+  "copyright": "Copyright © 1991-2026 Unicode, Inc.",
+  "names": {
+    "AT-1": "Burgenland",
+    "AT-2": "Caríntia",
+    "AT-3": "Baixa Áustria",
+    "AT-4": "Alta Áustria",
+    "AT-5": "Salzburgo",
+    "AT-6": "Estíria",
+    "AT-7": "Tirol",
+    "AT-8": "Vorarlberg",
+    "AT-9": "Viena"
+  }
+}

@@ -203,7 +203,7 @@ export function DecisionsSection() {
             <Button
               variant="ghost"
               size="icon"
-              className="-my-1 size-7 shrink-0"
+              className="-my-2 shrink-0"
               aria-label={t("settings.mcp.decisions.dismiss")}
               onClick={() => dismiss(notice.id)}
             >
@@ -228,7 +228,7 @@ export function DecisionsSection() {
         </p>
       ) : null}
       {items.length > 0 ? (
-        <ul ref={list} className="bg-card divide-y rounded-md border">
+        <ul ref={list} className="bg-card divide-y shadow-card rounded-xl border">
           {items.map((proposal, index) => (
             <ProposalRow
               key={proposal.id}

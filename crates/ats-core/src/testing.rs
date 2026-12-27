@@ -4,12 +4,14 @@
 pub mod ai_feature;
 pub mod compliance;
 pub mod erasure;
+pub mod fake_calendar;
 pub mod fake_channel;
 pub mod mailpit;
 pub mod notice_minimums;
 pub mod pipeline;
 pub mod resumes;
 pub mod s3;
+pub mod scheduling;
 pub mod spec_matrix;
 mod tenancy;
 

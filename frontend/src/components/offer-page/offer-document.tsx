@@ -70,7 +70,7 @@ export function OfferDocument({
         <section
           role="status"
           data-testid={`offer-${answer.status}`}
-          className="bg-card space-y-3 rounded-md border p-4"
+          className="bg-card space-y-3 shadow-card rounded-xl border p-5"
         >
           <h2 ref={confirmation} tabIndex={-1} className="font-heading text-lg font-semibold">
             {t(answer.status === "accepted" ? "offerPage.accepted.title" : "offerPage.declined.title")}
@@ -158,7 +158,7 @@ export function OfferDocument({
         <div
           {...USER_CONTENT}
           data-testid="offer-letter"
-          className="bg-card rounded-md border p-4 text-sm leading-6 break-words whitespace-pre-line"
+          className="bg-card shadow-card rounded-xl border p-5 text-sm leading-6 break-words whitespace-pre-line"
         >
           {offer.letter.text}
         </div>

@@ -134,7 +134,7 @@ export function FitBreakdown({
   return (
     <section aria-labelledby="application-fit-title" data-testid="application-fit" className="space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <h3 id="application-fit-title" className="font-display text-sm font-semibold">
+        <h3 id="application-fit-title" className="font-display text-base font-semibold">
           {t("jobs.matching.breakdown.title")}
         </h3>
         {canManage ? (
@@ -200,7 +200,7 @@ function Breakdown({ fit }: { fit: FitEvaluation }) {
   const scored = fit.status === "scored";
   const subscores = scored ? fit.subscores : null;
   return (
-    <div className="bg-card space-y-3 rounded-md border p-3">
+    <div className="bg-card space-y-3 shadow-card rounded-xl border p-3">
       {/* Consent is visible on every AI-scored candidate. */}
       <div className="flex flex-wrap items-center gap-2">
         <FitBadge fit={fit} testId="application-fit-score" />
@@ -219,7 +219,7 @@ function Breakdown({ fit }: { fit: FitEvaluation }) {
               <div key={key} className="space-y-1" data-testid={`application-fit-${key}`}>
                 <div className="flex items-baseline justify-between gap-2 text-sm">
                   <dt>{t(`jobs.matching.components.${key}`)}</dt>
-                  <dd className="font-mono text-xs tabular-nums">
+                  <dd className="text-xs tabular-nums">
                     {value === null ? t("jobs.matching.breakdown.unused") : share(value)}
                     <span className="text-muted-foreground">
                       {" · "}
@@ -268,7 +268,7 @@ function Breakdown({ fit }: { fit: FitEvaluation }) {
       {fit.distance ? (
         <p className="text-sm" data-testid="application-fit-distance">
           {t("jobs.matching.breakdown.distance")}{" "}
-          <span className="font-mono text-xs tabular-nums">
+          <span className="text-xs tabular-nums">
             {new Intl.NumberFormat(i18n.language, {
               style: "unit",
               unit: fit.distance.unit === "km" ? "kilometer" : "mile",
@@ -294,7 +294,7 @@ function Fact({
   return (
     <div className="flex min-w-0 flex-col">
       <dt className="text-muted-foreground">{label}</dt>
-      <dd className="font-mono break-words tabular-nums" {...(userContent && children !== null ? USER_CONTENT : {})}>
+      <dd className="break-words tabular-nums" {...(userContent && children !== null ? USER_CONTENT : {})}>
         {children ?? t("jobs.matching.breakdown.none")}
       </dd>
     </div>

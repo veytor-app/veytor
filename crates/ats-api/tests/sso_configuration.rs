@@ -348,7 +348,7 @@ async fn start_checks_the_domain_without_looking_up_a_user_and_returns_the_brows
         assert!(authorization_url.contains(parameter), "{authorization_url}");
     }
     let cookie = response.set_cookie();
-    assert!(cookie.starts_with("__Host-talvoro_sso="));
+    assert!(cookie.starts_with("__Host-veytor_sso="));
     for attribute in [
         "; HttpOnly",
         "; Secure",
@@ -363,7 +363,7 @@ async fn start_checks_the_domain_without_looking_up_a_user_and_returns_the_brows
         .split(';')
         .next()
         .unwrap()
-        .strip_prefix("__Host-talvoro_sso=")
+        .strip_prefix("__Host-veytor_sso=")
         .unwrap();
     let flow = ats_core::auth::sso::FlowCookie::parse(cookie_value).unwrap();
     let authorization: AuthorizationEndpoint = authorization_url.parse().unwrap();
@@ -599,10 +599,7 @@ async fn callback_applies_the_edition_gate_and_clears_missing_enterprise_flows()
         expired.headers["location"],
         "/auth/sign-in?sso_error=expired"
     );
-    assert_eq!(
-        expired.set_cookie(),
-        "__Host-talvoro_sso=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0"
-    );
+    expired.assert_clears("sso");
     assert!(expired.text.is_empty());
 }
 
@@ -644,20 +641,16 @@ async fn assert_session_rotation(previous_tenant_differs: bool) {
     assert_eq!(callback.headers["location"], "/jobs?view=mine");
     assert!(callback.text.is_empty());
     let mut cookies = callback.headers.get_all("set-cookie").iter();
-    assert!(
-        cookies
-            .next()
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .contains("Max-Age=0")
-    );
+    for _ in ["new name", "1.0.0 name"] {
+        let cleared = cookies.next().unwrap().to_str().unwrap();
+        assert!(cleared.contains("Max-Age=0"), "{cleared}");
+    }
     let session = cookies
         .next()
         .unwrap()
         .to_str()
         .unwrap()
-        .strip_prefix("__Host-talvoro_session=")
+        .strip_prefix("__Host-veytor_session=")
         .unwrap();
     let (session, attributes) = session.split_once(';').unwrap();
     assert_eq!(attributes, " HttpOnly; Secure; SameSite=Lax; Path=/");
@@ -686,7 +679,7 @@ async fn assert_session_rotation(previous_tenant_differs: bool) {
         replay.headers["location"],
         "/auth/sign-in?sso_error=expired"
     );
-    assert!(replay.set_cookie().contains("Max-Age=0"));
+    replay.assert_clears("sso");
     pool.close().await;
 }
 
@@ -767,7 +760,7 @@ fn callback_request(
     axum::http::Request::get(format!("/v1/auth/sso/callback?{query}"))
         .header(
             "cookie",
-            format!("{flow_cookie}; __Host-talvoro_session={session}"),
+            format!("{flow_cookie}; __Host-veytor_session={session}"),
         )
         .body(axum::body::Body::empty())
         .unwrap()
@@ -781,10 +774,7 @@ fn assert_callback_failure(response: common::TestResponse, result: &str) {
     );
     assert_eq!(response.headers["referrer-policy"], "no-referrer");
     assert!(response.text.is_empty());
-    assert_eq!(
-        response.set_cookie(),
-        "__Host-talvoro_sso=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0"
-    );
+    response.assert_clears("sso");
 }
 
 #[tokio::test]

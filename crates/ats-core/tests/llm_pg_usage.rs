@@ -594,6 +594,9 @@ async fn no_migration_adds_another_vector_column_or_stores_provider_keys() {
         // ATS-001 S11a: the domain-separated hash of an OIDC sign-in cookie, which finds a
         // single-use flow without storing the cookie.
         "sso_sign_in_flows.lookup_key",
+        // Interview scheduling (ADR 0023 A2): the SHA-256 of the connect cookie, which finds a
+        // single-use authorization request without storing the cookie.
+        "calendar_oauth_requests.lookup_key",
         "users.password_hash",
         // Talent pool spec §6.4: the normalized skill names of a profile, not key material.
         "talent_profiles.skill_keys",

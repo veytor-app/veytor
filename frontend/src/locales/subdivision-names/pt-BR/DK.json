@@ -1,0 +1,13 @@
+{
+  "source": "https://github.com/unicode-org/cldr/tree/release-49-1/common/subdivisions",
+  "version": "Unicode CLDR 49.1",
+  "license": "Unicode-3.0 (https://www.unicode.org/license.txt)",
+  "copyright": "Copyright © 1991-2026 Unicode, Inc.",
+  "names": {
+    "DK-81": "Jutlândia do Norte",
+    "DK-82": "Jutlândia Central",
+    "DK-83": "Dinamarca do Sul",
+    "DK-84": "Região da Capital",
+    "DK-85": "Zelândia"
+  }
+}

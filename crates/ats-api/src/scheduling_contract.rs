@@ -1,5 +1,5 @@
-//! The candidate booking page contract (interview scheduling spec §7.5), published for clients
-//! before the handlers ship.
+//! Calendar connection contracts (interview scheduling spec §7.3, ADR 0023 A2), published for
+//! clients before the handlers ship. No operation here is served.
 
 use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
@@ -7,364 +7,158 @@ use uuid::Uuid;
 
 use crate::error::ProblemDetails;
 
-/// The status of a link. `cancelled` appears only in the answer to the page's own cancel: every
-/// later request on that link, and every other link state, answers `401`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum SchedulingStateStatus {
-    Open,
-    Booked,
-    Cancelled,
+pub enum CalendarProviderName {
+    Google,
+    Microsoft,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum SchedulingReminderChannel {
-    Email,
-    Whatsapp,
-    Sms,
-    None,
+pub enum CalendarConnectionStatus {
+    Active,
+    NeedsReconnect,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CalendarReconnectReason {
+    TokenRevoked,
+    ScopeMissing,
 }
 
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
-pub struct SchedulingInterview {
-    /// Null once the candidate's data is erased.
-    #[schema(required = true)]
-    pub title: Option<String>,
-    pub duration_minutes: u32,
-}
-
-/// A reminder channel the candidate may choose. The last three members are null for `email` and
-/// `none`.
-#[derive(Clone, Deserialize, Serialize, ToSchema)]
-pub struct SchedulingReminderOption {
-    pub channel: SchedulingReminderChannel,
-    /// The candidate's number, masked to its last two digits.
-    #[schema(required = true)]
-    pub destination_hint: Option<String>,
-    /// Opaque. Sent back with the booking.
-    #[schema(required = true)]
-    pub reminder_offer: Option<String>,
-    /// The consent sentence in the state's locale, shown as received.
-    #[schema(required = true)]
-    pub consent_text: Option<String>,
-}
-
-#[derive(Clone, Deserialize, Serialize, ToSchema)]
-pub struct SchedulingBooking {
-    /// The revision of the booking: a reschedule or a cancel names it.
+pub struct CalendarConnection {
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
-    #[schema(format = DateTime)]
-    pub starts_at: String,
-    #[schema(format = DateTime)]
-    pub ends_at: String,
-    pub interviewer_display_name: String,
-    /// The IANA time zone the candidate chose.
-    pub time_zone: String,
-    /// Null until the calendar event holds a meeting link.
+    pub provider: CalendarProviderName,
+    /// A label only. Null when the provider gives no address.
     #[schema(required = true)]
-    pub video_url: Option<String>,
-    pub reminder_channel: SchedulingReminderChannel,
-}
-
-#[derive(Clone, Deserialize, Serialize, ToSchema)]
-pub struct SchedulingNotice {
-    pub privacy_portal_url: String,
-}
-
-/// What the candidate's booking page reads.
-#[derive(Clone, Deserialize, Serialize, ToSchema)]
-pub struct SchedulingState {
-    pub organization_name: String,
-    pub job_title: String,
-    /// The language of the page.
-    pub locale: String,
-    pub status: SchedulingStateStatus,
-    pub interview: SchedulingInterview,
-    /// The server's time at the answer plus the link's horizon, so it moves with each answer.
-    #[schema(format = DateTime)]
-    pub horizon_end: String,
-    pub reminder_channels: Vec<SchedulingReminderOption>,
+    pub account_email: Option<String>,
+    pub status: CalendarConnectionStatus,
+    /// Set exactly when `status` is `needs_reconnect`.
     #[schema(required = true)]
-    pub booking: Option<SchedulingBooking>,
-    pub reschedules_left: u32,
-    pub notice: SchedulingNotice,
+    pub status_reason: Option<CalendarReconnectReason>,
+    #[schema(format = DateTime)]
+    pub created_at: String,
 }
 
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
-pub struct SchedulingSlot {
-    #[schema(format = DateTime)]
-    pub starts_at: String,
-}
-
-#[derive(Clone, Deserialize, Serialize, ToSchema)]
-pub struct SchedulingSlots {
-    pub duration_minutes: u32,
-    pub slots: Vec<SchedulingSlot>,
-    #[schema(format = DateTime)]
-    pub server_now: String,
+pub struct MyCalendarConnection {
+    #[schema(required = true)]
+    pub connection: Option<CalendarConnection>,
+    /// The providers this deployment has a client for.
+    pub available_providers: Vec<CalendarProviderName>,
 }
 
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-pub struct BookSchedulingSlot {
-    #[schema(format = DateTime)]
-    pub starts_at: String,
-    /// An IANA time zone name.
-    pub time_zone: String,
-    pub reminder_channel: SchedulingReminderChannel,
-    /// As received with the channel. Required for `whatsapp` and `sms`: a missing one is `422`
-    /// and one that no longer matches is `409 reminder-destination-changed`. For `email` and
-    /// `none`, a value other than `null` is `422`.
-    #[serde(default)]
-    pub reminder_offer: Option<String>,
+pub struct AuthorizeCalendarConnection {
+    pub provider: CalendarProviderName,
 }
 
-/// The body of a reschedule and of a cancel.
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ChangeSchedulingBooking {
-    #[schema(value_type = String, format = "uuid")]
-    pub booking_id: Uuid,
+pub struct CalendarAuthorization {
+    /// Where the browser goes to grant access.
+    #[schema(format = "uri")]
+    pub authorization_url: String,
 }
 
-/// The `409` of a booking, a reschedule and a cancel.
-#[derive(Serialize, ToSchema)]
-pub struct SchedulingConflict<'a> {
-    #[serde(flatten)]
-    pub problem: ProblemDetails<'a>,
-    /// The current state. Always present on `booking-changed` and
-    /// `reminder-destination-changed`, and absent, not `null`, on every other `409`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    pub scheduling: Option<SchedulingState>,
-}
-
-macro_rules! operation {
-    ($name:ident, $method:ident, $path:literal, $id:literal, $description:literal,
-     responses($($response:tt)*) $(, request_body = $body:ty)? $(, query($($query:tt)*))?) => {
-        #[utoipa::path(
-            $method, path = $path, tag = "scheduling", operation_id = $id,
-            description = $description,
-            params(
-                ("Authorization" = String, Header, description = "`Scheduling <token>`, the link token."),
-                $($($query)*)?
-            ),
-            $(request_body = $body,)?
-            responses($($response)*
-                (status = 401, description = "Invalid-token: one body for every refused link.", body = ProblemDetails, content_type = "application/problem+json"),
-                (status = 429, description = "Rate limited.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "When the client may retry."))),
-            ),
-        )]
-        #[allow(dead_code)] // OpenAPI declaration only.
-        fn $name() {}
-    };
-}
-
-operation!(
-    get_state,
-    get,
-    "/v1/scheduling/current",
-    "getSchedulingState",
-    "Candidate booking page contract preview. Public: the link token is the only credential.",
-    responses((
-        status = 200,
-        description = "The link's state.",
-        body = SchedulingState,
-        headers(("Cache-Control" = String, description = "no-store"))
-    ),)
-);
-
-operation!(
-    list_slots,
-    get,
-    "/v1/scheduling/current/slots",
-    "listSchedulingSlots",
-    "Candidate booking page contract preview. Public. A slot is in the window when from <= starts_at < to. The window is at most 336 elapsed hours (not 14 calendar days). The server cuts the window to the minimum notice and the horizon instead of refusing it, and a window with nothing left answers 200 with an empty list. At most 30 reads per link per minute.",
+#[utoipa::path(
+    get, path = "/v1/me/calendar-connection", tag = "scheduling",
+    operation_id = "getMyCalendarConnection",
+    description = "Calendar connection contract preview. Your own connection; a user session only.",
     responses(
-        (
-            status = 200,
-            description = "The free slots.",
-            body = SchedulingSlots,
-            headers(("Cache-Control" = String, description = "no-store"))
-        ),
-        (
-            status = 409,
-            description = "Link-already-booked.",
-            body = ProblemDetails,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 422,
-            description = "Validation-failed: a missing or malformed from or to, to <= from, or more than 336 hours.",
-            body = ProblemDetails,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 503,
-            description = "Calendar-unavailable: retryable.",
-            body = ProblemDetails,
-            content_type = "application/problem+json"
-        ),
+        (status = 200, description = "The connection, or null.", body = MyCalendarConnection),
+        (status = 401, description = "Unauthenticated: no live user session.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden: the caller is an API key.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
-    query(
-        (
-            "from" = String,
-            Query,
-            format = DateTime,
-            description = "The first instant of the range."
-        ),
-        (
-            "to" = String,
-            Query,
-            format = DateTime,
-            description = "The end of the range, not included."
-        ),
-    )
-);
+)]
+#[allow(dead_code)] // OpenAPI declaration only.
+fn get_my_calendar_connection() {}
 
-operation!(
-    book_slot,
-    post,
-    "/v1/scheduling/current/book",
-    "bookSchedulingSlot",
-    "Candidate booking page contract preview. Public. Requires Origin.",
+#[utoipa::path(
+    post, path = "/v1/me/calendar-connection/authorize", tag = "scheduling",
+    operation_id = "authorizeCalendarConnection",
+    description = "Calendar connection contract preview. Starts a connect or a reconnect; a user session only. Sets the `__Host-veytor_calendar_oauth` cookie that the callback needs.",
+    request_body = AuthorizeCalendarConnection,
     responses(
-        (
-            status = 200,
-            description = "The state with the booking.",
-            body = SchedulingState,
-            headers(("Cache-Control" = String, description = "no-store"))
-        ),
-        (
-            status = 403,
-            description = "Csrf-rejected.",
-            body = ProblemDetails,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 409,
-            description = "Slot-unavailable, link-already-booked, or reminder-destination-changed (with the current state in `scheduling`). After link-already-booked, read the state.",
-            body = SchedulingConflict,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 422,
-            description = "Validation-failed.",
-            body = ProblemDetails,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 503,
-            description = "Calendar-unavailable: retryable.",
-            body = ProblemDetails,
-            content_type = "application/problem+json"
-        ),
+        (status = 200, description = "Send the browser to `authorization_url`.", body = CalendarAuthorization, headers(("Set-Cookie" = String, description = "The single-use state cookie, 10 minutes."))),
+        (status = 401, description = "Unauthenticated: no live user session.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden: the caller is an API key; or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Calendar-already-connected.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed: the provider is not configured, or the body is malformed.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Encryption-not-configured.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
-    request_body = BookSchedulingSlot
-);
+)]
+#[allow(dead_code)] // OpenAPI declaration only.
+fn authorize_calendar_connection() {}
 
-operation!(
-    reschedule,
-    post,
-    "/v1/scheduling/current/reschedule",
-    "rescheduleSchedulingBooking",
-    "Candidate booking page contract preview. Public. Requires Origin. A retry with the same booking_id answers the current state.",
-    responses(
-        (
-            status = 200,
-            description = "The state, open again.",
-            body = SchedulingState,
-            headers(("Cache-Control" = String, description = "no-store"))
-        ),
-        (
-            status = 403,
-            description = "Csrf-rejected.",
-            body = ProblemDetails,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 409,
-            description = "Booking-changed (with the current state in `scheduling`) or scheduling-change-closed.",
-            body = SchedulingConflict,
-            content_type = "application/problem+json"
-        ),
+#[utoipa::path(
+    get, path = "/v1/calendar/oauth/callback", tag = "scheduling",
+    operation_id = "completeCalendarAuthorization",
+    description = "Calendar connection contract preview. The provider's redirect, a top-level browser navigation with the session cookie and the state cookie. Every answer clears the state cookie.",
+    params(
+        ("code" = Option<String>, Query, description = "The authorization code, when the user agreed."),
+        ("state" = Option<String>, Query, description = "The request's state."),
+        ("error" = Option<String>, Query, description = "The provider's error, instead of `code`."),
     ),
-    request_body = ChangeSchedulingBooking
-);
-
-operation!(
-    cancel,
-    post,
-    "/v1/scheduling/current/cancel",
-    "cancelSchedulingBooking",
-    "Candidate booking page contract preview. Public. Requires Origin. A cancel ends the link, so a retry answers 401.",
     responses(
-        (
-            status = 200,
-            description = "The cancelled state.",
-            body = SchedulingState,
-            headers(("Cache-Control" = String, description = "no-store"))
-        ),
-        (
-            status = 403,
-            description = "Csrf-rejected.",
-            body = ProblemDetails,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 409,
-            description = "Booking-changed (with the current state in `scheduling`) or scheduling-change-closed.",
-            body = SchedulingConflict,
-            content_type = "application/problem+json"
-        ),
+        (status = 303, description = "To `/settings/calendar?result=<result>`: `connected`, `denied`, `expired`, `invalid_state`, `scope_missing`, `exchange_failed`, or `already_connected`. Only `connected` stores anything.", headers(("Location" = String, description = "The settings page."), ("Set-Cookie" = String, description = "Clears the state cookie."))),
     ),
-    request_body = ChangeSchedulingBooking
-);
+)]
+#[allow(dead_code)] // OpenAPI declaration only.
+fn complete_calendar_authorization() {}
 
-operation!(
-    get_calendar_file,
-    get,
-    "/v1/scheduling/current/calendar.ics",
-    "getSchedulingCalendarFile",
-    "Candidate booking page contract preview. Public. The interview as an RFC 5545 file, without the link or its token.",
+#[utoipa::path(
+    delete, path = "/v1/me/calendar-connection", tag = "scheduling",
+    operation_id = "disconnectMyCalendar",
+    description = "Calendar connection contract preview. A user session only.",
     responses(
-        (
-            status = 200,
-            description = "The calendar file.",
-            body = String,
-            content_type = "text/calendar",
-            headers(
-                ("Cache-Control" = String, description = "no-store"),
-                ("Content-Disposition" = String, description = "attachment"),
-            )
-        ),
-        (
-            status = 404,
-            description = "Not-found: no confirmed booking.",
-            body = ProblemDetails,
-            content_type = "application/problem+json"
-        ),
-    )
-);
+        (status = 204, description = "Disconnected, now or before."),
+        (status = 401, description = "Unauthenticated: no live user session.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden: the caller is an API key; or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "A database lock wait timed out. Retry the request.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds to wait before retrying."))),
+    ),
+)]
+#[allow(dead_code)] // OpenAPI declaration only.
+fn disconnect_my_calendar() {}
+
+#[utoipa::path(
+    delete, path = "/v1/users/{user_id}/calendar-connection", tag = "scheduling",
+    operation_id = "disconnectUserCalendar",
+    description = "Calendar connection contract preview. Removes another user's connection. Needs `users.manage`.",
+    params(("user_id" = String, Path, format = "uuid", description = "The user's ID.")),
+    responses(
+        (status = 204, description = "Disconnected, now or before."),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden: the caller lacks `users.manage`; or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "Not Found: no such user in your organization.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "A database lock wait timed out. Retry the request.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds to wait before retrying."))),
+    ),
+)]
+#[allow(dead_code)] // OpenAPI declaration only.
+fn disconnect_user_calendar() {}
 
 #[derive(OpenApi)]
 #[openapi(paths(
-    get_state,
-    list_slots,
-    book_slot,
-    reschedule,
-    cancel,
-    get_calendar_file,
+    get_my_calendar_connection,
+    authorize_calendar_connection,
+    complete_calendar_authorization,
+    disconnect_my_calendar,
+    disconnect_user_calendar,
 ))]
 struct SchedulingContract;
 
-/// Adds the unserved operations, marked `x-contract-only`.
+/// Adds the unserved operations, marked `x-contract-only`, and their schemas.
 pub(crate) fn add_to(document: &mut utoipa::openapi::OpenApi) {
     let mut preview = SchedulingContract::openapi();
     for path in preview.paths.paths.values_mut() {
-        for operation in [&mut path.get, &mut path.post].into_iter().flatten() {
+        for operation in [&mut path.get, &mut path.post, &mut path.delete]
+            .into_iter()
+            .flatten()
+        {
             operation.extensions = Some(
                 [("x-contract-only", serde_json::Value::Bool(true))]
                     .into_iter()

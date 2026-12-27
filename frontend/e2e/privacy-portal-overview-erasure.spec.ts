@@ -49,7 +49,7 @@ const RECENT_SIGN_IN_REQUIRED = {
 };
 
 /** The name of the cookie that records which organization a portal session was opened for. */
-const RECORD_COOKIE = "talvoro_portal_org";
+const RECORD_COOKIE = "veytor_portal_org";
 
 /** A window focus, on which the page reads the overview again. */
 function focusAgain(page: Page): Promise<void> {

@@ -531,7 +531,7 @@ async fn the_portal_export_refuses_cross_site_requests_and_writes_nothing() {
             .uri("/v1/portal/export")
             .header("cookie", format!("{PORTAL_COOKIE}={cookie}"))
             .header(
-                "talvoro-portal-session-reference",
+                "veytor-portal-session-reference",
                 common::portal::fixture_reference(&cookie).unwrap(),
             );
         for (name, value) in headers {
