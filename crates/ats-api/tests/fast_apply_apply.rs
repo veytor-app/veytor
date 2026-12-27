@@ -291,7 +291,27 @@ async fn an_email_application_is_confirmed_through_its_link_and_signed_out() {
         .portal("DELETE", "/v1/portal/sessions/current", Some(&cookie), None)
         .await;
     assert_eq!(signed_out.status, 204);
-    assert_eq!(signed_out.headers.get_all("set-cookie").iter().count(), 2);
+    // Sign-out clears both cookies under the new names and under the 1.0.0 names.
+    let mut cleared: Vec<&str> = signed_out
+        .headers
+        .get_all("set-cookie")
+        .iter()
+        .map(|value| {
+            let set = value.to_str().unwrap();
+            assert!(set.contains("Max-Age=0"), "{set}");
+            set.split('=').next().unwrap()
+        })
+        .collect();
+    cleared.sort_unstable();
+    assert_eq!(
+        cleared,
+        [
+            "__Host-talvoro_confirmation",
+            "__Host-talvoro_portal",
+            "__Host-veytor_confirmation",
+            "__Host-veytor_portal",
+        ]
+    );
     for (method, path) in [("GET", submissions), ("POST", confirmation.as_str())] {
         let replayed = f.portal(method, path, Some(&cookie), None).await;
         assert_eq!(replayed.status, 401, "{}", replayed.text);
