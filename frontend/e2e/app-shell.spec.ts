@@ -293,4 +293,28 @@ test.describe("App shell", () => {
       ).toBe(0);
     }
   });
+
+  test("a low window keeps every menu item in view, and says when the list goes on", async ({ app, page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await app.open("/");
+    const sidebar = page.getByTestId("app-sidebar");
+    const links = sidebar.locator('a[data-testid^="nav-"]');
+    // Nine pages and Settings, for an Owner.
+    await expect(links).toHaveCount(10);
+    for (const link of await links.all()) {
+      await expect(link).toBeInViewport({ ratio: 1 });
+    }
+    await expect(page.getByTestId("sidebar-more")).toBeHidden();
+
+    await page.setViewportSize({ width: 1280, height: 560 });
+    await expect(page.getByTestId("sidebar-more")).toBeVisible();
+
+    await app.open("/referrals");
+    await expect(page.getByTestId("nav-referrals")).toBeInViewport({ ratio: 1 });
+
+    // At the end of the list there is nothing more to point to.
+    await page.getByTestId("sidebar-content").evaluate((list) => list.scrollTo(0, list.scrollHeight));
+    await expect(page.getByTestId("sidebar-more")).toBeHidden();
+    expect(app.monitor.consoleErrors).toEqual([]);
+  });
 });
