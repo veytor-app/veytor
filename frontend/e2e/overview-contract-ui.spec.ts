@@ -83,7 +83,11 @@ scenario("shows where people are, the open jobs, and what waits", async ({ page,
 
   await expectLocalizedStrings(page, appLocale);
   await expect.poll(() => findContrastFailures(page)).toEqual([]);
-  await page.screenshot({ path: testInfo.outputPath(`overview-data-${testInfo.project.name}.png`), fullPage: true });
+  await page.screenshot({
+    path: testInfo.outputPath(`overview-data-${testInfo.project.name}.png`),
+    fullPage: true,
+    animations: "disabled",
+  });
 
   await job.click();
   await expect(page.getByTestId("pipeline-board")).toBeVisible();

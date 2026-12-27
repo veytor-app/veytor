@@ -114,13 +114,13 @@ export function CommandPalette() {
     <>
       <Button
         variant="outline"
-        className="text-muted-foreground w-11 justify-start gap-3 font-medium max-md:justify-center max-md:px-0! md:w-64 lg:w-80"
+        className="text-muted-foreground w-11 justify-start gap-3 font-medium max-lg:justify-center max-lg:px-0! lg:w-64 2xl:w-80"
         onClick={openPalette}
         aria-keyshortcuts="Meta+K Control+K"
         data-testid="command-palette-trigger"
       >
         <Search size={18} strokeWidth={1.75} aria-hidden="true" />
-        <span className="hidden md:inline">{t("shell.commandPalette.trigger")}</span>
+        <span className="hidden lg:inline">{t("shell.commandPalette.trigger")}</span>
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent

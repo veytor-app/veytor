@@ -1,3 +1,5 @@
+import { useRef } from "react";
+
 import { Link } from "@tanstack/react-router";
 
 import { useTranslation } from "react-i18next";
@@ -18,12 +20,13 @@ import {
 
 import { BusinessUnitSwitcher } from "./business-unit-switcher";
 import { NAV_SECTIONS, type NavItem, SETTINGS_NAV, SETTINGS_SUB_NAV, WORKSPACE_NAV } from "./nav-items";
+import { useCurrentLinkInView } from "./use-current-link-in-view";
 import { useCanOpen } from "./use-nav-access";
 
 // The open item is the page itself reaching into the menu (`nav-tab` in tokens.css).
 // TanStack Router sets `aria-current="page"` on it.
 const NAV_LINK_CLASSES =
-  "nav-tab overflow-visible! hover:aria-[current=page]:bg-background hover:aria-[current=page]:text-foreground aria-[current=page]:font-bold aria-[current=page]:[&>svg]:text-primary";
+  "nav-tab scroll-my-6 overflow-visible! hover:aria-[current=page]:bg-background hover:aria-[current=page]:text-foreground aria-[current=page]:font-bold aria-[current=page]:[&>svg]:text-primary";
 
 function NavLink({ item }: { item: NavItem }) {
   const { t } = useTranslation();
@@ -60,6 +63,8 @@ export function AppSidebar() {
     items: testIds.flatMap((testId) => WORKSPACE_NAV.filter((item) => item.testId === testId && canOpen(item))),
   })).filter(({ items }) => items.length > 0);
   const showSettings = SETTINGS_SUB_NAV.some(canOpen);
+  const content = useRef<HTMLDivElement>(null);
+  useCurrentLinkInView(content, sections.flatMap(({ items }) => items).length);
 
   return (
     <Sidebar
@@ -94,7 +99,11 @@ export function AppSidebar() {
         </Link>
         <BusinessUnitSwitcher />
       </SidebarHeader>
-      <SidebarContent className="scrollbar-none gap-1 overflow-x-hidden pt-5 pb-5" data-testid="sidebar-content">
+      <SidebarContent
+        ref={content}
+        className="scrollbar-none gap-1 overflow-x-hidden pt-5 pb-5"
+        data-testid="sidebar-content"
+      >
         {sections.map(({ id, labelKey, items }) => (
           <SidebarGroup key={id} className="py-1 pr-0 pl-5 max-md:pr-5">
             {labelKey ? (

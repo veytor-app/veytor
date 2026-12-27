@@ -31,8 +31,10 @@ export function AppHeader({ page }: { page: PageMeta }) {
           <BreadcrumbList className="flex-nowrap">
             {page.groupKey ? (
               <>
-                <BreadcrumbItem className="text-muted-foreground max-md:hidden">{t(page.groupKey)}</BreadcrumbItem>
-                <BreadcrumbSeparator className="max-md:hidden" />
+                <BreadcrumbItem className="text-muted-foreground whitespace-nowrap max-xl:hidden">
+                  {t(page.groupKey)}
+                </BreadcrumbItem>
+                <BreadcrumbSeparator className="max-xl:hidden" />
               </>
             ) : null}
             <BreadcrumbItem className="min-w-0">

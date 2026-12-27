@@ -19,10 +19,9 @@ type PageHeaderProps = {
 
 export function PageHeader({ media, title, description, meta, compact = false, actions }: PageHeaderProps) {
   return (
-    <header
-      className={cn("flex flex-wrap items-start justify-between gap-4 sm:flex-nowrap", compact ? "mb-5" : "mb-10")}
-    >
-      <div className="flex min-w-0 items-center gap-5">
+    <header className={cn("flex flex-wrap items-start justify-between gap-4", compact ? "mb-5" : "mb-10")}>
+      {/* The actions move under the heading when they would leave it less than a readable line. */}
+      <div className="flex min-w-0 flex-1 basis-80 items-center gap-5">
         {media}
         <div className="flex min-w-0 flex-col gap-2.5">
           <h1
