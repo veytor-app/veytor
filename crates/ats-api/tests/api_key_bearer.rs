@@ -161,7 +161,7 @@ fn bearer(key: &str) -> String {
 }
 
 fn session_cookie(token: &str) -> String {
-    format!("__Host-talvoro_session={token}")
+    format!("__Host-veytor_session={token}")
 }
 
 fn assert_problem(response: &TestResponse, status: u16, slug: &str) {
@@ -433,7 +433,7 @@ async fn mixed_credentials_get_401_after_the_origin_check() {
 
     for cookie in [
         session_cookie(&acme.owner_token),
-        "__Host-talvoro_portal=anything".to_owned(),
+        "__Host-veytor_portal=anything".to_owned(),
     ] {
         let response = key_send(
             &app,
@@ -715,7 +715,7 @@ async fn team_operations_refuse_keys_that_do_not_authenticate_and_mixed_credenti
             ),
             (
                 Some(bearer(&admin_key)),
-                Some("__Host-talvoro_portal=anything".to_owned()),
+                Some("__Host-veytor_portal=anything".to_owned()),
             ),
         ] {
             let good = key_send(
@@ -758,7 +758,7 @@ async fn team_operations_refuse_keys_that_do_not_authenticate_and_mixed_credenti
         ),
         (
             Some(bearer(&admin_key)),
-            Some("__Host-talvoro_portal=anything".to_owned()),
+            Some("__Host-veytor_portal=anything".to_owned()),
         ),
     ] {
         let response = key_send(
@@ -1994,7 +1994,7 @@ async fn last_used_at_writes_once_a_minute_and_never_before_acceptance() {
         "POST",
         "/v1/business-units",
         Some(&bearer(&key)),
-        Some("__Host-talvoro_portal=anything".to_owned()),
+        Some("__Host-veytor_portal=anything".to_owned()),
         Some(FOREIGN_ORIGIN),
         Some(json!({ "name": "Nope", "country_code": "BR" })),
     )
@@ -2059,7 +2059,7 @@ async fn last_used_at_writes_once_a_minute_and_never_before_acceptance() {
         "POST",
         "/v1/business-units",
         Some(&bearer(&key)),
-        Some("__Host-talvoro_portal=anything".to_owned()),
+        Some("__Host-veytor_portal=anything".to_owned()),
         Some(ORIGIN),
         Some(json!({ "name": "Nope", "country_code": "BR" })),
     )
@@ -2489,7 +2489,7 @@ async fn invitation_issuance_refuses_the_credentials_the_origin_rules_refuse() {
         "POST",
         "/v1/invitations",
         Some(&bearer(&valid)),
-        Some("__Host-talvoro_portal=anything".to_owned()),
+        Some("__Host-veytor_portal=anything".to_owned()),
         Some(FOREIGN_ORIGIN),
         Some(body()),
     )

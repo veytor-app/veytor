@@ -53,7 +53,7 @@ describe("the active business unit", () => {
   });
 
   it("is stored per user", () => {
-    expect(activeBusinessUnitKey("user-1")).toBe("talvoro.activeBusinessUnit.user-1");
+    expect(activeBusinessUnitKey("user-1")).toBe("veytor.activeBusinessUnit.user-1");
     expect(activeBusinessUnitKey("user-2")).not.toBe(activeBusinessUnitKey("user-1"));
     const storage = new Map<string, string>();
     vi.stubGlobal("localStorage", {
@@ -61,7 +61,7 @@ describe("the active business unit", () => {
       setItem: (key: string, value: string) => storage.set(key, value),
     });
     storeActiveBusinessUnit("user-1", "b");
-    expect(storage.get("talvoro.activeBusinessUnit.user-1")).toBe("b");
-    expect(storage.has("talvoro.activeBusinessUnit.user-2")).toBe(false);
+    expect(storage.get("veytor.activeBusinessUnit.user-1")).toBe("b");
+    expect(storage.has("veytor.activeBusinessUnit.user-2")).toBe(false);
   });
 });

@@ -42,6 +42,11 @@ async fn set_phone(fixture: &Fixture, phone: &str) {
 }
 
 async fn set_contacts(fixture: &Fixture, email: &str, phone: &str) {
+    write_contacts(fixture, email, phone, false).await;
+}
+
+/// `keep`: the write keeps the candidate's last activity and retention date.
+async fn write_contacts(fixture: &Fixture, email: &str, phone: &str, keep: bool) {
     let candidate = CandidateId::from_uuid(fixture.uuid("SELECT id FROM candidates").await);
     let keys = testing::digest_keys();
     let valid = validate(
@@ -65,7 +70,11 @@ async fn set_contacts(fixture: &Fixture, email: &str, phone: &str) {
     .unwrap();
     let at = "2026-02-02T09:00:00Z".parse().unwrap();
     let mut tx = tenant_tx(&fixture.pool, fixture.org).await;
-    repo::candidates::update(&mut tx, &keys, fixture.unit, candidate, &valid, at, at)
+    let dates = (!keep).then_some(repo::candidates::Dates {
+        last_activity_at: at,
+        retention_until: at,
+    });
+    repo::candidates::update_dated(&mut tx, &keys, fixture.unit, candidate, &valid, dates, at)
         .await
         .unwrap()
         .unwrap();
@@ -182,6 +191,27 @@ async fn cancel_ends_an_open_session_once() {
     );
     let again = cancel_in(&fixture, fixture.unit, session).await;
     assert!(matches!(again, Err(OperationError::Conflict)));
+}
+
+#[tokio::test]
+async fn a_correction_that_keeps_the_activity_ends_the_session_at_the_time_of_the_write() {
+    let (fixture, _) = started().await;
+    let activity = "SELECT last_activity_at::text || ' ' || retention_until::text FROM candidates";
+    let before = fixture.text(activity).await;
+
+    write_contacts(&fixture, "a@example.test", "+15551239999", true).await;
+
+    assert_eq!(state(&fixture).await, "expired recipient_changed true");
+    assert_eq!(
+        fixture
+            .count(
+                "SELECT count(*) FROM messaging_sessions
+                 WHERE ended_at = '2026-02-02T09:00:00Z'"
+            )
+            .await,
+        1
+    );
+    assert_eq!(fixture.text(activity).await, before);
 }
 
 #[tokio::test]

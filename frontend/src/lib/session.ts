@@ -1,6 +1,6 @@
 /**
  * The browser session (multi-tenant workspaces spec §7.3, §11 S2). The session itself is the
- * `__Host-talvoro_session` cookie, which is `HttpOnly`: the app never reads it. What the app knows
+ * `__Host-veytor_session` cookie, which is `HttpOnly`: the app never reads it. What the app knows
  * is the answer of `GET /v1/me`, kept in React Query under `SESSION_QUERY_KEY`:
  *
  * - a `Me`: signed in;

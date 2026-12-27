@@ -60,7 +60,7 @@ describe("rankingQuery", () => {
 
     const url = new URL(requests[0]?.url ?? "");
     expect(Object.fromEntries(url.searchParams)).toEqual({ weights: "20,70,10", stage_id: "s", cursor: "c" });
-    expect(requests.map((request) => request.headers.get("X-Talvoro-Background"))).toEqual([null, "1"]);
+    expect(requests.map((request) => request.headers.get("X-Veytor-Background"))).toEqual([null, "1"]);
   });
 
   it.each([401, 403, 404])("drops every view of the job's ranking when a read answers %i", async (status) => {
