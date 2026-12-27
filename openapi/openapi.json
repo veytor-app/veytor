@@ -25478,13 +25478,13 @@
             }
           }
         },
-        "summary": "The unit's imports, newest first.",
+        "summary": "List the imports of a business unit, newest first.",
         "tags": [
           "imports"
-        ],
-        "x-contract-only": true
+        ]
       },
       "post": {
+        "description": "The whole file is checked before an import exists.",
         "operationId": "createImport",
         "parameters": [
           {
@@ -25692,8 +25692,7 @@
         "summary": "Upload a file to import.",
         "tags": [
           "imports"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/imports/{import_id}": {
@@ -25811,15 +25810,15 @@
             }
           }
         },
-        "summary": "One import.",
+        "summary": "Read an import.",
         "tags": [
           "imports"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/imports/{import_id}/cancel": {
       "post": {
+        "description": "Cancelling deletes the file content.",
         "operationId": "cancelImport",
         "parameters": [
           {
@@ -25951,11 +25950,10 @@
             }
           }
         },
-        "summary": "Cancel an import, or stop it while it commits.",
+        "summary": "Cancel an import, or stop one that is committing.",
         "tags": [
           "imports"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/imports/{import_id}/commit": {
@@ -26268,6 +26266,7 @@
     },
     "/v1/business-units/{business_unit_id}/imports/{import_id}/mapping": {
       "put": {
+        "description": "Changing the format, encoding or delimiter reads the file again. Any other mapping starts the\ndry run.",
         "operationId": "putImportMapping",
         "parameters": [
           {
@@ -26445,11 +26444,10 @@
             }
           }
         },
-        "summary": "Store the mapping and compute a preview.",
+        "summary": "Map the file's columns and values.",
         "tags": [
           "imports"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/imports/{import_id}/rows": {
@@ -26651,7 +26649,7 @@
             }
           }
         },
-        "summary": "The rows of the preview, by line, with what the commit did.",
+        "summary": "Upload a file to import.\nThe unit's imports, newest first.\nOne import.\nThe distinct values of a column, to map jobs and stages.\nStore the mapping and compute a preview.\nCancel an import, or stop it while it commits.\nThe rows of the preview, by line, with what the commit did.",
         "tags": [
           "imports"
         ],
@@ -26849,11 +26847,10 @@
             }
           }
         },
-        "summary": "The distinct values of a column, to map jobs and stages.",
+        "summary": "The distinct values of a column, most frequent first.",
         "tags": [
           "imports"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/inbound-email": {

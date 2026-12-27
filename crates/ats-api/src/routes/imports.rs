@@ -190,6 +190,7 @@ async fn read_file(mut multipart: Multipart) -> Result<Vec<u8>, ApiError> {
         (status = 422, headers(("Cache-Control" = String, description = "private, no-store")), description = "Unsupported File, with the file-level `code`; or Validation Failed.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 429, headers(("Cache-Control" = String, description = "private, no-store")), description = "Rate Limited.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, headers(("Cache-Control" = String, description = "private, no-store")), description = "Storage is unavailable, or too many uploads run.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 500, headers(("Cache-Control" = String, description = "private, no-store")), description = "Internal Error: the server could not complete the request.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn create_import(
@@ -325,6 +326,7 @@ fn decode_cursor(cursor: &str) -> Option<(Timestamp, ImportBatchId)> {
         (status = 403, headers(("Cache-Control" = String, description = "private, no-store")), description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, headers(("Cache-Control" = String, description = "private, no-store")), description = "Not Found.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, headers(("Cache-Control" = String, description = "private, no-store")), description = "Validation Failed.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 500, headers(("Cache-Control" = String, description = "private, no-store")), description = "Internal Error: the server could not complete the request.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn list_imports(
@@ -369,6 +371,7 @@ pub async fn list_imports(
         (status = 401, headers(("Cache-Control" = String, description = "private, no-store")), description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, headers(("Cache-Control" = String, description = "private, no-store")), description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, headers(("Cache-Control" = String, description = "private, no-store")), description = "Not Found.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 500, headers(("Cache-Control" = String, description = "private, no-store")), description = "Internal Error: the server could not complete the request.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn get_import(
@@ -404,6 +407,7 @@ pub struct ColumnQuery {
         (status = 409, headers(("Cache-Control" = String, description = "private, no-store")), description = "`import-state-conflict`.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 410, headers(("Cache-Control" = String, description = "private, no-store")), description = "`import-purged`: the file content was deleted.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, headers(("Cache-Control" = String, description = "private, no-store")), description = "Validation Failed.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 500, headers(("Cache-Control" = String, description = "private, no-store")), description = "Internal Error: the server could not complete the request.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn get_import_column_values(
@@ -560,6 +564,7 @@ fn canonical(mapping: &Mapping, batch: &Batch, defaults: imports::Defaults) -> V
         (status = 409, headers(("Cache-Control" = String, description = "private, no-store")), description = "`import-state-conflict`.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 410, headers(("Cache-Control" = String, description = "private, no-store")), description = "`import-purged`.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, headers(("Cache-Control" = String, description = "private, no-store")), description = "Validation Failed, one `errors` entry for each broken mapping rule.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 500, headers(("Cache-Control" = String, description = "private, no-store")), description = "Internal Error: the server could not complete the request.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn put_import_mapping(
@@ -661,6 +666,7 @@ pub async fn put_import_mapping(
         (status = 403, headers(("Cache-Control" = String, description = "private, no-store")), description = "Forbidden, or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, headers(("Cache-Control" = String, description = "private, no-store")), description = "Not Found.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, headers(("Cache-Control" = String, description = "private, no-store")), description = "`import-state-conflict`: the batch is terminal.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 500, headers(("Cache-Control" = String, description = "private, no-store")), description = "Internal Error: the server could not complete the request.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn cancel_import(
