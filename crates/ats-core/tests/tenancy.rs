@@ -115,6 +115,8 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "audit_logs",
             "business_unit_memberships",
             "business_units",
+            "calendar_connections",
+            "calendar_oauth_requests",
             "candidate_documents",
             "candidate_skill_embeddings",
             "candidates",
@@ -134,6 +136,8 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "identity_selections",
             "identity_send_quota",
             "inbound_email_receipts",
+            "interviewer_pool_members",
+            "interviewer_pools",
             "invitation_memberships",
             "invitations",
             "job_approvals",
@@ -168,6 +172,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "privacy_requests",
             "referral_links",
             "resume_parses",
+            "scheduling_preferences",
             "scorecard_submissions",
             "scorecard_templates",
             "screening_question_sets",
@@ -186,7 +191,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "users",
             "webhook_deliveries",
             "webhook_endpoints",
-            "webhook_events"
+            "webhook_events",
         ]
     );
     let organizations_policy: String = sqlx::query_scalar(

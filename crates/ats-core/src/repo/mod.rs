@@ -47,6 +47,7 @@ pub mod privacy_consents;
 pub mod privacy_notice;
 pub mod privacy_requests;
 pub mod reports;
+pub mod scheduling;
 pub mod screening_question_sets;
 pub mod sessions;
 pub mod sso;

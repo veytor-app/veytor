@@ -1512,6 +1512,18 @@
         ],
         "type": "string"
       },
+      "AuthorizeCalendarConnection": {
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "$ref": "#/components/schemas/CalendarProviderName"
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "type": "object"
+      },
       "BrandingConfigBody": {
         "additionalProperties": false,
         "description": "A business unit's branding. Every member is optional; unknown members are rejected.",
@@ -1759,6 +1771,85 @@
           "hiring_manager",
           "interviewer",
           "client_reviewer"
+        ],
+        "type": "string"
+      },
+      "CalendarAuthorization": {
+        "properties": {
+          "authorization_url": {
+            "description": "Where the browser goes to grant access.",
+            "format": "uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorization_url"
+        ],
+        "type": "object"
+      },
+      "CalendarConnection": {
+        "properties": {
+          "account_email": {
+            "description": "A label only. Null when the provider gives no address.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/CalendarProviderName"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CalendarConnectionStatus"
+          },
+          "status_reason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CalendarReconnectReason",
+                "description": "Set exactly when `status` is `needs_reconnect`."
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "provider",
+          "account_email",
+          "status",
+          "status_reason",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "CalendarConnectionStatus": {
+        "enum": [
+          "active",
+          "needs_reconnect"
+        ],
+        "type": "string"
+      },
+      "CalendarProviderName": {
+        "enum": [
+          "google",
+          "microsoft"
+        ],
+        "type": "string"
+      },
+      "CalendarReconnectReason": {
+        "enum": [
+          "token_revoked",
+          "scope_missing"
         ],
         "type": "string"
       },
@@ -4210,6 +4301,31 @@
         },
         "required": [
           "full_name"
+        ],
+        "type": "object"
+      },
+      "CreateInterviewerPool": {
+        "additionalProperties": false,
+        "properties": {
+          "allocation": {
+            "$ref": "#/components/schemas/PoolAllocation"
+          },
+          "member_user_ids": {
+            "description": "1 to 20 users who may write interview feedback in the unit, in rotation order.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "1 to 80 characters, unique among the unit's pools that are not archived.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "allocation",
+          "member_user_ids"
         ],
         "type": "object"
       },
@@ -7438,6 +7554,79 @@
         ],
         "type": "object"
       },
+      "InterviewerEligibility": {
+        "enum": [
+          "eligible",
+          "not_connected",
+          "needs_reconnect",
+          "no_preferences",
+          "no_access"
+        ],
+        "type": "string"
+      },
+      "InterviewerPool": {
+        "properties": {
+          "allocation": {
+            "$ref": "#/components/schemas/PoolAllocation"
+          },
+          "archived_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "$ref": "#/components/schemas/PoolCreator"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/PoolMember"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "allocation",
+          "members",
+          "archived_at",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "InterviewerPoolList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InterviewerPool"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "InventoryItem": {
         "properties": {
           "evaluations": {
@@ -9190,6 +9379,32 @@
         "required": [
           "to_stage_id",
           "items"
+        ],
+        "type": "object"
+      },
+      "MyCalendarConnection": {
+        "properties": {
+          "available_providers": {
+            "description": "The providers this deployment has a client for.",
+            "items": {
+              "$ref": "#/components/schemas/CalendarProviderName"
+            },
+            "type": "array"
+          },
+          "connection": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CalendarConnection"
+              }
+            ]
+          }
+        },
+        "required": [
+          "connection",
+          "available_providers"
         ],
         "type": "object"
       },
@@ -11344,6 +11559,74 @@
         ],
         "type": "object"
       },
+      "PoolAllocation": {
+        "enum": [
+          "round_robin",
+          "least_busy"
+        ],
+        "type": "string"
+      },
+      "PoolCreator": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PoolCreatorKind"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "type": "object"
+      },
+      "PoolCreatorKind": {
+        "enum": [
+          "user",
+          "api_key"
+        ],
+        "type": "string"
+      },
+      "PoolMember": {
+        "properties": {
+          "eligibility": {
+            "$ref": "#/components/schemas/InterviewerEligibility"
+          },
+          "position": {
+            "description": "From 0: the round robin's rotation order.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "user": {
+            "$ref": "#/components/schemas/PoolMemberUser"
+          }
+        },
+        "required": [
+          "user",
+          "position",
+          "eligibility"
+        ],
+        "type": "object"
+      },
+      "PoolMemberUser": {
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "display_name"
+        ],
+        "type": "object"
+      },
       "PortalAiEvaluation": {
         "description": "An AI evaluation of the candidate's data, from the AI audit log.",
         "properties": {
@@ -12882,6 +13165,39 @@
         ],
         "type": "object"
       },
+      "PutSchedulingPreferences": {
+        "additionalProperties": false,
+        "properties": {
+          "buffer_minutes": {
+            "description": "0 to 120 in steps of 5. Default 15.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "daily_cap": {
+            "description": "1 to 20. Default 3.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "time_zone": {
+            "description": "An IANA time zone name, never an offset.",
+            "type": "string"
+          },
+          "weekly_hours": {
+            "$ref": "#/components/schemas/WeeklyHours"
+          }
+        },
+        "required": [
+          "time_zone",
+          "weekly_hours"
+        ],
+        "type": "object"
+      },
       "PutScreeningQuestions": {
         "additionalProperties": false,
         "description": "The whole set of questions, replacing the stored one.",
@@ -14247,6 +14563,50 @@
         "required": [
           "language",
           "document"
+        ],
+        "type": "object"
+      },
+      "SchedulingPreferences": {
+        "description": "Your scheduling preferences. `time_zone`, `weekly_hours`, and `updated_at` are null until you\nsave them; the two numbers then hold the defaults.",
+        "properties": {
+          "buffer_minutes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "daily_cap": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "time_zone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "weekly_hours": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WeeklyHours"
+              }
+            ]
+          }
+        },
+        "required": [
+          "time_zone",
+          "weekly_hours",
+          "buffer_minutes",
+          "daily_cap",
+          "updated_at"
         ],
         "type": "object"
       },
@@ -16869,6 +17229,38 @@
         ],
         "type": "object"
       },
+      "UpdateInterviewerPool": {
+        "additionalProperties": false,
+        "properties": {
+          "allocation": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PoolAllocation"
+              }
+            ]
+          },
+          "member_user_ids": {
+            "description": "Replaces the members.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "UpdateJob": {
         "additionalProperties": false,
         "description": "Changes to a draft job's content. Every member is optional; a missing member keeps its value.\nThe fields are those of `createJob`, without `openings`.",
@@ -17483,6 +17875,55 @@
         ],
         "description": "An endpoint with its new signing secret."
       },
+      "WeeklyHours": {
+        "additionalProperties": false,
+        "description": "The working hours of each weekday: 0 to 3 sorted intervals a day, at least one in the week.\nA day that is left out has none.",
+        "properties": {
+          "fri": {
+            "items": {
+              "$ref": "#/components/schemas/WorkingInterval"
+            },
+            "type": "array"
+          },
+          "mon": {
+            "items": {
+              "$ref": "#/components/schemas/WorkingInterval"
+            },
+            "type": "array"
+          },
+          "sat": {
+            "items": {
+              "$ref": "#/components/schemas/WorkingInterval"
+            },
+            "type": "array"
+          },
+          "sun": {
+            "items": {
+              "$ref": "#/components/schemas/WorkingInterval"
+            },
+            "type": "array"
+          },
+          "thu": {
+            "items": {
+              "$ref": "#/components/schemas/WorkingInterval"
+            },
+            "type": "array"
+          },
+          "tue": {
+            "items": {
+              "$ref": "#/components/schemas/WorkingInterval"
+            },
+            "type": "array"
+          },
+          "wed": {
+            "items": {
+              "$ref": "#/components/schemas/WorkingInterval"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "WeightedCriterionBody": {
         "description": "One criterion of an evaluation and its relative weight.",
         "properties": {
@@ -17716,6 +18157,26 @@
         },
         "required": [
           "approval_id"
+        ],
+        "type": "object"
+      },
+      "WorkingInterval": {
+        "additionalProperties": false,
+        "description": "Working time within one day, `HH:MM` wall-clock times.",
+        "properties": {
+          "end": {
+            "description": "Up to `24:00`.",
+            "example": "17:30",
+            "type": "string"
+          },
+          "start": {
+            "example": "09:00",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end"
         ],
         "type": "object"
       },
@@ -24343,6 +24804,513 @@
         "summary": "Receive a mailed-in message.",
         "tags": [
           "candidates"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/interviewer-pools": {
+      "get": {
+        "description": "Requires `scheduling.read`.",
+        "operationId": "listInterviewerPools",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Also archived pools.",
+            "in": "query",
+            "name": "include_archived",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InterviewerPoolList"
+                }
+              }
+            },
+            "description": "The pools."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "The interviewer pools of a business unit, by name.",
+        "tags": [
+          "scheduling"
+        ]
+      },
+      "post": {
+        "description": "Requires `scheduling.manage`.",
+        "operationId": "createInterviewerPool",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateInterviewerPool"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InterviewerPool"
+                }
+              }
+            },
+            "description": "Created."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden; or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed. Codes: `pool.name_invalid`, `pool.name_taken`, `pool.member_count`, `pool.member_duplicate`, `pool.member_without_access`."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Create an interviewer pool.",
+        "tags": [
+          "scheduling"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}": {
+      "get": {
+        "description": "Requires `scheduling.read`.",
+        "operationId": "getInterviewerPool",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "pool_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InterviewerPool"
+                }
+              }
+            },
+            "description": "The pool."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "One interviewer pool.",
+        "tags": [
+          "scheduling"
+        ]
+      },
+      "patch": {
+        "description": "Requires `scheduling.manage`.",
+        "operationId": "updateInterviewerPool",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "pool_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateInterviewerPool"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InterviewerPool"
+                }
+              }
+            },
+            "description": "The pool as it is now."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden; or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed. Codes as for a create."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Change an interviewer pool.",
+        "tags": [
+          "scheduling"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/archive": {
+      "post": {
+        "description": "Requires `scheduling.manage`. Archiving an archived pool changes nothing.",
+        "operationId": "archiveInterviewerPool",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "pool_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InterviewerPool"
+                }
+              }
+            },
+            "description": "The archived pool."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden; or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Archive an interviewer pool.",
+        "tags": [
+          "scheduling"
         ]
       }
     },
@@ -31312,6 +32280,74 @@
         ]
       }
     },
+    "/v1/calendar/oauth/callback": {
+      "get": {
+        "description": "Calendar connection contract preview. The provider's redirect, a top-level browser navigation with the session cookie and the state cookie. Every answer clears the state cookie.",
+        "operationId": "completeCalendarAuthorization",
+        "parameters": [
+          {
+            "description": "The authorization code, when the user agreed.",
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The request's state.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The provider's error, instead of `code`.",
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "To `/settings/calendar?result=<result>`: `connected`, `denied`, `expired`, `invalid_state`, `scope_missing`, `exchange_failed`, or `already_connected`. Only `connected` stores anything.",
+            "headers": {
+              "Location": {
+                "description": "The settings page.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Set-Cookie": {
+                "description": "Clears the state cookie.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "scheduling"
+        ],
+        "x-contract-only": true
+      }
+    },
     "/v1/compliance-exports": {
       "post": {
         "description": "Needs `privacy.read` for `dpo` and `privacy.manage` for `eu_ai_act`. Only owner and admin\nusers can export `eu_ai_act`. Returns a JSON document with the keys `pack`, `period`, `generated_at`,\n`notes`, and the sections of the pack. It holds no candidate PII: candidates appear by ID only.\n\n- `dpo`: the privacy request register with deadline adherence, the consent ledger totals per\n  purpose and notice version, the erasures and retention anonymizations, and the retention\n  setting of every unit.\n- `eu_ai_act`: the AI audit log of the period with a verification of the whole chain and its\n  head, the inventory of features, providers, and models, the share of AI evaluations with a\n  human review request and their outcomes, and the AI notice versions shown. It runs a chain\n  verification and counts toward the same limit as `POST /v1/ai-audit-logs/verify`: at most 5\n  runs per organization per hour. The `input_digest` of an entry is comparison only.\n\nThe response has a fixed download deadline. A download interrupted by the deadline is\nincomplete. Retry the request to obtain a complete document.\n\nEnterprise only: the Community build answers `403` with the `enterprise-feature` type.",
@@ -32709,6 +33745,221 @@
         ]
       }
     },
+    "/v1/me/calendar-connection": {
+      "delete": {
+        "description": "Calendar connection contract preview. A user session only.",
+        "operationId": "disconnectMyCalendar",
+        "responses": {
+          "204": {
+            "description": "Disconnected, now or before."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no live user session."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller is an API key; or CSRF Rejected."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "scheduling"
+        ],
+        "x-contract-only": true
+      },
+      "get": {
+        "description": "Calendar connection contract preview. Your own connection; a user session only.",
+        "operationId": "getMyCalendarConnection",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyCalendarConnection"
+                }
+              }
+            },
+            "description": "The connection, or null."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no live user session."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller is an API key."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "scheduling"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/me/calendar-connection/authorize": {
+      "post": {
+        "description": "Calendar connection contract preview. Starts a connect or a reconnect; a user session only. Sets the `__Host-veytor_calendar_oauth` cookie that the callback needs.",
+        "operationId": "authorizeCalendarConnection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthorizeCalendarConnection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarAuthorization"
+                }
+              }
+            },
+            "description": "Send the browser to `authorization_url`.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The single-use state cookie, 10 minutes.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no live user session."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller is an API key; or CSRF Rejected."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Calendar-already-connected."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: the provider is not configured, or the body is malformed."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Encryption-not-configured."
+          }
+        },
+        "tags": [
+          "scheduling"
+        ],
+        "x-contract-only": true
+      }
+    },
     "/v1/me/gate-proposals": {
       "get": {
         "description": "Needs a signed-in person. Proposals are deleted 30 days after they stop being pending.",
@@ -33404,6 +34655,148 @@
         "summary": "Change the password.",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/v1/me/scheduling-preferences": {
+      "get": {
+        "description": "Requires a user session.",
+        "operationId": "getMySchedulingPreferences",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingPreferences"
+                }
+              }
+            },
+            "description": "Your preferences, or the defaults."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no live user session."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller is an API key."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Your scheduling preferences.",
+        "tags": [
+          "scheduling"
+        ]
+      },
+      "put": {
+        "description": "Requires a user session.",
+        "operationId": "putMySchedulingPreferences",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutSchedulingPreferences"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingPreferences"
+                }
+              }
+            },
+            "description": "Saved."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no live user session."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller is an API key; or CSRF Rejected."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed. Codes: `scheduling.time_zone_unknown`, `scheduling.hours_invalid`, `scheduling.buffer_invalid`, `scheduling.daily_cap_invalid`; or a field is missing, unknown, or of the wrong type."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Save your scheduling preferences.",
+        "tags": [
+          "scheduling"
         ]
       }
     },
@@ -38146,6 +39539,93 @@
         "tags": [
           "team"
         ]
+      }
+    },
+    "/v1/users/{user_id}/calendar-connection": {
+      "delete": {
+        "description": "Calendar connection contract preview. Removes another user's connection. Needs `users.manage`.",
+        "operationId": "disconnectUserCalendar",
+        "parameters": [
+          {
+            "description": "The user's ID.",
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Disconnected, now or before."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller lacks `users.manage`; or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no such user in your organization."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "scheduling"
+        ],
+        "x-contract-only": true
       }
     },
     "/v1/users/{user_id}/deactivate": {
