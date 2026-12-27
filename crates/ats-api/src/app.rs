@@ -1276,6 +1276,11 @@ impl PreparedApi {
             pool.close().await;
             return Err(err);
         }
+        // Before anything writes: an older build ignores the rules a newer version brought.
+        if let Some(version) = db::first_unknown_applied_version(&pool).await? {
+            pool.close().await;
+            return Err(DbError::NewerDatabase { version }.into());
+        }
         if config.migrate_on_start {
             let report = db::migrate(&pool).await?;
             tracing::info!(applied = report.applied.len(), "migrations are up to date");
