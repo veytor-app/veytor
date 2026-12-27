@@ -4304,6 +4304,31 @@
         ],
         "type": "object"
       },
+      "CreateInterviewerPool": {
+        "additionalProperties": false,
+        "properties": {
+          "allocation": {
+            "$ref": "#/components/schemas/PoolAllocation"
+          },
+          "member_user_ids": {
+            "description": "1 to 20 users who may write interview feedback in the unit, in rotation order.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "1 to 80 characters, unique among the unit's pools that are not archived.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "allocation",
+          "member_user_ids"
+        ],
+        "type": "object"
+      },
       "CreateInvitation": {
         "additionalProperties": false,
         "description": "A new invitation.",
@@ -7526,6 +7551,79 @@
           "phone",
           "linkedin_url",
           "country_code"
+        ],
+        "type": "object"
+      },
+      "InterviewerEligibility": {
+        "enum": [
+          "eligible",
+          "not_connected",
+          "needs_reconnect",
+          "no_preferences",
+          "no_access"
+        ],
+        "type": "string"
+      },
+      "InterviewerPool": {
+        "properties": {
+          "allocation": {
+            "$ref": "#/components/schemas/PoolAllocation"
+          },
+          "archived_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "$ref": "#/components/schemas/PoolCreator"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/PoolMember"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "allocation",
+          "members",
+          "archived_at",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "InterviewerPoolList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InterviewerPool"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -11461,6 +11559,74 @@
         ],
         "type": "object"
       },
+      "PoolAllocation": {
+        "enum": [
+          "round_robin",
+          "least_busy"
+        ],
+        "type": "string"
+      },
+      "PoolCreator": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PoolCreatorKind"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "type": "object"
+      },
+      "PoolCreatorKind": {
+        "enum": [
+          "user",
+          "api_key"
+        ],
+        "type": "string"
+      },
+      "PoolMember": {
+        "properties": {
+          "eligibility": {
+            "$ref": "#/components/schemas/InterviewerEligibility"
+          },
+          "position": {
+            "description": "From 0: the round robin's rotation order.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "user": {
+            "$ref": "#/components/schemas/PoolMemberUser"
+          }
+        },
+        "required": [
+          "user",
+          "position",
+          "eligibility"
+        ],
+        "type": "object"
+      },
+      "PoolMemberUser": {
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "display_name"
+        ],
+        "type": "object"
+      },
       "PortalAiEvaluation": {
         "description": "An AI evaluation of the candidate's data, from the AI audit log.",
         "properties": {
@@ -12999,6 +13165,39 @@
         ],
         "type": "object"
       },
+      "PutSchedulingPreferences": {
+        "additionalProperties": false,
+        "properties": {
+          "buffer_minutes": {
+            "description": "0 to 120 in steps of 5. Default 15.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "daily_cap": {
+            "description": "1 to 20. Default 3.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "time_zone": {
+            "description": "An IANA time zone name, never an offset.",
+            "type": "string"
+          },
+          "weekly_hours": {
+            "$ref": "#/components/schemas/WeeklyHours"
+          }
+        },
+        "required": [
+          "time_zone",
+          "weekly_hours"
+        ],
+        "type": "object"
+      },
       "PutScreeningQuestions": {
         "additionalProperties": false,
         "description": "The whole set of questions, replacing the stored one.",
@@ -14364,6 +14563,50 @@
         "required": [
           "language",
           "document"
+        ],
+        "type": "object"
+      },
+      "SchedulingPreferences": {
+        "description": "Your scheduling preferences. `time_zone`, `weekly_hours`, and `updated_at` are null until you\nsave them; the two numbers then hold the defaults.",
+        "properties": {
+          "buffer_minutes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "daily_cap": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "time_zone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "weekly_hours": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WeeklyHours"
+              }
+            ]
+          }
+        },
+        "required": [
+          "time_zone",
+          "weekly_hours",
+          "buffer_minutes",
+          "daily_cap",
+          "updated_at"
         ],
         "type": "object"
       },
@@ -16986,6 +17229,38 @@
         ],
         "type": "object"
       },
+      "UpdateInterviewerPool": {
+        "additionalProperties": false,
+        "properties": {
+          "allocation": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PoolAllocation"
+              }
+            ]
+          },
+          "member_user_ids": {
+            "description": "Replaces the members.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "UpdateJob": {
         "additionalProperties": false,
         "description": "Changes to a draft job's content. Every member is optional; a missing member keeps its value.\nThe fields are those of `createJob`, without `openings`.",
@@ -17600,6 +17875,55 @@
         ],
         "description": "An endpoint with its new signing secret."
       },
+      "WeeklyHours": {
+        "additionalProperties": false,
+        "description": "The working hours of each weekday: 0 to 3 sorted intervals a day, at least one in the week.\nA day that is left out has none.",
+        "properties": {
+          "fri": {
+            "items": {
+              "$ref": "#/components/schemas/WorkingInterval"
+            },
+            "type": "array"
+          },
+          "mon": {
+            "items": {
+              "$ref": "#/components/schemas/WorkingInterval"
+            },
+            "type": "array"
+          },
+          "sat": {
+            "items": {
+              "$ref": "#/components/schemas/WorkingInterval"
+            },
+            "type": "array"
+          },
+          "sun": {
+            "items": {
+              "$ref": "#/components/schemas/WorkingInterval"
+            },
+            "type": "array"
+          },
+          "thu": {
+            "items": {
+              "$ref": "#/components/schemas/WorkingInterval"
+            },
+            "type": "array"
+          },
+          "tue": {
+            "items": {
+              "$ref": "#/components/schemas/WorkingInterval"
+            },
+            "type": "array"
+          },
+          "wed": {
+            "items": {
+              "$ref": "#/components/schemas/WorkingInterval"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "WeightedCriterionBody": {
         "description": "One criterion of an evaluation and its relative weight.",
         "properties": {
@@ -17833,6 +18157,26 @@
         },
         "required": [
           "approval_id"
+        ],
+        "type": "object"
+      },
+      "WorkingInterval": {
+        "additionalProperties": false,
+        "description": "Working time within one day, `HH:MM` wall-clock times.",
+        "properties": {
+          "end": {
+            "description": "Up to `24:00`.",
+            "example": "17:30",
+            "type": "string"
+          },
+          "start": {
+            "example": "09:00",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end"
         ],
         "type": "object"
       },
@@ -24460,6 +24804,513 @@
         "summary": "Receive a mailed-in message.",
         "tags": [
           "candidates"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/interviewer-pools": {
+      "get": {
+        "description": "Requires `scheduling.read`.",
+        "operationId": "listInterviewerPools",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Also archived pools.",
+            "in": "query",
+            "name": "include_archived",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InterviewerPoolList"
+                }
+              }
+            },
+            "description": "The pools."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "The interviewer pools of a business unit, by name.",
+        "tags": [
+          "scheduling"
+        ]
+      },
+      "post": {
+        "description": "Requires `scheduling.manage`.",
+        "operationId": "createInterviewerPool",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateInterviewerPool"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InterviewerPool"
+                }
+              }
+            },
+            "description": "Created."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden; or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed. Codes: `pool.name_invalid`, `pool.name_taken`, `pool.member_count`, `pool.member_duplicate`, `pool.member_without_access`."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Create an interviewer pool.",
+        "tags": [
+          "scheduling"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}": {
+      "get": {
+        "description": "Requires `scheduling.read`.",
+        "operationId": "getInterviewerPool",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "pool_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InterviewerPool"
+                }
+              }
+            },
+            "description": "The pool."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "One interviewer pool.",
+        "tags": [
+          "scheduling"
+        ]
+      },
+      "patch": {
+        "description": "Requires `scheduling.manage`.",
+        "operationId": "updateInterviewerPool",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "pool_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateInterviewerPool"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InterviewerPool"
+                }
+              }
+            },
+            "description": "The pool as it is now."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden; or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed. Codes as for a create."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Change an interviewer pool.",
+        "tags": [
+          "scheduling"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/archive": {
+      "post": {
+        "description": "Requires `scheduling.manage`. Archiving an archived pool changes nothing.",
+        "operationId": "archiveInterviewerPool",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "pool_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InterviewerPool"
+                }
+              }
+            },
+            "description": "The archived pool."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden; or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Archive an interviewer pool.",
+        "tags": [
+          "scheduling"
         ]
       }
     },
@@ -33804,6 +34655,148 @@
         "summary": "Change the password.",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/v1/me/scheduling-preferences": {
+      "get": {
+        "description": "Requires a user session.",
+        "operationId": "getMySchedulingPreferences",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingPreferences"
+                }
+              }
+            },
+            "description": "Your preferences, or the defaults."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no live user session."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller is an API key."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Your scheduling preferences.",
+        "tags": [
+          "scheduling"
+        ]
+      },
+      "put": {
+        "description": "Requires a user session.",
+        "operationId": "putMySchedulingPreferences",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutSchedulingPreferences"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingPreferences"
+                }
+              }
+            },
+            "description": "Saved."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no live user session."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller is an API key; or CSRF Rejected."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed. Codes: `scheduling.time_zone_unknown`, `scheduling.hours_invalid`, `scheduling.buffer_invalid`, `scheduling.daily_cap_invalid`; or a field is missing, unknown, or of the wrong type."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Save your scheduling preferences.",
+        "tags": [
+          "scheduling"
         ]
       }
     },

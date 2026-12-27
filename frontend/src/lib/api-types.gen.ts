@@ -1101,6 +1101,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/interviewer-pools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The interviewer pools of a business unit, by name.
+         * @description Requires `scheduling.read`.
+         */
+        get: operations["listInterviewerPools"];
+        put?: never;
+        /**
+         * Create an interviewer pool.
+         * @description Requires `scheduling.manage`.
+         */
+        post: operations["createInterviewerPool"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One interviewer pool.
+         * @description Requires `scheduling.read`.
+         */
+        get: operations["getInterviewerPool"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change an interviewer pool.
+         * @description Requires `scheduling.manage`.
+         */
+        patch: operations["updateInterviewerPool"];
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive an interviewer pool.
+         * @description Requires `scheduling.manage`. Archiving an archived pool changes nothing.
+         */
+        post: operations["archiveInterviewerPool"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/jobs": {
         parameters: {
             query?: never;
@@ -2694,6 +2762,30 @@ export interface paths {
          *     this one stays.
          */
         post: operations["changePassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/scheduling-preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Your scheduling preferences.
+         * @description Requires a user session.
+         */
+        get: operations["getMySchedulingPreferences"];
+        /**
+         * Save your scheduling preferences.
+         * @description Requires a user session.
+         */
+        put: operations["putMySchedulingPreferences"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5366,6 +5458,13 @@ export interface components {
             postal_code?: string | null;
             tax_id?: null | components["schemas"]["TaxIdRequest"];
         };
+        CreateInterviewerPool: {
+            allocation: components["schemas"]["PoolAllocation"];
+            /** @description 1 to 20 users who may write interview feedback in the unit, in rotation order. */
+            member_user_ids: string[];
+            /** @description 1 to 80 characters, unique among the unit's pools that are not archived. */
+            name: string;
+        };
         /** @description A new invitation. */
         CreateInvitation: {
             /** @description Trimmed and compared case-insensitively. */
@@ -6415,6 +6514,25 @@ export interface components {
             full_name: string;
             linkedin_url: string | null;
             phone: string | null;
+        };
+        /** @enum {string} */
+        InterviewerEligibility: "eligible" | "not_connected" | "needs_reconnect" | "no_preferences" | "no_access";
+        InterviewerPool: {
+            allocation: components["schemas"]["PoolAllocation"];
+            /** Format: date-time */
+            archived_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            created_by: components["schemas"]["PoolCreator"];
+            /** Format: uuid */
+            id: string;
+            members: components["schemas"]["PoolMember"][];
+            name: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        InterviewerPoolList: {
+            items: components["schemas"]["InterviewerPool"][];
         };
         InventoryItem: {
             /** Format: int64 */
@@ -7668,6 +7786,29 @@ export interface components {
             /** Format: uuid */
             to_stage_id: string;
         };
+        /** @enum {string} */
+        PoolAllocation: "round_robin" | "least_busy";
+        PoolCreator: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["PoolCreatorKind"];
+        };
+        /** @enum {string} */
+        PoolCreatorKind: "user" | "api_key";
+        PoolMember: {
+            eligibility: components["schemas"]["InterviewerEligibility"];
+            /**
+             * Format: int32
+             * @description From 0: the round robin's rotation order.
+             */
+            position: number;
+            user: components["schemas"]["PoolMemberUser"];
+        };
+        PoolMemberUser: {
+            display_name: string;
+            /** Format: uuid */
+            id: string;
+        };
         /** @description An AI evaluation of the candidate's data, from the AI audit log. */
         PortalAiEvaluation: {
             feature: string;
@@ -8201,6 +8342,21 @@ export interface components {
             model: string;
             provider: components["schemas"]["LlmProviderName"];
         };
+        PutSchedulingPreferences: {
+            /**
+             * Format: int64
+             * @description 0 to 120 in steps of 5. Default 15.
+             */
+            buffer_minutes?: number | null;
+            /**
+             * Format: int64
+             * @description 1 to 20. Default 3.
+             */
+            daily_cap?: number | null;
+            /** @description An IANA time zone name, never an offset. */
+            time_zone: string;
+            weekly_hours: components["schemas"]["WeeklyHours"];
+        };
         /** @description The whole set of questions, replacing the stored one. */
         PutScreeningQuestions: {
             /** @description 1 to 10 questions. */
@@ -8650,6 +8806,20 @@ export interface components {
             language: components["schemas"]["JobLanguageName"];
             /** Format: uuid */
             parent_revision_id?: string | null;
+        };
+        /**
+         * @description Your scheduling preferences. `time_zone`, `weekly_hours`, and `updated_at` are null until you
+         *     save them; the two numbers then hold the defaults.
+         */
+        SchedulingPreferences: {
+            /** Format: int32 */
+            buffer_minutes: number;
+            /** Format: int32 */
+            daily_cap: number;
+            time_zone: string | null;
+            /** Format: date-time */
+            updated_at: string | null;
+            weekly_hours: null | components["schemas"]["WeeklyHours"];
         };
         /** @description One attribute of a scorecard template. */
         ScorecardAttribute: {
@@ -9488,6 +9658,12 @@ export interface components {
             /** Format: int32 */
             daily_ceiling: number;
         };
+        UpdateInterviewerPool: {
+            allocation?: null | components["schemas"]["PoolAllocation"];
+            /** @description Replaces the members. */
+            member_user_ids?: string[] | null;
+            name?: string | null;
+        };
         /**
          * @description Changes to a draft job's content. Every member is optional; a missing member keeps its value.
          *     The fields are those of `createJob`, without `openings`.
@@ -9694,6 +9870,19 @@ export interface components {
             /** @description The signing secret. It is not returned again. */
             secret: string;
         };
+        /**
+         * @description The working hours of each weekday: 0 to 3 sorted intervals a day, at least one in the week.
+         *     A day that is left out has none.
+         */
+        WeeklyHours: {
+            fri?: components["schemas"]["WorkingInterval"][];
+            mon?: components["schemas"]["WorkingInterval"][];
+            sat?: components["schemas"]["WorkingInterval"][];
+            sun?: components["schemas"]["WorkingInterval"][];
+            thu?: components["schemas"]["WorkingInterval"][];
+            tue?: components["schemas"]["WorkingInterval"][];
+            wed?: components["schemas"]["WorkingInterval"][];
+        };
         /** @description One criterion of an evaluation and its relative weight. */
         WeightedCriterionBody: {
             /**
@@ -9758,6 +9947,16 @@ export interface components {
              * @description The pending approval, as `pending_approval.id` of the job names it.
              */
             approval_id: string;
+        };
+        /** @description Working time within one day, `HH:MM` wall-clock times. */
+        WorkingInterval: {
+            /**
+             * @description Up to `24:00`.
+             * @example 17:30
+             */
+            end: string;
+            /** @example 09:00 */
+            start: string;
         };
         /**
          * @description Where the work happens.
@@ -14689,6 +14888,370 @@ export interface operations {
             /** @description Retryable: service unavailable. */
             503: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listInterviewerPools: {
+        parameters: {
+            query?: {
+                /** @description Also archived pools. */
+                include_archived?: boolean;
+            };
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pools. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InterviewerPoolList"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    createInterviewerPool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateInterviewerPool"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InterviewerPool"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden; or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. Codes: `pool.name_invalid`, `pool.name_taken`, `pool.member_count`, `pool.member_duplicate`, `pool.member_without_access`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getInterviewerPool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                pool_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pool. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InterviewerPool"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    updateInterviewerPool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                pool_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateInterviewerPool"];
+            };
+        };
+        responses: {
+            /** @description The pool as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InterviewerPool"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden; or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. Codes as for a create. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    archiveInterviewerPool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                pool_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The archived pool. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InterviewerPool"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden; or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -21722,6 +22285,124 @@ export interface operations {
             503: {
                 headers: {
                     /** @description Seconds to wait before repeating the request. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getMySchedulingPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Your preferences, or the defaults. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulingPreferences"];
+                };
+            };
+            /** @description Unauthenticated: no live user session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller is an API key. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    putMySchedulingPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutSchedulingPreferences"];
+            };
+        };
+        responses: {
+            /** @description Saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulingPreferences"];
+                };
+            };
+            /** @description Unauthenticated: no live user session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller is an API key; or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. Codes: `scheduling.time_zone_unknown`, `scheduling.hours_invalid`, `scheduling.buffer_invalid`, `scheduling.daily_cap_invalid`; or a field is missing, unknown, or of the wrong type. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
                     "Retry-After"?: number;
                     [name: string]: unknown;
                 };

@@ -1703,6 +1703,22 @@ pub async fn run(binary: &Binary, editions: Editions) -> String {
         .await;
     assert_eq!(links.status, 200, "{}", links.body);
 
+    // Interviewer pools (ATS-012 S1).
+    let pool = run
+        .call(
+            "the owner creates an interviewer pool",
+            owner,
+            Method::POST,
+            &format!("/v1/business-units/{engineering}/interviewer-pools"),
+            Request::json(json!({
+                "name": "Engineering panel",
+                "allocation": "round_robin",
+                "member_user_ids": [owner_id],
+            })),
+        )
+        .await;
+    assert_eq!(pool.status, 201, "{}", pool.body);
+
     let stages = run
         .call(
             "list the job's default pipeline stages",

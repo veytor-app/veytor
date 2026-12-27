@@ -34,8 +34,9 @@ use crate::routes::{
     jobs, license, llm_credentials, match_settings, mcp_keys, messaging_accounts, offer_page,
     offers, organization, password_reset, phone_enrollment, pipeline, portal, portal_applications,
     portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, referral_links,
-    resumes, roles, scorecards, screening_page, screening_questions, screening_sessions,
-    screening_webhooks, sso, staff_intake, submission_erasure, talent_pool, users, webhooks,
+    resumes, roles, scheduling, scorecards, screening_page, screening_questions,
+    screening_sessions, screening_webhooks, sso, staff_intake, submission_erasure, talent_pool,
+    users, webhooks,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -203,6 +204,19 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(public_jobs::get_job_feed))
         .routes(routes!(referral_links::create_referral_link))
         .routes(routes!(referral_links::list_referral_links))
+        .routes(routes!(
+            scheduling::get_my_scheduling_preferences,
+            scheduling::put_my_scheduling_preferences
+        ))
+        .routes(routes!(
+            scheduling::list_interviewer_pools,
+            scheduling::create_interviewer_pool
+        ))
+        .routes(routes!(
+            scheduling::get_interviewer_pool,
+            scheduling::update_interviewer_pool
+        ))
+        .routes(routes!(scheduling::archive_interviewer_pool))
         .routes(routes!(fast_apply::get_application_form))
         .routes(
             routes!(fast_apply::submit_application).layer(DefaultBodyLimit::max(
