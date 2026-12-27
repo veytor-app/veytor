@@ -3995,6 +3995,44 @@
       "note": "Observação da pessoa candidata"
     }
   },
+  "screeningPage": {
+    "title": "Sua triagem",
+    "loading": "Abrindo a sua triagem…",
+    "loadFailed": "Não foi possível carregar esta página.",
+    "retry": "Tentar de novo",
+    "invalid": {
+      "title": "Este link não pode ser usado",
+      "body": "Abra novamente o link da mensagem mais recente ou fale com a organização."
+    },
+    "heading": "Triagem com {{organization}}",
+    "open": "A triagem acontece na sua conversa do WhatsApp. Não há nada para preencher aqui.",
+    "ended": "Esta triagem foi encerrada. Não há nada para preencher aqui.",
+    "choice": {
+      "title": "O que está registrado",
+      "granted": "Você permitiu que a IA transcreva e avalie as suas respostas.",
+      "declined": "Você escolheu que apenas pessoas revisem as suas respostas.",
+      "unverified": "Apenas pessoas revisam as suas respostas, porque o seu número não está verificado para a avaliação por IA.",
+      "pending": "Nenhuma escolha foi registrada ainda. Responda 1 ou 2 na conversa.",
+      "none": "Nenhuma escolha foi registrada."
+    },
+    "stop": {
+      "title": "Como parar",
+      "body": "Para não receber mais estas mensagens, responda PARAR na conversa."
+    },
+    "withdraw": {
+      "title": "Como retirar os consentimentos de IA",
+      "portal": "Entre no portal de privacidade com um link enviado por e-mail.",
+      "link": "Abrir o portal de privacidade",
+      "noEmail": "Se {{organization}} não tiver um endereço de e-mail seu, peça que ela retire os consentimentos.",
+      "contact": "Contato de privacidade:"
+    },
+    "notices": {
+      "title": "Avisos de privacidade",
+      "privacy": "Aviso de privacidade",
+      "ai_scoring": "Consentimento para avaliação por IA",
+      "interview_recording": "Consentimento para gravação de entrevistas"
+    }
+  },
   "offerPage": {
     "title": "Sua proposta",
     "loading": "Abrindo sua proposta…",

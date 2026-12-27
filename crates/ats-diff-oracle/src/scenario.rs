@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 
 use crate::normalize::{Editions, Normalizer};
 use ats_channel_inspector::{Inspector, OPENING, RESUME, WhatsappAccount};
+use ats_core::messaging::tokens::PageTokenKey;
 
 use crate::server::{self, Binary, EmailApi, Server};
 
@@ -51,6 +52,7 @@ struct Request {
     without_origin: bool,
     portal_session_reference: Option<String>,
     /// The token of an offer link, never shown.
+    screening_token: Option<String>,
     offer_token: Option<String>,
 }
 
@@ -125,6 +127,9 @@ impl Run {
         if request.offer_token.is_some() {
             let _ = writeln!(self.out, "> authorization: Offer <offer-token>");
         }
+        if request.screening_token.is_some() {
+            let _ = writeln!(self.out, "> authorization: Screening <screening-token>");
+        }
         if request.without_origin {
             let _ = writeln!(self.out, "> (no Origin)");
         }
@@ -157,6 +162,9 @@ impl Run {
         }
         if let Some(token) = &request.offer_token {
             builder = builder.header(AUTHORIZATION, format!("Offer {token}"));
+        }
+        if let Some(token) = &request.screening_token {
+            builder = builder.header(AUTHORIZATION, format!("Screening {token}"));
         }
         if let Some(reference) = &request.portal_session_reference {
             builder = builder.header("talvoro-portal-session-reference", reference);
@@ -642,6 +650,26 @@ async fn started_screening(run: &mut Run, owner: As<'_>, engineering: &str) {
         )
         .await;
     assert_eq!(started.status, 201, "{}", started.body);
+    // The candidate's page, with the token the opening's link carries. It reads the same
+    // whether the opening has been delivered or not.
+    let page_key =
+        PageTokenKey::from_lookup(&|_| Some(server::SCREENING_PAGE_TOKEN_KEY.to_owned()))
+            .expect("a valid page key")
+            .expect("a page key");
+    let session = id(&started.body["id"]).parse().expect("a session ID");
+    let page = run
+        .call(
+            "the candidate reads the screening page with the link",
+            As::Anonymous,
+            Method::GET,
+            "/v1/screening/current",
+            Request {
+                screening_token: Some(page_key.page_token(session).expose().to_owned()),
+                ..Request::default()
+            },
+        )
+        .await;
+    assert_eq!(page.status, 200, "{}", page.body);
 }
 
 /// Runs the scenario against `binary` on a fresh database and returns the normalized

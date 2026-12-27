@@ -3995,6 +3995,44 @@
       "note": "Candidate's note"
     }
   },
+  "screeningPage": {
+    "title": "Your screening",
+    "loading": "Opening your screening…",
+    "loadFailed": "We could not load this page.",
+    "retry": "Try again",
+    "invalid": {
+      "title": "This link cannot be used",
+      "body": "Open the link in the latest message again, or contact the organization."
+    },
+    "heading": "Screening with {{organization}}",
+    "open": "The screening happens in your WhatsApp chat. There is nothing to fill in here.",
+    "ended": "This screening has ended. There is nothing to fill in here.",
+    "choice": {
+      "title": "What is recorded",
+      "granted": "You allowed AI to transcribe and score your answers.",
+      "declined": "You chose that only people review your answers.",
+      "unverified": "Only people review your answers, because your number is not verified for AI review.",
+      "pending": "No choice is recorded yet. Reply 1 or 2 in the chat.",
+      "none": "No choice was recorded."
+    },
+    "stop": {
+      "title": "How to stop",
+      "body": "To stop these messages, reply STOP in the chat."
+    },
+    "withdraw": {
+      "title": "How to withdraw the AI consents",
+      "portal": "Sign in to the privacy portal with an email link.",
+      "link": "Open the privacy portal",
+      "noEmail": "If {{organization}} has no email address of yours, ask it to withdraw them.",
+      "contact": "Privacy contact:"
+    },
+    "notices": {
+      "title": "Privacy notices",
+      "privacy": "Privacy notice",
+      "ai_scoring": "AI evaluation consent",
+      "interview_recording": "Interview recording consent"
+    }
+  },
   "offerPage": {
     "title": "Your offer",
     "loading": "Opening your offer…",

@@ -19,6 +19,9 @@ use axum::extract::State;
 use axum::routing::post;
 use serde_json::{Value, json};
 
+/// The page-token key of the parity server, so that a scenario can open a session's link.
+pub const SCREENING_PAGE_TOKEN_KEY: &str = "cGFyaXR5LXNjcmVlbmluZy1wYWdlLWtleS0wMDAwMDE=";
+
 /// The public origin the server is configured with, sent as `Origin`.
 pub const ORIGIN: &str = "https://ats.veytor.test";
 
@@ -112,10 +115,7 @@ impl Binary {
                 "SCREENING_HASH_KEY",
                 "cGFyaXR5LXNjcmVlbmluZy1oYXNoLWtleS0wMDAwMDE=",
             )
-            .env(
-                "SCREENING_PAGE_TOKEN_KEY",
-                "cGFyaXR5LXNjcmVlbmluZy1wYWdlLWtleS0wMDAwMDE=",
-            )
+            .env("SCREENING_PAGE_TOKEN_KEY", SCREENING_PAGE_TOKEN_KEY)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())

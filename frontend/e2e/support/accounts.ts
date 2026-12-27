@@ -145,6 +145,11 @@ export function phoneAccountsFor(projectName: string): BootstrapAccount[] {
  * The owner of the organization that applicants apply to by phone: the only organization of a
  * browser project with a code channel, so every other journey still sees none.
  */
+/** The owner of the organization whose WhatsApp account the screening scenarios set up. */
+export function screeningAccountFor(projectName: string): BootstrapAccount {
+  return accountFor(`screening-${projectName}`);
+}
+
 export function phoneApplyAccountFor(projectName: string): BootstrapAccount {
   return accountFor(`apply-phone-${projectName}`);
 }
