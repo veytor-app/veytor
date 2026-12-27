@@ -106,6 +106,11 @@ pub fn without_protected_terms(text: &str) -> String {
     }
 }
 
+/// Whether a skill chip `name` is made only of those words: it is then not searched by.
+pub fn only_protected_terms(name: &str) -> bool {
+    without_protected_terms(name).is_empty()
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;

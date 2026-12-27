@@ -12,7 +12,7 @@ use ats_core::ai::ManualClock;
 use ats_core::auth::OrgRole;
 use ats_core::db;
 use ats_core::ids::OrganizationId;
-use ats_core::privacy::jobs::{self, DeleteDueObjects, DeleteObjects};
+use ats_core::privacy::jobs::{self, DeleteDueObjects, DeleteObjects, PrivacyJobFailed};
 use ats_core::repo::object_deletions::{self, DeletionReason, Due, DueClock, NewDeletion};
 use ats_core::secret::Secret;
 use ats_core::storage::{
@@ -147,6 +147,10 @@ struct HoldingStore {
     failing: Mutex<Option<PgPool>>,
     /// The database time of the last failed deletion, in microseconds.
     failed_at: Mutex<Option<i64>>,
+    /// Keys whose deletion fails.
+    broken: Mutex<Vec<ObjectKey>>,
+    /// The key of every deletion asked for, in order.
+    calls: Mutex<Vec<ObjectKey>>,
 }
 
 impl HoldingStore {
@@ -161,6 +165,8 @@ impl HoldingStore {
             hold: Mutex::new(None),
             failing: Mutex::new(None),
             failed_at: Mutex::new(None),
+            broken: Mutex::new(Vec::new()),
+            calls: Mutex::new(Vec::new()),
         })
     }
 
@@ -175,6 +181,10 @@ impl HoldingStore {
             release: on_release,
         });
         (on_entry, release)
+    }
+
+    fn calls(&self) -> Vec<ObjectKey> {
+        self.calls.lock().unwrap().clone()
     }
 
     async fn bytes(&self, key: &ObjectKey) -> Result<Vec<u8>, StorageError> {
@@ -213,6 +223,7 @@ impl ObjectStore for HoldingStore {
         key: &'a ObjectKey,
     ) -> BoxFuture<'a, Result<ErasureReceipt, StorageError>> {
         Box::pin(async move {
+            self.calls.lock().unwrap().push(key.clone());
             let held = {
                 let mut hold = self.hold.lock().unwrap();
                 match hold.as_ref() {
@@ -233,6 +244,9 @@ impl ObjectStore for HoldingStore {
                 .await
                 .unwrap();
                 *self.failed_at.lock().unwrap() = Some(read);
+                return Err(StorageError::NotFound);
+            }
+            if self.broken.lock().unwrap().contains(key) {
                 return Err(StorageError::NotFound);
             }
             self.inner.delete_permanently(key).await
@@ -533,4 +547,179 @@ async fn a_due_run_progresses_past_a_full_page_of_held_rows() {
         Ok(jobs::DUE_DELETION_BATCH as u64)
     );
     assert!(rows_of(&pool, org).await.is_empty());
+}
+
+/// Every row's failed attempts and whether its next attempt is still ahead, oldest first.
+async fn waits_of(pool: &PgPool, org: OrganizationId) -> Vec<(i32, bool)> {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let waits = sqlx::query_as(
+        "SELECT attempts, COALESCE(next_attempt_at > clock_timestamp(), false)
+         FROM object_deletions WHERE organization_id = $1 ORDER BY due_at, created_at, id",
+    )
+    .bind(org.as_uuid())
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    waits
+}
+
+/// An injected clock past the first retry delay of a failure recorded on the database clock.
+fn after_the_first_wait() -> DueClock {
+    DueClock::Injected(Arc::new(ManualClock::new(
+        Timestamp::now() + SignedDuration::from_mins(5),
+    )))
+}
+
+#[tokio::test]
+async fn an_erasure_job_goes_past_a_failed_deletion_and_then_waits_for_its_next_attempt() {
+    let (_db, pool) = migrated().await;
+    let (org, _) = testing::create_organization(&pool, "erasure-partial").await;
+    let request = erasure_request(&pool, org).await;
+    let root = tempfile::tempdir().unwrap();
+    let store = HoldingStore::new(root.path());
+    let keys = [key(org), key(org), key(org)];
+    for (written, object) in (-3..).zip(&keys) {
+        put(&store, object, "erased").await;
+        schedule(
+            &pool,
+            org,
+            intent(object, Due::AtOnce, Some(request)),
+            written,
+        )
+        .await;
+    }
+    store.broken.lock().unwrap().push(keys[0].clone());
+    let input = DeleteObjects {
+        organization_id: org.as_uuid(),
+        erasure_request_id: request,
+    };
+
+    // The run deletes the objects after the failed one, records the failure and reports it.
+    assert_eq!(
+        jobs::delete_objects(&pool, Some(store.as_ref()), input).await,
+        Err(PrivacyJobFailed::ObjectStore)
+    );
+    assert_eq!(store.calls(), keys);
+    for gone in &keys[1..] {
+        assert!(matches!(
+            store.bytes(gone).await,
+            Err(StorageError::NotFound)
+        ));
+    }
+    assert_eq!(waits_of(&pool, org).await, vec![(1, true)]);
+
+    // The retry before the next attempt time makes no storage call and succeeds.
+    store.broken.lock().unwrap().clear();
+    assert_eq!(
+        jobs::delete_objects(&pool, Some(store.as_ref()), input).await,
+        Ok(0)
+    );
+    assert_eq!(store.calls().len(), 3);
+    assert_eq!(waits_of(&pool, org).await, vec![(1, true)]);
+
+    // The due run deletes the object once that time has come.
+    let due = DeleteDueObjects {
+        organization_id: org.as_uuid(),
+    };
+    assert_eq!(
+        jobs::delete_due_objects(&pool, Some(store.as_ref()), &after_the_first_wait(), due).await,
+        Ok(1)
+    );
+    assert!(rows_of(&pool, org).await.is_empty());
+}
+
+#[tokio::test]
+async fn an_erasure_job_waits_after_a_failure_of_the_due_run() {
+    let (_db, pool) = migrated().await;
+    let (org, _) = testing::create_organization(&pool, "due-then-erasure").await;
+    let request = erasure_request(&pool, org).await;
+    let root = tempfile::tempdir().unwrap();
+    let store = HoldingStore::new(root.path());
+    let object = key(org);
+    put(&store, &object, "erased").await;
+    schedule(&pool, org, intent(&object, Due::AtOnce, Some(request)), 0).await;
+    store.broken.lock().unwrap().push(object.clone());
+    let due = DeleteDueObjects {
+        organization_id: org.as_uuid(),
+    };
+    assert_eq!(
+        jobs::delete_due_objects(&pool, Some(store.as_ref()), &DueClock::Database, due).await,
+        Err(PrivacyJobFailed::DueObjectStore)
+    );
+    store.broken.lock().unwrap().clear();
+
+    let input = DeleteObjects {
+        organization_id: org.as_uuid(),
+        erasure_request_id: request,
+    };
+    assert_eq!(
+        jobs::delete_objects(&pool, Some(store.as_ref()), input).await,
+        Ok(0)
+    );
+    assert_eq!(store.calls().len(), 1, "only the due run called storage");
+    assert_eq!(waits_of(&pool, org).await, vec![(1, true)]);
+
+    assert_eq!(
+        jobs::delete_due_objects(&pool, Some(store.as_ref()), &after_the_first_wait(), due).await,
+        Ok(1)
+    );
+    assert!(rows_of(&pool, org).await.is_empty());
+}
+
+#[tokio::test]
+async fn an_erasure_job_does_not_claim_a_row_that_began_to_wait_after_it_was_read() {
+    let (_db, pool) = migrated().await;
+    let (org, _) = testing::create_organization(&pool, "late-wait").await;
+    let request = erasure_request(&pool, org).await;
+    let root = tempfile::tempdir().unwrap();
+    let store = HoldingStore::new(root.path());
+    let (first, second) = (key(org), key(org));
+    put(&store, &first, "first").await;
+    put(&store, &second, "second").await;
+    schedule(&pool, org, intent(&first, Due::AtOnce, Some(request)), -1).await;
+    schedule(&pool, org, intent(&second, Due::AtOnce, Some(request)), 0).await;
+
+    // The job reads both rows, then stops inside the deletion of `first`.
+    let (entered, release) = store.hold_deletion_of(&first);
+    let erasure_job = tokio::spawn({
+        let (pool, store) = (pool.clone(), store.clone());
+        async move {
+            jobs::delete_objects(
+                &pool,
+                Some(store.as_ref()),
+                DeleteObjects {
+                    organization_id: org.as_uuid(),
+                    erasure_request_id: request,
+                },
+            )
+            .await
+        }
+    });
+    entered.await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE object_deletions SET attempts = 1, next_attempt_at = now() + interval '1 hour'
+         WHERE organization_id = $1 AND object_key = $2",
+    )
+    .bind(org.as_uuid())
+    .bind(second.as_str())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    release.send(()).unwrap();
+    assert_eq!(erasure_job.await.unwrap(), Ok(1));
+    assert_eq!(store.calls(), [first]);
+    assert_eq!(store.bytes(&second).await.unwrap(), pdf_with("second"));
+    assert_eq!(rows_of(&pool, org).await.len(), 1);
 }

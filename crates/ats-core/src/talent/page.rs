@@ -16,7 +16,7 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use super::audit_budget;
-use super::protected::ProtectedTerm;
+use super::protected::{ProtectedTerm, only_protected_terms};
 use super::query::{self, KeyInQuery, Refusal, ScreenedQuery};
 use super::query_embedding::{QueryEmbedding, QueryEmbeddings, QueryRequest};
 use super::search::{
@@ -440,6 +440,14 @@ impl TalentSearch {
                     Refusal::Blocked(findings) => SearchError::Blocked(findings),
                 }
             })?;
+        // The screening saw every chip, so its pointers keep the submitted index. From here on a
+        // chip of only words for sex or age is not part of the search (spec §7.2).
+        let mut filter = request.filter.clone();
+        filter.skills.retain(|name| !only_protected_terms(name));
+        let request = PageRequest {
+            filter: &filter,
+            ..request
+        };
         if !screened.protected.is_empty()
             && screened.text_query.is_none()
             && request.filter.is_empty()
