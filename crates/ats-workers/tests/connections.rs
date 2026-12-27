@@ -25,6 +25,7 @@ use ats_workers::resume_jobs::ResumeSettings;
 use ats_workers::resume_jobs::SandboxExtractor;
 use ats_workers::screening::ScreeningSettings;
 use ats_workers::stage_entry::StageEntrySettings;
+use ats_workers::talent_jobs::DEFAULT_INDEX_POLL_SECONDS;
 use ats_workers::webhook_transport::HttpWebhookTransport;
 use ats_workers::webhooks::WebhookWorkerSettings;
 use ats_workers::{IDLE_CONNECTIONS, JOB_WORKERS, SCHEDULERS, WorkerSettings, Workers};
@@ -114,6 +115,7 @@ fn every_job(fixture: &Fixture, files: &std::path::Path) -> WorkerSettings {
         images: Arc::new(SandboxExtractor::of_server("unused")),
         lock_timeout,
     });
+    settings.talent.inprocess_index_poll_seconds = Some(DEFAULT_INDEX_POLL_SECONDS);
     settings
 }
 
