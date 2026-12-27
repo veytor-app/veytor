@@ -6232,6 +6232,53 @@
         ],
         "type": "object"
       },
+      "ExportRediscoverySuggestion": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decided_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "job_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "job_title": {
+            "description": "Null in the candidate's own export unless the job is open.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "justification": {
+            "description": "Why the candidate was suggested, with no recruiter text and no distance. Null once the\nconsent it was made under ended."
+          },
+          "rank": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RediscoverySuggestionStatus"
+          }
+        },
+        "required": [
+          "job_id",
+          "job_title",
+          "status",
+          "rank",
+          "created_at",
+          "decided_at",
+          "justification"
+        ],
+        "type": "object"
+      },
       "ExportRequest": {
         "properties": {
           "ai_audit_entry_id": {
@@ -6578,12 +6625,20 @@
           "in_talent_pool": {
             "description": "Both consents that the pool needs are active.",
             "type": "boolean"
+          },
+          "rediscovery_suggestions": {
+            "description": "The jobs that rediscovery suggested the candidate for.",
+            "items": {
+              "$ref": "#/components/schemas/ExportRediscoverySuggestion"
+            },
+            "type": "array"
           }
         },
         "required": [
           "in_talent_pool",
           "desired_pay",
-          "desired_contract_types"
+          "desired_contract_types",
+          "rediscovery_suggestions"
         ],
         "type": "object"
       },

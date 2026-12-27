@@ -1,0 +1,619 @@
+//! Automatic talent rediscovery (talent pool search spec §§6.6, 6.7 and 7.7, slice S3; ADR 0012
+//! section 6): the run a job's opening records, who it suggests, and what ends it early.
+
+mod common;
+#[path = "../../ats-core/tests/talent_world/mod.rs"]
+mod talent_world;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use ats_core::ai::{
+    EmbedStep, EnvCredentialResolver, FakeProvider, GatewaySettings, InMemoryUsageStore,
+    LlmGateway,
+    ManualClock,
+};
+use ats_core::auth::OrgRole;
+use ats_core::country_packs::Purpose;
+use ats_core::geo::FixturePostalGeocoder;
+use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId};
+use ats_core::llm_credentials::{CredentialsFallback, DbCredentialResolver};
+use ats_core::privacy::consents::ConsentAction;
+use ats_core::talent::hnsw::IndexPolicy;
+use ats_core::talent::jobs::{DEFAULT_REPAIR_BATCH, TalentAi, TalentJobs};
+use ats_core::talent::queue::{PurgeTalentInput, REDISCOVERY_QUEUE, RediscoveryInput};
+use ats_core::testing;
+use serde_json::{Value, json};
+use sqlx::Row;
+use talent_world::{Profile, World};
+use tokio::sync::Notify;
+use uuid::Uuid;
+
+use common::{AuthApp, call};
+
+struct Org {
+    app: AuthApp,
+    id: OrganizationId,
+    unit: BusinessUnitId,
+    owner: String,
+    pool: World,
+    fake: Arc<FakeProvider>,
+    jobs: TalentJobs,
+}
+
+async fn org() -> Org {
+    org_with(FakeProvider::new()).await
+}
+
+async fn org_with(fake: FakeProvider) -> Org {
+    let app = AuthApp::new().await;
+    let (id, unit) = testing::create_organization(&app.pool, "acme").await;
+    let owner_id =
+        testing::insert_user(&app.pool, id, "owner@example.com", OrgRole::Owner, None).await;
+    let owner = common::session_for(&app.pool, id, owner_id).await;
+    let fake = Arc::new(fake);
+    let env = EnvCredentialResolver::from_lookup(|name| match name {
+        "LLM_PROVIDER" => Some("fake".to_owned()),
+        "LLM_MODEL" => Some("fake-model".to_owned()),
+        "LLM_EMBEDDING_MODEL" => Some("fake-embed".to_owned()),
+        _ => None,
+    })
+    .expect("a fake provider");
+    let credentials = Arc::new(
+        DbCredentialResolver::new(app.pool.clone(), None)
+            .with_fallback(CredentialsFallback::Env, env),
+    );
+    let gateway = LlmGateway::new(
+        GatewaySettings::default(),
+        credentials.clone(),
+        Arc::new(InMemoryUsageStore::default()),
+        // Holds the provider's timeout while a test holds the call.
+        Arc::new(
+            ManualClock::new(common::start_time())
+                .holding(GatewaySettings::default().request_timeout),
+        ),
+    )
+    .with_provider(fake.clone())
+    .with_authorization_pool(app.pool.clone());
+    let jobs = TalentJobs {
+        pool: app.pool.clone(),
+        keys: testing::digest_keys(),
+        ai: Some(TalentAi {
+            gateway,
+            credentials,
+        }),
+        geocoder: Arc::new(FixturePostalGeocoder),
+        clock: app.clock.clone(),
+        lock_timeout: Duration::from_secs(5),
+        repair_batch: DEFAULT_REPAIR_BATCH,
+        index_policy: IndexPolicy::default(),
+        audit_entries_per_minute: 6_000,
+    };
+    let pool = World::attach(
+        app.pool.clone(),
+        id,
+        unit,
+        owner_id,
+        common::start_time(),
+    );
+    Org {
+        app,
+        id,
+        unit,
+        owner,
+        pool,
+        fake,
+        jobs,
+    }
+}
+
+impl Org {
+    /// A candidate in the talent pool whom the job of [`Org::job`] matches.
+    async fn candidate(&self) -> CandidateId {
+        self.pool
+            .profile(Profile {
+                words: "rust sql platform engineer",
+                skill_keys: &["rust"],
+                country: Some("US"),
+                parsed: r#"{"version":1,"positions":[],
+                    "skills":[{"name":"Rust","windows":[{"start":"2022-01"}]}],"languages":[]}"#,
+                ..Profile::default()
+            })
+            .await
+    }
+
+    fn jobs_uri(&self) -> String {
+        format!("/v1/business-units/{}/jobs", self.unit)
+    }
+
+    async fn post(&self, uri: &str, body: Option<Value>, status: u16) -> Value {
+        let response = call(&self.app.router, "POST", uri, &self.owner, body).await;
+        assert_eq!(response.status, status, "{uri}: {}", response.text);
+        response.json()
+    }
+
+    /// A draft that can be submitted.
+    async fn job(&self) -> Value {
+        let body = json!({
+            "title": "Platform Engineer",
+            "description": "Build and run the services.",
+            "contract_type": "full_time",
+            "location_subdivision_code": "US-TX",
+            "requirements_json": { "criteria": [
+                { "name": "Rust", "weight": 60, "must_have": true },
+                { "name": "SQL", "weight": 40 },
+            ] },
+            "openings": [{}],
+        });
+        self.post(&self.jobs_uri(), Some(body), 201).await
+    }
+
+    async fn op(&self, job: &Value, operation: &str, body: Option<Value>) -> Value {
+        // Runs are ordered by when they were recorded.
+        self.app.clock.advance(Duration::from_secs(1));
+        let uri = format!("{}/{}/{operation}", self.jobs_uri(), id_of(job));
+        self.post(&uri, body, 200).await
+    }
+
+    async fn publish(&self, job: &Value) {
+        let submitted = self.op(job, "submit", None).await;
+        let approval = submitted["pending_approval"]["id"].clone();
+        self.op(job, "approve", Some(json!({ "approval_id": approval })))
+            .await;
+    }
+
+    async fn open_job(&self) -> Value {
+        let job = self.job().await;
+        self.publish(&job).await;
+        job
+    }
+
+    async fn rename(&self, job: &Value, title: &str) {
+        self.sql(&format!(
+            "UPDATE jobs SET title = '{title}' WHERE id = '{}'",
+            id_of(job)
+        ))
+        .await;
+    }
+
+    async fn sql(&self, statement: &str) {
+        let mut tx = self.pool.raw().await;
+        sqlx::query(statement)
+            .execute(&mut *tx)
+            .await
+            .expect("a statement");
+        tx.commit().await.expect("commit");
+    }
+
+    async fn scalar<T>(&self, query: &str) -> T
+    where
+        T: Send + Unpin + sqlx::Type<sqlx::Postgres> + for<'r> sqlx::Decode<'r, sqlx::Postgres>,
+    {
+        let mut tx = self.pool.raw().await;
+        sqlx::query_scalar(query)
+            .fetch_one(&mut *tx)
+            .await
+            .expect("a value")
+    }
+
+    async fn count(&self, from: &str) -> i64 {
+        self.scalar(&format!("SELECT count(*) FROM {from}")).await
+    }
+
+    /// The runs' tasks in the order they were enqueued, each taken once.
+    async fn take_tasks(&self) -> Vec<RediscoveryInput> {
+        let mut tx = self.pool.raw().await;
+        let rows = sqlx::query(
+            "WITH taken AS (
+                 DELETE FROM underway.task WHERE task_queue_name = $1
+                 RETURNING input, created_at
+             )
+             SELECT input -> 'step_input' AS input FROM taken ORDER BY created_at",
+        )
+        .bind(REDISCOVERY_QUEUE)
+        .fetch_all(&mut *tx)
+        .await
+        .expect("tasks");
+        tx.commit().await.expect("commit");
+        rows.iter()
+            .map(|row| serde_json::from_value(row.get("input")).expect("an input"))
+            .collect()
+    }
+
+    async fn run(&self, input: RediscoveryInput) {
+        self.jobs.rediscover(input).await.expect("a run");
+    }
+
+    async fn run_queued(&self) {
+        for input in self.take_tasks().await {
+            self.run(input).await;
+        }
+    }
+
+    /// The candidates of the job's suggestions in `status`.
+    async fn suggested(&self, status: &str) -> Vec<CandidateId> {
+        let mut tx = self.pool.raw().await;
+        let mut ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT candidate_id FROM rediscovery_suggestions WHERE status = $1",
+        )
+        .bind(status)
+        .fetch_all(&mut *tx)
+        .await
+        .expect("suggestions");
+        ids.sort();
+        ids.into_iter().map(CandidateId::from_uuid).collect()
+    }
+
+    /// The runs' `status:failure_code`, oldest first.
+    async fn outcomes(&self) -> Vec<String> {
+        let mut tx = self.pool.raw().await;
+        sqlx::query_scalar(
+            "SELECT status || coalesce(':' || failure_code, '') FROM talent_rediscovery_runs
+             ORDER BY created_at, ctid",
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .expect("runs")
+    }
+
+    /// Every text sent to be embedded.
+    fn sent(&self) -> String {
+        let requests = self.fake.embed_requests();
+        let inputs: Vec<&str> = requests
+            .iter()
+            .flat_map(|request| request.inputs.iter().map(String::as_str))
+            .collect();
+        inputs.join("\n")
+    }
+
+    /// Holds the next embedding call until the returned pair is used.
+    fn gate(&self) -> (Arc<Notify>, Arc<Notify>) {
+        let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        self.fake.script_embed(EmbedStep::Gated {
+            started: started.clone(),
+            release: release.clone(),
+        });
+        (started, release)
+    }
+}
+
+fn id_of(value: &Value) -> &str {
+    value["id"].as_str().expect("an ID")
+}
+
+fn sorted(mut ids: Vec<CandidateId>) -> Vec<CandidateId> {
+    ids.sort_by_key(|id| id.as_uuid());
+    ids
+}
+
+async fn arrived(started: &Notify) {
+    tokio::time::timeout(Duration::from_secs(30), started.notified())
+        .await
+        .expect("the provider call");
+}
+
+const AUDIT: &str = "ai_scoring_audit_logs WHERE feature = 'talent.rediscovery'";
+
+#[tokio::test]
+async fn approving_a_job_suggests_the_consenting_candidates_who_did_not_apply() {
+    let org = org().await;
+    let (first, second) = (org.candidate().await, org.candidate().await);
+    let withdrawn = org.candidate().await;
+    org.pool
+        .consent(withdrawn, Purpose::TalentPool, ConsentAction::Withdrawn)
+        .await;
+
+    org.open_job().await;
+    let tasks = org.take_tasks().await;
+    assert_eq!(tasks.len(), 1);
+    org.run(tasks[0]).await;
+
+    assert_eq!(org.suggested("suggested").await, sorted(vec![first, second]));
+    assert_eq!(org.outcomes().await, ["succeeded"]);
+    let semantic: String = org
+        .scalar("SELECT semantic FROM talent_rediscovery_runs")
+        .await;
+    assert_eq!(semantic, "used");
+    assert_eq!(org.count("talent_rediscovery_leases").await, 0);
+    assert_eq!(org.count(AUDIT).await, 2);
+    // The chained rows share the job's filter and hold no rank.
+    let weights: i64 = org
+        .scalar(&format!("SELECT count(DISTINCT weights) FROM {AUDIT}"))
+        .await;
+    assert_eq!(weights, 1);
+    let weights: String = org
+        .scalar(&format!("SELECT weights FROM {AUDIT} LIMIT 1"))
+        .await;
+    assert!(weights.contains(r#""kind":"rediscovery""#), "{weights}");
+    assert!(weights.contains(r#""country_code":"US""#), "{weights}");
+    assert!(!weights.contains("rank"), "{weights}");
+    let payload: String = org
+        .scalar("SELECT string_agg(outcome::text, ' ') FROM ai_audit_payloads")
+        .await;
+    assert!(payload.contains("rank") && !payload.contains("chip"), "{payload}");
+    let completed: Value = org
+        .scalar("SELECT details FROM audit_logs WHERE action = 'talent_rediscovery.completed'")
+        .await;
+    assert_eq!(completed["status"], "succeeded");
+    assert!(completed.get("count").is_none());
+
+    // A second delivery of the same run does nothing.
+    org.run(tasks[0]).await;
+    assert_eq!(org.count("rediscovery_suggestions").await, 2);
+    assert_eq!(org.count(AUDIT).await, 2);
+}
+
+#[tokio::test]
+async fn a_run_suggests_at_most_twenty_ranked_from_one() {
+    let org = org().await;
+    for _ in 0..22 {
+        org.candidate().await;
+    }
+
+    org.open_job().await;
+    org.run_queued().await;
+
+    let ranks: Vec<i32> = org
+        .scalar("SELECT array_agg(rank ORDER BY rank) FROM rediscovery_suggestions")
+        .await;
+    assert_eq!(ranks, (1..=20).collect::<Vec<_>>());
+}
+
+#[tokio::test]
+async fn two_concurrent_deliveries_of_a_run_commit_once() {
+    let org = org().await;
+    org.candidate().await;
+    org.open_job().await;
+    let input = org.take_tasks().await[0];
+
+    tokio::join!(org.run(input), org.run(input));
+    org.run_queued().await;
+
+    assert_eq!(org.count("rediscovery_suggestions").await, 1);
+    assert_eq!(org.count(AUDIT).await, 1);
+    assert_eq!(org.outcomes().await, ["succeeded"]);
+}
+
+#[tokio::test]
+async fn a_live_claim_defers_the_run_and_an_expired_one_is_taken_over() {
+    let org = org().await;
+    org.candidate().await;
+    org.open_job().await;
+    let input = org.take_tasks().await[0];
+    org.sql(&format!(
+        "INSERT INTO talent_rediscovery_leases VALUES
+             ('{}', gen_random_uuid(), gen_random_uuid(), clock_timestamp() + interval '1 hour')",
+        org.id.as_uuid()
+    ))
+    .await;
+
+    org.run(input).await;
+    assert_eq!(org.outcomes().await, ["pending"]);
+    assert_eq!(org.count("rediscovery_suggestions").await, 0);
+
+    org.sql("UPDATE talent_rediscovery_leases SET expires_at = clock_timestamp() - interval '1 s'")
+        .await;
+    org.run_queued().await;
+    assert_eq!(org.outcomes().await, ["succeeded"]);
+    assert_eq!(org.count("talent_rediscovery_leases").await, 0);
+}
+
+#[tokio::test]
+async fn reopening_a_filled_job_runs_again_and_keeps_the_decisions() {
+    let org = org().await;
+    let (added, dismissed, kept) = (
+        org.candidate().await,
+        org.candidate().await,
+        org.candidate().await,
+    );
+    let job = org.open_job().await;
+    org.run_queued().await;
+    for (candidate, status) in [(added, "added"), (dismissed, "dismissed")] {
+        org.sql(&format!(
+            "UPDATE rediscovery_suggestions SET status = '{status}' WHERE candidate_id = '{}'",
+            candidate.as_uuid()
+        ))
+        .await;
+    }
+
+    let opening = job["openings"][0]["id"].as_str().expect("an opening");
+    org.op(&job, &format!("openings/{opening}/fill"), None).await;
+    assert!(org.take_tasks().await.is_empty());
+    org.op(&job, &format!("openings/{opening}/reopen"), None).await;
+    org.run_queued().await;
+
+    assert_eq!(org.outcomes().await, ["succeeded", "succeeded"]);
+    let trigger: i64 = org
+        .count("talent_rediscovery_runs WHERE trigger = 'job_reopened'")
+        .await;
+    assert_eq!(trigger, 1);
+    assert_eq!(org.suggested("suggested").await, [kept]);
+    assert_eq!(org.suggested("superseded").await, [kept]);
+    assert_eq!(org.suggested("added").await, [added]);
+    assert_eq!(org.suggested("dismissed").await, [dismissed]);
+}
+
+#[tokio::test]
+async fn a_job_closed_before_the_run_ends_it_with_no_suggestion() {
+    let org = org().await;
+    org.candidate().await;
+    let job = org.open_job().await;
+    org.op(&job, "close", None).await;
+
+    org.run_queued().await;
+
+    assert_eq!(org.outcomes().await, ["skipped:job_not_open"]);
+    assert_eq!(org.count("rediscovery_suggestions").await, 0);
+    assert!(org.fake.embed_requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_consent_withdrawn_during_the_embedding_drops_that_candidate() {
+    let org = org().await;
+    let (stays, leaves) = (org.candidate().await, org.candidate().await);
+    org.open_job().await;
+    let input = org.take_tasks().await[0];
+    let (started, release) = org.gate();
+
+    let withdraw = async {
+        arrived(&started).await;
+        org.pool
+            .consent(leaves, Purpose::TalentPool, ConsentAction::Withdrawn)
+            .await;
+        release.notify_one();
+    };
+    tokio::join!(org.run(input), withdraw);
+
+    assert_eq!(org.suggested("suggested").await, [stays]);
+    assert_eq!(org.count(AUDIT).await, 1);
+}
+
+#[tokio::test]
+async fn a_job_edited_and_approved_again_during_a_run_ends_that_run() {
+    for edit in [
+        "requirements_json = jsonb_set(requirements_json, '{criteria,1,name}', '\"Kafka\"')",
+        "title = 'Data Engineer'",
+    ] {
+        let org = org().await;
+        org.candidate().await;
+        let job = org.open_job().await;
+        let input = org.take_tasks().await[0];
+        let (started, release) = org.gate();
+
+        let republish = async {
+            arrived(&started).await;
+            org.op(&job, "unpublish", None).await;
+            org.sql(&format!("UPDATE jobs SET {edit} WHERE id = '{}'", id_of(&job)))
+                .await;
+            org.publish(&job).await;
+            release.notify_one();
+        };
+        tokio::join!(org.run(input), republish);
+
+        assert_eq!(org.outcomes().await, ["skipped:job_changed", "pending"], "{edit}");
+        assert_eq!(org.count("rediscovery_suggestions").await, 0, "{edit}");
+        assert_eq!(org.count(AUDIT).await, 0, "{edit}");
+        org.run_queued().await;
+        assert_eq!(org.outcomes().await, ["skipped:job_changed", "succeeded"]);
+        assert_eq!(org.count("rediscovery_suggestions").await, 1);
+    }
+}
+
+#[tokio::test]
+async fn the_text_of_a_draft_never_reaches_the_provider() {
+    let org = org().await;
+    org.candidate().await;
+    let job = org.open_job().await;
+    org.op(&job, "unpublish", None).await;
+    org.rename(&job, "Secretcanary Engineer").await;
+    let stale = org.take_tasks().await[0];
+
+    org.run(stale).await;
+    org.rename(&job, "Platform Engineer").await;
+    org.publish(&job).await;
+    org.run_queued().await;
+
+    let sent = org.sent();
+    assert!(!sent.contains("Secretcanary"), "{sent}");
+    assert_eq!(org.count("rediscovery_suggestions").await, 1);
+}
+
+#[tokio::test]
+async fn keys_and_numbers_in_job_text_reach_no_provider() {
+    let org = org().await;
+    let job = org.job().await;
+    org.rename(&job, "Engineer 4821 write jobs@example.test")
+        .await;
+    org.publish(&job).await;
+    org.run_queued().await;
+
+    let sent = org.sent();
+    assert!(sent.contains("Engineer"), "{sent}");
+    assert!(!sent.contains("4821") && !sent.contains("example.test"), "{sent}");
+}
+
+#[tokio::test]
+async fn without_embeddings_a_run_ranks_by_words_and_filters() {
+    let org = org_with(FakeProvider::new().without_embeddings()).await;
+    let candidate = org.candidate().await;
+
+    org.open_job().await;
+    org.run_queued().await;
+
+    assert_eq!(org.suggested("suggested").await, [candidate]);
+    let semantic: String = org
+        .scalar("SELECT semantic FROM talent_rediscovery_runs")
+        .await;
+    assert_eq!(semantic, "unavailable");
+}
+
+#[tokio::test]
+async fn a_dismissal_that_commits_during_the_run_is_honoured() {
+    let org = org().await;
+    let (dismissed, other) = (org.candidate().await, org.candidate().await);
+    let job = org.open_job().await;
+    org.run_queued().await;
+    let opening = job["openings"][0]["id"].as_str().expect("an opening");
+    org.op(&job, &format!("openings/{opening}/fill"), None).await;
+    org.op(&job, &format!("openings/{opening}/reopen"), None).await;
+    let input = org.take_tasks().await[0];
+
+    // As a dismissal does: the candidate first, then the suggestion.
+    let mut dismissal = org.pool.raw().await;
+    sqlx::query("SELECT 1 FROM candidates WHERE id = $1 FOR UPDATE")
+        .bind(dismissed.as_uuid())
+        .execute(&mut *dismissal)
+        .await
+        .expect("the candidate");
+    sqlx::query("UPDATE rediscovery_suggestions SET status = 'dismissed' WHERE candidate_id = $1")
+        .bind(dismissed.as_uuid())
+        .execute(&mut *dismissal)
+        .await
+        .expect("the dismissal");
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *dismissal)
+        .await
+        .expect("a pid");
+    let jobs = org.jobs.clone();
+    let mut run = tokio::spawn(async move { jobs.rediscover(input).await.expect("a run") });
+    testing::until_waiters_on_or_done(&org.app.pool, pid, 1, &mut run).await;
+    dismissal.commit().await.expect("commit");
+    run.await.expect("the run");
+
+    assert_eq!(org.suggested("suggested").await, [other]);
+    assert_eq!(org.suggested("dismissed").await, [dismissed]);
+}
+
+#[tokio::test]
+async fn a_purge_after_a_new_grant_deletes_what_the_old_one_made() {
+    let org = org().await;
+    let (suggested, added) = (org.candidate().await, org.candidate().await);
+    org.open_job().await;
+    org.run_queued().await;
+    org.sql(&format!(
+        "UPDATE rediscovery_suggestions SET status = 'added' WHERE candidate_id = '{}'",
+        added.as_uuid()
+    ))
+    .await;
+    for candidate in [suggested, added] {
+        for action in [ConsentAction::Withdrawn, ConsentAction::Granted] {
+            org.pool
+                .consent(candidate, Purpose::AiScoring, action)
+                .await;
+        }
+        let input = PurgeTalentInput {
+            organization_id: org.id.as_uuid(),
+            business_unit_id: org.unit.as_uuid(),
+            candidate_id: candidate.as_uuid(),
+        };
+        for _ in 0..2 {
+            org.jobs.purge(input).await.expect("a purge");
+        }
+    }
+
+    assert_eq!(org.count("rediscovery_suggestions").await, 1);
+    let justification: Value = org
+        .scalar("SELECT justification FROM rediscovery_suggestions")
+        .await;
+    assert_eq!(justification, json!({}));
+}

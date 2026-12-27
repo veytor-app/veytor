@@ -53,8 +53,8 @@ CREATE TABLE rediscovery_suggestions (
         REFERENCES candidates (organization_id, business_unit_id, id),
     FOREIGN KEY (organization_id, business_unit_id, run_id)
         REFERENCES talent_rediscovery_runs (organization_id, business_unit_id, id),
-    FOREIGN KEY (organization_id, business_unit_id, application_id)
-        REFERENCES applications (organization_id, business_unit_id, id)
+    FOREIGN KEY (organization_id, business_unit_id, job_id, application_id)
+        REFERENCES applications (organization_id, business_unit_id, job_id, id)
 );
 
 CREATE UNIQUE INDEX rediscovery_suggestions_one_live
@@ -91,3 +91,12 @@ BEGIN
     END LOOP;
 END
 $$;
+
+-- A rediscovery suggestion's audit row is computed from stored data, with no provider call of its
+-- own, as a search's is.
+ALTER TABLE ai_scoring_audit_logs DROP CONSTRAINT ai_scoring_audit_logs_usage_record_check;
+ALTER TABLE ai_scoring_audit_logs
+    ADD CONSTRAINT ai_scoring_audit_logs_usage_record_check
+    CHECK (usage_record_id IS NOT NULL
+           OR (chain_version = 2
+               AND feature IN ('fit.score', 'talent.search', 'talent.rediscovery')));

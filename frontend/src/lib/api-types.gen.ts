@@ -6014,6 +6014,24 @@ export interface components {
             /** Format: date-time */
             to: string;
         };
+        ExportRediscoverySuggestion: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            decided_at: string | null;
+            /** Format: uuid */
+            job_id: string;
+            /** @description Null in the candidate's own export unless the job is open. */
+            job_title: string | null;
+            /**
+             * @description Why the candidate was suggested, with no recruiter text and no distance. Null once the
+             *     consent it was made under ended.
+             */
+            justification: unknown;
+            /** Format: int32 */
+            rank: number;
+            status: components["schemas"]["RediscoverySuggestionStatus"];
+        };
         ExportRequest: {
             /** Format: uuid */
             ai_audit_entry_id?: string | null;
@@ -6112,6 +6130,8 @@ export interface components {
             desired_pay: null | components["schemas"]["DesiredPay"];
             /** @description Both consents that the pool needs are active. */
             in_talent_pool: boolean;
+            /** @description The jobs that rediscovery suggested the candidate for. */
+            rediscovery_suggestions: components["schemas"]["ExportRediscoverySuggestion"][];
         };
         ExportTaxId: {
             /** @description The kind of the country pack, such as `cpf`. */
