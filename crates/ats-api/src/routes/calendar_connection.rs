@@ -111,15 +111,10 @@ pub async fn authorize_calendar_connection(
     Ok(response)
 }
 
-fn provider_name(kind: ProviderKind) -> Result<CalendarProviderName, ApiError> {
+fn provider_name(kind: ProviderKind) -> CalendarProviderName {
     match kind {
-        ProviderKind::Google => Ok(CalendarProviderName::Google),
-        ProviderKind::Microsoft => Ok(CalendarProviderName::Microsoft),
-        // The provider of test builds has no name in the API.
-        #[allow(unreachable_patterns)]
-        _ => Err(ApiError::internal(std::io::Error::other(
-            "a calendar provider the API does not offer",
-        ))),
+        ProviderKind::Google => CalendarProviderName::Google,
+        ProviderKind::Microsoft => CalendarProviderName::Microsoft,
     }
 }
 
@@ -173,7 +168,7 @@ pub async fn get_my_calendar_connection(
         None => None,
         Some(row) => Some(CalendarConnection {
             id: row.id.as_uuid(),
-            provider: provider_name(row.provider)?,
+            provider: provider_name(row.provider),
             account_email: row.account_email,
             status: match row.needs_reconnect {
                 None => CalendarConnectionStatus::Active,
@@ -188,11 +183,7 @@ pub async fn get_my_calendar_connection(
     };
     Ok(Json(MyCalendarConnection {
         connection,
-        available_providers: state
-            .calendars
-            .kinds()
-            .map(provider_name)
-            .collect::<Result<_, _>>()?,
+        available_providers: state.calendars.kinds().map(provider_name).collect(),
     }))
 }
 
