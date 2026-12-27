@@ -2,7 +2,8 @@
 
 use ats_core::ids::{CalendarConnectionId, ScheduledEventId};
 use ats_core::scheduling::calendar::{
-    CalendarError, CalendarProvider, Credential, Interval, NewEvent, ReconnectReason,
+    CalendarError, CalendarProvider, CodeExchange, Credential, Interval, NewEvent, ProviderKind,
+    ReconnectReason,
 };
 use ats_core::secret::Secret;
 use ats_core::testing::fake_calendar::{FakeCalendarProvider, Method};
@@ -120,6 +121,45 @@ async fn rules_fail_calls_refuse_tokens_and_rotate_them() {
     fake.refuse_refresh_token("one");
     assert_eq!(fake.free_busy(&new, window).await, revoked);
     assert_eq!(fake.calls().len(), 4);
+}
+
+fn exchange(code: &str) -> CodeExchange {
+    CodeExchange {
+        code: Secret::new(code.to_owned()),
+        code_verifier: Secret::new("verifier".to_owned()),
+        nonce: Secret::new("nonce".to_owned()),
+        redirect_uri: "https://ats.example.test/callback".to_owned(),
+        now: at(0),
+    }
+}
+
+#[tokio::test]
+async fn a_new_exchange_ends_the_refusal_and_grants_what_the_test_set() {
+    let fake = FakeCalendarProvider::new();
+    let account = fake.add_account("one", None);
+    fake.refuse_refresh_token("one");
+    fake.set_granted_scopes("one", &["freebusy"]);
+
+    let grant = fake.exchange_code(&exchange(&account.code)).await.unwrap();
+
+    assert_eq!(grant.granted_scopes, ["freebusy"]);
+    let window = interval(0, 10);
+    let new = credential(grant.refresh_token.expose());
+    assert_eq!(fake.free_busy(&new, window).await, Ok(vec![]));
+    let old = credential(&account.refresh_token);
+    assert_eq!(
+        fake.free_busy(&old, window).await,
+        Err(CalendarError::NeedsReconnect {
+            reason: ReconnectReason::TokenRevoked,
+        })
+    );
+}
+
+#[test]
+fn the_fake_stands_in_for_the_provider_the_test_chooses() {
+    assert_eq!(FakeCalendarProvider::new().kind(), ProviderKind::Google);
+    let fake = FakeCalendarProvider::new().with_kind(ProviderKind::Microsoft);
+    assert_eq!(fake.kind(), ProviderKind::Microsoft);
 }
 
 #[test]

@@ -706,7 +706,7 @@ async fn scheduling(
         "INSERT INTO calendar_connections (id, organization_id, user_id, provider,
              provider_account_id, refresh_token, granted_scopes, status, revision, token_version,
              created_at, updated_at)
-         VALUES (gen_random_uuid(), $1, $2, 'fake', 'account-' || $1::text, '\\x00', '{}',
+         VALUES (gen_random_uuid(), $1, $2, 'google', 'account-' || $1::text, '\\x00', '{}',
              'active', 1, 1, timestamptz '2026-01-01 00:00:00+00',
              timestamptz '2026-01-01 00:00:00+00')",
     ] {

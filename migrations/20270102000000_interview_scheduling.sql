@@ -20,8 +20,7 @@ CREATE TABLE calendar_connections (
     id uuid PRIMARY KEY,
     organization_id uuid NOT NULL REFERENCES organizations (id),
     user_id uuid NOT NULL,
-    -- 'fake' is the provider of test builds; the API never accepts it from a caller.
-    provider text NOT NULL CHECK (provider IN ('google', 'microsoft', 'fake')),
+    provider text NOT NULL CHECK (provider IN ('google', 'microsoft')),
     provider_account_id text NOT NULL
         CHECK (char_length(provider_account_id) BETWEEN 1 AND 512),
     -- A label the provider reports, never an identity.
@@ -59,7 +58,7 @@ CREATE TABLE calendar_oauth_requests (
     organization_id uuid NOT NULL REFERENCES organizations (id),
     user_id uuid NOT NULL,
     session_id uuid NOT NULL,
-    provider text NOT NULL CHECK (provider IN ('google', 'microsoft', 'fake')),
+    provider text NOT NULL CHECK (provider IN ('google', 'microsoft')),
     -- SHA-256 of the cookie value.
     lookup_key bytea NOT NULL UNIQUE CHECK (octet_length(lookup_key) = 32),
     -- The PKCE verifier, encrypted (ADR 0003 §6).
