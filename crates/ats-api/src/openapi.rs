@@ -98,6 +98,14 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(sso::callback::finish_sign_in))
         .routes(routes!(calendar_connection::authorize_calendar_connection))
         .routes(routes!(
+            calendar_connection::get_my_calendar_connection,
+            calendar_connection::disconnect_my_calendar
+        ))
+        .routes(routes!(
+            calendar_connection::complete_calendar_authorization
+        ))
+        .routes(routes!(calendar_connection::disconnect_user_calendar))
+        .routes(routes!(
             sso::get_configuration,
             sso::put_configuration,
             sso::delete_configuration
@@ -398,7 +406,6 @@ pub fn document() -> utoipa::openapi::OpenApi {
     crate::offer_contract::add_to(&mut document);
     crate::resume_matching_contract::add_to(&mut document);
     crate::talent_pool_contract::add_to(&mut document);
-    crate::scheduling_contract::add_to(&mut document);
     for item in document.paths.paths.values_mut() {
         for operation in [
             &mut item.get,

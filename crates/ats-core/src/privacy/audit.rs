@@ -18,14 +18,16 @@ use crate::country_packs::Purpose;
 use crate::extensions::compliance::Pack;
 use crate::gate_proposals::{Decision, Gate};
 use crate::ids::{
-    AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, CareerSiteRevisionId,
-    ChannelAccountId, ConsentId, InterviewerPoolId, JobApprovalId, JobId, JobOfferId, JobOpeningId,
-    LinkShareGrantId, McpGateProposalId, OfferEmailId, OrganizationId, PortalLinkId,
-    PortalSessionId, StageAutomationRunId, UserId, WebhookDeliveryId, WebhookEndpointId,
+    AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CalendarConnectionId, CandidateId,
+    CareerSiteRevisionId, ChannelAccountId, ConsentId, InterviewerPoolId, JobApprovalId, JobId,
+    JobOfferId, JobOpeningId, LinkShareGrantId, McpGateProposalId, OfferEmailId, OrganizationId,
+    PortalLinkId, PortalSessionId, StageAutomationRunId, UserId, WebhookDeliveryId,
+    WebhookEndpointId,
 };
 use crate::jobs::JobStatus;
 use crate::privacy::ai_audit::TalentSearchKind;
 use crate::privacy::requests::{IdentityConfirmedVia, RequestKind};
+use crate::scheduling::calendar::ReconnectReason;
 
 /// Every action the trail records (spec §7.7). Later slices write the ones this slice does not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -200,6 +202,9 @@ pub enum AuditAction {
     SchedulingPoolCreated,
     SchedulingPoolUpdated,
     SchedulingPoolArchived,
+    SchedulingCalendarConnected,
+    SchedulingCalendarDisconnected,
+    SchedulingCalendarNeedsReconnect,
     CandidateDossierRead,
     CareerSiteRevisionCreated,
     CareerSitePublished,
@@ -321,6 +326,9 @@ impl AuditAction {
         Self::SchedulingPoolCreated,
         Self::SchedulingPoolUpdated,
         Self::SchedulingPoolArchived,
+        Self::SchedulingCalendarConnected,
+        Self::SchedulingCalendarDisconnected,
+        Self::SchedulingCalendarNeedsReconnect,
         Self::CandidateDossierRead,
         Self::WebhookEndpointCreated,
         Self::WebhookEndpointUpdated,
@@ -440,6 +448,9 @@ impl AuditAction {
             Self::SchedulingPoolCreated => "scheduling.pool_created",
             Self::SchedulingPoolUpdated => "scheduling.pool_updated",
             Self::SchedulingPoolArchived => "scheduling.pool_archived",
+            Self::SchedulingCalendarConnected => "scheduling.calendar_connected",
+            Self::SchedulingCalendarDisconnected => "scheduling.calendar_disconnected",
+            Self::SchedulingCalendarNeedsReconnect => "scheduling.calendar_needs_reconnect",
             Self::CandidateDossierRead => "candidate.dossier_read",
             Self::WebhookEndpointCreated => "webhook_endpoint.created",
             Self::WebhookEndpointUpdated => "webhook_endpoint.updated",
@@ -808,6 +819,15 @@ impl DispatchedCall {
             details["inputs"] = json!(evaluation.inputs);
         }
     }
+}
+
+/// Who removed a calendar connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CalendarDisconnectedBy {
+    User,
+    Admin,
+    /// A reconnect to another account replaced it.
+    Reconnect,
 }
 
 /// One action and its details. Every value is an ID or a closed-set value.
@@ -1409,6 +1429,18 @@ pub enum AuditEvent {
     SchedulingPoolArchived {
         pool_id: InterviewerPoolId,
     },
+    /// The subject is the user whose calendar it is, as for the two events below.
+    SchedulingCalendarConnected {
+        connection_id: CalendarConnectionId,
+    },
+    SchedulingCalendarDisconnected {
+        connection_id: CalendarConnectionId,
+        by: CalendarDisconnectedBy,
+    },
+    SchedulingCalendarNeedsReconnect {
+        connection_id: CalendarConnectionId,
+        reason: ReconnectReason,
+    },
     WebhookEndpointCreated,
     /// The names of the changed fields, never a value.
     WebhookEndpointUpdated {
@@ -1432,6 +1464,13 @@ impl AuditEvent {
             Self::SchedulingPoolCreated { .. } => AuditAction::SchedulingPoolCreated,
             Self::SchedulingPoolUpdated { .. } => AuditAction::SchedulingPoolUpdated,
             Self::SchedulingPoolArchived { .. } => AuditAction::SchedulingPoolArchived,
+            Self::SchedulingCalendarConnected { .. } => AuditAction::SchedulingCalendarConnected,
+            Self::SchedulingCalendarDisconnected { .. } => {
+                AuditAction::SchedulingCalendarDisconnected
+            }
+            Self::SchedulingCalendarNeedsReconnect { .. } => {
+                AuditAction::SchedulingCalendarNeedsReconnect
+            }
             Self::WebhookEndpointCreated => AuditAction::WebhookEndpointCreated,
             Self::WebhookEndpointUpdated { .. } => AuditAction::WebhookEndpointUpdated,
             Self::WebhookEndpointDeleted => AuditAction::WebhookEndpointDeleted,
@@ -1584,6 +1623,21 @@ impl AuditEvent {
                 "removed_user_ids": removed_user_ids,
             }),
             Self::SchedulingPoolArchived { pool_id } => json!({ "pool_id": pool_id }),
+            Self::SchedulingCalendarConnected { connection_id } => {
+                json!({ "connection_id": connection_id })
+            }
+            Self::SchedulingCalendarDisconnected { connection_id, by } => json!({
+                "connection_id": connection_id,
+                "by": match by {
+                    CalendarDisconnectedBy::User => "self",
+                    CalendarDisconnectedBy::Admin => "admin",
+                    CalendarDisconnectedBy::Reconnect => "reconnect",
+                },
+            }),
+            Self::SchedulingCalendarNeedsReconnect {
+                connection_id,
+                reason,
+            } => json!({ "connection_id": connection_id, "reason": reason.as_str() }),
             Self::WebhookEndpointCreated
             | Self::WebhookEndpointDeleted
             | Self::WebhookEndpointSecretRotated => json!({}),
