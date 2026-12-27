@@ -37,6 +37,11 @@
 //!    word or between two, and some are visible. A text that holds one is read with all of them
 //!    joining, with all of them separating, and with only the visible format characters
 //!    separating ([`readings`]). A phrase found in any reading is found.
+//!    2b. **Read each hidden character on its own** (ADR 0005 §4, matcher rule 9). The job
+//!    guardrail does not use those readings: it splits the text into pieces at each soft
+//!    character (a dropped character that is not default-ignorable, or a zero-width space),
+//!    and its search joins or separates the pieces at each of them, independently of every
+//!    other one ([`Pieces`]).
 //! 3. A **phrase** is normalized and tokenized the same way. It matches a run of consecutive
 //!    words equal to its words, so matching is whole-word, case-insensitive, accent-insensitive,
 //!    and blind to the spaces, hyphens and punctuation between words.
@@ -48,6 +53,9 @@
 //!    no letter or digit before the next terminator (`?`, `!`, `.`, `;`, `:`, or a line break)
 //!    or the end of the field. [`Word::terminator_after`] records, per word, whether such a
 //!    terminator stands between it and the next word.
+
+use std::collections::HashMap;
+use std::marker::PhantomData;
 
 use unicode_normalization::char::{decompose_compatible, is_combining_mark};
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
@@ -72,7 +80,9 @@ use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 ///   (ADR 0005 §7).
 /// - 8: control characters other than the white space controls, format characters and U+FFF0
 ///   to U+FFF8 join a word, and are also read as a word boundary.
-pub const MATCHER_VERSION: u32 = 8;
+/// - 9: the job guardrail joins or separates at each soft character on its own, and the
+///   zero-width space is soft.
+pub const MATCHER_VERSION: u32 = 9;
 
 /// The character a word carries where a character that is neither a Latin letter nor an
 /// ASCII digit stands in a word that also has a Latin letter (step 1a): a non-Latin letter
@@ -730,11 +740,39 @@ pub fn readings(text: &str) -> Vec<Vec<Word>> {
 
 /// The words of `text` with the characters `boundary` accepts read as a space.
 fn read(text: &str, boundary: fn(char) -> bool) -> Vec<Word> {
-    let mut words: Vec<Word> = Vec::new();
-    // The word being built, if the last output character was alphanumeric, and whether it held
-    // a Latin letter in the original text, before the fold (step 1a).
-    let mut current: Option<Word> = None;
-    let mut current_has_latin = false;
+    scan(text, boundary, |_| false)
+        .into_iter()
+        .map(|piece| finish_word(piece.word, piece.has_latin))
+        .collect()
+}
+
+/// Whether `c` is a soft character (step 2b): dropped inside a word, and able to stand
+/// between two words.
+fn is_soft(c: char) -> bool {
+    is_boundary_too(c) || c == '\u{200B}'
+}
+
+/// A run of alphanumeric output characters that no soft character splits.
+struct Piece {
+    /// The run and where it is; its text is not finished ([`finish_word`]), because the
+    /// look-alike rules depend on the whole word the piece is part of.
+    word: Word,
+    /// Whether the run held a Latin letter in the original text, before the fold.
+    has_latin: bool,
+    /// Whether only soft characters separate the piece from the next, so that both can be
+    /// read as one word.
+    soft_after: bool,
+}
+
+/// The pieces of `text` (steps 1 and 2): `boundary` characters are read as a space, and the
+/// text is also split at `soft` characters.
+fn scan(text: &str, boundary: fn(char) -> bool, soft: fn(char) -> bool) -> Vec<Piece> {
+    let mut pieces: Vec<Piece> = Vec::new();
+    // The piece being built, if the last output character was alphanumeric.
+    let mut current: Option<Piece> = None;
+    // Set when a soft character ended the last piece and nothing has separated it since:
+    // where the piece ends if no other piece joins it, past the characters that do not show.
+    let mut tail: Option<(usize, usize)> = None;
     let mut utf16 = 0;
     let mut normalized = Vec::with_capacity(4);
     let mut latin = Vec::with_capacity(4);
@@ -744,6 +782,15 @@ fn read(text: &str, boundary: fn(char) -> bool) -> Vec<Word> {
         let end_byte = byte + c.len_utf8();
         normalized.clear();
         latin.clear();
+        if soft(c) {
+            if let Some(piece) = current.take() {
+                pieces.push(piece);
+                tail = Some((utf16, end_byte));
+            } else if tail.is_some() {
+                tail = Some((utf16, end_byte));
+            }
+            continue;
+        }
         if boundary(c) {
             normalized.push(' ');
             latin.push(false);
@@ -753,49 +800,219 @@ fn read(text: &str, boundary: fn(char) -> bool) -> Vec<Word> {
         if normalized.is_empty() {
             // A combining mark or a dropped character belongs to the word it is in,
             // and does not split it.
-            if let Some(word) = current.as_mut() {
-                word.end_utf16 = utf16;
-                word.end_byte = end_byte;
+            if let Some(piece) = current.as_mut() {
+                piece.word.end_utf16 = utf16;
+                piece.word.end_byte = end_byte;
+            } else if tail.is_some() {
+                tail = Some((utf16, end_byte));
             }
             continue;
         }
         for (&n, &is_latin) in normalized.iter().zip(&latin) {
             if n.is_alphanumeric() {
-                if current.is_none() {
-                    current_has_latin = false;
+                if tail.take().is_some()
+                    && let Some(last) = pieces.last_mut()
+                {
+                    last.soft_after = true;
                 }
-                current_has_latin |= is_latin;
-                let word = current.get_or_insert_with(|| Word {
-                    text: String::new(),
-                    start_utf16,
-                    end_utf16: utf16,
-                    start_byte: byte,
-                    end_byte,
-                    terminator_after: false,
+                let piece = current.get_or_insert_with(|| Piece {
+                    word: Word {
+                        text: String::new(),
+                        start_utf16,
+                        end_utf16: utf16,
+                        start_byte: byte,
+                        end_byte,
+                        terminator_after: false,
+                    },
+                    has_latin: false,
+                    soft_after: false,
                 });
-                word.text.push(n);
-                word.end_utf16 = utf16;
-                word.end_byte = end_byte;
+                piece.has_latin |= is_latin;
+                piece.word.text.push(n);
+                piece.word.end_utf16 = utf16;
+                piece.word.end_byte = end_byte;
             } else {
-                if let Some(word) = current.take() {
-                    words.push(finish_word(word, current_has_latin));
-                    current_has_latin = false;
+                if let Some(piece) = current.take() {
+                    pieces.push(piece);
                 }
+                end_at(&mut pieces, tail.take());
                 // Step 5: a terminator in the normalized text closes the sentence or
                 // question before the next word, whatever punctuation stands between
                 // the word and it.
                 if is_terminator(n)
-                    && let Some(last) = words.last_mut()
+                    && let Some(last) = pieces.last_mut()
                 {
-                    last.terminator_after = true;
+                    last.word.terminator_after = true;
                 }
             }
         }
     }
-    if let Some(word) = current.take() {
-        words.push(finish_word(word, current_has_latin));
+    if let Some(piece) = current.take() {
+        pieces.push(piece);
     }
-    words
+    end_at(&mut pieces, tail);
+    pieces
+}
+
+/// Moves the end of the last piece to `tail`, when there is one.
+fn end_at(pieces: &mut [Piece], tail: Option<(usize, usize)>) {
+    if let (Some((utf16, byte)), Some(last)) = (tail, pieces.last_mut()) {
+        last.word.end_utf16 = utf16;
+        last.word.end_byte = byte;
+    }
+}
+
+/// A text as the job guardrail searches it (step 2b): pieces that each soft character can
+/// join or separate. The search does not list the readings, whose number doubles with each
+/// soft character: it joins the pieces a phrase word needs, so its work grows with the text.
+pub(crate) struct Pieces<'p> {
+    pieces: Vec<Piece>,
+    /// For each piece made only of numeric characters, the first and last piece of the run
+    /// of such pieces that can be read as one number.
+    numbers: Vec<Option<(usize, usize)>>,
+    /// For the tokens after a `{number}` (by phrase and token) and a run of numbers (by its
+    /// first piece): the furthest match of those tokens from each place after the number.
+    after_number: HashMap<(*const PhraseToken, usize, usize), Vec<Option<usize>>>,
+    /// The phrases' lifetime: their addresses key `after_number`.
+    phrases: PhantomData<&'p PhraseToken>,
+    /// The pieces and places looked at, which a test bounds.
+    work: usize,
+}
+
+impl<'p> Pieces<'p> {
+    pub(crate) fn new(text: &str) -> Self {
+        let pieces = scan(text, |_| false, is_soft);
+        let numeric: Vec<bool> = pieces
+            .iter()
+            .map(|p| PhraseToken::Number.matches(&p.word.text))
+            .collect();
+        let mut numbers = vec![None; pieces.len()];
+        let mut first = 0;
+        while first < pieces.len() {
+            let mut last = first;
+            if numeric[first] {
+                while pieces[last].soft_after && numeric.get(last + 1) == Some(&true) {
+                    last += 1;
+                }
+                numbers[first..=last].fill(Some((first, last)));
+            }
+            first = last + 1;
+        }
+        Self {
+            pieces,
+            numbers,
+            after_number: HashMap::new(),
+            phrases: PhantomData,
+            work: 0,
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.pieces.len()
+    }
+
+    pub(crate) fn work(&self) -> usize {
+        self.work
+    }
+
+    /// The words that can start at the piece `at`: that piece, and it joined with those
+    /// after it while the word has at most `max_chars` characters.
+    pub(crate) fn words_from(&mut self, at: usize, max_chars: usize) -> Vec<String> {
+        let mut words = Vec::new();
+        let mut chars = 0;
+        for last in at..self.pieces.len() {
+            self.work += 1;
+            chars += self.pieces[last].word.text.chars().count();
+            if last > at && chars > max_chars {
+                break;
+            }
+            words.push(self.joined(at, last).text);
+            if !self.pieces[last].soft_after {
+                break;
+            }
+        }
+        words
+    }
+
+    /// The word the pieces `first` to `last` are when read as one.
+    fn joined(&self, first: usize, last: usize) -> Word {
+        let run = &self.pieces[first..=last];
+        let word = Word {
+            text: run.iter().map(|p| p.word.text.as_str()).collect(),
+            end_utf16: self.pieces[last].word.end_utf16,
+            end_byte: self.pieces[last].word.end_byte,
+            terminator_after: self.pieces[last].word.terminator_after,
+            ..self.pieces[first].word
+        };
+        finish_word(word, run.iter().any(|p| p.has_latin))
+    }
+
+    /// The longest match of `tokens` that starts at the piece `at`, as the words it covers
+    /// from the first to the last. `{number}` and `{end}` mean what they do in [`matches_at`].
+    pub(crate) fn matched(&mut self, tokens: &'p [PhraseToken], at: usize) -> Option<(Word, Word)> {
+        let (word_tokens, anchored) = match tokens.last() {
+            Some(PhraseToken::End) => (&tokens[..tokens.len() - 1], true),
+            _ => (tokens, false),
+        };
+        if word_tokens.is_empty() || at >= self.pieces.len() {
+            return None;
+        }
+        let end = self.match_from(word_tokens, anchored, 0, at)?;
+        Some((
+            self.pieces[at].word.clone(),
+            self.pieces[end - 1].word.clone(),
+        ))
+    }
+
+    /// Matches `tokens[token..]` from the piece `at`: the furthest piece a match ends before.
+    fn match_from(
+        &mut self,
+        tokens: &'p [PhraseToken],
+        anchored: bool,
+        token: usize,
+        at: usize,
+    ) -> Option<usize> {
+        self.work += 1;
+        let Some(next) = tokens.get(token) else {
+            let ends = at == self.pieces.len() || self.pieces[at - 1].word.terminator_after;
+            return (!anchored || ends).then_some(at);
+        };
+        match next {
+            PhraseToken::Word(expected) => {
+                let length = expected.chars().count();
+                let mut chars = 0;
+                let mut last = at;
+                loop {
+                    self.work += 1;
+                    chars += self.pieces.get(last)?.word.text.chars().count();
+                    if chars >= length || !self.pieces[last].soft_after {
+                        break;
+                    }
+                    last += 1;
+                }
+                if chars != length || !next.matches(&self.joined(at, last).text) {
+                    return None;
+                }
+                self.match_from(tokens, anchored, token + 1, last + 1)
+            }
+            PhraseToken::Number => {
+                let (first, last) = (*self.numbers.get(at)?)?;
+                let key = (tokens.as_ptr(), token, first);
+                if !self.after_number.contains_key(&key) {
+                    let mut furthest = None;
+                    let mut from = vec![None; last - first + 1];
+                    for place in (first + 1..=last + 1).rev() {
+                        furthest =
+                            furthest.max(self.match_from(tokens, anchored, token + 1, place));
+                        from[place - first - 1] = furthest;
+                    }
+                    self.after_number.insert(key, from);
+                }
+                self.after_number[&key][at - first]
+            }
+            PhraseToken::End => None,
+        }
+    }
 }
 
 /// The tokens of a phrase (steps 3 to 5): its words, normalized like a checked text, with
