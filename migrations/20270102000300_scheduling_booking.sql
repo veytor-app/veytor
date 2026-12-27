@@ -53,6 +53,10 @@ CREATE TABLE scheduling_links (
         REFERENCES applications (organization_id, business_unit_id, job_id, id),
     FOREIGN KEY (organization_id, business_unit_id, candidate_id)
         REFERENCES candidates (organization_id, business_unit_id, id),
+    -- Export and erasure find links by candidate: it is the application's own.
+    CONSTRAINT scheduling_links_candidate_of_application
+    FOREIGN KEY (organization_id, business_unit_id, candidate_id, application_id)
+        REFERENCES applications (organization_id, business_unit_id, candidate_id, id),
     FOREIGN KEY (organization_id, business_unit_id, job_id, stage_id)
         REFERENCES pipeline_stages (organization_id, business_unit_id, job_id, id),
     FOREIGN KEY (organization_id, business_unit_id, pool_id)
