@@ -2,7 +2,7 @@
 //! served.
 
 use ats_api::openapi;
-use ats_api::scheduling_contract as contract;
+use ats_api::scheduling_booking_contract as contract;
 use serde_json::{Value, json};
 
 #[test]
