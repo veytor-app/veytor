@@ -36,7 +36,7 @@ import {
 
 import {
   CalendarSyncState,
-  InterviewerName,
+  Interviewer,
   InterviewStatus,
   InterviewTime,
   Reminders,
@@ -126,7 +126,7 @@ function Interviews({ unit, applicationId, canManage }: { unit: string; applicat
   return (
     <section aria-labelledby="interviews-section-heading" data-testid="interviews-section" className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 id="interviews-section-heading" className="font-display text-sm font-semibold">
+        <h3 id="interviews-section-heading" className="font-display text-base font-semibold">
           {t("interviews.scheduling.section.title")}
         </h3>
         {canManage && items ? (
@@ -163,7 +163,11 @@ function Interviews({ unit, applicationId, canManage }: { unit: string; applicat
         </p>
       ) : null}
       {created && created.title_findings.length > 0 ? (
-        <div role="status" className="bg-card rounded-md border p-3 text-sm" data-testid="scheduling-title-warnings">
+        <div
+          role="status"
+          className="bg-card shadow-card rounded-xl border p-4 text-sm"
+          data-testid="scheduling-title-warnings"
+        >
           <p>{t("interviews.scheduling.section.titleWarnings")}</p>
           <ul className="text-muted-foreground">
             {created.title_findings.map((finding) => (
@@ -180,7 +184,7 @@ function Interviews({ unit, applicationId, canManage }: { unit: string; applicat
         </p>
       ) : null}
       {items && items.length > 0 ? (
-        <ul className="bg-card divide-y rounded-md border">
+        <ul className="bg-card shadow-card divide-y rounded-xl border">
           {items.map((link) => (
             <LinkItem
               key={link.id}
@@ -265,18 +269,21 @@ function LinkItem({
   const formatDate = useFormatDateTime();
   const live = link.status === "open" || link.status === "booked";
   const invitation = invitationState(link);
-  const person = link.interviewer?.display_name ?? link.pool?.name;
   return (
-    <li className="space-y-2 p-3 text-sm" data-testid={`scheduling-link-${link.id}`}>
+    <li className="space-y-3 p-4 text-sm" data-testid={`scheduling-link-${link.id}`}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="font-medium break-words">
             {link.title ? <bdi {...USER_CONTENT}>{link.title}</bdi> : t("interviews.scheduling.untitled")}
           </p>
-          <p className="text-muted-foreground flex flex-wrap gap-x-3 break-words">
-            {person ? <InterviewerName name={person} /> : null}
+          <div className="text-muted-foreground mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 break-words">
+            {link.interviewer ? (
+              <Interviewer person={link.interviewer} />
+            ) : link.pool ? (
+              <bdi {...USER_CONTENT}>{link.pool.name}</bdi>
+            ) : null}
             <span>{t("interviews.scheduling.minutes", { count: link.duration_minutes })}</span>
-          </p>
+          </div>
         </div>
         <Badge variant="outline" data-testid="scheduling-link-status">
           {t(`interviews.scheduling.link.status.${link.status}`)}
@@ -285,7 +292,7 @@ function LinkItem({
       {link.status === "open" ? (
         <p className="text-muted-foreground text-xs">
           {t("interviews.scheduling.link.expires")}{" "}
-          <time dateTime={link.expires_at} className="font-mono tabular-nums">
+          <time dateTime={link.expires_at} className="tabular-nums">
             {formatDate(link.expires_at)}
           </time>
         </p>
@@ -305,9 +312,9 @@ function LinkItem({
             <InterviewTime interview={interview} />
             <InterviewStatus interview={interview} />
           </div>
-          <p className="text-muted-foreground break-words">
-            <InterviewerName name={interview.interviewer.display_name} />
-          </p>
+          <div className="text-muted-foreground">
+            <Interviewer person={interview.interviewer} />
+          </div>
           <VideoLink interview={interview} />
           <CalendarSyncState interview={interview} />
           <Reminders interview={interview} />
@@ -319,7 +326,7 @@ function LinkItem({
           {canManage && interview.status === "confirmed" ? (
             <Button
               variant="outline"
-              size="sm"
+              size="xs"
               disabled={busy}
               data-testid="interview-cancel"
               onClick={() => ask({ kind: "cancelInterview", interview })}
@@ -331,12 +338,12 @@ function LinkItem({
       ))}
       {canManage && live ? (
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" disabled={busy} data-testid="scheduling-resend" onClick={resend}>
+          <Button variant="outline" size="xs" disabled={busy} data-testid="scheduling-resend" onClick={resend}>
             {t("interviews.scheduling.link.resend")}
           </Button>
           <Button
             variant="outline"
-            size="sm"
+            size="xs"
             disabled={busy}
             data-testid="scheduling-share"
             onClick={() => ask({ kind: "share", link })}
@@ -345,7 +352,7 @@ function LinkItem({
           </Button>
           <Button
             variant="ghost"
-            size="sm"
+            size="xs"
             disabled={busy}
             data-testid="scheduling-cancel-link"
             onClick={() => ask({ kind: "cancelLink", link })}

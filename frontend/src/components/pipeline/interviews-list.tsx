@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { CalendarClock } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { PersonAvatar } from "@/components/brand/person-avatar";
 import { USER_CONTENT } from "@/components/jobs/user-content";
 import { useFormatDateTime } from "@/components/privacy/portal-format";
 import { MyInterviews } from "@/components/scheduling/my-interviews";
@@ -108,7 +109,8 @@ function RequestGroup({
                 data-testid={`interviews-request-${request.id}`}
                 onClick={() => onOpen(request)}
               >
-                <span className="min-w-0">
+                <PersonAvatar id={request.candidate.id} name={request.candidate.full_name} />
+                <span className="min-w-0 flex-1">
                   <span className="block font-medium break-words">
                     <bdi {...USER_CONTENT}>{request.candidate.full_name ?? t("pipeline.maskedCandidate")}</bdi>
                   </span>

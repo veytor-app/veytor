@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 
+import { PersonAvatar } from "@/components/brand/person-avatar";
 import { USER_CONTENT } from "@/components/jobs/user-content";
 import { useFormatDateTime } from "@/components/privacy/portal-format";
 import { Badge } from "@/components/ui/badge";
@@ -9,7 +10,7 @@ import { type ScheduledInterview, webUrl } from "@/lib/scheduling/api";
 export function InterviewTime({ interview }: { interview: ScheduledInterview }) {
   const formatDate = useFormatDateTime();
   return (
-    <time dateTime={interview.starts_at} className="font-mono text-xs tabular-nums" data-testid="interview-time">
+    <time dateTime={interview.starts_at} className="text-sm font-semibold tabular-nums" data-testid="interview-time">
       {formatDate(interview.starts_at)}
     </time>
   );
@@ -77,6 +78,13 @@ export function Reminders({ interview }: { interview: ScheduledInterview }) {
   );
 }
 
-export function InterviewerName({ name }: { name: string }) {
-  return <bdi {...USER_CONTENT}>{name}</bdi>;
+export function Interviewer({ person }: { person: ScheduledInterview["interviewer"] }) {
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <PersonAvatar id={person.id} name={person.display_name} size="sm" />
+      <bdi {...USER_CONTENT} className="min-w-0 break-words">
+        {person.display_name}
+      </bdi>
+    </span>
+  );
 }

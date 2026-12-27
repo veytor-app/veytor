@@ -57,7 +57,7 @@ export function ScheduleDialog({
       {open ? (
         <DialogContent
           data-testid="scheduling-dialog"
-          className="max-h-[90dvh] gap-3 overflow-y-auto p-4"
+          className="top-1/2 max-h-[calc(100dvh-2rem)] -translate-y-1/2 gap-4 overflow-y-auto p-6"
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             returnFocus.current?.focus();
@@ -199,7 +199,7 @@ function ScheduleForm({ unit, applicationId, close, created }: Props) {
               value={numbers[field]}
               data-testid={`scheduling-${field}`}
               onChange={(event) => setNumbers((current) => ({ ...current, [field]: event.target.value }))}
-              className="font-mono"
+              className="tabular-nums"
             />
             {fieldError(field === "min_notice_hours" ? "min_notice_minutes" : field)}
           </div>

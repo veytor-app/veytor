@@ -52,7 +52,7 @@ function SharedUrl({
     // A click outside would lose a link that cannot be read again.
     <DialogContent
       data-testid="scheduling-share-dialog"
-      className="gap-3 p-4"
+      className="gap-4 p-6"
       onInteractOutside={(event) => event.preventDefault()}
       // The dialog opens from a request, not from a trigger, so it has to say where focus goes back.
       onCloseAutoFocus={(event) => {

@@ -57,7 +57,7 @@ function ResultMessage({ result }: { result: CalendarResult }) {
   return (
     <div
       role={ok ? "status" : "alert"}
-      className="bg-card mb-4 flex max-w-2xl items-start gap-3 rounded-md border p-4 text-sm"
+      className="bg-card shadow-card mb-4 flex max-w-2xl items-start gap-3 rounded-xl border p-4 text-sm"
       data-testid="calendar-result"
       data-result={result}
     >
@@ -135,7 +135,7 @@ function Connection({ user }: { user: string }) {
           disconnect={() => setConfirm(true)}
         />
       ) : (
-        <div className="bg-card space-y-3 rounded-md border p-4" data-testid="calendar-empty">
+        <div className="bg-card shadow-card space-y-3 rounded-xl border p-5" data-testid="calendar-empty">
           <p className="text-sm">
             {data.available_providers.length > 0
               ? t("interviews.scheduling.calendar.none")
@@ -200,9 +200,9 @@ function Connected({
   const formatDate = useFormatDateTime();
   const broken = connection.status === "needs_reconnect";
   return (
-    <div className="bg-card space-y-3 rounded-md border p-4" data-testid="calendar-connection">
+    <div className="bg-card shadow-card space-y-3 rounded-xl border p-5" data-testid="calendar-connection">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-display text-sm font-semibold">
+        <h2 className="font-display text-xl font-bold tracking-tight">
           {t(`interviews.scheduling.calendar.provider.${connection.provider}`)}
         </h2>
         <Badge variant={broken ? "destructive" : "outline"} data-testid="calendar-status">
@@ -216,7 +216,7 @@ function Connected({
       ) : null}
       <p className="text-muted-foreground text-xs">
         {t("interviews.scheduling.calendar.connectedOn")}{" "}
-        <time dateTime={connection.created_at} className="font-mono tabular-nums">
+        <time dateTime={connection.created_at} className="tabular-nums">
           {formatDate(connection.created_at)}
         </time>
       </p>

@@ -57,7 +57,7 @@ async function switchLocale(page: Page, locale: AppOptions["appLocale"]) {
 }
 
 async function captureWidths(page: Page, name: string, path: (file: string) => string) {
-  for (const width of [1440, 1024, 768, 390]) {
+  for (const width of [1440, 1280, 1024, 768, 390]) {
     await page.setViewportSize({ width, height: 900 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.screenshot({ path: path(`${name}-${width}.png`) });
