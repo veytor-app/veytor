@@ -1,7 +1,7 @@
 //! CSV records. The `csv` crate accepts broken quoting and buffers a record of any size, so
 //! [`Guard`] checks the bytes before the crate sees them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::io::{self, BufRead, Read};
 
 use super::split::{Splitter, Step};
@@ -46,7 +46,37 @@ struct Guard<R> {
     chars: usize,
     /// Continuation bytes since the last other byte.
     continuations: usize,
+    lines: Lines,
     refused: Option<FileError>,
+}
+
+/// The physical line each record starts on. The `csv` crate reads ahead and counts neither the
+/// blank lines it skips nor a lone carriage return, so the guard counts them.
+#[derive(Default)]
+struct Lines {
+    /// Line breaks passed; CRLF is one.
+    breaks: u64,
+    previous: u8,
+    in_record: bool,
+    /// The lines of the records the guard has seen and the reader has not yet given.
+    starts: VecDeque<u64>,
+}
+
+impl Lines {
+    fn pass(&mut self, byte: u8, step: Step) {
+        let line_end = byte == b'\n' || byte == b'\r';
+        if !self.in_record && !(line_end && step == Step::Syntax) {
+            self.starts.push_back(self.breaks + 1);
+            self.in_record = true;
+        }
+        if matches!(step, Step::RecordEnd(_)) {
+            self.in_record = false;
+        }
+        if byte == b'\r' || (byte == b'\n' && self.previous != b'\r') {
+            self.breaks += 1;
+        }
+        self.previous = byte;
+    }
 }
 
 impl<R> Guard<R> {
@@ -62,7 +92,9 @@ impl<R> Guard<R> {
         if self.continuations > 3 {
             return Err(FileError::Unreadable);
         }
-        match self.splitter.push(byte) {
+        let step = self.splitter.push(byte);
+        self.lines.pass(byte, step);
+        match step {
             Step::Value => {
                 if !continuation {
                     self.chars += 1;
@@ -122,6 +154,7 @@ pub(super) fn read<R: BufRead>(
         splitter: Splitter::new(delimiter),
         chars: 0,
         continuations: 0,
+        lines: Lines::default(),
         refused: None,
     };
     let mut reader = ::csv::ReaderBuilder::new()
@@ -148,6 +181,12 @@ pub(super) fn read<R: BufRead>(
                 });
             }
         }
+        let line = reader
+            .get_mut()
+            .lines
+            .starts
+            .pop_front()
+            .unwrap_or_default();
         if columns.is_empty() {
             let mut taken = BTreeSet::new();
             for (index, header) in row.iter().enumerate() {
@@ -169,6 +208,7 @@ pub(super) fn read<R: BufRead>(
         }
         record(Record {
             number,
+            line,
             cells: row.iter().map(|v| Cell::text(v.to_owned())).collect(),
             cell_count_mismatch: row.len() != columns.len(),
         });
