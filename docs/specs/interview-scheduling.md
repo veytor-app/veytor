@@ -227,7 +227,7 @@ A start `s` with end `e = s + duration` is free for interviewer `I` when all of 
 
 1. **Working hours.** Every instant of `[s, e)` has a wall-clock time in `I.time_zone` that lies inside one interval of `weekly_hours` for that wall-clock date's weekday. An interval ending `24:00` is contiguous with an interval starting `00:00` the next day. Defined on instants, this is exact across daylight saving time: on a spring-forward day the skipped wall-clock hour contains no instant, and on a fall-back day the repeated hour contains twice as many instants, all inside or outside the interval by their wall-clock time.
 2. **Busy intervals plus buffer.** `[s, e)` does not intersect `[b.start − buffer, b.end + buffer)` for any provider busy interval `b`.
-3. **Veytor bookings plus buffer.** `[s, e + buffer)` does not intersect the `blocked_range` of any `booked` event, and `[s, e)` does not intersect `[x.start − buffer, x.end)` for any booked event `x`. So between any two of the interviewer's interviews there are at least `buffer` minutes, whichever was booked first.
+3. **Veytor bookings plus buffer.** `[s, e + buffer)` does not intersect the `blocked_range` of any `booked` event, and `[s, e)` does not intersect `[x.start − buffer, x.end + buffer)` for any booked event `x`. So between any two of the interviewer's interviews there are at least `buffer` minutes, whichever was booked first; after a booking, the longer of the buffer at its booking and today's holds.
 4. **Daily cap.** The number of `booked` events whose start falls on the same wall-clock date in `I.time_zone` as `s` is less than `daily_cap`. Only Veytor interviews count (P4).
 5. **Notice and window.** `s ≥ not_before` and `s ≥ from` and `s < to`.
 
