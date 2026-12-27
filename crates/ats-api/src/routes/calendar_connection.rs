@@ -232,7 +232,7 @@ pub async fn complete_calendar_authorization(
         .unwrap_or_else(|error| {
             tracing::error!(
                 trace_id = trace_id(&request_id),
-                ?error,
+                error = ?crate::safe_cause::of(&error),
                 "the calendar callback failed"
             );
             CallbackResult::ExchangeFailed
