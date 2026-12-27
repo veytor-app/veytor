@@ -1,0 +1,22 @@
+{
+  "source": "https://github.com/unicode-org/cldr/tree/release-49-1/common/subdivisions",
+  "version": "Unicode CLDR 49.1",
+  "license": "Unicode-3.0 (https://www.unicode.org/license.txt)",
+  "copyright": "Copyright © 1991-2026 Unicode, Inc.",
+  "names": {
+    "GR-69": "Monte Atos",
+    "GR-A": "Macedônia Oriental e Trácia",
+    "GR-B": "Macedônia Central",
+    "GR-C": "Macedônia Ocidental",
+    "GR-D": "Epiro",
+    "GR-E": "Tessália",
+    "GR-F": "Ilhas Jónicas",
+    "GR-G": "Grécia Ocidental",
+    "GR-H": "Grécia Central",
+    "GR-I": "Região Attica",
+    "GR-J": "Região de Peloponnes",
+    "GR-K": "Egeu Setentrional",
+    "GR-L": "Egeu Meridional",
+    "GR-M": "Creta"
+  }
+}

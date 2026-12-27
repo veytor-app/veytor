@@ -1,0 +1,14 @@
+{
+  "source": "https://github.com/unicode-org/cldr/tree/release-49-1/common/subdivisions",
+  "version": "Unicode CLDR 49.1",
+  "license": "Unicode-3.0 (https://www.unicode.org/license.txt)",
+  "copyright": "Copyright © 1991-2026 Unicode, Inc.",
+  "names": {
+    "CY-01": "Nicósia",
+    "CY-02": "Limassol",
+    "CY-03": "Larnaca",
+    "CY-04": "Famagusta",
+    "CY-05": "Pafos",
+    "CY-06": "Kyrenia"
+  }
+}

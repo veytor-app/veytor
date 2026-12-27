@@ -1,0 +1,24 @@
+{
+  "source": "https://github.com/unicode-org/cldr/tree/release-49-1/common/subdivisions",
+  "version": "Unicode CLDR 49.1",
+  "license": "Unicode-3.0 (https://www.unicode.org/license.txt)",
+  "copyright": "Copyright © 1991-2026 Unicode, Inc.",
+  "names": {
+    "PL-02": "Voivodia da Baixa Silésia",
+    "PL-04": "Voivodia da Cujávia-Pomerânia",
+    "PL-06": "Voivodia de Lublin",
+    "PL-08": "Voivodia da Lubúsquia",
+    "PL-10": "Voivodia de Łódź",
+    "PL-12": "Voivodia da Pequena Polónia",
+    "PL-14": "Voivodia da Mazóvia",
+    "PL-16": "Voivodia de Opole",
+    "PL-18": "Voivodia da Subcarpácia",
+    "PL-20": "Voivodia da Podláquia",
+    "PL-22": "Voivodia da Pomerânia",
+    "PL-24": "Voivodia da Silésia",
+    "PL-26": "Voivodia de Santa Cruz",
+    "PL-28": "Voivodia da Vármia-Masúria",
+    "PL-30": "Voivodia da Grande Polônia",
+    "PL-32": "Voivodia da Pomerânia Ocidental"
+  }
+}

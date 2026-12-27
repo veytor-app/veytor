@@ -40,6 +40,7 @@ export async function createOpenJob(
   unit: string,
   title: string,
   criteria: { name: string; weight: number }[] = [{ name: "Engineering", weight: 100 }],
+  subdivision = "US-CO",
 ): Promise<OpenJob> {
   const headers = { Origin: app.monitor.appOrigin };
   const jobs = api(app, `v1/business-units/${unit}/jobs`);
@@ -51,7 +52,7 @@ export async function createOpenJob(
     description: "Build accessible software.",
     contract_type: "full_time",
     location_city: CITY,
-    location_subdivision_code: "US-CO",
+    location_subdivision_code: subdivision,
     salary_min_cents: SALARY.min * 100,
     salary_max_cents: SALARY.max * 100,
     salary_period: "year",
