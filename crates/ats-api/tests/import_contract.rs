@@ -3,7 +3,7 @@
 
 use ats_api::import_contract as contract;
 use ats_api::openapi;
-use ats_core::imports::model;
+use ats_core::imports::{Target, model, reader::FileError};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -82,4 +82,68 @@ fn a_mapping_of_the_contract_reads_as_the_stored_mapping() {
     let stored: model::Mapping =
         serde_json::from_value(serde_json::to_value(wire).unwrap()).unwrap();
     assert_eq!(serde_json::to_value(stored).unwrap(), sent);
+}
+
+/// The values the document lists for `schema` are the values serde writes. A rename that does
+/// not reach the document publishes the Rust names.
+fn publishes(document: &Value, schema: &str, stored: impl IntoIterator<Item = &'static str>) {
+    let published = document["components"]["schemas"][schema]["enum"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{schema} has no enum"));
+    let stored: Vec<Value> = stored.into_iter().map(|name| json!(name)).collect();
+    assert_eq!(published, &stored, "{schema}");
+}
+
+#[test]
+fn published_enums_are_the_values_on_the_wire() {
+    let document: Value = serde_json::from_str(&openapi::to_json()).unwrap();
+    macro_rules! check {
+        ($($wire:ident = $stored:ident,)*) => {$(
+            publishes(
+                &document,
+                stringify!($wire),
+                model::$stored::ALL.iter().map(|value| value.as_str()),
+            );
+        )*};
+    }
+    check! {
+        ImportStatus = BatchStatus,
+        ImportRowAction = RowAction,
+        ImportCommittedAction = CommittedAction,
+        ImportSkipReason = SkipReason,
+        ImportAvailableAction = AvailableAction,
+        ImportDateFormat = DateFormat,
+        ImportMappingCode = MappingCode,
+        ImportCommitCode = CommitCode,
+        ImportRowErrorCode = RowErrorCode,
+        ImportRowWarningCode = RowWarningCode,
+        ImportKey = KeyName,
+    }
+    publishes(
+        &document,
+        "ImportTarget",
+        Target::ALL.iter().map(|target| target.as_str()),
+    );
+    let files = [
+        FileError::Unreadable,
+        FileError::NotAnArray,
+        FileError::DuplicateMember,
+        FileError::JsonMemberLimit,
+        FileError::NoHeader,
+        FileError::TooManyRows,
+        FileError::TooManyColumns,
+        FileError::CellTooLong,
+        FileError::NestedTooDeep,
+    ];
+    publishes(
+        &document,
+        "ImportFailureCode",
+        files
+            .map(FileError::code)
+            .into_iter()
+            .chain(["permission_revoked", "job_failed"]),
+    );
+    publishes(&document, "ImportFormat", ["csv", "json"]);
+    publishes(&document, "ImportEncoding", ["utf-8", "windows-1252"]);
+    publishes(&document, "ImportDelimiter", [",", ";", "\t", "|"]);
 }

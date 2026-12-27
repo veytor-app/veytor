@@ -97,6 +97,8 @@ names! {
         UnknownJob => "mapping.unknown_job",
         UnknownStage => "mapping.unknown_stage",
         StageNotActive => "mapping.stage_not_active",
+        ColumnReused => "mapping.column_reused",
+        UnknownColumn => "mapping.unknown_column",
     }
     /// Why a commit request is refused (§7.6).
     CommitCode {
@@ -249,11 +251,16 @@ pub struct RowValues {
     pub tax_id: Option<RowTaxId>,
 }
 
-/// A key of the row that another candidate holds.
+/// A key of the row that another candidate, or an earlier line of the file, holds. Exactly one
+/// of `candidate_id` and `holder_line` is set.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyConflict {
     pub key: KeyName,
-    pub candidate_id: CandidateId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_id: Option<CandidateId>,
+    /// The earlier line of the file, whose candidate has no ID yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holder_line: Option<u64>,
 }
 
 names! {
@@ -284,9 +291,12 @@ pub struct RowError {
     pub field: Option<Target>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conflicts: Vec<KeyConflict>,
-    /// The holder of `candidate.phone_match_unconfirmed`.
+    /// The holder of `candidate.phone_match_unconfirmed`. At most one of this and
+    /// `holder_line` is set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub candidate_id: Option<CandidateId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holder_line: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -322,7 +332,7 @@ impl RowPlan {
                 error
                     .conflicts
                     .iter()
-                    .map(|conflict| conflict.candidate_id)
+                    .filter_map(|conflict| conflict.candidate_id)
                     .chain(error.candidate_id)
             })
             .chain(self.target_candidate_id)
@@ -413,6 +423,53 @@ mod tests {
     }
 
     #[test]
+    fn both_holders_survive_the_stored_json() {
+        let id = CandidateId::new();
+        for (candidate_id, holder_line) in [(Some(id), None), (None, Some(2))] {
+            let error = RowError {
+                code: RowErrorCode::KeyHeld,
+                field: None,
+                conflicts: vec![KeyConflict {
+                    key: KeyName::Email,
+                    candidate_id,
+                    holder_line,
+                }],
+                candidate_id,
+                holder_line,
+            };
+            let stored = serde_json::to_string(&error).unwrap();
+            assert!(!stored.contains("null"), "{stored}");
+            assert_eq!(serde_json::from_str::<RowError>(&stored).unwrap(), error);
+        }
+    }
+
+    #[test]
+    fn a_plan_with_only_a_holder_line_names_no_candidate() {
+        let plan = RowPlan {
+            line: 3,
+            values: RowValues::default(),
+            action: RowAction::Error,
+            skip_reason: None,
+            errors: vec![RowError {
+                code: RowErrorCode::KeyHeld,
+                field: None,
+                conflicts: vec![KeyConflict {
+                    key: KeyName::Email,
+                    candidate_id: None,
+                    holder_line: Some(2),
+                }],
+                candidate_id: None,
+                holder_line: Some(2),
+            }],
+            warnings: Vec::new(),
+            matched_on: Vec::new(),
+            target_candidate_id: None,
+            target_line: None,
+        };
+        assert!(plan.candidate_ids().is_empty());
+    }
+
+    #[test]
     fn a_plan_names_each_candidate_once() {
         let id = CandidateId::new();
         let plan = RowPlan {
@@ -426,14 +483,17 @@ mod tests {
                 conflicts: vec![
                     KeyConflict {
                         key: KeyName::Email,
-                        candidate_id: id,
+                        candidate_id: Some(id),
+                        holder_line: None,
                     },
                     KeyConflict {
                         key: KeyName::Phone,
-                        candidate_id: id,
+                        candidate_id: Some(id),
+                        holder_line: None,
                     },
                 ],
                 candidate_id: None,
+                holder_line: None,
             }],
             warnings: Vec::new(),
             matched_on: Vec::new(),

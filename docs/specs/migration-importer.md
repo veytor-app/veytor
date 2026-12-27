@@ -118,7 +118,7 @@ Binary content, including a NUL byte in the first 8 KiB or a known binary signat
 
 The mapping is `{ format?, encoding?, delimiter?, fields, defaults, values }`:
 
-- **`fields`**: target → column index. Targets: `full_name`, `first_name`, `last_name`, `email`, `phone`, `country_code`, `locale`, `tax_id`, `linkedin_url`, `last_activity_on`, `job`, `stage`. Each target at most once; each column at most once. Rules (`422 validation-failed`, one `errors` entry per problem):
+- **`fields`**: target → column index. Targets: `full_name`, `first_name`, `last_name`, `email`, `phone`, `country_code`, `locale`, `tax_id`, `linkedin_url`, `last_activity_on`, `job`, `stage`. Each target at most once; each column at most once (`mapping.column_reused`), and only a column the file has (`mapping.unknown_column`). A wrong default country is `country_code.unknown` and a wrong default locale `locale.unsupported`. Rules (`422 validation-failed`, one `errors` entry per problem):
   - at least one identity key is mapped: `email`, `phone`, `tax_id`, or `linkedin_url` (`mapping.identity_key_required`); none of them is required on its own, so a file without an email column imports;
   - `full_name`, or at least one of `first_name` and `last_name` (joined with one space), is required, never both forms (`mapping.name_required`, `mapping.name_conflict`);
   - `stage` requires `job` (`mapping.stage_without_job`);
@@ -156,8 +156,8 @@ A row with an error from its applicable validation steps is an `error` row and i
 3. **Retention.** When `last_activity_on` is present, the row's last activity is the start of that date in the unit's time zone (the import time, if the date is today). The retention period is the one the candidate would have: the existing `retention_days_for` and `retention_until` functions, for the unit and the row's `country_code` (for a row that joins a candidate, that candidate's country). If that date plus the period is not in the future, the row is refused with `last_activity_on.past_retention`. Without a date, the last activity is the import time.
 4. **Destination errors** of §6.3 refuse the row.
 5. **No holder:** `create`.
-6. **Two or more holders:** `error` `candidate.key_held`, with `conflicts: [ { key, candidate_id } ]` for every colliding key, as `409 candidate-key-held` answers a staff write. Candidates are never merged.
-7. **One holder, phone only:** when the only held key is the phone, `error` `candidate.phone_match_unconfirmed`, with the holder's ID.
+6. **Two or more holders:** `error` `candidate.key_held`, with `conflicts` of `{ key, candidate_id }`, or `{ key, holder_line }` when an earlier line of the file holds the key, for every colliding key, as `409 candidate-key-held` answers a staff write. Candidates are never merged.
+7. **One holder, phone only:** when the only held key is the phone, `error` `candidate.phone_match_unconfirmed`, with the holder's ID or line.
 8. **One holder, with a held email, tax ID or LinkedIn URL:** the row joins that candidate. It adds each key the candidate lacks and an application, and changes nothing stored. A row value that differs from a stored name, key, country or locale is not written and gives a warning (`full_name_differs`, `email_differs`, `phone_differs`, `tax_id_differs`, `linkedin_url_differs`, `country_code_differs`, `locale_differs`). Action: `merge` when it adds a key or an application, otherwise `skip` (`already_imported` when the application for the named job exists, `no_change` when the row names no job).
 
 **Applications.** With a job, the row creates an application in the mapped stage, unless the candidate already has an application for that job (also one created by an earlier row). Then no application is written, and a different current stage gives the warning `stage_differs`.
@@ -168,7 +168,7 @@ A row with an error from its applicable validation steps is an `error` row and i
 
 ### 6.5 Warnings and errors shown to staff
 
-Each error and warning code, including `row.preview_changed` (§7.7), has an `en-US` and a `pt-BR` message in the locale bundles that says what to do. The API returns codes, the field and candidate IDs, never compared values.
+Each error and warning code, including `row.preview_changed` (§7.7), has an `en-US` and a `pt-BR` message in the locale bundles that says what to do. The API returns codes, the field, candidate IDs and line numbers, never compared values.
 
 ## 7. Contracts
 
