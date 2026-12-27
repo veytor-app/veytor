@@ -577,6 +577,34 @@ proptest! {
     }
 }
 
+#[test]
+fn a_record_names_the_line_it_starts_on() {
+    let lines = |bytes: &[u8]| {
+        let (_, records) = load(bytes).unwrap();
+        records.iter().map(|record| record.line).collect::<Vec<_>>()
+    };
+    // A quoted value that spans two lines, a blank line, and CRLF endings.
+    assert_eq!(lines(b"a,b\n1,\"x\ny\"\n2,z\n\n3,w\n"), [2, 4, 6]);
+    assert_eq!(lines(b"a,b\r\n1,\"x\r\ny\"\r\n\r\n2,z\r\n"), [2, 5]);
+    assert_eq!(lines(b"a,b\r1,x\r\r2,z"), [2, 4]);
+    // The same lines when the source gives one byte at a time.
+    let source = BufReader::with_capacity(1, &b"a,b\r\n1,\"x\r\ny\"\r\n\r\n2,z\r\n"[..]);
+    let dialect = Dialect {
+        format: Format::Csv,
+        delimiter: Some(Delimiter::Comma),
+        encoding: Some(Encoding::Utf8),
+    };
+    let mut seen = Vec::new();
+    read(source, dialect, |record| seen.push(record.line)).unwrap();
+    assert_eq!(seen, [2, 5]);
+    let (_, records) = load_json(
+        br#"[{"a":1},
+        {"a":2}]"#,
+    )
+    .unwrap();
+    assert_eq!(records.iter().map(|r| r.line).collect::<Vec<_>>(), [1, 2]);
+}
+
 /// Reads with a buffer of `capacity` bytes, so that a mark can arrive split.
 fn load_split(bytes: &[u8], capacity: usize) -> (Dialect, Table) {
     let source = || BufReader::with_capacity(capacity, bytes);
