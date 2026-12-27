@@ -34,7 +34,7 @@ function DialogContent({ className, children, ...props }: React.ComponentProps<t
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
-          "bg-popover text-popover-foreground data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 fixed top-[20%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] shadow-overlay rounded-2xl border transition-none duration-200 sm:max-w-lg",
+          "bg-popover text-popover-foreground data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 fixed top-[12%] left-[50%] z-50 grid max-h-[calc(88dvh-1rem)] w-full max-w-[calc(100%-2rem)] overflow-y-auto translate-x-[-50%] shadow-overlay rounded-2xl border transition-none duration-200 sm:max-w-lg",
           className,
         )}
         {...props}

@@ -35,7 +35,7 @@ export function OpenJobs({ rows, readsApplications }: { rows: JobFlow[]; readsAp
           const total = stages?.reduce((sum, { count }) => sum + count, 0);
           const link = {
             className:
-              "group hover:bg-muted focus-visible:ring-ring/50 grid gap-x-6 gap-y-2 rounded-xl px-4 py-4 outline-hidden transition-colors focus-visible:ring-[3px] sm:grid-cols-[minmax(0,1fr)_minmax(0,14rem)] sm:items-center",
+              "group hover:bg-muted focus-visible:ring-ring grid gap-x-6 gap-y-2 rounded-xl px-4 py-4 outline-hidden transition-colors focus-visible:ring-[3px] sm:grid-cols-[minmax(0,1fr)_minmax(0,14rem)] sm:items-center",
             "data-testid": `overview-job-${job.id}`,
           };
           const content = (

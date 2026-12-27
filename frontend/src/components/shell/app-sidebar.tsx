@@ -13,6 +13,7 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  useSidebar,
 } from "@/components/ui/sidebar";
 
 import { BusinessUnitSwitcher } from "./business-unit-switcher";
@@ -28,11 +29,18 @@ function NavLink({ item }: { item: NavItem }) {
   const { t } = useTranslation();
   const label = t(item.labelKey);
   const Icon = item.icon;
+  const { setOpenMobile } = useSidebar();
 
   return (
     <SidebarMenuItem>
       <SidebarMenuButton asChild tooltip={label} className={NAV_LINK_CLASSES}>
-        <Link to={item.to} activeOptions={{ exact: item.to === "/" }} data-testid={item.testId}>
+        <Link
+          to={item.to}
+          activeOptions={{ exact: item.to === "/" }}
+          // On a phone the menu covers the page it opens.
+          onClick={() => setOpenMobile(false)}
+          data-testid={item.testId}
+        >
           <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
           <span className="truncate group-data-[collapsible=icon]:sr-only">{label}</span>
         </Link>
@@ -84,7 +92,7 @@ export function AppSidebar() {
         </Link>
         <BusinessUnitSwitcher />
       </SidebarHeader>
-      <SidebarContent className="scrollbar-none gap-1 overflow-x-hidden pt-5 pb-5">
+      <SidebarContent className="scrollbar-none gap-1 overflow-x-hidden pt-5 pb-5" data-testid="sidebar-content">
         {sections.map(({ id, labelKey, items }) => (
           <SidebarGroup key={id} className="py-1 pr-0 pl-5 max-md:pr-5">
             {labelKey ? (

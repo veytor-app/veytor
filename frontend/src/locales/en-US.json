@@ -295,6 +295,8 @@
       "description": "Type the name of a page or of an open job, then press Enter to open it.",
       "placeholder": "Search pages and open jobs…",
       "empty": "Nothing matches your search.",
+      "loading": "Reading the open jobs…",
+      "failed": "No page matches, and the open jobs could not be read.",
       "resultsLabel": "Pages and open jobs",
       "openJobs": "Open jobs"
     },

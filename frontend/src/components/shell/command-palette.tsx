@@ -141,7 +141,15 @@ export function CommandPalette() {
           <Command loop label={t("shell.commandPalette.title")}>
             <CommandInput placeholder={t("shell.commandPalette.placeholder")} data-testid="command-palette-input" />
             <CommandList label={t("shell.commandPalette.resultsLabel")}>
-              <CommandEmpty data-testid="command-palette-empty">{t("shell.commandPalette.empty")}</CommandEmpty>
+              <CommandEmpty data-testid="command-palette-empty">
+                {t(
+                  openJobs.isLoading
+                    ? "shell.commandPalette.loading"
+                    : openJobs.isError
+                      ? "shell.commandPalette.failed"
+                      : "shell.commandPalette.empty",
+                )}
+              </CommandEmpty>
               <CommandGroup heading={workspaceGroup}>
                 {WORKSPACE_NAV.filter(canOpen).map((item) => (
                   <PaletteItem key={item.testId} item={item} group={workspaceGroup} onSelect={go} />

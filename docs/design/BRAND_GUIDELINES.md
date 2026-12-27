@@ -58,7 +58,7 @@ Cobalt frames the app and says "act here". Paper and ink do the reading. Ember s
 - Controls are large: a button or field is 44 px high, 40 px in a toolbar, never under 32 px.
 - The app is a sheet of paper on a cobalt frame, and **the open item of the menu is a piece of that sheet**: it has the page's colour and flows into the page through two inverted corners. This is the overlap again, and no other element uses the shape.
 - Cards have a 1 px border and the soft `shadow-card`; menus, dialogs, and drawers float on `shadow-overlay`. There are no other shadows.
-- Motion explains: the ribbons meet, the flow grows from its start. It runs once, takes under a second, and stops for people who ask for reduced motion.
+- Motion explains: the ribbons meet, the flow grows from its start. It runs once, takes at most a second and a half, and stops for people who ask for reduced motion.
 
 ## 6. Writing in the Identity
 - Lead with what the reader gets, then how it works. A headline is a short sentence with a full stop, like the tagline.

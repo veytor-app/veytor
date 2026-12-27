@@ -148,7 +148,7 @@ test.describe("App shell", () => {
     expect(app.monitor.consoleErrors).toEqual([]);
   });
 
-  test("the sidebar collapses to 56px, expands to 240px, and remembers its state", async ({ app, page }) => {
+  test("the sidebar collapses, expands, and remembers its state", async ({ app, page }) => {
     await app.open("/");
     const toggle = page.getByTestId("sidebar-toggle");
     await expect(toggle).toHaveAccessibleName(app.t("shell.toggleSidebar"));

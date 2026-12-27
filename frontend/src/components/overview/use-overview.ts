@@ -65,6 +65,8 @@ export function useAttention(unit: string) {
   const privacy = useQuery({ ...privacyRegisterQueryOptions(), enabled: may.privacy });
 
   const requests = privacy.data?.items.filter(({ status }) => !CLOSED_PRIVACY_STATUSES.has(status)) ?? [];
+  // A scheduled erasure runs by itself, so it waits for nobody unless it is late.
+  const waiting = requests.filter(({ status, overdue }) => status !== "scheduled" && !overdue).length;
   const overdue = requests.filter((request) => request.overdue).length;
   const items: AttentionItem[] = [
     { key: "privacyOverdue", count: overdue, more: false },
@@ -79,7 +81,7 @@ export function useAttention(unit: string) {
       more: offers.hasNextPage,
     },
     { key: "jobs", count: jobs.data?.items.length ?? 0, more: false },
-    { key: "privacy", count: requests.length - overdue, more: false },
+    { key: "privacy", count: waiting, more: false },
   ];
   // A disabled query stays pending without fetching: only one that reads holds the list back.
   const queries = [scorecards, offers, jobs, privacy];

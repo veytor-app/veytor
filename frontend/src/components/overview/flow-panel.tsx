@@ -55,20 +55,23 @@ export function FlowPanel({ flow, capped, pending, failed, onRetry }: FlowPanelP
             <div className="bg-sidebar-accent h-44 animate-pulse rounded-xl" />
           </div>
         ) : (
-          <div className="flex flex-col gap-5">
+          <div className="@container flex flex-col gap-5">
             <dl
-              className="grid grid-cols-2 gap-y-4 sm:grid-flow-col sm:auto-cols-fr sm:grid-cols-none"
+              className="grid grid-cols-2 gap-x-3 gap-y-4 @2xl:grid-flow-col @2xl:auto-cols-fr @2xl:grid-cols-none"
               data-testid="overview-flow-stages"
             >
               {flow.map(({ key, count, tone }) => (
                 <div key={key} data-testid={`overview-flow-${key}`} className="flex min-w-0 flex-col-reverse gap-1">
-                  <dt className="text-ink-muted flex items-center gap-2 text-sm">
+                  <dt className="text-ink-muted flex items-baseline gap-2 text-sm">
                     <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ background: tone }} />
-                    <span className="truncate">
+                    <span className="min-w-0 break-words">
                       {key === "other" ? t("overview.flow.other") : t(`pipeline.stages.${key}`)}
                     </span>
                   </dt>
-                  <dd className="font-display text-5xl font-bold tracking-tight tabular-nums" {...USER_CONTENT}>
+                  <dd
+                    className="font-display text-4xl font-bold tracking-tight tabular-nums @3xl:text-5xl"
+                    {...USER_CONTENT}
+                  >
                     {number.format(count)}
                   </dd>
                 </div>
@@ -83,7 +86,7 @@ export function FlowPanel({ flow, capped, pending, failed, onRetry }: FlowPanelP
                 viewBox={`0 0 ${flow.length * RIBBON_STEP} ${RIBBON_HEIGHT}`}
                 preserveAspectRatio="none"
                 aria-hidden="true"
-                className="grow-x hidden h-40 w-full rounded-lg sm:block"
+                className="grow-x hidden h-40 w-full rounded-lg @2xl:block"
               >
                 <defs>
                   <linearGradient id={ribbon}>

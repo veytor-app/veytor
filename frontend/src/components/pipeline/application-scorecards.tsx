@@ -154,7 +154,7 @@ function PanelEditor({
         if (!open && !mutation.isPending) close();
       }}
     >
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto" data-testid="panel-editor-dialog">
+      <DialogContent data-testid="panel-editor-dialog">
         <form
           className="grid gap-4 p-6"
           onSubmit={(event) => {

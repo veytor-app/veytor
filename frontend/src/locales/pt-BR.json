@@ -295,6 +295,8 @@
       "description": "Digite o nome de uma página ou de uma vaga aberta e pressione Enter para abrir.",
       "placeholder": "Buscar páginas e vagas abertas…",
       "empty": "Nada corresponde à sua busca.",
+      "loading": "Lendo as vagas abertas…",
+      "failed": "Nenhuma página corresponde, e não foi possível ler as vagas abertas.",
       "resultsLabel": "Páginas e vagas abertas",
       "openJobs": "Vagas abertas"
     },

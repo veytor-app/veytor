@@ -70,7 +70,7 @@ export function Attention({ unit }: { unit: string }) {
                   <Link
                     {...link}
                     data-testid={`overview-attention-${key}`}
-                    className="hover:bg-muted focus-visible:ring-ring/50 flex items-center gap-4 rounded-xl px-4 py-3 text-base outline-hidden transition-colors focus-visible:ring-[3px]"
+                    className="hover:bg-muted focus-visible:ring-ring flex items-center gap-4 rounded-xl px-4 py-3 text-base outline-hidden transition-colors focus-visible:ring-[3px]"
                   >
                     <span className={cn("flex size-11 shrink-0 items-center justify-center rounded-md", tone)}>
                       <Icon size={18} strokeWidth={1.75} aria-hidden="true" />

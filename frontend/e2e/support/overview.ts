@@ -8,7 +8,7 @@ const OVERVIEW_READS = [
   new RegExp(`^${UNIT}/jobs/[0-9a-f-]{36}/pipeline\\?limit_per_stage=1$`),
   new RegExp(`^${UNIT}/scorecard-requests\\?status=requested&limit=100$`),
   /^v1\/me\/offer-approvals$/,
-  /^v1\/privacy-requests(?:\?.*)?$/,
+  /^v1\/privacy-requests$/,
 ];
 
 /**
