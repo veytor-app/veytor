@@ -6,11 +6,19 @@ use std::sync::Arc;
 
 use ats_api::app::{AppState, AuthConfig, LayerConfig};
 use ats_calendar_mock::{Account, CalendarMock, Fault};
+use ats_core::auth::api_keys::Guard;
+use ats_core::auth::sessions::{self, SessionToken};
 use ats_core::auth::{OrgRole, SessionSettings};
+use ats_core::db::DbError;
 use ats_core::ids::{OrganizationId, UserId};
+use ats_core::privacy::audit::{Actor, CalendarDisconnectedBy};
 use ats_core::scheduling::calendar::OAuthClient;
 use ats_core::scheduling::calendar::adapters::{google, microsoft};
+use ats_core::scheduling::calendar::{CalendarError, Interval, ReconnectReason};
+use ats_core::scheduling::connections::{self, CalendarProviders, ConnectError, Context, Usable};
+use ats_core::scheduling::lock::lock_interviewers;
 use ats_core::secrets::SecretKeys;
+use ats_core::tenancy::{TenantScope, TenantTx};
 use ats_core::testing::insert_user;
 use axum::Router;
 use axum::body::Body;
@@ -34,16 +42,7 @@ fn router_with(
     providers: &[&str],
 ) -> Router {
     mock.set_time(common::start_time());
-    let lookup = |name: &str| match name {
-        "GOOGLE_OAUTH_BASE_URL" | "MICROSOFT_LOGIN_BASE_URL" | "MICROSOFT_GRAPH_BASE_URL" => {
-            Some(mock.url().to_owned())
-        }
-        "GOOGLE_OAUTH_CLIENT_ID" | "MICROSOFT_OAUTH_CLIENT_ID" => Some("client".to_owned()),
-        "GOOGLE_OAUTH_CLIENT_SECRET" | "MICROSOFT_OAUTH_CLIENT_SECRET" => {
-            Some(ats_calendar_mock::CLIENT_SECRET.to_owned())
-        }
-        _ => None,
-    };
+    let lookup = lookup(mock);
     let mut state = AppState::new(app.pool.clone(), ats_core::testing::digest_keys())
         .with_clock(app.clock.clone())
         .with_auth(AuthConfig {
@@ -53,8 +52,8 @@ fn router_with(
         });
     for provider in providers {
         let settings = match *provider {
-            "google" => google::settings(lookup),
-            _ => microsoft::settings(lookup),
+            "google" => google::settings(&lookup),
+            _ => microsoft::settings(&lookup),
         }
         .expect("settings")
         .expect("configured");
@@ -63,6 +62,21 @@ fn router_with(
     }
     state.secrets = secrets;
     ats_api::app::router(state, LayerConfig::default())
+}
+
+/// The provider settings that point at `mock`.
+fn lookup(mock: &CalendarMock) -> impl Fn(&str) -> Option<String> + use<> {
+    let url = mock.url().to_owned();
+    move |name| match name {
+        "GOOGLE_OAUTH_BASE_URL" | "MICROSOFT_LOGIN_BASE_URL" | "MICROSOFT_GRAPH_BASE_URL" => {
+            Some(url.clone())
+        }
+        "GOOGLE_OAUTH_CLIENT_ID" | "MICROSOFT_OAUTH_CLIENT_ID" => Some("client".to_owned()),
+        "GOOGLE_OAUTH_CLIENT_SECRET" | "MICROSOFT_OAUTH_CLIENT_SECRET" => {
+            Some(ats_calendar_mock::CLIENT_SECRET.to_owned())
+        }
+        _ => None,
+    }
 }
 
 async fn owner(app: &AuthApp) -> String {
@@ -563,4 +577,238 @@ async fn a_reconnect_keeps_the_row_only_for_the_same_account() {
     assert_eq!(second["account_email"], "second@mock.test");
     let audit = calendar_audit(&f.app).await;
     assert!(audit.contains(&"scheduling.calendar_disconnected reconnect".to_owned()));
+}
+
+/// What a later slice does around a provider call: reads the credential, calls, records.
+struct Caller {
+    scope: TenantScope,
+    providers: CalendarProviders,
+    keys: Arc<SecretKeys>,
+}
+
+impl Caller {
+    async fn new(f: &Fixture) -> Self {
+        let token = SessionToken::from_cookie_value(&f.session).expect("a token");
+        let (session, _) = sessions::resolve(&f.app.pool, &token, common::start_time())
+            .await
+            .expect("resolve")
+            .expect("a live session");
+        let mut providers = CalendarProviders::default();
+        for settings in [
+            google::settings(&lookup(&f.mock)),
+            microsoft::settings(&lookup(&f.mock)),
+        ] {
+            let settings = settings.expect("settings").expect("configured");
+            let client = OAuthClient::new(settings, f.app.clock.clone()).expect("client");
+            providers.insert(Arc::new(client));
+        }
+        Self {
+            scope: session.scope().clone(),
+            providers,
+            keys: test_secret_keys(),
+        }
+    }
+
+    fn context<'a>(&'a self, f: &'a Fixture) -> Context<'a> {
+        Context {
+            pool: &f.app.pool,
+            providers: &self.providers,
+            keys: &self.keys,
+            guard: Guard {
+                clock: f.app.clock.as_ref(),
+                lock_timeout: std::time::Duration::from_millis(300),
+            },
+            trace_id: None,
+        }
+    }
+
+    async fn usable(&self, f: &Fixture) -> Option<Usable> {
+        let mut tx = TenantTx::begin(&f.app.pool, &self.scope)
+            .await
+            .expect("begin");
+        connections::usable(&mut tx, &self.keys, f.owner)
+            .await
+            .expect("read")
+    }
+
+    /// One call that refreshes the token, and what it answers.
+    async fn call(&self, used: &Usable) -> Option<CalendarError> {
+        let window = Interval {
+            start: common::start_time(),
+            end: common::start_time() + jiff::SignedDuration::from_hours(1),
+        };
+        self.providers
+            .get(used.provider)
+            .expect("configured")
+            .free_busy(&used.credential, window)
+            .await
+            .err()
+    }
+}
+
+#[tokio::test]
+async fn a_refused_token_asks_for_a_reconnect_unless_one_happened_meanwhile() {
+    let f = fixture().await;
+    assert_eq!(connect(&f.router, &f.session, "google").await, "connected");
+    let caller = Caller::new(&f).await;
+
+    f.mock.revoke("interviewer@mock.test");
+    let late = caller.usable(&f).await.expect("active");
+    let refused = caller.call(&late).await;
+    assert_eq!(
+        refused,
+        Some(CalendarError::NeedsReconnect {
+            reason: ReconnectReason::TokenRevoked
+        })
+    );
+    connections::record_call(caller.context(&f), &caller.scope, &late, refused)
+        .await
+        .expect("record");
+    let shown = connection(&f.router, &f.session).await;
+    assert_eq!(shown["status"], "needs_reconnect");
+    assert_eq!(shown["status_reason"], "token_revoked");
+    assert!(caller.usable(&f).await.is_none());
+    assert!(
+        calendar_audit(&f.app)
+            .await
+            .contains(&"scheduling.calendar_needs_reconnect ".to_owned())
+    );
+
+    // The same refusal arriving after a reconnect changes nothing.
+    assert_eq!(connect(&f.router, &f.session, "google").await, "connected");
+    connections::record_call(caller.context(&f), &caller.scope, &late, refused)
+        .await
+        .expect("record");
+    assert_eq!(connection(&f.router, &f.session).await["status"], "active");
+}
+
+#[tokio::test]
+async fn a_connection_write_waits_for_the_interviewer_lock() {
+    let f = fixture().await;
+    assert_eq!(connect(&f.router, &f.session, "google").await, "connected");
+    let caller = Caller::new(&f).await;
+    let mut holder = TenantTx::begin(&f.app.pool, &caller.scope)
+        .await
+        .expect("begin");
+    lock_interviewers(&mut holder, &[f.owner])
+        .await
+        .expect("lock");
+
+    let refused = connections::disconnect(
+        caller.context(&f),
+        &caller.scope,
+        f.owner,
+        Actor::User(f.owner),
+        CalendarDisconnectedBy::User,
+    )
+    .await;
+
+    assert!(
+        matches!(refused, Err(ConnectError::Db(DbError::LockTimeout))),
+        "{refused:?}"
+    );
+    holder.rollback().await.expect("rollback");
+    assert_eq!(connections_stored(&f.app).await, 1);
+}
+
+#[tokio::test]
+async fn no_token_code_or_verifier_reaches_a_log_an_answer_or_another_column() {
+    let logs = common::CapturedLogs::default();
+    let _guard = logs.install();
+    let f = fixture().await;
+    let pending = begin(&f.router, &f.session, "google").await;
+    let code = pending
+        .callback
+        .split_once("code=")
+        .and_then(|(_, rest)| rest.split('&').next())
+        .expect("a code")
+        .to_owned();
+    assert_eq!(
+        finish(&f.router, Some(&f.session), &pending).await,
+        "connected"
+    );
+    let caller = Caller::new(&f).await;
+    let used = caller.usable(&f).await.expect("active");
+    let token = used.credential.refresh_token.expose().clone();
+    let answer = call(&f.router, "GET", CONNECTION, &f.session, None).await;
+    call(&f.router, "DELETE", CONNECTION, &f.session, None).await;
+
+    let logged = logs.contents();
+    assert!(!logged.is_empty(), "the capture works");
+    let stored = system_rows(
+        &f.app,
+        "SELECT row_to_json(r)::text FROM calendar_oauth_requests r
+         UNION ALL SELECT row_to_json(a)::text FROM audit_logs a",
+    )
+    .await
+    .join("\n");
+    for secret in [&code, &token] {
+        assert!(!logged.contains(secret.as_str()), "in a log line");
+        assert!(!stored.contains(secret.as_str()), "in a row");
+        assert!(!answer.text.contains(secret.as_str()), "in an answer");
+    }
+}
+
+#[tokio::test]
+async fn a_rotated_token_is_stored_without_a_new_revision() {
+    let f = fixture().await;
+    assert_eq!(
+        connect(&f.router, &f.session, "microsoft").await,
+        "connected"
+    );
+    let caller = Caller::new(&f).await;
+    let used = caller.usable(&f).await.expect("active");
+    let answer = caller.call(&used).await;
+    connections::record_call(caller.context(&f), &caller.scope, &used, answer)
+        .await
+        .expect("record");
+
+    let after = caller.usable(&f).await.expect("active");
+    assert_eq!(after.revision, used.revision);
+    assert_eq!(
+        after.credential.token_version,
+        used.credential.token_version + 1
+    );
+    assert_ne!(
+        after.credential.refresh_token.expose(),
+        used.credential.refresh_token.expose()
+    );
+}
+
+#[tokio::test]
+async fn a_token_copied_to_another_organizations_row_does_not_decrypt() {
+    let f = fixture().await;
+    assert_eq!(connect(&f.router, &f.session, "google").await, "connected");
+    let other = f
+        .app
+        .bootstrap(
+            "globex",
+            "owner@globex.test",
+            "correct horse battery staple",
+        )
+        .await;
+    system_execute(
+        &f.app,
+        &format!(
+            "INSERT INTO calendar_connections
+                 (id, organization_id, user_id, provider, provider_account_id, account_email,
+                  refresh_token, granted_scopes, status, revision, token_version, created_at,
+                  updated_at)
+             SELECT gen_random_uuid(), '{}', '{}', provider, provider_account_id, account_email,
+                    refresh_token, granted_scopes, status, revision, token_version, created_at,
+                    updated_at
+             FROM calendar_connections",
+            other.organization_id, other.owner_id
+        ),
+    )
+    .await;
+    let theirs = Fixture {
+        organization: other.organization_id,
+        owner: other.owner_id,
+        session: session_for(&f.app.pool, other.organization_id, other.owner_id).await,
+        ..f
+    };
+    let caller = Caller::new(&theirs).await;
+
+    assert!(caller.usable(&theirs).await.is_none());
 }
