@@ -61,8 +61,8 @@ export function BoardFilters({
   return (
     <search data-testid="pipeline-filters" className="mb-4 flex flex-wrap items-end gap-2">
       {canSearch && (
-        <div className="grid min-w-0 flex-1 basis-64 gap-1">
-          <Label htmlFor="pipeline-search" className="text-muted-foreground text-xs">
+        <div className="grid min-w-0 flex-1 basis-64 gap-1.5">
+          <Label htmlFor="pipeline-search" className="text-muted-foreground text-xs leading-4 font-medium">
             {t("pipeline.search.label")}
           </Label>
           <div className="relative">
@@ -70,14 +70,14 @@ export function BoardFilters({
               size={16}
               strokeWidth={1.75}
               aria-hidden
-              className="text-muted-foreground pointer-events-none absolute start-2.5 top-2.5"
+              className="text-muted-foreground pointer-events-none absolute start-4 top-3"
             />
             <Input
               id="pipeline-search"
               type="search"
               autoComplete="off"
               maxLength={100}
-              className="ps-8 [&::-webkit-search-cancel-button]:hidden"
+              className="h-10 ps-11 [&::-webkit-search-cancel-button]:hidden"
               value={text}
               placeholder={t("pipeline.search.placeholder")}
               aria-describedby={tooShort ? "pipeline-search-hint" : undefined}
@@ -154,10 +154,10 @@ function FilterSelect({
   options: { value: string; label: string }[];
 }) {
   return (
-    <div className="grid gap-1">
-      <span className="text-muted-foreground text-xs">{label}</span>
+    <div className="grid min-w-0 gap-1.5 max-sm:flex-1 max-sm:basis-[40%]">
+      <span className="text-muted-foreground text-xs font-medium">{label}</span>
       <Select value={value ?? ANY} onValueChange={onChange}>
-        <SelectTrigger size="sm" className="w-48 max-w-full" aria-label={label} data-testid={testId}>
+        <SelectTrigger size="sm" className="w-48 max-w-full max-sm:w-full" aria-label={label} data-testid={testId}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent position="popper">

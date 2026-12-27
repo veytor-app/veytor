@@ -1,6 +1,6 @@
 import { expect, test } from "./support/app-test";
 
-const HEADER_HEIGHT_PX = 52;
+const HEADER_HEIGHT_PX = 80;
 
 test("the app header fits the viewport on desktop, tablet, and mobile", async ({ app, page }, testInfo) => {
   const height = 900;

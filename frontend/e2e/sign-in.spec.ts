@@ -22,6 +22,7 @@ import { type AppDriver, expect, test } from "./support/app-test";
 import { candidatesListRequests } from "./support/candidates";
 import { createActiveUnit } from "./support/career-journey";
 import { jobsListRequests } from "./support/jobs-list";
+import { overviewRequests } from "./support/overview";
 import { endSessionThroughApi } from "./support/session";
 import { REMOTE_TAG } from "./support/target";
 import { OwnerApi } from "./support/team-api";
@@ -173,7 +174,9 @@ test.describe("Sign-in and sign-out", () => {
       const { displayName, organizationName } = await app.ownerNames();
       const trigger = page.getByTestId("user-menu");
       await expect(trigger).toHaveAccessibleName(app.t("shell.userMenu.trigger", { name: displayName }));
-      await app.expectGlobalCriteria("nav.overview", { apiRequests: [monitor.signInUrl()] });
+      await app.expectGlobalCriteria("nav.overview", {
+        apiRequests: [monitor.signInUrl(), ...overviewRequests(monitor)],
+      });
       await trigger.click();
       const menu = page.getByTestId("user-menu-content");
       await expect(menu).toBeVisible();
@@ -182,7 +185,9 @@ test.describe("Sign-in and sign-out", () => {
       await expect(page.getByTestId("user-menu-organization")).toHaveText(organizationName);
       await expect(menu.getByText(app.t("shell.userMenu.organization"))).toBeVisible();
       await expect(page.getByTestId("sign-out")).toHaveText(app.t("shell.userMenu.signOut"));
-      await app.expectGlobalCriteria("nav.overview", { apiRequests: [monitor.signInUrl()] });
+      await app.expectGlobalCriteria("nav.overview", {
+        apiRequests: [monitor.signInUrl(), ...overviewRequests(monitor)],
+      });
       await page.screenshot({ path: testInfo.outputPath(`user-menu-${testInfo.project.name}.png`) });
       await page.keyboard.press("Escape");
       await expect(menu).toBeHidden();
@@ -355,7 +360,7 @@ test.describe("Sign-in and sign-out", () => {
     // `open` signs in first and waits for the app shell, which only shows after the redirect.
     await app.open("/auth/sign-in");
     await expectOverview(app);
-    await app.expectGlobalCriteria("nav.overview");
+    await app.expectGlobalCriteria("nav.overview", { apiRequests: overviewRequests(app.monitor) });
   });
 
   for (const firstResponse of ["session", "candidates"] as const) {

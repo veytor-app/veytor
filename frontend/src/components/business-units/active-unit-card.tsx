@@ -26,11 +26,7 @@ function Detail({ label, testId, value, code }: { label: string; testId: string;
           {value}
         </span>
         {code ? (
-          <span
-            className="text-muted-foreground font-mono text-xs tabular-nums"
-            data-testid={`${testId}-code`}
-            {...USER_CONTENT}
-          >
+          <span className="text-muted-foreground text-xs tabular-nums" data-testid={`${testId}-code`} {...USER_CONTENT}>
             {code}
           </span>
         ) : null}
@@ -48,7 +44,7 @@ export function ActiveUnitCard() {
 
   if (!unit) {
     return (
-      <section data-testid="active-business-unit" className="bg-card rounded-md border p-4">
+      <section data-testid="active-business-unit" className="bg-card shadow-card rounded-xl border p-5">
         <p data-testid="active-business-unit-none" className="text-muted-foreground text-sm">
           {t("overview.unit.none")}
         </p>
@@ -60,12 +56,12 @@ export function ActiveUnitCard() {
     <section
       data-testid="active-business-unit"
       aria-labelledby="active-business-unit-title"
-      className="bg-card flex flex-col gap-4 rounded-md border p-4"
+      className="bg-card flex flex-col gap-4 shadow-card rounded-xl border p-5"
     >
       <header className="flex items-start gap-3">
         <Building2 size={18} strokeWidth={1.75} aria-hidden="true" className="text-muted-foreground mt-0.5 shrink-0" />
         <div className="flex min-w-0 flex-col gap-1">
-          <h2 id="active-business-unit-title" className="font-display text-card-foreground text-base font-semibold">
+          <h2 id="active-business-unit-title" className="font-display text-card-foreground text-xl font-bold">
             {t("overview.unit.title")}
           </h2>
           <p className="text-muted-foreground text-sm">{t("overview.unit.description")}</p>

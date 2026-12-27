@@ -84,7 +84,7 @@ function RoleMatrixTable({ matrix, whiteLabel }: { matrix: RoleMatrix; whiteLabe
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="bg-card rounded-md border">
+      <div className="bg-card shadow-card rounded-xl border">
         <Table data-testid="roles-matrix">
           <TableHeader>
             <TableRow>

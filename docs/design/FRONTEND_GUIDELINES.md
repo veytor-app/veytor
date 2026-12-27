@@ -12,24 +12,28 @@
 - **Forms & Validation:** `react-hook-form` + `zod`
 - **i18n (Global-First):** `i18next` / `react-i18next` with `en-US` as default fallback and modular locale bundles (`pt-BR`, `es-ES`, `de-DE`, etc.)
 
-## 2. Layout & Surface Discipline (Nordic Precision)
-- **Theme Support:** Full **Dark Mode** (`.dark`, default on marketing/dev portal) and **Light Mode** (`:root`, selectable by recruiter preference in ATS app). NEVER hardcode hex colors in JSX (`bg-[#...]`, `text-white`); ALWAYS use semantic Tailwind tokens (`bg-background`, `text-foreground`, `bg-card`, `border-border`, `text-muted-foreground`, `text-signal`).
-- **1px Structural Borders over Shadows:** Separate panels, sidebars, table headers, and cards with crisp `border` (`1px solid var(--border)`) and generous whitespace rather than heavy elevation shadows.
-- **Radius Discipline:** Keep `--radius: 0.375rem` (`6px`) across buttons, inputs, cards, and badges. Avoid overly bubbly pill buttons (`rounded-full`) except on status dots or compact filter chips.
-- **App Shell Geometry:**
-  - Left `shadcn/ui` collapsible `Sidebar` (`240px` expanded, `56px` collapsed) with `Veytor` mark + workspace/country-pack selector.
-  - Sticky `52px` top header bar with breadcrumb, global `Cmd+K` Command Palette (`shadcn/ui Command`), theme toggle, and locale switcher (`en-US` / `pt-BR`).
-  - Dense main workspace (`max-w-[1440px]`, `p-6`) optimized for keyboard-driven recruiting workflows.
+## 2. Layout & Surface Discipline
+- **Themes:** Light (`:root`) and Dark (`.dark`) are equal. NEVER hardcode colors in JSX (`bg-[#...]`, `text-white`); ALWAYS use semantic Tailwind tokens (`bg-background`, `bg-card`, `border-border`, `text-muted-foreground`, `text-signal-foreground`).
+- **Surfaces:** a card is `bg-card shadow-card rounded-xl border`. Menus, dialogs, and drawers use `shadow-overlay`, from their primitive. `shadow-control` is for buttons and fields. No other shadow exists.
+- **Radius:** `rounded-md` for controls, `rounded-lg` for menus and board cards, `rounded-xl` for cards, `rounded-2xl` for dialogs and large panels. Pills (`rounded-full`) are for statuses and counts.
+- **On ink:** a brand panel is `bg-ink` with an inner element that has the `dark` class, so its content uses the dark tokens in both themes.
+- **App shell:**
+  - The menu (`280px` expanded, `88px` collapsed) is part of the cobalt frame: the mark, the business unit, then the pages in the sections of `NAV_SECTIONS` (the whole picture, hiring, people) and Settings. Items are 48 px high. The open one is a piece of the page (`nav-tab` in `tokens.css`).
+  - The page is a rounded sheet on that frame, with a sticky `80px` header: breadcrumb, `Cmd+K` palette (pages and open jobs), locale switcher, theme toggle, account.
+  - Content is at most `1440px` wide.
+- **One main action per page**, in the page header, as the only filled button there. Everything else is `outline` or `ghost`.
+- **Shared brand parts** (`src/components/brand/`): `PersonAvatar` next to a person's name, `OverlapGlyph` next to a match score, `OverlapArt` on brand panels. All are decorative: the name and the score are always written.
+- **Stages** always take their color from `stageTones` (`src/lib/pipeline/stage-tone.ts`).
 
 ## 3. Core Veytor ATS UI Patterns
 
 ### A. Candidate Pipeline Table (`@tanstack/react-table` + `shadcn/ui`)
-- Columns MUST use `font-mono tabular-nums` for Match Score (`4.5 / 5.0`), applied date, and stage duration.
+- Columns MUST use `tabular-nums` for Match Score (`4.5 / 5.0`), applied date, and stage duration.
 - Support sticky header, column sorting, multi-select bulk actions bar, URL-synced filters (via TanStack Router `validateSearch`), and row virtualization (`@tanstack/react-virtual`) for pipelines > 200 rows.
-- Never truncate candidate names without a tooltip; keep row height compact (`44px–48px`).
+- Never truncate candidate names without a tooltip; keep rows between `44px` and `56px`.
 
 ### B. Explainable Match Score & Clickable Citations (`ATS-018` / `ATS-019`)
-- Display numeric score (`0.0–5.0` in `0.5` steps) alongside a clean horizontal micro-bar in `bg-signal` (never rainbow gauges).
+- Display numeric score (`0.0–5.0` in `0.5` steps) with the overlap glyph, and each component with a horizontal micro-bar in `bg-signal` (never gauges).
 - Split criteria clearly into **Skill Relevance** and **Experience Relevance** using `shadcn/ui Tabs` or `Accordion`.
 - Every evidence badge (`Resume · p.2`, `Interview · 04:12`) MUST be an interactive button that scrolls and highlights the exact span in the side-by-side document/transcript drawer (`shadcn/ui Sheet`).
 
@@ -38,7 +42,7 @@
 - **Hard Product Rule:** Integrity/fraud signals (`PDF metadata`, `Cross-stage mismatch`) MUST render as neutral/amber review callouts with a mandatory human review action (`Mark Reviewed` / `Dismiss with Note`). NEVER render an "Auto-Reject" button.
 
 ### D. Country Compliance Pack Indicators
-- Display active jurisdiction cleanly using subtle outlined badges (`US · FCRA`, `EU · GDPR`, `BR · LGPD`) with `font-mono text-xs` — no giant cartoon flags.
+- Display active jurisdiction cleanly using subtle outlined badges (`US · FCRA`, `EU · GDPR`, `BR · LGPD`) in `text-xs`, without flags.
 
 ## 4. Accessibility, i18n & Verification Contract
 - **No hardcoded user-facing strings:** Every label, button, toast, and empty state MUST go through `t('namespace.key')` with complete entries in `locales/en-US.json` and `locales/pt-BR.json`.

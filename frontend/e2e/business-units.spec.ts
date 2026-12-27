@@ -10,6 +10,7 @@ import type { Locator, Page, Route } from "@playwright/test";
 import { STORAGE_KEYS } from "../src/lib/preferences";
 import { type AppDriver, expect, test } from "./support/app-test";
 import { createActiveUnit, createOpenJob } from "./support/career-journey";
+import { overviewRequests } from "./support/overview";
 import { OwnerApi } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 
@@ -279,7 +280,7 @@ test.describe("Business units", () => {
     );
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("business-unit-menu")).toBeHidden();
-    await app.expectGlobalCriteria("nav.overview", { apiRequests: calls.list });
+    await app.expectGlobalCriteria("nav.overview", { apiRequests: [...calls.list, ...overviewRequests(app.monitor)] });
     await screenshot(page, `overview-br-unit-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
 
     await switchTo(app, usId);

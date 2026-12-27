@@ -2,16 +2,17 @@ import { type KeyboardEvent, useState } from "react";
 
 import { useTranslation } from "react-i18next";
 
+import { OverlapGlyph } from "@/components/brand/overlap-glyph";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { FitSummary } from "@/lib/matching-fit";
 import { cn } from "@/lib/utils";
 
-/** Signal Teal marks a high match only (`BRAND_GUIDELINES.md` §3); the rest stays neutral. */
+/** Signal Jade marks a high match only (`BRAND_GUIDELINES.md` §3); the rest stays neutral. */
 const TIER_CLASSES = {
   high: "bg-signal-subtle text-signal-foreground border-transparent",
-  medium: "border-border text-foreground",
-  low: "border-border text-muted-foreground",
+  medium: "border-border bg-card text-foreground",
+  low: "border-border bg-card text-muted-foreground",
 } as const;
 
 export function useScoreText() {
@@ -44,11 +45,12 @@ export function FitBadge({
     return (
       <Badge
         variant="outline"
-        className={cn("font-mono tabular-nums", TIER_CLASSES[fit.tier], className)}
+        className={cn("ps-1.5 font-semibold tabular-nums", TIER_CLASSES[fit.tier], className)}
         data-testid={testId}
         data-status={fit.status}
         data-tier={fit.tier}
       >
+        <OverlapGlyph score={fit.score_100 ?? Number(fit.score) * 20} />
         <span className="sr-only">{t(`jobs.matching.tiers.${fit.tier}`)}: </span>
         {scoreText(fit.score)}
       </Badge>
@@ -97,8 +99,8 @@ export function FitBadge({
 /** The horizontal micro-bar of a value from 0 to 1000 (`FRONTEND_GUIDELINES.md` §B). */
 export function MicroBar({ perMille }: { perMille: number }) {
   return (
-    <span aria-hidden="true" className="bg-muted block h-1 w-full overflow-hidden rounded-full">
-      <span className="bg-signal block h-full" style={{ width: `${perMille / 10}%` }} />
+    <span aria-hidden="true" className="bg-muted block h-1.5 w-full overflow-hidden rounded-full">
+      <span className="bg-signal grow-x block h-full rounded-full" style={{ width: `${perMille / 10}%` }} />
     </span>
   );
 }

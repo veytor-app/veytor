@@ -43,7 +43,7 @@ function UnitReferrals({ unitId }: { unitId: string }) {
         <EmptyState icon={Share2} title={t("referrals.empty.title")} description={t("referrals.empty.description")} />
       ) : null}
       {items.length > 0 ? (
-        <div className="bg-card rounded-md border">
+        <div className="bg-card shadow-card rounded-xl border">
           <Table data-testid="referrals-table">
             <TableHeader>
               <TableRow>
@@ -63,11 +63,7 @@ function UnitReferrals({ unitId }: { unitId: string }) {
                       <JobStatusBadge status={link.job.status} testId="referral-job-status" />
                     </span>
                   </TableCell>
-                  <TableCell
-                    className="text-right font-mono tabular-nums"
-                    data-testid="referral-applications"
-                    {...USER_CONTENT}
-                  >
+                  <TableCell className="text-right tabular-nums" data-testid="referral-applications" {...USER_CONTENT}>
                     {link.applications}
                   </TableCell>
                   <TableCell>

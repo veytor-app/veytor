@@ -13,8 +13,8 @@ function SettingsLayout() {
     <div
       className={
         builder
-          ? "grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[200px_minmax(0,1fr)]"
-          : "grid grid-cols-[minmax(0,1fr)] gap-6 md:grid-cols-[200px_minmax(0,1fr)]"
+          ? "grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[232px_minmax(0,1fr)]"
+          : "grid grid-cols-[minmax(0,1fr)] gap-6 md:grid-cols-[232px_minmax(0,1fr)]"
       }
     >
       <SettingsNav wide={!!builder} />

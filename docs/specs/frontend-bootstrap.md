@@ -12,7 +12,7 @@
 When FE-001 is done, a recruiter-facing SPA:
 
 - builds to static files with `pnpm --dir frontend build`;
-- shows the Veytor Nordic Precision app shell on every ATS route;
+- shows the Veytor app shell on every ATS route;
 - switches between `en-US` and `pt-BR` and between Light and Dark with no reload;
 - has a typed API client and a React Query provider ready for ATS-001 and later epics;
 - passes the frontend part of the verification gate, including Playwright E2E in both locales and both themes.
@@ -81,11 +81,11 @@ Each criterion is checked by Playwright unless it says otherwise. "Every route" 
 
 ### 5.2 App shell
 
-- **AC-S1.** The sidebar shows the Veytor mark (`veytor-mark-dark.svg` in Light, `veytor-mark-light.svg` in Dark) and links to every Workspace route plus Settings. The link for the current route is marked active (`aria-current="page"`).
-- **AC-S2.** Clicking `sidebar-toggle` collapses the sidebar to 56 px and expands it to 240 px. The state persists across reloads.
-- **AC-S3.** The header is 52 px high and sticky, and shows a breadcrumb for the current route in the active locale.
+- **AC-S1.** The sidebar shows the Veytor mark (`veytor-mark-light.svg` in both themes, because the frame is cobalt) and links to every Workspace route plus Settings. The link for the current route is marked active (`aria-current="page"`).
+- **AC-S2.** Clicking `sidebar-toggle` collapses the sidebar to 88 px and expands it to 280 px. The state persists across reloads.
+- **AC-S3.** The header is 80 px high and sticky, and shows a breadcrumb for the current route in the active locale.
 - **AC-S4.** `Cmd+K` (macOS) or `Ctrl+K` (others) opens `command-palette`. Typing part of a route name in the active locale filters the list; `Enter` navigates to it; `Esc` closes the palette and returns focus to the element that had it.
-- **AC-S5.** Every sidebar link, the theme toggle, the locale switcher, and the command palette work with the keyboard only (`Tab`, `Enter`, `Esc`, arrow keys), with a visible focus ring in `--ring`.
+- **AC-S5.** Every sidebar link, the theme toggle, the locale switcher, and the command palette work with the keyboard only (`Tab`, `Enter`, `Esc`, arrow keys), with a visible focus ring in `--ring` (white on the cobalt frame).
 - **AC-S6.** The favicon is `assets/brand/favicon.svg` (with the PNG fallbacks), and the OG image meta tag points to `og-image-1200x630.png`.
 
 ### 5.3 Workspace and settings routes
@@ -130,9 +130,9 @@ Each criterion is checked by Playwright unless it says otherwise. "Every route" 
 2. Light is `:root`; Dark is the `.dark` class on `<html>`.
 3. First visit: the theme follows `prefers-color-scheme`. `theme-toggle` switches between Light and Dark, the choice persists in `localStorage`, and it is applied before first paint (no flash of the wrong theme on reload).
 4. Components use semantic Tailwind tokens only (`bg-background`, `bg-card`, `text-foreground`, `text-muted-foreground`, `border-border`, `text-signal`, and so on). No hex colors, no raw palette classes.
-5. Nordic Precision: 1 px borders instead of shadows, `--radius` (6 px) on buttons, inputs, cards, and badges; `font-display` for headings, `font-sans` for UI, `font-mono tabular-nums` for numbers.
+5. Surfaces, radius, shadows, and type follow `docs/design/BRAND_GUIDELINES.md` sections 4 and 5: only the three shadow tokens, `font-display` for headings, `font-sans` for UI, `tabular-nums` for numbers.
 6. Banned (hard reject, `BRAND_GUIDELINES.md` §5): purple, violet, or indigo gradients; neon glows; glassmorphism and `backdrop-blur`; `shadow-xl` or `shadow-2xl` on cards; emojis as icons; sparkle icons. Icons are `lucide-react` at 16 or 18 px with `strokeWidth={1.75}`.
-7. Signal Teal is reserved for high-signal states. In FE-001 that means the active nav indicator and focus rings only.
+7. Signal Jade (`--signal`) is reserved for verified facts: active consent, a high match, a hire. The active nav item has the page's colour, and focus rings use `--ring`.
 8. Logos are used as shipped in `assets/brand/`: never redrawn, recolored, or given effects.
 9. Fonts are self-hosted (for example through `@fontsource` packages, SIL OFL-1.1). No font CDN, so no visitor data goes to a third party (AC-G5).
 
@@ -177,4 +177,4 @@ Each slice is a vertical, demoable change that passes the gate on its own.
 
 - **Rendering mode:** TanStack Start in SPA/static mode. `pnpm --dir frontend build` emits static assets that the Axum API or any CDN can serve. No Node.js server runs in production. Recorded in `docs/adr/0001-frontend-spa-static-rendering.md`.
 - **`/auth/*` scope:** translated UI shells only (sign in, sign up, forgot password), with no backend calls. Real authentication comes with ATS-001.
-- **`/pipeline` and `/interviews` depth:** route shells with the Nordic Precision layout, header, and a translated empty state, with no demo data. The working Kanban comes with ATS-004.
+- **`/pipeline` and `/interviews` depth:** route shells with the shared layout, header, and a translated empty state, with no demo data. The working Kanban comes with ATS-004.

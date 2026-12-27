@@ -31,19 +31,19 @@ export function CodeChannelPanel() {
   const warning = publicWarning(lanes.public);
   return (
     <section
-      className="bg-card @container mt-6 grid min-w-0 grid-cols-1 gap-4 rounded-md border p-4 text-sm"
+      className="bg-card @container mt-6 grid min-w-0 grid-cols-1 gap-4 shadow-card rounded-xl border p-5 text-sm"
       data-testid="code-channel"
     >
       <header className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="font-display text-lg font-semibold tracking-tight">{t("privacy.channel.title")}</h2>
-        <span className="font-mono tabular-nums">{t("privacy.channel.day", { day })}</span>
+        <h2 className="font-display text-xl font-bold tracking-tight">{t("privacy.channel.title")}</h2>
+        <span className="tabular-nums">{t("privacy.channel.day", { day })}</span>
       </header>
       {!channel_configured && <p>{t("privacy.channel.off")}</p>}
       <dl className="grid grid-cols-2 gap-3 border-y py-3 @2xl:grid-cols-4">
         {(["public", "confirm", "notice", "recovery"] as const).map((key) => (
           <div key={key}>
             <dt className="text-muted-foreground">{t(`privacy.channel.${key}`)}</dt>
-            <dd data-testid={`channel-${key}`} className="font-mono tabular-nums">
+            <dd data-testid={`channel-${key}`} className="tabular-nums">
               {t("privacy.channel.usage", lanes[key])}
             </dd>
           </div>
@@ -53,7 +53,7 @@ export function CodeChannelPanel() {
         <dt>{t("privacy.channel.deferred")}</dt>
         <dd data-testid="channel-deferred" aria-live="polite">
           {typeof pending === "number" && Number.isSafeInteger(pending) && pending >= 0 ? (
-            <span className="font-mono tabular-nums">{t("privacy.channel.pendingTotal", { total: pending })}</span>
+            <span className="tabular-nums">{t("privacy.channel.pendingTotal", { total: pending })}</span>
           ) : (
             t("privacy.channel.unavailable")
           )}
@@ -64,7 +64,7 @@ export function CodeChannelPanel() {
           {t(`privacy.channel.${warning}`)}
         </p>
       )}
-      <p className="font-mono tabular-nums" data-testid="channel-limits">
+      <p className="tabular-nums" data-testid="channel-limits">
         {t("privacy.channel.limits", { daily: daily_ceiling, today: today_ceiling })}
       </p>
       {manage && <Ceilings key={day} daily={daily_ceiling} today={today_ceiling} />}
@@ -127,7 +127,7 @@ function CeilingForm({
       <Label htmlFor={id}>{t(`privacy.channel.${mode}`)}</Label>
       <div className="flex flex-wrap gap-2">
         <Input
-          className="w-28 font-mono tabular-nums"
+          className="w-28 tabular-nums"
           type="number"
           id={id}
           data-testid={id}
@@ -141,7 +141,7 @@ function CeilingForm({
           })}
         />
         <Button
-          className="h-auto min-h-9 max-w-full whitespace-normal"
+          className="h-auto min-h-11 max-w-full whitespace-normal"
           type="submit"
           data-testid={`${id}-save`}
           disabled={pending}

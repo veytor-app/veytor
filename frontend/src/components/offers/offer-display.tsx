@@ -52,7 +52,11 @@ export function useFormatDay(locale?: string) {
 
 export function LetterText({ text, testId }: { text: string; testId: string }) {
   return (
-    <div {...USER_CONTENT} data-testid={testId} className="bg-card space-y-3 rounded-md border p-4 text-sm break-words">
+    <div
+      {...USER_CONTENT}
+      data-testid={testId}
+      className="bg-card space-y-3 shadow-card rounded-xl border p-5 text-sm break-words"
+    >
       {letterBlocks(text).map((block, index) =>
         block.kind === "list" ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: The blocks of a text have no other identity.

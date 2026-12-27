@@ -188,7 +188,7 @@ function ApprovalSnapshot({ approval }: { approval: Approval }) {
     <dl className="grid gap-3 sm:grid-cols-2">
       <div>
         <dt className="text-muted-foreground text-sm">{t("jobs.workflow.submittedHeadcount")}</dt>
-        <dd className="font-mono tabular-nums" data-testid="job-approval-headcount" {...USER_CONTENT}>
+        <dd className="tabular-nums" data-testid="job-approval-headcount" {...USER_CONTENT}>
           {new Intl.NumberFormat(i18n.language).format(approval.headcount)}
         </dd>
       </div>
@@ -240,7 +240,7 @@ function ApprovalHistory({ items }: { items: Approval[] }) {
               {item.self_approved ? (
                 <span className="text-muted-foreground">{t("jobs.workflow.selfApproved")}</span>
               ) : null}
-              <time dateTime={date} className="text-muted-foreground font-mono text-xs tabular-nums" {...USER_CONTENT}>
+              <time dateTime={date} className="text-muted-foreground text-xs tabular-nums" {...USER_CONTENT}>
                 {dateFormat.format(new Date(date))}
               </time>
             </div>

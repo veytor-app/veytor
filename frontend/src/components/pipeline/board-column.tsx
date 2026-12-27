@@ -7,6 +7,7 @@ import { useDraggable, useDroppable } from "@dnd-kit/core";
 import { ArrowRightLeft, GripVertical, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { PersonAvatar } from "@/components/brand/person-avatar";
 import { USER_CONTENT } from "@/components/jobs/user-content";
 import { CardFit } from "@/components/matching/card-fit";
 import { Button } from "@/components/ui/button";
@@ -25,12 +26,13 @@ import { cardName, stageName } from "./labels";
 
 export type CardPlacement = { card: Card; stage: string; enteredAt: string };
 export type ColumnSnapshot = { pages: Pick<Column, "items" | "next_cursor">[]; count: number };
-const CARD_HEIGHT = 112;
+const CARD_HEIGHT = 164;
 
 export function BoardColumn({
   unit,
   job,
   column,
+  tone,
   filters,
   stages,
   placements,
@@ -46,6 +48,8 @@ export function BoardColumn({
   unit: string;
   job: string;
   column: Column;
+  /** The stage's colour, from `stageTones`. */
+  tone: string;
   filters: BoardFilters;
   stages: Stage[];
   placements: ReadonlyMap<string, CardPlacement>;
@@ -175,21 +179,25 @@ export function BoardColumn({
       aria-label={stageName(t, column.stage)}
       data-testid={`pipeline-column-${stage}`}
       className={cn(
-        "bg-muted/35 flex w-68 max-w-[84vw] shrink-0 flex-col rounded-md border",
+        "bg-muted/70 flex w-80 max-w-[84vw] shrink-0 flex-col rounded-2xl border border-transparent transition-colors",
         isOver && "border-ring bg-muted",
       )}
     >
-      <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
+      <div className="flex items-center gap-2.5 px-5 pt-5 pb-3">
+        <span aria-hidden="true" className="h-5 w-1.5 shrink-0 rounded-full" style={{ background: tone }} />
         <h2
           ref={setHeading}
           tabIndex={-1}
           data-testid={`pipeline-column-heading-${stage}`}
-          className="font-display focus-visible:outline-ring min-w-0 truncate text-sm font-semibold focus-visible:outline-2"
+          className="font-display focus-visible:outline-ring min-w-0 flex-1 truncate text-lg font-bold tracking-tight focus-visible:outline-2"
           title={stageName(t, column.stage)}
         >
           {stageName(t, column.stage)}
         </h2>
-        <span data-testid={`pipeline-count-${stage}`} className="text-muted-foreground font-mono text-xs tabular-nums">
+        <span
+          data-testid={`pipeline-count-${stage}`}
+          className="bg-card text-foreground rounded-full px-2.5 py-1 text-xs font-bold tabular-nums"
+        >
           {matched === undefined
             ? shown(total)
             : t("pipeline.search.matched", { matched: shown(matched), total: shown(total) })}
@@ -217,7 +225,7 @@ export function BoardColumn({
               // biome-ignore lint/a11y/noStaticElementInteractions: track descendant focus to keep its virtual row mounted.
               <div
                 key={row.key}
-                className="absolute inset-x-2 py-1"
+                className="absolute inset-x-2.5 py-1.5"
                 style={{ top: row.start, height: row.size }}
                 onFocus={() => setFocused(card.id)}
                 onBlur={(event) => {
@@ -297,11 +305,11 @@ function ApplicationCard({
       ref={setNodeRef}
       data-testid={`pipeline-card-${card.id}`}
       className={cn(
-        "bg-card flex h-full flex-col justify-between rounded-md border p-2",
-        (chosen || isDragging) && "border-ring",
+        "bg-card shadow-card hover:border-input flex h-full flex-col justify-between rounded-xl border px-4 py-3 transition-[border-color,box-shadow]",
+        (chosen || isDragging) && "border-ring ring-ring/20 ring-2",
       )}
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-3">
         {canMove && (
           <Checkbox
             checked={chosen}
@@ -311,9 +319,10 @@ function ApplicationCard({
             data-testid={`pipeline-select-${card.id}`}
           />
         )}
+        <PersonAvatar id={card.candidate.id} name={card.candidate.full_name} />
         <button
           type="button"
-          className="min-w-0 flex-1 truncate text-start text-sm font-medium hover:underline"
+          className="min-w-0 flex-1 truncate text-start text-base font-semibold hover:underline"
           data-testid={`application-open-${card.id}`}
           title={name}
           onClick={() => inspect(card.id)}
@@ -338,7 +347,7 @@ function ApplicationCard({
             ref={setActivatorNodeRef}
             variant="ghost"
             size="icon-sm"
-            className="cursor-grab touch-none"
+            className="text-muted-foreground -me-2 cursor-grab touch-none"
             {...attributes}
             {...listeners}
             aria-label={t("pipeline.dragCandidate", { name })}
@@ -354,7 +363,7 @@ function ApplicationCard({
       </div>
       <CardFit fit={card.fit} id={card.id} onReasonKeyDown={(event) => moveFocus(event, false)} />
       <div className="flex items-center justify-between gap-1">
-        <time dateTime={card.stage_entered_at} className="text-muted-foreground font-mono text-xs tabular-nums">
+        <time dateTime={card.stage_entered_at} className="text-muted-foreground text-sm tabular-nums">
           {hours === 0
             ? t("pipeline.underAnHour")
             : relative.format(hours >= 24 ? -Math.floor(hours / 24) : -hours, hours >= 24 ? "day" : "hour")}
@@ -364,7 +373,7 @@ function ApplicationCard({
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
-                size="icon-sm"
+                size="icon-xs"
                 disabled={busy}
                 aria-label={t("pipeline.moveTo")}
                 data-testid={`pipeline-move-${card.id}`}

@@ -1,8 +1,8 @@
 # Veytor
 
-**Hire anywhere. Comply everywhere.**
+**Find the right people. Know why.**
 
-Veytor is a **Global-First Open-Source AI-Native ATS** (*Service-as-a-Software*) built for transparent, consent-first hiring across global markets.
+Veytor is the **open-source hiring platform that shows its reasoning and respects consent**: a global-first, AI-native applicant tracking system.
 
 ## Core Principles
 - **Consent-First & Auditable AI:** Zero secret scraped dossiers. Candidates and recruiters get explainable match criteria with clickable evidence citations and immutable audit logs.

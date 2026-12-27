@@ -358,7 +358,10 @@ export async function findContrastFailures(page: Page, scope = "body"): Promise<
   }, scope);
 }
 
-/** True when the focused element shows a ring or outline painted in `--ring`. */
+/**
+ * True when the focused element shows a ring or outline painted in `--ring`, as the token is where the
+ * element is: the sidebar and other ink surfaces scope a lighter one.
+ */
 export async function focusRingUsesRingToken(page: Page): Promise<boolean> {
   return page.evaluate(() => {
     const element = document.activeElement;
@@ -366,7 +369,7 @@ export async function focusRingUsesRingToken(page: Page): Promise<boolean> {
       return false;
     }
     const style = getComputedStyle(element);
-    const ring = getComputedStyle(document.documentElement).getPropertyValue("--ring").trim();
+    const ring = style.getPropertyValue("--ring").trim();
     const candidates = [
       style.outlineStyle !== "none" && Number.parseFloat(style.outlineWidth) > 0 ? style.outlineColor : "",
       ...(style.boxShadow === "none"

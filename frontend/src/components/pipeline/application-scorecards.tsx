@@ -48,12 +48,12 @@ export function ApplicationScorecardsSection({
   const { open, setOpen } = draft;
   return (
     <div data-testid="application-scorecards">
-      <h3 className="font-display mb-2 text-sm font-semibold">{t("pipeline.scorecards.stagesTitle")}</h3>
+      <h3 className="font-display mb-2 text-base font-semibold">{t("pipeline.scorecards.stagesTitle")}</h3>
       <ul className="space-y-3">
         {scorecards.stages.map((entry) => (
           <li
             key={entry.stage_id}
-            className="bg-card space-y-3 rounded-md border p-3"
+            className="bg-card space-y-3 shadow-card rounded-xl border p-3"
             data-testid={`application-scorecards-${entry.stage_id}`}
           >
             <h4 className="text-sm font-semibold break-words">

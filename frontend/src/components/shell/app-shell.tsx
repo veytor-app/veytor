@@ -27,9 +27,12 @@ export function AppShell({ page, children }: { page: PageMeta; children: ReactNo
   return (
     <SidebarProvider open={open} onOpenChange={setOpen}>
       <AppSidebar />
-      <SidebarInset className="min-w-0">
+      {/* A sheet of paper on the frame: `clip`, not `hidden`, so the header still sticks to the window. */}
+      <SidebarInset className="min-w-0 md:my-3 md:mr-3 md:min-h-[calc(100svh-1.5rem)] md:overflow-clip md:rounded-[2rem]">
         <AppHeader page={page} />
-        <main className="mx-auto w-full max-w-[1440px] flex-1 p-6">{children}</main>
+        <main className="mx-auto w-full max-w-[1440px] flex-1 p-4 pb-12 sm:p-6 lg:px-12 lg:pt-6 lg:pb-20">
+          {children}
+        </main>
       </SidebarInset>
     </SidebarProvider>
   );
