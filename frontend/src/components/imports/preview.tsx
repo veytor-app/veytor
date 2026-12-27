@@ -55,7 +55,7 @@ export function ImportPreview({
     : [];
   return (
     <div className="flex flex-col gap-4" data-testid="import-preview">
-      <dl className="grid grid-cols-2 gap-3 md:grid-cols-5">
+      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         {tiles.map(([key, value]) => (
           <div key={key} className="bg-card flex flex-col gap-1 rounded-xl border p-4">
             <dt className="text-muted-foreground text-sm">{t(`imports.tiles.${key}`)}</dt>
