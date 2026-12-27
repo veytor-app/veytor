@@ -130,6 +130,9 @@ test("switching the business unit asks about unsaved job edits", async ({ app, p
     await expect(field).toHaveValue(`${title} edited`);
     await expect(trigger).toBeFocused();
 
+    // The job is not one of the other unit's.
+    const missing = `v1/business-units/${otherId}/jobs/${new URL(page.url()).pathname.split("/").pop()}`;
+    app.monitor.expectErrorResponse({ url: new URL(missing, app.monitor.apiBase).toString(), status: 404 });
     await switchTo(otherId);
     await page.getByTestId("job-leave-confirm").click();
     await expect(question).toHaveCount(0);
@@ -153,12 +156,14 @@ test("a dialog that no click opened does not focus an older clicked control", as
     await page.getByTestId("field-job-title").fill(`${title} edited`);
     const back = page.getByTestId("job-back");
     const stay = page.getByTestId("job-leave-stay");
+    const blur = () => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     // A click that does not focus its button, as in Safari.
+    await blur();
     await back.dispatchEvent("click");
     await stay.click();
     await expect(back).toBeFocused();
 
-    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await blur();
     await page.goBack();
     await stay.click();
     await expect(page.getByTestId("job-leave")).toHaveCount(0);
