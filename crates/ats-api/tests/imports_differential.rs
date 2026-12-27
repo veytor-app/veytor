@@ -14,15 +14,10 @@ use std::time::Duration;
 
 use ats_core::ai::Clock;
 use ats_core::auth::OrgRole;
-use ats_core::ids::{
-    BusinessUnitId, ImportBatchId, JobId, OrganizationId, PipelineStageId, UserId,
-};
+use ats_core::ids::{BusinessUnitId, JobId, OrganizationId, PipelineStageId, UserId};
+use ats_core::imports::Target;
 use ats_core::imports::commit::{self, CommitJob, CommitSettings, Confirmation, Requested};
 use ats_core::imports::model::{Mapping, MappingDefaults, ValueMappings};
-use ats_core::imports::reader::{Cell, Delimiter, Encoding, Format};
-use ats_core::imports::{
-    CheckedRow, RowInput, Target, load_unit_rules, plan, summarize, validate_row,
-};
 use ats_core::jobs::{self, JobStatus};
 use ats_core::repo::imports::{self as store, RowFilter};
 use ats_core::testing;
@@ -31,6 +26,7 @@ use proptest::prelude::*;
 use proptest::test_runner::{Config, TestRunner};
 use serde_json::{Map, Value, json};
 
+use common::imports::{Preview, previewed};
 use common::{AuthApp, TestResponse, call, session_for};
 
 const FIELDS: [(Target, &str); 9] = [
@@ -369,7 +365,6 @@ impl Side {
     /// which rows the REST run types.
     async fn import(&self, app: &AuthApp, rows: &[(Person, Option<Broken>)]) -> Vec<bool> {
         let now = app.clock.now();
-        let id = ImportBatchId::new();
         let fields = FIELDS
             .iter()
             .enumerate()
@@ -396,70 +391,25 @@ impl Side {
             },
             ..Mapping::default()
         };
-        let mut tx = testing::tenant_tx(&app.pool, self.org).await;
-        let key = format!("orgs/{}/imports/{id}", self.org.as_uuid());
-        let batch = store::NewBatch {
-            id,
-            business_unit_id: self.unit,
-            object_key: &key,
-            size_bytes: 10,
-            file_digest: &[1; 32],
-            created_by: self.owner,
-            created_at: now,
-            expires_at: now + jiff::SignedDuration::from_hours(14 * 24),
-        };
-        store::insert(&mut tx, &batch).await.unwrap();
-        let found = store::Inspection {
-            format: Format::Csv,
-            encoding: Some(Encoding::Utf8),
-            delimiter: Some(Delimiter::Semicolon),
-            row_count: rows.len() as u64,
-            columns: &[],
-            suggested_mapping: &BTreeMap::new(),
-        };
-        store::save_inspection(&mut tx, self.unit, id, 0, &found, now)
-            .await
-            .unwrap();
-        store::save_mapping(&mut tx, self.unit, id, 0, &mapping, &[2; 32], false, now)
-            .await
-            .unwrap();
-        let unit_rules = load_unit_rules(&mut tx, self.unit, &mapping, false)
-            .await
-            .unwrap()
-            .unwrap();
-        let digests = testing::digest_keys();
-        let digest = |kind: &str, value: &str| digests.tax_id_digest(self.org, kind, value);
-        let rules = unit_rules.plan_rules(&mapping, now, &digest);
-        let checked: Vec<CheckedRow> = rows
+        let cells: Vec<Vec<String>> = rows
             .iter()
-            .enumerate()
-            .map(|(index, (person, broken))| {
-                let values = person.cells(*broken);
-                let cells: Vec<Cell> = FIELDS
+            .map(|(person, broken)| {
+                let mut values = person.cells(*broken);
+                FIELDS
                     .iter()
-                    .map(|(_, name)| match values.get(name) {
-                        Some(value) if !value.is_empty() => Cell::Text(value.clone()),
-                        _ => Cell::Empty,
-                    })
-                    .collect();
-                let input = RowInput {
-                    line: index as u64 + 2,
-                    cells: &cells,
-                    cell_count_mismatch: false,
-                };
-                validate_row(input, &rules)
+                    .map(|(_, name)| values.remove(name).unwrap_or_default())
+                    .collect()
             })
             .collect();
-        let existing = store::load_existing(&mut tx, self.unit, id, &[1; 32], &[2; 32], &checked)
-            .await
-            .unwrap();
-        let planned = plan(&checked, &existing, &rules);
-        let summary = summarize(&planned, &existing, &rules);
-        assert!(
-            store::publish_preview(&mut tx, self.unit, id, 1, &planned, &summary, now)
-                .await
-                .unwrap()
-        );
+        let preview = Preview {
+            org: self.org,
+            unit: self.unit,
+            by: self.owner,
+            at: now,
+            mapping: &mapping,
+            file: 1,
+        };
+        let (id, planned) = previewed(&app.pool, preview, &cells).await;
         let typed = planned
             .iter()
             .map(|row| {
@@ -479,6 +429,7 @@ impl Side {
             trace_id: None,
             at: now,
         };
+        let mut tx = testing::tenant_tx(&app.pool, self.org).await;
         let requested = commit::request(&mut tx, self.unit, confirmation)
             .await
             .unwrap();

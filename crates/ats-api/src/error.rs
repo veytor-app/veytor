@@ -294,6 +294,23 @@ pub enum ApiError {
     /// A resume that is no PDF, DOCX, JPEG, or PNG by its magic bytes.
     #[error("unsupported file")]
     UnsupportedFile,
+    /// An import file that breaks a file-level rule (migration importer spec §6.1).
+    #[error("unsupported import file")]
+    UnsupportedImportFile { code: &'static str },
+    /// An upload while the unit has 10 import batches that are not terminal.
+    #[error("import limit")]
+    ImportLimit,
+    /// The operation is not allowed in the batch's status, or an expected revision is stale.
+    #[error("import state conflict")]
+    ImportStateConflict {
+        status: ats_core::imports::model::BatchStatus,
+    },
+    /// Another import of the business unit is committing.
+    #[error("import in progress")]
+    ImportInProgress { import_id: uuid::Uuid },
+    /// The file content of the batch was deleted (§7.8).
+    #[error("import purged")]
+    ImportPurged,
     /// A resume over the size limit of one file, inside the body limit of its route.
     #[error("resume too large")]
     ResumeTooLarge,
@@ -481,7 +498,13 @@ impl ApiError {
             Self::NoticeChanged => &NOTICE_CHANGED,
             Self::MatchSettingsChanged => &MATCH_SETTINGS_CHANGED,
             Self::FormChanged => &FORM_CHANGED,
-            Self::UnsupportedFile | Self::ResumeTooLarge => &UNSUPPORTED_FILE,
+            Self::UnsupportedFile | Self::ResumeTooLarge | Self::UnsupportedImportFile { .. } => {
+                &UNSUPPORTED_FILE
+            }
+            Self::ImportLimit => &IMPORT_LIMIT,
+            Self::ImportStateConflict { .. } => &IMPORT_STATE_CONFLICT,
+            Self::ImportInProgress { .. } => &IMPORT_IN_PROGRESS,
+            Self::ImportPurged => &IMPORT_PURGED,
             Self::PortalSessionChanged => &PORTAL_SESSION_CHANGED,
             Self::ErasureScheduled => &ERASURE_SCHEDULED,
             Self::PhoneChanged => &PHONE_CHANGED,
@@ -538,6 +561,10 @@ impl ApiError {
             Self::JobStateConflict { status } => job_state_detail(*status),
             Self::JobNotAccepting => "The job does not accept applications.",
             Self::ResumeTooLarge => "A resume file can be at most 10 MiB.",
+            Self::UnsupportedImportFile { .. } => {
+                "Send a CSV file, or a JSON file that is an array of objects, inside the limits."
+            }
+            Self::ImportStateConflict { status } => import_state_detail(*status),
             Self::JobTransitionConflict { status } => job_transition_detail(*status),
             Self::OpeningStateConflict { status } => opening_state_detail(*status),
             Self::PasswordRequired => "Creating an MCP key needs a password on this account.",
@@ -567,6 +594,7 @@ impl ApiError {
             Self::WebhookLimit => Some("webhooks.limit"),
             Self::WebhookEndpointDisabled => Some("webhooks.endpoint_disabled"),
             Self::WebhookUrlRejected { rule } => Some(rule.as_str()),
+            Self::UnsupportedImportFile { code } => Some(code),
             _ => None,
         }
     }
@@ -604,6 +632,22 @@ fn job_state_detail(status: ats_core::jobs::JobStatus) -> &'static str {
         JobStatus::Open => "The job is open; only a draft job changes. Unpublish it first.",
         JobStatus::Closed => "The job is closed; only a draft job changes.",
         JobStatus::Filled => "The job is filled; only a draft job changes.",
+    }
+}
+
+/// The `detail` of `import-state-conflict`: the batch's current status.
+fn import_state_detail(status: ats_core::imports::model::BatchStatus) -> &'static str {
+    use ats_core::imports::model::BatchStatus as Status;
+    match status {
+        Status::Inspecting => "The import is inspecting. Wait until the file is read.",
+        Status::NeedsMapping => "The import is needs_mapping; it has no preview yet.",
+        Status::Validating => "The import is validating. Wait until the preview is ready.",
+        Status::Previewed => "The import is previewed; read it again, it changed.",
+        Status::Committing => "The import is committing.",
+        Status::Completed => "The import is completed.",
+        Status::Cancelled => "The import is cancelled.",
+        Status::Failed => "The import is failed.",
+        Status::Expired => "The import is expired.",
     }
 }
 
@@ -804,6 +848,14 @@ kinds! {
         "The request conflicts with the current state of the career site.";
     CONSENT_REQUIRED: "consent-required", CONFLICT, "Consent Required",
         "The candidate has not consented to this use of their data.";
+    IMPORT_LIMIT: "import-limit", CONFLICT, "Import Limit",
+        "This business unit already has 10 unfinished imports. Finish or cancel one of them.";
+    IMPORT_STATE_CONFLICT: "import-state-conflict", CONFLICT, "Import State Conflict",
+        "The import is in a status that does not allow this.";
+    IMPORT_IN_PROGRESS: "import-in-progress", CONFLICT, "Import In Progress",
+        "Another import of this business unit is running. Wait for it to end or stop it.";
+    IMPORT_PURGED: "import-purged", GONE, "Import Purged",
+        "The file content of this import was deleted.";
     CANDIDATE_ANONYMIZED: "candidate-anonymized", GONE, "Candidate Anonymized",
         "This candidate's personal data was erased; the record can no longer change.";
     MESSAGING_CHANNEL_UNAVAILABLE: "messaging-channel-unavailable", CONFLICT, "Messaging Channel Unavailable",
@@ -981,8 +1033,10 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
             ApiError::NotReady { checks } => Some(checks),
             _ => None,
         },
-        // No served operation answers `import-in-progress` yet.
-        import_id: None,
+        import_id: match error {
+            ApiError::ImportInProgress { import_id } => Some(*import_id),
+            _ => None,
+        },
     };
     match error {
         ApiError::ApplicationExists { application_id } => {

@@ -45,6 +45,7 @@ pub fn signature_len(kind: ContentKind) -> usize {
         ContentKind::Png => 8,
         ContentKind::Jpeg => 3,
         ContentKind::Ogg => 5, // OggS and the stream structure version
+        ContentKind::Csv | ContentKind::Json => 0, // text has no signature
     }
 }
 

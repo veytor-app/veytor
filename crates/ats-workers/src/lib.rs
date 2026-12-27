@@ -11,6 +11,7 @@
 pub mod extraction;
 pub mod fast_apply_jobs;
 mod import_commit_job;
+pub mod import_jobs;
 pub mod offers;
 pub mod queue_upkeep;
 pub mod resume_jobs;
@@ -445,10 +446,10 @@ impl WorkerSettings {
 const IMPORT_LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
-pub const JOB_WORKERS: u32 = 44;
+pub const JOB_WORKERS: u32 = 46;
 
 /// The jobs that also have a schedule, and so a running scheduler.
-pub const SCHEDULERS: u32 = 19;
+pub const SCHEDULERS: u32 = 20;
 
 /// The connections the started jobs hold while idle: one notification listener per job's
 /// worker, and an advisory lock and a listener per scheduler.
@@ -785,7 +786,10 @@ impl Workers {
             )
             .await?;
         }
+        import_jobs::add_sweep(&mut supervisor, pool.clone(), settings.clock.clone()).await?;
         if let Some((store, clock)) = upload_sweep {
+            import_jobs::add_inspect(&mut supervisor, pool.clone(), store.clone(), clock.clone())
+                .await?;
             fast_apply_jobs::add_upload_sweep(&mut supervisor, pool.clone(), store, clock).await?;
         }
         if let Some(mail) = settings.confirmation_mail {

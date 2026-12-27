@@ -25,7 +25,7 @@ use crate::imports::model::{
 };
 use crate::imports::reader::{Delimiter, Encoding, Format};
 use crate::repo::{from_micros, micros, tenant_sql};
-use crate::tenancy::TenantTx;
+use crate::tenancy::{SystemTx, TenantTx};
 
 /// Rows written by one statement.
 const ROWS_PER_STATEMENT: usize = 1_000;
@@ -233,6 +233,65 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 FOR K
             .fetch_optional(tx.conn())
             .await?;
     Ok(live == Some(true))
+}
+
+/// The batch of the unit that is committing: at most one (§7.6).
+pub async fn committing(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+) -> Result<Option<ImportBatchId>, DbError> {
+    const COMMITTING: &str = "SELECT id FROM import_batches
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND status = 'committing'";
+    let organization = tx.organization_id().as_uuid();
+    let id: Option<Uuid> = sqlx::query_scalar(&tenant_sql(COMMITTING))
+        .bind(organization)
+        .bind(unit.as_uuid())
+        .fetch_optional(tx.conn())
+        .await?;
+    Ok(id.map(ImportBatchId::from_uuid))
+}
+
+/// Makes a second upload of the unit wait, so that two of them count the open batches one after
+/// the other. Held until the transaction ends.
+pub async fn lock_uploads(tx: &mut TenantTx, unit: BusinessUnitId) -> Result<(), DbError> {
+    const LOCK: &str =
+        "SELECT pg_advisory_xact_lock(hashtextextended('import_upload:' || $1::text, 0))";
+    sqlx::query(LOCK)
+        .bind(unit.as_uuid())
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+/// A batch the sweep has to end.
+#[derive(Debug, Clone, Copy, sqlx::FromRow)]
+pub(crate) struct Due {
+    pub organization_id: Uuid,
+    pub id: Uuid,
+}
+
+/// The batches of every organization that are past `expires_at`, and those that wait for a job
+/// which no longer exists and have not changed since `stale` (ADR 0024 A1).
+pub(crate) async fn due(
+    tx: &mut SystemTx,
+    now: Timestamp,
+    stale: Timestamp,
+) -> Result<Vec<Due>, DbError> {
+    const DUE: &str = "SELECT b.organization_id, b.id FROM import_batches b
+WHERE b.status IN ('inspecting', 'needs_mapping', 'validating', 'previewed', 'committing')
+    AND (b.expires_at <= to_timestamp($1::float8 / 1000000)
+        OR (b.status IN ('inspecting', 'validating', 'committing')
+            AND b.updated_at <= to_timestamp($2::float8 / 1000000)
+            AND NOT EXISTS (SELECT 1 FROM underway.task t
+                WHERE t.task_queue_name IN ('imports.inspect', 'imports.dry_run', 'imports.commit')
+                    AND t.state IN ('pending', 'in_progress')
+                    AND t.input -> 'step_input' ->> 'batch_id' = b.id::text)))
+ORDER BY b.id";
+    Ok(sqlx::query_as(DUE)
+        .bind(micros(now))
+        .bind(micros(stale))
+        .fetch_all(tx.conn())
+        .await?)
 }
 
 /// [`get`] under the batch lock, which a transaction takes after any candidate lock.

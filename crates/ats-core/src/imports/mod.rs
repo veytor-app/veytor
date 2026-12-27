@@ -6,6 +6,8 @@
 
 pub mod commit;
 mod end;
+pub mod intake;
+pub mod jobs;
 mod mapping;
 pub mod model;
 mod plan;
@@ -16,6 +18,7 @@ mod rules;
 mod suggest;
 #[cfg(test)]
 mod test_support;
+mod values;
 
 pub use end::finish;
 pub use mapping::{
@@ -28,3 +31,4 @@ pub use plan::{
 pub use row::{CheckedRow, RowInput, validate_row};
 pub use rules::{UnitRules, load_unit_rules};
 pub use suggest::{Target, suggest};
+pub use values::{ColumnValue, ColumnValues, column_values};
