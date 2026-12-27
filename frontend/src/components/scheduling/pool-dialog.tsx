@@ -43,15 +43,19 @@ export function PoolDialog({
   const addId = useId();
   const candidates = useQuery(poolCandidatesQuery(unit));
   const [draft, setStored] = useState(() => poolDraft(pool));
+  // After a save with an unknown outcome, the server may hold that draft and not the pool we opened.
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const save = useMutation({
     mutationFn: async (sent: typeof draft) => {
       if (!pool) {
         return createPool(unit, { name: sent.name, allocation: sent.allocation, member_user_ids: sent.members });
       }
-      return updatePool(unit, pool.id, poolChanges(pool, sent));
+      return updatePool(unit, pool.id, poolChanges(pool, sent, unconfirmed));
     },
     networkMode: "always",
-    onSuccess: onClose,
+    onError: (error) => {
+      if (isWriteOutcomeUnknown(error)) setUnconfirmed(true);
+    },
     onSettled: () => client.invalidateQueries({ queryKey: poolsKey(unit) }),
   });
   // A refusal describes what was sent, so it goes once the draft changes.
@@ -86,7 +90,8 @@ export function PoolDialog({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    save.mutate(draft);
+    // Passed here, so a late answer to a cancelled dialog closes nothing.
+    save.mutate(draft, { onSuccess: onClose });
   };
 
   return (
@@ -154,6 +159,7 @@ export function PoolDialog({
                             type="button"
                             variant="ghost"
                             size="icon-xs"
+                            className="aria-disabled:opacity-50"
                             aria-disabled={index === (up ? 0 : draft.members.length - 1)}
                             aria-label={t(`settings.interviewerPools.${up ? "moveUp" : "moveDown"}`, {
                               name: nameOf(id),
@@ -226,7 +232,9 @@ export function PoolDialog({
             </Button>
             <Button
               type="submit"
-              disabled={save.isPending || (pool !== null && Object.keys(poolChanges(pool, draft)).length === 0)}
+              disabled={
+                save.isPending || (pool !== null && Object.keys(poolChanges(pool, draft, unconfirmed)).length === 0)
+              }
               data-testid="pool-save"
             >
               {t(`settings.interviewerPools.${pool ? "save" : "create"}`)}

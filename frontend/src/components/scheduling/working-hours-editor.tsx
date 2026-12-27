@@ -33,15 +33,16 @@ import { fieldErrorKey } from "@/lib/server-errors";
 /** The signed-in user's own working hours (spec S5 item 1). Its route only mounts it. */
 export function WorkingHoursEditor() {
   const user = useMe()?.user?.id;
-  return user ? <Stored user={user} /> : null;
+  return user ? <Stored key={user} user={user} /> : null;
 }
 
 function Stored({ user }: { user: string }) {
   const { t } = useTranslation();
   const query = useQuery(preferencesQuery(user));
-  if (query.data && query.isFetchedAfterMount && !query.isError) {
-    return <Form user={user} stored={query.data} />;
-  }
+  // Latch the first good read: a later failed refetch must not unmount the form and its draft.
+  const [stored, setStored] = useState<SchedulingPreferences>();
+  if (!stored && query.data && query.isFetchedAfterMount && !query.isError) setStored(query.data);
+  if (stored) return <Form user={user} stored={stored} />;
   if (query.isError && !query.isFetching) {
     return (
       <QueryError
@@ -63,6 +64,8 @@ function Form({ user, stored }: { user: string; stored: SchedulingPreferences })
   const zonesId = useId();
   const [draft, setDraft] = useState(() => draftOf(stored));
   const [errors, setErrors] = useState<PreferencesErrors>({});
+  // An edit made while a save is in flight is not part of what was saved.
+  const [edited, setEdited] = useState(false);
   const save = useMutation({
     mutationFn: savePreferences,
     // Fail offline: a paused save would run on reconnect, unasked.
@@ -72,12 +75,13 @@ function Form({ user, stored }: { user: string; stored: SchedulingPreferences })
   });
   const change = (next: PreferencesDraft) => {
     setDraft(next);
-    if (save.isSuccess) save.reset();
+    setEdited(true);
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const request = requestOf(draft);
     save.reset();
+    setEdited(false);
     setErrors("errors" in request ? request.errors : {});
     if ("body" in request) save.mutate(request.body);
   };
@@ -169,7 +173,7 @@ function Form({ user, stored }: { user: string; stored: SchedulingPreferences })
           {t("settings.workingHours.save")}
         </Button>
         <p role="status" className="text-muted-foreground text-sm" data-testid="hours-saved">
-          {save.isSuccess ? t("settings.workingHours.saved") : null}
+          {save.isSuccess && !edited ? t("settings.workingHours.saved") : null}
         </p>
       </div>
     </form>
