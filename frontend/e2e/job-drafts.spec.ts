@@ -276,7 +276,7 @@ test.describe("Job drafts", () => {
         await salaryMin.fill(typed);
         await page.getByTestId("job-save").click();
         await expect(page.getByTestId("field-job-salary-min-error")).toHaveText(
-          app.t("jobs.editor.validation.amountDecimals"),
+          app.t("jobs.editor.validation.amountFormat"),
         );
         await expect(salaryMin).toHaveAttribute("aria-invalid", "true");
         await expect(salaryMin).toHaveValue(typed);
@@ -490,6 +490,8 @@ test.describe("Job drafts", () => {
         await page.getByTestId("job-save").click();
         await expect(saveError).toHaveText(app.t("jobs.editor.errors.unconfirmed"));
         await page.getByTestId("job-back").click();
+        // The page cannot know that the save was stored, so it asks before it drops the edits.
+        await page.getByTestId("job-leave-confirm").click();
         await page.getByTestId(`job-row-${jobId}`).getByTestId("job-row-title").click();
         await expect(page.getByTestId("job-error")).toBeVisible();
         await expect(page.getByTestId("job-editor")).toHaveCount(0);
@@ -513,6 +515,8 @@ test.describe("Job drafts", () => {
         await expect(saveError).toHaveText(app.t("jobs.editor.errors.unconfirmed"));
         await page.unroute(jobUrl);
         await page.getByTestId("job-back").click();
+        // The page cannot know that the save was stored, so it asks before it drops the edits.
+        await page.getByTestId("job-leave-confirm").click();
         await page.getByTestId(`job-row-${jobId}`).getByTestId("job-row-title").click();
         await expect(page.getByTestId("job-offline")).toHaveText(app.t("jobs.editor.offline"));
         await expect(page.getByTestId("job-editor")).toHaveCount(0);

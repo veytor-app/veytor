@@ -735,7 +735,7 @@
       "readOnlyNotDraft": "Only a draft can be edited, so this job is read-only.",
       "leave": {
         "title": "Leave without saving?",
-        "description": "Your edits to this job are not saved. If you leave this page, they are lost.",
+        "description": "This job has edits that are not confirmed as saved. If you leave this page, they can be lost.",
         "stay": "Stay on this page",
         "confirm": "Leave and lose edits"
       },

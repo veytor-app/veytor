@@ -735,7 +735,7 @@
       "readOnlyNotDraft": "Só um rascunho pode ser editado; por isso esta vaga é somente leitura.",
       "leave": {
         "title": "Sair sem salvar?",
-        "description": "Suas edições nesta vaga não foram salvas. Se você sair desta página, elas serão perdidas.",
+        "description": "Esta vaga tem edições sem confirmação de salvamento. Se você sair desta página, elas podem ser perdidas.",
         "stay": "Ficar nesta página",
         "confirm": "Sair e perder as edições"
       },
