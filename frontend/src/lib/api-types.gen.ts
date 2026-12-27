@@ -4869,6 +4869,8 @@ export interface components {
             /** Format: date-time */
             generated_at: string;
             inbound_email_receipts: components["schemas"]["ExportInboundEmail"][];
+            /** @description The scheduling links sent to the candidate, with their interviews. */
+            interviews: components["schemas"]["ExportInterviewLink"][];
             /** @description The offers sent to the candidate's current contact. */
             offers: components["schemas"]["ExportOffer"][];
             /** @description Present only when `offers_status` is `partial`. */
@@ -6136,6 +6138,39 @@ export interface components {
             job_id: string | null;
             sender_authentication: null | components["schemas"]["SenderAuthentication"];
         };
+        ExportInterview: {
+            /** Format: date-time */
+            booked_at: string;
+            /** Format: date-time */
+            cancelled_at: string | null;
+            cancelled_by: null | components["schemas"]["ScheduledEventCancelReason"];
+            confirmation_channel: null | components["schemas"]["ConfirmationChannel"];
+            /** Format: date-time */
+            ends_at: string;
+            /** @description The interviewer's display name. */
+            interviewer: string;
+            reminder_channel: components["schemas"]["ReminderChannel"];
+            reminders_sent: components["schemas"]["ExportReminder"][];
+            /** Format: date-time */
+            starts_at: string;
+            status: components["schemas"]["ScheduledEventStatus"];
+            /** @description The zone the candidate chose. */
+            time_zone: string | null;
+        };
+        /** @description One scheduling link and the interviews booked through it. */
+        ExportInterviewLink: {
+            cancelled_by: null | components["schemas"]["SchedulingLinkCancelReason"];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int32 */
+            duration_minutes: number;
+            events: components["schemas"]["ExportInterview"][];
+            invitation_channel: components["schemas"]["InvitationChannel"];
+            job_title: string;
+            status: components["schemas"]["SchedulingLinkStatus"];
+            /** @description Null after erasure. */
+            title: string | null;
+        };
         ExportMetadata: {
             /** Format: int32 */
             format_version: number;
@@ -6181,6 +6216,12 @@ export interface components {
             from: string;
             /** Format: date-time */
             to: string;
+        };
+        ExportReminder: {
+            channel: components["schemas"]["ReminderChannel"];
+            offset: components["schemas"]["ReminderOffset"];
+            /** Format: date-time */
+            sent_at: string | null;
         };
         ExportRequest: {
             /** Format: uuid */
@@ -8937,6 +8978,8 @@ export interface components {
             /** @description The guardrail's warnings on the title; only the answer to a create has any. */
             title_findings: components["schemas"]["FindingBody"][];
         };
+        /** @enum {string} */
+        SchedulingLinkCancelReason: "Staff" | "Candidate" | "CandidateErased";
         SchedulingLinkList: {
             items: components["schemas"]["SchedulingLink"][];
         };

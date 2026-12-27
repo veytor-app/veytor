@@ -2328,6 +2328,13 @@
             },
             "type": "array"
           },
+          "interviews": {
+            "description": "The scheduling links sent to the candidate, with their interviews.",
+            "items": {
+              "$ref": "#/components/schemas/ExportInterviewLink"
+            },
+            "type": "array"
+          },
           "offers": {
             "description": "The offers sent to the candidate's current contact.",
             "items": {
@@ -2403,6 +2410,7 @@
           "fit_explanations",
           "talent_pool",
           "application_submissions",
+          "interviews",
           "status",
           "omitted"
         ],
@@ -6226,6 +6234,143 @@
         ],
         "type": "object"
       },
+      "ExportInterview": {
+        "properties": {
+          "booked_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "cancelled_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cancelled_by": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScheduledEventCancelReason"
+              }
+            ]
+          },
+          "confirmation_channel": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ConfirmationChannel"
+              }
+            ]
+          },
+          "ends_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "interviewer": {
+            "description": "The interviewer's display name.",
+            "type": "string"
+          },
+          "reminder_channel": {
+            "$ref": "#/components/schemas/ReminderChannel"
+          },
+          "reminders_sent": {
+            "items": {
+              "$ref": "#/components/schemas/ExportReminder"
+            },
+            "type": "array"
+          },
+          "starts_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ScheduledEventStatus"
+          },
+          "time_zone": {
+            "description": "The zone the candidate chose.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "starts_at",
+          "ends_at",
+          "time_zone",
+          "interviewer",
+          "status",
+          "cancelled_by",
+          "reminder_channel",
+          "confirmation_channel",
+          "booked_at",
+          "cancelled_at",
+          "reminders_sent"
+        ],
+        "type": "object"
+      },
+      "ExportInterviewLink": {
+        "description": "One scheduling link and the interviews booked through it.",
+        "properties": {
+          "cancelled_by": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SchedulingLinkCancelReason"
+              }
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "duration_minutes": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/ExportInterview"
+            },
+            "type": "array"
+          },
+          "invitation_channel": {
+            "$ref": "#/components/schemas/InvitationChannel"
+          },
+          "job_title": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SchedulingLinkStatus"
+          },
+          "title": {
+            "description": "Null after erasure.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "job_title",
+          "title",
+          "duration_minutes",
+          "status",
+          "cancelled_by",
+          "invitation_channel",
+          "created_at",
+          "events"
+        ],
+        "type": "object"
+      },
       "ExportMetadata": {
         "properties": {
           "format_version": {
@@ -6359,6 +6504,29 @@
           "from",
           "to",
           "business_unit_id"
+        ],
+        "type": "object"
+      },
+      "ExportReminder": {
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/ReminderChannel"
+          },
+          "offset": {
+            "$ref": "#/components/schemas/ReminderOffset"
+          },
+          "sent_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "offset",
+          "channel",
+          "sent_at"
         ],
         "type": "object"
       },
@@ -14971,6 +15139,14 @@
           "events"
         ],
         "type": "object"
+      },
+      "SchedulingLinkCancelReason": {
+        "enum": [
+          "Staff",
+          "Candidate",
+          "CandidateErased"
+        ],
+        "type": "string"
       },
       "SchedulingLinkList": {
         "properties": {
