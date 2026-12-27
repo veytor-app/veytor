@@ -899,7 +899,7 @@ pub async fn look_up_invitation(
 /// Accept an invitation.
 ///
 /// Creates the account with the invitation's role and memberships and signs it in: the response
-/// sets the `__Host-talvoro_session` cookie. Business units archived since the invitation was
+/// sets the `__Host-veytor_session` cookie. Business units archived since the invitation was
 /// sent are left out. The request must carry `Origin` equal to the public origin.
 #[utoipa::path(
     post,
@@ -912,7 +912,7 @@ pub async fn look_up_invitation(
             status = 200,
             description = "The new account, signed in. The session cookie is set.",
             body = crate::routes::auth::Me,
-            headers(("Set-Cookie" = String, description = "The `__Host-talvoro_session` cookie.")),
+            headers(("Set-Cookie" = String, description = "The `__Host-veytor_session` cookie.")),
         ),
         (status = 400, description = "Invalid Token: the link is unknown, expired, accepted, revoked, or replaced by a newer one.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, description = "Unauthenticated: the request carries an `Authorization` header, so it signs nothing in. Nothing changes and the invitation still works.", body = ProblemDetails, content_type = "application/problem+json"),

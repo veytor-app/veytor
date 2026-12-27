@@ -96,7 +96,7 @@ impl World {
                 "content-type",
                 format!("multipart/form-data; boundary={BOUNDARY}"),
             )
-            .header("cookie", format!("__Host-talvoro_session={}", self.owner))
+            .header("cookie", format!("__Host-veytor_session={}", self.owner))
             .header("origin", ORIGIN)
             .body(Body::from(body))
             .unwrap();
@@ -170,7 +170,7 @@ impl World {
         let uri = format!("{}/{id}/errors.csv", self.base);
         let request = Request::builder()
             .uri(uri)
-            .header("cookie", format!("__Host-talvoro_session={}", self.owner))
+            .header("cookie", format!("__Host-veytor_session={}", self.owner))
             .header("accept-language", language)
             .body(Body::empty())
             .unwrap();
@@ -541,4 +541,21 @@ async fn a_committed_row_names_the_job_of_its_application_after_the_purge() {
     assert!(rows["items"][0]["values"].is_null());
     assert_eq!(rows["items"][0]["job_id"], job.as_str(), "{rows}");
     assert!(rows["items"][1]["job_id"].is_null(), "{rows}");
+}
+
+#[tokio::test]
+async fn two_mapping_writes_of_one_revision_leave_one_winner() {
+    let w = World::new().await;
+    let id = w.uploaded(FILE.as_bytes()).await;
+    w.inspect().await;
+    let put = format!("/{id}/mapping");
+    let body = mapping(0, json!({ "fields": { "full_name": 0, "email": 1 } }));
+    let (first, second) = tokio::join!(
+        w.call("PUT", &put, Some(body.clone())),
+        w.call("PUT", &put, Some(body)),
+    );
+    let mut statuses = [first.status.as_u16(), second.status.as_u16()];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [202, 409], "{} {}", first.text, second.text);
+    assert_eq!(w.tasks(jobs::DRY_RUN_QUEUE).await.len(), 1);
 }

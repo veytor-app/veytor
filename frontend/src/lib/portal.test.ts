@@ -161,7 +161,7 @@ describe("portal export", () => {
       sent = request;
       return exportResponse('attachment; filename="named-by-api.json"');
     });
-    expect(sent?.headers.get("talvoro-portal-session-reference")).toBe("ref-shown");
+    expect(sent?.headers.get("veytor-portal-session-reference")).toBe("ref-shown");
     expect(new URL(sent?.url ?? "").pathname).toBe("/v1/portal/export");
     expect(file).toEqual({ data: document, fileName: "named-by-api.json" });
   });

@@ -253,7 +253,7 @@ impl EnterpriseApp {
             .uri(uri)
             .header("origin", ORIGIN);
         if let Some(session) = session {
-            request = request.header("cookie", format!("__Host-talvoro_session={session}"));
+            request = request.header("cookie", format!("__Host-veytor_session={session}"));
         }
         let request = if body.is_null() {
             request.body(Body::empty())

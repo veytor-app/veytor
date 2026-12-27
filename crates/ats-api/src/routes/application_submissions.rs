@@ -87,7 +87,7 @@ pub(crate) fn confirmed(confirmation: Confirmation) -> ApplicationConfirmation {
     operation_id = "redeemApplicationConfirmation",
     request_body = ApplicationConfirmationToken,
     responses(
-        (status = 200, description = "The confirmation session is open. Nothing is confirmed.", headers(("Set-Cookie" = String, description = "The `__Host-talvoro_confirmation` session cookie."))),
+        (status = 200, description = "The confirmation session is open. Nothing is confirmed.", headers(("Set-Cookie" = String, description = "The `__Host-veytor_confirmation` session cookie."))),
         (status = 400, description = "Invalid Token: the link is unknown, expired, or used.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, description = "Unauthenticated: the request carries an `Authorization` header.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin. The link still works.", body = ProblemDetails, content_type = "application/problem+json"),
