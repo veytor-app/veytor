@@ -4084,7 +4084,7 @@ export interface components {
             /**
              * Format: uuid
              * @description The LLM gateway usage record of the call. Null on a score computed from stored embeddings
-             *     and on a `talent.search` entry.
+             *     and on a `talent.search` or `talent.rediscovery` entry.
              */
             usage_record_id: string | null;
             weights: components["schemas"]["WeightsBody"];
@@ -5062,7 +5062,8 @@ export interface components {
             talent_search?: components["schemas"]["TalentSearchWeightsBody"];
             /**
              * Format: uuid
-             * @description Null on a score computed from stored embeddings and on a `talent.search` entry.
+             * @description Null on a score computed from stored embeddings and on a `talent.search` or
+             *     `talent.rediscovery` entry.
              */
             usage_record_id: string | null;
             weights: components["schemas"]["CriterionWeight"][];
@@ -8337,8 +8338,37 @@ export interface components {
              */
             application_id?: string;
         };
+        RediscoveryCompensationBody: {
+            currency: string;
+            /**
+             * Format: int64
+             * @description Minor units of `currency`.
+             */
+            max_cents: number;
+            period: string;
+        };
+        RediscoveryExperienceBody: {
+            /** Format: int32 */
+            min_years: number;
+        };
         /** @enum {string} */
         RediscoveryFailureCode: "job_not_open" | "job_changed" | "provider_error";
+        /** @description A rediscovery run's filter, as it was stored and hashed: an absent member did not filter. */
+        RediscoveryFilterBody: {
+            compensation?: components["schemas"]["RediscoveryCompensationBody"];
+            contract_types: string[];
+            experience?: components["schemas"]["RediscoveryExperienceBody"];
+            location?: components["schemas"]["RediscoveryLocationBody"];
+        };
+        RediscoveryLocationBody: {
+            country_code: string;
+            postal_code?: string;
+            /**
+             * Format: int32
+             * @description In the unit's distance unit; only with a postal code.
+             */
+            radius?: number;
+        };
         /** @enum {string} */
         RediscoveryRunStatus: "pending" | "succeeded" | "skipped" | "failed";
         /** @enum {string} */
@@ -9367,9 +9397,14 @@ export interface components {
             /** Format: int32 */
             total: number;
         };
-        /** @description The talent pool's ranking settings. Constants, so they link no entry to one search. */
+        /**
+         * @description The talent pool's ranking settings. `kind` and `rrf_k` are constants; `filter` is data of the
+         *     job, the same on every entry of one rediscovery run.
+         */
         TalentSearchWeightsBody: {
-            /** @description `structured` or `natural`. Absent on a profile embedding's entry. */
+            /** @description The filter a rediscovery run derived from its job. Absent on every other entry. */
+            filter?: components["schemas"]["RediscoveryFilterBody"];
+            /** @description `structured`, `natural` or `rediscovery`. Absent on a profile embedding's entry. */
             kind?: string;
             /** Format: int32 */
             rrf_k?: number;

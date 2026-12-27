@@ -26,8 +26,11 @@ use ats_core::storage::{
     ObjectStore as _,
 };
 use ats_core::talent::hnsw::IndexPolicy;
-use ats_core::talent::jobs::{DEFAULT_REPAIR_BATCH, TalentAi, TalentJobs};
-use ats_core::talent::queue::{PurgeTalentInput, REDISCOVERY_QUEUE, RediscoveryInput};
+use ats_core::talent::jobs::{DEFAULT_LEASE_RENEWAL, DEFAULT_REPAIR_BATCH, TalentAi, TalentJobs};
+use ats_core::talent::queue::{
+    MaintainInput, PurgeTalentInput, REDISCOVERY_QUEUE, RediscoveryInput,
+};
+use ats_core::talent::rediscovery::renew_lease;
 use ats_core::testing;
 use axum::Router;
 use serde_json::{Value, json};
@@ -95,6 +98,7 @@ async fn org_with(fake: FakeProvider) -> Org {
         repair_batch: DEFAULT_REPAIR_BATCH,
         index_policy: IndexPolicy::default(),
         audit_entries_per_minute: 6_000,
+        lease_renewal: DEFAULT_LEASE_RENEWAL,
     };
     let pool = World::attach(app.pool.clone(), id, unit, owner_id, common::start_time());
     Org {
@@ -490,10 +494,22 @@ async fn a_job_edited_and_approved_again_during_a_run_ends_that_run() {
     for edit in [
         "requirements_json = jsonb_set(requirements_json, '{criteria,1,name}', '\"Kafka\"')",
         "title = 'Data Engineer'",
+        "salary_max_cents = 300",
+        "location_postal_code = '99951'",
+        // On a job with a postal code, only an on-site or hybrid one searches a radius.
+        "workplace_type = 'remote'",
+        "match_settings = jsonb_set(match_settings, '{seniority_level}', '\"entry\"')",
     ] {
         let org = org().await;
         org.candidate().await;
-        let job = org.open_job().await;
+        let job = org.job().await;
+        org.sql(&format!(
+            "UPDATE jobs SET location_postal_code = '99950', salary_min_cents = 100,
+                 salary_max_cents = 200, salary_period = 'year' WHERE id = '{}'",
+            id_of(&job)
+        ))
+        .await;
+        org.publish(&job).await;
         let input = org.take_tasks().await[0];
         let (started, release) = org.gate();
 
@@ -518,9 +534,33 @@ async fn a_job_edited_and_approved_again_during_a_run_ends_that_run() {
         assert_eq!(org.count("rediscovery_suggestions").await, 0, "{edit}");
         assert_eq!(org.count(AUDIT).await, 0, "{edit}");
         org.run_queued().await;
-        assert_eq!(org.outcomes().await, ["skipped:job_changed", "succeeded"]);
-        assert_eq!(org.count("rediscovery_suggestions").await, 1);
+        assert_eq!(
+            org.outcomes().await,
+            ["skipped:job_changed", "succeeded"],
+            "{edit}"
+        );
+        assert_eq!(org.count("rediscovery_suggestions").await, 1, "{edit}");
     }
+}
+
+#[tokio::test]
+async fn a_job_closed_during_the_embedding_ends_the_run_with_no_suggestion() {
+    let org = org().await;
+    org.candidate().await;
+    let job = org.open_job().await;
+    let input = org.take_tasks().await[0];
+    let (started, release) = org.gate();
+
+    let close = async {
+        arrived(&started).await;
+        org.op(&job, "close", None).await;
+        release.notify_one();
+    };
+    tokio::join!(org.run(input), close);
+
+    assert_eq!(org.outcomes().await, ["skipped:job_not_open"]);
+    assert_eq!(org.count("rediscovery_suggestions").await, 0);
+    assert_eq!(org.count(AUDIT).await, 0);
 }
 
 #[tokio::test]
@@ -892,4 +932,191 @@ async fn a_stale_budget_reservation_is_taken_again_before_the_commit() {
         )
         .await;
     assert!(fresh);
+}
+
+#[tokio::test]
+async fn a_claim_is_renewed_while_the_provider_has_not_answered() {
+    let mut org = org().await;
+    org.jobs.lease_renewal = Duration::from_millis(50);
+    org.candidate().await;
+    org.open_job().await;
+    let input = org.take_tasks().await[0];
+    let (started, release) = org.gate();
+
+    let watch = async {
+        arrived(&started).await;
+        let expiry = "SELECT expires_at::text FROM talent_rediscovery_leases";
+        let first: String = org.scalar(expiry).await;
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while org.scalar::<String>(expiry).await == first {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("a renewal during the call");
+        release.notify_one();
+    };
+    tokio::join!(org.run(input), watch);
+
+    assert_eq!(org.outcomes().await, ["succeeded"]);
+}
+
+/// A claim of the organization by another attempt, and who it belongs to.
+async fn claimed_elsewhere(org: &Org, lasting: &str) -> Uuid {
+    let owner = Uuid::new_v4();
+    org.sql(&format!(
+        "INSERT INTO talent_rediscovery_leases VALUES
+             ('{}', gen_random_uuid(), '{owner}', clock_timestamp() + interval '{lasting}')",
+        org.id.as_uuid()
+    ))
+    .await;
+    owner
+}
+
+/// ADR 0012 section 6: two runs of one organization are never both live.
+#[tokio::test]
+async fn a_claim_waits_for_an_uncommitted_renewal_and_is_then_refused() {
+    let org = org().await;
+    org.candidate().await;
+    org.open_job().await;
+    let input = org.take_tasks().await[0];
+    let owner = claimed_elsewhere(&org, "2 seconds").await;
+    let old: String = org
+        .scalar("SELECT expires_at::text FROM talent_rediscovery_leases")
+        .await;
+
+    let mut renewal = org.pool.raw().await;
+    let renewed = renew_lease(&mut renewal, org.id, owner)
+        .await
+        .expect("a renewal");
+    assert!(renewed);
+    let passed = format!("SELECT clock_timestamp() > '{old}'::timestamptz");
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !org.scalar::<bool>(&passed).await {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the old expiry");
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *renewal)
+        .await
+        .expect("a pid");
+    let jobs = org.jobs.clone();
+    let mut run = tokio::spawn(async move { jobs.rediscover(input).await.expect("a run") });
+    testing::until_waiters_on_or_done(&org.app.pool, pid, 1, &mut run).await;
+    renewal.commit().await.expect("commit");
+    run.await.expect("the run");
+
+    assert_eq!(org.outcomes().await, ["pending"]);
+    assert_eq!(org.count("rediscovery_suggestions").await, 0);
+    let holder: Uuid = org
+        .scalar("SELECT owner FROM talent_rediscovery_leases")
+        .await;
+    assert_eq!(holder, owner);
+    assert_eq!(org.take_tasks().await, [input]);
+}
+
+#[tokio::test]
+async fn a_renewal_after_another_run_claimed_touches_no_row() {
+    let org = org().await;
+    org.candidate().await;
+    org.open_job().await;
+    let input = org.take_tasks().await[0];
+    let owner = claimed_elsewhere(&org, "-1 second").await;
+    let (started, release) = org.gate();
+
+    let late = async {
+        arrived(&started).await;
+        let mut renewal = org.pool.raw().await;
+        let renewed = renew_lease(&mut renewal, org.id, owner)
+            .await
+            .expect("a renewal");
+        renewal.commit().await.expect("commit");
+        release.notify_one();
+        renewed
+    };
+    let ((), renewed) = tokio::join!(org.run(input), late);
+
+    assert!(!renewed);
+    assert_eq!(org.outcomes().await, ["succeeded"]);
+}
+
+/// ADR 0012 section 5: the daily repair finds an ended consent without a profile.
+#[tokio::test]
+async fn the_repair_purges_a_suggestion_whose_candidate_has_no_profile() {
+    let org = org().await;
+    let (suggested, added) = (org.candidate().await, org.candidate().await);
+    org.open_job().await;
+    org.run_queued().await;
+    org.sql(&format!(
+        "UPDATE rediscovery_suggestions SET status = 'added' WHERE candidate_id = '{}'",
+        added.as_uuid()
+    ))
+    .await;
+    org.sql("DELETE FROM talent_profiles").await;
+    org.sql(
+        "INSERT INTO consent_notice_minimums (country_code, purpose, min_version)
+         VALUES ('US', 'talent_pool', 99)
+         ON CONFLICT (country_code, purpose) DO UPDATE SET min_version = 99",
+    )
+    .await;
+    let maintain = MaintainInput {
+        organization_id: org.id.as_uuid(),
+    };
+    let purges = "underway.task WHERE task_queue_name = 'talent.purge'";
+
+    org.jobs.maintain(maintain).await.expect("a repair");
+    assert_eq!(org.count(purges).await, 2);
+    for candidate in [suggested, added] {
+        let input = PurgeTalentInput {
+            organization_id: org.id.as_uuid(),
+            business_unit_id: org.unit.as_uuid(),
+            candidate_id: candidate.as_uuid(),
+        };
+        org.jobs.purge(input).await.expect("a purge");
+    }
+
+    assert_eq!(org.count("rediscovery_suggestions").await, 1);
+    let justification: Value = org
+        .scalar("SELECT justification FROM rediscovery_suggestions")
+        .await;
+    assert_eq!(justification, json!({}));
+    // The emptied `added` row is not repaired again.
+    org.sql(&format!("DELETE FROM {purges}")).await;
+    org.jobs.maintain(maintain).await.expect("a repair");
+    assert_eq!(org.count(purges).await, 0);
+}
+
+#[tokio::test]
+async fn the_audit_log_returns_a_runs_filter() {
+    let org = org().await;
+    org.candidate().await;
+    org.open_job().await;
+    org.run_queued().await;
+
+    let response = call(
+        &org.app.router,
+        "GET",
+        "/v1/ai-audit-logs",
+        &org.owner,
+        None,
+    )
+    .await;
+
+    assert_eq!(response.status, 200, "{}", response.text);
+    let body = response.json();
+    let entry = body["items"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .find(|entry| entry["feature"] == "talent.rediscovery")
+        .expect("the run's entry");
+    let search = &entry["weights"]["talent_search"];
+    assert_eq!(search["kind"], "rediscovery", "{search}");
+    assert_eq!(
+        search["filter"]["location"]["country_code"], "US",
+        "{search}"
+    );
+    assert_eq!(search["filter"]["contract_types"], json!(["full_time"]));
 }

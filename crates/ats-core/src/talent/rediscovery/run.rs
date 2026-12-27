@@ -2,11 +2,12 @@
 //! none of them open while the provider answers.
 
 use std::collections::HashSet;
+use std::pin::pin;
 use std::time::Duration;
 
 use jiff::Timestamp;
 use serde_json::{Value, json};
-use sqlx::Row;
+use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use crate::country_packs::CountryCode;
@@ -193,18 +194,7 @@ impl TalentJobs {
     /// the claim expired or was taken: the run goes back to the claim step.
     async fn renewed(&self, claim: &Claim) -> Result<Option<TenantTx>, Retry> {
         let mut tx = self.begin(claim.organization).await?;
-        let renewed = sqlx::query(
-            "UPDATE talent_rediscovery_leases
-             SET expires_at = clock_timestamp() + $3::interval
-             WHERE organization_id = $1 AND owner = $2 AND expires_at >= clock_timestamp()",
-        )
-        .bind(claim.organization.as_uuid())
-        .bind(claim.owner)
-        .bind(LEASE)
-        .execute(tx.conn())
-        .await?
-        .rows_affected();
-        if renewed == 1 {
+        if renew_lease(tx.conn(), claim.organization, claim.owner).await? {
             return Ok(Some(tx));
         }
         drop(tx);
@@ -216,6 +206,36 @@ impl TalentJobs {
         Ok(None)
     }
 
+    /// Waits for `call`, renewing the claim while it is pending, so that a slow provider does
+    /// not lose it. `None` when the claim was lost: the run is queued again, and the call still
+    /// ends, so that its usage is recorded.
+    async fn keeping_claim<T>(
+        &self,
+        claim: &Claim,
+        call: impl Future<Output = T>,
+    ) -> Result<Option<T>, Retry> {
+        let mut call = pin!(call);
+        let lost = async {
+            let mut ticks = tokio::time::interval(self.lease_renewal);
+            // The first tick is immediate.
+            ticks.tick().await;
+            loop {
+                ticks.tick().await;
+                let Some(tx) = self.renewed(claim).await? else {
+                    return Ok::<(), Retry>(());
+                };
+                tx.commit().await?;
+            }
+        };
+        tokio::select! {
+            done = &mut call => Ok(Some(done)),
+            lost = lost => {
+                call.await;
+                lost.map(|()| None)
+            }
+        }
+    }
+
     async fn claimed(&self, claim: &Claim) -> Result<(), Retry> {
         let Some(validated) = self.validate(claim).await? else {
             return Ok(());
@@ -223,19 +243,22 @@ impl TalentJobs {
         let embedding = match validated.query.semantic_text.as_str() {
             "" => None,
             text => {
-                QueryEmbeddings {
+                let embeddings = QueryEmbeddings {
                     pool: self.pool.clone(),
                     ai: self.ai.clone(),
                     lock_timeout: self.lock_timeout,
-                }
-                .embed(QueryRequest {
+                };
+                let call = embeddings.embed(QueryRequest {
                     organization_id: claim.organization,
                     business_unit_id: claim.unit,
                     text,
                     request_id: claim.run.to_string(),
                     now: self.clock.now(),
-                })
-                .await?
+                });
+                let Some(embedded) = self.keeping_claim(claim, call).await? else {
+                    return Ok(());
+                };
+                embedded?
             }
         };
         let Some(ranked) = self.rank(claim, &validated, embedding.as_ref()).await? else {
@@ -534,6 +557,25 @@ impl TalentJobs {
         tx.commit().await?;
         Ok(())
     }
+}
+
+/// Extends the organization's claim, only while `owner` still holds it unexpired.
+pub async fn renew_lease(
+    conn: &mut PgConnection,
+    organization: OrganizationId,
+    owner: Uuid,
+) -> Result<bool, DbError> {
+    let renewed = sqlx::query(
+        "UPDATE talent_rediscovery_leases
+         SET expires_at = clock_timestamp() + $3::interval
+         WHERE organization_id = $1 AND owner = $2 AND expires_at >= clock_timestamp()",
+    )
+    .bind(organization.as_uuid())
+    .bind(owner)
+    .bind(LEASE)
+    .execute(conn)
+    .await?;
+    Ok(renewed.rows_affected() == 1)
 }
 
 /// Deletes the claim, only while it is still this attempt's.
