@@ -8,6 +8,8 @@ use std::sync::LazyLock;
 use crate::country_packs::{PROTECTED_SEARCH_TERMS, RuleCategory};
 use crate::jobs::guardrail::matcher::{PhraseToken, matches_at, phrase_tokens, words};
 
+use super::text::{canonical_text, without_numbers};
+
 /// The finding's rule ID and code.
 pub const PROTECTED_TERM: &str = "talent_search.protected_term";
 
@@ -106,9 +108,41 @@ pub fn without_protected_terms(text: &str) -> String {
     }
 }
 
-/// Whether a skill chip `name` is made only of those words: it is then not searched by.
+/// Whether a skill chip `name` is made only of those words: it is then not searched by. It is
+/// judged by the text its skill key is made of (canonical, without number runs), and a word of
+/// digits left in it is not another word.
 pub fn only_protected_terms(name: &str) -> bool {
-    without_protected_terms(name).is_empty()
+    let read = without_numbers(&canonical_text(name));
+    if protected_terms(&read).is_empty() {
+        return name.is_empty();
+    }
+    let rest = without_protected_terms(&read);
+    words(&rest).iter().all(|word| {
+        rest[word.start_byte..word.end_byte]
+            .chars()
+            .all(char::is_numeric)
+    })
+}
+
+/// The words to report for a skill chip, or for a query that may hold only such words: those of
+/// `name` as typed. When none is found there and yet [`only_protected_terms`] leaves it out,
+/// the whole of `name` is reported.
+pub fn chip_terms(name: &str) -> Vec<ProtectedTerm> {
+    let typed = protected_terms(name);
+    if !typed.is_empty() || !only_protected_terms(name) {
+        return typed;
+    }
+    protected_terms(&without_numbers(&canonical_text(name)))
+        .first()
+        .map(|term| ProtectedTerm {
+            start: 0,
+            end: name.encode_utf16().count(),
+            excerpt: name.to_owned(),
+            bytes: 0..name.len(),
+            ..term.clone()
+        })
+        .into_iter()
+        .collect()
 }
 
 #[cfg(test)]
@@ -116,6 +150,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::talent::skills::skill_key;
 
     fn found(text: &str) -> Vec<(String, RuleCategory)> {
         protected_terms(text)
@@ -176,7 +211,77 @@ mod tests {
         assert_eq!(without_protected_terms("C++ / C#"), "C++ / C#");
     }
 
+    #[test]
+    fn numbers_and_removed_controls_do_not_make_a_chip_another_word() {
+        for chip in [
+            "female 30",
+            "female30",
+            "30 female",
+            "female 3",
+            "young, 25-30",
+            "mulheres 2024",
+            "fem\u{B}ale",
+            "fem\u{C}ale",
+            "fem\u{85}ale",
+        ] {
+            assert!(only_protected_terms(chip), "{chip:?}");
+            let terms = chip_terms(chip);
+            assert!(!terms.is_empty(), "{chip:?}");
+            for term in terms {
+                assert!(term.end <= chip.encode_utf16().count(), "{chip:?}");
+            }
+        }
+        for chip in [
+            "female nurse 30",
+            "women's health 24",
+            "jovem aprendiz 2024",
+            "Java 17",
+            "C++11",
+            "2024",
+            "3",
+            "---",
+        ] {
+            assert!(!only_protected_terms(chip), "{chip:?}");
+        }
+    }
+
+    #[test]
+    fn a_word_not_found_as_typed_is_reported_over_the_whole_name() {
+        let terms = chip_terms("young30");
+
+        assert_eq!(terms.len(), 1);
+        assert_eq!((terms[0].start, terms[0].end), (0, 7));
+        assert_eq!(terms[0].excerpt, "young30");
+        assert_eq!(terms[0].category, RuleCategory::Age);
+    }
+
     proptest! {
+        #[test]
+        fn a_chip_that_is_kept_has_no_key_of_only_listed_words(
+            parts in prop::collection::vec(
+                prop::sample::select(vec![
+                    "male", "female", "young", "jovem", "3", "30", " ", ",", "-", "/", "(", ")",
+                    ".", "\u{B}", "\u{C}", "\u{85}",
+                ]),
+                0..8,
+            ),
+        ) {
+            let chip = parts.concat();
+            if !only_protected_terms(&chip) && let Some(key) = skill_key(&chip) {
+                let words: Vec<&str> = key
+                    .split(|c: char| !c.is_alphanumeric())
+                    .filter(|word| !word.chars().all(char::is_numeric))
+                    .collect();
+                prop_assert!(
+                    words.is_empty()
+                        || !words
+                            .iter()
+                            .all(|word| ["male", "female", "young", "jovem"].contains(word)),
+                    "{chip:?}: {key}"
+                );
+            }
+        }
+
         #[test]
         fn nothing_listed_is_left(
             parts in prop::collection::vec(

@@ -137,7 +137,7 @@ async fn the_tool_drops_a_chip_of_only_words_for_sex_or_age() {
     let acme = org(&app, "acme-chips", 2).await;
     let search = json!({
         "semantic_text": "engineer",
-        "filter": { "skills": [{ "name": "female" }] },
+        "filter": { "skills": [{ "name": "female 30" }] },
     });
     let rest = acme.rest(&app, &acme.session, &search).await;
     assert_eq!(rest.status, 200, "{}", rest.text);
