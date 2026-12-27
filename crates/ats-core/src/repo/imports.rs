@@ -19,7 +19,7 @@ use crate::imports::model::{
     Batch, BatchColumn, BatchStatus, CommitSummary, CommittedAction, KeyName, Mapping,
     PreviewSummary, Row, RowAction, RowError, RowOutcome, RowPlan, RowWarning, SkipReason, Summary,
 };
-use crate::imports::reader::{Encoding, Format};
+use crate::imports::reader::{Delimiter, Encoding, Format};
 use crate::repo::{from_micros, micros, tenant_sql};
 use crate::tenancy::TenantTx;
 
@@ -81,7 +81,7 @@ impl TryFrom<BatchRecord> for Batch {
             status: BatchStatus::parse(&r.status).ok_or_else(|| unknown("status"))?,
             format: r.format.map(name::<Format>).transpose()?,
             encoding: r.encoding.map(name::<Encoding>).transpose()?,
-            delimiter: r.delimiter.and_then(|text| text.chars().next()),
+            delimiter: r.delimiter.map(name::<Delimiter>).transpose()?,
             object_key: r.object_key,
             size_bytes: r.size_bytes.map(count),
             file_digest: r.file_digest,
@@ -243,7 +243,7 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
 pub struct Inspection<'a> {
     pub format: Format,
     pub encoding: Option<Encoding>,
-    pub delimiter: Option<char>,
+    pub delimiter: Option<Delimiter>,
     pub row_count: u64,
     pub columns: &'a [BatchColumn],
     pub suggested_mapping: &'a BTreeMap<Target, u32>,
@@ -277,7 +277,7 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
             Encoding::Utf8 => "utf-8",
             Encoding::Windows1252 => "windows-1252",
         }))
-        .bind(found.delimiter.map(String::from))
+        .bind(found.delimiter.map(Delimiter::as_str))
         .bind(i64::try_from(found.row_count).unwrap_or(i64::MAX))
         .bind(Json(found.columns))
         .bind(Json(found.suggested_mapping))
