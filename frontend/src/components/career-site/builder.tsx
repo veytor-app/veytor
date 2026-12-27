@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
@@ -46,7 +46,17 @@ type ActionInput =
 
 type Action = ActionInput & { epoch: number };
 
-export function CareerSiteBuilder({ unitId }: { unitId: string }) {
+/** The unit whose edits are unsaved, and the session they were made in. */
+export type UnsavedSite = { unitId: string; epoch: number };
+
+type BuilderProps = {
+  unitId: string;
+  onUnsavedChange: (unsaved: UnsavedSite | null) => void;
+  /** Set while the edits of this unit hold back a switch to another one. */
+  unitSwitch: { stay: () => void; leave: () => void } | null;
+};
+
+export function CareerSiteBuilder({ unitId, onUnsavedChange, unitSwitch }: BuilderProps) {
   const { t } = useTranslation();
   const me = useMe();
   const settings = useQuery(careerSettings(unitId));
@@ -72,6 +82,8 @@ export function CareerSiteBuilder({ unitId }: { unitId: string }) {
   return (
     <Builder
       unitId={unitId}
+      onUnsavedChange={onUnsavedChange}
+      unitSwitch={unitSwitch}
       name={unit.data.branding_config.display_name ?? me?.organization.name ?? unit.data.name}
       organizationSlug={me?.organization.slug ?? ""}
       settings={settings.data}
@@ -84,8 +96,9 @@ function Builder({
   name,
   organizationSlug,
   settings,
-}: {
-  unitId: string;
+  onUnsavedChange,
+  unitSwitch,
+}: BuilderProps & {
   name: string;
   organizationSlug: string;
   settings: CareerSettings;
@@ -110,6 +123,17 @@ function Builder({
     enableBeforeUnload: mayLose,
     withResolver: true,
   });
+  // Also cleared when the builder goes away, so a removed editor never holds back a switch.
+  useEffect(() => {
+    if (!unsaved) return;
+    onUnsavedChange({ unitId, epoch: openedBy });
+    return () => onUnsavedChange(null);
+  }, [unsaved, unitId, openedBy, onUnsavedChange]);
+  // Both questions share one dialog: leaving the page, and switching the business unit.
+  const stay = () => {
+    leaving.reset?.();
+    unitSwitch?.stay();
+  };
   const revision = useQuery({
     ...careerRevision(unitId, settings.latest_revision_id ?? ""),
     enabled: !!settings.latest_revision_id,
@@ -420,15 +444,19 @@ function Builder({
           </ul>
         )}
       </section>
-      <Dialog open={leaving.status === "blocked"} onOpenChange={(open) => !open && leaving.reset?.()}>
+      <Dialog open={leaving.status === "blocked" || !!unitSwitch} onOpenChange={(open) => !open && stay()}>
         <DialogContent className="top-1/2 -translate-y-1/2 p-5" data-testid="career-leave">
           <DialogTitle>{t("jobs.careerSite.leave.title")}</DialogTitle>
           <DialogDescription>{t("jobs.careerSite.leave.description")}</DialogDescription>
           <div className="mt-4 flex flex-wrap justify-end gap-2">
-            <Button variant="outline" onClick={() => leaving.reset?.()} data-testid="career-leave-stay">
+            <Button variant="outline" onClick={stay} data-testid="career-leave-stay">
               {t("jobs.careerSite.leave.stay")}
             </Button>
-            <Button variant="destructive" onClick={() => leaving.proceed?.()} data-testid="career-leave-confirm">
+            <Button
+              variant="destructive"
+              onClick={() => (leaving.status === "blocked" ? leaving.proceed?.() : unitSwitch?.leave())}
+              data-testid="career-leave-confirm"
+            >
               {t("jobs.careerSite.leave.confirm")}
             </Button>
           </div>
