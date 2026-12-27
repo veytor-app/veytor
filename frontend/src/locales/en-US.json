@@ -3249,7 +3249,7 @@
     },
     "request": {
       "title": "Your privacy",
-      "description": "Enter the email you applied with. We will email you a link to see your privacy notice and manage your consents.",
+      "description": "Enter the email you applied with. If this organization has you as a candidate with that email, we will email you a link to see your privacy notice and manage your consents. An application you have not confirmed yet does not count.",
       "emailHint": "The link works once, for 24 hours.",
       "submit": "Email me a link",
       "submitting": "Sending…",

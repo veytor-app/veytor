@@ -3249,7 +3249,7 @@
     },
     "request": {
       "title": "Sua privacidade",
-      "description": "Informe o e-mail usado na sua candidatura. Enviaremos um link para você ver o aviso de privacidade e gerenciar os seus consentimentos.",
+      "description": "Informe o e-mail usado na sua candidatura. Se você for candidato desta organização com esse e-mail, enviaremos um link para você ver o aviso de privacidade e gerenciar os seus consentimentos. Uma candidatura que você ainda não confirmou não conta.",
       "emailHint": "O link funciona uma vez, por 24 horas.",
       "submit": "Enviar link por e-mail",
       "submitting": "Enviando…",

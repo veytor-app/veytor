@@ -187,3 +187,10 @@ describe("locale bundles", () => {
     expect(violations).toEqual([]);
   });
 });
+
+describe("portal request page", () => {
+  it("states before submit that an application must be confirmed", () => {
+    expect(enUS.privacy.request.description).toContain("An application you have not confirmed yet does not count.");
+    expect(ptBR.privacy.request.description).toContain("Uma candidatura que você ainda não confirmou não conta.");
+  });
+});
