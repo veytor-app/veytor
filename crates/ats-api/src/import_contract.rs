@@ -21,7 +21,7 @@ macro_rules! names {
         $(#[$meta])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, ToSchema)]
         pub enum $name {
-            $(#[serde(rename = $text)] $variant,)+
+            $(#[serde(rename = $text)] #[schema(rename = $text)] $variant,)+
         }
     )+};
 }
@@ -128,6 +128,8 @@ names! {
         UnknownJob => "mapping.unknown_job",
         UnknownStage => "mapping.unknown_stage",
         StageNotActive => "mapping.stage_not_active",
+        ColumnReused => "mapping.column_reused",
+        UnknownColumn => "mapping.unknown_column",
     }
     /// The codes in the `errors` of a `422 validation-failed` commit (§7.6).
     ImportCommitCode {
@@ -407,8 +409,14 @@ pub struct ImportColumnValues {
 #[derive(Serialize, ToSchema)]
 pub struct ImportKeyConflict {
     pub key: ImportKey,
-    #[schema(value_type = String, format = "uuid")]
-    pub candidate_id: Uuid,
+    /// The candidate that holds the key. Exactly one of this and `holder_line` is set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+    pub candidate_id: Option<Uuid>,
+    /// The earlier line of the file that holds the key
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub holder_line: Option<u64>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -420,10 +428,15 @@ pub struct ImportRowError {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[schema(required = false)]
     pub conflicts: Vec<ImportKeyConflict>,
-    /// The holder of `candidate.phone_match_unconfirmed`.
+    /// The holder of `candidate.phone_match_unconfirmed`. At most one of this and
+    /// `holder_line` is set.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
     pub candidate_id: Option<Uuid>,
+    /// The earlier line of the file that holds the key
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub holder_line: Option<u64>,
 }
 
 #[derive(Serialize, ToSchema)]

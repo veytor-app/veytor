@@ -589,6 +589,7 @@ const exportMembers = {
   offers_note: z.string().optional(),
   screenings: rows,
   application_submissions: rows,
+  import_rows: rows,
   resume_parses: rows,
   inbound_email_receipts: rows,
   application_fit_evaluations: rows,

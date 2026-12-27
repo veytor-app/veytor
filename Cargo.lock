@@ -198,6 +198,7 @@ dependencies = [
  "hex",
  "hmac 0.12.1",
  "jiff 0.1.29",
+ "jiff-tzdb 0.1.10",
  "jsonschema",
  "lettre",
  "mail-parser",
@@ -285,6 +286,7 @@ dependencies = [
  "serde_json",
  "sqlx",
  "tokio",
+ "underway",
  "uuid",
 ]
 

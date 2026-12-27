@@ -930,6 +930,10 @@ pub struct ProblemDetails<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     checks: Option<&'a [Check]>,
+    /// The batch of the unit that is committing. Only on `import-in-progress`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+    import_id: Option<uuid::Uuid>,
 }
 
 /// The `instance` a response asks the [`problem_details`] middleware to use instead of the
@@ -977,6 +981,8 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
             ApiError::NotReady { checks } => Some(checks),
             _ => None,
         },
+        // No served operation answers `import-in-progress` yet.
+        import_id: None,
     };
     match error {
         ApiError::ApplicationExists { application_id } => {

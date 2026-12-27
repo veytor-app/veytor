@@ -32,10 +32,6 @@ impl CandidateDataProvider for Imports {
         Box::pin(async move {
             let rows =
                 store::values_of(tx, candidate.business_unit_id, candidate.candidate_id).await?;
-            let mut section = Map::new();
-            if rows.is_empty() {
-                return Ok(section);
-            }
             let rows = rows
                 .into_iter()
                 .map(|(batch_id, line, mut values)| {
@@ -45,8 +41,10 @@ impl CandidateDataProvider for Imports {
                     json!({ "import_id": batch_id, "line": line, "values": values })
                 })
                 .collect();
-            section.insert("import_rows".into(), Value::Array(rows));
-            Ok(section)
+            Ok(Map::from_iter([(
+                "import_rows".to_owned(),
+                Value::Array(rows),
+            )]))
         })
     }
 

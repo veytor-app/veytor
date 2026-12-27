@@ -444,11 +444,11 @@ pub const MATRIX: [MatrixRow; 36] = [
     unit(UnitPermission::ScreeningManage, &[]),
     unit(UnitPermission::CareerSiteManage, &[Recruiter]),
     unit(UnitPermission::AnalyticsRead, &[Recruiter, HiringManager]),
-    unit(UnitPermission::ImportsManage, &[Recruiter]),
     unit(
         UnitPermission::ReferralsCreate,
         &[Recruiter, HiringManager, Interviewer],
     ),
+    unit(UnitPermission::ImportsManage, &[Recruiter]),
 ];
 
 fn row(permission: Permission) -> &'static MatrixRow {

@@ -4778,6 +4778,8 @@ export interface components {
             format: string;
             /** Format: date-time */
             generated_at: string;
+            /** @description The rows of uploaded files, still kept, that name the candidate. */
+            import_rows: components["schemas"]["ExportImportRow"][];
             inbound_email_receipts: components["schemas"]["ExportInboundEmail"][];
             /** @description The offers sent to the candidate's current contact. */
             offers: components["schemas"]["ExportOffer"][];
@@ -6006,6 +6008,15 @@ export interface components {
             generated_at: string;
             items: components["schemas"]["ExplanationItem"][];
         };
+        /** @description One row of an import that has not yet deleted its file content. */
+        ExportImportRow: {
+            /** Format: uuid */
+            import_id: string;
+            /** Format: int64 */
+            line: number;
+            /** @description The mapped values. A tax ID is shown by its kind only. */
+            values: unknown;
+        };
         /** @description One mailed-in message stored for the candidate. */
         ExportInboundEmail: {
             /** @description Whether this message created the candidate. */
@@ -6430,7 +6441,7 @@ export interface components {
             received_via?: string | null;
         };
         /** @enum {string} */
-        ImportAvailableAction: "EditMapping" | "DownloadErrors" | "Cancel" | "Commit" | "Stop";
+        ImportAvailableAction: "edit_mapping" | "download_errors" | "cancel" | "commit" | "stop";
         ImportBatch: {
             available_actions: components["schemas"]["ImportAvailableAction"][];
             /** @description `null` before inspection and after the file content is deleted. */
@@ -6497,7 +6508,7 @@ export interface components {
          * @description The codes in the `errors` of a `422 validation-failed` commit (§7.6).
          * @enum {string}
          */
-        ImportCommitCode: "ConfirmationRequired" | "NothingToCommit";
+        ImportCommitCode: "import.confirmation_required" | "import.nothing_to_commit";
         ImportCommitSummary: {
             /** Format: int64 */
             applications: number;
@@ -6513,9 +6524,9 @@ export interface components {
             skipped: number;
         };
         /** @enum {string} */
-        ImportCommittedAction: "Created" | "Merged" | "Skipped" | "Error";
+        ImportCommittedAction: "created" | "merged" | "skipped" | "error";
         /** @enum {string} */
-        ImportDateFormat: "YearMonthDay" | "DayMonthYear" | "MonthDayYear";
+        ImportDateFormat: "YYYY-MM-DD" | "DD/MM/YYYY" | "MM/DD/YYYY";
         ImportDefaults: {
             country_code?: string;
             date_format?: components["schemas"]["ImportDateFormat"];
@@ -6523,14 +6534,14 @@ export interface components {
             locale?: string;
         };
         /** @enum {string} */
-        ImportDelimiter: "Comma" | "Semicolon" | "Tab" | "Pipe";
+        ImportDelimiter: "," | ";" | "\t" | "|";
         /** @enum {string} */
-        ImportEncoding: "Utf8" | "Windows1252";
+        ImportEncoding: "utf-8" | "windows-1252";
         /**
          * @description Why a batch is `failed` (§5.1).
          * @enum {string}
          */
-        ImportFailureCode: "Unreadable" | "NotAnArray" | "DuplicateMember" | "JsonMemberLimit" | "NoHeader" | "TooManyRows" | "TooManyColumns" | "CellTooLong" | "NestedTooDeep" | "PermissionRevoked" | "JobFailed";
+        ImportFailureCode: "file.unreadable" | "file.not_an_array" | "file.duplicate_member" | "file.json_member_limit" | "file.no_header" | "file.too_many_rows" | "file.too_many_columns" | "file.cell_too_long" | "file.nested_too_deep" | "permission_revoked" | "job_failed";
         /** @description Target to column index. */
         ImportFields: {
             /** Format: int32 */
@@ -6559,12 +6570,20 @@ export interface components {
             tax_id?: number;
         };
         /** @enum {string} */
-        ImportFormat: "Csv" | "Json";
+        ImportFormat: "csv" | "json";
         /** @enum {string} */
-        ImportKey: "Email" | "Phone" | "TaxId" | "LinkedinUrl";
+        ImportKey: "email" | "phone" | "tax_id" | "linkedin_url";
         ImportKeyConflict: {
-            /** Format: uuid */
-            candidate_id: string;
+            /**
+             * Format: uuid
+             * @description The candidate that holds the key. Exactly one of this and `holder_line` is set.
+             */
+            candidate_id?: string;
+            /**
+             * Format: int64
+             * @description The earlier line of the file that holds the key
+             */
+            holder_line?: number;
             key: components["schemas"]["ImportKey"];
         };
         ImportMapping: {
@@ -6579,7 +6598,7 @@ export interface components {
          * @description The codes in the `errors` of a `422 validation-failed` mapping (§6.2).
          * @enum {string}
          */
-        ImportMappingCode: "IdentityKeyRequired" | "NameRequired" | "NameConflict" | "StageWithoutJob" | "TaxIdUnsupported" | "UnknownJob" | "UnknownStage" | "StageNotActive";
+        ImportMappingCode: "mapping.identity_key_required" | "mapping.name_required" | "mapping.name_conflict" | "mapping.stage_without_job" | "mapping.tax_id_unsupported" | "mapping.unknown_job" | "mapping.unknown_stage" | "mapping.stage_not_active" | "mapping.column_reused" | "mapping.unknown_column";
         ImportNoticeCounts: {
             /** Format: int64 */
             email: number;
@@ -6640,19 +6659,25 @@ export interface components {
             warnings: components["schemas"]["ImportRowWarning"][];
         };
         /** @enum {string} */
-        ImportRowAction: "Create" | "Merge" | "Skip" | "Error";
+        ImportRowAction: "create" | "merge" | "skip" | "error";
         ImportRowError: {
             /**
              * Format: uuid
-             * @description The holder of `candidate.phone_match_unconfirmed`.
+             * @description The holder of `candidate.phone_match_unconfirmed`. At most one of this and
+             *     `holder_line` is set.
              */
             candidate_id?: string;
             code: components["schemas"]["ImportRowErrorCode"];
             conflicts?: components["schemas"]["ImportKeyConflict"][];
             field?: components["schemas"]["ImportTarget"];
+            /**
+             * Format: int64
+             * @description The earlier line of the file that holds the key
+             */
+            holder_line?: number;
         };
         /** @enum {string} */
-        ImportRowErrorCode: "CellCount" | "PreviewChanged" | "ArrayNotSupported" | "IdentityRequired" | "KeyHeld" | "PhoneMatchUnconfirmed" | "EmailInvalid" | "FullNameLength" | "FullNameControlCharacters" | "PhoneInvalid" | "LinkedinUrlInvalid" | "CountryCodeUnknown" | "LocaleUnsupported" | "TaxIdUnsupportedKind" | "TaxIdInvalidFormat" | "TaxIdInvalidChecksum" | "TaxIdInvalidValue" | "LastActivityInvalid" | "LastActivityInFuture" | "LastActivityPastRetention" | "JobUnmapped" | "JobNotOpen" | "StageUnmapped" | "StageArchived" | "StageNotActive";
+        ImportRowErrorCode: "row.cell_count" | "row.preview_changed" | "value.array_not_supported" | "candidate.identity_required" | "candidate.key_held" | "candidate.phone_match_unconfirmed" | "email.invalid" | "full_name.invalid_length" | "full_name.control_characters" | "phone.invalid_format" | "linkedin_url.invalid" | "country_code.unknown" | "locale.unsupported" | "tax_id.unsupported_kind" | "tax_id.invalid_format" | "tax_id.invalid_checksum" | "tax_id.invalid_value" | "last_activity_on.invalid" | "last_activity_on.in_future" | "last_activity_on.past_retention" | "job.unmapped_value" | "job.not_open" | "stage.unmapped_value" | "stage.archived" | "stage.not_active";
         ImportRowPage: {
             items: components["schemas"]["ImportRow"][];
             next_cursor: string | null;
@@ -6678,17 +6703,17 @@ export interface components {
             field?: components["schemas"]["ImportTarget"];
         };
         /** @enum {string} */
-        ImportRowWarningCode: "FullNameDiffers" | "EmailDiffers" | "PhoneDiffers" | "TaxIdDiffers" | "LinkedinUrlDiffers" | "CountryCodeDiffers" | "LocaleDiffers" | "StageDiffers";
+        ImportRowWarningCode: "full_name_differs" | "email_differs" | "phone_differs" | "tax_id_differs" | "linkedin_url_differs" | "country_code_differs" | "locale_differs" | "stage_differs";
         /** @enum {string} */
-        ImportSkipReason: "AlreadyImported" | "NoChange";
+        ImportSkipReason: "already_imported" | "no_change";
         /** @enum {string} */
-        ImportStatus: "Inspecting" | "NeedsMapping" | "Validating" | "Previewed" | "Committing" | "Completed" | "Cancelled" | "Failed" | "Expired";
+        ImportStatus: "inspecting" | "needs_mapping" | "validating" | "previewed" | "committing" | "completed" | "cancelled" | "failed" | "expired";
         ImportSummary: {
             commit?: components["schemas"]["ImportCommitSummary"];
             preview?: components["schemas"]["ImportPreviewSummary"];
         };
         /** @enum {string} */
-        ImportTarget: "FullName" | "FirstName" | "LastName" | "Email" | "Phone" | "CountryCode" | "Locale" | "TaxId" | "LinkedinUrl" | "LastActivityOn" | "Job" | "Stage";
+        ImportTarget: "full_name" | "first_name" | "last_name" | "email" | "phone" | "country_code" | "locale" | "tax_id" | "linkedin_url" | "last_activity_on" | "job" | "stage";
         ImportUpload: {
             /**
              * Format: binary
@@ -8344,6 +8369,11 @@ export interface components {
             detail: string;
             /** @description The invalid fields. Only on `validation-failed`. */
             errors?: components["schemas"]["FieldError"][];
+            /**
+             * Format: uuid
+             * @description The batch of the unit that is committing. Only on `import-in-progress`.
+             */
+            import_id?: string;
             /** @description The request path. */
             instance?: string;
             /**

@@ -2198,6 +2198,13 @@
             "format": "date-time",
             "type": "string"
           },
+          "import_rows": {
+            "description": "The rows of uploaded files, still kept, that name the candidate.",
+            "items": {
+              "$ref": "#/components/schemas/ExportImportRow"
+            },
+            "type": "array"
+          },
           "inbound_email_receipts": {
             "items": {
               "$ref": "#/components/schemas/ExportInboundEmail"
@@ -2279,6 +2286,7 @@
           "fit_explanations",
           "talent_pool",
           "application_submissions",
+          "import_rows",
           "status",
           "omitted"
         ],
@@ -5985,6 +5993,29 @@
         ],
         "type": "object"
       },
+      "ExportImportRow": {
+        "description": "One row of an import that has not yet deleted its file content.",
+        "properties": {
+          "import_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "line": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "values": {
+            "description": "The mapped values. A tax ID is shown by its kind only."
+          }
+        },
+        "required": [
+          "import_id",
+          "line",
+          "values"
+        ],
+        "type": "object"
+      },
       "ExportInboundEmail": {
         "description": "One mailed-in message stored for the candidate.",
         "properties": {
@@ -7310,11 +7341,11 @@
       },
       "ImportAvailableAction": {
         "enum": [
-          "EditMapping",
-          "DownloadErrors",
-          "Cancel",
-          "Commit",
-          "Stop"
+          "edit_mapping",
+          "download_errors",
+          "cancel",
+          "commit",
+          "stop"
         ],
         "type": "string"
       },
@@ -7603,8 +7634,8 @@
       "ImportCommitCode": {
         "description": "The codes in the `errors` of a `422 validation-failed` commit (§7.6).",
         "enum": [
-          "ConfirmationRequired",
-          "NothingToCommit"
+          "import.confirmation_required",
+          "import.nothing_to_commit"
         ],
         "type": "string"
       },
@@ -7653,18 +7684,18 @@
       },
       "ImportCommittedAction": {
         "enum": [
-          "Created",
-          "Merged",
-          "Skipped",
-          "Error"
+          "created",
+          "merged",
+          "skipped",
+          "error"
         ],
         "type": "string"
       },
       "ImportDateFormat": {
         "enum": [
-          "YearMonthDay",
-          "DayMonthYear",
-          "MonthDayYear"
+          "YYYY-MM-DD",
+          "DD/MM/YYYY",
+          "MM/DD/YYYY"
         ],
         "type": "string"
       },
@@ -7686,34 +7717,34 @@
       },
       "ImportDelimiter": {
         "enum": [
-          "Comma",
-          "Semicolon",
-          "Tab",
-          "Pipe"
+          ",",
+          ";",
+          "\t",
+          "|"
         ],
         "type": "string"
       },
       "ImportEncoding": {
         "enum": [
-          "Utf8",
-          "Windows1252"
+          "utf-8",
+          "windows-1252"
         ],
         "type": "string"
       },
       "ImportFailureCode": {
         "description": "Why a batch is `failed` (§5.1).",
         "enum": [
-          "Unreadable",
-          "NotAnArray",
-          "DuplicateMember",
-          "JsonMemberLimit",
-          "NoHeader",
-          "TooManyRows",
-          "TooManyColumns",
-          "CellTooLong",
-          "NestedTooDeep",
-          "PermissionRevoked",
-          "JobFailed"
+          "file.unreadable",
+          "file.not_an_array",
+          "file.duplicate_member",
+          "file.json_member_limit",
+          "file.no_header",
+          "file.too_many_rows",
+          "file.too_many_columns",
+          "file.cell_too_long",
+          "file.nested_too_deep",
+          "permission_revoked",
+          "job_failed"
         ],
         "type": "string"
       },
@@ -7786,33 +7817,39 @@
       },
       "ImportFormat": {
         "enum": [
-          "Csv",
-          "Json"
+          "csv",
+          "json"
         ],
         "type": "string"
       },
       "ImportKey": {
         "enum": [
-          "Email",
-          "Phone",
-          "TaxId",
-          "LinkedinUrl"
+          "email",
+          "phone",
+          "tax_id",
+          "linkedin_url"
         ],
         "type": "string"
       },
       "ImportKeyConflict": {
         "properties": {
           "candidate_id": {
+            "description": "The candidate that holds the key. Exactly one of this and `holder_line` is set.",
             "format": "uuid",
             "type": "string"
+          },
+          "holder_line": {
+            "description": "The earlier line of the file that holds the key",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
           },
           "key": {
             "$ref": "#/components/schemas/ImportKey"
           }
         },
         "required": [
-          "key",
-          "candidate_id"
+          "key"
         ],
         "type": "object"
       },
@@ -7846,14 +7883,16 @@
       "ImportMappingCode": {
         "description": "The codes in the `errors` of a `422 validation-failed` mapping (§6.2).",
         "enum": [
-          "IdentityKeyRequired",
-          "NameRequired",
-          "NameConflict",
-          "StageWithoutJob",
-          "TaxIdUnsupported",
-          "UnknownJob",
-          "UnknownStage",
-          "StageNotActive"
+          "mapping.identity_key_required",
+          "mapping.name_required",
+          "mapping.name_conflict",
+          "mapping.stage_without_job",
+          "mapping.tax_id_unsupported",
+          "mapping.unknown_job",
+          "mapping.unknown_stage",
+          "mapping.stage_not_active",
+          "mapping.column_reused",
+          "mapping.unknown_column"
         ],
         "type": "string"
       },
@@ -8086,17 +8125,17 @@
       },
       "ImportRowAction": {
         "enum": [
-          "Create",
-          "Merge",
-          "Skip",
-          "Error"
+          "create",
+          "merge",
+          "skip",
+          "error"
         ],
         "type": "string"
       },
       "ImportRowError": {
         "properties": {
           "candidate_id": {
-            "description": "The holder of `candidate.phone_match_unconfirmed`.",
+            "description": "The holder of `candidate.phone_match_unconfirmed`. At most one of this and\n`holder_line` is set.",
             "format": "uuid",
             "type": "string"
           },
@@ -8111,6 +8150,12 @@
           },
           "field": {
             "$ref": "#/components/schemas/ImportTarget"
+          },
+          "holder_line": {
+            "description": "The earlier line of the file that holds the key",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -8120,31 +8165,31 @@
       },
       "ImportRowErrorCode": {
         "enum": [
-          "CellCount",
-          "PreviewChanged",
-          "ArrayNotSupported",
-          "IdentityRequired",
-          "KeyHeld",
-          "PhoneMatchUnconfirmed",
-          "EmailInvalid",
-          "FullNameLength",
-          "FullNameControlCharacters",
-          "PhoneInvalid",
-          "LinkedinUrlInvalid",
-          "CountryCodeUnknown",
-          "LocaleUnsupported",
-          "TaxIdUnsupportedKind",
-          "TaxIdInvalidFormat",
-          "TaxIdInvalidChecksum",
-          "TaxIdInvalidValue",
-          "LastActivityInvalid",
-          "LastActivityInFuture",
-          "LastActivityPastRetention",
-          "JobUnmapped",
-          "JobNotOpen",
-          "StageUnmapped",
-          "StageArchived",
-          "StageNotActive"
+          "row.cell_count",
+          "row.preview_changed",
+          "value.array_not_supported",
+          "candidate.identity_required",
+          "candidate.key_held",
+          "candidate.phone_match_unconfirmed",
+          "email.invalid",
+          "full_name.invalid_length",
+          "full_name.control_characters",
+          "phone.invalid_format",
+          "linkedin_url.invalid",
+          "country_code.unknown",
+          "locale.unsupported",
+          "tax_id.unsupported_kind",
+          "tax_id.invalid_format",
+          "tax_id.invalid_checksum",
+          "tax_id.invalid_value",
+          "last_activity_on.invalid",
+          "last_activity_on.in_future",
+          "last_activity_on.past_retention",
+          "job.unmapped_value",
+          "job.not_open",
+          "stage.unmapped_value",
+          "stage.archived",
+          "stage.not_active"
         ],
         "type": "string"
       },
@@ -8263,35 +8308,35 @@
       },
       "ImportRowWarningCode": {
         "enum": [
-          "FullNameDiffers",
-          "EmailDiffers",
-          "PhoneDiffers",
-          "TaxIdDiffers",
-          "LinkedinUrlDiffers",
-          "CountryCodeDiffers",
-          "LocaleDiffers",
-          "StageDiffers"
+          "full_name_differs",
+          "email_differs",
+          "phone_differs",
+          "tax_id_differs",
+          "linkedin_url_differs",
+          "country_code_differs",
+          "locale_differs",
+          "stage_differs"
         ],
         "type": "string"
       },
       "ImportSkipReason": {
         "enum": [
-          "AlreadyImported",
-          "NoChange"
+          "already_imported",
+          "no_change"
         ],
         "type": "string"
       },
       "ImportStatus": {
         "enum": [
-          "Inspecting",
-          "NeedsMapping",
-          "Validating",
-          "Previewed",
-          "Committing",
-          "Completed",
-          "Cancelled",
-          "Failed",
-          "Expired"
+          "inspecting",
+          "needs_mapping",
+          "validating",
+          "previewed",
+          "committing",
+          "completed",
+          "cancelled",
+          "failed",
+          "expired"
         ],
         "type": "string"
       },
@@ -8308,18 +8353,18 @@
       },
       "ImportTarget": {
         "enum": [
-          "FullName",
-          "FirstName",
-          "LastName",
-          "Email",
-          "Phone",
-          "CountryCode",
-          "Locale",
-          "TaxId",
-          "LinkedinUrl",
-          "LastActivityOn",
-          "Job",
-          "Stage"
+          "full_name",
+          "first_name",
+          "last_name",
+          "email",
+          "phone",
+          "country_code",
+          "locale",
+          "tax_id",
+          "linkedin_url",
+          "last_activity_on",
+          "job",
+          "stage"
         ],
         "type": "string"
       },
@@ -13421,6 +13466,11 @@
               "$ref": "#/components/schemas/FieldError"
             },
             "type": "array"
+          },
+          "import_id": {
+            "description": "The batch of the unit that is committing. Only on `import-in-progress`.",
+            "format": "uuid",
+            "type": "string"
           },
           "instance": {
             "description": "The request path.",

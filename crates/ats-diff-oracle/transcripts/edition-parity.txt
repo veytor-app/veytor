@@ -119,7 +119,8 @@ exit 0
 <         "screening.manage",
 <         "career_site.manage",
 <         "analytics.read",
-<         "referrals.create"
+<         "referrals.create",
+<         "imports.manage"
 <       ]
 <     },
 <     "organization": [
@@ -195,7 +196,8 @@ exit 0
 <         "screening.manage",
 <         "career_site.manage",
 <         "analytics.read",
-<         "referrals.create"
+<         "referrals.create",
+<         "imports.manage"
 <       ]
 <     },
 <     "organization": [
@@ -754,6 +756,18 @@ exit 0
 <         "admin"
 <       ],
 <       "scope": "business_unit"
+<     },
+<     {
+<       "api_key_grants": [],
+<       "business_unit_roles": [
+<         "recruiter"
+<       ],
+<       "id": "imports.manage",
+<       "organization_roles": [
+<         "owner",
+<         "admin"
+<       ],
+<       "scope": "business_unit"
 <     }
 <   ]
 < }
@@ -995,7 +1009,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "screening.read",
 <         "career_site.manage",
 <         "analytics.read",
-<         "referrals.create"
+<         "referrals.create",
+<         "imports.manage"
 <       ]
 <     },
 <     "organization": [
@@ -1947,7 +1962,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "screening.manage",
 <         "career_site.manage",
 <         "analytics.read",
-<         "referrals.create"
+<         "referrals.create",
+<         "imports.manage"
 <       ]
 <     },
 <     "organization": [
@@ -2702,6 +2718,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "fit_explanations": [],
 <   "format": "talvoro.candidate-export",
 <   "generated_at": "<timestamp>",
+<   "import_rows": [],
 <   "inbound_email_receipts": [],
 <   "offers": [],
 <   "offers_status": "complete",
@@ -2773,6 +2790,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "fit_explanations": [],
 <   "format": "talvoro.candidate-export",
 <   "generated_at": "<timestamp>",
+<   "import_rows": [],
 <   "inbound_email_receipts": [],
 <   "offers": [],
 <   "offers_status": "complete",
