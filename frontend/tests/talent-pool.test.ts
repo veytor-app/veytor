@@ -127,6 +127,7 @@ describe("a skill chip the search does not use", () => {
   it("holds only words for sex or age", () => {
     expect(unused("female", "female")).toBe(true);
     expect(unused("Female, male", "Female", "male")).toBe(true);
+    expect(unused("female 30", "female")).toBe(true);
   });
 
   it("is used when another word is left, or no such word is found", () => {

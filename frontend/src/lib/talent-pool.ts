@@ -203,8 +203,8 @@ export function groupFindings(findings: TalentFinding[]): FindingGroup[] {
 }
 
 /**
- * Whether the search does not use this skill chip (spec §7.2): no letter and no digit is left of
- * its name outside its own words for sex or age. The server marks them in UTF-16 units, as strings
+ * Whether the search does not use this skill chip (spec §7.2): no letter is left of its name
+ * outside its own words for sex or age, so a number alone, as in "female 30", does not count. The server marks them in UTF-16 units, as strings
  * here count. A finding of another chip, left from the answer before an edit, marks nothing.
  */
 export function isUnusedSkill(name: string, findings: TalentFinding[]): boolean {
@@ -220,7 +220,7 @@ export function isUnusedSkill(name: string, findings: TalentFinding[]): boolean 
     const inside = marked.some(({ start, end }) => at >= (start ?? 0) && at < (end ?? 0));
     rest += inside ? " " : name[at];
   }
-  return !/[\p{L}\p{N}]/u.test(rest);
+  return !/\p{L}/u.test(rest);
 }
 
 /** The submitted text a refused request's pointer names. */
