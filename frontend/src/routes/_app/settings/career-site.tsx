@@ -1,10 +1,14 @@
+import { useState } from "react";
+
 import { createFileRoute } from "@tanstack/react-router";
 
-import { CareerSiteBuilder } from "@/components/career-site/builder";
+import { CareerSiteBuilder, type UnsavedSite } from "@/components/career-site/builder";
 import { ConfirmationEmailsCard } from "@/components/careers/confirmation-emails-card";
-import { RequireAccess } from "@/components/shell/forbidden-page";
+import { ForbiddenContent } from "@/components/shell/forbidden-page";
 import { settingsPage } from "@/components/shell/route-shell-page";
+import { useCanAccess } from "@/components/shell/use-nav-access";
 import { useActiveBusinessUnit } from "@/lib/active-business-unit";
+import { getIdentityEpoch } from "@/lib/session";
 
 const page = settingsPage("nav-settings-career-site");
 
@@ -14,13 +18,25 @@ export const Route = createFileRoute("/_app/settings/career-site")({
 });
 
 function CareerSitePage() {
-  const { unit } = useActiveBusinessUnit();
+  const { unit, select } = useActiveBusinessUnit();
+  const canAccess = useCanAccess();
+  const [unsaved, setUnsaved] = useState<UnsavedSite | null>(null);
+  // Another unit was picked while this one has unsaved edits. Its builder stays until the answer.
+  const held = unsaved && unit && unsaved.unitId !== unit.id && unsaved.epoch === getIdentityEpoch() ? unsaved : null;
+  const shownId = held?.unitId ?? unit?.id;
+  // Not `RequireAccess`: a unit without the permission must not replace the editor before the answer.
+  if (!held && !canAccess(page.item.access)) return <ForbiddenContent />;
   return (
-    <RequireAccess access={page.item.access}>
-      <div className="grid gap-5">
-        {unit && <CareerSiteBuilder key={unit.id} unitId={unit.id} />}
-        <ConfirmationEmailsCard />
-      </div>
-    </RequireAccess>
+    <div className="grid gap-5">
+      {shownId && (
+        <CareerSiteBuilder
+          key={shownId}
+          unitId={shownId}
+          onUnsavedChange={setUnsaved}
+          unitSwitch={held && { stay: () => select(held.unitId), leave: () => setUnsaved(null) }}
+        />
+      )}
+      <ConfirmationEmailsCard />
+    </div>
   );
 }

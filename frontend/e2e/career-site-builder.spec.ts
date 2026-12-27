@@ -122,7 +122,27 @@ test("a generated career site becomes public only when published, and can be rol
       await leave();
       await page.getByTestId("career-leave-confirm").click();
       await expect(page).toHaveURL("/jobs");
+      // Another unit keeps the path, so the switch asks on its own.
+      const otherId = await owner.createUnit(`Design ${randomUUID().slice(0, 8)}`, { countryCode: "US" });
       await app.open("/settings/career-site");
+      const switchUnit = async () => {
+        await page.getByTestId("business-unit-switcher-trigger").click();
+        await page.getByTestId(`business-unit-option-${otherId}`).click();
+      };
+      await edit();
+      await switchUnit();
+      await expect(dialog).toContainText(app.t("jobs.careerSite.leave.description"));
+      await page.getByTestId("career-leave-stay").click();
+      await expect(dialog).toHaveCount(0);
+      await expect(color).toHaveValue("#123456");
+      await switchUnit();
+      await page.getByTestId("career-leave-confirm").click();
+      await expect(dialog).toHaveCount(0);
+      await expect(color).toHaveCount(0);
+      expect(await asksOnClose()).toBe(false);
+      await page.getByTestId("business-unit-switcher-trigger").click();
+      await page.getByTestId(`business-unit-option-${unitId}`).click();
+      await expect(page.getByTestId("career-public-link")).toBeVisible();
     });
     await visitor.addInitScript(
       ({ locale, theme }) => {
