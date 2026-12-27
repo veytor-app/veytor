@@ -2117,6 +2117,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/calendar/oauth/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Calendar connection contract preview. The provider's redirect, a top-level browser navigation with the session cookie and the state cookie. Every answer clears the state cookie. */
+        get: operations["completeCalendarAuthorization"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/compliance-exports": {
         parameters: {
             query?: never;
@@ -2495,6 +2512,41 @@ export interface paths {
         get: operations["getMe"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/calendar-connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Calendar connection contract preview. Your own connection; a user session only. */
+        get: operations["getMyCalendarConnection"];
+        put?: never;
+        post?: never;
+        /** @description Calendar connection contract preview. A user session only. */
+        delete: operations["disconnectMyCalendar"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/calendar-connection/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Calendar connection contract preview. Starts a connect or a reconnect; a user session only. Sets the `__Host-veytor_calendar_oauth` cookie that the callback needs. */
+        post: operations["authorizeCalendarConnection"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3688,6 +3740,23 @@ export interface paths {
         patch: operations["updateUser"];
         trace?: never;
     };
+    "/v1/users/{user_id}/calendar-connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Calendar connection contract preview. Removes another user's connection. Needs `users.manage`. */
+        delete: operations["disconnectUserCalendar"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/users/{user_id}/deactivate": {
         parameters: {
             query?: never;
@@ -4395,6 +4464,9 @@ export interface components {
         };
         /** @enum {string} */
         AuthenticityWarningCode: "hidden_text" | "prompt_injection" | "hidden_text_unchecked" | "delimiter_spoofing";
+        AuthorizeCalendarConnection: {
+            provider: components["schemas"]["CalendarProviderName"];
+        };
         /** @description A business unit's branding. Every member is optional; unknown members are rejected. */
         BrandingConfigBody: {
             /** @description A color as `#RRGGBB`. */
@@ -4486,6 +4558,30 @@ export interface components {
          * @enum {string}
          */
         BusinessUnitRoleName: "recruiter" | "hiring_manager" | "interviewer" | "client_reviewer";
+        CalendarAuthorization: {
+            /**
+             * Format: uri
+             * @description Where the browser goes to grant access.
+             */
+            authorization_url: string;
+        };
+        CalendarConnection: {
+            /** @description A label only. Null when the provider gives no address. */
+            account_email: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            provider: components["schemas"]["CalendarProviderName"];
+            status: components["schemas"]["CalendarConnectionStatus"];
+            status_reason: null | components["schemas"]["CalendarReconnectReason"];
+        };
+        /** @enum {string} */
+        CalendarConnectionStatus: "active" | "needs_reconnect";
+        /** @enum {string} */
+        CalendarProviderName: "google" | "microsoft";
+        /** @enum {string} */
+        CalendarReconnectReason: "token_revoked" | "scope_missing";
         CandidateApplications: {
             items: components["schemas"]["PipelineApplicationCard"][];
         };
@@ -6905,6 +7001,11 @@ export interface components {
             items: components["schemas"]["BulkStageMoveItem"][];
             /** Format: uuid */
             to_stage_id: string;
+        };
+        MyCalendarConnection: {
+            /** @description The providers this deployment has a client for. */
+            available_providers: components["schemas"]["CalendarProviderName"][];
+            connection: null | components["schemas"]["CalendarConnection"];
         };
         NaturalSearchRequest: {
             /**
@@ -19691,6 +19792,44 @@ export interface operations {
             };
         };
     };
+    completeCalendarAuthorization: {
+        parameters: {
+            query?: {
+                /** @description The authorization code, when the user agreed. */
+                code?: string;
+                /** @description The request's state. */
+                state?: string;
+                /** @description The provider's error, instead of `code`. */
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To `/settings/calendar?result=<result>`: `connected`, `denied`, `expired`, `invalid_state`, `scope_missing`, `exchange_failed`, or `already_connected`. Only `connected` stores anything. */
+            303: {
+                headers: {
+                    /** @description The settings page. */
+                    Location?: string;
+                    /** @description Clears the state cookie. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     createComplianceExport: {
         parameters: {
             query?: never;
@@ -20843,6 +20982,189 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getMyCalendarConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection, or null. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyCalendarConnection"];
+                };
+            };
+            /** @description Unauthenticated: no live user session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller is an API key. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    disconnectMyCalendar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Disconnected, now or before. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated: no live user session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller is an API key; or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    authorizeCalendarConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthorizeCalendarConnection"];
+            };
+        };
+        responses: {
+            /** @description Send the browser to `authorization_url`. */
+            200: {
+                headers: {
+                    /** @description The single-use state cookie, 10 minutes. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarAuthorization"];
+                };
+            };
+            /** @description Unauthenticated: no live user session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller is an API key; or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Calendar-already-connected. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: the provider is not configured, or the body is malformed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Encryption-not-configured. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -25095,6 +25417,74 @@ export interface operations {
             /** @description Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed. */
             503: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    disconnectUserCalendar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The user's ID. */
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Disconnected, now or before. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller lacks `users.manage`; or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such user in your organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {

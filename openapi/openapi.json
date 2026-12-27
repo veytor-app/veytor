@@ -1512,6 +1512,18 @@
         ],
         "type": "string"
       },
+      "AuthorizeCalendarConnection": {
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "$ref": "#/components/schemas/CalendarProviderName"
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "type": "object"
+      },
       "BrandingConfigBody": {
         "additionalProperties": false,
         "description": "A business unit's branding. Every member is optional; unknown members are rejected.",
@@ -1759,6 +1771,85 @@
           "hiring_manager",
           "interviewer",
           "client_reviewer"
+        ],
+        "type": "string"
+      },
+      "CalendarAuthorization": {
+        "properties": {
+          "authorization_url": {
+            "description": "Where the browser goes to grant access.",
+            "format": "uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorization_url"
+        ],
+        "type": "object"
+      },
+      "CalendarConnection": {
+        "properties": {
+          "account_email": {
+            "description": "A label only. Null when the provider gives no address.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/CalendarProviderName"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CalendarConnectionStatus"
+          },
+          "status_reason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CalendarReconnectReason",
+                "description": "Set exactly when `status` is `needs_reconnect`."
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "provider",
+          "account_email",
+          "status",
+          "status_reason",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "CalendarConnectionStatus": {
+        "enum": [
+          "active",
+          "needs_reconnect"
+        ],
+        "type": "string"
+      },
+      "CalendarProviderName": {
+        "enum": [
+          "google",
+          "microsoft"
+        ],
+        "type": "string"
+      },
+      "CalendarReconnectReason": {
+        "enum": [
+          "token_revoked",
+          "scope_missing"
         ],
         "type": "string"
       },
@@ -9190,6 +9281,32 @@
         "required": [
           "to_stage_id",
           "items"
+        ],
+        "type": "object"
+      },
+      "MyCalendarConnection": {
+        "properties": {
+          "available_providers": {
+            "description": "The providers this deployment has a client for.",
+            "items": {
+              "$ref": "#/components/schemas/CalendarProviderName"
+            },
+            "type": "array"
+          },
+          "connection": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CalendarConnection"
+              }
+            ]
+          }
+        },
+        "required": [
+          "connection",
+          "available_providers"
         ],
         "type": "object"
       },
@@ -31312,6 +31429,74 @@
         ]
       }
     },
+    "/v1/calendar/oauth/callback": {
+      "get": {
+        "description": "Calendar connection contract preview. The provider's redirect, a top-level browser navigation with the session cookie and the state cookie. Every answer clears the state cookie.",
+        "operationId": "completeCalendarAuthorization",
+        "parameters": [
+          {
+            "description": "The authorization code, when the user agreed.",
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The request's state.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The provider's error, instead of `code`.",
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "To `/settings/calendar?result=<result>`: `connected`, `denied`, `expired`, `invalid_state`, `scope_missing`, `exchange_failed`, or `already_connected`. Only `connected` stores anything.",
+            "headers": {
+              "Location": {
+                "description": "The settings page.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Set-Cookie": {
+                "description": "Clears the state cookie.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "scheduling"
+        ],
+        "x-contract-only": true
+      }
+    },
     "/v1/compliance-exports": {
       "post": {
         "description": "Needs `privacy.read` for `dpo` and `privacy.manage` for `eu_ai_act`. Only owner and admin\nusers can export `eu_ai_act`. Returns a JSON document with the keys `pack`, `period`, `generated_at`,\n`notes`, and the sections of the pack. It holds no candidate PII: candidates appear by ID only.\n\n- `dpo`: the privacy request register with deadline adherence, the consent ledger totals per\n  purpose and notice version, the erasures and retention anonymizations, and the retention\n  setting of every unit.\n- `eu_ai_act`: the AI audit log of the period with a verification of the whole chain and its\n  head, the inventory of features, providers, and models, the share of AI evaluations with a\n  human review request and their outcomes, and the AI notice versions shown. It runs a chain\n  verification and counts toward the same limit as `POST /v1/ai-audit-logs/verify`: at most 5\n  runs per organization per hour. The `input_digest` of an entry is comparison only.\n\nThe response has a fixed download deadline. A download interrupted by the deadline is\nincomplete. Retry the request to obtain a complete document.\n\nEnterprise only: the Community build answers `403` with the `enterprise-feature` type.",
@@ -32707,6 +32892,221 @@
         "tags": [
           "auth"
         ]
+      }
+    },
+    "/v1/me/calendar-connection": {
+      "delete": {
+        "description": "Calendar connection contract preview. A user session only.",
+        "operationId": "disconnectMyCalendar",
+        "responses": {
+          "204": {
+            "description": "Disconnected, now or before."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no live user session."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller is an API key; or CSRF Rejected."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "scheduling"
+        ],
+        "x-contract-only": true
+      },
+      "get": {
+        "description": "Calendar connection contract preview. Your own connection; a user session only.",
+        "operationId": "getMyCalendarConnection",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyCalendarConnection"
+                }
+              }
+            },
+            "description": "The connection, or null."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no live user session."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller is an API key."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "scheduling"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/me/calendar-connection/authorize": {
+      "post": {
+        "description": "Calendar connection contract preview. Starts a connect or a reconnect; a user session only. Sets the `__Host-veytor_calendar_oauth` cookie that the callback needs.",
+        "operationId": "authorizeCalendarConnection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthorizeCalendarConnection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarAuthorization"
+                }
+              }
+            },
+            "description": "Send the browser to `authorization_url`.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The single-use state cookie, 10 minutes.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no live user session."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller is an API key; or CSRF Rejected."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Calendar-already-connected."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: the provider is not configured, or the body is malformed."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Encryption-not-configured."
+          }
+        },
+        "tags": [
+          "scheduling"
+        ],
+        "x-contract-only": true
       }
     },
     "/v1/me/gate-proposals": {
@@ -38146,6 +38546,93 @@
         "tags": [
           "team"
         ]
+      }
+    },
+    "/v1/users/{user_id}/calendar-connection": {
+      "delete": {
+        "description": "Calendar connection contract preview. Removes another user's connection. Needs `users.manage`.",
+        "operationId": "disconnectUserCalendar",
+        "parameters": [
+          {
+            "description": "The user's ID.",
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Disconnected, now or before."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller lacks `users.manage`; or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no such user in your organization."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "scheduling"
+        ],
+        "x-contract-only": true
       }
     },
     "/v1/users/{user_id}/deactivate": {
