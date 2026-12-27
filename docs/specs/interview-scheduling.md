@@ -95,7 +95,7 @@ At most one per user (P1), and at most one `active` connection per real calendar
 | :--- | :--- | :--- |
 | `id` | uuid | Primary key. |
 | `organization_id`, `user_id` | uuid | Composite foreign key to `users`; unique `(organization_id, user_id)`; row-level security. |
-| `provider` | text | `google` or `microsoft`. The fake provider of tests (§7.2) is `fake` and exists only in builds with the `test-support` feature; a `CHECK` allows it, and the API refuses to start in production mode with a `fake` row present. |
+| `provider` | text | `google` or `microsoft`; the fake of tests (§7.2) stands in for one of them and has no value of its own. |
 | `provider_account_id` | text | The provider's stable identity of the account: Google's OpenID `sub`; Microsoft's `tid` and `oid` joined by `:`. Read from the verified ID token of the code exchange. Never changes for a row (§7.3, reconnect). |
 | `account_email` | text, nullable | The calendar account's address as the provider reports it, shown to the user and admins. A label, never an identity; null when the provider gives none (ADR 0023 A1). |
 | `refresh_token` | bytea | The OAuth refresh token, encrypted (§4). Never readable through the API. |

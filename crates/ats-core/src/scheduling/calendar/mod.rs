@@ -25,9 +25,6 @@ pub const CALL_DEADLINE: Duration = Duration::from_secs(5);
 pub enum ProviderKind {
     Google,
     Microsoft,
-    /// The provider of test builds.
-    #[cfg(feature = "test-support")]
-    Fake,
 }
 
 impl ProviderKind {
@@ -36,8 +33,6 @@ impl ProviderKind {
         match self {
             Self::Google => "google",
             Self::Microsoft => "microsoft",
-            #[cfg(feature = "test-support")]
-            Self::Fake => "fake",
         }
     }
 
@@ -45,8 +40,6 @@ impl ProviderKind {
         match value {
             "google" => Some(Self::Google),
             "microsoft" => Some(Self::Microsoft),
-            #[cfg(feature = "test-support")]
-            "fake" => Some(Self::Fake),
             _ => None,
         }
     }

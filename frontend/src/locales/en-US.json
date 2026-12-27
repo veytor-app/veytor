@@ -2039,6 +2039,10 @@
         "scorecards": {
           "read_all": "View all scorecards"
         },
+        "scheduling": {
+          "read": "View interview scheduling",
+          "manage": "Manage interviewer pools"
+        },
         "referrals": {
           "create": "Create referral links"
         },
