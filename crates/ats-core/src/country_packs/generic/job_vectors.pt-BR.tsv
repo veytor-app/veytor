@@ -298,3 +298,9 @@ generic.knockout.age	Quantos anos você tem atualmente?	knockout_question
 generic.knockout.children	Você tem filhos (sim/não)?	knockout_question
 generic.knockout.disability	Tem algum problema de saúde que limite o trabalho?	knockout_question
 generic.knockout.children	Você tem filhos menores de 12 anos?	knockout_question
+# Youth word pairs written with a comma.
+generic.age.youth_preference	Procuramos um vendedor jovem, dinâmico.
+generic.age.youth_preference	Procuramos uma vendedora jovem, dinâmica.
+generic.age.youth_preference	Vendedores jovens, dinâmicos.
+generic.age.youth_preference	Vendedoras jovens, dinâmicas.
+none	A marca é jovem e o mercado é dinâmico.

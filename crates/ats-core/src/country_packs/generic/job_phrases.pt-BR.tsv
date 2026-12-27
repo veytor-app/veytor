@@ -43,6 +43,10 @@ generic.age.range	faixa etária de {number} a {number} anos
 generic.age.youth_preference	jovem e dinâmico
 generic.age.youth_preference	jovem e dinâmica
 generic.age.youth_preference	jovens e dinâmicos
+generic.age.youth_preference	jovem dinâmico
+generic.age.youth_preference	jovem dinâmica
+generic.age.youth_preference	jovens dinâmicos
+generic.age.youth_preference	jovens dinâmicas
 generic.age.youth_preference	perfil jovem
 generic.age.youth_preference	equipe jovem
 generic.age.youth_preference	candidatos jovens

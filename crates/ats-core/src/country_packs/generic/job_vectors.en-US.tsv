@@ -288,3 +288,8 @@ generic.knockout.children	Do you have children, yes or no?	knockout_question
 generic.knockout.children	Are you a parent of two?	knockout_question
 generic.knockout.age	Is your age under 35?	knockout_question
 none	Are you a parent raising two boys?	knockout_question
+# Youth word pairs written with a comma. The matcher does not read punctuation, so the pair must be listed without "and".
+generic.age.youth_preference	We want a young, energetic salesman.
+generic.age.youth_preference	A young, dynamic person for our sales floor.
+none	Our product line is young and the market is dynamic.
+none	The brand is young, and the role needs an energetic person.

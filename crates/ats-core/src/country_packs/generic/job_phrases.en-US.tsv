@@ -62,6 +62,8 @@ generic.age.range	under {number} years of age
 generic.age.range	under the age of {number}
 generic.age.youth_preference	young and energetic
 generic.age.youth_preference	young and dynamic
+generic.age.youth_preference	young energetic
+generic.age.youth_preference	young dynamic
 generic.age.youth_preference	young team
 generic.age.youth_preference	young people
 generic.age.youth_preference	young professionals
