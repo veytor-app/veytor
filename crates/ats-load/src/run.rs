@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::api::{ApiProcess, ApiSettings, RequestLine};
 use crate::budgets::Budgets;
 use crate::cpu::{CpuTime, Snapshot};
+use crate::daily;
 use crate::locks;
 use crate::paced::{self, Paced};
 use crate::probe::{Probe, Sampler};
@@ -146,6 +147,8 @@ pub async fn run(options: Options) -> Result<Report, String> {
         log_path: log_path.as_deref(),
     };
     let mut api = ApiProcess::start(&settings, Duration::from_secs(300))?;
+    // Now that the API has migrated the database, and before anything is measured.
+    hold_daily_jobs(&options.database_url).await?;
     let outcome = if options.scenario == match_ranking::NAME {
         measure_ranking(&options, &budgets, &mut api, &settings).await
     } else if options.scenario == analytics::NAME {
@@ -154,7 +157,8 @@ pub async fn run(options: Options) -> Result<Report, String> {
         measure(&options, &budgets, &mut api, &settings).await
     };
     api.stop();
-    let report = outcome?;
+    let mut report = outcome?;
+    report.held_daily_jobs = daily::HELD.iter().map(|job| job.queue).collect();
     if let Some(path) = &options.report_path {
         let json = serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?;
         std::fs::write(path, json).map_err(|error| format!("cannot write {path}: {error}"))?;
@@ -164,6 +168,15 @@ pub async fn run(options: Options) -> Result<Report, String> {
             .map_err(|error| format!("cannot write {path}: {error}"))?;
     }
     Ok(report)
+}
+
+async fn hold_daily_jobs(database_url: &str) -> Result<(), String> {
+    let pool = sqlx::PgPool::connect(database_url)
+        .await
+        .map_err(|error| format!("cannot connect to the database: {error}"))?;
+    let held = daily::hold(&pool).await;
+    pool.close().await;
+    held
 }
 
 /// The requests of the board's paced pass: 10 minutes at 5 a second, so that even the bulk moves,
@@ -339,6 +352,7 @@ async fn measure_ranking(
         sessions: options.sessions,
         operations: options.operations,
         elapsed_secs: elapsed,
+        held_daily_jobs: Vec::new(),
         results,
         heap_fetches: Vec::new(),
         settle_rate,
@@ -600,6 +614,7 @@ async fn measure(
         sessions: options.sessions,
         operations: options.operations,
         elapsed_secs: elapsed.as_secs_f64(),
+        held_daily_jobs: Vec::new(),
         results,
         heap_fetches: heap,
         settle_rate: None,
@@ -775,6 +790,7 @@ async fn measure_analytics(
         sessions: options.sessions,
         operations: options.operations,
         elapsed_secs: started.elapsed().as_secs_f64(),
+        held_daily_jobs: Vec::new(),
         results,
         heap_fetches: Vec::new(),
         settle_rate: None,
