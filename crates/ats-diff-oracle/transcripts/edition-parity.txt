@@ -2114,13 +2114,13 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       {
 <         "category": "location",
 <         "code": "compliance.us.location.subdivision_required",
-<         "legal_reference": "State pay transparency laws (us/pay_transparency.tsv), which apply by state",
+<         "legal_reference": "State pay transparency laws, which apply by state",
 <         "pointer": "/location_subdivision_code",
 <         "rule_id": "us.location.subdivision_required",
 <         "severity": "block"
 <       }
 <     ],
-<     "rules_version": "jr1-472e442c167c99d3"
+<     "rules_version": "jr1-887436e085505e27"
 <   },
 <   "contract_type": null,
 <   "created_at": "<timestamp>",
@@ -2191,7 +2191,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "compliance": {
 <     "blocking": false,
 <     "findings": [],
-<     "rules_version": "jr1-472e442c167c99d3"
+<     "rules_version": "jr1-887436e085505e27"
 <   },
 <   "created_at": "<timestamp>",
 <   "id": "<id-37>",
@@ -2221,7 +2221,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "compliance": {
 <     "blocking": false,
 <     "findings": [],
-<     "rules_version": "jr1-472e442c167c99d3"
+<     "rules_version": "jr1-887436e085505e27"
 <   },
 <   "created_at": "<timestamp>",
 <   "id": "<id-37>",
@@ -3270,7 +3270,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "compliance": {
 <     "blocking": false,
 <     "findings": [],
-<     "rules_version": "jr1-472e442c167c99d3"
+<     "rules_version": "jr1-887436e085505e27"
 <   },
 <   "contract_type": "full_time",
 <   "created_at": "<timestamp>",
@@ -3340,7 +3340,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "compliance": {
 <     "blocking": false,
 <     "findings": [],
-<     "rules_version": "jr1-472e442c167c99d3"
+<     "rules_version": "jr1-887436e085505e27"
 <   },
 <   "contract_type": "full_time",
 <   "created_at": "<timestamp>",
@@ -3410,7 +3410,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "compliance": {
 <     "blocking": false,
 <     "findings": [],
-<     "rules_version": "jr1-472e442c167c99d3"
+<     "rules_version": "jr1-887436e085505e27"
 <   },
 <   "contract_type": "full_time",
 <   "created_at": "<timestamp>",
@@ -3490,7 +3490,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "compliance": {
 <     "blocking": false,
 <     "findings": [],
-<     "rules_version": "jr1-472e442c167c99d3"
+<     "rules_version": "jr1-887436e085505e27"
 <   },
 <   "contract_type": "full_time",
 <   "created_at": "<timestamp>",
@@ -3793,7 +3793,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "compliance": {
 <     "blocking": false,
 <     "findings": [],
-<     "rules_version": "jr1-472e442c167c99d3"
+<     "rules_version": "jr1-887436e085505e27"
 <   },
 <   "created_at": "<timestamp>",
 <   "id": "<id-70>",
@@ -6023,7 +6023,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <         "severity": "warn"
 <       }
 <     ],
-<     "rules_version": "jr1-472e442c167c99d3"
+<     "rules_version": "jr1-887436e085505e27"
 <   },
 <   "contract_type": "clt",
 <   "created_at": "<timestamp>",
@@ -6102,7 +6102,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <         "severity": "warn"
 <       }
 <     ],
-<     "rules_version": "jr1-472e442c167c99d3"
+<     "rules_version": "jr1-887436e085505e27"
 <   },
 <   "contract_type": "clt",
 <   "created_at": "<timestamp>",
@@ -6191,7 +6191,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <         "severity": "warn"
 <       }
 <     ],
-<     "rules_version": "jr1-472e442c167c99d3"
+<     "rules_version": "jr1-887436e085505e27"
 <   },
 <   "contract_type": "clt",
 <   "created_at": "<timestamp>",
@@ -6270,7 +6270,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "compliance": {
 <     "blocking": false,
 <     "findings": [],
-<     "rules_version": "jr1-472e442c167c99d3"
+<     "rules_version": "jr1-887436e085505e27"
 <   },
 <   "created_at": "<timestamp>",
 <   "id": "<id-95>",

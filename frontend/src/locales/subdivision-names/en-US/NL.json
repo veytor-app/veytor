@@ -1,0 +1,26 @@
+{
+  "source": "https://github.com/unicode-org/cldr/tree/release-49-1/common/subdivisions",
+  "version": "Unicode CLDR 49.1",
+  "license": "Unicode-3.0 (https://www.unicode.org/license.txt)",
+  "copyright": "Copyright © 1991-2026 Unicode, Inc.",
+  "names": {
+    "NL-AW": "Aruba",
+    "NL-BQ1": "Bonaire",
+    "NL-BQ2": "Saba",
+    "NL-BQ3": "Sint Eustatius",
+    "NL-CW": "Curaçao",
+    "NL-DR": "Drenthe",
+    "NL-FL": "Flevoland",
+    "NL-FR": "Friesland",
+    "NL-GE": "Gelderland",
+    "NL-GR": "Groningen",
+    "NL-LI": "Limburg",
+    "NL-NB": "North Brabant",
+    "NL-NH": "North Holland",
+    "NL-OV": "Overijssel",
+    "NL-SX": "Sint Maarten",
+    "NL-UT": "Utrecht",
+    "NL-ZE": "Zeeland",
+    "NL-ZH": "South Holland"
+  }
+}

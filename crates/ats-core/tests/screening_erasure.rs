@@ -19,10 +19,14 @@ use ats_core::secret::Secret;
 use ats_core::testing::{self, tenant_tx};
 use jiff::{SignedDuration, Timestamp};
 use screening_support::{Fixture, PHONE, RecordingQueue, RecordingTurns};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 const PURPOSES: [Purpose; 2] = [Purpose::AiScoring, Purpose::InterviewRecording];
 const PORTAL_EVIDENCE: &str = "link@ats.veytor.test";
+fn portal_session() -> PortalSessionId {
+    PortalSessionId::from_uuid(Uuid::from_u128(1))
+}
 
 #[derive(Debug, Clone, Copy)]
 enum By {
@@ -45,7 +49,7 @@ fn requester(fixture: &Fixture, by: By) -> Requester {
     match by {
         By::Staff => Requester::Staff(fixture.user),
         By::Portal => Requester::Candidate {
-            session_id: PortalSessionId::new(),
+            session_id: portal_session(),
             evidence_message_id: PORTAL_EVIDENCE.to_owned(),
         },
         By::Retention => Requester::Retention,
@@ -219,6 +223,35 @@ fn assert_withdraws(withdrawal: &ConsentRecord, grant: &ConsentRecord) {
     assert_eq!(withdrawal.evidence_message_id, grant.evidence_message_id);
 }
 
+/// One `consent.withdrawn` audit row per purpose, naming who erased the candidate and, on the
+/// portal path, their session.
+async fn assert_withdrawals_audited(fixture: &Fixture, candidate: CandidateId, by: By) {
+    let (actor, session) = match by {
+        By::Staff => (json!({ "kind": "user", "id": fixture.user }), Value::Null),
+        By::Portal => (
+            json!({ "kind": "candidate", "id": candidate }),
+            json!(portal_session()),
+        ),
+        By::Retention => (json!({ "kind": "system", "id": null }), Value::Null),
+    };
+    let mut tx = fixture.begin().await;
+    let rows: Vec<(Value, Value)> = sqlx::query_as(
+        "SELECT actor, details FROM audit_logs
+         WHERE action = 'consent.withdrawn' AND subject->>'id' = $1
+         ORDER BY details->>'purpose'",
+    )
+    .bind(candidate.as_uuid().to_string())
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let written: Vec<_> = rows
+        .iter()
+        .map(|(actor, details)| (actor, &details["portal_session_id"]))
+        .collect();
+    assert_eq!(written, [(&actor, &session); 2], "{by:?}");
+}
+
 /// The candidate is anonymized and the content of the screening is gone.
 async fn assert_erased(fixture: &Fixture) {
     assert_eq!(
@@ -281,6 +314,7 @@ async fn every_requester_erases_a_candidate_who_allowed_ai_review() {
 
         assert_erased(&fixture).await;
         assert_eq!(withdrawals(&fixture).await, 2, "{by:?}");
+        assert_withdrawals_audited(&fixture, candidate, by).await;
         for (purpose, grant) in PURPOSES.into_iter().zip(&grants) {
             assert_withdraws(&latest(&fixture, candidate, purpose).await, grant);
         }
@@ -312,6 +346,8 @@ async fn under_a_legal_hold_both_consents_end_at_once_and_the_sweep_completes_th
         );
         assert_erased(&fixture).await;
         assert_eq!(withdrawals(&fixture).await, 2);
+        // The sweep that completes the erasure adds no withdrawal, so the rows keep who asked.
+        assert_withdrawals_audited(&fixture, candidate, by).await;
     }
 }
 
