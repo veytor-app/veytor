@@ -18,6 +18,7 @@ export const importIds = {
   candidate: id(5),
   otherCandidate: id(6),
   user: id(7),
+  otherBatch: id(9),
 };
 const ids = importIds;
 
@@ -154,7 +155,52 @@ export const previewRows: Schema["ImportRow"][] = [
   row(9, "error", { errors: [{ code: "candidate.phone_match_unconfirmed", holder_line: 2 }] }),
 ];
 
+/** The rows after a commit: the values are gone, the outcomes and record IDs stay. */
+const committedRows: Schema["ImportRow"][] = [
+  row(2, "create", { values: null, committed_action: "created", candidate_id: ids.candidate }),
+  row(3, "merge", { values: null, committed_action: "merged", candidate_id: ids.otherCandidate }),
+  row(5, "create", {
+    values: null,
+    committed_action: "error",
+    changed_since_preview: true,
+    errors: [{ code: "row.preview_changed" }],
+  }),
+];
+
+/** What the server does with each `commit`, in order. `accepted` when the list is empty. */
+export type CommitAnswer = "accepted" | "lost-before" | "lost-after" | "other-running";
+
+/** Ends the commit, as the worker does: counts written, file content deleted. */
+export function finishCommit(fixture: ImportFixture, status: "completed" | "cancelled" = "completed") {
+  fixture.batch = {
+    ...fixture.batch,
+    status,
+    processed_rows: fixture.batch.row_count ?? 0,
+    finished_at: "2026-12-27T11:05:00Z",
+    purged_at: "2026-12-27T11:05:00Z",
+    columns: null,
+    mapping: null,
+    suggested_mapping: null,
+    available_actions: ["download_errors"],
+    summary: {
+      ...fixture.batch.summary,
+      commit: { created: 1, merged: 1, skipped: 1, error: 5, applications: 2, keys_added: 1 },
+    },
+  };
+}
+
+/** A batch at its preview, ready to be confirmed. */
+export const previewedBatch: Partial<Schema["ImportBatch"]> = {
+  status: "previewed",
+  mapping_revision: 1,
+  preview_revision: 1,
+  available_actions: ["edit_mapping", "download_errors", "cancel", "commit"],
+  summary: { preview: summary },
+};
+
 export type ImportFixture = {
+  commitAnswers: CommitAnswer[];
+  commits: Schema["CommitImport"][];
   batch: Schema["ImportBatch"];
   mappingWrites: Schema["ImportMapping"][];
   requests: Request[];
@@ -162,7 +208,13 @@ export type ImportFixture = {
 
 /** Serves the import operations of one batch, which moves as the page's writes move it. */
 export async function useImportFixture(page: Page, start: Partial<Schema["ImportBatch"]> = {}) {
-  const fixture: ImportFixture = { batch: { ...base, ...start }, mappingWrites: [], requests: [] };
+  const fixture: ImportFixture = {
+    batch: { ...base, ...start },
+    commitAnswers: [],
+    commits: [],
+    mappingWrites: [],
+    requests: [],
+  };
   const unit = `**/v1/business-units/${ids.businessUnit}`;
   const one = `${unit}/imports/${ids.batch}`;
   page.on("request", (request) => fixture.requests.push(request));
@@ -221,12 +273,54 @@ export async function useImportFixture(page: Page, start: Partial<Schema["Import
     const items = previewRows
       .filter((item) => !params.get("action") || item.action === params.get("action"))
       .filter((item) => !params.has("has_warnings") || item.warnings.length > 0);
+    if (fixture.batch.committed_at !== null) {
+      const changed = params.has("changed_since_preview");
+      return route.fulfill({
+        json: { items: committedRows.filter((item) => !changed || item.changed_since_preview), next_cursor: null },
+      });
+    }
     return route.fulfill({ json: { items, next_cursor: null } });
   });
   await page.route(`${one}/errors.csv`, (route) =>
     route.fulfill({ contentType: "text/csv; charset=utf-8", body: "﻿line,field,column,code,message\n" }),
   );
+  await page.route(`${unit}/imports?*`, (route) =>
+    route.fulfill({ json: { items: [fixture.batch], next_cursor: null } }),
+  );
+  await page.route(`${one}/commit`, async (route) => {
+    fixture.commits.push(route.request().postDataJSON() as Schema["CommitImport"]);
+    const answer = fixture.commitAnswers.shift() ?? "accepted";
+    if (answer === "lost-before") return route.abort("connectionreset");
+    if (answer === "other-running") {
+      return route.fulfill({
+        status: 409,
+        contentType: "application/problem+json",
+        json: {
+          type: "urn:talvoro:problem:import-in-progress",
+          title: "Conflict",
+          status: 409,
+          import_id: ids.otherBatch,
+        },
+      });
+    }
+    fixture.batch = {
+      ...fixture.batch,
+      status: "committing",
+      committed_at: "2026-12-27T11:00:00Z",
+      committed_by: ids.user,
+      confirmation_version: 1,
+      processed_rows: 3,
+      available_actions: ["stop", "download_errors"],
+    };
+    if (answer === "lost-after") return route.abort("connectionreset");
+    return route.fulfill({ status: 202, json: fixture.batch });
+  });
   await page.route(`${one}/cancel`, (route) => {
+    if (fixture.batch.status === "committing") {
+      // A stop is only asked for: the batch ends after the current row.
+      fixture.batch = { ...fixture.batch, available_actions: ["download_errors"] };
+      return route.fulfill({ json: fixture.batch });
+    }
     fixture.batch = { ...fixture.batch, status: "cancelled", available_actions: [] };
     return route.fulfill({ json: fixture.batch });
   });
