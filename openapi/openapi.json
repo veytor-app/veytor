@@ -1524,6 +1524,35 @@
         ],
         "type": "object"
       },
+      "BookSchedulingSlot": {
+        "additionalProperties": false,
+        "properties": {
+          "reminder_channel": {
+            "$ref": "#/components/schemas/SchedulingReminderChannel"
+          },
+          "reminder_offer": {
+            "description": "As received with the channel. Required for `whatsapp` and `sms`: a missing one is `422`\nand one that no longer matches is `409 reminder-destination-changed`. For `email` and\n`none`, a value other than `null` is `422`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "starts_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "time_zone": {
+            "description": "An IANA time zone name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "starts_at",
+          "time_zone",
+          "reminder_channel"
+        ],
+        "type": "object"
+      },
       "BrandingConfigBody": {
         "additionalProperties": false,
         "description": "A business unit's branding. Every member is optional; unknown members are rejected.",
@@ -3323,6 +3352,20 @@
           "head",
           "first_broken_entry_id",
           "broken_reason"
+        ],
+        "type": "object"
+      },
+      "ChangeSchedulingBooking": {
+        "additionalProperties": false,
+        "description": "The body of a reschedule and of a cancel.",
+        "properties": {
+          "booking_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "booking_id"
         ],
         "type": "object"
       },
@@ -15191,6 +15234,88 @@
         ],
         "type": "object"
       },
+      "SchedulingBooking": {
+        "properties": {
+          "ends_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "The revision of the booking: a reschedule or a cancel names it.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "interviewer_display_name": {
+            "type": "string"
+          },
+          "reminder_channel": {
+            "$ref": "#/components/schemas/SchedulingReminderChannel"
+          },
+          "starts_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "time_zone": {
+            "description": "The IANA time zone the candidate chose.",
+            "type": "string"
+          },
+          "video_url": {
+            "description": "Null until the calendar event holds a meeting link.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "starts_at",
+          "ends_at",
+          "interviewer_display_name",
+          "time_zone",
+          "video_url",
+          "reminder_channel"
+        ],
+        "type": "object"
+      },
+      "SchedulingConflict": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProblemDetails"
+          },
+          {
+            "properties": {
+              "scheduling": {
+                "$ref": "#/components/schemas/SchedulingState",
+                "description": "The current state. Always present on `booking-changed` and\n`reminder-destination-changed`, and absent, not `null`, on every other `409`."
+              }
+            },
+            "type": "object"
+          }
+        ],
+        "description": "The `409` of a booking, a reschedule and a cancel."
+      },
+      "SchedulingInterview": {
+        "properties": {
+          "duration_minutes": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "title": {
+            "description": "Null once the candidate's data is erased.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "title",
+          "duration_minutes"
+        ],
+        "type": "object"
+      },
       "SchedulingInterviewer": {
         "properties": {
           "display_name": {
@@ -15428,6 +15553,17 @@
         ],
         "type": "string"
       },
+      "SchedulingNotice": {
+        "properties": {
+          "privacy_portal_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "privacy_portal_url"
+        ],
+        "type": "object"
+      },
       "SchedulingPoolName": {
         "description": "An interviewer pool or an interviewer, as a link or an interview names them.",
         "properties": {
@@ -15488,6 +15624,160 @@
           "updated_at"
         ],
         "type": "object"
+      },
+      "SchedulingReminderChannel": {
+        "enum": [
+          "email",
+          "whatsapp",
+          "sms",
+          "none"
+        ],
+        "type": "string"
+      },
+      "SchedulingReminderOption": {
+        "description": "A reminder channel the candidate may choose. The last three members are null for `email` and\n`none`.",
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/SchedulingReminderChannel"
+          },
+          "consent_text": {
+            "description": "The consent sentence in the state's locale, shown as received.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "destination_hint": {
+            "description": "The candidate's number, masked to its last two digits.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reminder_offer": {
+            "description": "Opaque. Sent back with the booking.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "channel",
+          "destination_hint",
+          "reminder_offer",
+          "consent_text"
+        ],
+        "type": "object"
+      },
+      "SchedulingSlot": {
+        "properties": {
+          "starts_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "starts_at"
+        ],
+        "type": "object"
+      },
+      "SchedulingSlots": {
+        "properties": {
+          "duration_minutes": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "server_now": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/SchedulingSlot"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "duration_minutes",
+          "slots",
+          "server_now"
+        ],
+        "type": "object"
+      },
+      "SchedulingState": {
+        "description": "What the candidate's booking page reads.",
+        "properties": {
+          "booking": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SchedulingBooking"
+              }
+            ]
+          },
+          "horizon_end": {
+            "description": "The server's time at the answer plus the link's horizon, so it moves with each answer.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "interview": {
+            "$ref": "#/components/schemas/SchedulingInterview"
+          },
+          "job_title": {
+            "type": "string"
+          },
+          "locale": {
+            "description": "The language of the page.",
+            "type": "string"
+          },
+          "notice": {
+            "$ref": "#/components/schemas/SchedulingNotice"
+          },
+          "organization_name": {
+            "type": "string"
+          },
+          "reminder_channels": {
+            "items": {
+              "$ref": "#/components/schemas/SchedulingReminderOption"
+            },
+            "type": "array"
+          },
+          "reschedules_left": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SchedulingStateStatus"
+          }
+        },
+        "required": [
+          "organization_name",
+          "job_title",
+          "locale",
+          "status",
+          "interview",
+          "horizon_end",
+          "reminder_channels",
+          "booking",
+          "reschedules_left",
+          "notice"
+        ],
+        "type": "object"
+      },
+      "SchedulingStateStatus": {
+        "description": "The status of a link. `cancelled` appears only in the answer to the page's own cancel: every\nlater request on that link, and every other link state, answers `401`.",
+        "enum": [
+          "open",
+          "booked",
+          "cancelled"
+        ],
+        "type": "string"
       },
       "ScorecardAttribute": {
         "description": "One attribute of a scorecard template.",
@@ -21276,11 +21566,10 @@
     },
     "/v1/business-units/{business_unit_id}/applications/{application_id}/interviews": {
       "get": {
-        "description": "Scheduling contract preview. Needs `scheduling.read`.",
+        "description": "Requires `scheduling.read`.",
         "operationId": "listApplicationInterviews",
         "parameters": [
           {
-            "description": "The business unit's ID.",
             "in": "path",
             "name": "business_unit_id",
             "required": true,
@@ -21290,7 +21579,6 @@
             }
           },
           {
-            "description": "The application's ID.",
             "in": "path",
             "name": "application_id",
             "required": true,
@@ -21352,10 +21640,10 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "The interviews of an application, newest first.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage": {
@@ -21853,11 +22141,10 @@
     },
     "/v1/business-units/{business_unit_id}/applications/{application_id}/scheduling-links": {
       "get": {
-        "description": "Scheduling contract preview. Needs `scheduling.read`.",
+        "description": "Requires `scheduling.read`.",
         "operationId": "listSchedulingLinks",
         "parameters": [
           {
-            "description": "The business unit's ID.",
             "in": "path",
             "name": "business_unit_id",
             "required": true,
@@ -21867,7 +22154,6 @@
             }
           },
           {
-            "description": "The application's ID.",
             "in": "path",
             "name": "application_id",
             "required": true,
@@ -21929,17 +22215,16 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "The scheduling links of an application, newest first, with their interviews.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       },
       "post": {
-        "description": "Scheduling contract preview. Needs `scheduling.manage`. A candidate without an email or a phone is never a reason to refuse.",
+        "description": "Requires `scheduling.manage`. A candidate without an email or a phone is never a reason to\nrefuse.",
         "operationId": "createSchedulingLink",
         "parameters": [
           {
-            "description": "The business unit's ID.",
             "in": "path",
             "name": "business_unit_id",
             "required": true,
@@ -21949,7 +22234,6 @@
             }
           },
           {
-            "description": "The application's ID.",
             "in": "path",
             "name": "application_id",
             "required": true,
@@ -22071,10 +22355,10 @@
             }
           }
         },
+        "summary": "Create a scheduling link and send its invitation.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/applications/{application_id}/scorecards": {
@@ -32706,11 +32990,10 @@
     },
     "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/cancel": {
       "post": {
-        "description": "Scheduling contract preview. Needs `scheduling.manage`. Also cancels the confirmed interview of the link.",
+        "description": "Requires `scheduling.manage`.",
         "operationId": "cancelSchedulingLink",
         "parameters": [
           {
-            "description": "The business unit's ID.",
             "in": "path",
             "name": "business_unit_id",
             "required": true,
@@ -32720,7 +33003,6 @@
             }
           },
           {
-            "description": "The scheduling link's ID.",
             "in": "path",
             "name": "link_id",
             "required": true,
@@ -32779,7 +33061,7 @@
                 }
               }
             },
-            "description": "Scheduling-change-closed: the link is not `open` or `booked`, or its interview has started."
+            "description": "Scheduling-change-closed: the link is not `open` or `booked`."
           },
           "500": {
             "content": {
@@ -32812,19 +33094,18 @@
             }
           }
         },
+        "summary": "Cancel a scheduling link.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/resend": {
       "post": {
-        "description": "Scheduling contract preview. Needs `scheduling.manage`. Ends every older link and sends a new one.",
+        "description": "Requires `scheduling.manage`. Ends every older link.",
         "operationId": "resendSchedulingLink",
         "parameters": [
           {
-            "description": "The business unit's ID.",
             "in": "path",
             "name": "business_unit_id",
             "required": true,
@@ -32834,7 +33115,6 @@
             }
           },
           {
-            "description": "The scheduling link's ID.",
             "in": "path",
             "name": "link_id",
             "required": true,
@@ -32956,19 +33236,18 @@
             }
           }
         },
+        "summary": "Send a scheduling link again.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/share": {
       "post": {
-        "description": "Scheduling contract preview. Needs `scheduling.manage`. Ends every older link and answers the new booking URL, once.",
+        "description": "Requires `scheduling.manage`. Ends every older link and answers the new booking URL, once.",
         "operationId": "shareSchedulingLink",
         "parameters": [
           {
-            "description": "The business unit's ID.",
             "in": "path",
             "name": "business_unit_id",
             "required": true,
@@ -32978,7 +33257,6 @@
             }
           },
           {
-            "description": "The scheduling link's ID.",
             "in": "path",
             "name": "link_id",
             "required": true,
@@ -33088,10 +33366,10 @@
             }
           }
         },
+        "summary": "Get a scheduling link to hand to the candidate.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/scorecard-requests": {
@@ -40883,6 +41161,668 @@
         ]
       }
     },
+    "/v1/scheduling/current": {
+      "get": {
+        "description": "The state of the link's token. Public: the link token is the only credential.",
+        "operationId": "getSchedulingState",
+        "parameters": [
+          {
+            "description": "`Scheduling <token>`, the link token.",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingState"
+                }
+              }
+            },
+            "description": "The link's state.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid-token: one body for every refused link."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited.",
+            "headers": {
+              "Retry-After": {
+                "description": "When the client may retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable: service unavailable."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "tags": [
+          "scheduling"
+        ]
+      }
+    },
+    "/v1/scheduling/current/book": {
+      "post": {
+        "description": "Candidate booking page contract preview. Public. Requires Origin.",
+        "operationId": "bookSchedulingSlot",
+        "parameters": [
+          {
+            "description": "`Scheduling <token>`, the link token.",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BookSchedulingSlot"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingState"
+                }
+              }
+            },
+            "description": "The state with the booking.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid-token: one body for every refused link."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Csrf-rejected."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingConflict"
+                }
+              }
+            },
+            "description": "Slot-unavailable, link-already-booked, or reminder-destination-changed (with the current state in `scheduling`). After link-already-booked, read the state."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation-failed."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited.",
+            "headers": {
+              "Retry-After": {
+                "description": "When the client may retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Calendar-unavailable: retryable."
+          }
+        },
+        "tags": [
+          "scheduling"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/scheduling/current/calendar.ics": {
+      "get": {
+        "description": "Candidate booking page contract preview. Public. The interview as an RFC 5545 file, without the link or its token.",
+        "operationId": "getSchedulingCalendarFile",
+        "parameters": [
+          {
+            "description": "`Scheduling <token>`, the link token.",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/calendar": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The calendar file.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Disposition": {
+                "description": "attachment",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid-token: one body for every refused link."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not-found: no confirmed booking."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited.",
+            "headers": {
+              "Retry-After": {
+                "description": "When the client may retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "scheduling"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/scheduling/current/cancel": {
+      "post": {
+        "description": "Candidate booking page contract preview. Public. Requires Origin. A cancel ends the link, so a retry answers 401.",
+        "operationId": "cancelSchedulingBooking",
+        "parameters": [
+          {
+            "description": "`Scheduling <token>`, the link token.",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeSchedulingBooking"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingState"
+                }
+              }
+            },
+            "description": "The cancelled state.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid-token: one body for every refused link."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Csrf-rejected."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingConflict"
+                }
+              }
+            },
+            "description": "Booking-changed (with the current state in `scheduling`) or scheduling-change-closed."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited.",
+            "headers": {
+              "Retry-After": {
+                "description": "When the client may retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "scheduling"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/scheduling/current/reschedule": {
+      "post": {
+        "description": "Candidate booking page contract preview. Public. Requires Origin. A retry with the same booking_id answers the current state.",
+        "operationId": "rescheduleSchedulingBooking",
+        "parameters": [
+          {
+            "description": "`Scheduling <token>`, the link token.",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeSchedulingBooking"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingState"
+                }
+              }
+            },
+            "description": "The state, open again.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid-token: one body for every refused link."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Csrf-rejected."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingConflict"
+                }
+              }
+            },
+            "description": "Booking-changed (with the current state in `scheduling`) or scheduling-change-closed."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited.",
+            "headers": {
+              "Retry-After": {
+                "description": "When the client may retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "scheduling"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/scheduling/current/slots": {
+      "get": {
+        "description": "Candidate booking page contract preview. Public. A slot is in the window when from <= starts_at < to. The window is at most 336 elapsed hours (not 14 calendar days). The server cuts the window to the minimum notice and the horizon instead of refusing it, and a window with nothing left answers 200 with an empty list. At most 30 reads per link per minute.",
+        "operationId": "listSchedulingSlots",
+        "parameters": [
+          {
+            "description": "`Scheduling <token>`, the link token.",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The first instant of the range.",
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The end of the range, not included.",
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingSlots"
+                }
+              }
+            },
+            "description": "The free slots.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid-token: one body for every refused link."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Link-already-booked."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation-failed: a missing or malformed from or to, to <= from, or more than 336 hours."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited.",
+            "headers": {
+              "Retry-After": {
+                "description": "When the client may retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Calendar-unavailable: retryable."
+          }
+        },
+        "tags": [
+          "scheduling"
+        ],
+        "x-contract-only": true
+      }
+    },
     "/v1/screening/current": {
       "get": {
         "description": "What the screening link of a message shows: the privacy notices, the recorded choice, and whether the screening is open. Public and read only. A link stays readable after its screening has ended.",
@@ -42726,6 +43666,10 @@
     {
       "description": "Offers of employment and their human approval gate.",
       "name": "offers"
+    },
+    {
+      "description": "Interview scheduling: the candidate's booking page.",
+      "name": "scheduling"
     },
     {
       "description": "The built-in roles and the role matrix.",
