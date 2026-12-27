@@ -410,7 +410,9 @@ scenario("awaits a new scoring answered before the first read", async ({ page, a
   await page.route(
     (url) => url.pathname.endsWith(`/applications/${ids.application}/fit`),
     async (route) => {
-      const answer = done ? { ...evaluation, evaluated_at: "2027-01-02T03:04:05Z", score: "4.5", score_100: 90 } : evaluation;
+      const answer = done
+        ? { ...evaluation, evaluated_at: "2027-01-02T03:04:05Z", score: "4.5", score_100: 90 }
+        : evaluation;
       await loaded;
       await route.fulfill({ json: answer });
     },
@@ -430,7 +432,7 @@ scenario("awaits a new scoring answered before the first read", async ({ page, a
   await expect(score).toBeVisible();
   await expect(requested).toBeVisible();
   done = true;
-  await expect(score).toContainText("4.5", { timeout: 15_000 });
+  await expect(score).toContainText(appLocale === "pt-BR" ? "4,5" : "4.5", { timeout: 15_000 });
   await expect(requested).toHaveCount(0);
   await expect(button).toBeEnabled();
 });
