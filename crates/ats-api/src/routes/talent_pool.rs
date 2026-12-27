@@ -253,9 +253,21 @@ pub async fn search_talent_pool_in_plain_words(
         .map_err(|error| refusal(error, &state))?;
 
     let mut answer = result(&scope, &state, &filter, page);
+    // A phrase that the translation repeats is reported once.
+    // The translation may differ from the query in capitals, spacing and hidden characters.
+    let words = |f: &TalentSearchFinding| {
+        f.excerpt.as_deref().map(|excerpt| {
+            let visible = canonical_text(excerpt).to_lowercase();
+            visible.split_whitespace().collect::<Vec<_>>().join(" ")
+        })
+    };
     for warning in warnings {
         let warning = finding(warning);
-        if !answer.findings.iter().any(|f| f.rule_id == warning.rule_id) {
+        if !answer
+            .findings
+            .iter()
+            .any(|f| f.rule_id == warning.rule_id && words(f) == words(&warning))
+        {
             answer.findings.push(warning);
         }
     }
