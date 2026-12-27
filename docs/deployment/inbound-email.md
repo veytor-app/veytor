@@ -210,14 +210,24 @@ The only way back to an earlier version is to restore the backup that you took b
 with the old build. Never start the old build on the updated database. See
 [Back to an earlier version](backup.md#back-to-an-earlier-version).
 
-Before you restore, do these two steps if the earlier version has no inbound email:
+Before you restore:
 
-1. **Point the jobs address at the review mailbox**, so that no new message goes to the pipe
-   script. With a mail provider, change the provider's route to that mailbox. Messages that already
-   wait in the queue for a retry need the new route too: in Postfix, `postsuper -r ALL deferred`,
-   run as root, queues them again and leaves the messages that you put on hold where they are.
-2. **Download the resumes that arrived by email after the backup**, if you want to keep them. The
-   restored installation does not have them, and the mail server does not send them again.
+1. **If the earlier version has no inbound email, point the jobs address at the review mailbox**, so
+   that no new message goes to the pipe script. With a mail provider, change the provider's route to
+   that mailbox. Messages that already wait in the queue for a retry need the new route too: in
+   Postfix, `postsuper -r ALL deferred`, run as root, queues them again and leaves the messages that
+   you put on hold where they are.
+2. **Download the resumes that arrived by email after the backup**, whatever the earlier version is.
+   The restored installation does not have them, and the mail server does not send them again. Then
+   stop the server at once. While it is stopped, the pipe script gets no answer or a `5xx`, and the
+   mail server keeps each new message for a retry (section 5).
 
-You do not have to revoke the relay keys that you created after the backup: the restored database
-does not contain them.
+After you restore, check the relay key of each unit:
+
+- **The earlier version has no inbound email:** there is nothing to do. The restored database does
+  not contain the relay keys.
+- **The earlier version has inbound email, and you created the key after the backup:** the restored
+  database does not contain that key, so the script gets `401` and the mail server keeps the
+  messages. Create a new key (section 2) and put it into the script's configuration before the queue
+  lifetime ends, or the messages return to their senders. If the request gets `409`, the unit's
+  older key is active again: revoke that one first.
