@@ -1,0 +1,16 @@
+{
+  "source": "https://github.com/unicode-org/cldr/tree/release-49-1/common/subdivisions",
+  "version": "Unicode CLDR 49.1",
+  "license": "Unicode-3.0 (https://www.unicode.org/license.txt)",
+  "copyright": "Copyright © 1991-2026 Unicode, Inc.",
+  "names": {
+    "SK-BC": "Banská Bystrica",
+    "SK-BL": "Bratislava",
+    "SK-KI": "Košice",
+    "SK-NI": "Nitra",
+    "SK-PV": "Prešov",
+    "SK-TA": "Trnava",
+    "SK-TC": "Trenčín",
+    "SK-ZI": "Žilina"
+  }
+}

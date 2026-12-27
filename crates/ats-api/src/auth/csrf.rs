@@ -46,7 +46,7 @@ use crate::error::ApiError;
 /// Unsafe operations whose route accepts an API key as its principal (§7.1): every route
 /// that authenticates a session or a key through `AuthContext`, `BusinessUnitScope`, or
 /// `DeferredSession`. `(method, matched path)` pairs, as served.
-const KEY_ROUTES: [(&str, &str); 104] = [
+const KEY_ROUTES: [(&str, &str); 108] = [
     (
         "POST",
         "/v1/business-units/{business_unit_id}/talent-pool/natural-search",
@@ -338,6 +338,20 @@ const KEY_ROUTES: [(&str, &str); 104] = [
     ("POST", "/v1/users/{user_id}/deactivate"),
     ("PUT", "/v1/users/{user_id}/memberships"),
     ("POST", "/v1/users/{user_id}/reactivate"),
+    // A key gets `403` from the handler: preferences belong to a person.
+    ("PUT", "/v1/me/scheduling-preferences"),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/interviewer-pools",
+    ),
+    (
+        "PATCH",
+        "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/archive",
+    ),
 ];
 
 /// Unsafe operations whose route accepts no key as its principal (§7.1): the other public
