@@ -1,0 +1,24 @@
+{
+  "source": "https://github.com/unicode-org/cldr/tree/release-49-1/common/subdivisions",
+  "version": "Unicode CLDR 49.1",
+  "license": "Unicode-3.0 (https://www.unicode.org/license.txt)",
+  "copyright": "Copyright © 1991-2026 Unicode, Inc.",
+  "names": {
+    "DE-BB": "Brandemburgo",
+    "DE-BE": "Berlim",
+    "DE-BW": "Baden-Württemberg",
+    "DE-BY": "Baviera",
+    "DE-HB": "Bremen",
+    "DE-HE": "Hesse",
+    "DE-HH": "Hamburgo",
+    "DE-MV": "Mecklemburgo-Pomerânia Ocidental",
+    "DE-NI": "Baixa Saxônia",
+    "DE-NW": "Renânia do Norte-Vestfália",
+    "DE-RP": "Renânia-Palatinado",
+    "DE-SH": "Schleswig-Holstein",
+    "DE-SL": "Sarre",
+    "DE-SN": "Saxónia",
+    "DE-ST": "Saxônia-Anhalt",
+    "DE-TH": "Turíngia"
+  }
+}

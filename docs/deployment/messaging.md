@@ -276,7 +276,7 @@ rm session.cookies
 
 - **The next message can be slow.** After an answer, Veytor waits at least
   `SCREENING_TURN_DEBOUNCE_SECONDS` before the next question, or the closing message, and can take
-  up to about a minute more.
+  up to about a minute more. Versions after 1.0.0 do not have this extra minute.
 - **A typed `1` or `2` is not taken.** The choice counts only when the candidate taps a button, or
   answers the opening message with WhatsApp's reply function. Otherwise Veytor sends the opening
   again, at most twice, and then nothing more. The session stays in `awaiting_consent`, and the

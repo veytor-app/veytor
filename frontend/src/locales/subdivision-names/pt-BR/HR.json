@@ -1,0 +1,29 @@
+{
+  "source": "https://github.com/unicode-org/cldr/tree/release-49-1/common/subdivisions",
+  "version": "Unicode CLDR 49.1",
+  "license": "Unicode-3.0 (https://www.unicode.org/license.txt)",
+  "copyright": "Copyright © 1991-2026 Unicode, Inc.",
+  "names": {
+    "HR-01": "Condado de Zagreb",
+    "HR-02": "Condado de Krapina-Zagorje",
+    "HR-03": "Condado de Sisak-Moslavina",
+    "HR-04": "Condado de Karlovac",
+    "HR-05": "Condado de Varaždin",
+    "HR-06": "Condado de Koprivnica-Križevci",
+    "HR-07": "Condado de Bjelovar-Bilogora",
+    "HR-08": "Condado Litoral-Serrano",
+    "HR-09": "Condado de Lika-Senj",
+    "HR-10": "Condado de Virovitica-Podravina",
+    "HR-11": "Condado de Požega-Eslavônia",
+    "HR-12": "Condado de Brod-Posavina",
+    "HR-13": "Condado de Zadar",
+    "HR-14": "Condado de Osijek-Barânia",
+    "HR-15": "Condado de Šibenik-Knin",
+    "HR-16": "Condado de Vukovar-Sírmia",
+    "HR-17": "Condado de Split-Dalmácia",
+    "HR-18": "Condado de Ístria",
+    "HR-19": "Dubrovnik-Neretva",
+    "HR-20": "Condado de Međimurje",
+    "HR-21": "Zagreb"
+  }
+}
