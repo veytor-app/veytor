@@ -280,7 +280,9 @@ fn with_id(mut schema: Value, name: &str, description: &str) -> Value {
 }
 
 fn to_value(schema: &impl Serialize) -> Value {
-    serde_json::to_value(schema).expect("a schema always serializes")
+    let mut value = serde_json::to_value(schema).expect("a schema always serializes");
+    crate::openapi::put_null_first(&mut value);
+    value
 }
 
 /// Replaces each `$ref` by the schema it names, keeping the reference's own siblings, such as a
@@ -606,6 +608,18 @@ mod tests {
         position.extend_from_slice(Uuid::from_u128(2).as_bytes());
         let keys = CursorKeys::for_tests(0x42);
         assert_eq!(keys.open_opaque(&context, SEALED), Some(position));
+    }
+
+    /// `tools/list` answers [`catalog`] itself, so it matches the committed catalog in the order
+    /// of its arrays too, not only after the canonical rendering.
+    #[test]
+    fn tools_list_answers_the_committed_catalog() {
+        const COMMITTED: &str = include_str!("../../../../openapi/mcp-tools.json");
+        let committed: Value = serde_json::from_str(COMMITTED).unwrap();
+        assert!(
+            catalog() == committed,
+            "tools/list differs from openapi/mcp-tools.json"
+        );
     }
 
     /// Whether the catalog's schema of `tool` and its deserialization both say `valid`.

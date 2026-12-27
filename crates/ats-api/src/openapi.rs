@@ -406,15 +406,19 @@ pub fn document() -> utoipa::openapi::OpenApi {
 /// `PUT /v1/users/{user_id}/memberships` takes a bare array, which has no field to annotate:
 /// state its cap (the one `CreateInvitation.memberships` states) on the request body schema.
 fn state_membership_cap(document: &mut utoipa::openapi::OpenApi) {
+    use utoipa::openapi::RefOr;
+
     let body = document
         .paths
         .paths
         .get_mut("/v1/users/{user_id}/memberships")
         .and_then(|item| item.put.as_mut())
-        .and_then(|operation| operation.request_body.as_mut())
-        .and_then(|body| body.content.get_mut("application/json"))
-        .and_then(|content| content.schema.as_mut());
-    if let Some(utoipa::openapi::RefOr::T(utoipa::openapi::Schema::Array(array))) = body {
+        .and_then(|operation| operation.request_body.as_mut());
+    let Some(RefOr::T(body)) = body else { return };
+    let Some(RefOr::T(content)) = body.content.get_mut("application/json") else {
+        return;
+    };
+    if let Some(RefOr::T(utoipa::openapi::Schema::Array(array))) = content.schema.as_mut() {
         array.max_items = Some(crate::routes::team::MAX_MEMBERSHIPS);
     }
 }
@@ -442,7 +446,9 @@ fn add_internal_error(operation: &mut Operation) {
 
 /// The document as canonical JSON: keys sorted at every level, a trailing newline.
 pub fn to_json() -> String {
-    let value = serde_json::to_value(document()).expect("the OpenAPI document always serializes");
+    let mut value =
+        serde_json::to_value(document()).expect("the OpenAPI document always serializes");
+    put_null_first(&mut value);
     let mut text =
         serde_json::to_string_pretty(&sorted(value)).expect("a JSON value always serializes");
     text.push('\n');
@@ -456,6 +462,29 @@ pub fn mcp_tools_json() -> String {
         .expect("a JSON value always serializes");
     text.push('\n');
     text
+}
+
+/// Writes each nullable `oneOf` with its `null` alternative first, the order the published
+/// contract has. `utoipa` 6 derives it last; the two orders mean the same.
+pub(crate) fn put_null_first(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            if let Some(Value::Array(alternatives)) = map.get_mut("oneOf")
+                && let [first, second] = alternatives.as_mut_slice()
+                && is_null_schema(second)
+                && !is_null_schema(first)
+            {
+                std::mem::swap(first, second);
+            }
+            map.values_mut().for_each(put_null_first);
+        }
+        Value::Array(items) => items.iter_mut().for_each(put_null_first),
+        _ => {}
+    }
+}
+
+fn is_null_schema(schema: &Value) -> bool {
+    schema.get("type").and_then(Value::as_str) == Some("null")
 }
 
 /// Rebuilds every object with its keys in sorted order, whatever map type `serde_json` uses.

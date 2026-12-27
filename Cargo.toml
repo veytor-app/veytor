@@ -42,8 +42,8 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 underway = "0.2"
 # OpenAPI: no Swagger UI or Redoc crates; they vendor JavaScript assets.
-utoipa = { version = "5", default-features = false, features = ["macros"] }
-utoipa-axum = { version = "0.2", default-features = false }
+utoipa = { version = "6", default-features = false, features = ["macros"] }
+utoipa-axum = { version = "0.3", default-features = false }
 uuid = { version = "1", features = ["v4"] }
 
 # Dependencies only (workspace crates stay unoptimized): the integration tests spend much of their
