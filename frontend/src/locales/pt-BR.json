@@ -2018,7 +2018,7 @@
           }
         },
         "imports": {
-          "manage": "Gerenciar importações"
+          "manage": "Importar candidatos"
         },
         "interviews": {
           "feedback": {
@@ -2062,9 +2062,6 @@
           "read": "Ver propostas",
           "manage": "Gerenciar propostas",
           "approve": "Aprovar propostas"
-        },
-        "imports": {
-          "manage": "Importar candidatos"
         },
         "webhooks": {
           "manage": "Gerenciar webhooks"
@@ -4173,7 +4170,8 @@
       "description": "O arquivo e a prévia são excluídos. Nenhum candidato foi alterado.",
       "keep": "Manter a importação",
       "confirm": "Cancelar e excluir",
-      "failed": "Não foi possível cancelar. Confira o status e tente de novo."
+      "failed": "Não foi possível cancelar. Confira o status e tente de novo.",
+      "unknown": "A resposta se perdeu, então a importação pode ter sido cancelada. Confira o status antes de tentar de novo."
     },
     "parser": {
       "title": "Como o arquivo é lido",
@@ -4291,7 +4289,8 @@
         "reasons": "Motivos e avisos"
       },
       "openCandidate": "Abrir candidato",
-      "holderLine": "Linha {{line}} deste arquivo"
+      "holderLine": "Linha {{line}} deste arquivo",
+      "continue": "Continuar para importar"
     },
     "skip": {
       "already_imported": "Já importada. Nada a fazer.",
@@ -4382,6 +4381,104 @@
       "country_code_differs": "O país difere do salvo. O salvo é mantido.",
       "locale_differs": "O idioma difere do salvo. O salvo é mantido.",
       "stage_differs": "A candidatura está em outra etapa. Ela não é movida."
+    },
+    "committedDescription": "Os candidatos são gravados uma linha por vez.",
+    "commit": {
+      "confirmation": "Confirmo que podemos usar estes dados e que removi todas as pessoas que pediram a exclusão desde que este arquivo foi exportado.",
+      "back": "Voltar à prévia",
+      "action": "Importar",
+      "starting": "Iniciando a importação",
+      "checking": "A resposta se perdeu, então a importação pode ter começado. Verificando o status.",
+      "notStarted": "A importação não aparece como iniciada. Você pode selecionar Importar de novo; ela não é executada duas vezes.",
+      "inProgress": "Outra importação desta unidade de negócio está em andamento. Espere terminar e tente de novo:",
+      "conflict": "Esta importação mudou nesse meio tempo. Confira a prévia de novo.",
+      "forbidden": "Para importar você também precisa gerenciar candidatos e candidaturas. Peça acesso a um administrador.",
+      "nothing": "Este arquivo não tem nada para criar ou mesclar.",
+      "textChanged": "O texto de confirmação mudou. Recarregue a página e confirme de novo.",
+      "failed": "Não foi possível iniciar a importação. Tente de novo."
+    },
+    "progress": {
+      "rows": "{{done}} de {{total}} linhas processadas",
+      "label": "Progresso da importação",
+      "note": "Você pode sair desta página; a importação continua. Parar não desfaz as linhas já gravadas.",
+      "stale": "Não foi possível atualizar o progresso. Tentando de novo; a importação continua."
+    },
+    "stop": {
+      "action": "Parar importação",
+      "title": "Parar esta importação?",
+      "description": "Ela para depois da linha atual. As linhas já gravadas permanecem, e o arquivo é excluído.",
+      "keep": "Continuar importando",
+      "confirm": "Parar importação",
+      "failed": "Não foi possível parar a importação. Confira o status e tente de novo.",
+      "unknown": "A resposta se perdeu, então o pedido para parar pode ter sido recebido. Confira o status antes de tentar de novo."
+    },
+    "result": {
+      "title": {
+        "completed": "Importação concluída",
+        "cancelled": "Importação interrompida",
+        "failed": "A importação terminou com uma falha"
+      },
+      "fileDeleted": "O arquivo e seus valores foram excluídos. Linhas, resultados e links continuam aqui.",
+      "tiles": {
+        "created": "Candidatos criados",
+        "merged": "Mesclados",
+        "applications": "Candidaturas criadas",
+        "keys": "Chaves de contato adicionadas",
+        "skipped": "Ignoradas",
+        "error": "Recusadas"
+      },
+      "changed": "Mudaram desde a prévia",
+      "openJobs": "Abrir quadros das vagas",
+      "table": "Linhas do resultado",
+      "columns": {
+        "line": "Linha",
+        "outcome": "Resultado",
+        "candidate": "Candidato",
+        "reasons": "Motivos e avisos"
+      },
+      "outcomes": {
+        "created": "Criada",
+        "merged": "Mesclada",
+        "skipped": "Ignorada",
+        "error": "Recusada",
+        "not_processed": "Não processada"
+      }
+    },
+    "history": {
+      "title": "Importações",
+      "link": "Todas as importações",
+      "description": "Todas as importações desta unidade de negócio, da mais recente para a mais antiga.",
+      "loading": "Carregando as importações",
+      "loadFailed": "Não foi possível carregar as importações. Tente de novo.",
+      "emptyTitle": "Nenhuma importação ainda",
+      "emptyDescription": "Cada arquivo enviado aparece aqui com o status e o resultado.",
+      "more": "Carregar mais",
+      "you": "Você",
+      "review": "Revisar e importar",
+      "continue": "Continuar",
+      "columns": {
+        "id": "ID do arquivo",
+        "status": "Situação",
+        "counts": "Linhas",
+        "creator": "Criada por",
+        "created": "Criada em",
+        "finished": "Concluída em",
+        "actions": "Ações"
+      },
+      "statuses": {
+        "inspecting": "Lendo",
+        "needs_mapping": "Falta mapear",
+        "validating": "Verificando",
+        "previewed": "Pronta para importar",
+        "committing": "Importando",
+        "completed": "Concluída",
+        "cancelled": "Cancelada",
+        "failed": "Falhou",
+        "expired": "Expirada"
+      },
+      "committedCounts": "Criados {{created}} · Mesclados {{merged}} · Recusadas {{refused}}",
+      "previewCounts": "Novos {{created}} · Mesclar {{merged}} · Recusadas {{refused}}",
+      "rowCount": "{{rows}} no total"
     }
   }
 }

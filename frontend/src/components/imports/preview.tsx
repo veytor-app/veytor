@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { downloadImportErrors, type ImportBatch, type ImportRowAction, importRowsQueryOptions } from "@/lib/imports";
 
 import { PreviewTable } from "./preview-table";
+import { PreviewTiles } from "./tiles";
 
 const TABS = [undefined, "create", "merge", "skip", "error"] as const satisfies readonly (
   | ImportRowAction
@@ -23,10 +24,12 @@ export function ImportPreview({
   businessUnitId,
   batch,
   onEdit,
+  onContinue,
 }: {
   businessUnitId: string;
   batch: ImportBatch;
   onEdit: () => void;
+  onContinue: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const [action, setAction] = useState<ImportRowAction>();
@@ -37,34 +40,9 @@ export function ImportPreview({
   const download = useMutation({
     mutationFn: () => downloadImportErrors(businessUnitId, batch.id, i18n.language),
   });
-  const summary = batch.summary.preview;
-  const count = new Intl.NumberFormat(i18n.language);
-  const tiles = summary
-    ? ([
-        ["create", summary.create],
-        ["merge", summary.merge],
-        ["applications", summary.applications_to_create],
-        ["keys", summary.keys_to_add],
-        ["skip", summary.skip],
-        ["error", summary.error],
-        ["noticeEmail", summary.notices.email],
-        ["noticePhone", summary.notices.phone],
-        ["noticeNone", summary.notices.undelivered],
-        ["keyChange", summary.key_change_notices],
-      ] as const)
-    : [];
   return (
     <div className="flex flex-col gap-4" data-testid="import-preview">
-      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        {tiles.map(([key, value]) => (
-          <div key={key} className="bg-card flex flex-col gap-1 rounded-xl border p-4">
-            <dt className="text-muted-foreground text-sm">{t(`imports.tiles.${key}`)}</dt>
-            <dd className="font-display text-3xl font-semibold tabular-nums" data-testid={`import-tile-${key}`}>
-              {count.format(value)}
-            </dd>
-          </div>
-        ))}
-      </dl>
+      {batch.summary.preview ? <PreviewTiles summary={batch.summary.preview} /> : null}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <fieldset className="flex flex-wrap gap-2">
           <legend className="sr-only">{t("imports.preview.filter")}</legend>
@@ -106,6 +84,11 @@ export function ImportPreview({
             >
               <Download size={16} strokeWidth={1.75} aria-hidden="true" />
               {t("imports.preview.download")}
+            </Button>
+          ) : null}
+          {batch.available_actions.includes("commit") ? (
+            <Button size="sm" onClick={onContinue} data-testid="import-continue-commit">
+              {t("imports.preview.continue")}
             </Button>
           ) : null}
         </div>

@@ -32,7 +32,12 @@ export type ImportStatus = Schema["ImportStatus"];
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 export const ROWS_PAGE_SIZE = 200;
 /** How often a batch the server is working on is asked again. */
-const WORKING_POLL_MS = 1500;
+export const WORKING_POLL_MS = 1500;
+/** The version of the confirmation text the page shows (spec §7.6). A new text takes a new number. */
+export const CONFIRMATION_VERSION = 1;
+export const HISTORY_PAGE_SIZE = 20;
+
+const WORKING: readonly ImportStatus[] = ["inspecting", "validating", "committing"];
 
 export const IMPORTS_QUERY_KEY = ["imports"] as const;
 
@@ -57,7 +62,7 @@ export function importQueryOptions(unit: string, id: string) {
       }),
     refetchInterval: (query) => {
       const status = query.state.data?.status;
-      return status === "inspecting" || status === "validating" ? WORKING_POLL_MS : false;
+      return status && WORKING.includes(status) ? WORKING_POLL_MS : false;
     },
   });
 }
@@ -77,11 +82,46 @@ export function columnValuesQueryOptions(unit: string, id: string, revision: num
   });
 }
 
-export type RowFilter = { action: ImportRowAction | undefined; warningsOnly: boolean };
+/** The unit's imports, newest first. */
+export function importHistoryQueryOptions(unit: string) {
+  return infiniteQueryOptions({
+    ...liveReads,
+    staleTime: 0,
+    queryKey: [...IMPORTS_QUERY_KEY, unit, "history"],
+    queryFn: ({ pageParam, signal }) =>
+      apiClient.GET("/v1/business-units/{business_unit_id}/imports", {
+        params: {
+          path: { business_unit_id: unit },
+          query: { limit: HISTORY_PAGE_SIZE, ...(pageParam ? { cursor: pageParam } : {}) },
+        },
+        signal,
+      }),
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor ?? undefined,
+    refetchInterval: (query) =>
+      query.state.data?.pages.some((page) => page.items.some((batch) => WORKING.includes(batch.status)))
+        ? WORKING_POLL_MS
+        : false,
+  });
+}
+
+export type RowFilter = {
+  action: ImportRowAction | undefined;
+  warningsOnly: boolean;
+  /** Only rows the commit refused because the data changed. */
+  changedOnly?: boolean;
+};
 
 export function importRowsQueryOptions(unit: string, id: string, revision: number, filter: RowFilter) {
   return infiniteQueryOptions({
-    queryKey: [...importKey(unit, id), "rows", revision, filter.action ?? null, filter.warningsOnly],
+    queryKey: [
+      ...importKey(unit, id),
+      "rows",
+      revision,
+      filter.action ?? null,
+      filter.warningsOnly,
+      filter.changedOnly ?? false,
+    ],
     queryFn: ({ pageParam, signal }) =>
       apiClient.GET("/v1/business-units/{business_unit_id}/imports/{import_id}/rows", {
         params: {
@@ -90,6 +130,7 @@ export function importRowsQueryOptions(unit: string, id: string, revision: numbe
             limit: ROWS_PAGE_SIZE,
             ...(filter.action ? { action: filter.action } : {}),
             ...(filter.warningsOnly ? { has_warnings: true } : {}),
+            ...(filter.changedOnly ? { changed_since_preview: true } : {}),
             ...(pageParam ? { cursor: pageParam } : {}),
           },
         },
@@ -125,6 +166,14 @@ export function putImportMapping(unit: string, id: string, revision: number, map
   });
 }
 
+export function commitImport(unit: string, id: string, previewRevision: number) {
+  return apiClient.POST("/v1/business-units/{business_unit_id}/imports/{import_id}/commit", {
+    params: { path: batchPath(unit, id) },
+    body: { expected_preview_revision: previewRevision, confirmation_version: CONFIRMATION_VERSION },
+  });
+}
+
+/** Cancels a batch, or asks a committing one to stop. */
 export function cancelImport(unit: string, id: string) {
   return apiClient.POST("/v1/business-units/{business_unit_id}/imports/{import_id}/cancel", {
     params: { path: batchPath(unit, id) },

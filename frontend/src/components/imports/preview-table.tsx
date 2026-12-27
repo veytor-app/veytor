@@ -14,19 +14,47 @@ const COLUMNS = ["line", "name", "keys", "action", "matched", "reasons"] as cons
 const ESTIMATED_ROW = 72;
 const GRID = "grid grid-cols-[3rem_minmax(8rem,1fr)_minmax(11rem,1.3fr)_6rem_6rem_minmax(13rem,2fr)] gap-3 px-4";
 
-/** The rows of one tab, in line order. Only the rows in view are in the document. */
-export function PreviewTable({
-  rows,
-  hasMore,
-  loadingMore,
-  failedMore,
-  onMore,
-}: {
+type TableProps = {
   rows: readonly ImportRow[];
   hasMore: boolean;
   loadingMore: boolean;
   failedMore: boolean;
   onMore: () => void;
+};
+
+/** The preview rows of one tab, in line order. */
+export function PreviewTable(props: TableProps) {
+  const { t } = useTranslation();
+  return (
+    <ImportRowsTable
+      {...props}
+      label={t("imports.preview.table")}
+      headers={COLUMNS.map((column) => t(`imports.preview.columns.${column}`))}
+      grid={GRID}
+      minWidth="min-w-[56rem]"
+      renderRow={(row) => <Row row={row} />}
+    />
+  );
+}
+
+/** Import rows in line order. Only the rows in view are in the document. */
+export function ImportRowsTable({
+  rows,
+  hasMore,
+  loadingMore,
+  failedMore,
+  onMore,
+  label,
+  headers,
+  grid,
+  minWidth,
+  renderRow,
+}: TableProps & {
+  label: string;
+  headers: readonly string[];
+  grid: string;
+  minWidth: string;
+  renderRow: (row: ImportRow) => React.ReactNode;
 }) {
   const { t } = useTranslation();
   const scroller = useRef<HTMLDivElement>(null);
@@ -57,15 +85,15 @@ export function PreviewTable({
       {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a scroll area must take the keyboard. */}
       <div ref={scroller} tabIndex={0} className="max-h-[32rem] overflow-auto" data-testid="import-rows-scroll">
         {/* biome-ignore lint/a11y/useSemanticElements: virtualized rows are positioned, which a table cannot be. */}
-        <div role="table" aria-label={t("imports.preview.table")} aria-rowcount={-1} className="min-w-[56rem]">
+        <div role="table" aria-label={label} aria-rowcount={-1} className={minWidth}>
           {/* biome-ignore lint/a11y/useSemanticElements: see above. */}
           {/* biome-ignore lint/a11y/useFocusableInteractive: a header row is not a control. */}
-          <div role="row" className={`${GRID} bg-card sticky top-0 z-10 border-b py-3 text-sm font-semibold`}>
-            {COLUMNS.map((column) => (
+          <div role="row" className={`${grid} bg-card sticky top-0 z-10 border-b py-3 text-sm font-semibold`}>
+            {headers.map((header) => (
               // biome-ignore lint/a11y/useSemanticElements: see above.
               // biome-ignore lint/a11y/useFocusableInteractive: a header is not a control.
-              <div key={column} role="columnheader">
-                {t(`imports.preview.columns.${column}`)}
+              <div key={header} role="columnheader">
+                {header}
               </div>
             ))}
           </div>
@@ -80,7 +108,7 @@ export function PreviewTable({
                   className="absolute top-0 left-0 w-full"
                   style={{ transform: `translateY(${item.start}px)` }}
                 >
-                  <Row row={row} />
+                  {renderRow(row)}
                 </div>
               ) : null;
             })}
@@ -99,7 +127,7 @@ export function PreviewTable({
   );
 }
 
-function CandidateLink({ id }: { id: string }) {
+export function CandidateLink({ id }: { id: string }) {
   const { t } = useTranslation();
   return (
     <Link
@@ -158,7 +186,7 @@ function Row({ row }: { row: ImportRow }) {
   );
 }
 
-function Cell({ children }: { children: React.ReactNode }) {
+export function Cell({ children }: { children: React.ReactNode }) {
   return (
     // biome-ignore lint/a11y/useSemanticElements: see the table above.
     <div role="cell" className="min-w-0 break-words">
@@ -167,7 +195,7 @@ function Cell({ children }: { children: React.ReactNode }) {
   );
 }
 
-function Reasons({ row }: { row: ImportRow }) {
+export function Reasons({ row }: { row: ImportRow }) {
   const { t } = useTranslation();
   const field = (target: ImportRow["errors"][number]["field"]) => (target ? `${t(`imports.targets.${target}`)}: ` : "");
   return (

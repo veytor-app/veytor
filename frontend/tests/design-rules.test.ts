@@ -216,6 +216,7 @@ const USER_CONTENT_FILES = [
   "src/components/careers/apply-page.tsx",
   "src/components/careers/apply-receipt.tsx",
   "src/components/careers/confirmation-emails-card.tsx",
+  "src/components/imports/history-page.tsx",
   "src/components/imports/import-page.tsx",
   "src/components/imports/mapping-editor.tsx",
   "src/components/imports/preview-table.tsx",

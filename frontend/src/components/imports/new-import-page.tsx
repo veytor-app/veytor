@@ -1,7 +1,7 @@
 import { type DragEvent, useRef, useState } from "react";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 
 import { CircleAlert, Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -21,7 +21,17 @@ export function NewImportPage() {
   const { unit } = useActiveBusinessUnit();
   return (
     <div data-testid="page-import-new" className="flex flex-col">
-      <PageHeader title={t("imports.title")} description={t("imports.upload.description")} />
+      <PageHeader
+        title={t("imports.title")}
+        description={t("imports.upload.description")}
+        actions={
+          <Button variant="outline" asChild>
+            <Link to="/candidates/import" data-testid="import-history-link">
+              {t("imports.history.link")}
+            </Link>
+          </Button>
+        }
+      />
       <ImportStepper current="upload" />
       {unit ? <UploadForm key={unit.id} businessUnitId={unit.id} /> : null}
     </div>
