@@ -40,6 +40,7 @@ import {
   WORKPLACE_TYPES,
 } from "@/lib/jobs/api";
 import { CURRENCY_CODES, subdivisionsOf } from "@/lib/jobs/reference-data";
+import { subdivisionOptions } from "@/lib/jobs/subdivision-names";
 import { MAX_CRITERIA, normalizeWeights, parseWeight, WEIGHT_TOTAL, weightTotal } from "@/lib/jobs/weights";
 import { fieldErrorKey } from "@/lib/server-errors";
 import { cn } from "@/lib/utils";
@@ -373,7 +374,7 @@ function LocationSection() {
   const { errors, isSubmitted } = formState;
   const countries = useQuery(countriesQueryOptions());
   const country = useWatch({ control, name: "location_country_code" });
-  const subdivisions = subdivisionsOf(country);
+  const subdivisions = subdivisionOptions(subdivisionsOf(country), i18n.language);
   const collator = new Intl.Collator(i18n.language);
   const sortedCountries = (countries.data ?? [])
     .map((option) => ({ code: option.code, name: countryName(option.code) ?? option.code }))
@@ -447,11 +448,15 @@ function LocationSection() {
                     <SelectItem value={NONE} data-testid="job-subdivision-option-none">
                       {t("jobs.editor.fields.subdivisionNone")}
                     </SelectItem>
-                    {subdivisions.map((code) => (
+                    {subdivisions.map(({ code, name, ambiguous }) => (
                       <SelectItem key={code} value={code} data-testid={`job-subdivision-option-${code}`}>
-                        <span className="font-mono" {...USER_CONTENT}>
-                          {code}
-                        </span>
+                        {/* Reference data, not app copy: the browser and the string audit leave it. */}
+                        <span {...USER_CONTENT}>{name}</span>
+                        {ambiguous ? (
+                          <span className="text-muted-foreground font-mono text-xs" {...USER_CONTENT}>
+                            {code}
+                          </span>
+                        ) : null}
                       </SelectItem>
                     ))}
                   </SelectContent>

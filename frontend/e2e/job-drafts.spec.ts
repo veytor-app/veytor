@@ -26,6 +26,7 @@ const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
 const DRAFT = {
   city: "Campinas",
   subdivision: "BR-SP",
+  subdivisionName: "São Paulo",
   salaryMin: "8000",
   salaryMax: "12000.50",
   /** Two billion reais is 2 * 10^11 cents, above the API's limit of 10^11 minor units. */
@@ -114,7 +115,7 @@ async function expectDraftInEditor(app: AppDriver, title: string): Promise<void>
   await expect(page.getByTestId("field-job-contract-type")).toHaveAttribute("data-pack", "br");
   await expect(page.getByTestId("field-job-workplace-type")).toHaveText(app.t("jobs.workplaceTypes.hybrid"));
   await expect(page.getByTestId("field-job-country")).toHaveText(app.t("common.countries.BR"));
-  await expect(page.getByTestId("field-job-subdivision")).toHaveText(DRAFT.subdivision);
+  await expect(page.getByTestId("field-job-subdivision")).toHaveText(DRAFT.subdivisionName);
   await expect(page.getByTestId("field-job-city")).toHaveValue(DRAFT.city);
   await expect(page.getByTestId("field-job-salary-min")).toHaveValue(DRAFT.salaryMin);
   await expect(page.getByTestId("field-job-salary-max")).toHaveValue(DRAFT.salaryMax);
