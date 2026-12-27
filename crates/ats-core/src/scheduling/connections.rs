@@ -222,8 +222,8 @@ pub struct Redirect {
     pub cookie: Option<String>,
     pub state: Option<String>,
     pub code: Option<Secret<String>>,
-    /// The provider answered with an error instead of a code.
-    pub refused: bool,
+    /// The provider's error, when it answered with one instead of a code.
+    pub error: Option<String>,
 }
 
 /// What the writes of the connect flow need.
@@ -260,8 +260,12 @@ pub async fn complete(
         Ok(request) => request,
         Err(refused) => return Ok(refused),
     };
-    if redirect.refused {
-        return Ok(CallbackResult::Denied);
+    if let Some(error) = redirect.error {
+        // Only `access_denied` says that the user declined (RFC 6749 §4.1.2.1).
+        return Ok(match error.as_str() {
+            "access_denied" => CallbackResult::Denied,
+            _ => CallbackResult::ExchangeFailed,
+        });
     }
     let (Some(code), Some(provider)) = (redirect.code, context.providers.get(request.provider))
     else {
@@ -597,7 +601,7 @@ pub async fn record_call(
             rotated.expose().as_bytes(),
             &refresh_token_context(tx.organization_id(), id),
         )?;
-        repo::calendar_connections::rotate_token(
+        let stored = repo::calendar_connections::rotate_token(
             &mut tx,
             id,
             used.revision,
@@ -606,6 +610,11 @@ pub async fn record_call(
             now,
         )
         .await?;
+        if !stored {
+            // Another call replaced the token that was used, so a refusal says nothing about
+            // the one in the row.
+            return Ok(());
+        }
         token_version += 1;
     }
     if let Some(reason) = reason {

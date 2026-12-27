@@ -234,19 +234,20 @@ pub async fn complete_calendar_authorization(
     headers: HeaderMap,
     query: Result<Query<CallbackQuery>, QueryRejection>,
 ) -> Response {
-    let mut response = callback(&state, &request_id, &headers, query)
+    // This answer is a page in the user's browser, so a failure redirects like every other
+    // result. The query is not logged: it holds the code.
+    let result = callback(&state, &request_id, &headers, query)
         .await
-        .map(|result| {
-            (
-                StatusCode::SEE_OTHER,
-                [(
-                    LOCATION,
-                    format!("/settings/calendar?result={}", result.as_str()),
-                )],
-            )
-                .into_response()
-        })
-        .unwrap_or_else(IntoResponse::into_response);
+        .unwrap_or_else(|error| {
+            tracing::error!(
+                trace_id = trace_id(&request_id),
+                ?error,
+                "the calendar callback failed"
+            );
+            CallbackResult::ExchangeFailed
+        });
+    let location = format!("/settings/calendar?result={}", result.as_str());
+    let mut response = (StatusCode::SEE_OTHER, [(LOCATION, location)]).into_response();
     let headers = response.headers_mut();
     headers.insert(
         SET_COOKIE,
@@ -281,7 +282,7 @@ async fn callback(
             cookie: connect_cookie(headers),
             state: query.state,
             code: query.code.map(Secret::new),
-            refused: query.error.is_some(),
+            error: query.error,
         },
         format!("{origin}{CALLBACK_PATH}"),
     )

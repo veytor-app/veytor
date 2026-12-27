@@ -93,6 +93,7 @@ pub(crate) struct State {
     pub refresh_tokens: HashMap<String, oauth::Granted>,
     pub revoked: HashSet<String>,
     pub fail_token: VecDeque<u16>,
+    pub fail_revocation: Option<u16>,
     pub hold: Option<Held>,
     pub key_number: u32,
     pub key_fetches: u32,
@@ -159,6 +160,11 @@ impl CalendarMock {
     /// The next token request answers `status`.
     pub fn fail_next_token_request(&self, status: u16) {
         self.shared.state().fail_token.push_back(status);
+    }
+
+    /// The next revocation answers `status` and ends nothing.
+    pub fn fail_next_revocation(&self, status: u16) {
+        self.shared.state().fail_revocation = Some(status);
     }
 
     /// Ends every grant of the account with this address.
