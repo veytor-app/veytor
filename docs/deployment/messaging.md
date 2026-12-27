@@ -31,7 +31,7 @@ The opening template has two **quick reply** buttons labelled `1` and `2`. `1` g
 ### Opening, English (`en_US`)
 
 ```text
-Hello! {{1}} would like to ask you {{2}} short questions about the {{3}} role, in this chat, by text or voice note. Privacy notices and details: {{4}}
+Hello! {{1}} would like to ask you {{2}} short questions about the {{3}} role, in this chat, by text only. Privacy notices and details: {{4}}
 Reply 1 to take part and let AI transcribe and score your answers, or reply 2 to take part with only people reviewing your answers. Choosing 1 also grants the AI evaluation and interview transcription consents, which let {{5}} use AI to evaluate your data and transcribe your interviews until you withdraw them in the privacy portal; the link shows how. You can reply STOP at any time to stop these messages.
 ```
 
@@ -40,7 +40,7 @@ Variables, in order: `{{1}}` organization name, `{{2}}` question count, `{{3}}` 
 ### Opening, Portuguese (`pt_BR`)
 
 ```text
-Olá! {{1}} gostaria de fazer {{2}} perguntas rápidas sobre a vaga de {{3}}, neste chat, por texto ou áudio. Avisos de privacidade e detalhes: {{4}}
+Olá! {{1}} gostaria de fazer {{2}} perguntas rápidas sobre a vaga de {{3}}, neste chat, somente por texto. Avisos de privacidade e detalhes: {{4}}
 Responda 1 para participar e deixar a IA transcrever e avaliar suas respostas, ou responda 2 para participar apenas com pessoas revisando suas respostas. Escolher 1 também concede os consentimentos de avaliação por IA e de transcrição de entrevistas, que permitem a {{5}} usar IA para avaliar seus dados e transcrever suas entrevistas até você retirá-los no portal de privacidade; o link mostra como. Você pode responder PARAR a qualquer momento para não receber mais estas mensagens.
 ```
 
@@ -223,11 +223,11 @@ rm session.cookies
   opening, the session expires. You can also cancel it and start a new one.
 - **No answer is transcribed or scored.** The opening message says that AI may transcribe and score
   the answers. 1.0.0 does neither: people read the typed answers.
-- **A voice note is not an answer.** The opening message invites the candidate to answer by text or
-  voice note, but 1.0.0 takes text only. A voice note is not downloaded, so staff cannot hear it, and
-  the candidate gets no next question. The session's `timeline` lists it with `content_kind` `audio`
-  and the role `ignored`. Tell the candidate, outside Veytor, to answer in text. A voice note does not
-  extend the reply deadline: without a typed answer the session expires with the reason `no_reply`.
+- **A voice note is not an answer.** The opening message asks for text only. If a candidate sends a
+  voice note anyway, nothing answers it and it is not downloaded, so staff cannot hear it. The
+  session's `timeline` lists it with `content_kind` `audio` and the role `ignored`. Tell the
+  candidate, outside Veytor, to type the answer. A voice note does not extend the reply deadline:
+  without a typed answer the session expires with the reason `no_reply`.
 - **A `1` still has effects.** From an enrolled number it records both consents, AI evaluation and
   interview transcription. The AI evaluation consent is used at once for the candidate's resume:
   the parses that waited for it start, and so does the scoring. Know this before you start a
