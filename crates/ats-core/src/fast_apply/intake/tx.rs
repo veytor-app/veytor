@@ -120,15 +120,12 @@ impl PublicIntakeTx {
         ip: IpAddr,
         now: Timestamp,
     ) -> Result<bool, DbError> {
-        let mut hasher = Sha256::new();
-        hasher.update(b"veytor.fast-apply.key.v1\0");
-        hasher.update(self.tx.organization_id().as_uuid());
-        hasher.update(new.contact_key_kind.as_str());
-        hasher.update(b"\0");
-        hasher.update(new.contact_key_digest);
-        let per_key: [u8; 32] = hasher.clone().finalize().into();
-        hasher.update(ip_key(ip));
-        let per_key_and_ip: [u8; 32] = hasher.finalize().into();
+        let (per_key, per_key_and_ip) = limit_keys(
+            self.tx.organization_id().as_uuid(),
+            new.contact_key_kind.as_str(),
+            &new.contact_key_digest,
+            ip,
+        );
 
         sqlx::query("SAVEPOINT intake_limits")
             .execute(self.tx.conn())
@@ -263,4 +260,46 @@ impl PublicIntakeTx {
 
 fn json(value: &impl serde::Serialize) -> Result<String, DbError> {
     serde_json::to_string(value).map_err(|_| DbError::Query("a JSON column did not encode".into()))
+}
+
+/// The counter keys of one contact key: alone, and with the client IP.
+fn limit_keys(
+    organization: uuid::Uuid,
+    kind: &str,
+    digest: &[u8; 32],
+    ip: IpAddr,
+) -> ([u8; 32], [u8; 32]) {
+    let mut hasher = Sha256::new();
+    hasher.update(b"veytor.fast-apply.key.v1\0");
+    hasher.update(organization);
+    hasher.update(kind);
+    hasher.update(b"\0");
+    hasher.update(digest);
+    let per_key: [u8; 32] = hasher.clone().finalize().into();
+    hasher.update(ip_key(ip));
+    (per_key, hasher.finalize().into())
+}
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+
+    #[test]
+    fn the_limit_keys_are_fixed() {
+        let (per_key, per_key_and_ip) = limit_keys(
+            uuid::Uuid::from_u128(1),
+            "email",
+            &[5; 32],
+            "203.0.113.7".parse().unwrap(),
+        );
+        assert_eq!(
+            hex::encode(per_key),
+            "0b83fcb289bc677136e613766a605e23fc9c4fdbbf9cd185d01b5a0ab2c522dd"
+        );
+        assert_eq!(
+            hex::encode(per_key_and_ip),
+            "31322d092715d3d957647af814aea1798078a85a37b0d2d9de72c7a1fd07a791"
+        );
+    }
 }

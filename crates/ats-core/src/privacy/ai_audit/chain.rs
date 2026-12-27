@@ -500,3 +500,21 @@ mod tests {
         }
     }
 }
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+
+    #[test]
+    fn the_row_hash_and_the_keyed_digest_are_fixed() {
+        assert_eq!(
+            hex::encode(row_hash(&[1; 32], b"encoding")),
+            "a05577014fcefb7394d62337873702df88be80c46c1cffb8818a2b2039d963cb"
+        );
+        assert_eq!(
+            hex::encode(keyed_digest(&[9; 32], b"message")),
+            "5bde4dbf79de4ab026aa93798b9a4d33181c8b8fd6fa6f0a3aac177b3549de2a"
+        );
+    }
+}

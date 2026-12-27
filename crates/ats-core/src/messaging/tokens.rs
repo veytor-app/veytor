@@ -111,3 +111,23 @@ mod tests {
         assert_eq!(key(1).verify_choice(session, "1"), None);
     }
 }
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+
+    #[test]
+    fn the_sent_tokens_are_fixed() {
+        let key = PageTokenKey(Secret::new([7; 32]));
+        let session = Uuid::from_u128(1);
+        assert_eq!(
+            key.page_token(session).expose(),
+            "AAAAAAAAAAAAAAAAAAAAAbIZrRyG9WH1ORv-aVIQYrY0RwnewPnKXmavPyd8qsUu"
+        );
+        assert_eq!(
+            key.choice_payload(session, Digit::One).expose(),
+            "tjl3KE8r9TA1tB3_3q9AgiY5U9QWBpmjUkTKV0z-vno"
+        );
+    }
+}

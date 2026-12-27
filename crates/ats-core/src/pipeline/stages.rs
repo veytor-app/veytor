@@ -152,6 +152,17 @@ pub async fn create(
     Ok(stage)
 }
 
+/// The ID of the stage that `key` creates in `job`.
+fn stage_id(job: Uuid, key: Uuid) -> Uuid {
+    let mut hash = Sha256::new();
+    hash.update(b"pipeline-stage");
+    hash.update(job.as_bytes());
+    hash.update(key.as_bytes());
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&hash.finalize()[..16]);
+    uuid::Builder::from_custom_bytes(bytes).into_uuid()
+}
+
 /// A caller's retry key identifies a single stage in this job, even after the stage is edited.
 pub async fn create_idempotent(
     tx: &mut TenantTx,
@@ -164,15 +175,7 @@ pub async fn create_idempotent(
 ) -> Result<(Stage, bool), StageError> {
     let name = valid_name(name)?;
     // Scope the key to the job so a key from another job cannot address its rows.
-    let id = request_key.map_or_else(Uuid::new_v4, |key| {
-        let mut hash = Sha256::new();
-        hash.update(b"pipeline-stage");
-        hash.update(job.as_uuid().as_bytes());
-        hash.update(key.as_bytes());
-        let mut bytes = [0; 16];
-        bytes.copy_from_slice(&hash.finalize()[..16]);
-        uuid::Builder::from_custom_bytes(bytes).into_uuid()
-    });
+    let id = request_key.map_or_else(Uuid::new_v4, |key| stage_id(job.as_uuid(), key));
     let status = pipeline::lock_job_for_stage_write(tx, unit, job)
         .await?
         .ok_or(StageError::NotFound)?;
@@ -284,4 +287,18 @@ pub async fn archive(
     )
     .await?;
     Ok(stage)
+}
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+
+    #[test]
+    fn the_idempotent_stage_id_is_fixed() {
+        assert_eq!(
+            stage_id(Uuid::from_u128(1), Uuid::from_u128(2)).to_string(),
+            "abdf8f1a-93ea-85b0-bc4c-479582918a56"
+        );
+    }
 }

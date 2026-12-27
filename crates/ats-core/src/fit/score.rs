@@ -263,3 +263,24 @@ pub fn criteria_digest(criteria: &[Criterion]) -> [u8; 32] {
 
 #[cfg(test)]
 mod tests;
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+
+    #[test]
+    fn the_criteria_digest_is_fixed() {
+        let criteria = [Criterion {
+            id: uuid::Uuid::from_u128(1),
+            name: "Rust".to_owned(),
+            description: String::new(),
+            weight: 60,
+            must_have: true,
+        }];
+        assert_eq!(
+            hex::encode(criteria_digest(&criteria)),
+            "d20da340b13a9308cccc4121d560c82f9e4c4fbb2f62d976d3a07bd11b0fe3ed"
+        );
+    }
+}

@@ -62,3 +62,20 @@ pub async fn reserve(
     tx.commit().await?;
     Ok(Ok(()))
 }
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+
+    #[test]
+    fn the_counter_key_is_fixed() {
+        assert_eq!(
+            hex::encode(counter_key(
+                OrganizationId::from_uuid(uuid::Uuid::from_u128(1)),
+                60
+            )),
+            "c2ae5f172e9c39c28691a3db23ca442b1ca99266728b83825744165055510797"
+        );
+    }
+}

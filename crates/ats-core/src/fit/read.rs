@@ -857,3 +857,30 @@ pub async fn explanation(
 
 #[cfg(test)]
 mod tests;
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+    use crate::fit::MatchSettings;
+
+    #[test]
+    fn the_inputs_digest_is_fixed() {
+        let job = JobFacts {
+            open: true,
+            criteria: Vec::new(),
+            criteria_digest: [5; 32],
+            settings: MatchSettings::default(),
+            settings_version: 7,
+        };
+        assert_eq!(
+            inputs_digest(
+                Uuid::from_u128(1),
+                Uuid::from_u128(2),
+                &job,
+                &EmbeddingSupport::NotConfigured
+            ),
+            "93a5457da99b79c6d9fb68df5bb57a42c2e8aef85151d688ff2f5e5a77ac7948"
+        );
+    }
+}

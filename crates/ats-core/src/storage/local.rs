@@ -389,3 +389,24 @@ mod tests {
         assert!(debug.contains("REDACTED"), "{debug}");
     }
 }
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+
+    #[test]
+    fn the_download_token_is_fixed() {
+        let store = LocalFsObjectStore::new(
+            PathBuf::from("/nonexistent"),
+            Secret::new(vec![7; 32]),
+            1024,
+            Arc::new(crate::ai::SystemClock),
+        );
+        let key = ObjectKey::for_organization(uuid::Uuid::nil(), "resumes", "a").unwrap();
+        assert_eq!(
+            store.token(&key, 1_900_000_000),
+            "v1.b3Jncy8wMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDAvcmVzdW1lcy9h.1900000000.y_uU0yz_JQ8GBiXpqKGXkf0zcbeuss6d9Mqjf-xZQCM"
+        );
+    }
+}

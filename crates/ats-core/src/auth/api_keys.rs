@@ -756,3 +756,22 @@ mod tests {
         }
     }
 }
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+
+    #[test]
+    fn the_secret_hash_is_fixed() {
+        let key = ApiKeyToken {
+            key_id: String::new(),
+            secret: [3; SECRET_BYTES],
+            encoded: String::new(),
+        };
+        assert_eq!(
+            hex::encode(key.secret_hash()),
+            "648aa5c579fb30f38af744d97d6ec840c7a91277a499a0d780f3e7314eca090b"
+        );
+    }
+}

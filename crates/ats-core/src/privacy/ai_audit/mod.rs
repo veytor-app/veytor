@@ -1236,3 +1236,19 @@ mod tests {
         }
     }
 }
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+
+    #[test]
+    fn the_verify_counter_key_is_fixed() {
+        assert_eq!(
+            hex::encode(verify_counter_key(OrganizationId::from_uuid(
+                uuid::Uuid::from_u128(1)
+            ))),
+            "55c6054ad2b0dc1dc17d5a7d7fe67fc5aae1e11dbc5e3e38fc77bdc0a8f17d5e"
+        );
+    }
+}

@@ -240,3 +240,30 @@ pub fn client_secret_context(organization_id: OrganizationId) -> SecretContext {
         row_id: None,
     }
 }
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+
+    #[test]
+    fn the_stored_key_and_the_sent_values_are_fixed() {
+        let cookie = FlowCookie::parse("AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM").unwrap();
+        assert_eq!(
+            hex::encode(cookie.lookup_key()),
+            "8da442f3757adc948b13a9d99e66fa37364ff1f42a580ea1f0da685a61311150"
+        );
+        assert_eq!(
+            cookie.state(),
+            "B8ZEVN04GcJgjt4_rPn0QIDlEt7HMDnjj12RkHUGU3g"
+        );
+        assert_eq!(
+            cookie.nonce(),
+            "8-a9yowkLXCp3q6DqN0uMl7IrFc7QNlLN-wzj2Z7Pjg"
+        );
+        assert_eq!(
+            cookie.pkce_challenge(),
+            "Arhck1UYIL7mfNTPZ4egq966f5FRY7HZux_tHgxmYdA"
+        );
+    }
+}

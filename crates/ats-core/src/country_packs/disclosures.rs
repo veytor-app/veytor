@@ -164,3 +164,22 @@ mod tests {
         }
     }
 }
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+
+    #[test]
+    fn the_text_digest_is_fixed() {
+        let disclosure = Disclosure {
+            version: 1,
+            locale: NoticeLocale::EnUs,
+            text: "I agree.",
+        };
+        assert_eq!(
+            disclosure.sha256_hex(),
+            "826ff0dab649a97ffdd7779a332accafb35cc161012253a19383db19289d6e02"
+        );
+    }
+}

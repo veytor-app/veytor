@@ -651,3 +651,14 @@ pub fn pay_transparency_subdivisions(file: RuleFile, all: &[&'static str]) -> Ve
 
 #[cfg(test)]
 mod tests;
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+
+    #[test]
+    fn the_rules_version_is_fixed() {
+        assert_eq!(rules_version_with(1, &[]), "jr1-b40711a88c703975");
+    }
+}

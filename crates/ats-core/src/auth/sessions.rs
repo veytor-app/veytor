@@ -393,3 +393,19 @@ mod tests {
         assert_eq!(expiries(created, late, &settings).0, absolute);
     }
 }
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+
+    #[test]
+    fn the_stored_hash_is_fixed() {
+        let token =
+            SessionToken::from_cookie_value("AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM").unwrap();
+        assert_eq!(
+            hex::encode(token.hash()),
+            "648aa5c579fb30f38af744d97d6ec840c7a91277a499a0d780f3e7314eca090b"
+        );
+    }
+}

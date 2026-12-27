@@ -96,3 +96,21 @@ mod tests {
         assert!(is_stale(Some(Some("a")), Some("b")));
     }
 }
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+
+    #[test]
+    fn the_version_of_values_is_fixed() {
+        assert_eq!(
+            Version::new("test")
+                .value("a")
+                .optional(None)
+                .optional(Some("b"))
+                .finish(),
+            "f1e13c5a96b05158648b17f3d43ec38582d287df1cc2d190f3586d6004ddcddd"
+        );
+    }
+}

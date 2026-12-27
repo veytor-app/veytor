@@ -101,3 +101,26 @@ impl WebhookQueue for ProtectedWebhookQueue {
         })
     }
 }
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+
+    #[test]
+    fn the_dispatch_proof_is_fixed() {
+        let queue = ProtectedWebhookQueue::new(
+            Uuid::from_u128(1),
+            Uuid::from_u128(2),
+            std::array::from_fn(|index| index as u8),
+        );
+        let input = DispatchInput {
+            organization_id: Uuid::from_u128(3),
+            delivery_id: Uuid::from_u128(4),
+        };
+        assert_eq!(
+            hex::encode(queue.proof("queue_producer", input, "987654")),
+            "beafde7a1f351b832ceb370c51c91b34c5decb4e6f32a0f991cb14ffacd89bc0"
+        );
+    }
+}

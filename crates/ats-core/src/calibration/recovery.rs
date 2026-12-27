@@ -272,18 +272,23 @@ async fn outstanding(
             let current = evaluations
                 .get(&subject.application)
                 .is_some_and(|stored| stored.is_current(subject, &job, support));
-            let mut evidence = Sha256::new();
-            evidence.update(b"talvoro.rescore-evidence.v1\0");
-            evidence.update(parse.as_bytes());
-            evidence.update(grant.as_bytes());
-            evidence.update(job.criteria_digest);
             (!current).then(|| Outstanding {
                 application: subject.application,
                 candidate: subject.candidate,
-                evidence: evidence.finalize().into(),
+                evidence: evidence_digest(parse, grant, job.criteria_digest),
             })
         })
         .collect())
+}
+
+/// What an outstanding evaluation was made from.
+fn evidence_digest(parse: Uuid, grant: Uuid, criteria: [u8; 32]) -> [u8; 32] {
+    let mut evidence = Sha256::new();
+    evidence.update(b"talvoro.rescore-evidence.v1\0");
+    evidence.update(parse.as_bytes());
+    evidence.update(grant.as_bytes());
+    evidence.update(criteria);
+    evidence.finalize().into()
 }
 
 async fn page_of_job(
@@ -676,5 +681,23 @@ mod tests {
         let plan = plan.join("\n");
         assert!(plan.contains("veytor_task_unstarted_idx"), "{plan}");
         assert!(!plan.contains("Seq Scan"), "{plan}");
+    }
+}
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+
+    #[test]
+    fn the_rescore_evidence_is_fixed() {
+        assert_eq!(
+            hex::encode(evidence_digest(
+                Uuid::from_u128(1),
+                Uuid::from_u128(2),
+                [5; 32]
+            )),
+            "56519a6530924a53f5056b3fad1cb05866706e615bd2451e3525454e51d4c987"
+        );
     }
 }

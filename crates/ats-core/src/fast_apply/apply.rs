@@ -51,6 +51,19 @@ pub enum IpLimit {
     CodeRequest,
 }
 
+/// The counter key of a client IP under `limit`.
+fn ip_window_key(limit: IpLimit, ip: IpAddr) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let domain: &[u8] = match limit {
+        IpLimit::Application => b"veytor.fast-apply.ip.v1\0",
+        IpLimit::CodeRequest => b"veytor.fast-apply.code-ip.v1\0",
+    };
+    let mut hasher = Sha256::new();
+    hasher.update(domain);
+    hasher.update(ip_key(ip));
+    hasher.finalize().into()
+}
+
 /// Counts one request from `ip`, or returns how long until the window ends.
 pub async fn take_ip(
     pool: &PgPool,
@@ -58,15 +71,11 @@ pub async fn take_ip(
     ip: IpAddr,
     now: Timestamp,
 ) -> Result<Result<(), std::time::Duration>, DbError> {
-    use sha2::{Digest, Sha256};
-    let (domain, allowed): (&[u8], i32) = match limit {
-        IpLimit::Application => (b"veytor.fast-apply.ip.v1\0", APPLICATIONS_PER_IP),
-        IpLimit::CodeRequest => (b"veytor.fast-apply.code-ip.v1\0", CODE_REQUESTS_PER_IP),
+    let allowed = match limit {
+        IpLimit::Application => APPLICATIONS_PER_IP,
+        IpLimit::CodeRequest => CODE_REQUESTS_PER_IP,
     };
-    let mut hasher = Sha256::new();
-    hasher.update(domain);
-    hasher.update(ip_key(ip));
-    let key: [u8; 32] = hasher.finalize().into();
+    let key = ip_window_key(limit, ip);
     let start = window_start(now);
     let mut connection = pool.acquire().await?;
     if take_window(&mut *connection, &key, start, allowed).await? {
@@ -676,5 +685,29 @@ mod tests {
             prop_assert_eq!(value.len(), 8);
             prop_assert!(value.bytes().all(|b| CROCKFORD.contains(&b)));
         }
+    }
+}
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+
+    #[test]
+    fn the_ip_counter_keys_are_fixed() {
+        assert_eq!(
+            hex::encode(ip_window_key(
+                IpLimit::Application,
+                "203.0.113.7".parse().unwrap()
+            )),
+            "1b09cb934ec46a71ac938e8f0b68b0a4eb952a89d6605a27b2246331513a72a1"
+        );
+        assert_eq!(
+            hex::encode(ip_window_key(
+                IpLimit::CodeRequest,
+                "203.0.113.7".parse().unwrap()
+            )),
+            "e41d136dcb398ccb48da4ec62c8534f531bd9cec691f5c8d84258eaf1b956a43"
+        );
     }
 }

@@ -183,3 +183,25 @@ impl fmt::Debug for ImagePayload {
             .finish()
     }
 }
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+
+    #[test]
+    fn the_audit_text_of_an_image_is_fixed() {
+        let image = UntrustedImage {
+            organization_id: OrganizationId::from_uuid(Uuid::from_u128(1)),
+            candidate_id: CandidateId::from_uuid(Uuid::from_u128(2)),
+            consent_id: ConsentId::from_uuid(Uuid::from_u128(3)),
+            document_id: Uuid::from_u128(4),
+            format: ImageFormat::Png,
+            bytes: b"abc".to_vec().into(),
+        };
+        assert_eq!(
+            image.digest_text(),
+            "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+}

@@ -266,10 +266,28 @@ async fn active_account(
 }
 
 fn provider_binding(configuration: &StoredConfiguration) -> [u8; 32] {
+    binding_of(&configuration.issuer, &configuration.client_id)
+}
+
+fn binding_of(issuer: &str, client_id: &str) -> [u8; 32] {
     let mut hash = Sha256::new();
     hash.update(b"veytor-sso-provider\0");
-    hash.update(configuration.issuer.as_bytes());
+    hash.update(issuer.as_bytes());
     hash.update(b"\0");
-    hash.update(configuration.client_id.as_bytes());
+    hash.update(client_id.as_bytes());
     hash.finalize().into()
+}
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+
+    #[test]
+    fn the_provider_binding_is_fixed() {
+        assert_eq!(
+            hex::encode(binding_of("https://idp.example.com", "client")),
+            "ea6ec9a2cab5ba48945a8aeb673bc8baacead95c52e8052d06f4cfa01319a952"
+        );
+    }
 }

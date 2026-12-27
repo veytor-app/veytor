@@ -508,3 +508,29 @@ async fn create_candidate(
     .await?;
     Ok((candidate.id, notice))
 }
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+    use crate::storage::ContentKind;
+    use message::Attachment;
+
+    #[test]
+    fn the_content_digest_of_a_receipt_is_fixed() {
+        let message = Inbound {
+            message_digest: [0; 32],
+            email: String::new(),
+            display_name: String::new(),
+            attachments: vec![Attachment {
+                bytes: b"abc".to_vec(),
+                kind: ContentKind::Pdf,
+                file_name: None,
+            }],
+        };
+        assert_eq!(
+            hex::encode(content_digest(b"sender", &message)),
+            "17af8541b128706c8193f8a820f1bda9fcc66996faeaad305746dd9956640aba"
+        );
+    }
+}

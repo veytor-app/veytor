@@ -1463,3 +1463,17 @@ async fn store_embedding(
 pub(crate) fn text_digest_hex(digest: &[u8; 32]) -> String {
     hex(digest)
 }
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+
+    #[test]
+    fn the_framed_digest_is_fixed() {
+        assert_eq!(
+            hex::encode(digest_of(&[b"a", b"bc"])),
+            "3fafa1cf2f19a7c1129beb20cf0983f73a489a221fc0dd2f16d1be292d089205"
+        );
+    }
+}

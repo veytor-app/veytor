@@ -110,3 +110,21 @@ mod tests {
         );
     }
 }
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+
+    #[test]
+    fn the_counter_keys_are_fixed() {
+        assert_eq!(
+            hex::encode(ip_counter_key("203.0.113.7".parse().unwrap())),
+            "3048448845dceaf7384f756e64f435dbd13627f7108fc9b925041dbaeeeabc44"
+        );
+        assert_eq!(
+            hex::encode(address_counter_key("acme", "ana@example.com")),
+            "b157ba2bada9481fd52f80c2fae69b6fe95512ec0156ec6fee8b75d9d6479b36"
+        );
+    }
+}

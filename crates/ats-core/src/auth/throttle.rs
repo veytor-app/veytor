@@ -376,3 +376,29 @@ mod tests {
         assert!(!a.windows(4).any(|w| w == b"acme"));
     }
 }
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+
+    #[test]
+    fn the_counter_keys_are_fixed() {
+        assert_eq!(
+            hex::encode(ip_key("203.0.113.7".parse().unwrap())),
+            "4b5b5cd6ec4ac83e0e05f38dfced05190b41c97391c4640fd814689816ce5d99"
+        );
+        assert_eq!(
+            hex::encode(account_key("acme", "ana@example.com")),
+            "17fa4c6f4113ea78d16fb34fdebb5c06b37cc31054130317f8072df615c43c05"
+        );
+        assert_eq!(
+            hex::encode(McpCaller::Key(ApiKeyId::from_uuid(uuid::Uuid::from_u128(1))).key()),
+            "8e98cad41b68c554c8c55a00792be1c3748e276460973a98b7bbcda6842b63cf"
+        );
+        assert_eq!(
+            hex::encode(McpCaller::Session(UserId::from_uuid(uuid::Uuid::from_u128(1))).key()),
+            "f8d3e1a72e5106d234d1535e45952baf66e882304b0bd4d12d8ba15748b821a0"
+        );
+    }
+}

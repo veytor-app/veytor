@@ -195,3 +195,34 @@ mod tests {
         }
     }
 }
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+
+    #[test]
+    fn the_explanation_input_hash_is_fixed() {
+        let criteria = [Criterion {
+            id: Uuid::from_u128(1),
+            name: "Rust".to_owned(),
+            description: "Services".to_owned(),
+            weight: 60,
+            must_have: false,
+        }];
+        let input = ExplanationInput {
+            prompt_version: "p1",
+            job_title: "Engineer",
+            job_description: "Builds",
+            criteria: &criteria,
+            calibration_version: Some(3),
+            resume_parse_id: Uuid::from_u128(2),
+            source_text_sha256: [5; 32],
+            embedding_configuration: "c1",
+        };
+        assert_eq!(
+            hex::encode(explanation_input_hash(&input)),
+            "42cf19180eae90c3457a1db3595198f1544436f1b50908ae844fd8dcc0a4ad9d"
+        );
+    }
+}

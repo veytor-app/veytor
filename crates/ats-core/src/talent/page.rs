@@ -344,6 +344,31 @@ pub async fn take_natural_search(
     take_slot(pool, scope, limit, organization, actor, now).await
 }
 
+fn slot_key(scope: &[u8], organization: OrganizationId, actor: Actor) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(scope);
+    hasher.update(organization.as_uuid().as_bytes());
+    hasher.update(actor.kind().as_bytes());
+    hasher.update(actor.to_json()["id"].to_string().as_bytes());
+    hasher.finalize().into()
+}
+
+/// What a cursor is sealed to: the organization, the unit, the user and the query.
+fn cursor_associated(
+    organization: OrganizationId,
+    unit: BusinessUnitId,
+    actor: Actor,
+    canonical: &str,
+) -> Vec<u8> {
+    let mut associated = organization.as_uuid().as_bytes().to_vec();
+    associated.extend_from_slice(unit.as_uuid().as_bytes());
+    // The user, however they came: `/mcp` and either of their keys open the same cursor.
+    associated.extend_from_slice(actor.kind().as_bytes());
+    associated.extend_from_slice(actor.to_json()["id"].to_string().as_bytes());
+    associated.extend_from_slice(&Sha256::digest(canonical.as_bytes()));
+    associated
+}
+
 async fn take_slot(
     pool: &PgPool,
     scope: &[u8],
@@ -352,12 +377,7 @@ async fn take_slot(
     actor: Actor,
     now: Timestamp,
 ) -> Result<Result<(), Duration>, DbError> {
-    let mut hasher = Sha256::new();
-    hasher.update(scope);
-    hasher.update(organization.as_uuid().as_bytes());
-    hasher.update(actor.kind().as_bytes());
-    hasher.update(actor.to_json()["id"].to_string().as_bytes());
-    let key: [u8; 32] = hasher.finalize().into();
+    let key = slot_key(scope, organization, actor);
     let start = window_start_of(now);
     if take_window(pool, &key, start, limit).await? {
         return Ok(Ok(()));
@@ -436,12 +456,12 @@ impl TalentSearch {
             "filter": request.filter,
         })
         .to_string();
-        let mut associated = request.organization_id.as_uuid().as_bytes().to_vec();
-        associated.extend_from_slice(request.business_unit_id.as_uuid().as_bytes());
-        // The user, however they came: `/mcp` and either of their keys open the same cursor.
-        associated.extend_from_slice(request.actor.kind().as_bytes());
-        associated.extend_from_slice(request.actor.to_json()["id"].to_string().as_bytes());
-        associated.extend_from_slice(&Sha256::digest(canonical.as_bytes()));
+        let associated = cursor_associated(
+            request.organization_id,
+            request.business_unit_id,
+            request.actor,
+            &canonical,
+        );
         let after = match request.cursor {
             None => None,
             Some(value) => Some(self.open(value, &associated)?),
@@ -923,4 +943,25 @@ async fn record(
         .collect();
     ai_audit::append_computed_many(tx, &entries, now).await?;
     Ok(())
+}
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+
+    #[test]
+    fn the_slot_key_and_the_cursor_binding_are_fixed() {
+        let organization = OrganizationId::from_uuid(uuid::Uuid::from_u128(1));
+        let actor = Actor::User(crate::ids::UserId::from_uuid(uuid::Uuid::from_u128(3)));
+        let unit = BusinessUnitId::from_uuid(uuid::Uuid::from_u128(2));
+        assert_eq!(
+            hex::encode(slot_key(b"scope:", organization, actor)),
+            "aab609c6d28e13d45fa1511f2c3ebbd4fdf8c7d03297a7530bb2d8df69f9a40f"
+        );
+        assert_eq!(
+            hex::encode(cursor_associated(organization, unit, actor, "query")),
+            "0000000000000000000000000000000100000000000000000000000000000002757365722230303030303030302d303030302d303030302d303030302d30303030303030303030303322a8b771920b8319e47251d1360f5e880bc18e8d329b0f0d003ea3c7e615558947"
+        );
+    }
 }

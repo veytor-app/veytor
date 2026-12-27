@@ -376,3 +376,17 @@ mod tests {
         assert_eq!(validate(b"%PDF-1.7", ContentKind::Pdf, 10), Ok(()));
     }
 }
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+
+    #[test]
+    fn the_content_digest_is_fixed() {
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+}

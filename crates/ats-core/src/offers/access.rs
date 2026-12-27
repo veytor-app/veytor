@@ -438,3 +438,17 @@ async fn record_view(
     repo::audit_logs::append(tx, &entry).await?;
     Ok(())
 }
+
+/// Known answers of stored or sent digests: a change of the hash libraries must not change them.
+#[cfg(test)]
+mod known_answers {
+    use super::*;
+
+    #[test]
+    fn the_counter_key_is_fixed() {
+        assert_eq!(
+            hex::encode(counter_key(b"ip", b"value")),
+            "b865393a980895388eef1bc27cfdc88866b14765fd214c43a057b65c3c23a87f"
+        );
+    }
+}
