@@ -1016,6 +1016,9 @@ pub fn with_layers(router: Router, config: LayerConfig) -> Router {
         .fallback(|| async { ApiError::NotFound })
         .layer(DefaultBodyLimit::max(config.max_body_bytes))
         .layer(CatchPanicLayer::custom(error::panic_response))
+        .layer(middleware::from_fn(
+            crate::renamed::refuse_conflicting_headers,
+        ))
         .layer(middleware::from_fn(error::problem_details))
         .layer(middleware::from_fn(log_request))
         .layer(middleware::from_fn(request_id::request_id))

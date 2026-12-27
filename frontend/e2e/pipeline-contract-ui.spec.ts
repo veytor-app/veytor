@@ -676,7 +676,7 @@ scenario("a refused stream retries and polls without extending the session", asy
   let connections = 0;
   page.on("request", (request) => {
     const url = new URL(request.url());
-    if (url.pathname.endsWith("/pipeline") && request.headers()["x-talvoro-background"] === "1") {
+    if (url.pathname.endsWith("/pipeline") && request.headers()["x-veytor-background"] === "1") {
       refreshed.release();
     }
   });

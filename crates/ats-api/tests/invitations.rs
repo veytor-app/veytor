@@ -93,7 +93,7 @@ async fn an_invitation_email_arrives_and_accepting_it_signs_the_new_member_in() 
     assert_eq!(message.subject, "Join acme Inc. on Veytor");
     let token = link_token(&message.text, ACCEPT_PATH);
     // One key per issuance: the invitation, its send time, and a random issuance ID.
-    let key = &message.header("X-Talvoro-Idempotency-Key")[0];
+    let key = &message.header("X-Veytor-Idempotency-Key")[0];
     let prefix = format!(
         "invitation.{}.{}.",
         invitation["id"].as_str().unwrap(),

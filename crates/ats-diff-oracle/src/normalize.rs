@@ -31,9 +31,9 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 /// The name of the session cookie.
-const SESSION_COOKIE: &str = "__Host-talvoro_session";
+const SESSION_COOKIE: &str = "__Host-veytor_session";
 /// The name of the privacy portal's session cookie.
-const PORTAL_COOKIE: &str = "__Host-talvoro_portal";
+const PORTAL_COOKIE: &str = "__Host-veytor_portal";
 
 /// What a normalizer does with the edition and the modules a server reports.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -330,10 +330,10 @@ mod tests {
     fn only_the_session_cookie_value_is_replaced() {
         let mut n = Normalizer::new();
         assert_eq!(
-            n.set_cookie("__Host-talvoro_session=AbC_123; HttpOnly; Secure; SameSite=Lax; Path=/"),
-            "__Host-talvoro_session=<cookie>; HttpOnly; Secure; SameSite=Lax; Path=/"
+            n.set_cookie("__Host-veytor_session=AbC_123; HttpOnly; Secure; SameSite=Lax; Path=/"),
+            "__Host-veytor_session=<cookie>; HttpOnly; Secure; SameSite=Lax; Path=/"
         );
-        let cleared = "__Host-talvoro_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0";
+        let cleared = "__Host-veytor_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0";
         assert_eq!(n.set_cookie(cleared), cleared);
     }
 
@@ -341,10 +341,10 @@ mod tests {
     fn the_portal_cookie_value_is_replaced_too() {
         let mut n = Normalizer::new();
         assert_eq!(
-            n.set_cookie("__Host-talvoro_portal=XyZ-789; HttpOnly; Secure; SameSite=Lax; Path=/"),
-            "__Host-talvoro_portal=<cookie>; HttpOnly; Secure; SameSite=Lax; Path=/"
+            n.set_cookie("__Host-veytor_portal=XyZ-789; HttpOnly; Secure; SameSite=Lax; Path=/"),
+            "__Host-veytor_portal=<cookie>; HttpOnly; Secure; SameSite=Lax; Path=/"
         );
-        let cleared = "__Host-talvoro_portal=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0";
+        let cleared = "__Host-veytor_portal=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0";
         assert_eq!(n.set_cookie(cleared), cleared);
     }
 
