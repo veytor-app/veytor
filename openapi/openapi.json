@@ -58,6 +58,86 @@
         ],
         "type": "object"
       },
+      "AddPlan": {
+        "description": "What an add would do now. The add is bound to it by `plan_token`.",
+        "properties": {
+          "automations": {
+            "items": {
+              "$ref": "#/components/schemas/AddPlanAutomation"
+            },
+            "type": "array"
+          },
+          "plan_token": {
+            "type": "string"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/AddPlanStage",
+            "description": "The first active stage."
+          }
+        },
+        "required": [
+          "stage",
+          "automations",
+          "plan_token"
+        ],
+        "type": "object"
+      },
+      "AddPlanAutomation": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PipelineAutomationType"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/AddPlanOutcome"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "AddPlanOutcome": {
+        "enum": [
+          "runs",
+          "unavailable_no_email"
+        ],
+        "type": "string"
+      },
+      "AddPlanStage": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "AddRediscoverySuggestion": {
+        "additionalProperties": false,
+        "properties": {
+          "plan_token": {
+            "description": "The `plan_token` of the plan the user confirmed.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan_token"
+        ],
+        "type": "object"
+      },
       "AiAuditChainVerification": {
         "description": "The outcome of a chain verification.",
         "properties": {
@@ -7959,6 +8039,34 @@
         ],
         "type": "object"
       },
+      "JobRediscovery": {
+        "properties": {
+          "items": {
+            "description": "The listed suggestions, ranked `1…n` with no gap. Their number is the only count there is.",
+            "items": {
+              "$ref": "#/components/schemas/RediscoverySuggestion"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "run": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TalentRediscoveryRun",
+                "description": "The job's latest run. Null when the job never had one."
+              }
+            ]
+          }
+        },
+        "required": [
+          "run",
+          "items"
+        ],
+        "type": "object"
+      },
       "JobStatusName": {
         "description": "A job's status: `draft` until it is submitted for approval.",
         "enum": [
@@ -13151,6 +13259,28 @@
           "identity_checked"
         ],
         "type": "object"
+      },
+      "RediscoveryAddConflict": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProblemDetails"
+          },
+          {
+            "properties": {
+              "add_plan": {
+                "$ref": "#/components/schemas/AddPlan",
+                "description": "The current plan, present for add-plan-changed."
+              },
+              "application_id": {
+                "description": "The existing application ID, present for application-exists.",
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        ],
+        "description": "An add can return a changed plan, a duplicate application, or another conflict."
       },
       "RediscoveryFailureCode": {
         "enum": [
@@ -26825,6 +26955,98 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/rediscovery": {
+      "get": {
+        "description": "Contract preview. The job's latest run and the suggestions of its current run that are still `suggested`, whose candidate has no application to the job, and whose two consents are the ones they were made under. Requires applications.read.",
+        "operationId": "getJobRediscovery",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobRediscovery"
+                }
+              }
+            },
+            "description": "The run and its listed suggestions."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource is outside the caller's scope or does not exist."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
+          }
+        },
+        "tags": [
+          "talent-pool"
+        ],
+        "x-contract-only": true
+      }
+    },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links": {
       "post": {
         "description": "Requires a user session with `referrals.create`.",
@@ -30289,6 +30511,352 @@
         "tags": [
           "privacy"
         ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add": {
+      "post": {
+        "description": "Contract preview. Creates the application in the first active stage with source `talent_rediscovery`. Requires applications.manage.",
+        "operationId": "addRediscoverySuggestion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "suggestion_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddRediscoverySuggestion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineApplication"
+                }
+              }
+            },
+            "description": "Created."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource is outside the caller's scope or does not exist."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RediscoveryAddConflict"
+                }
+              }
+            },
+            "description": "add-plan-changed with the current add_plan, application-exists with the existing application_id, conflict, consent-required, job-state-conflict, or pipeline-not-ready."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "candidate-anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid input."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
+          }
+        },
+        "tags": [
+          "talent-pool"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add-plan": {
+      "get": {
+        "description": "Contract preview. What adding the suggestion would do now. Requires applications.manage.",
+        "operationId": "getRediscoveryAddPlan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "suggestion_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddPlan"
+                }
+              }
+            },
+            "description": "The plan."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "not-found: also when a consent the suggestion was made under is no longer the active one."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "conflict (not `suggested`, or not of the job's current run), job-state-conflict, or pipeline-not-ready."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
+          }
+        },
+        "tags": [
+          "talent-pool"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/dismiss": {
+      "post": {
+        "description": "Contract preview. Dismisses a suggestion of the job's current run. Requires applications.manage.",
+        "operationId": "dismissRediscoverySuggestion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "suggestion_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RediscoverySuggestion"
+                }
+              }
+            },
+            "description": "The dismissed suggestion."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "not-found: also when a consent the suggestion was made under is no longer the active one."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "conflict: not `suggested`, or not of the job's current run."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
+          }
+        },
+        "tags": [
+          "talent-pool"
+        ],
+        "x-contract-only": true
       }
     },
     "/v1/business-units/{business_unit_id}/referral-links": {
