@@ -4798,9 +4798,9 @@ export interface components {
          * @description The state of the provider write that matches the event's state.
          * @enum {string}
          */
-        CalendarSync: "Pending" | "Sending" | "Synced" | "Failed";
+        CalendarSync: "pending" | "sending" | "synced" | "failed";
         /** @enum {string} */
-        CalendarSyncReason: "NoCredential" | "AccessRevoked" | "ProviderError" | "Conflict" | "Unverified";
+        CalendarSyncReason: "no_credential" | "access_revoked" | "provider_error" | "conflict" | "unverified";
         CancelInterview: {
             /** @description Whether the candidate may book again with the same link. */
             reopen_link: boolean;
@@ -5347,9 +5347,9 @@ export interface components {
             confirmation?: boolean | null;
         };
         /** @enum {string} */
-        ConfirmationChannel: "Email" | "Whatsapp" | "Sms";
+        ConfirmationChannel: "email" | "whatsapp" | "sms";
         /** @enum {string} */
-        ConfirmationDelivery: "Pending" | "Sending" | "Sent" | "Failed" | "Skipped";
+        ConfirmationDelivery: "pending" | "sending" | "sent" | "failed" | "skipped";
         ConfirmationEmailUsage: {
             /** Format: int32 */
             daily_ceiling: number;
@@ -6799,9 +6799,9 @@ export interface components {
          * @description How the current issuance of a link reaches the candidate.
          * @enum {string}
          */
-        InvitationChannel: "Email" | "Whatsapp" | "Sms" | "Shared" | "None";
+        InvitationChannel: "email" | "whatsapp" | "sms" | "shared" | "none";
         /** @enum {string} */
-        InvitationDelivery: "Pending" | "Sending" | "Sent" | "Failed" | "RecipientChanged" | "NoChannel" | "Shared";
+        InvitationDelivery: "pending" | "sending" | "sent" | "failed" | "recipient_changed" | "no_channel" | "shared";
         /** @description Pending invitations. */
         InvitationList: {
             /** @description Newest first. Expired ones are included, marked `expired`. */
@@ -8784,15 +8784,15 @@ export interface components {
             reason: components["schemas"]["RejectReasonName"];
         };
         /** @enum {string} */
-        ReminderChannel: "Email" | "Whatsapp" | "Sms" | "None";
+        ReminderChannel: "email" | "whatsapp" | "sms" | "none";
         /** @enum {string} */
-        ReminderOffset: "Day" | "Hour";
+        ReminderOffset: "24h" | "1h";
         /** @enum {string} */
-        ReminderOutcome: "EventCancelled" | "TooLate" | "CandidateErased" | "NoAddress" | "NoChannel" | "SuppressedFallbackEmail" | "ChannelUnavailableFallbackEmail" | "DestinationChangedFallbackEmail" | "AccessRevoked" | "SendFailed";
+        ReminderOutcome: "event_cancelled" | "too_late" | "candidate_erased" | "no_address" | "no_channel" | "suppressed_fallback_email" | "channel_unavailable_fallback_email" | "destination_changed_fallback_email" | "access_revoked" | "send_failed";
         /** @enum {string} */
-        ReminderRecipient: "Candidate" | "Interviewer";
+        ReminderRecipient: "candidate" | "interviewer";
         /** @enum {string} */
-        ReminderStatus: "Pending" | "Sending" | "Sent" | "Skipped" | "Failed";
+        ReminderStatus: "pending" | "sending" | "sent" | "skipped" | "failed";
         RequestEntry: {
             /** Format: uuid */
             ai_audit_entry_id?: string | null;
@@ -9052,9 +9052,9 @@ export interface components {
             parent_revision_id?: string | null;
         };
         /** @enum {string} */
-        ScheduledEventCancelReason: "Candidate" | "Rescheduled" | "Staff" | "CandidateErased";
+        ScheduledEventCancelReason: "candidate" | "rescheduled" | "staff" | "candidate_erased";
         /** @enum {string} */
-        ScheduledEventStatus: "Confirmed" | "Cancelled";
+        ScheduledEventStatus: "confirmed" | "cancelled";
         ScheduledInterview: {
             /** Format: uuid */
             application_id: string;
@@ -9139,7 +9139,7 @@ export interface components {
             title_findings: components["schemas"]["FindingBody"][];
         };
         /** @enum {string} */
-        SchedulingLinkCancelReason: "Staff" | "Candidate" | "CandidateErased";
+        SchedulingLinkCancelReason: "staff" | "candidate" | "candidate_erased";
         SchedulingLinkCreateConflict: components["schemas"]["ProblemDetails"] & {
             /**
              * @description With `calendar-not-connected`: every interviewer the link names, with the reason. Absent
@@ -9158,7 +9158,7 @@ export interface components {
             items: components["schemas"]["SchedulingLink"][];
         };
         /** @enum {string} */
-        SchedulingLinkStatus: "Open" | "Booked" | "Cancelled" | "Expired" | "Completed";
+        SchedulingLinkStatus: "open" | "booked" | "cancelled" | "expired" | "completed";
         /** @description An interviewer pool or an interviewer, as a link or an interview names them. */
         SchedulingPoolName: {
             /** Format: uuid */
