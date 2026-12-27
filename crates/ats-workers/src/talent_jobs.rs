@@ -10,7 +10,7 @@ use ats_core::geo::PostalGeocoder;
 use ats_core::secret::Secret;
 use ats_core::talent::audit_budget::DEFAULT_ENTRIES_PER_MINUTE;
 use ats_core::talent::hnsw::{DEFAULT_MAX_PER_ORG, IndexExecutor, IndexPolicy};
-use ats_core::talent::jobs::{DEFAULT_REPAIR_BATCH, TalentAi, TalentJobs};
+use ats_core::talent::jobs::{DEFAULT_LEASE_RENEWAL, DEFAULT_REPAIR_BATCH, TalentAi, TalentJobs};
 use ats_core::talent::queue::{
     BACKFILL_QUEUE, BackfillInput, MAINTAIN_QUEUE, MaintainInput, PURGE_QUEUE, PurgeTalentInput,
     REDISCOVERY_QUEUE, REFRESH_QUEUE, RediscoveryInput, RefreshInput,
@@ -162,6 +162,7 @@ impl TalentWorkers {
                 ..IndexPolicy::default()
             },
             audit_entries_per_minute: settings.audit_entries_per_minute,
+            lease_renewal: DEFAULT_LEASE_RENEWAL,
         });
         let refresh = talent_job!(pool, jobs, REFRESH_QUEUE, RefreshInput, refresh);
         let purge = talent_job!(pool, jobs, PURGE_QUEUE, PurgeTalentInput, purge);

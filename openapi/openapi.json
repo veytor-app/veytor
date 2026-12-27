@@ -291,7 +291,7 @@
             "type": "string"
           },
           "usage_record_id": {
-            "description": "The LLM gateway usage record of the call. Null on a score computed from stored embeddings\nand on a `talent.search` entry.",
+            "description": "The LLM gateway usage record of the call. Null on a score computed from stored embeddings\nand on a `talent.search` or `talent.rediscovery` entry.",
             "format": "uuid",
             "type": [
               "string",
@@ -3522,7 +3522,7 @@
             "description": "The ranking settings of a talent pool entry."
           },
           "usage_record_id": {
-            "description": "Null on a score computed from stored embeddings and on a `talent.search` entry.",
+            "description": "Null on a score computed from stored embeddings and on a `talent.search` or\n`talent.rediscovery` entry.",
             "format": "uuid",
             "type": [
               "string",
@@ -13337,6 +13337,40 @@
         ],
         "description": "An add can return a changed plan, a duplicate application, or another conflict."
       },
+      "RediscoveryCompensationBody": {
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "max_cents": {
+            "description": "Minor units of `currency`.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "period": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "max_cents",
+          "currency",
+          "period"
+        ],
+        "type": "object"
+      },
+      "RediscoveryExperienceBody": {
+        "properties": {
+          "min_years": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "min_years"
+        ],
+        "type": "object"
+      },
       "RediscoveryFailureCode": {
         "enum": [
           "job_not_open",
@@ -13344,6 +13378,50 @@
           "provider_error"
         ],
         "type": "string"
+      },
+      "RediscoveryFilterBody": {
+        "description": "A rediscovery run's filter, as it was stored and hashed: an absent member did not filter.",
+        "properties": {
+          "compensation": {
+            "$ref": "#/components/schemas/RediscoveryCompensationBody"
+          },
+          "contract_types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "experience": {
+            "$ref": "#/components/schemas/RediscoveryExperienceBody"
+          },
+          "location": {
+            "$ref": "#/components/schemas/RediscoveryLocationBody"
+          }
+        },
+        "required": [
+          "contract_types"
+        ],
+        "type": "object"
+      },
+      "RediscoveryLocationBody": {
+        "properties": {
+          "country_code": {
+            "type": "string"
+          },
+          "postal_code": {
+            "type": "string"
+          },
+          "radius": {
+            "description": "In the unit's distance unit; only with a postal code.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "country_code"
+        ],
+        "type": "object"
       },
       "RediscoveryRunStatus": {
         "enum": [
@@ -16655,10 +16733,14 @@
         "type": "object"
       },
       "TalentSearchWeightsBody": {
-        "description": "The talent pool's ranking settings. Constants, so they link no entry to one search.",
+        "description": "The talent pool's ranking settings. `kind` and `rrf_k` are constants; `filter` is data of the\njob, the same on every entry of one rediscovery run.",
         "properties": {
+          "filter": {
+            "$ref": "#/components/schemas/RediscoveryFilterBody",
+            "description": "The filter a rediscovery run derived from its job. Absent on every other entry."
+          },
           "kind": {
-            "description": "`structured` or `natural`. Absent on a profile embedding's entry.",
+            "description": "`structured`, `natural` or `rediscovery`. Absent on a profile embedding's entry.",
             "type": "string"
           },
           "rrf_k": {

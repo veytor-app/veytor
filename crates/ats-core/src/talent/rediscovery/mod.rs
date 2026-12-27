@@ -10,6 +10,8 @@ pub use staff::{
     StaffError, add, add_plan, dismiss, list,
 };
 
+pub use run::renew_lease;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use uuid::Uuid;

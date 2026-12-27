@@ -32,7 +32,6 @@ SELECT desired_pay_min_cents, desired_pay_currency, desired_pay_period, desired_
 FROM candidates
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
 
-/// The embedding goes with its profile.
 /// `$4` is the candidate's own export: it names a job only while the job is open, so it never
 /// holds the text of a draft.
 const SUGGESTIONS: &str = "\
@@ -46,6 +45,7 @@ JOIN jobs j ON j.organization_id = s.organization_id
 WHERE /*tenant*/s.organization_id = $1 AND s.business_unit_id = $2 AND s.candidate_id = $3
 ORDER BY s.created_at, s.id";
 
+/// The embedding goes with its profile.
 const ERASE: [&str; 3] = [
     "DELETE FROM rediscovery_suggestions
      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",

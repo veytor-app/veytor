@@ -64,7 +64,8 @@ pub struct Weights {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub components: Option<ScoreComponents>,
     /// The talent pool's ranking settings (ADR 0012 section 6): `{}` on a profile embedding's
-    /// row, the kind and `RRF_K` on a search's. Constants, so they link no entry to one search.
+    /// row, the kind and `RRF_K` on a search's: constants, so they link no entry to one search.
+    /// A rediscovery run's also holds the filter derived from its job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub talent_search: Option<TalentSearchWeights>,
 }
