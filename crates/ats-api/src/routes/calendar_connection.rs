@@ -91,12 +91,7 @@ pub async fn authorize_calendar_connection(
         },
     )
     .await
-    .map_err(|error| match error {
-        ConnectError::Unauthenticated => ApiError::Unauthenticated,
-        ConnectError::AlreadyConnected => ApiError::CalendarAlreadyConnected,
-        ConnectError::Encrypt(error) => ApiError::internal(error),
-        ConnectError::Db(error) => database_error(error, state.lock_timeout),
-    })?;
+    .map_err(|error| connect_error(error, &state))?;
 
     let cookie = format!(
         "{CONNECT_COOKIE}={}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age={}",
@@ -128,16 +123,9 @@ fn provider_name(kind: ProviderKind) -> Result<CalendarProviderName, ApiError> {
     }
 }
 
-fn keys(state: &AppState) -> Result<&SecretKeys, ApiError> {
-    state
-        .secrets
-        .as_deref()
-        .ok_or(ApiError::EncryptionNotConfigured)
-}
-
 fn context<'a>(
     state: &'a AppState,
-    keys: &'a SecretKeys,
+    keys: Option<&'a SecretKeys>,
     trace: Option<&'a TraceId>,
 ) -> Context<'a> {
     Context {
@@ -156,6 +144,7 @@ fn connect_error(error: ConnectError, state: &AppState) -> ApiError {
     match error {
         ConnectError::Unauthenticated => ApiError::Unauthenticated,
         ConnectError::AlreadyConnected => ApiError::CalendarAlreadyConnected,
+        ConnectError::NoKeys => ApiError::EncryptionNotConfigured,
         ConnectError::Encrypt(error) => ApiError::internal(error),
         ConnectError::Db(error) => database_error(error, state.lock_timeout),
     }
@@ -283,11 +272,10 @@ async fn callback(
     let Some(session) = session.as_ref().and_then(AuthContext::session) else {
         return Ok(CallbackResult::Expired);
     };
-    let keys = keys(state)?;
     let trace = TraceId::parse(trace_id(request_id));
     let origin = public_origin(state)?;
     connections::complete(
-        context(state, keys, trace.as_ref()),
+        context(state, state.secrets.as_deref(), trace.as_ref()),
         session,
         Redirect {
             cookie: connect_cookie(headers),
@@ -317,7 +305,7 @@ fn public_origin(state: &AppState) -> Result<&str, ApiError> {
         (status = 204, description = "Disconnected, now or before."),
         (status = 401, description = "Unauthenticated: no live user session.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden: the caller is an API key; or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Encryption-not-configured, or a database lock wait timed out.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds to wait before retrying."))),
+        (status = 503, description = "A database lock wait timed out. Retry the request.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds to wait before retrying."))),
     ),
 )]
 pub async fn disconnect_my_calendar(
@@ -328,10 +316,9 @@ pub async fn disconnect_my_calendar(
     ctx.require_user_session()?;
     let session = ctx.session().ok_or(ApiError::Forbidden)?;
     let user = ctx.user_id().ok_or(ApiError::Forbidden)?;
-    let keys = keys(&state)?;
     let trace = TraceId::parse(trace_id(&request_id));
     connections::disconnect(
-        context(&state, keys, trace.as_ref()),
+        context(&state, state.secrets.as_deref(), trace.as_ref()),
         session.scope(),
         user,
         Actor::User(user),
@@ -352,7 +339,7 @@ pub async fn disconnect_my_calendar(
         (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden: the caller lacks `users.manage`; or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no such user in your organization.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Encryption-not-configured, or a database lock wait timed out.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds to wait before retrying."))),
+        (status = 503, description = "A database lock wait timed out. Retry the request.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds to wait before retrying."))),
     ),
 )]
 pub async fn disconnect_user_calendar(
@@ -367,11 +354,10 @@ pub async fn disconnect_user_calendar(
     let found = repo::users::get(&mut tx, user).await?;
     tx.commit().await?;
     found.ok_or(ApiError::NotFound)?;
-    let keys = keys(&state)?;
     let trace = TraceId::parse(trace_id(&request_id));
     let actor = ctx.actor();
     connections::disconnect(
-        context(&state, keys, trace.as_ref()),
+        context(&state, state.secrets.as_deref(), trace.as_ref()),
         ctx.tenant_scope(),
         user,
         actor,

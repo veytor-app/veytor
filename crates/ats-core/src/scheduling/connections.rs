@@ -104,6 +104,8 @@ pub enum ConnectError {
     Unauthenticated,
     #[error("a calendar is already connected")]
     AlreadyConnected,
+    #[error("no encryption keys are configured")]
+    NoKeys,
     #[error("the verifier could not be encrypted")]
     Encrypt(#[from] EncryptError),
     #[error(transparent)]
@@ -229,7 +231,8 @@ pub struct Redirect {
 pub struct Context<'a> {
     pub pool: &'a PgPool,
     pub providers: &'a CalendarProviders,
-    pub keys: &'a SecretKeys,
+    /// `None` when `SECRETS_ENCRYPTION_KEYS` is not set: a connection can still be removed.
+    pub keys: Option<&'a SecretKeys>,
     pub guard: Guard<'a>,
     pub trace_id: Option<&'a TraceId>,
 }
@@ -252,6 +255,7 @@ pub async fn complete(
     if !state_matches {
         return Ok(CallbackResult::InvalidState);
     }
+    let keys = context.keys.ok_or(ConnectError::NoKeys)?;
     let request = match consume(context, caller, &cookie).await? {
         Ok(request) => request,
         Err(refused) => return Ok(refused),
@@ -270,8 +274,7 @@ pub async fn complete(
         column: "code_verifier",
         row_id: Some(request.id),
     };
-    let verifier = context
-        .keys
+    let verifier = keys
         .decrypt(&request.code_verifier, &verifier_context)
         .ok()
         .and_then(|plain| String::from_utf8(plain.expose().to_vec()).ok());
@@ -286,7 +289,7 @@ pub async fn complete(
         now: context.guard.clock.now(),
     };
     match provider.exchange_code(&exchange).await {
-        Ok(grant) => store(context, caller, &request, &grant).await,
+        Ok(grant) => store(context, keys, caller, &request, &grant).await,
         Err(CalendarError::Permanent {
             code: "scope_missing",
         }) => Ok(CallbackResult::ScopeMissing),
@@ -324,6 +327,7 @@ async fn consume(
 /// the exchange wins.
 async fn store(
     context: Context<'_>,
+    keys: &SecretKeys,
     caller: &SessionPrincipal,
     request: &StoredRequest,
     grant: &Grant,
@@ -366,7 +370,7 @@ async fn store(
         other => (None, other),
     };
     let id = same_account.unwrap_or_else(CalendarConnectionId::new);
-    let refresh_token = context.keys.encrypt(
+    let refresh_token = keys.encrypt(
         grant.refresh_token.expose().as_bytes(),
         &refresh_token_context(&tx, id),
     )?;
@@ -506,8 +510,7 @@ async fn revoke(
     drop(tx);
     let token = context
         .keys
-        .decrypt(&removed.refresh_token, &secret_context)
-        .ok()
+        .and_then(|keys| keys.decrypt(&removed.refresh_token, &secret_context).ok())
         .and_then(|plain| String::from_utf8(plain.expose().to_vec()).ok());
     let Some(token) = token else {
         tracing::warn!(connection_id = %removed.id, "a removed calendar token did not decrypt");
@@ -580,9 +583,8 @@ pub async fn record_call(
     let mut token_version = used.credential.token_version;
     let now = context.guard.clock.now();
     if let Some(rotated) = rotated {
-        let sealed = context
-            .keys
-            .encrypt(rotated.expose().as_bytes(), &refresh_token_context(&tx, id))?;
+        let keys = context.keys.ok_or(ConnectError::NoKeys)?;
+        let sealed = keys.encrypt(rotated.expose().as_bytes(), &refresh_token_context(&tx, id))?;
         repo::calendar_connections::rotate_token(
             &mut tx,
             id,
