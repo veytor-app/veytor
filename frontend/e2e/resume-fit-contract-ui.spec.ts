@@ -397,6 +397,44 @@ scenario("awaits a new scoring requested before the first read answered", async 
   await expect(button).toBeDisabled();
 });
 
+scenario("awaits a new scoring answered before the first read", async ({ page, appLocale }, testInfo) => {
+  await page.addInitScript(quietStream);
+  await openBoard(page);
+  if (appLocale !== "en-US") await chooseLocale(page, appLocale);
+  await page.route(evaluateUrl, (route) => route.fulfill({ status: 202, json: {} }));
+  let load = () => {};
+  const loaded = new Promise<void>((resolve) => {
+    load = resolve;
+  });
+  let done = false;
+  await page.route(
+    (url) => url.pathname.endsWith(`/applications/${ids.application}/fit`),
+    async (route) => {
+      const answer = done ? { ...evaluation, evaluated_at: "2027-01-02T03:04:05Z", score_100: 91 } : evaluation;
+      await loaded;
+      await route.fulfill({ json: answer });
+    },
+  );
+  await page.getByTestId(`application-open-${ids.application}`).click();
+  await expect(page.getByTestId("application-fit-loading")).toBeVisible();
+  const button = page.getByTestId("application-fit-evaluate");
+  await button.click();
+  const requested = page.getByTestId("application-fit-requested");
+  await expect(requested).toHaveText(translate(appLocale, "jobs.matching.breakdown.requested"));
+  await expect(page.getByTestId("application-fit-loading")).toBeVisible();
+  await expect(button).toBeDisabled();
+  await page.screenshot({ path: testInfo.outputPath("fit-requested-before-read.png"), animations: "disabled" });
+
+  load();
+  const score = page.getByTestId("application-fit-score");
+  await expect(score).toBeVisible();
+  await expect(requested).toBeVisible();
+  done = true;
+  await expect(score).toContainText("91", { timeout: 15_000 });
+  await expect(requested).toHaveCount(0);
+  await expect(button).toBeEnabled();
+});
+
 scenario("frees the button when the result is shown before the answer is lost", async ({ page }) => {
   await page.clock.install();
   let done = false;

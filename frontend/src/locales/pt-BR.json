@@ -3537,6 +3537,7 @@
     "clear": "Limpar",
     "removeChip": "Remover filtro: {{name}}",
     "findingSource": "(de “{{source}}”)",
+    "chipNotUsed": "Este filtro não é usado, porque contém apenas palavras sobre sexo ou idade.",
     "findingWords": "Palavras:",
     "unparsed": "Não usado como filtro:",
     "notes": {
