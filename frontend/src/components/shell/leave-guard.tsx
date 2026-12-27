@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { useBlocker } from "@tanstack/react-router";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { useActiveBusinessUnit } from "@/lib/active-business-unit";
 import { getIdentityEpoch } from "@/lib/session";
 
 /**
@@ -19,6 +20,43 @@ export function useLeaveGuard(unsaved: boolean) {
     withResolver: true,
   });
   return { blocker, openedBy };
+}
+
+/** Unsaved edits that belong to one business unit. */
+export type UnsavedInUnit = { unitId: string; epoch: number };
+
+/** The two answers when another business unit was picked over unsaved edits. */
+export type UnitSwitch = { stay: () => void; leave: () => void };
+
+/** Tells the holder about unsaved edits. Also cleared when the editor goes away, so it never holds back a switch. */
+export function useReportUnsaved(
+  unsaved: boolean,
+  unitId: string,
+  openedBy: number,
+  onUnsavedChange: (unsaved: UnsavedInUnit | null) => void,
+) {
+  useEffect(() => {
+    if (!unsaved) return;
+    onUnsavedChange({ unitId, epoch: openedBy });
+    return () => onUnsavedChange(null);
+  }, [unsaved, unitId, openedBy, onUnsavedChange]);
+}
+
+/**
+ * Keeps the edited unit on screen when another one is picked, until the question is answered. A unit
+ * that can no longer be selected (archived or lost) releases the hold: nobody can stay on it.
+ */
+export function useUnitHold() {
+  const { unit, units, select } = useActiveBusinessUnit();
+  const [unsaved, setUnsaved] = useState<UnsavedInUnit | null>(null);
+  const edited =
+    unsaved && unit && unsaved.unitId !== unit.id && unsaved.epoch === getIdentityEpoch()
+      ? units.find(({ id }) => id === unsaved.unitId)
+      : undefined;
+  const unitSwitch: UnitSwitch | null = edited
+    ? { stay: () => select(edited.id), leave: () => setUnsaved(null) }
+    : null;
+  return { unit: edited ?? unit, unitSwitch, onUnsavedChange: setUnsaved };
 }
 
 /** The question before unsaved edits are dropped. */

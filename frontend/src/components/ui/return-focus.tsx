@@ -16,6 +16,13 @@ if (typeof document !== "undefined") {
     },
     true,
   );
+  // A key or browser Back can open a dialog too, and then no older click opened it. A key that
+  // activates a control raises its click afterwards.
+  const forget = () => {
+    activated = null;
+  };
+  document.addEventListener("keydown", forget, true);
+  window.addEventListener("popstate", forget, true);
 }
 
 /** The element that opens a dialog. A menu item goes away with its menu, so its menu's button counts. */
@@ -79,8 +86,14 @@ export function useReturnFocus(onCloseAutoFocus?: (event: Event) => void) {
     remember: <RememberOpener into={opener} />,
     onCloseAutoFocus: (event: Event) => {
       onCloseAutoFocus?.(event);
-      // With no known opener, Radix's own return to a dialog's trigger stands.
-      if (event.defaultPrevented || !opener.current) return;
+      if (event.defaultPrevented) return;
+      if (!opener.current) {
+        // Radix's own return to a dialog's trigger runs next. Without a trigger, focus stays on the body.
+        queueMicrotask(() => {
+          if (document.activeElement === document.body) focusPage();
+        });
+        return;
+      }
       event.preventDefault();
       returnFocus(opener.current);
     },

@@ -1,11 +1,17 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Monitor, Smartphone } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { LeaveDialog, useLeaveGuard } from "@/components/shell/leave-guard";
+import {
+  LeaveDialog,
+  type UnitSwitch,
+  type UnsavedInUnit,
+  useLeaveGuard,
+  useReportUnsaved,
+} from "@/components/shell/leave-guard";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -46,14 +52,11 @@ type ActionInput =
 
 type Action = ActionInput & { epoch: number };
 
-/** The unit whose edits are unsaved, and the session they were made in. */
-export type UnsavedSite = { unitId: string; epoch: number };
-
 type BuilderProps = {
   unitId: string;
-  onUnsavedChange: (unsaved: UnsavedSite | null) => void;
+  onUnsavedChange: (unsaved: UnsavedInUnit | null) => void;
   /** Set while the edits of this unit hold back a switch to another one. */
-  unitSwitch: { stay: () => void; leave: () => void } | null;
+  unitSwitch: UnitSwitch | null;
 };
 
 export function CareerSiteBuilder({ unitId, onUnsavedChange, unitSwitch }: BuilderProps) {
@@ -117,12 +120,7 @@ function Builder({
   const unsaved = editedRevision !== null;
   // Leaving would drop them.
   const { blocker: leaving, openedBy } = useLeaveGuard(unsaved);
-  // Also cleared when the builder goes away, so a removed editor never holds back a switch.
-  useEffect(() => {
-    if (!unsaved) return;
-    onUnsavedChange({ unitId, epoch: openedBy });
-    return () => onUnsavedChange(null);
-  }, [unsaved, unitId, openedBy, onUnsavedChange]);
+  useReportUnsaved(unsaved, unitId, openedBy, onUnsavedChange);
   // Both questions share one dialog: leaving the page, and switching the business unit.
   const stay = () => {
     leaving.reset?.();

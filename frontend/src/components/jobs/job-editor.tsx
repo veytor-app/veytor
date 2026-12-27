@@ -17,7 +17,13 @@ import { useTranslation } from "react-i18next";
 
 import { useCountryName } from "@/components/business-units/use-country-name";
 import { FieldShell } from "@/components/forms/field-shell";
-import { LeaveDialog, useLeaveGuard } from "@/components/shell/leave-guard";
+import {
+  LeaveDialog,
+  type UnitSwitch,
+  type UnsavedInUnit,
+  useLeaveGuard,
+  useReportUnsaved,
+} from "@/components/shell/leave-guard";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -70,6 +76,9 @@ export type JobEditorProps = {
   unitCurrency: string;
   transitioning: boolean;
   workflow: (draftLocked: boolean) => ReactNode;
+  onUnsavedChange: (unsaved: UnsavedInUnit | null) => void;
+  /** Set while the edits of this unit hold back a switch to another one. */
+  unitSwitch: UnitSwitch | null;
 };
 
 /**
@@ -77,7 +86,15 @@ export type JobEditorProps = {
  * `PATCH` and, when they changed, the openings with `PUT …/openings`. Server validation errors show
  * on their fields, translated from their code.
  */
-export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, workflow }: JobEditorProps) {
+export function JobEditor({
+  businessUnitId,
+  job,
+  unitCurrency,
+  transitioning,
+  workflow,
+  onUnsavedChange,
+  unitSwitch,
+}: JobEditorProps) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   // The values the edit started from: a save sends what differs from them, never from a later read.
@@ -147,7 +164,9 @@ export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, wo
     },
   });
 
-  const { blocker: leaving } = useLeaveGuard(form.formState.isDirty);
+  const { isDirty } = form.formState;
+  const { blocker: leaving, openedBy } = useLeaveGuard(isDirty);
+  useReportUnsaved(isDirty, businessUnitId, openedBy, onUnsavedChange);
   // Save is disabled while it runs, which drops its focus: the next Tab would start from the top.
   const saveButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -249,9 +268,12 @@ export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, wo
         </div>
       </form>
       <LeaveDialog
-        open={leaving.status === "blocked"}
-        onStay={() => leaving.reset?.()}
-        onLeave={() => leaving.proceed?.()}
+        open={leaving.status === "blocked" || !!unitSwitch}
+        onStay={() => {
+          leaving.reset?.();
+          unitSwitch?.stay();
+        }}
+        onLeave={() => (leaving.status === "blocked" ? leaving.proceed?.() : unitSwitch?.leave())}
         title={t("jobs.editor.leave.title")}
         description={t("jobs.editor.leave.description")}
         stayLabel={t("jobs.editor.leave.stay")}

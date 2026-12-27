@@ -102,6 +102,72 @@ test("focus returns from a dialog, and unsaved job edits are asked about", async
   }
 });
 
+test("switching the business unit asks about unsaved job edits", async ({ app, page, account }) => {
+  const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+  try {
+    await app.signIn();
+    await createActiveUnit(app, owner);
+    const otherId = await owner.createUnit(`Design ${randomUUID().slice(0, 8)}`, { countryCode: "US" });
+    await app.open("/jobs");
+    await page.getByTestId("job-create").click();
+    const title = `Unit role ${randomUUID().slice(0, 8)}`;
+    await page.getByTestId("field-job-create-title").fill(title);
+    await page.getByTestId("job-create-submit").click();
+    const field = page.getByTestId("field-job-title");
+    await expect(field).toHaveValue(title);
+    const trigger = page.getByTestId("business-unit-switcher-trigger");
+    const switchTo = async (unitId: string) => {
+      await trigger.click();
+      await page.getByTestId(`business-unit-option-${unitId}`).click();
+    };
+
+    await field.fill(`${title} edited`);
+    await switchTo(otherId);
+    const question = page.getByTestId("job-leave");
+    await expect(question).toContainText(app.t("jobs.editor.leave.description"));
+    await page.getByTestId("job-leave-stay").click();
+    await expect(question).toHaveCount(0);
+    await expect(field).toHaveValue(`${title} edited`);
+    await expect(trigger).toBeFocused();
+
+    await switchTo(otherId);
+    await page.getByTestId("job-leave-confirm").click();
+    await expect(question).toHaveCount(0);
+    await expect(field).toHaveCount(0);
+    await expect(page.getByTestId("business-unit-current-country")).toHaveText("US");
+  } finally {
+    await owner.dispose();
+  }
+});
+
+test("a dialog that no click opened does not focus an older clicked control", async ({ app, page, account }) => {
+  const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+  try {
+    await app.signIn();
+    await createActiveUnit(app, owner);
+    await app.open("/jobs");
+    await page.getByTestId("job-create").click();
+    const title = `Back role ${randomUUID().slice(0, 8)}`;
+    await page.getByTestId("field-job-create-title").fill(title);
+    await page.getByTestId("job-create-submit").click();
+    await page.getByTestId("field-job-title").fill(`${title} edited`);
+    const back = page.getByTestId("job-back");
+    const stay = page.getByTestId("job-leave-stay");
+    // A click that does not focus its button, as in Safari.
+    await back.dispatchEvent("click");
+    await stay.click();
+    await expect(back).toBeFocused();
+
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.goBack();
+    await stay.click();
+    await expect(page.getByTestId("job-leave")).toHaveCount(0);
+    await expect(page.getByTestId("job-heading").locator("xpath=ancestor::h1")).toBeFocused();
+  } finally {
+    await owner.dispose();
+  }
+});
+
 // Safari does not focus a button on click. `dispatchEvent` clicks without focusing in the same way.
 async function closesBackToItsButton(page: Page, button: Locator, dialog: Locator) {
   await page.setViewportSize({ width: 1280, height: 240 });
