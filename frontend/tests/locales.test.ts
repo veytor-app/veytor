@@ -23,6 +23,7 @@ const NAMESPACES = [
   "errors",
   "offers",
   "locale",
+  "imports",
   "theme",
   "analytics",
   "talentPool",
