@@ -3,7 +3,7 @@
 //! IDs only.
 
 use crate::supervisor::Supervisor;
-use std::{future::Future, pin::Pin, sync::Arc, time::Duration, time::Instant};
+use std::{future::Future, num::NonZeroUsize, pin::Pin, sync::Arc, time::Duration, time::Instant};
 
 use ats_core::candidates::identity::DigestKeys;
 use ats_core::db::DbError;
@@ -29,6 +29,9 @@ use crate::resume_jobs::ResumeQueues;
 pub const DELIVER_JOB: &str = "messaging.deliver";
 /// Queue name of the job that handles one turn.
 pub const TURN_JOB: &str = "screening.turn";
+/// How often the worker of [`TURN_JOB`] looks for a turn whose debounce has ended: a delayed task
+/// notifies nobody when it is due.
+const TURN_POLL_PERIOD: Duration = Duration::from_secs(2);
 /// Queue name of the sweep.
 pub const EXPIRE_SWEEP_JOB: &str = "screening.expire_sweep";
 /// When [`EXPIRE_SWEEP_JOB`] runs: every fifteen minutes, in UTC.
@@ -308,7 +311,9 @@ impl ScreeningJobs {
 
     pub(crate) fn supervise(&self, supervisor: &mut Supervisor) {
         supervisor.add(DELIVER_JOB, &self.delivery);
-        supervisor.add(TURN_JOB, &self.turns);
+        // As many turns at a time as Underway's own limit, the number of CPUs.
+        let turns = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
+        supervisor.add_polled(TURN_JOB, &self.turns, turns, TURN_POLL_PERIOD);
         supervisor.add(EXPIRE_SWEEP_JOB, &self.sweep);
     }
 

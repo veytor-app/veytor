@@ -347,3 +347,35 @@ async fn org_id_fixes_the_organization_id() {
     assert_eq!(row_counts(&pool).await, [1, 1, 1]);
     pool.close().await;
 }
+
+/// An older build would ignore the rules a newer version brought, so it writes nothing there.
+#[tokio::test]
+async fn a_database_that_a_newer_version_updated_is_refused_before_any_write() {
+    let test_db = TestDatabase::create().await;
+    let pool = migrated(&test_db).await;
+    let newer = db::latest_embedded_version() + 1;
+    sqlx::query(
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+         VALUES ($1, 'from a newer version', true, '\\x00'::bytea, 0)",
+    )
+    .bind(newer)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let expected = db::DbError::NewerDatabase { version: newer }.to_string();
+
+    for if_absent in [false, true] {
+        let mut arguments = args("acme", "BR", "ana@example.com");
+        if if_absent {
+            arguments.push("--if-absent");
+        }
+        let output = run(&test_db, &arguments, PASSWORD);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let (stdout, stderr) = text(&output);
+        assert!(stderr.contains(&expected), "{stderr}");
+        assert!(stdout.is_empty(), "{stdout}");
+        assert_no_secret(&output, PASSWORD);
+        assert_eq!(row_counts(&pool).await, [0, 0, 0]);
+    }
+    pool.close().await;
+}
