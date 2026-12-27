@@ -10,6 +10,7 @@ import type { Locator, Page, Route } from "@playwright/test";
 import { STORAGE_KEYS } from "../src/lib/preferences";
 import { type AppDriver, expect, test } from "./support/app-test";
 import { createActiveUnit, createOpenJob } from "./support/career-journey";
+import { loseAnswer } from "./support/lost-answer";
 import { OwnerApi } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 
@@ -99,6 +100,14 @@ async function confirmArchive(app: AppDriver, row: Locator, archive: boolean, ca
     }),
   );
   const url = calls.add(`v1/business-units/${id}/${archive ? "archive" : "unarchive"}`);
+  app.monitor.expectFailedRequest(url);
+  await loseAnswer(page, {
+    url: url,
+    method: "POST",
+    act: () => page.getByTestId("business-unit-archive-confirm").click(),
+    message: page.getByTestId("business-unit-archive-error"),
+    text: app.t("errors.unconfirmed"),
+  });
   const answer = page.waitForResponse((response) => response.url() === url && response.request().method() === "POST");
   await page.getByTestId("business-unit-archive-confirm").click();
   expect((await answer).status()).toBe(200);
