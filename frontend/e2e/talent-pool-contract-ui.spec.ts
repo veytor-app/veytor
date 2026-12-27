@@ -615,13 +615,19 @@ scenario("sends both job preferences for one change and clears the pay", async (
 
   await expect(page.getByTestId("job-preferences-pay")).toHaveValue("160000");
   await page.getByTestId("job-preferences-contract-full_time").click();
-  expect(await savedBody(page)).toEqual({ job_preferences: { desired_pay: storedPay, contract_types: [] } });
+  expect(await savedBody(page)).toEqual({
+    job_preferences: { desired_pay: storedPay, contract_types: [] },
+    expected_job_preferences: { desired_pay: storedPay, contract_types: ["full_time"] },
+  });
   await expect(page.getByTestId("job-preferences-status")).toHaveText(
     translate(appLocale, "talentPool.preferences.saved"),
   );
 
   await page.getByTestId("job-preferences-pay").fill("");
-  expect(await savedBody(page)).toEqual({ job_preferences: { desired_pay: null, contract_types: [] } });
+  expect(await savedBody(page)).toEqual({
+    job_preferences: { desired_pay: null, contract_types: [] },
+    expected_job_preferences: { desired_pay: storedPay, contract_types: [] },
+  });
 });
 
 scenario("lists the stored contract types of another country so they can be removed", async ({ page, appLocale }) => {
