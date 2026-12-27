@@ -413,7 +413,13 @@ function UnitBoard({
       <div ref={heading} tabIndex={-1}>
         <PageHeader
           title={<bdi {...USER_CONTENT}>{boardData.job.title}</bdi>}
-          description={t("pipeline.boardDescription")}
+          compact
+          meta={
+            <>
+              <JobStatusBadge status={boardData.job.status} testId="pipeline-job-status" />
+              <LiveStatus state={live.state} />
+            </>
+          }
           actions={
             <>
               <Button asChild variant="ghost" size="sm">
@@ -442,10 +448,6 @@ function UnitBoard({
             </>
           }
         />
-      </div>
-      <div className="-mt-4 mb-6 flex flex-wrap items-center gap-3">
-        <JobStatusBadge status={boardData.job.status} testId="pipeline-job-status" />
-        <LiveStatus state={live.state} />
       </div>
       <IntakeDrops unit={unit} job={job} />
       <FilterBar view={effectiveView} stages={stages} canSearch={!searchBlocked} change={(next) => changeView(next)} />

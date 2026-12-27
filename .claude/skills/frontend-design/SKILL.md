@@ -14,6 +14,7 @@ Before writing UI code, ensure alignment with:
 3. `frontend/src/styles/tokens.css`
 
 ## Execution Checklist (Run on Every UI Task)
+0. **Start from the page recipes** in `docs/design/FRONTEND_GUIDELINES.md` §3: page header, loading, error, empty state, list, form, dialog, sheet, menu item.
 1. **Use `shadcn/ui` primitives first:** Install missing primitives with `pnpm dlx shadcn@latest add <component>` (`new-york` style, `lucide-react` icons). Never hand-code accessible dialogs, dropdowns, sheets, or tables from scratch.
 2. **Use the design tokens:**
    - Use ONLY semantic Tailwind classes (`bg-background`, `bg-card`, `text-foreground`, `text-muted-foreground`, `border-border`, `text-signal-foreground`, `bg-ember-subtle`).

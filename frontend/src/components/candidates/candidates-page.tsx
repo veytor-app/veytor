@@ -175,7 +175,7 @@ function CandidateRow({ candidate, waitingOnly }: { candidate: Candidate; waitin
             })}
             className="text-foreground block min-w-0 truncate font-semibold underline-offset-4 hover:underline"
             data-testid="candidate-row-link"
-            // The cell truncates long names; the title shows the whole name on hover (FRONTEND_GUIDELINES §3.A).
+            // The cell truncates long names; the title shows the whole name on hover (FRONTEND_GUIDELINES §4.A).
             // The title is the candidate's name, so the link is user content; the erased placeholder is not.
             {...(candidate.full_name == null ? {} : { title: candidate.full_name, ...USER_CONTENT })}
           >

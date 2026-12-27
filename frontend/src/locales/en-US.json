@@ -1617,7 +1617,6 @@
       "title": "The pipeline board is coming",
       "description": "A board to move candidates through hiring stages is coming to this page."
     },
-    "boardDescription": "Move applications through the stages for this job.",
     "allJobs": "All pipelines",
     "loading": "Loading pipeline…",
     "live": {

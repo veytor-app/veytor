@@ -23,7 +23,7 @@ When FE-001 is done, a recruiter-facing SPA:
 2. **Pruning.** Remove every demo module, page, chart, mock dataset, demo user, template logo, template name, and template sample copy that the route map in section 4 does not use. Remove any analytics, telemetry, or third-party runtime calls.
 3. **Rendering mode.** TanStack Start in SPA/static mode. The build output is static files (HTML, JS, CSS, assets) that any static file server or CDN can serve with a fallback to the SPA shell. No Node.js server runs in production. Record this as `docs/adr/0001-frontend-spa-static-rendering.md`.
 4. **Theming.** Light and Dark mode driven only by `frontend/src/styles/tokens.css` (section 7).
-5. **Brand.** Veytor mark, wordmark, favicons, and OG image from `assets/brand/`; self-hosted Inter, Space Grotesk, and JetBrains Mono.
+5. **Brand.** Veytor mark, wordmark, favicons, and OG image from `assets/brand/`; self-hosted fonts and the visual identity of `docs/design/BRAND_GUIDELINES.md`.
 6. **App shell.** Collapsible sidebar, sticky header with breadcrumb, theme toggle, locale switcher, and a `Cmd+K` / `Ctrl+K` navigation command palette.
 7. **Route map.** All routes in section 4 as shells with i18n headings and empty states.
 8. **i18n.** `i18next` / `react-i18next`, `en-US` default and fallback, complete `pt-BR` bundle (section 6).
@@ -131,7 +131,7 @@ Each criterion is checked by Playwright unless it says otherwise. "Every route" 
 3. First visit: the theme follows `prefers-color-scheme`. `theme-toggle` switches between Light and Dark, the choice persists in `localStorage`, and it is applied before first paint (no flash of the wrong theme on reload).
 4. Components use semantic Tailwind tokens only (`bg-background`, `bg-card`, `text-foreground`, `text-muted-foreground`, `border-border`, `text-signal`, and so on). No hex colors, no raw palette classes.
 5. Surfaces, radius, shadows, and type follow `docs/design/BRAND_GUIDELINES.md` sections 4 and 5: only the three shadow tokens, `font-display` for headings, `font-sans` for UI, `tabular-nums` for numbers.
-6. Banned (hard reject, `BRAND_GUIDELINES.md` §5): purple, violet, or indigo gradients; neon glows; glassmorphism and `backdrop-blur`; `shadow-xl` or `shadow-2xl` on cards; emojis as icons; sparkle icons. Icons are `lucide-react` at 16 or 18 px with `strokeWidth={1.75}`.
+6. Banned (hard reject, `BRAND_GUIDELINES.md` §7): purple, violet, or indigo gradients; neon glows; glassmorphism and `backdrop-blur`; `shadow-xl` or `shadow-2xl` on cards; emojis as icons; sparkle icons. Icons are `lucide-react` at 16 or 18 px with `strokeWidth={1.75}`.
 7. Signal Jade (`--signal`) is reserved for verified facts: active consent, a high match, a hire. The active nav item has the page's colour, and focus rings use `--ring`.
 8. Logos are used as shipped in `assets/brand/`: never redrawn, recolored, or given effects.
 9. Fonts are self-hosted (for example through `@fontsource` packages, SIL OFL-1.1). No font CDN, so no visitor data goes to a third party (AC-G5).

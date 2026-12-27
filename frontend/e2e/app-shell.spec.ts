@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const BRAND_DIR = join(import.meta.dirname, "..", "..", "assets", "brand");
-const SIDEBAR_EXPANDED_PX = 280;
+const SIDEBAR_EXPANDED_PX = 264;
 const SIDEBAR_COLLAPSED_PX = 88;
 const HEADER_HEIGHT_PX = 80;
 const WORKSPACE_NAV = ["overview", "jobs", "candidates", "pipeline", "interviews", "analytics", "referrals"] as const;

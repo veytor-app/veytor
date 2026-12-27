@@ -22,7 +22,7 @@ export function AppHeader({ page }: { page: PageMeta }) {
   return (
     <header
       data-testid="app-header"
-      className="bg-background sticky top-0 z-20 flex h-20 shrink-0 items-center gap-3 px-2 sm:px-4 lg:px-10"
+      className="bg-background sticky top-0 z-20 flex h-20 shrink-0 items-center gap-3 px-2 sm:px-4 lg:px-6 2xl:px-10"
     >
       <div className="flex max-w-full min-w-0 items-center gap-3 flex-1">
         <SidebarTrigger data-testid="sidebar-toggle" aria-label={t("shell.toggleSidebar")} />

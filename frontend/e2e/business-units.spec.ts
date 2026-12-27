@@ -309,7 +309,9 @@ test.describe("Business units", () => {
     await expect(page.getByTestId(`business-unit-option-${usId}`)).toHaveCount(0);
     await page.keyboard.press("Escape");
     await confirmArchive(app, usRow, false, calls);
-    await app.expectGlobalCriteria("nav.settingsBusinessUnits", { apiRequests: calls.list });
+    await app.expectGlobalCriteria("nav.settingsBusinessUnits", {
+      apiRequests: [...calls.list, ...overviewRequests(app.monitor)],
+    });
 
     // Leave the organization as it was: both units archived.
     await confirmArchive(app, usRow, true, calls);

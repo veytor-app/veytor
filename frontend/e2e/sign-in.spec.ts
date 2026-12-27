@@ -216,6 +216,7 @@ test.describe("Sign-in and sign-out", () => {
         apiRequests: [
           monitor.signInUrl(),
           monitor.signOutUrl(),
+          ...overviewRequests(monitor),
           ...jobsListRequests(monitor),
           ...candidatesListRequests(monitor),
         ],
@@ -352,7 +353,7 @@ test.describe("Sign-in and sign-out", () => {
     await expect(field(page, "email")).toHaveValue("");
     await expect(field(page, "password")).toHaveValue("");
     await app.expectGlobalCriteria("auth.signIn.title", {
-      apiRequests: [app.monitor.signInUrl(), app.monitor.signOutUrl()],
+      apiRequests: [app.monitor.signInUrl(), app.monitor.signOutUrl(), ...overviewRequests(app.monitor)],
     });
   });
 

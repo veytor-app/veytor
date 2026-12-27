@@ -23,6 +23,7 @@ The mark is a **V** made of two ribbons. The left one, cobalt, is the person; th
 | `assets/brand/og-image-1200x630.png` | Link previews | the mark, the name, and the tagline on ink | | |
 
 - The name in the wordmark is drawn as paths (Bricolage Grotesque Bold), so it looks the same without the font.
+- In a Markdown file, show the wordmark with a `<picture>` element that has both versions, as `README.md` does.
 - Clear space around the mark: the width of one ribbon. Smallest size: 20 px for the mark, 24 px high for the wordmark.
 - Never recolour, reorder, outline, rotate, or stretch the ribbons, and never add shadows, glows, or gradients.
 
@@ -59,7 +60,14 @@ Cobalt frames the app and says "act here". Paper and ink do the reading. Ember s
 - Cards have a 1 px border and the soft `shadow-card`; menus, dialogs, and drawers float on `shadow-overlay`. There are no other shadows.
 - Motion explains: the ribbons meet, the flow grows from its start. It runs once, takes under a second, and stops for people who ask for reduced motion.
 
-## 6. Hard Rejects in Review
+## 6. Writing in the Identity
+- Lead with what the reader gets, then how it works. A headline is a short sentence with a full stop, like the tagline.
+- Say "person", "candidate", or the name, never "resource" or "profile". Say "match", never "AI magic".
+- A score is always shown with its reason or a link to it. A rejection is always a person's decision, and the text says so.
+- Buttons are verbs ("Invite a teammate"). An error says what happened and what to do next.
+- Emails, documents, release notes, and pictures use the same name, tagline, logo files, and colors as the product.
+
+## 7. Hard Rejects in Review
 1. Purple "AI" gradients, neon borders, glows, and gradients on surfaces.
 2. Glassmorphism (`backdrop-blur`).
 3. Any shadow other than the three tokens in section 5.

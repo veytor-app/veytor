@@ -206,7 +206,7 @@ export function BoardColumn({
       {/* Recycled rows and pinned focus must not become native scroll anchors. */}
       <div
         ref={scrollRef}
-        className="h-[min(61dvh,54rem)] overflow-y-auto overscroll-y-contain [overflow-anchor:none]"
+        className="h-[clamp(20.5rem,calc(100dvh-24rem),54rem)] overflow-y-auto overscroll-y-contain [overflow-anchor:none]"
         data-testid={`pipeline-scroll-${stage}`}
       >
         {items.length === 0 && (

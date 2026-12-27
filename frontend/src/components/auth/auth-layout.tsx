@@ -107,10 +107,10 @@ function BrandPanel() {
       className="bg-ink sticky top-0 hidden h-svh w-[46%] max-w-3xl shrink-0 overflow-hidden lg:block"
     >
       {/* Ink in both themes, so what is on it always uses the dark tokens. */}
-      <div className="dark flex h-full flex-col justify-between gap-10 p-12 xl:p-16">
+      <div className="dark text-ink-foreground flex h-full flex-col justify-between gap-10 p-12 xl:p-16">
         <OverlapArt className="min-h-0 w-full max-w-md flex-1 self-center" />
         <div className="flex flex-col gap-4">
-          <p className="font-display text-ink-foreground text-4xl font-bold tracking-tight text-balance xl:text-5xl">
+          <p className="font-display text-4xl font-bold tracking-tight text-balance xl:text-5xl">
             {t("common.tagline")}
           </p>
           <p className="text-ink-muted max-w-md text-base">{t("common.description")}</p>

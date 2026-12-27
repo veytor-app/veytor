@@ -1,5 +1,10 @@
 # Veytor
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/veytor-wordmark-light.svg">
+  <img src="assets/brand/veytor-wordmark-dark.svg" alt="Veytor" height="48">
+</picture>
+
 **Find the right people. Know why.**
 
 Veytor is the **open-source hiring platform that shows its reasoning and respects consent**: a global-first, AI-native applicant tracking system.
