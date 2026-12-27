@@ -971,7 +971,37 @@ async fn a_chip_of_only_words_for_sex_or_age_does_not_filter() {
         [("/filter/skills/1/name".to_owned(), "female".to_owned())]
     );
 
-    for kept in ["female nurse", "women's health"] {
+    for chip in [
+        "female 30",
+        "female30",
+        "30 female",
+        "female 3",
+        "young, 25-30",
+        "mulheres 2024",
+        "fem\u{B}ale",
+        "fem\u{C}ale",
+        "fem\u{85}ale",
+    ] {
+        let with = ask(chips("engineer", &["Rust", chip])).await;
+
+        assert_eq!(with["total"], without["total"], "{chip:?}");
+        assert_eq!(with["items"], without["items"], "{chip:?}");
+        let found = protected(&with["findings"]);
+        assert!(!found.is_empty(), "{chip:?}");
+        assert!(
+            found.iter().all(|(pointer, excerpt)| {
+                pointer == "/filter/skills/1/name" && chip.contains(excerpt.as_str())
+            }),
+            "{found:?}"
+        );
+    }
+
+    for kept in [
+        "female nurse",
+        "female nurse 30",
+        "women's health",
+        "women's health 24",
+    ] {
         let filtered = ask(chips("engineer", &[kept])).await;
         assert_eq!(filtered["total"], 1, "{kept}");
     }
@@ -1005,6 +1035,9 @@ async fn a_search_of_only_such_chips_is_refused_and_writes_nothing() {
                 "/filter/skills/1/name",
             ][..],
         ),
+        ("", &["female 3"][..], &["/filter/skills/0/name"][..]),
+        ("", &["female30"][..], &["/filter/skills/0/name"][..]),
+        ("", &["fem\u{B}ale"][..], &["/filter/skills/0/name"][..]),
     ] {
         let response = search(&app, &acme, &acme.owner_token, chips(text, names)).await;
 

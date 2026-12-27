@@ -9,7 +9,7 @@ use crate::jobs::guardrail::{Finding, JobGuardrail};
 
 use super::identity_runs::{IdentityRun, identity_runs};
 use super::protected::{
-    ProtectedTerm, only_protected_terms, protected_terms, without_protected_terms,
+    ProtectedTerm, chip_terms, only_protected_terms, protected_terms, without_protected_terms,
 };
 use super::skills::skill_key;
 use super::text::{canonical_text, number_runs, without};
@@ -179,27 +179,36 @@ pub fn screen(
         return Err(Refusal::Blocked(findings));
     }
 
+    // The first field is the semantic text, the others are the chips.
     let protected = fields
         .iter()
-        .flat_map(|(pointer, text)| {
-            protected_terms(text)
-                .into_iter()
-                .map(|term| term.in_field(pointer))
+        .enumerate()
+        .flat_map(|(at, (pointer, text))| {
+            let terms = if at == 0 {
+                protected_terms(text)
+            } else {
+                chip_terms(text)
+            };
+            terms.into_iter().map(|term| term.in_field(pointer))
         })
         .collect();
 
     let semantic = reduced(semantic_text);
+    let kept_chips: Vec<&str> = chips
+        .iter()
+        .copied()
+        .filter(|chip| !only_protected_terms(chip))
+        .collect();
     let words = std::iter::once(semantic.clone())
-        .chain(chips.iter().map(|chip| reduced(chip)))
+        .chain(kept_chips.iter().map(|chip| reduced(chip)))
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
     Ok(ScreenedQuery {
         embed_text: (!semantic.is_empty()).then_some(semantic),
         text_query: (!words.is_empty()).then_some(words),
-        chip_keys: chips
+        chip_keys: kept_chips
             .iter()
-            .filter(|chip| !only_protected_terms(chip))
             .map(|chip| skill_key(chip).unwrap_or_default())
             .collect(),
         warnings: findings,
