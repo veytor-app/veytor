@@ -64,9 +64,9 @@ export function CandidatesPage(filter: ReviewFilter) {
         }
       />
       {/* One list per unit: switching units never shows the previous unit's candidates. */}
-      {unit ? <CandidatesList key={unit.id} businessUnitId={unit.id} {...filter} /> : null}
+      {unit ? <CandidatesList key={`list-${unit.id}`} businessUnitId={unit.id} {...filter} /> : null}
       {unit && canManage ? (
-        <CandidateDialog key={unit.id} unit={unit} open={creating} onOpenChange={setCreating} />
+        <CandidateDialog key={`create-${unit.id}`} unit={unit} open={creating} onOpenChange={setCreating} />
       ) : null}
     </div>
   );
