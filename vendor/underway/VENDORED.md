@@ -37,6 +37,8 @@ These annotations preserve the existing lifetime inference. The crate is exclude
 
 `src/scheduler.rs` also enqueues once when a run starts, holds the lock and finds a tick after the queue's last enqueue: upstream computes ticks from the current time, so a tick between two runs was lost. It also closes the lock's connection, instead of returning it to the pool, when a run ends or is dropped while it holds the lock. `crates/ats-workers/tests/scheduler_catch_up.rs` and `supervision.rs` cover both.
 
+`InProgressTask::retry_after` (in `src/queue.rs`) stores the task's age plus the backoff in `delay`, by the database's `clock_timestamp()` and in seconds. Upstream stores the backoff alone, but `dequeue` counts `delay` from `created_at`, so a task older than its backoff was retried with no pause. The statement is a runtime `sqlx::query`, and its `.sqlx` file is gone. `crates/ats-workers/tests/retry_backoff.rs` covers it. The crate's own test of `retry_after`, which CI does not run, still expects the backoff alone.
+
 `Queue::enqueue_if_absent` (in `src/queue.rs`) and `Job::enqueue_if_absent_using` (in `src/job.rs`) enqueue under a per-call concurrency key and write nothing when a pending or running task holds it (ADR 0011 section 5). The upstream enqueue takes the key from the task and fails on a duplicate, which aborts the caller's transaction.
 
 `Queue::enqueue_if_absent_multi` and `Job::enqueue_if_absent_multi_using` do the same for many tasks in one statement, each under its own key and job ID. The upstream `enqueue_multi` writes one key for all rows. `crates/ats-workers/tests/batch_enqueue.rs` covers it.
@@ -49,7 +51,7 @@ These annotations preserve the existing lifetime inference. The crate is exclude
 
 ## Removal
 
-Migrate the privacy workers to an equivalent per-task ID first, and check that the release stops the heartbeat on every exit, pauses after errors, ends on a closed pool, and can enqueue without failing while a pending or running task holds the concurrency key (the use of `enqueue_if_absent` and, in one statement, `enqueue_if_absent_multi` and `enqueue_unless_unstarted_multi`). Delete this directory and the `[patch.crates-io]` entry when an Underway release lets the caller choose the SQLx TLS backend (for example, by not turning on a TLS feature itself). Check with `cargo tree -i webpki-roots --all-features`, which must find nothing.
+Migrate the privacy workers to an equivalent per-task ID first, and check that the release counts a retry's backoff from the end of the failed attempt, stops the heartbeat on every exit, pauses after errors, ends on a closed pool, and can enqueue without failing while a pending or running task holds the concurrency key (the use of `enqueue_if_absent` and, in one statement, `enqueue_if_absent_multi` and `enqueue_unless_unstarted_multi`). Delete this directory and the `[patch.crates-io]` entry when an Underway release lets the caller choose the SQLx TLS backend (for example, by not turning on a TLS feature itself). Check with `cargo tree -i webpki-roots --all-features`, which must find nothing.
 
 ## Updating
 
