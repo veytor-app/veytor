@@ -2217,8 +2217,24 @@ async fn live_board_quiet_cursor_survives_retention_but_outage_gap_resyncs_witho
     assert!(poll.horizon > old.tx_id);
     let current = hub.delivered();
     let mut quiet = open(current).await.unwrap().into_body();
+    // The stream is past its replay once it sends a frame: a sweep before that would resync it.
+    let connected = next_frame(&mut quiet).await;
+    assert!(connected.starts_with("id: "), "{connected}");
+    // The sweep must pass the position the stream opened at, so that the keep-alive of the
+    // connect cannot stand for one sent after it: let the horizon move on first.
+    let later: i64 = sqlx::query_scalar("SELECT pg_current_xact_id()::text::bigint")
+        .fetch_one(&board.app.pool)
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while hub.delivered().tx_id <= later {
+            hub.poll_once().await.unwrap();
+        }
+    })
+    .await
+    .expect("a horizon past the transaction");
     sqlx::query("INSERT INTO pipeline_event_horizons VALUES (now() - interval '16 minutes', $1)")
-        .bind(poll.horizon)
+        .bind(hub.delivered().tx_id)
         .execute(&board.app.pool)
         .await
         .unwrap();
@@ -2234,8 +2250,22 @@ async fn live_board_quiet_cursor_survives_retention_but_outage_gap_resyncs_witho
         .unwrap();
     assert!(replay.events.is_empty());
     assert!(replay.frontier > old.tx_id);
-    let keep = next_frame(&mut quiet).await;
-    assert!(keep.contains("id: ") && !keep.contains("resync"), "{keep}");
+    assert!(replay.frontier > current.tx_id);
+    // Keep-alives sent before the sweep may still wait: read on to one whose position the
+    // sweep has not passed.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let keep = next_frame(&mut quiet).await;
+            assert!(keep.contains("id: ") && !keep.contains("resync"), "{keep}");
+            let cursor = keep.strip_prefix("id: ").unwrap().trim_end();
+            let position = hub.open(board.org, job, cursor).expect("a cursor");
+            if position.tx_id >= replay.frontier {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("a keep-alive at or above the sweep frontier");
     let mut stale = open(old).await.unwrap().into_body();
     assert!(next_event(&mut stale).await.contains("event: resync"));
     hub.shutdown();
