@@ -198,3 +198,117 @@ async fn migrating_an_existing_database_replaces_the_unstarted_child_index() {
     assert!(new, "the new index exists");
     assert!(!old, "the old index is gone");
 }
+
+/// Leaves `definition` behind as PostgreSQL does after a concurrent build that failed: the build
+/// gives up waiting for an open write of the queue.
+async fn fail_concurrent_build(pool: &PgPool, definition: &str) {
+    let mut writer = pool.begin().await.unwrap();
+    sqlx::query("UPDATE underway.task SET priority = priority")
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    let mut builder = pool.acquire().await.unwrap().detach();
+    sqlx::query("SET lock_timeout = '100ms'")
+        .execute(&mut builder)
+        .await
+        .unwrap();
+    let failed = sqlx::raw_sql(definition)
+        .execute(&mut builder)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        failed.as_database_error().and_then(|error| error.code()),
+        Some(db::LOCK_NOT_AVAILABLE.into()),
+        "{failed}"
+    );
+    writer.rollback().await.unwrap();
+}
+
+/// A database with the queue indexes of the version before and `name` invalid, with one
+/// migration of `migrations/` still to apply. `migrate` must stop and change nothing.
+async fn migrate_refuses_the_invalid_index(name: &str, definition: &str) {
+    let database = TestDatabase::create().await;
+    let pool = db::connect(&database.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    sqlx::raw_sql(&format!(
+        "DROP INDEX underway.{name};
+         CREATE INDEX IF NOT EXISTS veytor_task_unstarted_idx
+           ON underway.task (task_queue_name, split_part(concurrency_key, ':', 1))
+           WHERE state = 'pending' AND last_attempt_at IS NULL AND concurrency_key IS NOT NULL;"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+    fail_concurrent_build(&pool, definition).await;
+    sqlx::query("DELETE FROM _sqlx_migrations WHERE version = $1")
+        .bind(db::latest_embedded_version())
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let error = db::migrate(&pool).await.unwrap_err();
+
+    let message = error.to_string();
+    for expected in [
+        format!("underway.{name} is not valid"),
+        "failed or has not finished".to_owned(),
+        format!("DROP INDEX CONCURRENTLY underway.{name};"),
+        format!("CREATE INDEX CONCURRENTLY {name} ON underway.task"),
+    ] {
+        assert!(message.contains(&expected), "{message}");
+    }
+    assert_eq!(
+        db::first_unapplied_version(&pool).await.unwrap(),
+        Some(db::latest_embedded_version()),
+        "no migration is applied"
+    );
+    let (old, valid): (bool, Option<bool>) = sqlx::query_as(
+        "SELECT to_regclass('underway.veytor_task_unstarted_idx') IS NOT NULL,
+                (SELECT indisvalid FROM pg_index
+                 WHERE indexrelid = to_regclass('underway.' || $1))",
+    )
+    .bind(name)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(old, "the old index stays");
+    assert_eq!(valid, Some(false), "the invalid index stays as it was");
+
+    // The statements of the error repair it.
+    let statements: Vec<&str> = message.split('`').skip(1).step_by(2).collect();
+    for statement in statements {
+        sqlx::raw_sql(statement).execute(&pool).await.unwrap();
+    }
+    sqlx::query(
+        "SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass('underway.' || $1)
+           AND indisvalid",
+    )
+    .bind(name)
+    .fetch_one(&pool)
+    .await
+    .expect("a valid index");
+}
+
+#[tokio::test]
+async fn migrating_refuses_an_invalid_queue_index() {
+    migrate_refuses_the_invalid_index(
+        "veytor_task_live_idx",
+        "CREATE INDEX CONCURRENTLY veytor_task_live_idx
+           ON underway.task (task_queue_name, priority DESC, created_at, id)
+           WHERE state IN ('pending', 'in_progress')",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn migrating_refuses_an_invalid_unstarted_child_index_and_keeps_the_old_one() {
+    migrate_refuses_the_invalid_index(
+        "veytor_task_unstarted_key_idx",
+        "CREATE INDEX CONCURRENTLY veytor_task_unstarted_key_idx
+           ON underway.task ((CASE WHEN state = 'pending' AND last_attempt_at IS NULL
+                 THEN task_queue_name || ':' || split_part(concurrency_key, ':', 1) END))
+           WHERE (CASE WHEN state = 'pending' AND last_attempt_at IS NULL
+                 THEN task_queue_name || ':' || split_part(concurrency_key, ':', 1) END) IS NOT NULL",
+    )
+    .await;
+}
