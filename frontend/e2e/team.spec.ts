@@ -414,6 +414,25 @@ test.describe("Team page", () => {
     }
   });
 
+  test("empty pages name no action to someone who may not take it", async ({ app, page, account }, testInfo) => {
+    const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+    const unit = await owner.createUnit(`Recife ${randomUUID().slice(0, 8)}`);
+    const manager = await owner.createUser("manager", "member", [{ business_unit_id: unit, role: "hiring_manager" }]);
+    await owner.dispose();
+    await signInAs(page, app.monitor.appOrigin, manager);
+    app.signedIn();
+
+    for (const list of ["jobs", "candidates"] as const) {
+      await app.open(`/${list}`);
+      const empty = page.getByTestId("empty-state");
+      await expect(empty.getByText(app.t(`${list}.empty.description`))).toBeVisible();
+      await screenshot(page, `${list}-empty-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
+    }
+    await app.open("/pipeline");
+    await expect(page.getByTestId("pipeline-no-jobs")).toHaveText(app.t("pipeline.noJobs"));
+    await expect(page.getByTestId("pipeline-no-jobs-action")).toHaveCount(0);
+  });
+
   test("an admin is not offered what only an owner may do", async ({ app, page, account }) => {
     const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
     const admin = await owner.createUser("admin", "admin");

@@ -174,6 +174,17 @@ test("a generated career site becomes public only when published, and can be rol
     await publicPage.reload();
     await expect(publicBlocks.last()).toHaveAttribute("data-testid", "career-block-open_roles_board");
     expect(errors).toEqual([]);
+    await test.step("an archived unit lets go of its unsaved edits", async () => {
+      await page.getByTestId("career-edit-document").click();
+      await page.getByTestId("career-brand-color").fill("#123456");
+      await owner.archiveUnit(unitId);
+      // The session is read again when the tab comes back into view.
+      await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+      await expect(page.getByTestId("career-brand-color")).toHaveCount(0);
+      await expect(page.getByTestId("career-leave")).toHaveCount(0);
+      await page.getByTestId("nav-jobs").click();
+      await expect(page).toHaveURL("/jobs");
+    });
   } finally {
     await visitor.close();
     await owner.dispose();
