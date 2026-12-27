@@ -45,3 +45,37 @@ test("a job's state is shown by name, and as its code to machines", async ({ app
     await owner.dispose();
   }
 });
+
+test("a job is readable while the names of its states are loading", async ({ app, page, account }) => {
+  const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+  try {
+    await app.signIn();
+    const unit = await createActiveUnit(app, owner);
+    const job = await createOpenJob(app, unit, "Product Engineer", undefined, CODE);
+
+    // The chunks of the US names, held until the job has been read on screen.
+    const names = /\/assets\/US-[\w-]+\.js$/;
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(names, async (route) => {
+      await released;
+      await route.continue();
+    });
+    const requested = page.waitForRequest(names);
+    await app.open(`/jobs/${job.id}`);
+    await requested;
+
+    await expect(page.getByTestId("job-details-description-text")).toBeVisible();
+    await expect(page.getByTestId("job-details-location-value-country")).toBeVisible();
+    await expect(page.getByTestId("job-details-location-value-subdivision")).toHaveCount(0);
+
+    release();
+    await expect(page.getByTestId("job-details-location-value-subdivision")).toHaveText(
+      { "en-US": enUs, "pt-BR": ptUs }[app.locale].names[CODE],
+    );
+  } finally {
+    await owner.dispose();
+  }
+});
