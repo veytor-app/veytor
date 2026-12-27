@@ -19,7 +19,7 @@ use crate::ids::{BusinessUnitId, CandidateId, OrganizationId};
 use crate::privacy::erasure::Erasure;
 use crate::privacy::{key_notices, notice, sweep};
 use crate::repo;
-use crate::repo::object_deletions::{Claimant, DueClock};
+use crate::repo::object_deletions::DueClock;
 use crate::storage::ObjectStore;
 use crate::tenancy::{TenantScope, TenantTx};
 
@@ -182,7 +182,8 @@ pub enum PrivacyJobFailed {
 /// Deletes every object `input`'s erasure still has queued and that is due on the database clock,
 /// then settles the associations for that key and deadline; a missing object counts as deleted.
 /// Returns how many objects were deleted.
-/// Without a `store`, succeeds only when nothing is due.
+/// Without a `store`, succeeds only when nothing is due, or when every due row waits for its
+/// next attempt.
 ///
 /// An object that cannot be deleted never keeps the others: its row records the failed attempt
 /// and waits for its next one ([`repo::object_deletions::record_failure`]), and the run goes on
@@ -210,7 +211,7 @@ pub async fn delete_objects(
     let mut deleted = 0;
     let mut failed = false;
     for deletion in pending {
-        match delete_claimed(pool, &scope, store, deletion.id, Claimant::ErasureJob)
+        match delete_claimed(pool, &scope, store, deletion.id, &DueClock::Database)
             .await
             .map_err(database)?
         {
@@ -243,16 +244,17 @@ enum Attempt {
 /// A stale reader skips a settled intent, leaving a replacement at its key for a later intent.
 ///
 /// When the object fails to delete, the failed attempt is recorded on the row
-/// ([`repo::object_deletions::record_failure`]), on the claimant's clock.
+/// ([`repo::object_deletions::record_failure`]), on `clock`, which also decides whether the row is
+/// due.
 async fn delete_claimed(
     pool: &PgPool,
     scope: &TenantScope,
     store: &dyn ObjectStore,
     id: Uuid,
-    claimant: Claimant<'_>,
+    clock: &DueClock,
 ) -> Result<Attempt, DbError> {
     let mut tx = TenantTx::begin(pool, scope).await?;
-    let Some(deletion) = repo::object_deletions::claim(&mut tx, id, claimant).await? else {
+    let Some(deletion) = repo::object_deletions::claim(&mut tx, id, clock).await? else {
         return Ok(Attempt::Skipped);
     };
     match store.delete_permanently(&deletion.object_key).await {
@@ -267,10 +269,6 @@ async fn delete_claimed(
                 error = error.kind(),
                 "a queued object could not be deleted; its row waits for its next attempt"
             );
-            let clock = match claimant {
-                Claimant::DueRun(clock) => clock,
-                Claimant::ErasureJob => &DueClock::Database,
-            };
             repo::object_deletions::record_failure(&mut tx, &deletion, clock).await?;
             tx.commit().await?;
             Ok(Attempt::Failed)
@@ -585,7 +583,7 @@ pub async fn delete_due_objects(
         }
         let store = store.ok_or(PrivacyJobFailed::DueStorageNotConfigured)?;
         for deletion in &due {
-            match delete_claimed(pool, &scope, store, deletion.id, Claimant::DueRun(clock))
+            match delete_claimed(pool, &scope, store, deletion.id, clock)
                 .await
                 .map_err(database)?
             {

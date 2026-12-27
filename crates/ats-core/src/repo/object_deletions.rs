@@ -270,23 +270,14 @@ LIMIT $3";
         .await?)
 }
 
-/// Which reader claims a row, and so which rows it may claim.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Claimant<'a> {
-    /// The due runner: a row due on this clock ([`due`]).
-    DueRun(&'a DueClock),
-    /// An erasure's job: a row due on the database clock ([`pending`]).
-    ErasureJob,
-}
-
 /// Claims the object and re-reads its intent under a row lock. Returns `None` when the intent
-/// is gone or ineligible (not due, or waiting for its next attempt, on the claimant's clock), or
+/// is gone or ineligible (not due, or waiting for its next attempt, on `clock`), or
 /// another transaction holds either lock. The caller deletes the object while it holds both
 /// locks, then settles the deadline or records failure.
 pub(crate) async fn claim(
     tx: &mut TenantTx,
     id: Uuid,
-    claimant: Claimant<'_>,
+    clock: &DueClock,
 ) -> Result<Option<PendingDeletion>, DbError> {
     // Take the key lock before any row lock so a competing worker cannot lock a sibling row
     // while the successful deleter is settling the deadline. A hash collision only defers work.
@@ -311,14 +302,10 @@ WHERE /*tenant*/organization_id = $1 AND id = $2
   AND (next_attempt_at IS NULL
        OR next_attempt_at <= COALESCE(to_timestamp($3::float8 / 1000000), now()))
 FOR UPDATE SKIP LOCKED";
-    let clock = match claimant {
-        Claimant::DueRun(clock) => clock.bind(),
-        Claimant::ErasureJob => None,
-    };
     let rows: Vec<(Uuid, String, i32)> = sqlx::query_as(&tenant_sql(CLAIM))
         .bind(organization)
         .bind(id)
-        .bind(clock)
+        .bind(clock.bind())
         .fetch_all(tx.conn())
         .await?;
     Ok(pending_rows(rows)?.pop())
@@ -365,21 +352,40 @@ WHERE /*tenant*/claimed.organization_id = $1 AND claimed.id = $2
     Ok(())
 }
 
+/// An erasure request with a row that is still there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StaleRequest {
+    pub(crate) id: Uuid,
+    /// When its oldest such row was both written and due.
+    pub(crate) since: Timestamp,
+}
+
 /// The erasure requests that still have a row written and due at or before `before`. An erasure's
 /// own rows are due when written, so this is their age, as before scheduled deletions existed.
 pub(crate) async fn stale_requests(
     tx: &mut TenantTx,
     before: Timestamp,
-) -> Result<Vec<Uuid>, DbError> {
-    const STALE: &str = "SELECT DISTINCT erasure_request_id FROM object_deletions
+) -> Result<Vec<StaleRequest>, DbError> {
+    const STALE: &str = "SELECT erasure_request_id,
+    (EXTRACT(EPOCH FROM MIN(GREATEST(created_at, due_at))) * 1000000)::bigint
+FROM object_deletions
 WHERE /*tenant*/organization_id = $1 AND erasure_request_id IS NOT NULL
   AND GREATEST(created_at, due_at) <= to_timestamp($2::float8 / 1000000)
+GROUP BY erasure_request_id
 ORDER BY erasure_request_id";
-    Ok(sqlx::query_scalar(&tenant_sql(STALE))
+    let rows: Vec<(Uuid, i64)> = sqlx::query_as(&tenant_sql(STALE))
         .bind(tx.organization_id().as_uuid())
         .bind(micros(before))
         .fetch_all(tx.conn())
-        .await?)
+        .await?;
+    rows.into_iter()
+        .map(|(id, since)| {
+            let since = Timestamp::from_microsecond(since).map_err(|_| {
+                DbError::Query("object_deletions holds an invalid timestamp".into())
+            })?;
+            Ok(StaleRequest { id, since })
+        })
+        .collect()
 }
 
 #[cfg(test)]

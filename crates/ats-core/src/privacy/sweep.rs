@@ -13,6 +13,7 @@
 
 use jiff::{SignedDuration, Timestamp};
 use sqlx::PgPool;
+use uuid::Uuid;
 
 use crate::country_packs::Purpose;
 use crate::db::DbError;
@@ -32,6 +33,9 @@ pub const BATCH_SIZE: i64 = 100;
 /// How long an erasure's outbox row has been written and due before the sweeper enqueues its
 /// deletion job again.
 pub const STALE_DELETION_AGE: SignedDuration = SignedDuration::from_hours(24);
+
+/// The most request IDs one log line about stale deletions names.
+const LOGGED_REQUESTS: usize = 20;
 
 /// What one organization sweep did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -351,7 +355,8 @@ fn error_class(error: &PrivacyError) -> &'static str {
 }
 
 /// Step 4: enqueues the deletion job again for every erasure whose outbox rows were written and
-/// due more than a day ago, so a lost job never leaves an object behind.
+/// due more than a day ago, so a lost job never leaves an object behind. Such files are also an
+/// error for the operator, logged once per sweep with IDs only.
 async fn reenqueue_stale_deletions(
     erasure: &Erasure,
     scope: &TenantScope,
@@ -363,8 +368,22 @@ async fn reenqueue_stale_deletions(
     let mut tx = TenantTx::begin(erasure.pool(), scope).await?;
     let requests = repo::object_deletions::stale_requests(&mut tx, before).await?;
     for request in &requests {
-        erasure.enqueue_deletion(&mut tx, *request).await?;
+        erasure.enqueue_deletion(&mut tx, request.id).await?;
     }
     tx.commit().await?;
+    if let Some(oldest) = requests.iter().map(|request| request.since).min() {
+        let request_ids: Vec<Uuid> = requests
+            .iter()
+            .take(LOGGED_REQUESTS)
+            .map(|request| request.id)
+            .collect();
+        tracing::error!(
+            organization_id = %scope.organization_id(),
+            requests = requests.len(),
+            request_ids = ?request_ids,
+            oldest_age_hours = now.duration_since(oldest).as_hours(),
+            "files of erased candidates are still not deleted after a day"
+        );
+    }
     Ok(requests.len() as u64)
 }
