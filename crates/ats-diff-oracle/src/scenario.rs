@@ -534,9 +534,6 @@ async fn matching_and_talent_search(
     );
 }
 
-/// A screening session started on WhatsApp (ATS-008 S2): a Brazilian job, the messaging
-/// account, and a candidate with a phone. It comes last, because the opening is delivered in the
-/// background: nothing recorded depends on when.
 /// A scheduling link (ATS-012 S3), for a candidate without an email, so no invitation is sent
 /// while the run reads. No operation connects a calendar yet, so the owner's connection is
 /// written to the database.
@@ -629,6 +626,9 @@ async fn connect_calendar(database_url: &str, user_id: &str) {
     tx.commit().await.expect("commit the connection");
 }
 
+/// A screening session started on WhatsApp (ATS-008 S2): a Brazilian job, the messaging
+/// account, and a candidate with a phone. It comes last, because the opening is delivered in the
+/// background: nothing recorded depends on when.
 async fn started_screening(run: &mut Run, owner: As<'_>, engineering: &str) {
     let jobs = format!("/v1/business-units/{engineering}/jobs");
     let created = run

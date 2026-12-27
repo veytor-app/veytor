@@ -1,8 +1,9 @@
 //! Delivery of a link's invitation (interview scheduling spec §7.4), with the guard, claim, send,
 //! and fenced result write of ADR 0008 §2: a guarded transaction takes the candidate `FOR SHARE`
 //! and the link, reads the address and the link version together, claims the row and counts the
-//! attempt; the send happens after it commits with no lock held; a second transaction writes the
-//! result only while the claim is still this delivery's.
+//! attempt. As ADR 0023 A6 asks, a second read, in its own short transaction immediately before the
+//! send, sends nothing when the claim or the link changed since. The send happens with no lock
+//! held, and a last transaction writes the result only while the claim is still this delivery's.
 //!
 //! The link is derived here into what is sent. It is never stored and never logged.
 
@@ -49,6 +50,20 @@ SET invitation_delivery = 'sending', claim_token = $3,
     claimed_until = clock_timestamp() + $4::float8 * interval '1 second', attempts = attempts + 1
 WHERE /*tenant*/organization_id = $1 AND id = $2
 RETURNING extract(epoch FROM (claimed_until - clock_timestamp()))::float8";
+
+/// The second read, immediately before the send. It waits for a write in progress.
+const CHECK_CLAIM: &str = "\
+SELECT claim_token, invitation_delivery, link_version,
+    (status = 'booked' OR (status = 'open' AND expires_at > now())) AS usable
+FROM scheduling_links
+WHERE /*tenant*/organization_id = $1 AND id = $2
+FOR UPDATE";
+
+/// Gives back a claim that will not send, on a link that ended without clearing it.
+const RELEASE: &str = "\
+UPDATE scheduling_links
+SET invitation_delivery = 'pending', claimed_until = NULL, claim_token = NULL
+WHERE /*tenant*/organization_id = $1 AND id = $2 AND claim_token = $3";
 
 /// Ends a delivery that will never be sent.
 const END: &str = "\
@@ -131,6 +146,17 @@ pub async fn deliver(
     settings: &Settings,
     input: SchedulingInvitationInput,
 ) -> Result<Outcome, DbError> {
+    deliver_after_claim(pool, settings, input, std::future::ready(())).await
+}
+
+/// [`deliver`], with `after_claim` awaited once the claim has committed and before the second
+/// read: the point where a test makes another write commit.
+pub async fn deliver_after_claim(
+    pool: &PgPool,
+    settings: &Settings,
+    input: SchedulingInvitationInput,
+    after_claim: impl Future<Output = ()> + Send,
+) -> Result<Outcome, DbError> {
     let scope = TenantScope::new(OrganizationId::from_uuid(input.organization_id));
     let id = SchedulingLinkId::from_uuid(input.link_id);
     let mut tx = TenantTx::begin_guarded(pool, &scope, settings.lock_timeout).await?;
@@ -140,6 +166,13 @@ pub async fn deliver(
         Guarded::Send(claimed) => claimed,
         Guarded::Done(outcome) => return Ok(outcome),
     };
+    after_claim.await;
+    let mut tx = TenantTx::begin_guarded(pool, &scope, settings.lock_timeout).await?;
+    let send = still_to_send(&mut tx, id, &claimed).await?;
+    tx.commit().await?;
+    if !send {
+        return Ok(Outcome::Nothing);
+    }
     // A send that could outlive the claim would let a second delivery send beside it.
     let elapsed = (settings.monotonic)().saturating_duration_since(claimed.claimed_at);
     if elapsed.saturating_add(SEND_DEADLINE) >= claimed.budget {
@@ -188,6 +221,43 @@ pub async fn deliver(
         .await?;
     tx.commit().await?;
     Ok(outcome)
+}
+
+/// Whether the claimed message may still be sent: the claim is this delivery's, the link is the
+/// version the message carries and still usable, and the candidate was not erased.
+async fn still_to_send(
+    tx: &mut TenantTx,
+    id: SchedulingLinkId,
+    claimed: &Claimed,
+) -> Result<bool, DbError> {
+    let candidate = repo::candidates::get_for_share(tx, claimed.unit, claimed.candidate)
+        .await?
+        .ok_or_else(|| invalid("candidate"))?;
+    let organization_id = tx.organization_id();
+    let row = sqlx::query(&tenant_sql(CHECK_CLAIM))
+        .bind(organization_id.as_uuid())
+        .bind(id.as_uuid())
+        .fetch_one(tx.conn())
+        .await?;
+    // A share, a resend or a contact change took the claim and already set the outcome.
+    if row.try_get::<Option<Uuid>, _>("claim_token")? != Some(claimed.token)
+        || row.try_get::<String, _>("invitation_delivery")? != "sending"
+    {
+        return Ok(false);
+    }
+    if row.try_get::<i32, _>("link_version")? == claimed.link_version
+        && row.try_get::<bool, _>("usable")?
+        && !candidate.is_anonymized()
+    {
+        return Ok(true);
+    }
+    sqlx::query(&tenant_sql(RELEASE))
+        .bind(organization_id.as_uuid())
+        .bind(id.as_uuid())
+        .bind(claimed.token)
+        .execute(tx.conn())
+        .await?;
+    Ok(false)
 }
 
 async fn end(tx: &mut TenantTx, id: SchedulingLinkId, delivery: &str) -> Result<(), DbError> {
