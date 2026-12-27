@@ -12,6 +12,8 @@ pub(crate) mod privacy;
 pub mod reader;
 mod row;
 mod suggest;
+#[cfg(test)]
+mod test_support;
 
 pub use end::finish;
 pub use mapping::{

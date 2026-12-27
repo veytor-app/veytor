@@ -14,6 +14,7 @@
 mod privacy;
 
 use super::{Disclosure, disclosure_version};
+use crate::imports::model::DateFormat;
 use std::sync::LazyLock;
 
 use super::job_rules::{self, JobRuleFiles, PackJobRules, PayTransparencyRule, RuleFile};
@@ -250,6 +251,10 @@ static MESSAGES: MessageFiles = MessageFiles {
 };
 
 impl CountryPack for BrPack {
+    fn import_defaults(&self) -> (NoticeLocale, DateFormat) {
+        (NoticeLocale::PtBr, DateFormat::DayMonthYear)
+    }
+
     fn header_synonyms(&self) -> &'static str {
         include_str!("imports/header_synonyms.tsv")
     }

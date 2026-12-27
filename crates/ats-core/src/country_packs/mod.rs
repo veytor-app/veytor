@@ -51,6 +51,7 @@ pub use privacy::{
 };
 pub use tax_id::{TaxId, TaxIdError, TaxIdKind, TaxIdSubject, normalize_tax_id};
 
+use crate::imports::model::DateFormat;
 use crate::messaging::ChannelKind;
 
 use std::collections::BTreeMap;
@@ -115,6 +116,16 @@ impl CountryCode {
     /// ([`CountryPack::defaults`]).
     fn table_defaults(self) -> RegionalDefaults {
         TABLE[self.0]
+    }
+
+    /// Accepts an assigned alpha-2 or alpha-3 code in any case, as an imported file writes it
+    /// (migration importer spec §6.3).
+    pub fn parse_any_form(value: &str) -> Option<Self> {
+        let upper = value.to_ascii_uppercase();
+        match ALPHA3.get(upper.as_str()) {
+            Some(alpha2) => Self::parse(alpha2),
+            None => Self::parse(&upper),
+        }
     }
 
     /// Every assigned code, in alphabetical order.
@@ -290,6 +301,12 @@ pub trait CountryPack: Send + Sync {
     /// `target<TAB>header` per line. The generic pack's apply to every country.
     fn header_synonyms(&self) -> &'static str;
 
+    /// The locale and date format an import takes when its mapping names none (migration
+    /// importer spec §6.2).
+    fn import_defaults(&self) -> (NoticeLocale, DateFormat) {
+        (NoticeLocale::EnUs, DateFormat::YearMonthDay)
+    }
+
     /// The kind of tax ID an organization (a business unit) has in `country`, if any.
     fn organization_tax_id_kind(&self, country: CountryCode) -> Option<TaxIdKind> {
         self.tax_id_kinds(country)
@@ -449,6 +466,18 @@ fn subdivisions_in(list: &'static [&'static str], country: CountryCode) -> &'sta
 fn dedicated_packs() -> &'static [&'static dyn CountryPack] {
     &PACKS[..PACKS.len() - 1]
 }
+
+/// Alpha-3 to alpha-2.
+static ALPHA3: LazyLock<BTreeMap<&'static str, &'static str>> = LazyLock::new(|| {
+    include_str!("countries_alpha3.tsv")
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            line.split_once('\t')
+                .unwrap_or_else(|| panic!("countries_alpha3.tsv: malformed line {line:?}"))
+        })
+        .collect()
+});
 
 static TABLE: LazyLock<BTreeMap<&'static str, RegionalDefaults>> = LazyLock::new(|| {
     COUNTRIES
