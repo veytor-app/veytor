@@ -371,7 +371,12 @@ async fn board_and_search_indexes_match_the_storage_contract() {
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(indexes.len(), 9);
+    assert_eq!(indexes.len(), 10);
+    // The ranking and re-score triggers look up one candidate's applications for each row written.
+    assert!(indexes.iter().any(|(name, definition)| {
+        name == "applications_candidate_lookup_idx"
+            && definition.ends_with("USING btree (organization_id, candidate_id)")
+    }));
     // The composite foreign key of an import row's application needs this one.
     assert!(indexes.iter().any(|(name, definition)| {
         name == "applications_unit_key"
