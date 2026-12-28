@@ -1,11 +1,12 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 
-import { ArrowDown, ArrowUp } from "lucide-react";
+import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { emptyBlock, isRemovableBlock, optionalBlockTypes } from "@/lib/career-blocks";
 import type { CareerBlock, CareerDocument } from "@/lib/career-site";
 
 const fontPairs = ["veytor", "system_sans", "system_serif"] as const;
@@ -20,6 +21,16 @@ export function DocumentEditor({
   disabled: boolean;
 }) {
   const { t } = useTranslation();
+  // The section just added starts open, so that its empty texts are in view.
+  const [added, setAdded] = useState<CareerBlock["type"] | null>(null);
+  const missing = optionalBlockTypes.filter((type) => !document.blocks.some((block) => block.type === type));
+  function add(type: (typeof optionalBlockTypes)[number]) {
+    setAdded(type);
+    onChange({ ...document, blocks: [...document.blocks, emptyBlock(type)] });
+  }
+  function remove(index: number) {
+    onChange({ ...document, blocks: document.blocks.filter((_, position) => position !== index) });
+  }
   function editTheme(patch: Partial<CareerDocument["theme"]>) {
     onChange({ ...document, theme: { ...document.theme, ...patch } });
   }
@@ -123,10 +134,25 @@ export function DocumentEditor({
               >
                 <ArrowDown size={16} strokeWidth={1.75} aria-hidden="true" />
               </Button>
+              {isRemovableBlock(block.type) && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => remove(index)}
+                  aria-label={t("jobs.careerSite.removeSection", {
+                    section: t(`jobs.careerSite.blockTypes.${block.type}`),
+                  })}
+                  data-testid={`career-remove-${block.type}`}
+                >
+                  <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
+                </Button>
+              )}
             </div>
           </div>
           <details
             className="mt-2"
+            open={added === block.type || undefined}
             // The browser cannot point at a required field inside a closed block, so Save would do nothing.
             onInvalidCapture={(event) => {
               event.currentTarget.open = true;
@@ -137,6 +163,26 @@ export function DocumentEditor({
           </details>
         </div>
       ))}
+      {missing.length > 0 && (
+        <div className="grid gap-2" data-testid="career-add-section">
+          <h4 className="text-sm font-medium">{t("jobs.careerSite.addSection")}</h4>
+          <div className="flex flex-wrap gap-2">
+            {missing.map((type) => (
+              <Button
+                key={type}
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => add(type)}
+                data-testid={`career-add-${type}`}
+              >
+                <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
+                {t(`jobs.careerSite.blockTypes.${type}`)}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
     </fieldset>
   );
 }

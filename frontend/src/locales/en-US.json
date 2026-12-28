@@ -475,7 +475,10 @@
         "description": "Your manual edits are not saved. If you leave this page, they are lost.",
         "stay": "Stay on this page",
         "confirm": "Leave and lose edits"
-      }
+      },
+      "addSection": "Add a section",
+      "removeSection": "Remove section: {{section}}",
+      "unsaved": "Unsaved changes"
     },
     "workflow": {
       "reviewDescription": "Review the submitted headcount, pay, and compliance findings.",
