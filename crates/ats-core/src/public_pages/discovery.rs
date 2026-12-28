@@ -42,14 +42,15 @@ const ALLOWED: [&str; 5] = [
 ];
 
 /// The staff app, sign-in, the API, and every page whose address can hold a token.
-const DISALLOWED: [&str; 18] = [
+const DISALLOWED: [&str; 19] = [
     "/_app",
     "/analytics",
     "/api",
     "/auth",
     "/business-units",
     "/candidates",
-    "/careers/*/apply",
+    "/careers/*/*/talent-pool",
+    "/careers/*/jobs/*/apply",
     "/interviews",
     "/jobs",
     "/offer",
