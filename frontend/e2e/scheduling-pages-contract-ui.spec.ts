@@ -223,7 +223,11 @@ scenario("explains refused schedules, then resends and cancels a link", async ({
         },
       ],
     },
-    { status: 422, type: "urn:talvoro:problem:validation-failed", errors: [{ pointer: "/title", code: "invalid" }] },
+    {
+      status: 422,
+      type: "urn:talvoro:problem:validation-failed",
+      errors: [{ pointer: "/title", message: "Invalid", code: "invalid" }],
+    },
   );
   await openDrawer(page, appLocale);
   await page.getByTestId("scheduling-open").click();
