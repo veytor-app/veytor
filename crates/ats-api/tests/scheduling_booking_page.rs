@@ -11,6 +11,7 @@ use ats_core::email::RecordingEmailSender;
 use ats_core::ids::{BusinessUnitId, CalendarConnectionId, OrganizationId, UserId};
 use ats_core::queue::SchedulingMessage;
 use ats_core::scheduling::Interval;
+use ats_core::scheduling::booking::sweep;
 use ats_core::scheduling::calendar::CalendarError;
 use ats_core::secrets::SecretContext;
 use ats_core::testing;
@@ -901,5 +902,42 @@ async fn the_audit_rows_of_a_booking_and_its_changes_hold_ids_only() {
         &link.token,
     ] {
         assert!(!rows.contains(canary), "{canary} in {rows}");
+    }
+}
+
+#[tokio::test]
+async fn a_link_that_opens_again_can_be_booked_after_its_first_expiry() {
+    let world = World::new().await;
+    for (n, by_team) in [false, true].into_iter().enumerate() {
+        let email = format!("c{n}@booking.example");
+        let link = world.link(Some(&email)).await;
+        let day = 2 + 2 * i64::try_from(n).expect("small");
+        let booking = world.booked(&link, slot(day)).await;
+        // A booked link lives by its interview, not by `expires_at`.
+        world
+            .sql(&format!(
+                "UPDATE scheduling_links SET expires_at = now() - interval '1 second'
+                 WHERE id = '{}'",
+                link.id
+            ))
+            .await;
+
+        let reopened = if by_team {
+            world
+                .staff(
+                    "POST",
+                    &format!("interviews/{booking}/cancel"),
+                    Some(json!({ "reopen_link": true })),
+                )
+                .await
+        } else {
+            world.change(&link, "reschedule", &booking).await
+        };
+        assert_eq!(reopened.status, 200, "{}", reopened.text);
+        sweep::sweep(&world.app.pool, None, std::time::Duration::from_secs(5))
+            .await
+            .expect("the sweep");
+
+        world.booked(&link, slot(day + 1)).await;
     }
 }
