@@ -14,12 +14,12 @@ type AuthCardProps = {
 export function AuthCard({ testId, title, description, children, footer }: AuthCardProps) {
   return (
     <section data-testid={testId} aria-labelledby={`${testId}-title`} className="w-full max-w-sm">
-      <div className="bg-card text-card-foreground flex flex-col gap-6 rounded-md border p-6">
-        <header className="flex flex-col gap-1.5">
-          <h1 id={`${testId}-title`} className="font-display text-xl font-semibold tracking-tight">
+      <div className="text-card-foreground flex flex-col gap-7">
+        <header className="flex flex-col gap-2">
+          <h1 id={`${testId}-title`} className="font-display text-3xl font-bold tracking-tight">
             {title}
           </h1>
-          <p className="text-muted-foreground text-sm">{description}</p>
+          <p className="text-muted-foreground text-base">{description}</p>
         </header>
         {children}
       </div>

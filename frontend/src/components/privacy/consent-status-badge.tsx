@@ -6,13 +6,13 @@ import { cn } from "@/lib/utils";
 
 /**
  * An active consent is a state of high signal (`BRAND_GUIDELINES.md` §3: "verified consent"): the only
- * place outside the sidebar that uses Signal Teal. Every other status stays neutral.
+ * place outside the sidebar that uses Signal Jade. Every other status stays neutral.
  */
 const STATUS_CLASSES: Record<ConsentStatus, string> = {
   active: "bg-signal-subtle text-signal-foreground border-transparent",
-  withdrawn: "border-border text-foreground",
-  expired: "border-border text-foreground",
-  none: "border-border text-muted-foreground",
+  withdrawn: "border-border bg-card text-foreground",
+  expired: "border-border bg-card text-foreground",
+  none: "border-dashed border-input bg-transparent text-muted-foreground font-medium",
 };
 
 /**

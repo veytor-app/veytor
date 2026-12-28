@@ -1,7 +1,7 @@
 /** Values from the API, not app copy: the browser does not translate them; the string audit skips them. */
 export const USER_CONTENT = { "data-user-content": "", translate: "no" } as const;
 
-export const CODE_CLASSES = "font-mono text-xs tabular-nums";
+export const CODE_CLASSES = "text-xs tabular-nums";
 
 /** Monospaced text from the API or for the user to copy; scrolls, and the keyboard can reach it. */
 export function CodeBlock({ testId, label, children }: { testId: string; label: string; children: string }) {

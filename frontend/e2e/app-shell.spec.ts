@@ -3,18 +3,19 @@ import type { Page } from "@playwright/test";
 import { type AppTheme, expect, test } from "./support/app-test";
 import { focusRingUsesRingToken } from "./support/audits";
 import { translate } from "./support/locale-bundles";
+import { overviewRequests } from "./support/overview";
 import { OwnerApi, signInAs } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const BRAND_DIR = join(import.meta.dirname, "..", "..", "assets", "brand");
-const SIDEBAR_EXPANDED_PX = 240;
-const SIDEBAR_COLLAPSED_PX = 56;
-const HEADER_HEIGHT_PX = 52;
+const SIDEBAR_EXPANDED_PX = 264;
+const SIDEBAR_COLLAPSED_PX = 88;
+const HEADER_HEIGHT_PX = 80;
 const WORKSPACE_NAV = ["overview", "jobs", "candidates", "pipeline", "interviews", "analytics", "referrals"] as const;
 
-const BACKGROUND: Record<AppTheme, string> = { light: "rgb(248, 250, 252)", dark: "rgb(9, 9, 11)" };
+const BACKGROUND: Record<AppTheme, string> = { light: "rgb(244, 246, 251)", dark: "rgb(11, 14, 29)" };
 
 function oppositeTheme(theme: AppTheme): AppTheme {
   return theme === "dark" ? "light" : "dark";
@@ -38,7 +39,7 @@ async function tabTo(page: Page, testId: string, { backwards = false, maxPresses
 }
 
 test.describe("App shell", () => {
-  test("Overview renders the branded shell", async ({ app, page, appTheme }, testInfo) => {
+  test("Overview renders the branded shell", async ({ app, page }, testInfo) => {
     await app.open("/");
 
     const overview = page.getByTestId("page-overview");
@@ -47,6 +48,10 @@ test.describe("App shell", () => {
     // One `main` landmark per page.
     await expect(page.getByRole("main")).toHaveCount(1);
     await expect(page.getByRole("main")).toContainText(app.t("nav.overview"));
+    // The greeting names the signed-in person, and nothing waits for a new organization's owner.
+    const { displayName } = await app.ownerNames();
+    await expect(overview.getByText(displayName)).toBeVisible();
+    await expect(overview.getByTestId("overview-attention-none")).toHaveText(app.t("overview.attention.none"));
     const emptyState = overview.getByTestId("empty-state");
     await expect(emptyState).toHaveCount(1);
     await expect(emptyState.locator("svg.lucide-layout-grid")).toBeVisible();
@@ -56,13 +61,11 @@ test.describe("App shell", () => {
     await expect(emptyState.getByTestId("overview-open-jobs")).toHaveText(app.t("overview.empty.openJobs"));
     await expect(emptyState.getByTestId("overview-open-jobs")).toHaveAttribute("href", "/jobs");
 
-    // AC-S1: the theme's mark, every Workspace link plus Settings, and the active link.
-    const mark = page.getByTestId(appTheme === "dark" ? "sidebar-mark-dark-theme" : "sidebar-mark-light-theme");
+    // AC-S1: the mark for the frame (cobalt in both themes), every Workspace link plus Settings,
+    // and the active link.
+    const mark = page.getByTestId("sidebar-mark");
     await expect(mark).toBeVisible();
-    await expect(mark).toHaveAttribute("src", appTheme === "dark" ? "/veytor-mark-light.svg" : "/veytor-mark-dark.svg");
-    await expect(
-      page.getByTestId(appTheme === "dark" ? "sidebar-mark-light-theme" : "sidebar-mark-dark-theme"),
-    ).toBeHidden();
+    await expect(mark).toHaveAttribute("src", "/veytor-mark-light.svg");
     expect(await mark.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
     for (const key of WORKSPACE_NAV) {
       await expect(page.getByTestId(`nav-${key}`)).toHaveText(app.t(`nav.${key}`));
@@ -81,7 +84,7 @@ test.describe("App shell", () => {
       new RegExp(`${app.t("nav.groups.workspace")}\\s*${app.t("nav.overview")}`),
     );
 
-    await app.expectGlobalCriteria("nav.overview");
+    await app.expectGlobalCriteria("nav.overview", { apiRequests: overviewRequests(app.monitor) });
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.screenshot({ path: testInfo.outputPath(`overview-${testInfo.project.name}.png`), fullPage: true });
   });
@@ -129,7 +132,7 @@ test.describe("App shell", () => {
       await expect(page.getByTestId("overview-open-jobs")).toHaveCount(0);
       await expect(page.getByTestId("nav-inbox")).toHaveCount(0);
       await expect(page.getByTestId("nav-documents")).toHaveCount(0);
-      await app.expectGlobalCriteria("nav.overview");
+      await app.expectGlobalCriteria("nav.overview", { apiRequests: overviewRequests(app.monitor) });
       await page.screenshot({ path: testInfo.outputPath(`overview-member-${testInfo.project.name}.png`) });
     } finally {
       await owner.archiveUnit(unit);
@@ -145,7 +148,7 @@ test.describe("App shell", () => {
     expect(app.monitor.consoleErrors).toEqual([]);
   });
 
-  test("the sidebar collapses to 56px, expands to 240px, and remembers its state", async ({ app, page }) => {
+  test("the sidebar collapses, expands, and remembers its state", async ({ app, page }) => {
     await app.open("/");
     const toggle = page.getByTestId("sidebar-toggle");
     await expect(toggle).toHaveAccessibleName(app.t("shell.toggleSidebar"));
@@ -176,7 +179,7 @@ test.describe("App shell", () => {
     await toggle.click();
     await app.expectTheme(next);
     await expect(page.locator("body")).toHaveCSS("background-color", BACKGROUND[next]);
-    expect(await page.evaluate(() => localStorage.getItem("talvoro.theme"))).toBe(next);
+    expect(await page.evaluate(() => localStorage.getItem("veytor.theme"))).toBe(next);
     expect(app.monitor.consoleErrors).toEqual([]);
 
     // With every script bundle blocked, only the inline head script can apply the stored theme and
@@ -289,5 +292,54 @@ test.describe("App shell", () => {
         `${file} is byte-identical`,
       ).toBe(0);
     }
+  });
+
+  test("a low window keeps every menu item in view, and says when the list goes on", async ({ app, page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await app.open("/");
+    const sidebar = page.getByTestId("app-sidebar");
+    const links = sidebar.locator('a[data-testid^="nav-"]');
+    // Nine pages and Settings, for an Owner.
+    await expect(links).toHaveCount(10);
+    for (const link of await links.all()) {
+      await expect(link).toBeInViewport({ ratio: 1 });
+    }
+    await expect(page.getByTestId("sidebar-more")).toBeHidden();
+
+    await page.setViewportSize({ width: 1280, height: 560 });
+    await expect(page.getByTestId("sidebar-more")).toBeVisible();
+
+    await app.open("/referrals");
+    await expect(page.getByTestId("nav-referrals")).toBeInViewport({ ratio: 1 });
+
+    // At the end of the list there is nothing more to point to.
+    await page.getByTestId("sidebar-content").evaluate((list) => list.scrollTo(0, list.scrollHeight));
+    await expect(page.getByTestId("sidebar-more")).toBeHidden();
+
+    // A window narrowed to the phone layout and widened again mounts a new list.
+    await page.setViewportSize({ width: 600, height: 560 });
+    await expect(page.getByTestId("app-sidebar")).toBeHidden();
+    await page.setViewportSize({ width: 1280, height: 560 });
+    await expect(page.getByTestId("nav-referrals")).toBeInViewport({ ratio: 1 });
+    await page.getByTestId("sidebar-content").evaluate((list) => list.scrollTo(0, 0));
+    await expect(page.getByTestId("sidebar-more")).toBeVisible();
+    expect(app.monitor.consoleErrors).toEqual([]);
+  });
+
+  test("a change of language keeps a scrolled settings page where it is", async ({ app, page }) => {
+    await page.setViewportSize({ width: 1280, height: 420 });
+    await app.open("/settings/team");
+    await expect(page.getByTestId("settings-subnav")).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const before = await page.evaluate(() => window.scrollY);
+    expect(before).toBeGreaterThan(200);
+
+    const other = app.locale === "en-US" ? "pt-BR" : "en-US";
+    await app.switchLocale(other);
+    await expect(page.locator("html")).toHaveAttribute("lang", other);
+    // Two frames, so an effect that runs after the new names render has run.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(200);
+    expect(app.monitor.consoleErrors).toEqual([]);
   });
 });

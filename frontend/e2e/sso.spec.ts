@@ -17,6 +17,7 @@ import { ssoAccountFor } from "./support/accounts";
 import { type AppDriver, test as appTest, expect } from "./support/app-test";
 import { useOwnClientAddress } from "./support/client-address";
 import { enterpriseAppOrigin, identityProviderOrigin } from "./support/editions";
+import { loseAnswer } from "./support/lost-answer";
 import { SSO_CLIENT } from "./support/oidc-provider";
 import { type CreatedUser, OwnerApi, signInAs } from "./support/team-api";
 import { randomUUID } from "node:crypto";
@@ -235,8 +236,8 @@ enterpriseTest.describe("Single sign-on (Enterprise)", () => {
           const viewport = page.viewportSize();
           for (const width of [1440, 1024, 768, 390]) {
             await page.setViewportSize({ width, height: 900 });
-            await expect(remove).toHaveCSS("width", "24px");
-            await expect(remove).toHaveCSS("height", "24px");
+            await expect(remove).toHaveCSS("width", "32px");
+            await expect(remove).toHaveCSS("height", "32px");
             await screenshot(page, `sso-domain-${width}-${testInfo.project.name}.png`, (name) =>
               testInfo.outputPath(name),
             );
@@ -706,6 +707,14 @@ enterpriseTest.describe("Single sign-on (Enterprise)", () => {
     const answer = page.waitForResponse(
       (response) => response.url() === configUrl && response.request().method() === "DELETE",
     );
+    app.monitor.expectFailedRequest(configUrl);
+    await loseAnswer(page, {
+      url: configUrl,
+      method: "DELETE",
+      act: () => page.getByTestId("sso-remove-confirm").click(),
+      message: page.getByTestId("sso-remove-error"),
+      text: app.t("errors.unconfirmed"),
+    });
     await page.getByTestId("sso-remove-confirm").click();
     expect((await answer).status()).toBe(204);
     await expect(page.getByTestId("sso-outcome")).toHaveText(app.t("settings.sso.status.removed"));

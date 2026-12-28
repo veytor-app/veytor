@@ -12,8 +12,8 @@ use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, Header
 use serde_json::{Map, Value, json};
 
 use crate::email::{
-    BoxFuture, EmailError, EmailSender, IDEMPOTENCY_HEADER, Mailbox, OutboundEmail, SentEmail,
-    log_send, message_id_for,
+    BoxFuture, EmailError, EmailSender, IDEMPOTENCY_HEADER, Mailbox, OLD_IDEMPOTENCY_HEADER,
+    OutboundEmail, SentEmail, log_send, message_id_for,
 };
 use crate::secret::Secret;
 
@@ -181,6 +181,7 @@ fn request_body(from: &Mailbox, email: &OutboundEmail, message_id: &str) -> Valu
         json!({
             "Message-ID": format!("<{message_id}>"),
             (IDEMPOTENCY_HEADER): email.idempotency_key().as_str(),
+            (OLD_IDEMPOTENCY_HEADER): email.idempotency_key().as_str(),
         }),
     );
     if !email.tags().is_empty() {

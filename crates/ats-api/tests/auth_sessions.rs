@@ -35,7 +35,7 @@ async fn signing_in_returns_me_and_a_host_only_secure_cookie() {
     let token = response.session_cookie();
     assert_eq!(
         cookie,
-        format!("__Host-talvoro_session={token}; HttpOnly; Secure; SameSite=Lax; Path=/")
+        format!("__Host-veytor_session={token}; HttpOnly; Secure; SameSite=Lax; Path=/")
     );
     assert!(!cookie.to_ascii_lowercase().contains("domain"));
     assert_eq!(token.len(), 43, "32 random bytes, base64url");
@@ -151,6 +151,8 @@ async fn me_describes_the_owner_and_requires_a_session() {
                         "career_site.manage",
                         "analytics.read",
                         "referrals.create",
+                        "scheduling.read",
+                        "scheduling.manage",
                     ],
                 },
             },
@@ -183,7 +185,7 @@ async fn more_than_one_credential_is_unauthenticated() {
 
     for headers in [
         vec![
-            ("cookie", format!("__Host-talvoro_session={token}")),
+            ("cookie", format!("__Host-veytor_session={token}")),
             ("authorization", "Bearer tlv_aaaaaaaaaaaaaaaa_b".to_owned()),
         ],
         vec![("authorization", "Bearer tlv_aaaaaaaaaaaaaaaa_b".to_owned())],
@@ -314,10 +316,7 @@ async fn signing_out_ends_the_session_and_clears_the_cookie() {
     let response = sign_out(&app.router, Some(&token), Some(ORIGIN)).await;
 
     assert_eq!(response.status, 204, "{}", response.text);
-    assert_eq!(
-        response.set_cookie(),
-        "__Host-talvoro_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0"
-    );
+    response.assert_clears("session");
     assert_eq!(me(&app.router, &token).await.status, 401);
     assert_eq!(
         me(&app.router, &other).await.status,
@@ -328,7 +327,7 @@ async fn signing_out_ends_the_session_and_clears_the_cookie() {
     for token in [None, Some(token.as_str()), Some("garbage")] {
         let response = sign_out(&app.router, token, Some(ORIGIN)).await;
         assert_eq!(response.status, 204, "{token:?}: {}", response.text);
-        assert!(response.set_cookie().contains("Max-Age=0"));
+        response.assert_clears("session");
     }
 }
 
@@ -464,4 +463,58 @@ async fn a_malformed_sign_in_body_is_a_validation_error() {
     let body: Value = response.json();
     assert_eq!(body["errors"][0]["pointer"], "");
     assert_eq!(app.passwords.verifications(), 0);
+}
+
+#[tokio::test]
+async fn a_password_sign_in_clears_the_1_0_0_session_cookie() {
+    let app = AuthApp::new().await;
+    app.bootstrap("acme", "ana@example.com", PASSWORD).await;
+    let request = common::sign_in_request("acme", "ana@example.com", PASSWORD);
+
+    let response = send(&app.router, common::with_old_cookie(request, "session")).await;
+
+    assert_eq!(response.status, 200, "{}", response.text);
+    response.assert_sets_and_clears_old("session");
+}
+
+/// ADR 0019: a session of 1.0.0 stays signed in under its old cookie name, the new name alone
+/// counts when both are sent, and sign-out clears both.
+#[tokio::test]
+async fn a_session_cookie_of_1_0_0_still_signs_in_and_sign_out_clears_both_names() {
+    let app = AuthApp::new().await;
+    app.bootstrap("acme", "ana@example.com", PASSWORD).await;
+    let token = sign_in(&app.router, "acme", "ana@example.com", PASSWORD)
+        .await
+        .session_cookie();
+    let old = format!("__Host-talvoro_session={token}");
+    let new = format!("__Host-veytor_session={token}");
+
+    for (cookie, status) in [
+        (old.clone(), 200),
+        (format!("{new}; __Host-talvoro_session=stale"), 200),
+        (format!("{old}; __Host-veytor_session=stale"), 401),
+    ] {
+        let request = Request::get("/v1/me")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .unwrap();
+        let response = send(&app.router, request).await;
+        assert_eq!(response.status, status, "{cookie}: {}", response.text);
+    }
+
+    let request = Request::delete("/v1/auth/sessions/current")
+        .header("cookie", &old)
+        .header("origin", ORIGIN)
+        .body(Body::empty())
+        .unwrap();
+    let response = send(&app.router, request).await;
+
+    assert_eq!(response.status, 204, "{}", response.text);
+    response.assert_clears("session");
+    me(&app.router, &token).await.assert_problem(
+        "urn:talvoro:problem:unauthenticated",
+        "Unauthenticated",
+        401,
+        "/v1/me",
+    );
 }

@@ -1,5 +1,6 @@
-import { expect, type Page, type Request } from "@playwright/test";
+import { expect, type Page, type Response } from "@playwright/test";
 
+import type { components } from "../../src/lib/api-types.gen";
 import { LEGACY_STRINGS } from "../fixtures/legacy-strings";
 import { apiBaseUrl } from "./api-base";
 import { type AppLocale, bundleMatchers } from "./locale-bundles";
@@ -36,7 +37,11 @@ export class PageMonitor {
   readonly errorResponses: ErrorResponse[] = [];
   private readonly expectedErrors: ExpectedErrorResponse[] = [];
   private readonly expectedFailures: string[] = [];
-  private readonly inFlight = new Set<Request>();
+  private readonly inFlight = new Set<object>();
+  /** For each of `apiCalls`, the business units of the user signed in when the page sent it. */
+  private readonly apiCallUnits: ReadonlySet<string>[] = [];
+  private userId: string | undefined;
+  private units = new Set<string>();
   private idleWaiters: (() => void)[] = [];
 
   /**
@@ -58,6 +63,7 @@ export class PageMonitor {
       this.requests.push(request.url());
       if (API_RESOURCE_TYPES.has(request.resourceType())) {
         this.apiCalls.push(request.url());
+        this.apiCallUnits.push(this.units);
       }
       this.inFlight.add(request);
     });
@@ -67,6 +73,9 @@ export class PageMonitor {
       // An SSE body stays open for the lifetime of the board. Audit its
       // response status as usual and settle the handshake when headers arrive.
       if (response.request().resourceType() === "eventsource") this.settle(response.request());
+      if (response.status() === 200 && response.request().method() === "GET" && response.url() === this.sessionUrl()) {
+        this.readUnits(response);
+      }
       if (response.status() < 400) {
         return;
       }
@@ -156,6 +165,17 @@ export class PageMonitor {
     return this.apiCalls.filter((url) => url.startsWith(this.apiBase));
   }
 
+  /**
+   * `apiRequests` below the API base, each with the business units its sender belongs to, by the
+   * page's `GET /v1/me` answers.
+   */
+  apiRequestsWithUnits(): { url: string; path: string; units: ReadonlySet<string> }[] {
+    return this.apiCalls.flatMap((url, index) => {
+      const units = this.apiCallUnits[index];
+      return units && url.startsWith(this.apiBase) ? [{ url, path: url.slice(this.apiBase.length), units }] : [];
+    });
+  }
+
   /** The URL of the app shell's readiness probe, `GET /readyz` on the API base. */
   readinessUrl(): string {
     return new URL("readyz", this.apiBase).toString();
@@ -180,7 +200,31 @@ export class PageMonitor {
     return new URL("v1/auth/sessions/current", this.apiBase).toString();
   }
 
-  private settle(request: Request): void {
+  /**
+   * Reads the user's business units from a `GET /v1/me` answer as it arrives: the browser drops
+   * the body once the page navigates. `idle` waits for the read.
+   */
+  private readUnits(response: Response): void {
+    const read = {};
+    this.inFlight.add(read);
+    response
+      .json()
+      .then(({ user, business_units }: components["schemas"]["Me"]) => {
+        // An answer to an API key names no user.
+        if (this.userId !== undefined && this.userId !== user?.id) {
+          this.units = new Set();
+        }
+        this.userId = user?.id;
+        for (const unit of business_units) {
+          this.units.add(unit.id);
+        }
+      })
+      // A body the browser already dropped adds no unit, so its reads stay undeclared.
+      .catch(() => undefined)
+      .finally(() => this.settle(read));
+  }
+
+  private settle(request: object): void {
     if (!this.inFlight.delete(request)) return;
     if (this.inFlight.size === 0) {
       const waiters = this.idleWaiters;
@@ -270,6 +314,8 @@ export type ContrastFailure = { text: string; ratio: number; required: number; c
  * semi-transparent background layer are composited exactly as the browser does.
  */
 export async function findContrastFailures(page: Page, scope = "body"): Promise<ContrastFailure[]> {
+  // A colour that is still changing is not the colour a person reads.
+  await animationsFinished(page);
   return page.evaluate((scope) => {
     const root = document.querySelector(scope);
     if (!root) throw new Error(`Contrast audit could not find ${scope}`);
@@ -358,7 +404,10 @@ export async function findContrastFailures(page: Page, scope = "body"): Promise<
   }, scope);
 }
 
-/** True when the focused element shows a ring or outline painted in `--ring`. */
+/**
+ * True when the focused element shows a ring or outline painted in `--ring`, as the token is where the
+ * element is: the sidebar and other ink surfaces scope a lighter one.
+ */
 export async function focusRingUsesRingToken(page: Page): Promise<boolean> {
   return page.evaluate(() => {
     const element = document.activeElement;
@@ -366,7 +415,7 @@ export async function focusRingUsesRingToken(page: Page): Promise<boolean> {
       return false;
     }
     const style = getComputedStyle(element);
-    const ring = getComputedStyle(document.documentElement).getPropertyValue("--ring").trim();
+    const ring = style.getPropertyValue("--ring").trim();
     const candidates = [
       style.outlineStyle !== "none" && Number.parseFloat(style.outlineWidth) > 0 ? style.outlineColor : "",
       ...(style.boxShadow === "none"

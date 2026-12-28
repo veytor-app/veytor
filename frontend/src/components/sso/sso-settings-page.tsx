@@ -79,11 +79,11 @@ function EnterpriseNotice() {
     <section
       data-testid="sso-enterprise-notice"
       aria-labelledby="sso-enterprise-notice-title"
-      className="bg-card flex max-w-3xl items-start gap-3 rounded-md border p-4"
+      className="bg-card flex max-w-3xl items-start gap-3 shadow-card rounded-xl border p-5"
     >
       <Info size={18} strokeWidth={1.75} aria-hidden="true" className="text-muted-foreground mt-0.5 shrink-0" />
       <div className="flex flex-col gap-1">
-        <h2 id="sso-enterprise-notice-title" className="font-display text-card-foreground text-base font-semibold">
+        <h2 id="sso-enterprise-notice-title" className="font-display text-card-foreground text-xl font-bold">
           {t("settings.sso.enterprise.title")}
         </h2>
         <p className="text-muted-foreground text-sm">{t("settings.sso.enterprise.description")}</p>
@@ -130,10 +130,10 @@ function StatusCard({ stored, outcome }: { stored: SsoConfiguration | null; outc
       data-testid="sso-status"
       data-configured={stored !== null}
       aria-labelledby="sso-status-title"
-      className="bg-card flex flex-col gap-4 rounded-md border p-4"
+      className="bg-card flex flex-col gap-4 shadow-card rounded-xl border p-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="sso-status-title" className="font-display text-card-foreground text-base font-semibold">
+        <h2 id="sso-status-title" className="font-display text-card-foreground text-xl font-bold">
           {t("settings.sso.status.title")}
         </h2>
         {outcome ? (
@@ -174,7 +174,7 @@ function StatusCard({ stored, outcome }: { stored: SsoConfiguration | null; outc
           <dt className="text-muted-foreground text-xs">{t("settings.sso.status.updatedAt")}</dt>
           <dd className="text-card-foreground text-sm" data-testid="sso-updated-at">
             {stored ? (
-              <span className="font-mono text-xs tabular-nums" {...USER_CONTENT}>
+              <span className="text-xs tabular-nums" {...USER_CONTENT}>
                 {formatDateTime(stored.updated_at)}
               </span>
             ) : (
@@ -430,8 +430,8 @@ function SsoSettingsForm({
   const domainsError = errors.allowed_email_domains?.message;
 
   return (
-    <section aria-labelledby="sso-form-title" className="bg-card flex flex-col gap-4 rounded-md border p-4">
-      <h2 id="sso-form-title" className="font-display text-card-foreground text-base font-semibold">
+    <section aria-labelledby="sso-form-title" className="bg-card flex flex-col gap-4 shadow-card rounded-xl border p-5">
+      <h2 id="sso-form-title" className="font-display text-card-foreground text-xl font-bold">
         {t("settings.sso.form.title")}
       </h2>
       <form noValidate onSubmit={onSubmit} data-testid="sso-form" className="flex flex-col gap-4">

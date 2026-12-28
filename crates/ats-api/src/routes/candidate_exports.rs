@@ -10,6 +10,11 @@ use ats_core::privacy::audit::{Actor, TraceId};
 use ats_core::privacy::export::{self, Caller, Export, ExportError, ExportFor};
 use ats_core::privacy::registry::{CandidateRef, ExportContext, PrivacyError};
 use ats_core::repo;
+use ats_core::scheduling::booking::{
+    ConfirmationChannel, InvitationChannel, ReminderChannel, ReminderOffset,
+    ScheduledEventCancelReason, ScheduledEventStatus, SchedulingLinkCancelReason,
+    SchedulingLinkStatus,
+};
 use ats_core::storage::{ConfiguredStore, ObjectStore};
 use ats_core::tenancy::TenantTx;
 use axum::Extension;
@@ -32,6 +37,7 @@ use crate::auth::csrf::cross_site_read;
 use crate::auth::portal::{PortalContext, PortalSession};
 use crate::auth::scope::BusinessUnitScope;
 use crate::error::{ApiError, FieldError, ProblemDetails};
+use crate::renamed;
 use crate::request_id::RequestId;
 use crate::resume_matching_contract::{
     ExplanationItem, FitTierName, ParsedProfile, ResumeWarning, SenderAuthentication,
@@ -41,7 +47,9 @@ use crate::routes::auth::trace_id;
 use crate::routes::portal::PortalController;
 use crate::routes::screening_questions::ScreeningQuestionBody;
 use crate::routes::team::path_id;
-use crate::talent_pool_contract::DesiredPay;
+use uuid::Uuid;
+
+use crate::talent_pool_contract::{DesiredPay, RediscoverySuggestionStatus};
 
 /// The schema of the document assembled by the registered candidate data providers.
 #[derive(ToSchema)]
@@ -74,9 +82,60 @@ pub struct CandidateExport {
     pub fit_explanations: Vec<ExportFitExplanation>,
     pub talent_pool: ExportTalentPool,
     pub application_submissions: Vec<ExportSubmission>,
+    /// The scheduling links sent to the candidate, with their interviews.
+    pub interviews: Vec<ExportInterviewLink>,
     /// `complete`, or `partial` when `omitted` or `offers_status` says that something was left out.
     pub status: String,
     pub omitted: Vec<ExportOmission>,
+}
+
+/// One scheduling link and the interviews booked through it.
+#[derive(ToSchema)]
+pub struct ExportInterviewLink {
+    pub job_title: String,
+    /// Null after erasure.
+    #[schema(required = true)]
+    pub title: Option<String>,
+    pub duration_minutes: u16,
+    pub status: SchedulingLinkStatus,
+    #[schema(required = true)]
+    pub cancelled_by: Option<SchedulingLinkCancelReason>,
+    pub invitation_channel: InvitationChannel,
+    #[schema(format = "date-time")]
+    pub created_at: String,
+    pub events: Vec<ExportInterview>,
+}
+
+#[derive(ToSchema)]
+pub struct ExportInterview {
+    #[schema(format = "date-time")]
+    pub starts_at: String,
+    #[schema(format = "date-time")]
+    pub ends_at: String,
+    /// The zone the candidate chose.
+    #[schema(required = true)]
+    pub time_zone: Option<String>,
+    /// The interviewer's display name.
+    pub interviewer: String,
+    pub status: ScheduledEventStatus,
+    #[schema(required = true)]
+    pub cancelled_by: Option<ScheduledEventCancelReason>,
+    pub reminder_channel: ReminderChannel,
+    #[schema(required = true)]
+    pub confirmation_channel: Option<ConfirmationChannel>,
+    #[schema(format = "date-time")]
+    pub booked_at: String,
+    #[schema(required = true, format = "date-time")]
+    pub cancelled_at: Option<String>,
+    pub reminders_sent: Vec<ExportReminder>,
+}
+
+#[derive(ToSchema)]
+pub struct ExportReminder {
+    pub offset: ReminderOffset,
+    pub channel: ReminderChannel,
+    #[schema(required = true, format = "date-time")]
+    pub sent_at: Option<String>,
 }
 
 /// The candidate's job preferences, and whether they are in the talent pool.
@@ -87,6 +146,27 @@ pub struct ExportTalentPool {
     #[schema(required = true)]
     pub desired_pay: Option<DesiredPay>,
     pub desired_contract_types: Vec<String>,
+    /// The jobs that rediscovery suggested the candidate for.
+    pub rediscovery_suggestions: Vec<ExportRediscoverySuggestion>,
+}
+
+#[derive(ToSchema)]
+pub struct ExportRediscoverySuggestion {
+    #[schema(value_type = String, format = "uuid")]
+    pub job_id: Uuid,
+    /// Null in the candidate's own export unless the job is open.
+    #[schema(required = true)]
+    pub job_title: Option<String>,
+    pub status: RediscoverySuggestionStatus,
+    pub rank: u32,
+    #[schema(format = "date-time")]
+    pub created_at: String,
+    #[schema(required = true, format = "date-time")]
+    pub decided_at: Option<String>,
+    /// Why the candidate was suggested, with no recruiter text and no distance. Null once the
+    /// consent it was made under ended.
+    #[schema(required = true)]
+    pub justification: Option<Value>,
 }
 
 #[derive(ToSchema)]
@@ -612,6 +692,11 @@ pub(crate) fn export_context<'a>(
     }
 }
 
+/// The header that names the portal session the candidate saw when asking for the export.
+pub(crate) const SESSION_REFERENCE_HEADER: &str = "veytor-portal-session-reference";
+/// The name of [`SESSION_REFERENCE_HEADER`] in 1.0.0, accepted until 2.0.
+pub(crate) const OLD_SESSION_REFERENCE_HEADER: &str = "talvoro-portal-session-reference";
+
 /// Download the signed-in candidate's own data as JSON.
 ///
 /// The document is streamed: when the session ends or the candidate is erased on the way, the
@@ -621,7 +706,7 @@ pub(crate) fn export_context<'a>(
     path = "/v1/portal/export",
     tag = "portal",
     operation_id = "downloadPortalExport",
-    params(("Talvoro-Portal-Session-Reference" = String, Header, description = "Reference from the displayed portal overview.")),
+    params(("Veytor-Portal-Session-Reference" = String, Header, description = "Reference from the displayed portal overview.")),
     responses(
         (status = 200, description = "The JSON candidate export.", body = CandidateExport,
             headers(("Content-Disposition" = String, description = "An attachment."), ("Cache-Control" = String, description = "private, no-store"))),
@@ -647,9 +732,12 @@ pub async fn portal_export(
     ctx.require_link_session()?;
     let mut tx = ctx.tenant_tx(PortalAccess::Write).await?;
     ctx.check_session_reference(
-        headers
-            .get("Talvoro-Portal-Session-Reference")
-            .and_then(|value| value.to_str().ok()),
+        renamed::header(
+            &headers,
+            SESSION_REFERENCE_HEADER,
+            OLD_SESSION_REFERENCE_HEADER,
+        )
+        .and_then(|value| std::str::from_utf8(value).ok()),
     )?;
     let actor = Actor::Candidate(ctx.principal.candidate_id);
     let audience = ExportAudience::Candidate(ctx.principal.clone());

@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { CircleAlert } from "lucide-react";
@@ -13,8 +15,9 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { isApiError } from "@/lib/api-client";
+import { isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
 import { type BusinessUnit, CONFLICT_TYPE, setBusinessUnitArchived } from "@/lib/business-units";
+import { onlineWrites, writeFailureKey } from "@/lib/not-sent";
 
 export type ArchiveRequest = { unit: BusinessUnit; archive: boolean };
 
@@ -34,8 +37,9 @@ function ArchiveDialogContent({ request, onClose }: { request: ArchiveRequest; o
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { unit, archive } = request;
+  const [write] = useState(() => onlineWrites(isWriteOutcomeUnknown));
   const mutation = useMutation({
-    mutationFn: () => setBusinessUnitArchived(queryClient, unit.id, archive),
+    mutationFn: () => write(() => setBusinessUnitArchived(queryClient, unit.id, archive)),
     onSuccess: onClose,
   });
   const copy = archive
@@ -56,7 +60,7 @@ function ArchiveDialogContent({ request, onClose }: { request: ArchiveRequest; o
   const error = mutation.isError
     ? isApiError(mutation.error) && mutation.error.type === CONFLICT_TYPE
       ? copy.conflict
-      : t("settings.businessUnits.errors.failed")
+      : t(writeFailureKey(mutation.error, "settings.businessUnits.errors.failed" as const))
     : null;
 
   return (

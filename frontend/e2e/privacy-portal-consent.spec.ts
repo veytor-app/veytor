@@ -424,7 +424,7 @@ test.describe("Privacy portal consent", () => {
     await signInToPortal(app, account);
 
     // The session ends while the page is open: the portal cookie is gone, as after it expired.
-    await page.context().clearCookies({ name: "__Host-talvoro_portal" });
+    await page.context().clearCookies({ name: "__Host-veytor_portal" });
     app.monitor.expectErrorResponse({ url: consentUrl, status: 401 });
     expect(await answerTo(page, "PUT", consentUrl, () => page.getByTestId("consent-grant-ai_scoring").click())).toBe(
       401,
@@ -461,7 +461,7 @@ test.describe("Privacy portal consent", () => {
     await expect(card.getByTestId("consent-withdraw-ai_scoring")).toHaveText(app.t("privacy.consents.withdraw"));
 
     // The session ends while the page is open: the portal cookie is gone, as after it expired.
-    await page.context().clearCookies({ name: "__Host-talvoro_portal" });
+    await page.context().clearCookies({ name: "__Host-veytor_portal" });
     app.monitor.expectErrorResponse({ url: consentUrl, status: 401 });
     const withdraw = page.waitForRequest((candidate) => candidate.url() === consentUrl);
     expect(await answerTo(page, "PUT", consentUrl, () => card.getByTestId("consent-withdraw-ai_scoring").click())).toBe(

@@ -22,6 +22,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
 import { countriesQueryOptions } from "@/lib/business-units";
@@ -40,6 +41,7 @@ import {
   WORKPLACE_TYPES,
 } from "@/lib/jobs/api";
 import { CURRENCY_CODES, subdivisionsOf } from "@/lib/jobs/reference-data";
+import { subdivisionOptions, useSubdivisionNames } from "@/lib/jobs/subdivision-names";
 import { MAX_CRITERIA, normalizeWeights, parseWeight, WEIGHT_TOTAL, weightTotal } from "@/lib/jobs/weights";
 import { fieldErrorKey } from "@/lib/server-errors";
 import { cn } from "@/lib/utils";
@@ -373,7 +375,9 @@ function LocationSection() {
   const { errors, isSubmitted } = formState;
   const countries = useQuery(countriesQueryOptions());
   const country = useWatch({ control, name: "location_country_code" });
-  const subdivisions = subdivisionsOf(country);
+  const codes = subdivisionsOf(country);
+  const names = useSubdivisionNames(codes.length > 0 ? [country] : []);
+  const subdivisions = subdivisionOptions(codes, i18n.language, names.nameOf);
   const collator = new Intl.Collator(i18n.language);
   const sortedCountries = (countries.data ?? [])
     .map((option) => ({ code: option.code, name: countryName(option.code) ?? option.code }))
@@ -435,28 +439,36 @@ function LocationSection() {
             <Controller
               control={control}
               name="location_subdivision_code"
-              render={({ field }) => (
-                <Select
-                  value={field.value === "" ? NONE : field.value}
-                  onValueChange={(value) => field.onChange(value === NONE ? "" : value)}
-                >
-                  <SelectTrigger {...props} ref={field.ref} className="w-full" data-testid="field-job-subdivision">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent position="popper" className="max-h-72" data-testid="job-subdivision-options">
-                    <SelectItem value={NONE} data-testid="job-subdivision-option-none">
-                      {t("jobs.editor.fields.subdivisionNone")}
-                    </SelectItem>
-                    {subdivisions.map((code) => (
-                      <SelectItem key={code} value={code} data-testid={`job-subdivision-option-${code}`}>
-                        <span className="font-mono" {...USER_CONTENT}>
-                          {code}
-                        </span>
+              render={({ field }) =>
+                names.pending ? (
+                  <Skeleton className="h-11 w-full" />
+                ) : (
+                  <Select
+                    value={field.value === "" ? NONE : field.value}
+                    onValueChange={(value) => field.onChange(value === NONE ? "" : value)}
+                  >
+                    <SelectTrigger {...props} ref={field.ref} className="w-full" data-testid="field-job-subdivision">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent position="popper" className="max-h-72" data-testid="job-subdivision-options">
+                      <SelectItem value={NONE} data-testid="job-subdivision-option-none">
+                        {t("jobs.editor.fields.subdivisionNone")}
                       </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
+                      {subdivisions.map(({ code, name, ambiguous }) => (
+                        <SelectItem key={code} value={code} data-testid={`job-subdivision-option-${code}`}>
+                          {/* Reference data, not app copy: the browser and the string audit leave it. */}
+                          <span {...USER_CONTENT}>{name}</span>
+                          {ambiguous ? (
+                            <span className="text-muted-foreground font-mono text-xs" {...USER_CONTENT}>
+                              {code}
+                            </span>
+                          ) : null}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )
+              }
             />
           )}
         </FieldShell>
@@ -517,7 +529,7 @@ function SalarySection() {
               data-testid="field-job-salary-min"
               inputMode="decimal"
               autoComplete="off"
-              className="font-mono tabular-nums"
+              className="tabular-nums"
               {...register("salary_min")}
             />
           )}
@@ -534,7 +546,7 @@ function SalarySection() {
               data-testid="field-job-salary-max"
               inputMode="decimal"
               autoComplete="off"
-              className="font-mono tabular-nums"
+              className="tabular-nums"
               {...register("salary_max")}
             />
           )}
@@ -685,7 +697,7 @@ function OpeningsSection() {
                   <Input
                     {...props}
                     type="date"
-                    className="font-mono tabular-nums sm:w-56"
+                    className="tabular-nums sm:w-56"
                     data-testid={`field-job-opening-${index}-date`}
                     {...register(`openings.${index}.target_start_date`)}
                   />
@@ -787,7 +799,7 @@ function CriteriaSection() {
                       {...props}
                       inputMode="numeric"
                       autoComplete="off"
-                      className="font-mono tabular-nums"
+                      className="tabular-nums"
                       data-testid={`field-job-criterion-${index}-weight`}
                       {...register(`criteria.${index}.weight`)}
                     />
@@ -837,7 +849,7 @@ function CriteriaSection() {
           <p className="text-sm" data-testid="job-criteria-total-row">
             <span className="text-muted-foreground">{t("jobs.editor.criteria.total")}</span>{" "}
             <span
-              className={cn("font-mono font-medium tabular-nums", balanced ? "text-foreground" : "text-destructive")}
+              className={cn("font-medium tabular-nums", balanced ? "text-foreground" : "text-destructive")}
               data-testid="job-criteria-total"
               data-balanced={balanced}
               aria-live="polite"
@@ -1098,7 +1110,7 @@ function RemoveButton({ label, testId, onClick }: { label: string; testId: strin
       type="button"
       variant="ghost"
       size="icon"
-      className="size-9 shrink-0"
+      className="size-11 shrink-0"
       aria-label={label}
       title={label}
       onClick={onClick}

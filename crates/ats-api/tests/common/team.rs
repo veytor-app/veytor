@@ -237,6 +237,7 @@ pub struct HoldingSender {
     received: Mutex<Vec<Received>>,
     holds: Mutex<std::collections::VecDeque<Hold>>,
     failing: std::sync::atomic::AtomicBool,
+    arrived: tokio::sync::Notify,
 }
 
 impl HoldingSender {
@@ -255,6 +256,20 @@ impl HoldingSender {
         HeldSend {
             held: Some(held_rx),
             release: release_tx,
+        }
+    }
+
+    /// Returns once a send with this subject was received: a signal, never a sleep.
+    pub async fn wait_for(&self, subject: &str) {
+        loop {
+            let arrived = self.arrived.notified();
+            tokio::pin!(arrived);
+            // Registers interest before checking, so a send in between still wakes us.
+            arrived.as_mut().enable();
+            if self.received().iter().any(|mail| mail.subject == subject) {
+                return;
+            }
+            arrived.await;
         }
     }
 
@@ -279,6 +294,7 @@ impl EmailSender for HoldingSender {
                 text: email.text_body().to_owned(),
                 idempotency_key: email.idempotency_key().as_str().to_owned(),
             });
+            self.arrived.notify_waiters();
             let hold = self.holds.lock().unwrap().pop_front();
             if let Some(hold) = hold {
                 let _ = hold.held.send(());

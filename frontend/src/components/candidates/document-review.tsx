@@ -18,8 +18,10 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { isWriteOutcomeUnknown } from "@/lib/api-client";
 import { CANDIDATES_QUERY_KEY } from "@/lib/candidates";
 import type { CandidateDocument } from "@/lib/fast-apply";
+import { onlineWrites } from "@/lib/not-sent";
 import { pipelineKey } from "@/lib/pipeline/api";
 import { resumeKey, reviewDocumentMutation, reviewErrorKey } from "@/lib/resume-matching";
 
@@ -55,8 +57,9 @@ export function DocumentReview({
       client.invalidateQueries({ queryKey: resumeKey(unit, candidate) }),
       client.invalidateQueries({ queryKey: [...CANDIDATES_QUERY_KEY, unit] }),
     ]);
+  const [write] = useState(() => onlineWrites(isWriteOutcomeUnknown));
   const review = useMutation({
-    ...reviewDocumentMutation(unit, candidate, document.id),
+    ...reviewDocumentMutation(unit, candidate, document.id, write),
     onSuccess: onDecided,
     onError: (error) => {
       if (reviewErrorKey(error) === "candidates.documentReview.alreadyReviewed") onAlreadyDecided();

@@ -69,14 +69,22 @@ WHERE task_queue_name = $1 AND state IN ('pending', 'in_progress')
 /// The re-score children that cover an application of the run (ADR 0011 section 5). One that
 /// never started reads the settings of now, whatever save queued it. A started one counts only
 /// under the key of this run.
+///
+/// Each key of a started child is one probe of the unique index of the live keys, which holds one
+/// row for it. The range and the order are what make stale statistics harmless: with an equality,
+/// PostgreSQL may walk the live tasks of the queue instead, once for the whole page.
 const LIVE_RESCORES: &str = "\
 SELECT split_part(concurrency_key, ':', 1) FROM underway.task
 WHERE (CASE WHEN state = 'pending' AND last_attempt_at IS NULL
          THEN task_queue_name || ':' || split_part(concurrency_key, ':', 1) END)
   = ANY(ARRAY(SELECT $1 || ':' || application FROM unnest($2::uuid[]) AS application))
 UNION ALL
-SELECT split_part(concurrency_key, ':', 1) FROM underway.task
-WHERE task_queue_name = $1 AND state IN ('pending', 'in_progress') AND concurrency_key = ANY($3)";
+SELECT started.application FROM unnest($3::text[]) AS wanted(key)
+CROSS JOIN LATERAL (
+  SELECT split_part(concurrency_key, ':', 1) AS application FROM underway.task
+  WHERE task_queue_name = $1 AND state IN ('pending', 'in_progress')
+    AND concurrency_key >= wanted.key AND concurrency_key <= wanted.key
+  ORDER BY concurrency_key LIMIT 1) AS started";
 
 /// `reconcile_rescore_runs`: asks again for the fan-out of a run that stopped short, and for a
 /// recovery pass of each due run. A live task of the run absorbs either.
@@ -666,13 +674,17 @@ mod tests {
         OtherQueueOnly,
     }
 
-    async fn seed_waiting(pool: &PgPool, queue: &str, applications: &[Uuid]) {
+    /// Seeds one child per application: never started, or `started` once and waiting for a retry.
+    async fn seed_children(pool: &PgPool, applications: &[Uuid], started: bool) {
         sqlx::query(
-            "INSERT INTO underway.task (id, task_queue_name, input, concurrency_key)
-             SELECT gen_random_uuid(), $1, '{}', a::text || ':1:0' FROM unnest($2::uuid[]) AS a",
+            "INSERT INTO underway.task (id, task_queue_name, input, concurrency_key,
+                 last_attempt_at)
+             SELECT gen_random_uuid(), $1, '{}', a::text || ':1:0', CASE WHEN $3 THEN now() END
+             FROM unnest($2::uuid[]) AS a",
         )
-        .bind(queue)
+        .bind(QUEUE)
         .bind(applications)
+        .bind(started)
         .execute(pool)
         .await
         .expect("waiting tasks");
@@ -685,61 +697,75 @@ mod tests {
             .expect("statistics");
     }
 
+    const PAGE: usize = 500;
+
+    /// The sizes of the queue and what its statistics were taken from.
+    const CASES: [(Statistics, usize); 5] = [
+        (Statistics::EmptyTable, 20_000),
+        (Statistics::Fresh, 20_000),
+        (Statistics::NeverTaken, 2_500),
+        (Statistics::OtherQueueOnly, 2_500),
+        (Statistics::OtherQueueOnly, 20_000),
+    ];
+
+    /// A queue of `waiting` children, and a page of applications of which every other one has
+    /// a child there.
+    async fn queue_and_page(
+        statistics: Statistics,
+        waiting: usize,
+        started: bool,
+    ) -> (TestDatabase, PgPool, Vec<Uuid>) {
+        let database = TestDatabase::create().await;
+        let pool = db::connect(&database.settings()).await.expect("a pool");
+        db::migrate(&pool).await.expect("the schema");
+        sqlx::raw_sql(
+            "ALTER TABLE underway.task SET (autovacuum_enabled = false);
+             INSERT INTO underway.task_queue (name)
+             VALUES ('fit.rescore_application'), ('other');",
+        )
+        .execute(&pool)
+        .await
+        .expect("the queues");
+        let queued: Vec<Uuid> = (0..waiting).map(|_| Uuid::new_v4()).collect();
+        match statistics {
+            Statistics::NeverTaken => seed_children(&pool, &queued, started).await,
+            Statistics::EmptyTable => {
+                analyze(&pool).await;
+                seed_children(&pool, &queued, started).await;
+            }
+            Statistics::Fresh => {
+                seed_children(&pool, &queued, started).await;
+                analyze(&pool).await;
+            }
+            Statistics::OtherQueueOnly => {
+                // Without a key, as most queues write their tasks.
+                sqlx::query(
+                    "INSERT INTO underway.task (id, task_queue_name, input)
+                     SELECT gen_random_uuid(), 'other', '{}' FROM generate_series(1, 30)",
+                )
+                .execute(&pool)
+                .await
+                .expect("another queue");
+                analyze(&pool).await;
+                seed_children(&pool, &queued, started).await;
+            }
+        }
+        let page = (0..PAGE)
+            .map(|n| {
+                if n % 2 == 0 {
+                    queued[n]
+                } else {
+                    Uuid::new_v4()
+                }
+            })
+            .collect();
+        (database, pool, page)
+    }
+
     #[tokio::test]
     async fn the_waiting_rescore_children_are_found_without_reading_the_queue() {
-        const PAGE: usize = 500;
-        for (statistics, waiting) in [
-            (Statistics::EmptyTable, 20_000),
-            (Statistics::Fresh, 20_000),
-            (Statistics::NeverTaken, 2_500),
-            (Statistics::OtherQueueOnly, 2_500),
-            (Statistics::OtherQueueOnly, 20_000),
-        ] {
-            let database = TestDatabase::create().await;
-            let pool = db::connect(&database.settings()).await.expect("a pool");
-            db::migrate(&pool).await.expect("the schema");
-            sqlx::raw_sql(
-                "ALTER TABLE underway.task SET (autovacuum_enabled = false);
-                 INSERT INTO underway.task_queue (name)
-                 VALUES ('fit.rescore_application'), ('other');",
-            )
-            .execute(&pool)
-            .await
-            .expect("the queues");
-            let queued: Vec<Uuid> = (0..waiting).map(|_| Uuid::new_v4()).collect();
-            match statistics {
-                Statistics::NeverTaken => seed_waiting(&pool, QUEUE, &queued).await,
-                Statistics::EmptyTable => {
-                    analyze(&pool).await;
-                    seed_waiting(&pool, QUEUE, &queued).await;
-                }
-                Statistics::Fresh => {
-                    seed_waiting(&pool, QUEUE, &queued).await;
-                    analyze(&pool).await;
-                }
-                Statistics::OtherQueueOnly => {
-                    // Without a key, as most queues write their tasks.
-                    sqlx::query(
-                        "INSERT INTO underway.task (id, task_queue_name, input)
-                         SELECT gen_random_uuid(), 'other', '{}' FROM generate_series(1, 30)",
-                    )
-                    .execute(&pool)
-                    .await
-                    .expect("another queue");
-                    analyze(&pool).await;
-                    seed_waiting(&pool, QUEUE, &queued).await;
-                }
-            }
-            // Every other application of the page has a waiting child.
-            let page: Vec<Uuid> = (0..PAGE)
-                .map(|n| {
-                    if n % 2 == 0 {
-                        queued[n]
-                    } else {
-                        Uuid::new_v4()
-                    }
-                })
-                .collect();
+        for (statistics, waiting) in CASES {
+            let (_database, pool, page) = queue_and_page(statistics, waiting, false).await;
             // The lookup of the waiting children. The one of the started children, after it,
             // has its own index.
             let (waiting_children, _) = LIVE_RESCORES.split_once("UNION ALL").expect("two parts");
@@ -768,6 +794,41 @@ mod tests {
                 read <= PAGE as i64,
                 "{state}: {read} rows and index entries read for {PAGE} applications"
             );
+        }
+    }
+
+    /// A pass looks up page after page on one connection, so PostgreSQL may keep one plan for
+    /// the statement after five runs.
+    #[tokio::test]
+    async fn the_started_rescore_children_are_found_without_reading_the_queue() {
+        for (statistics, waiting) in CASES {
+            let (_database, pool, page) = queue_and_page(statistics, waiting, true).await;
+            let keys: Vec<String> = page.iter().map(|one| format!("{one}:1:0")).collect();
+
+            let mut tx = pool.begin().await.expect("a transaction");
+            let mut before = 0;
+            for run in 1..=8 {
+                let found = sqlx::query(LIVE_RESCORES)
+                    .bind(QUEUE)
+                    .bind(&page)
+                    .bind(&keys)
+                    .fetch_all(&mut *tx)
+                    .await
+                    .expect("the lookup");
+                let total: i64 = sqlx::query_scalar(READ)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .expect("the reads");
+                let read = total - before;
+                before = total;
+
+                let state = format!("{statistics:?} statistics, {waiting} started, run {run}");
+                assert_eq!(found.len(), PAGE / 2, "{state}");
+                assert!(
+                    read <= PAGE as i64,
+                    "{state}: {read} rows and index entries read for {PAGE} applications"
+                );
+            }
         }
     }
 }

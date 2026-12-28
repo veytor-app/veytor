@@ -64,7 +64,7 @@ function UnitJobPage({ unit, jobId }: { unit: MeBusinessUnit; jobId: string }) {
         <BackLink />
         {job.fetchStatus === "paused" ? (
           // Offline, the read waits for the connection: a skeleton alone would not say why.
-          <p role="status" data-testid="job-offline" className="bg-card rounded-md border p-4 text-sm">
+          <p role="status" data-testid="job-offline" className="bg-card shadow-card rounded-xl border p-5 text-sm">
             {t("jobs.editor.offline")}
           </p>
         ) : (

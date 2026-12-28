@@ -92,7 +92,7 @@ export function PortalHome({
         <EmailOverview erasure={erasure} organizationSlug={organizationSlug} overview={me} readAt={readAt} />
       ) : (
         <div className="grid gap-4" data-testid="portal-phone-overview">
-          <h2 className="font-display text-lg font-semibold" {...USER_CONTENT}>
+          <h2 className="font-display text-xl font-bold" {...USER_CONTENT}>
             {me.controller.business_unit_name}
           </h2>
           <p className="text-sm">{t("privacy.phone.limits")}</p>
@@ -179,15 +179,15 @@ function EmailOverview({
   return (
     <>
       <ApplicationsToConfirm sessionKey={me.session_reference} organizationName={controller.organization_name}>
-        <h2 className="font-display text-lg font-semibold tracking-tight">{t("jobs.fastApply.toConfirm.title")}</h2>
+        <h2 className="font-display text-xl font-bold tracking-tight">{t("jobs.fastApply.toConfirm.title")}</h2>
       </ApplicationsToConfirm>
       <div className="grid gap-4 sm:grid-cols-2">
         <section
           aria-labelledby="privacy-candidate-title"
           data-testid="privacy-candidate"
-          className="bg-card text-card-foreground flex flex-col gap-3 rounded-md border p-5"
+          className="bg-card text-card-foreground flex flex-col gap-3 shadow-card rounded-xl border p-5"
         >
-          <h2 id="privacy-candidate-title" className="font-display text-base font-semibold tracking-tight">
+          <h2 id="privacy-candidate-title" className="font-display text-xl font-bold tracking-tight">
             {t("privacy.home.youTitle")}
           </h2>
           <dl className="grid gap-3">
@@ -202,9 +202,9 @@ function EmailOverview({
         <section
           aria-labelledby="privacy-controller-title"
           data-testid="privacy-controller"
-          className="bg-card text-card-foreground flex flex-col gap-3 rounded-md border p-5"
+          className="bg-card text-card-foreground flex flex-col gap-3 shadow-card rounded-xl border p-5"
         >
-          <h2 id="privacy-controller-title" className="font-display text-base font-semibold tracking-tight">
+          <h2 id="privacy-controller-title" className="font-display text-xl font-bold tracking-tight">
             {t("privacy.home.controllerTitle")}
           </h2>
           <dl className="grid gap-3">

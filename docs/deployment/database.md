@@ -360,9 +360,10 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS veytor_task_unstarted_key_idx
         THEN task_queue_name || ':' || split_part(concurrency_key, ':', 1) END) IS NOT NULL;
 ```
 
-Check that both indexes are valid before you upgrade. The migration skips an index of either name
-even if it is invalid, so drop an invalid one with `DROP INDEX CONCURRENTLY underway.<index name>`
-and create it again.
+Check that both indexes are valid before you upgrade. The migration refuses an invalid index of
+either name, which a concurrent build leaves when it fails or while it still runs: it stops before
+it changes anything and names the index. When no session is building it, drop it with
+`DROP INDEX CONCURRENTLY underway.<index name>`, create it again, and start the upgrade again.
 
 `underway.veytor_task_unstarted_key_idx` replaces `underway.veytor_task_unstarted_idx`. The
 migration drops the old index, which briefly blocks `underway.task`. Processes of the earlier

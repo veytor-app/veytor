@@ -48,7 +48,7 @@ pub struct ScreenedQuery {
 /// Canonical, without any number run, a comma decimal included (spec §6.2), and without single
 /// words for sex or age (spec §7.2). Empty when no letter and no digit is left: such a text has
 /// nothing to search.
-fn reduced(text: &str) -> String {
+pub(super) fn reduced(text: &str) -> String {
     let canonical = canonical_text(text);
     let numberless = without(&canonical, &number_runs(&canonical, true));
     let left = without_protected_terms(&numberless);

@@ -10,7 +10,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { hasOrgPermission, useMe } from "@/lib/access";
+import { isWriteOutcomeUnknown } from "@/lib/api-client";
 import { confirmationEmailsQueryOptions, updateConfirmationEmails } from "@/lib/fast-apply";
+import { onlineWrites, writeFailureKey } from "@/lib/not-sent";
 
 /** The organization's daily confirmation email ceiling and today's count (spec §5.12). */
 export function ConfirmationEmailsCard() {
@@ -26,8 +28,9 @@ function Ceiling({ organization, editable }: { organization: string; editable: b
   const options = confirmationEmailsQueryOptions(organization);
   const usage = useQuery(options);
   const [draft, setDraft] = useState<string>();
+  const [write] = useState(() => onlineWrites(isWriteOutcomeUnknown));
   const save = useMutation({
-    mutationFn: updateConfirmationEmails,
+    mutationFn: (ceiling: number) => write(() => updateConfirmationEmails(ceiling)),
     onSuccess: (data) => {
       client.setQueryData(options.queryKey, data);
       setDraft(undefined);
@@ -41,8 +44,8 @@ function Ceiling({ organization, editable }: { organization: string; editable: b
   }
 
   return (
-    <section className="bg-card grid gap-3 rounded-md border p-4" data-testid="confirmation-emails">
-      <h2 className="font-display text-base font-semibold">{t("jobs.fastApply.emails.title")}</h2>
+    <section className="bg-card grid gap-3 shadow-card rounded-xl border p-5" data-testid="confirmation-emails">
+      <h2 className="font-display text-xl font-bold">{t("jobs.fastApply.emails.title")}</h2>
       <p className="text-muted-foreground text-sm">{t("jobs.fastApply.emails.description")}</p>
       {usage.isPending && <QueryLoading testId="confirmation-emails-loading" label={t("jobs.fastApply.loading")} />}
       {usage.isError && (
@@ -93,7 +96,7 @@ function Ceiling({ organization, editable }: { organization: string; editable: b
           )}
           {save.isError && (
             <p role="alert" className="text-destructive text-sm" data-testid="confirmation-emails-save-error">
-              {t("jobs.fastApply.emails.saveFailed")}
+              {t(writeFailureKey(save.error, "jobs.fastApply.emails.saveFailed" as const))}
             </p>
           )}
         </>

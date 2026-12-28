@@ -300,7 +300,7 @@ async fn the_result_is_masked_as_rest_masks_it() {
         "tools/call",
         json!({ "name": SEARCH, "arguments": acme.arguments(search) }),
     );
-    let cookie = format!("__Host-talvoro_session={}", acme.session);
+    let cookie = format!("__Host-veytor_session={}", acme.session);
     let request = common::mcp::request(
         &[
             ("cookie", &cookie),

@@ -24,11 +24,13 @@ import {
   careerRevision,
   careerSettings,
   generateCareer,
+  isCareerWriteOutcomeUnknown,
   publishCareer,
   saveCareer,
   saveCareerSlug,
 } from "@/lib/career-site";
 import { jobsQueryOptions } from "@/lib/jobs/api";
+import { isNotSent, onlineWrites } from "@/lib/not-sent";
 import { bindToIdentity, getIdentityEpoch } from "@/lib/session";
 
 import { DocumentEditor } from "./editor";
@@ -105,25 +107,32 @@ function Builder({
   });
   const language = chosenLanguage ?? revision.data?.language ?? (i18n.language === "pt-BR" ? "pt-BR" : "en-US");
   const history = useQuery(careerHistory(unitId));
+  // One per kind: the unknown outcome of one kind of write says nothing about another that was never sent.
+  const [writes] = useState(() => ({
+    generate: onlineWrites(isCareerWriteOutcomeUnknown),
+    save: onlineWrites(isCareerWriteOutcomeUnknown),
+    publish: onlineWrites(isCareerWriteOutcomeUnknown),
+  }));
+  async function send(action: Action) {
+    if (action.epoch !== getIdentityEpoch()) return;
+    const sameIdentity = bindToIdentity();
+    if (action.kind === "generate")
+      return generateCareer(unitId, {
+        language: action.language,
+        prompt: action.prompt,
+        parent_revision_id: action.parent,
+      });
+    if (action.kind === "save")
+      return saveCareer(unitId, {
+        language: action.language,
+        document: action.document,
+        parent_revision_id: action.parent,
+      });
+    if (action.slug) await saveCareerSlug(unitId, action.slug);
+    return sameIdentity(() => publishCareer(unitId, action.target.id, action.target.expected));
+  }
   const mutation = useMutation({
-    mutationFn: async (action: Action) => {
-      if (action.epoch !== getIdentityEpoch()) return;
-      const sameIdentity = bindToIdentity();
-      if (action.kind === "generate")
-        return generateCareer(unitId, {
-          language: action.language,
-          prompt: action.prompt,
-          parent_revision_id: action.parent,
-        });
-      if (action.kind === "save")
-        return saveCareer(unitId, {
-          language: action.language,
-          document: action.document,
-          parent_revision_id: action.parent,
-        });
-      if (action.slug) await saveCareerSlug(unitId, action.slug);
-      return sameIdentity(() => publishCareer(unitId, action.target.id, action.target.expected));
-    },
+    mutationFn: (action: Action) => writes[action.kind](() => send(action)),
     onSuccess: async (_result, action) => {
       if (action.epoch !== getIdentityEpoch()) return;
       if (action.kind === "generate") setPrompt("");
@@ -135,7 +144,8 @@ function Builder({
     onError: async (error, action) => {
       if (action.epoch !== getIdentityEpoch()) return;
       const conflicted = isApiError(error) && error.type.endsWith(":career-site-conflict");
-      if (!conflicted && action.kind !== "publish") return;
+      // After a lost answer the history is read again, so a stored revision shows there.
+      if (!conflicted && action.kind !== "publish" && !isCareerWriteOutcomeUnknown(error)) return;
       if (conflicted) setTarget(null);
       await client.invalidateQueries({ queryKey: careerKey(unitId) });
       if (!conflicted || action.kind !== "publish") return;
@@ -150,7 +160,7 @@ function Builder({
   // The slug is saved on its own before the publish, and only that write answers with a plain conflict.
   const slugTaken =
     mutation.variables?.kind === "publish" && isApiError(mutation.error) && mutation.error.type.endsWith(":conflict");
-  const writeError = t(slugTaken ? "jobs.careerSite.slugTaken" : "jobs.careerSite.writeFailed");
+  const writeError = slugTaken ? t("jobs.careerSite.slugTaken") : t(failureKey(mutation.error));
   function submit(action: ActionInput) {
     setConflict(null);
     setNotice(false);
@@ -220,7 +230,7 @@ function Builder({
         </p>
       )}
       <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(260px,1fr)_minmax(0,2fr)]">
-        <div className="bg-card grid content-start gap-4 rounded-md border p-4">
+        <div className="bg-card grid content-start gap-4 shadow-card rounded-xl border p-5">
           <h2 className="font-display text-lg font-semibold">{t("jobs.careerSite.chat")}</h2>
           <ol className="grid max-h-72 gap-3 overflow-y-auto" data-testid="career-prompt-history">
             {revision.data?.prompt_history.map((entry, index) => (
@@ -285,7 +295,7 @@ function Builder({
             />
           )}
         </div>
-        <div id="career-preview" className="bg-card min-w-0 rounded-md border">
+        <div id="career-preview" className="bg-card min-w-0 shadow-card rounded-xl border">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b p-3">
             <h2 className="font-display font-semibold">{t("jobs.careerSite.preview")}</h2>
             <div className="flex gap-1">
@@ -358,7 +368,7 @@ function Builder({
           </div>
         </div>
       </div>
-      <section className="bg-card grid gap-3 rounded-md border p-4" data-testid="career-history">
+      <section className="bg-card grid gap-3 shadow-card rounded-xl border p-5" data-testid="career-history">
         <h2 className="font-display text-lg font-semibold">{t("jobs.careerSite.history")}</h2>
         {history.isError ? (
           <QueryError
@@ -456,6 +466,11 @@ function Builder({
       </Dialog>
     </div>
   );
+}
+
+function failureKey(error: unknown) {
+  if (isNotSent(error)) return "errors.notSent";
+  return isCareerWriteOutcomeUnknown(error) ? "jobs.careerSite.unconfirmed" : "jobs.careerSite.writeFailed";
 }
 
 function ManualEditor({

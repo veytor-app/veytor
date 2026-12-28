@@ -120,12 +120,20 @@ async fn a_link_arrives_by_its_message_id_and_opens_one_session_once() {
     assert!(message_id.ends_with("@ats.veytor.test"), "{message_id}");
     let token = link_token(&message.text, &open_path("acme"));
 
-    let opened = redeem(&app.router, &token).await;
+    let request = portal_request(
+        "POST",
+        "/v1/portal/sessions",
+        None,
+        Some(&json!({ "token": token })),
+        common::PEER,
+    );
+    let opened = common::send(&app.router, common::with_old_cookie(request, "portal")).await;
     assert_eq!(opened.status, 200, "{}", opened.text);
+    opened.assert_sets_and_clears_old("portal");
     let cookie = opened.portal_cookie();
     assert_eq!(
         opened.set_cookie(),
-        format!("__Host-talvoro_portal={cookie}; HttpOnly; Secure; SameSite=Lax; Path=/")
+        format!("__Host-veytor_portal={cookie}; HttpOnly; Secure; SameSite=Lax; Path=/")
     );
     let me = opened.json();
     assert_eq!(me["candidate"]["email"], email);
@@ -185,7 +193,7 @@ async fn a_link_arrives_by_its_message_id_and_opens_one_session_once() {
         .iter()
         .map(|value| value.to_str().unwrap())
         .collect();
-    assert_eq!(cleared.len(), 2, "{cleared:?}");
+    assert_eq!(cleared.len(), 4, "{cleared:?}");
     assert!(cleared.iter().all(|value| value.contains("Max-Age=0")));
     let gone = portal_call(&app.router, "GET", "/v1/portal/me", &cookie, None).await;
     common::team::assert_problem(&gone, 401, "unauthenticated");
@@ -933,7 +941,7 @@ async fn every_unsafe_portal_request_needs_the_public_origin() {
             .uri(uri)
             .header("content-type", "application/json");
         if let Some(cookie) = cookie {
-            builder = builder.header("cookie", format!("__Host-talvoro_portal={cookie}"));
+            builder = builder.header("cookie", format!("__Host-veytor_portal={cookie}"));
         }
         let request = builder
             .body(Body::from(body.unwrap_or(json!({})).to_string()))
@@ -1317,20 +1325,20 @@ async fn portal_and_staff_sessions_never_open_each_others_routes() {
                 // A staff session is not a portal session.
                 let response = common::send(
                     &app.router,
-                    request(&[("__Host-talvoro_session", &staff)], false),
+                    request(&[("__Host-veytor_session", &staff)], false),
                 )
                 .await;
                 common::team::assert_problem(&response, 401, "unauthenticated");
                 // A portal session opens it, but never with a Bearer key.
                 let response = common::send(
                     &app.router,
-                    request(&[("__Host-talvoro_portal", &portal)], false),
+                    request(&[("__Host-veytor_portal", &portal)], false),
                 )
                 .await;
                 assert_ne!(response.status, 401, "{what}: {}", response.text);
                 let response = common::send(
                     &app.router,
-                    request(&[("__Host-talvoro_portal", &portal)], true),
+                    request(&[("__Host-veytor_portal", &portal)], true),
                 )
                 .await;
                 common::team::assert_problem(&response, 401, "unauthenticated");
@@ -1339,7 +1347,7 @@ async fn portal_and_staff_sessions_never_open_each_others_routes() {
                 // The public portal routes refuse a Bearer key too (sign-out always succeeds).
                 let response = common::send(
                     &app.router,
-                    request(&[("__Host-talvoro_portal", &portal)], true),
+                    request(&[("__Host-veytor_portal", &portal)], true),
                 )
                 .await;
                 if method == "delete" {
@@ -1352,7 +1360,7 @@ async fn portal_and_staff_sessions_never_open_each_others_routes() {
                 // A portal session is not a staff session.
                 let response = common::send(
                     &app.router,
-                    request(&[("__Host-talvoro_portal", &portal)], false),
+                    request(&[("__Host-veytor_portal", &portal)], false),
                 )
                 .await;
                 assert_eq!(response.status, 401, "{what}: {}", response.text);

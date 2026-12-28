@@ -1,8 +1,9 @@
 import type { ParseKeys } from "i18next";
 
-import { isApiError } from "@/lib/api-client";
+import { isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
 import { CONFLICT_TYPE, FORBIDDEN_TYPE } from "@/lib/business-units";
 import type { i18n } from "@/lib/i18n";
+import { isNotSent, writeFailureKey } from "@/lib/not-sent";
 import { fieldErrorKey, serverErrorCodes } from "@/lib/server-errors";
 import { ENTERPRISE_FEATURE_TYPE } from "@/lib/team";
 
@@ -22,6 +23,9 @@ export function teamErrorKey(
   error: unknown,
   conflict: ConflictKey,
 ): ParseKeys {
+  if (isNotSent(error) || isWriteOutcomeUnknown(error)) {
+    return writeFailureKey(error, "settings.team.errors.failed" as const);
+  }
   if (!isApiError(error)) {
     return "settings.team.errors.failed";
   }

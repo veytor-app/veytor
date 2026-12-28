@@ -1,7 +1,7 @@
 /**
  * The candidate privacy portal's API calls (consent, privacy, and AI audit spec §7.3, §7.4, §9 S4).
  *
- * - The portal session is the `__Host-talvoro_portal` cookie, separate from the staff session. The
+ * - The portal session is the `__Host-veytor_portal` cookie, separate from the staff session. The
  *   portal uses a client of its own, which does not report errors to the staff session watcher
  *   (`watchSessionExpiry`): a portal `401` never ends a staff session open in the same browser.
  * - The magic link's token travels only in a request body (`link-token.ts`).
@@ -477,7 +477,7 @@ export function exportFileName(disposition: string | null): string | null {
 
 /**
  * `GET /v1/portal/export` with the session reference of the displayed overview in the
- * `Talvoro-Portal-Session-Reference` header (spec §7.5). Resolves with the document and the file
+ * `Veytor-Portal-Session-Reference` header (spec §7.5). Resolves with the document and the file
  * name the API's `Content-Disposition` gives it. The generic client keeps no response headers, so
  * this call reads that one from the response itself.
  */
@@ -497,7 +497,7 @@ export function fetchPortalExport(
   });
   return client
     .GET("/v1/portal/export", {
-      params: { header: { "Talvoro-Portal-Session-Reference": sessionReference } },
+      params: { header: { "Veytor-Portal-Session-Reference": sessionReference } },
       ...(signal ? { signal } : {}),
     })
     .then((data) => ({ data, fileName: exportFileName(disposition) ?? EXPORT_FALLBACK_FILE_NAME }));
@@ -589,6 +589,7 @@ const exportMembers = {
   offers_note: z.string().optional(),
   screenings: rows,
   application_submissions: rows,
+  interviews: rows,
   resume_parses: rows,
   inbound_email_receipts: rows,
   application_fit_evaluations: rows,
@@ -597,6 +598,7 @@ const exportMembers = {
     in_talent_pool: z.boolean(),
     desired_pay: z.record(z.string(), z.unknown()).nullable(),
     desired_contract_types: z.array(z.string()),
+    rediscovery_suggestions: rows,
   }),
   status: z.enum(["complete", "partial"]),
   omitted: rows,

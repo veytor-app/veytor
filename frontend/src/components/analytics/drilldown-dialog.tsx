@@ -159,7 +159,7 @@ export function DrilldownDialog({
         {total === undefined ? null : (
           <p className="text-sm" aria-live="polite">
             {t("analytics.total")}{" "}
-            <span {...USER_CONTENT} data-testid="analytics-drilldown-total" className="font-mono tabular-nums">
+            <span {...USER_CONTENT} data-testid="analytics-drilldown-total" className="tabular-nums">
               {formatCount(i18n.language, total)}
             </span>
           </p>

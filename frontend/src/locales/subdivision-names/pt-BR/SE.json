@@ -1,0 +1,29 @@
+{
+  "source": "https://github.com/unicode-org/cldr/tree/release-49-1/common/subdivisions",
+  "version": "Unicode CLDR 49.1",
+  "license": "Unicode-3.0 (https://www.unicode.org/license.txt)",
+  "copyright": "Copyright © 1991-2026 Unicode, Inc.",
+  "names": {
+    "SE-AB": "condado de Estocolmo",
+    "SE-AC": "Västerbotten",
+    "SE-BD": "Norrbotten",
+    "SE-C": "condado da Uppsala",
+    "SE-D": "condado da Södermanland",
+    "SE-E": "condado da Östergötland",
+    "SE-F": "condado da Jönköping",
+    "SE-G": "Kronoberg",
+    "SE-H": "condado da Kalmar",
+    "SE-I": "Gotland",
+    "SE-K": "Blekinge",
+    "SE-M": "Escânia",
+    "SE-N": "condado da Halland",
+    "SE-O": "condado da Västra Götaland",
+    "SE-S": "condado da Värmland",
+    "SE-T": "Örebro",
+    "SE-U": "Västmanland",
+    "SE-W": "Dalarna",
+    "SE-X": "Gävleborg",
+    "SE-Y": "Västernorrland",
+    "SE-Z": "condado da Jämtland"
+  }
+}

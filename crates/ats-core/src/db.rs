@@ -41,6 +41,17 @@ pub enum DbError {
          the update"
     )]
     NewerDatabase { version: i64 },
+    /// A job queue index exists and is not valid, so no lookup uses it. It is not dropped or
+    /// rebuilt here: another session may still be building it.
+    #[error(
+        "the job queue index underway.{name} is not valid: its build failed or has not finished. \
+         When no session is building it, run `DROP INDEX CONCURRENTLY underway.{name};`, then \
+         `CREATE INDEX CONCURRENTLY {definition};`, and start the upgrade again"
+    )]
+    InvalidQueueIndex {
+        name: &'static str,
+        definition: &'static str,
+    },
     /// A statement passed the transaction budget a portal transaction set (SQLSTATE `57014`).
     /// The transaction is rolled back and wrote nothing; the request may be retried.
     #[error("the transaction budget was exceeded")]
@@ -188,18 +199,62 @@ pub async fn first_unknown_applied_version(pool: &PgPool) -> Result<Option<i64>,
     .await?)
 }
 
+/// The job queue index of the live tasks, and its definition.
+macro_rules! live_index_name {
+    () => {
+        "veytor_task_live_idx"
+    };
+}
+macro_rules! live_index {
+    () => {
+        concat!(
+            live_index_name!(),
+            " ON underway.task (task_queue_name, priority DESC, created_at, id) \
+             WHERE state IN ('pending', 'in_progress')"
+        )
+    };
+}
+
+/// The job queue index of the never started tasks, and its definition.
+macro_rules! unstarted_index_name {
+    () => {
+        "veytor_task_unstarted_key_idx"
+    };
+}
+macro_rules! unstarted_index {
+    () => {
+        concat!(
+            unstarted_index_name!(),
+            " ON underway.task ((CASE WHEN state = 'pending' AND last_attempt_at IS NULL \
+             THEN task_queue_name || ':' || split_part(concurrency_key, ':', 1) END)) \
+             WHERE (CASE WHEN state = 'pending' AND last_attempt_at IS NULL \
+             THEN task_queue_name || ':' || split_part(concurrency_key, ':', 1) END) IS NOT NULL"
+        )
+    };
+}
+
+/// Each job queue index by name, with its definition.
+const QUEUE_INDEXES: [(&str, &str); 2] = [
+    (live_index_name!(), live_index!()),
+    (unstarted_index_name!(), unstarted_index!()),
+];
+
 /// Underway keeps finished tasks for their time to live (14 days), and none of its indexes leads
 /// with the state. This one keeps the queue's reads to the live tasks, in the order of the dequeue.
 /// The stage-entry producer reads it too, to reach the task it has just inserted. Created here,
 /// after Underway's migrations, because `migrations/` runs before Underway creates its table. The
 /// guard spares a later startup the table lock.
-const QUEUE_INDEX: &str = "DO $$ BEGIN
-       IF to_regclass('underway.veytor_task_live_idx') IS NULL THEN
-         CREATE INDEX veytor_task_live_idx
-           ON underway.task (task_queue_name, priority DESC, created_at, id)
-           WHERE state IN ('pending', 'in_progress');
+const QUEUE_INDEX: &str = concat!(
+    "DO $$ BEGIN
+       IF to_regclass('underway.",
+    live_index_name!(),
+    "') IS NULL THEN
+         CREATE INDEX ",
+    live_index!(),
+    ";
        END IF;
-     END $$;";
+     END $$;"
+);
 
 /// A re-score fan-out writes no child for an application whose child was never started (ADR 0011
 /// section 5). This finds that child by one key of its queue and the first part of its concurrency
@@ -207,19 +262,43 @@ const QUEUE_INDEX: &str = "DO $$ BEGIN
 ///
 /// The state is part of the key, and a lookup compares the key alone. It then implies the predicate
 /// of no other partial index, so stale statistics cannot make PostgreSQL walk the waiting tasks of
-/// a queue for each application. It replaces `veytor_task_unstarted_idx`, dropped once it exists.
-const UNSTARTED_INDEX: &str = "DO $$ BEGIN
-       IF to_regclass('underway.veytor_task_unstarted_key_idx') IS NULL THEN
-         CREATE INDEX veytor_task_unstarted_key_idx
-           ON underway.task ((CASE WHEN state = 'pending' AND last_attempt_at IS NULL
-                 THEN task_queue_name || ':' || split_part(concurrency_key, ':', 1) END))
-           WHERE (CASE WHEN state = 'pending' AND last_attempt_at IS NULL
-                 THEN task_queue_name || ':' || split_part(concurrency_key, ':', 1) END) IS NOT NULL;
+/// a queue for each application. It replaces `veytor_task_unstarted_idx`, dropped once it is valid.
+const UNSTARTED_INDEX: &str = concat!(
+    "DO $$ BEGIN
+       IF to_regclass('underway.",
+    unstarted_index_name!(),
+    "') IS NULL THEN
+         CREATE INDEX ",
+    unstarted_index!(),
+    ";
        END IF;
-       IF to_regclass('underway.veytor_task_unstarted_idx') IS NOT NULL THEN
+       IF to_regclass('underway.veytor_task_unstarted_idx') IS NOT NULL
+          AND (SELECT indisvalid FROM pg_index
+               WHERE indexrelid = to_regclass('underway.",
+    unstarted_index_name!(),
+    "')) THEN
          DROP INDEX underway.veytor_task_unstarted_idx;
        END IF;
-     END $$;";
+     END $$;"
+);
+
+/// Refuses a job queue index that is not valid. [`QUEUE_INDEXES`] are created only when absent,
+/// so an invalid one would stay, and the index it replaces would go.
+async fn refuse_invalid_queue_index(conn: &mut sqlx::PgConnection) -> Result<(), DbError> {
+    for (name, definition) in QUEUE_INDEXES {
+        let invalid: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM pg_index
+             WHERE indexrelid = to_regclass('underway.' || $1) AND NOT indisvalid)",
+        )
+        .bind(name)
+        .fetch_one(&mut *conn)
+        .await?;
+        if invalid {
+            return Err(DbError::InvalidQueueIndex { name, definition });
+        }
+    }
+    Ok(())
+}
 
 /// Applies pending migrations: first `migrations/`, then the Underway job queue's migrations
 /// (schema `underway`).
@@ -240,6 +319,7 @@ async fn migrate_locked(conn: &mut sqlx::PgConnection) -> Result<MigrationReport
     // Advisory locks are re-entrant per session: `run_direct` takes and releases the same lock
     // again, and the outer hold keeps the before/after snapshot consistent.
     conn.lock().await?;
+    refuse_invalid_queue_index(conn).await?;
     conn.ensure_migrations_table().await?;
     let before = applied_set(conn).await?;
     MIGRATOR.run_direct(conn).await?;

@@ -10,6 +10,8 @@ import type { Locator, Page, Route } from "@playwright/test";
 import { STORAGE_KEYS } from "../src/lib/preferences";
 import { type AppDriver, expect, test } from "./support/app-test";
 import { createActiveUnit, createOpenJob } from "./support/career-journey";
+import { loseAnswer } from "./support/lost-answer";
+import { overviewRequests } from "./support/overview";
 import { OwnerApi } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 
@@ -99,6 +101,14 @@ async function confirmArchive(app: AppDriver, row: Locator, archive: boolean, ca
     }),
   );
   const url = calls.add(`v1/business-units/${id}/${archive ? "archive" : "unarchive"}`);
+  app.monitor.expectFailedRequest(url);
+  await loseAnswer(page, {
+    url: url,
+    method: "POST",
+    act: () => page.getByTestId("business-unit-archive-confirm").click(),
+    message: page.getByTestId("business-unit-archive-error"),
+    text: app.t("errors.unconfirmed"),
+  });
   const answer = page.waitForResponse((response) => response.url() === url && response.request().method() === "POST");
   await page.getByTestId("business-unit-archive-confirm").click();
   expect((await answer).status()).toBe(200);
@@ -279,7 +289,7 @@ test.describe("Business units", () => {
     );
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("business-unit-menu")).toBeHidden();
-    await app.expectGlobalCriteria("nav.overview", { apiRequests: calls.list });
+    await app.expectGlobalCriteria("nav.overview", { apiRequests: [...calls.list, ...overviewRequests(app.monitor)] });
     await screenshot(page, `overview-br-unit-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
 
     await switchTo(app, usId);
@@ -290,11 +300,11 @@ test.describe("Business units", () => {
     // AC 1: the active unit is kept for this user in `localStorage`, across a reload.
     const userId = await page.evaluate(() =>
       Object.keys(localStorage)
-        .find((key) => key.startsWith("talvoro.activeBusinessUnit."))
-        ?.replace("talvoro.activeBusinessUnit.", ""),
+        .find((key) => key.startsWith("veytor.activeBusinessUnit."))
+        ?.replace("veytor.activeBusinessUnit.", ""),
     );
     expect(userId).toMatch(/^[0-9a-f-]{36}$/);
-    expect(await page.evaluate((key) => localStorage.getItem(key), `talvoro.activeBusinessUnit.${userId}`)).toBe(usId);
+    expect(await page.evaluate((key) => localStorage.getItem(key), `veytor.activeBusinessUnit.${userId}`)).toBe(usId);
     await page.reload();
     await expectActiveUnit(app, { name: usName, country: "US", currency: "USD", distance: "mi" });
 
@@ -308,7 +318,9 @@ test.describe("Business units", () => {
     await expect(page.getByTestId(`business-unit-option-${usId}`)).toHaveCount(0);
     await page.keyboard.press("Escape");
     await confirmArchive(app, usRow, false, calls);
-    await app.expectGlobalCriteria("nav.settingsBusinessUnits", { apiRequests: calls.list });
+    await app.expectGlobalCriteria("nav.settingsBusinessUnits", {
+      apiRequests: [...calls.list, ...overviewRequests(app.monitor)],
+    });
 
     // Leave the organization as it was: both units archived.
     await confirmArchive(app, usRow, true, calls);

@@ -1285,7 +1285,7 @@ async fn check_access_window(window: std::time::Duration, short: bool) {
             let mut request = common::session_request("GET", &board_url, Some(&token), None);
             request
                 .headers_mut()
-                .insert("x-talvoro-background", "1".parse().unwrap());
+                .insert("x-veytor-background", "1".parse().unwrap());
             assert_eq!(common::send(&board.app.router, request).await.status, 200);
             board.app.clock.advance(
                 ats_core::auth::SessionSettings::DEFAULT_IDLE_TIMEOUT - Duration::from_secs(120),
@@ -1539,12 +1539,15 @@ async fn live_board_counts_open_bodies_and_returns_retry_after_on_the_sixth() {
 async fn live_board_background_marker_only_suppresses_idle_extension_on_get() {
     use ats_core::auth::SessionSettings;
     use std::time::Duration;
+    const NEW: Option<&str> = Some("x-veytor-background");
+    const OLD: Option<&str> = Some("x-talvoro-background");
     for (method, background, survives, members) in [
-        ("GET", true, false, false),
-        ("GET", true, false, true),
-        ("GET", false, true, true),
-        ("GET", false, true, false),
-        ("POST", true, true, false),
+        ("GET", NEW, false, false),
+        ("GET", NEW, false, true),
+        ("GET", OLD, false, false),
+        ("GET", None, true, true),
+        ("GET", None, true, false),
+        ("POST", NEW, true, false),
     ] {
         let board = Board::new().await;
         board.app.clock.advance(Duration::from_secs(120));
@@ -1570,10 +1573,8 @@ async fn live_board_background_marker_only_suppresses_idle_extension_on_get() {
                 None,
             )
         };
-        if background {
-            request
-                .headers_mut()
-                .insert("x-talvoro-background", "1".parse().unwrap());
+        if let Some(name) = background {
+            request.headers_mut().insert(name, "1".parse().unwrap());
         }
         let response = common::send(&board.app.router, request).await;
         assert!(response.status.is_success(), "{}", response.text);
@@ -1585,7 +1586,7 @@ async fn live_board_background_marker_only_suppresses_idle_extension_on_get() {
         assert_eq!(
             me.status,
             if survives { 200 } else { 401 },
-            "{method} background={background}"
+            "{method} background={background:?}"
         );
     }
 }
@@ -2217,8 +2218,24 @@ async fn live_board_quiet_cursor_survives_retention_but_outage_gap_resyncs_witho
     assert!(poll.horizon > old.tx_id);
     let current = hub.delivered();
     let mut quiet = open(current).await.unwrap().into_body();
+    // The stream is past its replay once it sends a frame: a sweep before that would resync it.
+    let connected = next_frame(&mut quiet).await;
+    assert!(connected.starts_with("id: "), "{connected}");
+    // The sweep must pass the position the stream opened at, so that the keep-alive of the
+    // connect cannot stand for one sent after it: let the horizon move on first.
+    let later: i64 = sqlx::query_scalar("SELECT pg_current_xact_id()::text::bigint")
+        .fetch_one(&board.app.pool)
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while hub.delivered().tx_id <= later {
+            hub.poll_once().await.unwrap();
+        }
+    })
+    .await
+    .expect("a horizon past the transaction");
     sqlx::query("INSERT INTO pipeline_event_horizons VALUES (now() - interval '16 minutes', $1)")
-        .bind(poll.horizon)
+        .bind(hub.delivered().tx_id)
         .execute(&board.app.pool)
         .await
         .unwrap();
@@ -2234,8 +2251,22 @@ async fn live_board_quiet_cursor_survives_retention_but_outage_gap_resyncs_witho
         .unwrap();
     assert!(replay.events.is_empty());
     assert!(replay.frontier > old.tx_id);
-    let keep = next_frame(&mut quiet).await;
-    assert!(keep.contains("id: ") && !keep.contains("resync"), "{keep}");
+    assert!(replay.frontier > current.tx_id);
+    // Keep-alives sent before the sweep may still wait: read on to one whose position the
+    // sweep has not passed.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let keep = next_frame(&mut quiet).await;
+            assert!(keep.contains("id: ") && !keep.contains("resync"), "{keep}");
+            let cursor = keep.strip_prefix("id: ").unwrap().trim_end();
+            let position = hub.open(board.org, job, cursor).expect("a cursor");
+            if position.tx_id >= replay.frontier {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("a keep-alive at or above the sweep frontier");
     let mut stale = open(old).await.unwrap().into_body();
     assert!(next_event(&mut stale).await.contains("event: resync"));
     hub.shutdown();
@@ -2393,7 +2424,7 @@ async fn live_board_automatic_session_drawer_and_column_reads_preserve_idle_expi
         let mut request = common::session_request("GET", &path, Some(&board.session), None);
         request
             .headers_mut()
-            .insert("x-talvoro-background", "1".parse().unwrap());
+            .insert("x-veytor-background", "1".parse().unwrap());
         let response = common::send(&board.app.router, request).await;
         assert_eq!(response.status, 200, "{path}: {}", response.text);
     }

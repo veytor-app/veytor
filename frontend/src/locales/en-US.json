@@ -1,7 +1,7 @@
 {
   "common": {
     "appName": "Veytor",
-    "description": "Open-source, consent-first AI recruiting built for global engineering and people teams.",
+    "description": "The open-source hiring platform that shows its reasoning and respects consent.",
     "titleTemplate": "{{page}} · Veytor",
     "countries": {
       "AD": "Andorra",
@@ -253,11 +253,14 @@
       "ZA": "South Africa",
       "ZM": "Zambia",
       "ZW": "Zimbabwe"
-    }
+    },
+    "tagline": "Find the right people. Know why."
   },
   "nav": {
     "groups": {
-      "workspace": "Workspace"
+      "workspace": "Workspace",
+      "hiring": "Hiring",
+      "people": "People"
     },
     "overview": "Overview",
     "jobs": "Jobs",
@@ -288,11 +291,14 @@
     "breadcrumbLabel": "Breadcrumb",
     "commandPalette": {
       "trigger": "Search",
-      "title": "Go to a page",
-      "description": "Type a page name, then press Enter to open it.",
-      "placeholder": "Search pages…",
-      "empty": "No page matches your search.",
-      "resultsLabel": "Pages"
+      "title": "Go to a page or a job",
+      "description": "Type the name of a page or of an open job, then press Enter to open it.",
+      "placeholder": "Search pages and open jobs…",
+      "empty": "Nothing matches your search.",
+      "loading": "Reading the open jobs…",
+      "failed": "No page matches, and the open jobs could not be read.",
+      "resultsLabel": "Pages and open jobs",
+      "openJobs": "Open jobs"
     },
     "userMenu": {
       "trigger": "Account: {{name}}",
@@ -325,6 +331,38 @@
       "externalClient": "External client",
       "none": "You are not a member of any business unit yet. Ask an owner or admin to add you to one.",
       "open": "Open unit"
+    },
+    "greeting": {
+      "morning": "Good morning,",
+      "afternoon": "Good afternoon,",
+      "evening": "Good evening,"
+    },
+    "flow": {
+      "title": "Where everyone is right now",
+      "description": "Applications in each stage, across your open jobs.",
+      "capped": "Applications in each stage, across your {{count}} newest open jobs.",
+      "loading": "Loading applications",
+      "failed": "Could not load the applications.",
+      "other": "Other stages",
+      "none": "No applications yet. They show here as soon as people apply."
+    },
+    "jobs": {
+      "title": "Open jobs",
+      "all": "All jobs",
+      "filled": "{{filled}} of {{total}} filled",
+      "applications": "Applications"
+    },
+    "retry": "Try again",
+    "attention": {
+      "title": "Needs you",
+      "none": "Nothing is waiting for you.",
+      "loading": "Checking what needs you",
+      "failed": "Could not check everything that may be waiting for you.",
+      "scorecards": "Scorecards to fill in",
+      "offers": "Offers to approve",
+      "jobs": "Jobs to approve",
+      "privacyOverdue": "Overdue privacy requests",
+      "privacy": "Open privacy requests"
     }
   },
   "jobs": {
@@ -421,7 +459,8 @@
         "faq_accordion": "Frequently asked questions",
         "cta_banner": "Call to action",
         "open_roles_board": "Open roles"
-      }
+      },
+      "unconfirmed": "We could not confirm that the change was saved. Check the version history before you try again."
     },
     "workflow": {
       "reviewDescription": "Review the submitted headcount, pay, and compliance findings.",
@@ -1581,7 +1620,6 @@
       "title": "The pipeline board is coming",
       "description": "A board to move candidates through hiring stages is coming to this page."
     },
-    "boardDescription": "Move applications through the stages for this job.",
     "allJobs": "All pipelines",
     "loading": "Loading pipeline…",
     "live": {
@@ -2038,6 +2076,10 @@
         },
         "scorecards": {
           "read_all": "View all scorecards"
+        },
+        "scheduling": {
+          "read": "View interview scheduling",
+          "manage": "Manage interviewer pools"
         },
         "referrals": {
           "create": "Create referral links"
@@ -2764,6 +2806,88 @@
         "create": "No answer had arrived when you closed the window, so the endpoint may exist. If it is in the list, rotate its secret to get a new one.",
         "save": "No answer had arrived when you closed the window, so the change may or may not be saved. Check the list."
       }
+    },
+    "workingHours": {
+      "pageTitle": "Calendar",
+      "pageDescription": "Set when candidates can book interviews with you.",
+      "title": "Working hours",
+      "description": "Candidates are offered times inside these hours only.",
+      "loading": "Loading your working hours",
+      "loadError": "Your working hours could not be loaded.",
+      "retry": "Try again",
+      "timeZone": "Time zone",
+      "timeHint": "Use 24-hour times on quarter hours, such as 09:00 or 17:45. A day can end at 24:00.",
+      "days": {
+        "mon": "Monday",
+        "tue": "Tuesday",
+        "wed": "Wednesday",
+        "thu": "Thursday",
+        "fri": "Friday",
+        "sat": "Saturday",
+        "sun": "Sunday"
+      },
+      "off": "Not available",
+      "add": "Add hours",
+      "copy": "Copy to weekdays",
+      "start": "{{day}}, interval {{number}}, start",
+      "end": "{{day}}, interval {{number}}, end",
+      "remove": "Remove interval {{number}} of {{day}}",
+      "buffer": "Buffer between interviews (minutes)",
+      "bufferHint": "Free time kept before and after each interview.",
+      "dailyCap": "Maximum interviews a day",
+      "save": "Save working hours",
+      "saved": "Your working hours are saved.",
+      "saveError": "Your working hours were not saved. Try again.",
+      "unconfirmed": "No answer came back, so your working hours may or may not be saved. Reload the page to check."
+    },
+    "interviewerPools": {
+      "title": "Interviewer pools",
+      "description": "Group interviewers so that a candidate can book any of them.",
+      "createTitle": "New pool",
+      "editTitle": "Edit pool",
+      "formDescription": "A pool has 1 to 20 interviewers.",
+      "name": "Name",
+      "allocation": "How an interviewer is chosen",
+      "allocations": {
+        "round_robin": {
+          "label": "Round robin",
+          "explanation": "Takes turns, in the order of the list."
+        },
+        "least_busy": {
+          "label": "Least busy",
+          "explanation": "Chooses who has the fewest upcoming interviews."
+        }
+      },
+      "members": "Interviewers",
+      "addMember": "Add an interviewer",
+      "moveUp": "Move {{name}} up",
+      "moveDown": "Move {{name}} down",
+      "remove": "Remove {{name}}",
+      "unnamed": "Name hidden",
+      "candidatesError": "The list of interviewers could not be loaded.",
+      "create": "Create pool",
+      "save": "Save changes",
+      "cancel": "Cancel",
+      "edit": "Edit",
+      "archive": "Archive",
+      "archived": "Archived",
+      "showArchived": "Show archived pools",
+      "archiveTitle": "Archive this pool?",
+      "archiveDescription": "New interviews can no longer use it. Interviews already booked stay.",
+      "emptyTitle": "No interviewer pools yet",
+      "emptyDescription": "Pools of this business unit appear here.",
+      "loading": "Loading interviewer pools",
+      "loadError": "The interviewer pools could not be loaded.",
+      "retry": "Try again",
+      "saveError": "The change was not saved. Try again.",
+      "unconfirmed": "No answer came back, so the change may or may not be saved. Check the list before you try again.",
+      "eligibility": {
+        "eligible": "Can be booked",
+        "not_connected": "No calendar connected",
+        "needs_reconnect": "Calendar needs reconnecting",
+        "no_preferences": "No working hours set",
+        "no_access": "No interviewer access"
+      }
     }
   },
   "auth": {
@@ -3102,8 +3226,22 @@
       },
       "postal_code": {
         "invalid": "Enter a valid postal code."
+      },
+      "scheduling": {
+        "time_zone_unknown": "Choose a time zone by its IANA name, such as America/Sao_Paulo.",
+        "hours_invalid": "Set at least one interval in the week. Each day takes up to 3 intervals, in order, without overlap, on quarter hours.",
+        "buffer_invalid": "Use 0 to 120 minutes, in steps of 5.",
+        "daily_cap_invalid": "Use 1 to 20 interviews a day."
+      },
+      "pool": {
+        "name_invalid": "Use 1 to 80 characters.",
+        "name_taken": "A pool with this name already exists.",
+        "member_count": "Choose 1 to 20 interviewers.",
+        "member_duplicate": "Each interviewer can be in the pool only once.",
+        "member_without_access": "This person cannot interview in this business unit."
       }
-    }
+    },
+    "unconfirmed": "We could not confirm that the change was saved. Reload the page and check before you try again."
   },
   "theme": {
     "switchToDark": "Switch to dark theme",
@@ -3669,7 +3807,8 @@
     "empty": {
       "title": "No referral links yet",
       "description": "Open a published job and choose Get referral link."
-    }
+    },
+    "unconfirmed": "We could not confirm your referral link. Try again: you always get the same link."
   },
   "analytics": {
     "description": "How hiring is going in the period, and the applications behind each number.",

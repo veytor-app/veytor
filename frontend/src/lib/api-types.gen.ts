@@ -289,7 +289,7 @@ export interface paths {
         /**
          * Sign in.
          * @description Organization slug, email, and password. On success the response sets the
-         *     `__Host-talvoro_session` cookie (`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, no `Domain`).
+         *     `__Host-veytor_session` cookie (`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, no `Domain`).
          *     Every credential failure gets the same `401 invalid-credentials`. The request must carry
          *     `Origin` equal to the public origin.
          */
@@ -460,6 +460,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/interviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Scheduling contract preview. Needs `scheduling.read`. */
+        get: operations["listApplicationInterviews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage": {
         parameters: {
             query?: never;
@@ -509,6 +526,24 @@ export interface paths {
          */
         put: operations["selectResumeDocument"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/scheduling-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Scheduling contract preview. Needs `scheduling.read`. */
+        get: operations["listSchedulingLinks"];
+        put?: never;
+        /** @description Scheduling contract preview. Needs `scheduling.manage`. A candidate without an email or a phone is never a reason to refuse. */
+        post: operations["createSchedulingLink"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1101,6 +1136,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/interviewer-pools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The interviewer pools of a business unit, by name.
+         * @description Requires `scheduling.read`.
+         */
+        get: operations["listInterviewerPools"];
+        put?: never;
+        /**
+         * Create an interviewer pool.
+         * @description Requires `scheduling.manage`.
+         */
+        post: operations["createInterviewerPool"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One interviewer pool.
+         * @description Requires `scheduling.read`.
+         */
+        get: operations["getInterviewerPool"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change an interviewer pool.
+         * @description Requires `scheduling.manage`.
+         */
+        patch: operations["updateInterviewerPool"];
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive an interviewer pool.
+         * @description Requires `scheduling.manage`. Archiving an archived pool changes nothing.
+         */
+        post: operations["archiveInterviewerPool"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/interviews/{event_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Scheduling contract preview. Needs `scheduling.manage`. */
+        post: operations["cancelInterview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/jobs": {
         parameters: {
             query?: never;
@@ -1452,6 +1572,23 @@ export interface paths {
         };
         /** @description The job's applications ranked by score, with those not scored listed apart. `weights` previews a ranking and stores nothing. Requires applications.read. */
         get: operations["getJobRanking"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/rediscovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Contract preview. The job's latest run and the suggestions of its current run that are still `suggested`, whose candidate has no application to the job, and whose two consents are the ones they were made under. Requires applications.read. */
+        get: operations["getJobRediscovery"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1932,6 +2069,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Contract preview. Creates the application in the first active stage with source `talent_rediscovery`. Requires applications.manage. */
+        post: operations["addRediscoverySuggestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add-plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Contract preview. What adding the suggestion would do now. Requires applications.manage. */
+        get: operations["getRediscoveryAddPlan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Contract preview. Dismisses a suggestion of the job's current run. Requires applications.manage. */
+        post: operations["dismissRediscoverySuggestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/referral-links": {
         parameters: {
             query?: never;
@@ -1946,6 +2134,57 @@ export interface paths {
         get: operations["listReferralLinks"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Scheduling contract preview. Needs `scheduling.manage`. Also cancels the confirmed interview of the link. */
+        post: operations["cancelSchedulingLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Scheduling contract preview. Needs `scheduling.manage`. Ends every older link and sends a new one. */
+        post: operations["resendSchedulingLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/share": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Scheduling contract preview. Needs `scheduling.manage`. Ends every older link and answers the new booking URL, once. */
+        post: operations["shareSchedulingLink"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2111,6 +2350,23 @@ export interface paths {
          *     job's status changes. Unarchiving an active unit changes nothing.
          */
         post: operations["unarchiveBusinessUnit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/calendar/oauth/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Calendar connection contract preview. The provider's redirect, a top-level browser navigation with the session cookie and the state cookie. Every answer clears the state cookie. */
+        get: operations["completeCalendarAuthorization"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2300,7 +2556,7 @@ export interface paths {
         /**
          * Accept an invitation.
          * @description Creates the account with the invitation's role and memberships and signs it in: the response
-         *     sets the `__Host-talvoro_session` cookie. Business units archived since the invitation was
+         *     sets the `__Host-veytor_session` cookie. Business units archived since the invitation was
          *     sent are left out. The request must carry `Origin` equal to the public origin.
          */
         post: operations["acceptInvitation"];
@@ -2501,6 +2757,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/calendar-connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Calendar connection contract preview. Your own connection; a user session only. */
+        get: operations["getMyCalendarConnection"];
+        put?: never;
+        post?: never;
+        /** @description Calendar connection contract preview. A user session only. */
+        delete: operations["disconnectMyCalendar"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/calendar-connection/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Calendar connection contract preview. Starts a connect or a reconnect; a user session only. Sets the `__Host-veytor_calendar_oauth` cookie that the callback needs. */
+        post: operations["authorizeCalendarConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/gate-proposals": {
         parameters: {
             query?: never;
@@ -2557,6 +2848,23 @@ export interface paths {
          *     the key that proposed it is still live.
          */
         post: operations["confirmGateProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/interviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Scheduling contract preview. Your own confirmed interviews, each only while you have access to its business unit and hold `interviews.feedback.write` there. A user session only. */
+        get: operations["listMyInterviews"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2642,6 +2950,30 @@ export interface paths {
          *     this one stays.
          */
         post: operations["changePassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/scheduling-preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Your scheduling preferences.
+         * @description Requires a user session.
+         */
+        get: operations["getMySchedulingPreferences"];
+        /**
+         * Save your scheduling preferences.
+         * @description Requires a user session.
+         */
+        put: operations["putMySchedulingPreferences"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3005,7 +3337,7 @@ export interface paths {
          * Check a recovery code.
          * @description The handle comes from the link of the recovery message (its fragment, never a query) and the
          *     code from the same message. A correct pair opens a portal session on the one candidate the user
-         *     sent it for and sets the `__Host-talvoro_portal` cookie; the number is never matched to other
+         *     sent it for and sets the `__Host-veytor_portal` cookie; the number is never matched to other
          *     units. Every failure is the same `422 code.invalid`, including an unknown handle, which charges
          *     nothing.
          */
@@ -3045,7 +3377,7 @@ export interface paths {
         /**
          * Check a sign-in code.
          * @description A correct code for a number that one candidate holds opens a portal session and sets the
-         *     `__Host-talvoro_portal` cookie. For a number held in several units it opens none and lists the
+         *     `__Host-veytor_portal` cookie. For a number held in several units it opens none and lists the
          *     units, each with a selection token. Every failure is the same `422 code.invalid`: a wrong,
          *     expired, used, exhausted, revoked, throttled or unknown code, and one that was never sent.
          */
@@ -3267,7 +3599,7 @@ export interface paths {
         put?: never;
         /**
          * Open a privacy portal session with a link.
-         * @description The link works once. On success the response sets the `__Host-talvoro_portal` cookie
+         * @description The link works once. On success the response sets the `__Host-veytor_portal` cookie
          *     (`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, no `Domain`). The session belongs to the
          *     link's candidate, lasts at most 2 hours, and ends after 30 minutes without activity. The
          *     request must carry `Origin` equal to the public origin.
@@ -3688,6 +4020,23 @@ export interface paths {
         patch: operations["updateUser"];
         trace?: never;
     };
+    "/v1/users/{user_id}/calendar-connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Calendar connection contract preview. Removes another user's connection. Needs `users.manage`. */
+        delete: operations["disconnectUserCalendar"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/users/{user_id}/deactivate": {
         parameters: {
             query?: never;
@@ -3908,6 +4257,30 @@ export interface components {
             letter_sha256: string;
             signature_name: string;
         };
+        /** @description What an add would do now. The add is bound to it by `plan_token`. */
+        AddPlan: {
+            automations: components["schemas"]["AddPlanAutomation"][];
+            plan_token: string;
+            /** @description The first active stage. */
+            stage: components["schemas"]["AddPlanStage"];
+        };
+        AddPlanAutomation: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["PipelineAutomationType"];
+            outcome: components["schemas"]["AddPlanOutcome"];
+        };
+        /** @enum {string} */
+        AddPlanOutcome: "runs" | "unavailable_no_email";
+        AddPlanStage: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        AddRediscoverySuggestion: {
+            /** @description The `plan_token` of the plan the user confirmed. */
+            plan_token: string;
+        };
         /** @description The outcome of a chain verification. */
         AiAuditChainVerification: {
             broken_reason?: null | components["schemas"]["BrokenReasonBody"];
@@ -3992,7 +4365,7 @@ export interface components {
             /**
              * Format: uuid
              * @description The LLM gateway usage record of the call. Null on a score computed from stored embeddings
-             *     and on a `talent.search` entry.
+             *     and on a `talent.search` or `talent.rediscovery` entry.
              */
             usage_record_id: string | null;
             weights: components["schemas"]["WeightsBody"];
@@ -4395,6 +4768,9 @@ export interface components {
         };
         /** @enum {string} */
         AuthenticityWarningCode: "hidden_text" | "prompt_injection" | "hidden_text_unchecked" | "delimiter_spoofing";
+        AuthorizeCalendarConnection: {
+            provider: components["schemas"]["CalendarProviderName"];
+        };
         /** @description A business unit's branding. Every member is optional; unknown members are rejected. */
         BrandingConfigBody: {
             /** @description A color as `#RRGGBB`. */
@@ -4486,6 +4862,41 @@ export interface components {
          * @enum {string}
          */
         BusinessUnitRoleName: "recruiter" | "hiring_manager" | "interviewer" | "client_reviewer";
+        CalendarAuthorization: {
+            /**
+             * Format: uri
+             * @description Where the browser goes to grant access.
+             */
+            authorization_url: string;
+        };
+        CalendarConnection: {
+            /** @description A label only. Null when the provider gives no address. */
+            account_email: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            provider: components["schemas"]["CalendarProviderName"];
+            status: components["schemas"]["CalendarConnectionStatus"];
+            status_reason: null | components["schemas"]["CalendarReconnectReason"];
+        };
+        /** @enum {string} */
+        CalendarConnectionStatus: "active" | "needs_reconnect";
+        /** @enum {string} */
+        CalendarProviderName: "google" | "microsoft";
+        /** @enum {string} */
+        CalendarReconnectReason: "token_revoked" | "scope_missing";
+        /**
+         * @description The state of the provider write that matches the event's state.
+         * @enum {string}
+         */
+        CalendarSync: "pending" | "sending" | "synced" | "failed";
+        /** @enum {string} */
+        CalendarSyncReason: "no_credential" | "access_revoked" | "provider_error" | "conflict" | "unverified";
+        CancelInterview: {
+            /** @description Whether the candidate may book again with the same link. */
+            reopen_link: boolean;
+        };
         CandidateApplications: {
             items: components["schemas"]["PipelineApplicationCard"][];
         };
@@ -4642,6 +5053,8 @@ export interface components {
             /** Format: date-time */
             generated_at: string;
             inbound_email_receipts: components["schemas"]["ExportInboundEmail"][];
+            /** @description The scheduling links sent to the candidate, with their interviews. */
+            interviews: components["schemas"]["ExportInterviewLink"][];
             /** @description The offers sent to the candidate's current contact. */
             offers: components["schemas"]["ExportOffer"][];
             /** @description Present only when `offers_status` is `partial`. */
@@ -4970,7 +5383,8 @@ export interface components {
             talent_search?: components["schemas"]["TalentSearchWeightsBody"];
             /**
              * Format: uuid
-             * @description Null on a score computed from stored embeddings and on a `talent.search` entry.
+             * @description Null on a score computed from stored embeddings and on a `talent.search` or
+             *     `talent.rediscovery` entry.
              */
             usage_record_id: string | null;
             weights: components["schemas"]["CriterionWeight"][];
@@ -5025,6 +5439,10 @@ export interface components {
         ConfirmScreeningRecipient: {
             confirmation?: boolean | null;
         };
+        /** @enum {string} */
+        ConfirmationChannel: "email" | "whatsapp" | "sms";
+        /** @enum {string} */
+        ConfirmationDelivery: "pending" | "sending" | "sent" | "failed" | "skipped";
         ConfirmationEmailUsage: {
             /** Format: int32 */
             daily_ceiling: number;
@@ -5270,6 +5688,13 @@ export interface components {
             postal_code?: string | null;
             tax_id?: null | components["schemas"]["TaxIdRequest"];
         };
+        CreateInterviewerPool: {
+            allocation: components["schemas"]["PoolAllocation"];
+            /** @description 1 to 20 users who may write interview feedback in the unit, in rotation order. */
+            member_user_ids: string[];
+            /** @description 1 to 80 characters, unique among the unit's pools that are not archived. */
+            name: string;
+        };
         /** @description A new invitation. */
         CreateInvitation: {
             /** @description Trimmed and compared case-insensitively. */
@@ -5390,6 +5815,35 @@ export interface components {
             message?: string | null;
             /** @description Reference from the displayed overview; required after session authentication. */
             session_reference: string;
+        };
+        /** @description Names exactly one of `pool_id` and `interviewer_user_id`. */
+        CreateSchedulingLink: {
+            /**
+             * Format: int32
+             * @description A multiple of 15.
+             */
+            duration_minutes: number;
+            /**
+             * Format: int32
+             * @default 7
+             */
+            expires_in_days: number | null;
+            /**
+             * Format: int32
+             * @default 14
+             */
+            horizon_days: number | null;
+            /** Format: uuid */
+            interviewer_user_id?: string | null;
+            /**
+             * Format: int32
+             * @default 720
+             */
+            min_notice_minutes: number | null;
+            /** Format: uuid */
+            pool_id?: string | null;
+            /** @description Shown to the candidate and used as the event's title. */
+            title: string;
         };
         CreateWebhookEndpoint: {
             /** @description At most 200 characters. */
@@ -5876,6 +6330,39 @@ export interface components {
             job_id: string | null;
             sender_authentication: null | components["schemas"]["SenderAuthentication"];
         };
+        ExportInterview: {
+            /** Format: date-time */
+            booked_at: string;
+            /** Format: date-time */
+            cancelled_at: string | null;
+            cancelled_by: null | components["schemas"]["ScheduledEventCancelReason"];
+            confirmation_channel: null | components["schemas"]["ConfirmationChannel"];
+            /** Format: date-time */
+            ends_at: string;
+            /** @description The interviewer's display name. */
+            interviewer: string;
+            reminder_channel: components["schemas"]["ReminderChannel"];
+            reminders_sent: components["schemas"]["ExportReminder"][];
+            /** Format: date-time */
+            starts_at: string;
+            status: components["schemas"]["ScheduledEventStatus"];
+            /** @description The zone the candidate chose. */
+            time_zone: string | null;
+        };
+        /** @description One scheduling link and the interviews booked through it. */
+        ExportInterviewLink: {
+            cancelled_by: null | components["schemas"]["SchedulingLinkCancelReason"];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int32 */
+            duration_minutes: number;
+            events: components["schemas"]["ExportInterview"][];
+            invitation_channel: components["schemas"]["InvitationChannel"];
+            job_title: string;
+            status: components["schemas"]["SchedulingLinkStatus"];
+            /** @description Null after erasure. */
+            title: string | null;
+        };
         ExportMetadata: {
             /** Format: int32 */
             format_version: number;
@@ -5921,6 +6408,30 @@ export interface components {
             from: string;
             /** Format: date-time */
             to: string;
+        };
+        ExportRediscoverySuggestion: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            decided_at: string | null;
+            /** Format: uuid */
+            job_id: string;
+            /** @description Null in the candidate's own export unless the job is open. */
+            job_title: string | null;
+            /**
+             * @description Why the candidate was suggested, with no recruiter text and no distance. Null once the
+             *     consent it was made under ended.
+             */
+            justification: unknown;
+            /** Format: int32 */
+            rank: number;
+            status: components["schemas"]["RediscoverySuggestionStatus"];
+        };
+        ExportReminder: {
+            channel: components["schemas"]["ReminderChannel"];
+            offset: components["schemas"]["ReminderOffset"];
+            /** Format: date-time */
+            sent_at: string | null;
         };
         ExportRequest: {
             /** Format: uuid */
@@ -6020,6 +6531,8 @@ export interface components {
             desired_pay: null | components["schemas"]["DesiredPay"];
             /** @description Both consents that the pool needs are active. */
             in_talent_pool: boolean;
+            /** @description The jobs that rediscovery suggested the candidate for. */
+            rediscovery_suggestions: components["schemas"]["ExportRediscoverySuggestion"][];
         };
         ExportTaxId: {
             /** @description The kind of the country pack, such as `cpf`. */
@@ -6320,6 +6833,43 @@ export interface components {
             linkedin_url: string | null;
             phone: string | null;
         };
+        InterviewCandidate: {
+            /** @description Masked as the caller's permissions say. Null after erasure. */
+            full_name: string | null;
+            /** Format: uuid */
+            id: string;
+        };
+        InterviewJob: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+        };
+        InterviewReminder: {
+            channel: components["schemas"]["ReminderChannel"];
+            offset_kind: components["schemas"]["ReminderOffset"];
+            outcome_code: null | components["schemas"]["ReminderOutcome"];
+            recipient: components["schemas"]["ReminderRecipient"];
+            status: components["schemas"]["ReminderStatus"];
+        };
+        /** @enum {string} */
+        InterviewerEligibility: "eligible" | "not_connected" | "needs_reconnect" | "no_preferences" | "no_access";
+        InterviewerPool: {
+            allocation: components["schemas"]["PoolAllocation"];
+            /** Format: date-time */
+            archived_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            created_by: components["schemas"]["PoolCreator"];
+            /** Format: uuid */
+            id: string;
+            members: components["schemas"]["PoolMember"][];
+            name: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        InterviewerPoolList: {
+            items: components["schemas"]["InterviewerPool"][];
+        };
         InventoryItem: {
             /** Format: int64 */
             evaluations: number;
@@ -6358,6 +6908,13 @@ export interface components {
              */
             sent_at: string;
         };
+        /**
+         * @description How the current issuance of a link reaches the candidate.
+         * @enum {string}
+         */
+        InvitationChannel: "email" | "whatsapp" | "sms" | "shared" | "none";
+        /** @enum {string} */
+        InvitationDelivery: "pending" | "sending" | "sent" | "failed" | "recipient_changed" | "no_channel" | "shared";
         /** @description Pending invitations. */
         InvitationList: {
             /** @description Newest first. Expired ones are included, marked `expired`. */
@@ -6482,6 +7039,11 @@ export interface components {
             pending_count: number;
             preview: boolean;
             settings: components["schemas"]["MatchSettings"];
+        };
+        JobRediscovery: {
+            /** @description The listed suggestions, ranked `1…n` with no gap. Their number is the only count there is. */
+            items: components["schemas"]["RediscoverySuggestion"][];
+            run: null | components["schemas"]["TalentRediscoveryRun"];
         };
         /**
          * @description A job's status: `draft` until it is submitted for approval.
@@ -6905,6 +7467,11 @@ export interface components {
             items: components["schemas"]["BulkStageMoveItem"][];
             /** Format: uuid */
             to_stage_id: string;
+        };
+        MyCalendarConnection: {
+            /** @description The providers this deployment has a client for. */
+            available_providers: components["schemas"]["CalendarProviderName"][];
+            connection: null | components["schemas"]["CalendarConnection"];
         };
         NaturalSearchRequest: {
             /**
@@ -7567,6 +8134,29 @@ export interface components {
             /** Format: uuid */
             to_stage_id: string;
         };
+        /** @enum {string} */
+        PoolAllocation: "round_robin" | "least_busy";
+        PoolCreator: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["PoolCreatorKind"];
+        };
+        /** @enum {string} */
+        PoolCreatorKind: "user" | "api_key";
+        PoolMember: {
+            eligibility: components["schemas"]["InterviewerEligibility"];
+            /**
+             * Format: int32
+             * @description From 0: the round robin's rotation order.
+             */
+            position: number;
+            user: components["schemas"]["PoolMemberUser"];
+        };
+        PoolMemberUser: {
+            display_name: string;
+            /** Format: uuid */
+            id: string;
+        };
         /** @description An AI evaluation of the candidate's data, from the AI audit log. */
         PortalAiEvaluation: {
             feature: string;
@@ -8100,6 +8690,21 @@ export interface components {
             model: string;
             provider: components["schemas"]["LlmProviderName"];
         };
+        PutSchedulingPreferences: {
+            /**
+             * Format: int64
+             * @description 0 to 120 in steps of 5. Default 15.
+             */
+            buffer_minutes?: number | null;
+            /**
+             * Format: int64
+             * @description 1 to 20. Default 3.
+             */
+            daily_cap?: number | null;
+            /** @description An IANA time zone name, never an offset. */
+            time_zone: string;
+            weekly_hours: components["schemas"]["WeeklyHours"];
+        };
         /** @description The whole set of questions, replacing the stored one. */
         PutScreeningQuestions: {
             /** @description 1 to 10 questions. */
@@ -8210,8 +8815,47 @@ export interface components {
             /** @description `in_person`, `phone_call`, `letter`, or `other`. */
             received_via: string;
         };
+        /** @description An add can return a changed plan, a duplicate application, or another conflict. */
+        RediscoveryAddConflict: components["schemas"]["ProblemDetails"] & {
+            /** @description The current plan, present for add-plan-changed. */
+            add_plan?: components["schemas"]["AddPlan"];
+            /**
+             * Format: uuid
+             * @description The existing application ID, present for application-exists.
+             */
+            application_id?: string;
+        };
+        RediscoveryCompensationBody: {
+            currency: string;
+            /**
+             * Format: int64
+             * @description Minor units of `currency`.
+             */
+            max_cents: number;
+            period: string;
+        };
+        RediscoveryExperienceBody: {
+            /** Format: int32 */
+            min_years: number;
+        };
         /** @enum {string} */
         RediscoveryFailureCode: "job_not_open" | "job_changed" | "provider_error";
+        /** @description A rediscovery run's filter, as it was stored and hashed: an absent member did not filter. */
+        RediscoveryFilterBody: {
+            compensation?: components["schemas"]["RediscoveryCompensationBody"];
+            contract_types: string[];
+            experience?: components["schemas"]["RediscoveryExperienceBody"];
+            location?: components["schemas"]["RediscoveryLocationBody"];
+        };
+        RediscoveryLocationBody: {
+            country_code: string;
+            postal_code?: string;
+            /**
+             * Format: int32
+             * @description In the unit's distance unit; only with a postal code.
+             */
+            radius?: number;
+        };
         /** @enum {string} */
         RediscoveryRunStatus: "pending" | "succeeded" | "skipped" | "failed";
         /** @enum {string} */
@@ -8296,6 +8940,16 @@ export interface components {
             position: number;
             reason: components["schemas"]["RejectReasonName"];
         };
+        /** @enum {string} */
+        ReminderChannel: "email" | "whatsapp" | "sms" | "none";
+        /** @enum {string} */
+        ReminderOffset: "24h" | "1h";
+        /** @enum {string} */
+        ReminderOutcome: "event_cancelled" | "too_late" | "candidate_erased" | "no_address" | "no_channel" | "suppressed_fallback_email" | "channel_unavailable_fallback_email" | "destination_changed_fallback_email" | "access_revoked" | "send_failed";
+        /** @enum {string} */
+        ReminderRecipient: "candidate" | "interviewer";
+        /** @enum {string} */
+        ReminderStatus: "pending" | "sending" | "sent" | "skipped" | "failed";
         RequestEntry: {
             /** Format: uuid */
             ai_audit_entry_id?: string | null;
@@ -8359,6 +9013,10 @@ export interface components {
         /** @description How to resend an invitation. The whole body is optional. */
         ResendInvitation: {
             locale?: null | components["schemas"]["NoticeLocaleName"];
+        };
+        ResendSchedulingLink: {
+            /** Format: int32 */
+            expires_in_days?: number | null;
         };
         ResolveReview: {
             resolution: components["schemas"]["ReviewResolution"];
@@ -8549,6 +9207,134 @@ export interface components {
             language: components["schemas"]["JobLanguageName"];
             /** Format: uuid */
             parent_revision_id?: string | null;
+        };
+        /** @enum {string} */
+        ScheduledEventCancelReason: "candidate" | "rescheduled" | "staff" | "candidate_erased";
+        /** @enum {string} */
+        ScheduledEventStatus: "confirmed" | "cancelled";
+        ScheduledInterview: {
+            /** Format: uuid */
+            application_id: string;
+            /** Format: date-time */
+            booked_at: string;
+            calendar_sync: components["schemas"]["CalendarSync"];
+            calendar_sync_reason: null | components["schemas"]["CalendarSyncReason"];
+            cancel_reason: null | components["schemas"]["ScheduledEventCancelReason"];
+            /** Format: date-time */
+            cancelled_at: string | null;
+            candidate: components["schemas"]["InterviewCandidate"];
+            /** @description False only for a staff cancel that no channel could carry. */
+            candidate_notified: boolean;
+            /** @description Null after erasure. */
+            candidate_time_zone: string | null;
+            confirmation_channel: null | components["schemas"]["ConfirmationChannel"];
+            confirmation_delivery: components["schemas"]["ConfirmationDelivery"];
+            /** Format: date-time */
+            ends_at: string;
+            /** Format: uuid */
+            id: string;
+            interviewer: components["schemas"]["SchedulingInterviewer"];
+            job: components["schemas"]["InterviewJob"];
+            /** Format: uuid */
+            link_id: string;
+            pool: null | components["schemas"]["SchedulingPoolName"];
+            reminder_channel: components["schemas"]["ReminderChannel"];
+            reminders: components["schemas"]["InterviewReminder"][];
+            /** Format: date-time */
+            starts_at: string;
+            status: components["schemas"]["ScheduledEventStatus"];
+            title: string | null;
+            /** Format: uri */
+            video_url: string | null;
+        };
+        ScheduledInterviewList: {
+            items: components["schemas"]["ScheduledInterview"][];
+        };
+        SchedulingInterviewer: {
+            display_name: string;
+            /** Format: uuid */
+            id: string;
+        };
+        SchedulingInterviewerEligibility: {
+            eligibility: components["schemas"]["InterviewerEligibility"];
+            user: components["schemas"]["SchedulingInterviewer"];
+        };
+        /** @description A scheduling link. It never carries the token or the booking URL. */
+        SchedulingLink: {
+            /** Format: uuid */
+            application_id: string;
+            /** Format: date-time */
+            created_at: string;
+            created_by: components["schemas"]["CreatedByBody"];
+            /** Format: int32 */
+            duration_minutes: number;
+            events: components["schemas"]["ScheduledInterview"][];
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: int32 */
+            horizon_days: number;
+            /** Format: uuid */
+            id: string;
+            interviewer: null | components["schemas"]["SchedulingInterviewer"];
+            invitation_channel: components["schemas"]["InvitationChannel"];
+            invitation_delivery: components["schemas"]["InvitationDelivery"];
+            /** Format: int32 */
+            link_version: number;
+            /** Format: int32 */
+            min_notice_minutes: number;
+            pool: null | components["schemas"]["SchedulingPoolName"];
+            /** Format: int32 */
+            reschedule_count: number;
+            /** Format: date-time */
+            shared_at: string | null;
+            /** Format: uuid */
+            stage_id: string;
+            status: components["schemas"]["SchedulingLinkStatus"];
+            /** @description Null only after the candidate's erasure. */
+            title: string | null;
+            /** @description The guardrail's warnings on the title; only the answer to a create has any. */
+            title_findings: components["schemas"]["FindingBody"][];
+        };
+        /** @enum {string} */
+        SchedulingLinkCancelReason: "staff" | "candidate" | "candidate_erased";
+        SchedulingLinkCreateConflict: components["schemas"]["ProblemDetails"] & {
+            /**
+             * @description With `calendar-not-connected`: every interviewer the link names, with the reason. Absent
+             *     with `application-held`.
+             */
+            interviewers?: components["schemas"]["SchedulingInterviewerEligibility"][] | null;
+        };
+        SchedulingLinkCreateRefusal: components["schemas"]["ProblemDetails"] & {
+            /**
+             * Format: uuid
+             * @description Present only with the code `scheduling.link_exists`: the application's link.
+             */
+            existing_link_id?: string | null;
+        };
+        SchedulingLinkList: {
+            items: components["schemas"]["SchedulingLink"][];
+        };
+        /** @enum {string} */
+        SchedulingLinkStatus: "open" | "booked" | "cancelled" | "expired" | "completed";
+        /** @description An interviewer pool or an interviewer, as a link or an interview names them. */
+        SchedulingPoolName: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        /**
+         * @description Your scheduling preferences. `time_zone`, `weekly_hours`, and `updated_at` are null until you
+         *     save them; the two numbers then hold the defaults.
+         */
+        SchedulingPreferences: {
+            /** Format: int32 */
+            buffer_minutes: number;
+            /** Format: int32 */
+            daily_cap: number;
+            time_zone: string | null;
+            /** Format: date-time */
+            updated_at: string | null;
+            weekly_hours: null | components["schemas"]["WeeklyHours"];
         };
         /** @description One attribute of a scorecard template. */
         ScorecardAttribute: {
@@ -8927,6 +9713,15 @@ export interface components {
             offer: components["schemas"]["Offer"];
             url: string;
         };
+        /** @description The one answer that holds a booking credential. */
+        SharedSchedulingLink: {
+            link: components["schemas"]["SchedulingLink"];
+            /**
+             * Format: uri
+             * @description The booking link. Anyone who holds it can book, reschedule, and cancel.
+             */
+            url: string;
+        };
         /** @description Sign-in credentials. */
         SignInRequest: {
             /** @description Compared case-insensitively after trimming. */
@@ -9240,9 +10035,14 @@ export interface components {
             /** Format: int32 */
             total: number;
         };
-        /** @description The talent pool's ranking settings. Constants, so they link no entry to one search. */
+        /**
+         * @description The talent pool's ranking settings. `kind` and `rrf_k` are constants; `filter` is data of the
+         *     job, the same on every entry of one rediscovery run.
+         */
         TalentSearchWeightsBody: {
-            /** @description `structured` or `natural`. Absent on a profile embedding's entry. */
+            /** @description The filter a rediscovery run derived from its job. Absent on every other entry. */
+            filter?: components["schemas"]["RediscoveryFilterBody"];
+            /** @description `structured`, `natural` or `rediscovery`. Absent on a profile embedding's entry. */
             kind?: string;
             /** Format: int32 */
             rrf_k?: number;
@@ -9386,6 +10186,12 @@ export interface components {
         UpdateConfirmationEmails: {
             /** Format: int32 */
             daily_ceiling: number;
+        };
+        UpdateInterviewerPool: {
+            allocation?: null | components["schemas"]["PoolAllocation"];
+            /** @description Replaces the members. */
+            member_user_ids?: string[] | null;
+            name?: string | null;
         };
         /**
          * @description Changes to a draft job's content. Every member is optional; a missing member keeps its value.
@@ -9593,6 +10399,19 @@ export interface components {
             /** @description The signing secret. It is not returned again. */
             secret: string;
         };
+        /**
+         * @description The working hours of each weekday: 0 to 3 sorted intervals a day, at least one in the week.
+         *     A day that is left out has none.
+         */
+        WeeklyHours: {
+            fri?: components["schemas"]["WorkingInterval"][];
+            mon?: components["schemas"]["WorkingInterval"][];
+            sat?: components["schemas"]["WorkingInterval"][];
+            sun?: components["schemas"]["WorkingInterval"][];
+            thu?: components["schemas"]["WorkingInterval"][];
+            tue?: components["schemas"]["WorkingInterval"][];
+            wed?: components["schemas"]["WorkingInterval"][];
+        };
         /** @description One criterion of an evaluation and its relative weight. */
         WeightedCriterionBody: {
             /**
@@ -9657,6 +10476,16 @@ export interface components {
              * @description The pending approval, as `pending_approval.id` of the job names it.
              */
             approval_id: string;
+        };
+        /** @description Working time within one day, `HH:MM` wall-clock times. */
+        WorkingInterval: {
+            /**
+             * @description Up to `24:00`.
+             * @example 17:30
+             */
+            end: string;
+            /** @example 09:00 */
+            start: string;
         };
         /**
          * @description Where the work happens.
@@ -10597,7 +11426,7 @@ export interface operations {
             /** @description Signed in. The session cookie is set. */
             200: {
                 headers: {
-                    /** @description The `__Host-talvoro_session` cookie. */
+                    /** @description The `__Host-veytor_session` cookie. Also clears `__Host-talvoro_session` of 1.0.0. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -10666,7 +11495,7 @@ export interface operations {
             /** @description Signed out, or there was no session. The cookie is cleared. */
             204: {
                 headers: {
-                    /** @description Clears the `__Host-talvoro_session` cookie. */
+                    /** @description Clears the `__Host-veytor_session` cookie, and `__Host-talvoro_session` of 1.0.0. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -10719,7 +11548,7 @@ export interface operations {
                 headers: {
                     /** @description A same-origin redirect path. */
                     Location?: string;
-                    /** @description Clears the flow cookie and sets a session cookie on success. */
+                    /** @description Clears the flow cookie and, on success, sets a session cookie. Each also clears its 1.0.0 name. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -10761,7 +11590,7 @@ export interface operations {
             /** @description The browser must visit the authorization URL. */
             200: {
                 headers: {
-                    /** @description The short-lived OIDC flow cookie. */
+                    /** @description The short-lived OIDC flow cookie. Also clears `__Host-talvoro_sso` of 1.0.0. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -11297,6 +12126,67 @@ export interface operations {
             };
         };
     };
+    listApplicationInterviews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The application's ID. */
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledInterviewList"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller lacks `scheduling.read`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: not in this business unit of your organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     movePipelineApplication: {
         parameters: {
             query?: never;
@@ -11663,6 +12553,170 @@ export interface operations {
             /** @description Retryable: service unavailable. */
             503: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listSchedulingLinks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The application's ID. */
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The application's links with their interviews. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulingLinkList"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller lacks `scheduling.read`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: not in this business unit of your organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    createSchedulingLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The application's ID. */
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSchedulingLink"];
+            };
+        };
+        responses: {
+            /** @description The link. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulingLink"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller lacks `scheduling.manage`; or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: not in this business unit of your organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Calendar-not-connected (no eligible interviewer, with the reason per user in `interviewers`) or application-held. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["SchedulingLinkCreateConflict"];
+                };
+            };
+            /** @description Candidate-anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: the body, `scheduling.link_exists` (at the pointer `""`, with `existing_link_id`), an archived pool, an interviewer without `interviews.feedback.write` in the unit, or a guardrail finding at `/title`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["SchedulingLinkCreateRefusal"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -14596,6 +15650,464 @@ export interface operations {
             };
         };
     };
+    listInterviewerPools: {
+        parameters: {
+            query?: {
+                /** @description Also archived pools. */
+                include_archived?: boolean;
+            };
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pools. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InterviewerPoolList"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    createInterviewerPool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateInterviewerPool"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InterviewerPool"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden; or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. Codes: `pool.name_invalid`, `pool.name_taken`, `pool.member_count`, `pool.member_duplicate`, `pool.member_without_access`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getInterviewerPool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                pool_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pool. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InterviewerPool"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    updateInterviewerPool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                pool_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateInterviewerPool"];
+            };
+        };
+        responses: {
+            /** @description The pool as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InterviewerPool"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden; or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. Codes as for a create. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    archiveInterviewerPool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                pool_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The archived pool. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InterviewerPool"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden; or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    cancelInterview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The interview's ID. */
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CancelInterview"];
+            };
+        };
+        responses: {
+            /** @description The interview. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledInterview"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller lacks `scheduling.manage`; or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: not in this business unit of your organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Scheduling-change-closed: already cancelled or started. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     listJobs: {
         parameters: {
             query?: {
@@ -16335,6 +17847,74 @@ export interface operations {
                 headers: {
                     /** @description Seconds to wait before retrying. */
                     "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getJobRediscovery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run and its listed suggestions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobRediscovery"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {
@@ -18929,6 +20509,268 @@ export interface operations {
             };
         };
     };
+    addRediscoverySuggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddRediscoverySuggestion"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineApplication"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description add-plan-changed with the current add_plan, application-exists with the existing application_id, conflict, consent-required, job-state-conflict, or pipeline-not-ready. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["RediscoveryAddConflict"];
+                };
+            };
+            /** @description candidate-anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid input. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getRediscoveryAddPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The plan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddPlan"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description not-found: also when a consent the suggestion was made under is no longer the active one. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description conflict (not `suggested`, or not of the job's current run), job-state-conflict, or pipeline-not-ready. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    dismissRediscoverySuggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The dismissed suggestion. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RediscoverySuggestion"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description not-found: also when a consent the suggestion was made under is no longer the active one. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description conflict: not `suggested`, or not of the job's current run. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     listReferralLinks: {
         parameters: {
             query?: {
@@ -18993,6 +20835,282 @@ export interface operations {
             /** @description Internal Error: the server could not complete the request. */
             500: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    cancelSchedulingLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The scheduling link's ID. */
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulingLink"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller lacks `scheduling.manage`; or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: not in this business unit of your organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Scheduling-change-closed: the link is not `open` or `booked`, or its interview has started. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    resendSchedulingLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The scheduling link's ID. */
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendSchedulingLink"];
+            };
+        };
+        responses: {
+            /** @description The link. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulingLink"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller lacks `scheduling.manage`; or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: not in this business unit of your organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict: a cancelled, expired, or completed link cannot be resent. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Candidate-anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    shareSchedulingLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The scheduling link's ID. */
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link and its URL. Never stored. */
+            200: {
+                headers: {
+                    /** @description `no-store`. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedSchedulingLink"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller lacks `scheduling.manage`; or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: not in this business unit of your organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict: a cancelled, expired, or completed link cannot be shared. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Candidate-anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -19691,6 +21809,44 @@ export interface operations {
             };
         };
     };
+    completeCalendarAuthorization: {
+        parameters: {
+            query?: {
+                /** @description The authorization code, when the user agreed. */
+                code?: string;
+                /** @description The request's state. */
+                state?: string;
+                /** @description The provider's error, instead of `code`. */
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To `/settings/calendar?result=<result>`: `connected`, `denied`, `expired`, `invalid_state`, `scope_missing`, `exchange_failed`, or `already_connected`. Only `connected` stores anything. */
+            303: {
+                headers: {
+                    /** @description The settings page. */
+                    Location?: string;
+                    /** @description Clears the state cookie. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     createComplianceExport: {
         parameters: {
             query?: never;
@@ -20135,7 +22291,7 @@ export interface operations {
             /** @description The new account, signed in. The session cookie is set. */
             200: {
                 headers: {
-                    /** @description The `__Host-talvoro_session` cookie. */
+                    /** @description The `__Host-veytor_session` cookie. Also clears `__Host-talvoro_session` of 1.0.0. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -20852,6 +23008,189 @@ export interface operations {
             };
         };
     };
+    getMyCalendarConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection, or null. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyCalendarConnection"];
+                };
+            };
+            /** @description Unauthenticated: no live user session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller is an API key. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    disconnectMyCalendar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Disconnected, now or before. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated: no live user session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller is an API key; or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    authorizeCalendarConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthorizeCalendarConnection"];
+            };
+        };
+        responses: {
+            /** @description Send the browser to `authorization_url`. */
+            200: {
+                headers: {
+                    /** @description The single-use state cookie, 10 minutes. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarAuthorization"];
+                };
+            };
+            /** @description Unauthenticated: no live user session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller is an API key; or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Calendar-already-connected. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: the provider is not configured, or the body is malformed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Encryption-not-configured. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     listMyGateProposals: {
         parameters: {
             query?: {
@@ -21056,6 +23395,67 @@ export interface operations {
             };
             /** @description Retryable lock timeout. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listMyInterviews: {
+        parameters: {
+            query?: {
+                /** @description Only interviews that start at or after this instant. */
+                from?: string;
+                /** @description Only interviews that start before this instant. */
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The interviews. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledInterviewList"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller is an API key. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: a bad instant. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -21400,6 +23800,124 @@ export interface operations {
             503: {
                 headers: {
                     /** @description Seconds to wait before repeating the request. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getMySchedulingPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Your preferences, or the defaults. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulingPreferences"];
+                };
+            };
+            /** @description Unauthenticated: no live user session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller is an API key. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    putMySchedulingPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutSchedulingPreferences"];
+            };
+        };
+        responses: {
+            /** @description Saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulingPreferences"];
+                };
+            };
+            /** @description Unauthenticated: no live user session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller is an API key; or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. Codes: `scheduling.time_zone_unknown`, `scheduling.hours_invalid`, `scheduling.buffer_invalid`, `scheduling.daily_cap_invalid`; or a field is missing, unknown, or of the wrong type. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
                     "Retry-After"?: number;
                     [name: string]: unknown;
                 };
@@ -22355,7 +24873,7 @@ export interface operations {
             /** @description The confirmation session is open. Nothing is confirmed. */
             200: {
                 headers: {
-                    /** @description The `__Host-talvoro_confirmation` session cookie. */
+                    /** @description The `__Host-veytor_confirmation` session cookie. Also clears `__Host-talvoro_confirmation` of 1.0.0. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -22712,7 +25230,7 @@ export interface operations {
             /** @description Signed in to the candidate's record, with the cookie. */
             200: {
                 headers: {
-                    /** @description The `__Host-talvoro_portal` session cookie. */
+                    /** @description The `__Host-veytor_portal` session cookie. Also clears `__Host-talvoro_portal` of 1.0.0. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -22783,7 +25301,7 @@ export interface operations {
             /** @description Signed in to that unit's record. */
             200: {
                 headers: {
-                    /** @description The `__Host-talvoro_portal` session cookie. */
+                    /** @description The `__Host-veytor_portal` session cookie. Also clears `__Host-talvoro_portal` of 1.0.0. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -22854,7 +25372,7 @@ export interface operations {
             /** @description Signed in (the overview, with the cookie), the units to choose from, or the confirmation of an application (no cookie). */
             200: {
                 headers: {
-                    /** @description The `__Host-talvoro_portal` session cookie, when signed in. */
+                    /** @description The `__Host-veytor_portal` session cookie, when signed in, and the clear of `__Host-talvoro_portal` of 1.0.0. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -23159,7 +25677,7 @@ export interface operations {
             query?: never;
             header: {
                 /** @description Reference from the displayed portal overview. */
-                "Talvoro-Portal-Session-Reference": string;
+                "Veytor-Portal-Session-Reference": string;
             };
             path?: never;
             cookie?: never;
@@ -23641,7 +26159,7 @@ export interface operations {
             /** @description Signed in to the portal. */
             200: {
                 headers: {
-                    /** @description The `__Host-talvoro_portal` session cookie. */
+                    /** @description The `__Host-veytor_portal` session cookie. Also clears `__Host-talvoro_portal` of 1.0.0. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -23726,7 +26244,7 @@ export interface operations {
             /** @description Signed out, or there was no applicant session. Both cookies are cleared. */
             204: {
                 headers: {
-                    /** @description Clears the `__Host-talvoro_portal` and `__Host-talvoro_confirmation` cookies. */
+                    /** @description Clears the `__Host-veytor_portal` and `__Host-veytor_confirmation` cookies, and their 1.0.0 names. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -25095,6 +27613,74 @@ export interface operations {
             /** @description Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed. */
             503: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    disconnectUserCalendar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The user's ID. */
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Disconnected, now or before. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller lacks `users.manage`; or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such user in your organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {

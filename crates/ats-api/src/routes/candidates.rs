@@ -13,8 +13,8 @@
 //! candidate's country of residence, and is recomputed whenever the record changes. Every PII
 //! field of a response passes through the build's PII masker.
 
-use ats_core::resumes::hooks::{Hooks, has_resume_data};
-use ats_core::resumes::location::record_addresses;
+use ats_core::queue::ResumeQueue;
+use ats_core::resumes::hooks::has_resume_data;
 use std::fmt;
 
 use std::collections::{BTreeMap, HashMap};
@@ -22,22 +22,22 @@ use std::collections::{BTreeMap, HashMap};
 use ats_core::auth::permissions::UnitPermission;
 use ats_core::candidates::identity::KeyKind;
 use ats_core::candidates::preferences;
+use ats_core::candidates::write::{
+    self, CandidateWriteError, Change, Controller, NewCandidate, Writer, Written,
+};
 use ats_core::candidates::{
-    self, CandidateDraft, ListCursor, TaxIdInput, ValidCandidate, ValidationContext,
+    self, Activity, CandidateDraft, ListCursor, TaxIdInput, ValidCandidate, ValidationContext,
 };
 use ats_core::country_packs::{CountryCode, NoticeLocale, Purpose};
 use ats_core::email::OutboundEmail;
 use ats_core::extensions::pii::PiiField;
 use ats_core::ids::CandidateId;
-use ats_core::privacy::audit::{
-    Actor, AuditEvent, CandidateField, ContactKey, ContactKeyChange, NewAuditEntry, ReceivedVia,
-    Subject, TraceId, Undelivered,
-};
+use ats_core::privacy::audit::{Actor, ReceivedVia, TraceId};
 use ats_core::privacy::consents::{self, ConsentState};
 use ats_core::privacy::key_notices;
 use ats_core::privacy::notice::{self, AuditContext as NoticeAudit, NoticeStatus, PublicNotice};
 use ats_core::repo;
-use ats_core::repo::candidates::{Candidate, CreatedBy, KeyHolder, WriteError};
+use ats_core::repo::candidates::{Candidate, CreatedBy, KeyHolder};
 use ats_core::tenancy::TenantTx;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -471,6 +471,50 @@ fn visible_conflicts(
         .collect()
 }
 
+/// Who the shared candidate writes are made by, at `now`.
+fn writer<'a>(
+    state: &'a AppState,
+    scope: &BusinessUnitScope,
+    request_id: &Option<Extension<RequestId>>,
+    now: jiff::Timestamp,
+) -> Writer<'a> {
+    Writer {
+        keys: &state.digest_keys,
+        unit: scope.business_unit.id,
+        actor: actor(&scope.ctx),
+        trace_id: TraceId::parse(trace_id(request_id)),
+        at: now,
+        code_channel: state
+            .extensions
+            .code_channel
+            .is_configured(scope.ctx.organization_id),
+        email: state.email.is_some(),
+        public_origin: state.auth.public_origin.as_deref(),
+        deliver_notice: state.deliver_notice.as_ref(),
+    }
+}
+
+/// The answer to a shared write that was refused. The write's transaction is already dropped.
+async fn refused(
+    state: &AppState,
+    scope: &BusinessUnitScope,
+    except: Option<CandidateId>,
+    valid: &ValidCandidate,
+    error: CandidateWriteError,
+) -> ApiError {
+    match error {
+        CandidateWriteError::Database(error) => database_error(error, state.lock_timeout),
+        CandidateWriteError::KeyHeld(holders) => ApiError::CandidateKeyHeld {
+            conflicts: visible_conflicts(state, scope, holders),
+        },
+        CandidateWriteError::KeyRaced => backstop_conflict(scope, state, except, valid).await,
+        CandidateWriteError::NotFound => ApiError::NotFound,
+        CandidateWriteError::ResumeStored => {
+            ApiError::service_unavailable("a resume was stored while the contact keys changed")
+        }
+    }
+}
+
 /// The `409` for a unique index that fired (two writes at the same moment). The failed
 /// transaction is gone, so the holders are read again in a new one; the key whose index fired
 /// is listed only when its holder is found and the caller may see it.
@@ -510,176 +554,6 @@ fn created_by(ctx: &AuthContext) -> CreatedBy {
 
 fn actor(ctx: &AuthContext) -> Actor {
     ctx.actor()
-}
-
-/// Writes one `audit_logs` row about `candidate` in `tx`, by the caller.
-async fn audit(
-    tx: &mut TenantTx,
-    scope: &BusinessUnitScope,
-    candidate: CandidateId,
-    event: AuditEvent,
-    request_id: &Option<Extension<RequestId>>,
-    now: jiff::Timestamp,
-) -> Result<(), ApiError> {
-    repo::audit_logs::append(
-        tx,
-        &NewAuditEntry {
-            business_unit_id: Some(scope.business_unit.id),
-            actor: actor(&scope.ctx),
-            subject: Subject::Candidate(candidate),
-            event,
-            trace_id: TraceId::parse(trace_id(request_id)),
-            occurred_at: now,
-        },
-    )
-    .await?;
-    Ok(())
-}
-
-/// The names of the fields that differ between `before` and `after`.
-fn changed_fields(before: &ValidCandidate, after: &ValidCandidate) -> Vec<CandidateField> {
-    let mut fields = Vec::new();
-    if before.full_name != after.full_name {
-        fields.push(CandidateField::FullName);
-    }
-    if before.email != after.email {
-        fields.push(CandidateField::Email);
-    }
-    if before.phone != after.phone {
-        fields.push(CandidateField::Phone);
-    }
-    if before.tax_id != after.tax_id {
-        fields.push(CandidateField::TaxId);
-    }
-    if before.linkedin_url != after.linkedin_url {
-        fields.push(CandidateField::LinkedinUrl);
-    }
-    if before.country != after.country {
-        fields.push(CandidateField::CountryCode);
-    }
-    if before.postal_code != after.postal_code {
-        fields.push(CandidateField::PostalCode);
-    }
-    if before.locale != after.locale {
-        fields.push(CandidateField::Locale);
-    }
-    fields
-}
-
-/// Writes `candidate.contact_key_changed` for each of the email and the phone that `after` adds,
-/// changes or clears relative to `before` (`None` for a new candidate): the key kind and the
-/// change, never a value (ADR 0010 section 5).
-async fn audit_contact_keys(
-    tx: &mut TenantTx,
-    scope: &BusinessUnitScope,
-    candidate: CandidateId,
-    before: Option<&ValidCandidate>,
-    after: &ValidCandidate,
-    request_id: &Option<Extension<RequestId>>,
-    now: jiff::Timestamp,
-) -> Result<(), ApiError> {
-    let keys = [
-        (
-            ContactKey::Email,
-            before.and_then(|before| before.email.as_ref()),
-            after.email.as_ref(),
-        ),
-        (
-            ContactKey::Phone,
-            before.and_then(|before| before.phone.as_ref()),
-            after.phone.as_ref(),
-        ),
-    ];
-    for (key, old, new) in keys {
-        if let Some(change) = ContactKeyChange::between(old, new) {
-            audit(
-                tx,
-                scope,
-                candidate,
-                AuditEvent::CandidateContactKeyChanged { key, change },
-                request_id,
-                now,
-            )
-            .await?;
-        }
-    }
-    Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-/// Prepares one email per changed key that has an eligible inbox. With no reachable channel,
-/// records the outcome in the same transaction as the change.
-async fn prepare_key_notices(
-    tx: &mut TenantTx,
-    state: &AppState,
-    scope: &BusinessUnitScope,
-    candidate: CandidateId,
-    before: &ValidCandidate,
-    after: &ValidCandidate,
-    request_id: &Option<Extension<RequestId>>,
-) -> Result<Vec<(Uuid, OutboundEmail)>, ApiError> {
-    let targets = [
-        (
-            ContactKey::Email,
-            before.email != after.email,
-            before.email.as_deref(),
-        ),
-        (
-            ContactKey::Phone,
-            before.phone != after.phone,
-            after.email.as_deref(),
-        ),
-    ];
-    let organization = if state.email.is_some()
-        && state.auth.public_origin.is_some()
-        && targets
-            .iter()
-            .any(|(_, changed, address)| *changed && address.is_some())
-    {
-        repo::organizations::current(tx).await?
-    } else {
-        None
-    };
-    let mut messages = Vec::new();
-    for (key, changed, address) in targets {
-        if !changed {
-            continue;
-        }
-        if let (Some(to), Some(origin), Some(org)) =
-            (address, &state.auth.public_origin, &organization)
-        {
-            let message =
-                notice::key_change_email(key, to, after.locale, origin, &org.slug, &org.name);
-            if let Ok(message) = message {
-                let id = key_notices::prepare(
-                    tx,
-                    scope.business_unit.id,
-                    candidate,
-                    key,
-                    &notice_audit(scope, request_id),
-                    state.clock.now(),
-                )
-                .await?;
-                messages.push((id, message));
-                continue;
-            }
-        }
-        let reason = if address.is_some() || after.phone.is_some() {
-            Undelivered::ChannelUnavailable
-        } else {
-            Undelivered::NoAddress
-        };
-        audit(
-            tx,
-            scope,
-            candidate,
-            AuditEvent::KeyNoticeUndelivered { key, reason },
-            request_id,
-            state.clock.now(),
-        )
-        .await?;
-    }
-    Ok(messages)
 }
 
 /// Sends the informational emails only after the key write commits. Old addresses are held
@@ -723,23 +597,6 @@ fn notice_audit(
     NoticeAudit {
         actor: actor(&scope.ctx),
         trace_id: TraceId::parse(trace_id(request_id)),
-    }
-}
-
-/// What the candidate's phone offers the privacy notice: the code channel's account decides
-/// between the notice row and `channel_unavailable` (ADR 0010 section 7).
-fn phone_channel(
-    state: &AppState,
-    organization: ats_core::ids::OrganizationId,
-    has_phone: bool,
-) -> ats_core::privacy::notice::PhoneChannel {
-    use ats_core::privacy::notice::PhoneChannel;
-    if !has_phone {
-        PhoneChannel::None
-    } else if state.extensions.code_channel.is_configured(organization) {
-        PhoneChannel::Configured
-    } else {
-        PhoneChannel::Unavailable
     }
 }
 
@@ -844,23 +701,6 @@ pub(crate) fn summary_of(
             .copied()
             .unwrap_or_else(|| ConsentState::of(None, jiff::Timestamp::UNIX_EPOCH, 1, false))
     })
-}
-
-/// The candidate's retention date after activity at `last_activity_at` (spec §6.4), under the
-/// effective profile of the unit's country and the candidate's country of residence (§6.3).
-fn retention_until(
-    unit_country: &str,
-    unit_days: Option<u32>,
-    candidate: &ValidCandidate,
-    last_activity_at: jiff::Timestamp,
-) -> Result<jiff::Timestamp, ApiError> {
-    let unit_country = CountryCode::parse(unit_country)
-        .ok_or_else(|| ApiError::internal("a business unit holds an unknown country code"))?;
-    let profile = candidates::effective_profile(unit_country, candidate.country);
-    Ok(candidates::retention_until(
-        last_activity_at,
-        candidates::retention_days(&profile, unit_days),
-    ))
 }
 
 /// A candidate as `scope`'s caller may see it.
@@ -1026,98 +866,32 @@ pub async fn create_candidate(
         .job_preferences
         .map(|requested| validate_preferences(requested, &valid, &unit_country, &[]))
         .transpose()?;
-    let retention_until = retention_until(&unit_country, unit_days, &valid, now)?;
-    // The number lock is the last lock of the transaction (ADR 0010 section 5).
-    repo::number_locks::lock(
+    let writer = writer(&state, &scope, &request_id, now);
+    let written = write::create(
         &mut tx,
-        &state.digest_keys,
-        valid.phone.iter().map(String::as_str),
+        &writer,
+        NewCandidate {
+            fields: &valid,
+            preferences: preferences.as_ref(),
+            controller: Controller {
+                country_code: &unit_country,
+                retention_days: unit_days,
+            },
+            created_by: created_by(&scope.ctx),
+            activity: Activity::Now,
+        },
     )
-    .await
-    .map_err(write_error)?;
-    let holders =
-        repo::candidates::conflicts(&mut tx, scope.business_unit.id, None, (&valid).into()).await?;
-    if !holders.is_empty() {
-        drop(tx);
-        return Err(ApiError::CandidateKeyHeld {
-            conflicts: visible_conflicts(&state, &scope, holders),
-        });
-    }
-    let candidate = match repo::candidates::create(
-        &mut tx,
-        &state.digest_keys,
-        scope.business_unit.id,
-        CandidateId::new(),
-        &valid,
-        created_by(&scope.ctx),
-        now,
-        retention_until,
-    )
-    .await
-    {
-        Ok(candidate) => candidate,
-        Err(WriteError::KeyHeld(_)) => {
+    .await;
+    let Written {
+        candidate,
+        after_commit,
+    } = match written {
+        Ok(written) => written,
+        Err(error) => {
             drop(tx);
-            return Err(backstop_conflict(&scope, &state, None, &valid).await);
+            return Err(refused(&state, &scope, None, &valid, error).await);
         }
-        Err(WriteError::Database(error)) => return Err(write_error(error)),
     };
-    if let Some(preferences) = &preferences {
-        repo::candidates::set_job_preferences(
-            &mut tx,
-            scope.business_unit.id,
-            candidate.id,
-            preferences,
-        )
-        .await
-        .map_err(write_error)?;
-    }
-    audit(
-        &mut tx,
-        &scope,
-        candidate.id,
-        AuditEvent::CandidateCreated,
-        &request_id,
-        now,
-    )
-    .await?;
-    audit_contact_keys(
-        &mut tx,
-        &scope,
-        candidate.id,
-        None,
-        &valid,
-        &request_id,
-        now,
-    )
-    .await?;
-    // The privacy notice is owed to the candidate because their data was not collected from them
-    // (GDPR art. 14): an attempt for the email, or the undelivered outcome, in this transaction.
-    // The email is sent after the commit.
-    let attempt = notice::on_created(
-        &mut tx,
-        &state.digest_keys,
-        scope.business_unit.id,
-        candidate.id,
-        valid.email.as_deref(),
-        phone_channel(&state, scope.ctx.organization_id, valid.phone.is_some()),
-        state.auth.public_origin.as_deref(),
-        &notice_audit(&scope, &request_id),
-        now,
-    )
-    .await?;
-    enqueue_notice(
-        &state,
-        &mut tx,
-        scope.business_unit.id,
-        candidate.id,
-        attempt,
-    )
-    .await?;
-    // The record as the transaction leaves it, with its notice.
-    let candidate = repo::candidates::get(&mut tx, scope.business_unit.id, candidate.id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
     let summaries =
         consent_summaries(&mut tx, &scope, std::slice::from_ref(&candidate), now).await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
@@ -1131,7 +905,7 @@ pub async fn create_candidate(
         scope.ctx.organization_id,
         scope.business_unit.id,
         candidate.id,
-        attempt,
+        after_commit.notice_attempt,
         &request_id,
     );
     send_phone_notice(&state, scope.ctx.organization_id, candidate.id);
@@ -1529,155 +1303,33 @@ pub async fn update_candidate(
         let consents = summary_of(&summaries, current.id);
         return Ok(Json(body(&scope, &state, current, consents, &resumes)));
     }
-    let retention_until = retention_until(
-        &controller.country_code,
-        controller.retention_days,
-        &valid,
-        now,
-    )?;
-    // The candidate is locked; the number locks of the old and the new phone come last, in
-    // ascending key order (ADR 0010 section 5).
-    repo::number_locks::lock(
+    let writer = writer(&state, &scope, &request_id, now);
+    let written = write::update(
         &mut tx,
-        &state.digest_keys,
-        stored
-            .phone
-            .iter()
-            .chain(valid.phone.iter())
-            .map(String::as_str),
+        &writer,
+        Change {
+            current: &current,
+            stored: &stored,
+            fields: &valid,
+            preferences: preferences.as_ref(),
+            controller: Controller {
+                country_code: &controller.country_code,
+                retention_days: controller.retention_days,
+            },
+            activity: Activity::Now,
+            resumes: resumes.map(|queues| queues as &dyn ResumeQueue),
+        },
     )
-    .await
-    .map_err(write_error)?;
-    let holders = repo::candidates::conflicts(&mut tx, unit, Some(id), (&valid).into()).await?;
-    if !holders.is_empty() {
-        drop(tx);
-        return Err(ApiError::CandidateKeyHeld {
-            conflicts: visible_conflicts(&state, &scope, holders),
-        });
-    }
-    let (candidate, _) = match repo::candidates::update(
-        &mut tx,
-        &state.digest_keys,
-        unit,
-        id,
-        &valid,
-        now,
-        retention_until,
-    )
-    .await
-    {
-        Ok(updated) => updated.ok_or(ApiError::NotFound)?,
-        Err(WriteError::KeyHeld(_)) => {
+    .await;
+    let Written {
+        candidate,
+        after_commit,
+    } = match written {
+        Ok(written) => written,
+        Err(error) => {
             drop(tx);
-            return Err(backstop_conflict(&scope, &state, Some(id), &valid).await);
+            return Err(refused(&state, &scope, Some(id), &valid, error).await);
         }
-        Err(WriteError::Database(error)) => return Err(write_error(error)),
-    };
-    if let Some(preferences) = &preferences {
-        repo::candidates::set_job_preferences(&mut tx, unit, id, preferences)
-            .await
-            .map_err(write_error)?;
-    }
-    // A change of the name or a contact reaches every open board of the candidate's
-    // jobs as one IDs-only event (spec §7.10): the phone decides which resumes count for
-    // the card. The candidate row is locked.
-    if stored.full_name != valid.full_name
-        || stored.email != valid.email
-        || stored.phone != valid.phone
-    {
-        ats_core::pipeline::events::record_candidates_changed(&mut tx, unit, id)
-            .await
-            .map_err(write_error)?;
-    }
-    let mut fields = changed_fields(&stored, &valid);
-    if preferences.is_some() {
-        fields.push(CandidateField::JobPreferences);
-    }
-    audit(
-        &mut tx,
-        &scope,
-        id,
-        AuditEvent::CandidateUpdated { fields },
-        &request_id,
-        now,
-    )
-    .await?;
-    audit_contact_keys(&mut tx, &scope, id, Some(&stored), &valid, &request_id, now).await?;
-    let key_notices =
-        prepare_key_notices(&mut tx, &state, &scope, id, &stored, &valid, &request_id).await?;
-    // A change of the email may end the attempt the notice is on, or reopen a notice that went to
-    // the old address, in this transaction; the email is sent after the commit.
-    let contact_changed = stored.email != valid.email || stored.phone != valid.phone;
-    let attempt = if !contact_changed {
-        None
-    } else {
-        let channel = phone_channel(&state, scope.ctx.organization_id, valid.phone.is_some());
-        let email_attempt = notice::after_change(
-            &mut tx,
-            &state.digest_keys,
-            unit,
-            id,
-            stored.email.as_deref(),
-            valid.email.as_deref(),
-            channel,
-            state.auth.public_origin.as_deref(),
-            &notice_audit(&scope, &request_id),
-            now,
-        )
-        .await?;
-        // A correction of the phone ends the number's open notice row and, when the notice is
-        // still owed by phone (or was sent to the number that changed), gives it to the new keys.
-        let phone_attempt = if stored.phone == valid.phone {
-            None
-        } else {
-            notice::after_phone_change(
-                &mut tx,
-                &state.digest_keys,
-                unit,
-                id,
-                stored.phone.as_deref(),
-                valid.phone.as_deref(),
-                valid.email.as_deref(),
-                channel,
-                state.auth.public_origin.as_deref(),
-                &notice_audit(&scope, &request_id),
-                now,
-            )
-            .await?
-        };
-        email_attempt.or(phone_attempt)
-    };
-    enqueue_notice(&state, &mut tx, unit, id, attempt).await?;
-    // Which resumes an AI call may read follows the keys (resume matching spec §7.11).
-    if contact_changed {
-        record_addresses(&mut tx, &state.digest_keys, unit, id)
-            .await
-            .map_err(write_error)?;
-    }
-    if contact_changed
-        && has_resume_data(&mut tx, unit, id)
-            .await
-            .map_err(write_error)?
-    {
-        // A resume stored since the read above: nothing is written, and a retry finds it.
-        let queue = resumes.ok_or_else(|| {
-            ApiError::service_unavailable("a resume was stored while the contact keys changed")
-        })?;
-        Hooks {
-            keys: &state.digest_keys,
-            queue,
-        }
-        .key_changed(&mut tx, unit, id, now)
-        .await
-        .map_err(write_error)?;
-    }
-    // The row as `update` returned it does not hold preferences written after it.
-    let candidate = if contact_changed || preferences.is_some() {
-        repo::candidates::get(&mut tx, unit, id)
-            .await?
-            .ok_or(ApiError::NotFound)?
-    } else {
-        candidate
     };
     let summaries =
         consent_summaries(&mut tx, &scope, std::slice::from_ref(&candidate), now).await?;
@@ -1689,11 +1341,11 @@ pub async fn update_candidate(
         scope.ctx.organization_id,
         scope.business_unit.id,
         id,
-        attempt,
+        after_commit.notice_attempt,
         &request_id,
     );
     send_phone_notice(&state, scope.ctx.organization_id, id);
-    send_key_notices(&state, scope.ctx.organization_id, key_notices);
+    send_key_notices(&state, scope.ctx.organization_id, after_commit.key_notices);
     tracing::info!(candidate_id = %id, business_unit_id = %unit, "candidate updated");
     let consents = summary_of(&summaries, candidate.id);
     Ok(Json(body(&scope, &state, candidate, consents, &resumes)))

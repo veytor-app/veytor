@@ -49,7 +49,7 @@ describe("portal session record", () => {
     const page = await loadPage();
     page.recordPortalSession(RECORD);
 
-    expect(writes[0]).toContain("__Host-talvoro_portal_org=");
+    expect(writes[0]).toContain("__Host-veytor_portal_org=");
     expect(writes[0]).toContain("Path=/");
     expect(writes[0]).not.toContain("Domain");
     expect(writes[0]).toContain("Secure");
@@ -63,7 +63,7 @@ describe("portal session record", () => {
     const page = await loadPage();
     page.recordPortalSession(RECORD);
 
-    expect([...jar.keys()]).toEqual(["talvoro_portal_org"]);
+    expect([...jar.keys()]).toEqual(["veytor_portal_org"]);
     expect(writes[0]).toContain("Path=/privacy");
     expect(writes[0]).not.toContain("Secure");
   });
@@ -103,7 +103,7 @@ describe("portal session record", () => {
     const page = await loadPage();
     page.recordPortalSession(RECORD);
     extra.push(
-      `__Host-talvoro_portal_org=${encodeURIComponent(JSON.stringify({ ...RECORD, organizationSlug: "evil" }))}`,
+      `__Host-veytor_portal_org=${encodeURIComponent(JSON.stringify({ ...RECORD, organizationSlug: "evil" }))}`,
     );
 
     expect(page.readPortalSessionRecord()).toBeNull();
@@ -151,4 +151,32 @@ it("rejects a stale overview after changing units or signing out", async () => {
   expect(page.isRecordedForAddress("acme", current)).toBe(true);
   page.clearPortalSessionRecord();
   expect(page.isRecordedForAddress("acme", current)).toBe(false);
+});
+
+describe("portal session record of 1.0.0", () => {
+  const stored = (slug: string) => encodeURIComponent(JSON.stringify({ ...RECORD, organizationSlug: slug }));
+
+  it("is read, gives way to the new name, and is cleared with it", async () => {
+    const { jar } = stubBrowser();
+    jar.set("__Host-talvoro_portal_org", stored("old"));
+    const page = await loadPage();
+    expect(page.readPortalSessionRecord()?.organizationSlug).toBe("old");
+
+    jar.set("__Host-veytor_portal_org", stored("new"));
+    expect(page.readPortalSessionRecord()?.organizationSlug).toBe("new");
+
+    page.clearPortalSessionRecord();
+    expect([...jar.keys()]).toEqual([]);
+    expect(page.readPortalSessionRecord()).toBeNull();
+  });
+
+  it("is cleared when a new sign-in is recorded", async () => {
+    const { jar } = stubBrowser();
+    jar.set("__Host-talvoro_portal_org", stored("old"));
+    const page = await loadPage();
+
+    page.recordPortalSession(RECORD);
+
+    expect([...jar.keys()]).toEqual(["__Host-veytor_portal_org"]);
+  });
 });

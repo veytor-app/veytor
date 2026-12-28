@@ -184,7 +184,7 @@ export function ResultsTable({ result, disabled, onFirst, onPrevious, onNext }: 
           <p className="text-muted-foreground text-sm" data-testid="talent-total">
             {t("talentPool.total", { count: result.total })}
           </p>
-          <div className="bg-card overflow-x-auto rounded-md border">
+          <div className="bg-card overflow-x-auto shadow-card rounded-xl border">
             <Table data-testid="talent-results">
               <TableHeader>
                 {table.getHeaderGroups().map((group) => (

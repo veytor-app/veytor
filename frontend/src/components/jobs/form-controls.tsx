@@ -36,10 +36,10 @@ export function EditorSection({
 }) {
   const headingId = `${testId}-heading`;
   return (
-    <section aria-labelledby={headingId} data-testid={testId} className="bg-card rounded-md border">
+    <section aria-labelledby={headingId} data-testid={testId} className="bg-card shadow-card rounded-xl border">
       <header className="flex flex-wrap items-start justify-between gap-3 border-b px-5 py-4">
         <div className="flex min-w-0 flex-col gap-1">
-          <h2 id={headingId} className="font-display text-card-foreground text-base font-semibold tracking-tight">
+          <h2 id={headingId} className="font-display text-card-foreground text-xl font-bold tracking-tight">
             {title}
           </h2>
           {description ? <p className="text-muted-foreground text-xs">{description}</p> : null}

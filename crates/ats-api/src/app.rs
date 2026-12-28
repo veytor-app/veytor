@@ -35,6 +35,7 @@ use ats_core::pipeline::automations::StageEntryDispatch;
 use ats_core::pipeline::events::{CursorKeys, LiveSettings};
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::DEFAULT_RETENTION_SWEEP_SCHEDULE;
+use ats_core::scheduling::booking::link::SchedulingLinkKey;
 use ats_core::secret::Secret;
 use ats_core::secrets::SecretKeys;
 use ats_core::storage::{ConfiguredStore, StorageError, StorageSettings};
@@ -164,6 +165,9 @@ pub struct ApiConfig {
     /// `OFFER_LINK_KEY`: 32 bytes, base64url, shared by every API instance (offers spec §7.6).
     /// Required: the API refuses to start without it.
     pub offer_link_key: Secret<String>,
+    /// `SCHEDULING_LINK_KEY`: 32 bytes, base64url, shared by every API instance (interview
+    /// scheduling spec §7.5). Optional while no served operation derives a booking link.
+    pub scheduling_link_key: Option<Secret<String>>,
 }
 
 /// Settings of inbound email (resume matching spec §7.4).
@@ -441,6 +445,16 @@ impl ApiConfig {
                 let raw = ats_core::config::require_var(&lookup, name)?;
                 OfferLinkKey::parse(&raw).map_err(|_| ConfigError::Invalid { name })?;
                 Secret::new(raw)
+            },
+            scheduling_link_key: {
+                let name = ats_core::scheduling::booking::link::KEY_VARIABLE;
+                lookup_var(&lookup, name)
+                    .map(|raw| {
+                        SchedulingLinkKey::parse(&raw)
+                            .map(|_| Secret::new(raw))
+                            .map_err(|_| ConfigError::Invalid { name })
+                    })
+                    .transpose()?
             },
         })
     }
@@ -1016,6 +1030,9 @@ pub fn with_layers(router: Router, config: LayerConfig) -> Router {
         .fallback(|| async { ApiError::NotFound })
         .layer(DefaultBodyLimit::max(config.max_body_bytes))
         .layer(CatchPanicLayer::custom(error::panic_response))
+        .layer(middleware::from_fn(
+            crate::renamed::refuse_conflicting_headers,
+        ))
         .layer(middleware::from_fn(error::problem_details))
         .layer(middleware::from_fn(log_request))
         .layer(middleware::from_fn(request_id::request_id))
@@ -1412,6 +1429,7 @@ impl PreparedApi {
             repair_batch: config.talent_repair_batch,
             max_indexes_per_org: config.talent_max_indexes_per_org,
             inprocess_index_poll_seconds: config.talent_inprocess_index_poll_seconds,
+            audit_entries_per_minute: config.talent_search.audit_entries_per_minute,
         };
         state.talent_search = config.talent_search.clone();
         state.talent_ai.clone_from(&talent.ai);

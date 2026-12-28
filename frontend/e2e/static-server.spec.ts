@@ -126,9 +126,11 @@ test.describe("E2E static server", () => {
     expect(signedIn.status()).toBe(200);
     expect(corsHeaders(signedIn.headers())).toEqual([]);
     const setCookie = signedIn.headersArray().filter(({ name }) => name.toLowerCase() === "set-cookie");
-    expect(setCookie).toHaveLength(1);
+    // The session cookie, then the clear of its 1.0.0 name.
+    expect(setCookie).toHaveLength(2);
+    expect(setCookie[1]?.value).toMatch(/^__Host-talvoro_session=;.*Max-Age=0$/);
     const cookie = setCookie[0]?.value ?? "";
-    expect(cookie).toMatch(/^__Host-talvoro_session=[^;]+;/);
+    expect(cookie).toMatch(/^__Host-veytor_session=[^;]+;/);
     for (const attribute of [/;\s*HttpOnly\b/i, /;\s*Secure\b/i, /;\s*SameSite=Lax\b/i, /;\s*Path=\/(;|$)/i]) {
       expect(cookie).toMatch(attribute);
     }

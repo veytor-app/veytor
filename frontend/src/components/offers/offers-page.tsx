@@ -124,7 +124,7 @@ function OfferList({
   const items = query.data?.pages.flatMap((page) => page.items) ?? [];
   if (items.length === 0) {
     return (
-      <p className="bg-card text-muted-foreground rounded-md border p-6 text-sm" data-testid="offers-empty">
+      <p className="bg-card text-muted-foreground shadow-card rounded-xl border p-6 text-sm" data-testid="offers-empty">
         {t("offers.page.empty")}
       </p>
     );
@@ -140,7 +140,7 @@ function OfferList({
     });
   };
   return (
-    <div className="bg-card rounded-md border">
+    <div className="bg-card shadow-card rounded-xl border">
       <Table data-testid="offers-table">
         <TableHeader>
           <TableRow>
@@ -171,7 +171,7 @@ function OfferList({
               <TableCell>
                 <OfferStatusBadge status={offer.status} testId="offers-row-status" />
               </TableCell>
-              <TableCell className="text-right font-mono tabular-nums">
+              <TableCell className="text-right tabular-nums">
                 {money(offer.base_salary_cents, offer.currency)}
               </TableCell>
               <TableCell className="font-mono text-xs">{offer.start_date ? day(offer.start_date) : null}</TableCell>

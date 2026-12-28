@@ -3,7 +3,10 @@
 pub mod callback;
 pub mod start;
 
-const FLOW_COOKIE: &str = "__Host-talvoro_sso";
+const FLOW_COOKIE: &str = "__Host-veytor_sso";
+const OLD_FLOW_COOKIE: &str = "__Host-talvoro_sso";
+const CLEARED_OLD_FLOW_COOKIE: &str =
+    "__Host-talvoro_sso=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0";
 
 use ats_core::auth::permissions::OrgPermission;
 use ats_core::auth::sso::{ConfigurationError, OidcConfiguration};

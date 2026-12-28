@@ -161,7 +161,7 @@ describe("portal export", () => {
       sent = request;
       return exportResponse('attachment; filename="named-by-api.json"');
     });
-    expect(sent?.headers.get("talvoro-portal-session-reference")).toBe("ref-shown");
+    expect(sent?.headers.get("veytor-portal-session-reference")).toBe("ref-shown");
     expect(new URL(sent?.url ?? "").pathname).toBe("/v1/portal/export");
     expect(file).toEqual({ data: document, fileName: "named-by-api.json" });
   });
@@ -217,11 +217,17 @@ describe("email-link confirmation", () => {
     offers_status: "complete",
     screenings: [],
     application_submissions: [{ reference: "A1B2C3" }],
+    interviews: [{ job_title: "Engineer", events: [] }],
     resume_parses: [{ status: "awaiting_consent" }],
     inbound_email_receipts: [],
     application_fit_evaluations: [{ score_100: 70 }],
     fit_explanations: [{ downgraded_count: 0 }],
-    talent_pool: { in_talent_pool: false, desired_pay: null, desired_contract_types: [] },
+    talent_pool: {
+      in_talent_pool: false,
+      desired_pay: null,
+      desired_contract_types: [],
+      rediscovery_suggestions: [],
+    },
     status: "partial",
     omitted: [{ section: "application_submissions", count: 1, reason: "confirmed_under_previous_address" }],
   };

@@ -67,7 +67,7 @@ function Offers({ unit, job, applicationId }: { unit: string; job: string; appli
   }, [createFailed, offerState, reset]);
   return (
     <section aria-labelledby="offer-section-heading" data-testid="offer-section" className="space-y-3">
-      <h3 id="offer-section-heading" className="font-display text-sm font-semibold">
+      <h3 id="offer-section-heading" className="font-display text-base font-semibold">
         {t("offers.section.title")}
       </h3>
       {offers.isPending ? <QueryLoading testId="offer-loading" label={t("offers.loading")} /> : null}
@@ -176,7 +176,7 @@ function Term({ id, label, value, mono }: { id: string; label: string; value: Re
   return (
     <div className="flex flex-wrap justify-between gap-x-3 p-3 text-sm">
       <dt className="text-muted-foreground">{label}</dt>
-      <dd data-testid={`offer-term-${id}`} className={mono ? "font-mono tabular-nums" : undefined}>
+      <dd data-testid={`offer-term-${id}`} className={mono ? "tabular-nums" : undefined}>
         {value ?? <span className="text-muted-foreground font-sans">{t("offers.notSet")}</span>}
       </dd>
     </div>
@@ -220,7 +220,7 @@ function OfferSummary({
         </span>
       </div>
       {offer.answer ? <AnswerRecord answer={offer.answer} /> : null}
-      <dl className="bg-card divide-y rounded-md border">
+      <dl className="bg-card divide-y shadow-card rounded-xl border">
         <Term
           id="contract-type"
           label={t("offers.fields.contract_type")}
@@ -305,7 +305,7 @@ function AnswerRecord({ answer }: { answer: NonNullable<Offer["answer"]> }) {
   const declined = answer.status === "declined";
   const reason = `offerPage.reasons.${answer.decline_reason}`;
   return (
-    <dl className="bg-card divide-y rounded-md border" data-testid="offer-answer-record">
+    <dl className="bg-card divide-y shadow-card rounded-xl border" data-testid="offer-answer-record">
       {answer.signature_name ? (
         <Term
           id="signed-by"
@@ -342,7 +342,7 @@ function Approvers({ offer }: { offer: Offer }) {
   const { t } = useTranslation();
   const formatDate = useFormatDateTime();
   const list = (items: Offer["approvers"], testId: string) => (
-    <ul className="bg-card divide-y rounded-md border" data-testid={testId}>
+    <ul className="bg-card divide-y shadow-card rounded-xl border" data-testid={testId}>
       {items.map((approver) => (
         <li
           key={`${approver.revision}-${approver.user_id}`}

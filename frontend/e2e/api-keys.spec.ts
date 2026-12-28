@@ -15,6 +15,7 @@ import { type APIRequestContext, type Locator, type Page, request } from "@playw
 
 import { otherAccountFor } from "./support/accounts";
 import { type AppDriver, expect, test } from "./support/app-test";
+import { loseAnswer } from "./support/lost-answer";
 import { actOffline } from "./support/offline";
 import { signInThroughApi } from "./support/session";
 import { OwnerApi } from "./support/team-api";
@@ -219,6 +220,14 @@ async function revokeByUi(app: AppDriver, name: string): Promise<void> {
   ).toBeVisible();
   const id = ((await row.getAttribute("data-testid")) ?? "").replace("api-key-row-", "");
   const url = new URL(`v1/api-keys/${id}`, app.monitor.apiBase).toString();
+  app.monitor.expectFailedRequest(url);
+  await loseAnswer(page, {
+    url: url,
+    method: "DELETE",
+    act: () => page.getByTestId("api-key-revoke-confirm").click(),
+    message: page.getByTestId("api-key-revoke-error"),
+    text: app.t("errors.unconfirmed"),
+  });
   const answer = page.waitForResponse((response) => response.url() === url && response.request().method() === "DELETE");
   await page.getByTestId("api-key-revoke-confirm").click();
   expect((await answer).status(), "revoke the key").toBe(204);
