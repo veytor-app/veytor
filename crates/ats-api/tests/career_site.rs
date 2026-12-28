@@ -789,3 +789,50 @@ async fn a_job_posting_names_the_logo_of_the_published_site_and_the_public_page(
     assert_eq!(org.publish(&app, &revision, &Value::Null).await.status, 200);
     assert_eq!(read().await["hiringOrganization"]["logo"], logo);
 }
+
+#[tokio::test]
+async fn the_inspiration_catalogue_is_for_those_who_manage_career_sites() {
+    let app = AuthApp::new().await;
+    let org = org(&app, "acme").await;
+    let get = |query: &str| {
+        let uri = format!("/v1/career-site/inspirations{query}");
+        let router = app.router.clone();
+        let owner = org.owner.clone();
+        async move { call(&router, "GET", &uri, &owner, None).await }
+    };
+
+    let english = get("?vertical=healthcare").await;
+    assert_eq!(english.status, 200, "{}", english.text);
+    let items = english.json()["items"].clone();
+    assert_eq!(items.as_array().unwrap().len(), 3);
+    let first = &items[0];
+    assert_eq!(first["id"], "healthcare.modern_enterprise");
+    assert_eq!(first["name"], "Enterprise");
+    assert_eq!(first["reference_brands"], json!(["Oscar Health"]));
+    assert_eq!(first["default_theme"]["archetype"], first["archetype"]);
+    assert_eq!(first["skeleton_blocks"][0]["type"], "hero");
+    assert!(first["palette"]["primary"].is_string());
+
+    let portuguese = get("?vertical=healthcare&language=pt-BR").await.json();
+    assert_ne!(
+        portuguese["items"][0]["skeleton_blocks"],
+        first["skeleton_blocks"]
+    );
+
+    for query in ["", "?vertical=mining", "?vertical=other&language=fr-FR"] {
+        assert_eq!(get(query).await.status, 400, "{query}");
+    }
+
+    let outsider = testing::insert_user(
+        &app.pool,
+        org.id,
+        "nobody@acme.example.com",
+        OrgRole::Member,
+        None,
+    )
+    .await;
+    let outsider = common::session_for(&app.pool, org.id, outsider).await;
+    let uri = "/v1/career-site/inspirations?vertical=other";
+    let refused = call(&app.router, "GET", uri, &outsider, None).await;
+    assert_eq!(refused.status, 403, "{}", refused.text);
+}
