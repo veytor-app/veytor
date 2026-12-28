@@ -929,12 +929,17 @@ fn scheduling_plans(
         ("get", "/{pool_id}") => ("GET", "", None),
         ("patch", "/{pool_id}") => ("PATCH", "", Some(json!({ "allocation": "least_busy" }))),
         ("post", "/{pool_id}/archive") => ("POST", "/archive", None),
+        ("get", "/{pool_id}/availability") => ("GET", "/availability", None),
         _ => return None,
     };
     let uri = |unit: &str, pool: uuid::Uuid| {
         let root = format!("/v1/business-units/{unit}/interviewer-pools");
         if suffix.is_empty() {
             root
+        } else if action == "/availability" {
+            format!(
+                "{root}/{pool}{action}?from=2026-03-02T00:00:00Z&to=2026-03-03T00:00:00Z&duration_minutes=60"
+            )
         } else {
             format!("{root}/{pool}{action}")
         }

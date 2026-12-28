@@ -237,6 +237,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
             scheduling::update_interviewer_pool
         ))
         .routes(routes!(scheduling::archive_interviewer_pool))
+        .routes(routes!(scheduling::get_interviewer_pool_availability))
         .routes(routes!(fast_apply::get_application_form))
         .routes(
             routes!(fast_apply::submit_application).layer(DefaultBodyLimit::max(
