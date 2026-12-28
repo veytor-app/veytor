@@ -18,6 +18,7 @@ pub mod audit_logs;
 pub mod authorization;
 pub mod booking;
 pub mod business_units;
+pub mod calendar_connections;
 pub(crate) mod candidate_data;
 pub mod candidates;
 pub mod career_site_public;

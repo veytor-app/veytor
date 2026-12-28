@@ -3,6 +3,7 @@
 pub mod availability;
 pub mod booking;
 pub mod calendar;
+pub mod connections;
 pub mod lock;
 pub mod pools;
 pub mod preferences;

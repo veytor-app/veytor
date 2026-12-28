@@ -26,6 +26,7 @@ use crate::ids::{
 use crate::jobs::JobStatus;
 use crate::privacy::ai_audit::TalentSearchKind;
 use crate::privacy::requests::{IdentityConfirmedVia, RequestKind};
+use crate::scheduling::calendar::ReconnectReason;
 
 /// Every action the trail records (spec §7.7). Later slices write the ones this slice does not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -203,6 +204,9 @@ pub enum AuditAction {
     SchedulingPoolCreated,
     SchedulingPoolUpdated,
     SchedulingPoolArchived,
+    SchedulingCalendarConnected,
+    SchedulingCalendarDisconnected,
+    SchedulingCalendarNeedsReconnect,
     /// `scheduling.booked` (interview scheduling spec §7.6): IDs only.
     SchedulingBooked,
     CandidateDossierRead,
@@ -329,6 +333,9 @@ impl AuditAction {
         Self::SchedulingPoolCreated,
         Self::SchedulingPoolUpdated,
         Self::SchedulingPoolArchived,
+        Self::SchedulingCalendarConnected,
+        Self::SchedulingCalendarDisconnected,
+        Self::SchedulingCalendarNeedsReconnect,
         Self::SchedulingBooked,
         Self::CandidateDossierRead,
         Self::WebhookEndpointCreated,
@@ -452,6 +459,9 @@ impl AuditAction {
             Self::SchedulingPoolCreated => "scheduling.pool_created",
             Self::SchedulingPoolUpdated => "scheduling.pool_updated",
             Self::SchedulingPoolArchived => "scheduling.pool_archived",
+            Self::SchedulingCalendarConnected => "scheduling.calendar_connected",
+            Self::SchedulingCalendarDisconnected => "scheduling.calendar_disconnected",
+            Self::SchedulingCalendarNeedsReconnect => "scheduling.calendar_needs_reconnect",
             Self::SchedulingBooked => "scheduling.booked",
             Self::CandidateDossierRead => "candidate.dossier_read",
             Self::WebhookEndpointCreated => "webhook_endpoint.created",
@@ -826,6 +836,15 @@ impl DispatchedCall {
             details["inputs"] = json!(evaluation.inputs);
         }
     }
+}
+
+/// Who removed a calendar connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CalendarDisconnectedBy {
+    User,
+    Admin,
+    /// A reconnect to another account replaced it.
+    Reconnect,
 }
 
 /// One action and its details. Every value is an ID or a closed-set value.
@@ -1439,6 +1458,18 @@ pub enum AuditEvent {
     SchedulingPoolArchived {
         pool_id: InterviewerPoolId,
     },
+    /// The subject is the user whose calendar it is, as for the two events below.
+    SchedulingCalendarConnected {
+        connection_id: crate::ids::CalendarConnectionId,
+    },
+    SchedulingCalendarDisconnected {
+        connection_id: crate::ids::CalendarConnectionId,
+        by: CalendarDisconnectedBy,
+    },
+    SchedulingCalendarNeedsReconnect {
+        connection_id: crate::ids::CalendarConnectionId,
+        reason: ReconnectReason,
+    },
     SchedulingBooked {
         event_id: crate::ids::ScheduledEventId,
         link_id: crate::ids::SchedulingLinkId,
@@ -1472,6 +1503,13 @@ impl AuditEvent {
             Self::SchedulingPoolCreated { .. } => AuditAction::SchedulingPoolCreated,
             Self::SchedulingPoolUpdated { .. } => AuditAction::SchedulingPoolUpdated,
             Self::SchedulingPoolArchived { .. } => AuditAction::SchedulingPoolArchived,
+            Self::SchedulingCalendarConnected { .. } => AuditAction::SchedulingCalendarConnected,
+            Self::SchedulingCalendarDisconnected { .. } => {
+                AuditAction::SchedulingCalendarDisconnected
+            }
+            Self::SchedulingCalendarNeedsReconnect { .. } => {
+                AuditAction::SchedulingCalendarNeedsReconnect
+            }
             Self::SchedulingBooked { .. } => AuditAction::SchedulingBooked,
             Self::WebhookEndpointCreated => AuditAction::WebhookEndpointCreated,
             Self::WebhookEndpointUpdated { .. } => AuditAction::WebhookEndpointUpdated,
@@ -1628,6 +1666,21 @@ impl AuditEvent {
                 "removed_user_ids": removed_user_ids,
             }),
             Self::SchedulingPoolArchived { pool_id } => json!({ "pool_id": pool_id }),
+            Self::SchedulingCalendarConnected { connection_id } => {
+                json!({ "connection_id": connection_id })
+            }
+            Self::SchedulingCalendarDisconnected { connection_id, by } => json!({
+                "connection_id": connection_id,
+                "by": match by {
+                    CalendarDisconnectedBy::User => "self",
+                    CalendarDisconnectedBy::Admin => "admin",
+                    CalendarDisconnectedBy::Reconnect => "reconnect",
+                },
+            }),
+            Self::SchedulingCalendarNeedsReconnect {
+                connection_id,
+                reason,
+            } => json!({ "connection_id": connection_id, "reason": reason.as_str() }),
             Self::WebhookEndpointCreated
             | Self::WebhookEndpointDeleted
             | Self::WebhookEndpointSecretRotated => json!({}),

@@ -37390,7 +37390,6 @@
     },
     "/v1/calendar/oauth/callback": {
       "get": {
-        "description": "Calendar connection contract preview. The provider's redirect, a top-level browser navigation with the session cookie and the state cookie. Every answer clears the state cookie.",
         "operationId": "completeCalendarAuthorization",
         "parameters": [
           {
@@ -37450,10 +37449,10 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "Where the provider sends the browser back. Every answer clears the state cookie.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/compliance-exports": {
@@ -38855,7 +38854,6 @@
     },
     "/v1/me/calendar-connection": {
       "delete": {
-        "description": "Calendar connection contract preview. A user session only.",
         "operationId": "disconnectMyCalendar",
         "responses": {
           "204": {
@@ -38912,13 +38910,12 @@
             }
           }
         },
+        "summary": "Disconnect your calendar. A user session only.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       },
       "get": {
-        "description": "Calendar connection contract preview. Your own connection; a user session only.",
         "operationId": "getMyCalendarConnection",
         "responses": {
           "200": {
@@ -38962,15 +38959,15 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "Your calendar connection, or `null`, and the providers you can connect.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/me/calendar-connection/authorize": {
       "post": {
-        "description": "Calendar connection contract preview. Starts a connect or a reconnect; a user session only. Sets the `__Host-veytor_calendar_oauth` cookie that the callback needs.",
+        "description": "Send the browser to `authorization_url`. A user session only.",
         "operationId": "authorizeCalendarConnection",
         "requestBody": {
           "content": {
@@ -39059,13 +39056,13 @@
                 }
               }
             },
-            "description": "Encryption-not-configured."
+            "description": "Encryption-not-configured, or a database lock wait timed out."
           }
         },
+        "summary": "Start a connect, or a reconnect of a connection that needs one.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/me/gate-proposals": {
@@ -44735,7 +44732,6 @@
     },
     "/v1/users/{user_id}/calendar-connection": {
       "delete": {
-        "description": "Calendar connection contract preview. Removes another user's connection. Needs `users.manage`.",
         "operationId": "disconnectUserCalendar",
         "parameters": [
           {
@@ -44814,10 +44810,10 @@
             }
           }
         },
+        "summary": "Remove another user's calendar connection. Needs `users.manage`.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/users/{user_id}/deactivate": {

@@ -78,6 +78,11 @@ const PUBLIC: [(&str, &str); 39] = [
     ),
 ];
 
+/// The provider sends the user's browser here (interview scheduling spec §7.3), so this
+/// operation answers a redirect to the settings page instead of `401`: without a session it
+/// reads `result=expired` and stores nothing.
+const CALLBACK: &str = "/v1/calendar/oauth/callback";
+
 const METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
 
 #[tokio::test]
@@ -87,7 +92,10 @@ async fn every_operation_outside_the_allowlist_requires_credentials() {
     let mut checked = Vec::new();
     for (path, item) in doc["paths"].as_object().unwrap() {
         for method in METHODS {
-            if item.get(method).is_none() || PUBLIC.contains(&(method, path.as_str())) {
+            if item.get(method).is_none()
+                || PUBLIC.contains(&(method, path.as_str()))
+                || path == CALLBACK
+            {
                 continue;
             }
             let uri = path
@@ -120,6 +128,21 @@ async fn every_operation_outside_the_allowlist_requires_credentials() {
         }
     }
     assert!(checked.contains(&"get /v1/me".to_owned()), "{checked:?}");
+
+    assert!(doc["paths"][CALLBACK]["get"].is_object());
+    let response = common::get(&app.router, &format!("{CALLBACK}?code=c&state=s")).await;
+    assert_eq!(response.status, 303, "{}", response.text);
+    assert_eq!(
+        response.headers["location"],
+        "/settings/calendar?result=expired"
+    );
+    let stored = ats_core::testing::system_scalar(
+        &app.pool,
+        "SELECT ((SELECT count(*) FROM calendar_connections)
+              + (SELECT count(*) FROM calendar_oauth_requests))::text",
+    )
+    .await;
+    assert_eq!(stored.as_deref(), Some("0"));
 }
 
 /// The allowlist names only documented operations, so it cannot hide a route.
