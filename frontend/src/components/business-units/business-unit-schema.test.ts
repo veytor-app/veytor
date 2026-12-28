@@ -13,6 +13,9 @@ describe("businessUnitSchema", () => {
       currency_code: "BRL",
       distance_unit: "km",
       is_external_client: false,
+      industry_vertical: "",
+      company_summary: "",
+      website_url: "",
     });
   });
 
@@ -55,6 +58,16 @@ describe("businessUnitSchema", () => {
       currency_code: "USD",
       distance_unit: "mi",
       is_external_client: true,
+      industry_vertical: "",
+      company_summary: "",
+      website_url: "",
     });
+  });
+
+  it("takes only an https website", () => {
+    expect(businessUnitSchema.safeParse({ ...VALID, website_url: "https://acme.example" }).success).toBe(true);
+    expect(
+      businessUnitSchema.safeParse({ ...VALID, website_url: "http://acme.example" }).error?.issues[0]?.message,
+    ).toBe("settings.businessUnits.validation.websiteFormat");
   });
 });

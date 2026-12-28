@@ -2424,7 +2424,14 @@
         "cancel": "Cancel",
         "create": "Create",
         "save": "Save",
-        "saving": "Saving"
+        "saving": "Saving",
+        "vertical": "Industry",
+        "verticalHint": "Picks the career site inspirations and guides the AI copy.",
+        "verticalNone": "Not set",
+        "companySummary": "Company summary",
+        "companySummaryHint": "Optional. What this unit does, in up to 1,000 characters.",
+        "website": "Website",
+        "websiteHint": "Optional. Starts with https://."
       },
       "distanceUnits": {
         "km": "Kilometers (km)",
@@ -2440,7 +2447,9 @@
         "nameRequired": "Enter a name.",
         "nameTooLong": "Use 120 characters or fewer.",
         "countryRequired": "Select a country.",
-        "currencyFormat": "Enter a three-letter currency code, such as BRL."
+        "currencyFormat": "Enter a three-letter currency code, such as BRL.",
+        "summaryTooLong": "Use up to 1,000 characters.",
+        "websiteFormat": "Enter an address that starts with https://."
       },
       "serverErrors": {
         "invalid": "Check this field.",
@@ -2458,6 +2467,13 @@
           "invalid_format": "This tax ID does not have the country's format.",
           "invalid_checksum": "The check digits of this tax ID are wrong.",
           "invalid_value": "This tax ID is not a valid number."
+        },
+        "company_summary": {
+          "invalid_length": "Use up to 1,000 characters.",
+          "control_characters": "Remove unsupported characters."
+        },
+        "website_url": {
+          "invalid": "Enter a valid https:// address."
         }
       },
       "errors": {
@@ -2479,6 +2495,21 @@
         "description": "The unit returns to the business unit switcher and can take new members again. Its open jobs and published career page are public again.",
         "confirm": "Unarchive",
         "cancel": "Cancel"
+      },
+      "verticals": {
+        "tech_startup": "Technology and startups",
+        "logistics_supply_chain": "Logistics and supply chain",
+        "healthcare": "Healthcare",
+        "retail_supermarkets": "Retail and supermarkets",
+        "banking_fintech": "Banking and fintech",
+        "hr_consulting": "HR and consulting",
+        "energy_utilities": "Energy and utilities",
+        "education": "Education",
+        "manufacturing_industry": "Manufacturing and industry",
+        "real_estate_construction": "Real estate and construction",
+        "hospitality_travel": "Hospitality and travel",
+        "corporate_services": "Corporate services",
+        "other": "Other"
       }
     },
     "apiKeys": {
