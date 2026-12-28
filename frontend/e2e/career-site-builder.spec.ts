@@ -1,3 +1,4 @@
+import type { components } from "../src/lib/api-types.gen";
 import { STORAGE_KEYS } from "../src/lib/preferences";
 import type { Me } from "../src/lib/session";
 import { expect, test } from "./support/app-test";
@@ -230,6 +231,82 @@ test("a generated career site becomes public only when published, and can be rol
     });
   } finally {
     await visitor.close();
+    await owner.dispose();
+  }
+});
+
+test("an inspiration of the unit's vertical becomes the first revision, and another can replace it", async ({
+  app,
+  page,
+  account,
+}, testInfo) => {
+  const origin = app.monitor.appOrigin;
+  const owner = await OwnerApi.signIn(origin, account);
+  try {
+    await app.signIn();
+    const unitId = await owner.createUnit(`Clinic ${randomUUID().slice(0, 8)}`, { countryCode: "US" });
+    await app.open("/jobs");
+    const me = await page.request.get(new URL("v1/me", app.monitor.apiBase).toString());
+    const identity: Me = await me.json();
+    const patched = await page.request.patch(new URL(`v1/business-units/${unitId}`, app.monitor.apiBase).toString(), {
+      headers: { Origin: origin },
+      data: { industry_vertical: "healthcare" },
+    });
+    expect(patched.status()).toBe(200);
+    await page.evaluate(({ key, value }) => localStorage.setItem(key, value), {
+      key: `${STORAGE_KEYS.activeBusinessUnit}.${identity.user?.id}`,
+      value: unitId,
+    });
+    const presets = async (vertical: string): Promise<components["schemas"]["CareerSiteInspirationList"]> => {
+      const url = new URL(
+        `v1/career-site/inspirations?vertical=${vertical}&language=${app.locale}`,
+        app.monitor.apiBase,
+      );
+      return (await page.request.get(url.toString())).json();
+    };
+    const preview = page.getByTestId("career-preview");
+    const shows = async (preset: components["schemas"]["CareerSiteInspirationItem"]) => {
+      await expect
+        .poll(() =>
+          preview
+            .getByTestId(/^career-block-/)
+            .evaluateAll((all) => all.map((block) => block.getAttribute("data-testid"))),
+        )
+        .toEqual(preset.skeleton_blocks.map((block) => `career-block-${block.type}`));
+      await expect(preview.getByTestId("career-site-renderer")).toHaveAttribute(
+        "style",
+        new RegExp(`--career-primary: ?${preset.palette.primary}`, "i"),
+      );
+    };
+
+    await app.open("/settings/career-site");
+    const vertical = page.getByTestId("career-inspiration-vertical");
+    await expect(vertical).toHaveValue("healthcare");
+    const [first] = (await presets("healthcare")).items;
+    if (!first) throw new Error("The healthcare presets are missing.");
+    const card = page.getByTestId(`career-inspiration-${first.id}`);
+    await expect(card).toContainText(
+      app.t("jobs.careerSite.gallery.inspiredBy", { brands: first.reference_brands.join(", ") }),
+    );
+    await expect(card).toContainText(first.why_it_converts);
+    await page.screenshot({ path: testInfo.outputPath("gallery-first.png"), fullPage: true });
+    await page.getByTestId(`career-use-${first.id}`).click();
+    await shows(first);
+    await page.reload();
+    await shows(first);
+
+    await page.getByTestId("career-explore").click();
+    await vertical.selectOption("tech_startup");
+    const other = (await presets("tech_startup")).items[1];
+    if (!other) throw new Error("The technology presets are missing.");
+    await expect(page.getByTestId(`career-inspiration-${other.id}`)).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("gallery-dialog.png") });
+    await page.getByTestId(`career-use-${other.id}`).click();
+    await expect(page.getByTestId("career-inspirations")).toHaveCount(0);
+    await shows(other);
+    await expect(page.getByTestId(/^career-revision-[a-f0-9-]+$/)).toHaveCount(2);
+    await expect(page.getByTestId("career-public-link")).toHaveCount(0);
+  } finally {
     await owner.dispose();
   }
 });
