@@ -865,3 +865,80 @@ async fn generation_takes_a_preset_of_the_catalogue_only() {
         "career_site.unknown_preset"
     );
 }
+
+#[tokio::test]
+async fn the_model_is_told_of_the_unit_and_of_its_open_jobs_only() {
+    let app = AuthApp::new().await;
+    let org = org(&app, "acme").await;
+    let post = async |uri: String, body: Option<Value>| {
+        let response = call(&app.router, "POST", &uri, &org.owner, body).await;
+        assert!(response.status.is_success(), "{uri}: {}", response.text);
+        response.json()
+    };
+    let unit = format!("/v1/business-units/{}", org.unit);
+    let fields = json!({
+        "industry_vertical": "healthcare",
+        "company_summary": "summary-marker",
+        "branding_config": { "accent_color": "#1A2B3C" },
+    });
+    let patched = call(&app.router, "PATCH", &unit, &org.owner, Some(fields)).await;
+    assert_eq!(patched.status, 200, "{}", patched.text);
+    let other = json!({ "name": "Other", "country_code": "US" });
+    let other = post("/v1/business-units".to_owned(), Some(other)).await;
+
+    let create = async |unit: String, department: &str, city: &str, workplace: &str| {
+        let jobs = format!("/v1/business-units/{unit}/jobs");
+        let mut content = job_content("Engineer", department);
+        content["location_city"] = city.into();
+        content["workplace_type"] = workplace.into();
+        let job = post(jobs.clone(), Some(content)).await;
+        format!("{jobs}/{}", job["id"].as_str().unwrap())
+    };
+    let open = async |job: String| {
+        let pending = post(format!("{job}/submit"), None).await;
+        let approval = json!({ "approval_id": pending["pending_approval"]["id"] });
+        post(format!("{job}/approve"), Some(approval)).await;
+    };
+    for n in 0..12 {
+        let (department, city) = (format!("dept-{n:02}"), format!("city-{n:02}"));
+        open(create(org.unit.to_string(), &department, &city, "onsite").await).await;
+    }
+    // Both sort first, so a lost filter would put them among the values the model is told.
+    create(
+        org.unit.to_string(),
+        "aaa-draft-dept",
+        "aaa-draft-city",
+        "remote",
+    )
+    .await;
+    let elsewhere = other["id"].as_str().unwrap().to_owned();
+    open(create(elsewhere, "aaa-other-dept", "aaa-other-city", "hybrid").await).await;
+
+    let (router, fake) = scripted_router(&app);
+    fake.script(FakeStep::Respond(
+        include_str!("../../ats-core/src/career_site/fixtures/generate.en-US.json").to_owned(),
+    ));
+    let body = json!({
+        "language": "en-US",
+        "prompt": "prompt-marker",
+        "inspiration_preset_id": "healthcare.b2b_transparent",
+    });
+    let uri = format!("{}/revisions/generate", org.root());
+    let response = call(&router, "POST", &uri, &org.owner, Some(body)).await;
+    assert_eq!(response.status, 201, "{}", response.text);
+
+    let requests = fake.requests();
+    assert_eq!(requests.len(), 1);
+    let (instructions, content) = (&requests[0].instructions, &requests[0].content);
+    for value in ["prompt-marker", "summary-marker", "#1A2B3C", "onsite"] {
+        assert!(content.contains(value), "{value}: {content}");
+    }
+    for prefix in ["dept-", "city-"] {
+        assert_eq!(content.matches(prefix).count(), 10, "{prefix}: {content}");
+    }
+    for absent in ["aaa-draft", "aaa-other", "remote\"", "hybrid\""] {
+        assert!(!content.contains(absent), "{absent}: {content}");
+    }
+    assert!(instructions.contains("Industry vertical: healthcare\n"));
+    assert!(instructions.contains("\"archetype\":\"b2b_transparent\""));
+}

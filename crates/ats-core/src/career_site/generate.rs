@@ -94,7 +94,9 @@ fn instructions(brief: &Brief<'_>) -> Result<String, LlmError> {
          output language. Do not invent numbers, names, or quotes you were not given, and name \
          no other company or brand. When a current document is given, keep every block and \
          text of it that the request does not ask to change, and write the whole next \
-         document.\n",
+         document. In the theme, choose archetype, surface_style, corner_radius, density and \
+         hero_variant to suit the industry vertical and the company. When a style preset is \
+         given, take these five from its theme.\n",
     );
     if let Some(vertical) = brief.industry_vertical {
         text.push_str(&format!("Industry vertical: {}\n", vertical.as_str()));
@@ -294,6 +296,15 @@ mod tests {
                 .instructions
                 .contains("Industry vertical: healthcare\n")
         );
+        for member in [
+            "archetype",
+            "surface_style",
+            "corner_radius",
+            "density",
+            "hero_variant",
+        ] {
+            assert!(built.instructions.contains(member), "{member}");
+        }
         for value in [
             "Acme Cloud",
             "We care",
