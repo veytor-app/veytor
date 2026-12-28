@@ -17,8 +17,8 @@ use ats_core::queue::{
     OfferEmailInput, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE, ParseResumeInput,
     PurgeAiDerivedInput, RECOVER_RESCORE_QUEUE, RECOVER_RESUMES_QUEUE, REEVALUATE_FIT_QUEUE,
     RESCORE_APPLICATION_QUEUE, RESCORE_JOB_QUEUE, RESCORE_ORGANIZATION_QUEUE, RecoverResumesInput,
-    ReevaluateFitInput, RescoreJobInput, RescoreOrganizationInput, ScreeningTurnInput,
-    StageEntryInput,
+    ReevaluateFitInput, RescoreJobInput, RescoreOrganizationInput, SchedulingInvitationInput,
+    ScreeningTurnInput, StageEntryInput,
 };
 use ats_core::secret::Secret;
 use ats_core::talent::queue::{
@@ -89,6 +89,13 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
             value(serde_json::to_value(OfferEmailInput {
                 organization_id: org,
                 email_id: id,
+            })),
+        ),
+        (
+            ats_workers::scheduling::INVITATION_JOB,
+            value(serde_json::to_value(SchedulingInvitationInput {
+                organization_id: org,
+                link_id: id,
             })),
         ),
         (
@@ -269,6 +276,7 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
         ats_workers::talent_jobs::SWEEP_JOB,
         "pipeline.stage_entry_recovery",
         ats_workers::offers::RECOVERY_JOB,
+        ats_workers::scheduling::SWEEP_JOB,
         "fit.reconcile_rescore_runs",
         "fit.reconcile_embedding_digests",
     ] {
@@ -363,6 +371,7 @@ async fn serve_runs_the_job_workers_with_the_documented_two_role_grants() {
         "IDENTITY_DIGEST_KEY" => Some(testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "OFFER_LINK_KEY" => Some(testing::TEST_OFFER_LINK_KEY.to_owned()),
+        "SCHEDULING_LINK_KEY" => Some(testing::TEST_SCHEDULING_LINK_KEY.to_owned()),
         "TALENT_SEARCH_CURSOR_KEY" => Some(testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned()),
         "VEYTOR_MIGRATE_ON_START" => Some("false".to_owned()),
         "PUBLIC_ORIGIN" => Some(ORIGIN.to_owned()),
@@ -492,6 +501,7 @@ async fn serve_without_the_delete_grant_runs_its_jobs_and_names_the_grant() {
         "IDENTITY_DIGEST_KEY" => Some(testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "OFFER_LINK_KEY" => Some(testing::TEST_OFFER_LINK_KEY.to_owned()),
+        "SCHEDULING_LINK_KEY" => Some(testing::TEST_SCHEDULING_LINK_KEY.to_owned()),
         "TALENT_SEARCH_CURSOR_KEY" => Some(testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned()),
         "VEYTOR_MIGRATE_ON_START" => Some("false".to_owned()),
         _ => None,

@@ -17,6 +17,7 @@ use crate::ids::SchedulingLinkId;
 pub const KEY_VARIABLE: &str = "SCHEDULING_LINK_KEY";
 
 const LABEL: &[u8] = b"veytor.scheduling-link.v1\0";
+const RECIPIENT_LABEL: &[u8] = b"veytor.scheduling-recipient.v1\0";
 /// The link ID and the version.
 const NAMED_BYTES: usize = 20;
 const MAC_BYTES: usize = 32;
@@ -45,6 +46,20 @@ impl SchedulingLinkKey {
             .and_then(|bytes| bytes.try_into().ok())
             .map(Self)
             .ok_or(SchedulingLinkKeyError)
+    }
+
+    /// `sent_to_digest` (spec §5.5): the keyed digest of the address or number a link was sent
+    /// to. Each variable-length input follows its length as a big-endian `u32` (ADR 0023 A5).
+    pub fn recipient_digest(&self, link: SchedulingLinkId, kind: &str, key: &str) -> [u8; 32] {
+        let mut mac = Hmac::<Sha256>::new_from_slice(&self.0).expect("HMAC takes any key length");
+        mac.update(RECIPIENT_LABEL);
+        mac.update(link.as_uuid().as_bytes());
+        for value in [kind, key] {
+            let length = u32::try_from(value.len()).unwrap_or(u32::MAX);
+            mac.update(&length.to_be_bytes());
+            mac.update(value.as_bytes());
+        }
+        mac.finalize().into_bytes().into()
     }
 
     fn mac(&self, named: &[u8]) -> Hmac<Sha256> {

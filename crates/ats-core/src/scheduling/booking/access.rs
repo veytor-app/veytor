@@ -4,6 +4,11 @@
 //! The MAC is checked before anything is read. One lookup by link ID then names the organization
 //! and the unit, and everything after runs in that organization's transaction.
 
+use std::net::IpAddr;
+use std::time::Duration;
+
+use jiff::Timestamp;
+use sha2::{Digest as _, Sha256};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -12,6 +17,10 @@ use crate::db::DbError;
 use crate::ids::{BusinessUnitId, OrganizationId, SchedulingLinkId};
 use crate::repo::{record_query, tenant_sql};
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
+
+/// Requests per IP address and minute, and per link and hour (spec §7.5).
+const IP_LIMIT: i32 = 120;
+const LINK_LIMIT: i32 = 300;
 
 const OWNER_OF_LINK: &str =
     "SELECT organization_id, business_unit_id FROM scheduling_links WHERE id = $1";
@@ -105,4 +114,37 @@ pub async fn verify(
         .await?;
     tx.commit().await?;
     Ok(current.then_some(context))
+}
+
+fn counter_key(scope: &[u8], value: &[u8]) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(b"veytor.scheduling-rate.");
+    hasher.update(scope);
+    hasher.update(b".v1\0");
+    hasher.update(value);
+    hasher.finalize().into()
+}
+
+/// Counts one request from `ip`, or says how long its window lasts still.
+pub async fn take_ip(
+    pool: &PgPool,
+    ip: IpAddr,
+    now: Timestamp,
+) -> Result<Result<(), Duration>, DbError> {
+    let value = crate::auth::throttle::ip_key(ip);
+    let key = counter_key(b"ip", &value);
+    crate::offers::access::take(pool, key, IP_LIMIT, Duration::from_secs(60), now).await
+}
+
+/// Counts one request for the link a token with a valid MAC names. Each version has its own
+/// window: the holder of an ended link must not use up the current one's.
+pub async fn take_link(
+    pool: &PgPool,
+    named: LinkToken,
+    now: Timestamp,
+) -> Result<Result<(), Duration>, DbError> {
+    let mut value = named.link_id.as_uuid().as_bytes().to_vec();
+    value.extend_from_slice(&named.link_version.to_be_bytes());
+    let key = counter_key(b"link", &value);
+    crate::offers::access::take(pool, key, LINK_LIMIT, Duration::from_secs(3600), now).await
 }
