@@ -114,7 +114,7 @@ export function PortalRequests({
                   <TableCell>
                     <PortalRequestStatus status={request.status} testId={`privacy-request-status-${request.id}`} />
                     {request.completeness === "partial" ? (
-                      <span className="mt-1 block max-w-64 text-xs whitespace-normal">
+                      <span className="mt-1 block max-w-64 min-w-40 text-xs whitespace-normal">
                         <IncompleteExport audience="candidate" gap={gaps[request.id] ?? undefined} />
                       </span>
                     ) : null}
