@@ -440,7 +440,10 @@
         "author": "Nome do autor",
         "role": "Cargo do autor",
         "question": "Pergunta",
-        "answer": "Resposta"
+        "answer": "Resposta",
+        "subtitle": "Subtítulo",
+        "duration": "Duração (opcional)",
+        "summary": "Resumo"
       },
       "fonts": {
         "veytor": "Fontes Veytor",

@@ -10,6 +10,9 @@ export const optionalBlockTypes = [
   "team_testimonials",
   "faq_accordion",
   "cta_banner",
+  "hiring_process",
+  "problem_spaces",
+  "work_model_highlight",
 ] as const satisfies CareerBlockType[];
 
 export const isRemovableBlock = (type: CareerBlockType) => (optionalBlockTypes as CareerBlockType[]).includes(type);
@@ -46,6 +49,37 @@ export function emptyBlock(type: (typeof optionalBlockTypes)[number]): CareerBlo
       return { type, title: "", items: [question] };
     case "cta_banner":
       return { type, headline: "", button_label: "" };
+    case "hiring_process": {
+      const step = { title: "", description: "", duration_hint: "" };
+      return {
+        type,
+        title: "",
+        subtitle: "",
+        steps: [
+          { ...step, step_number: 1 },
+          { ...step, step_number: 2 },
+        ],
+      };
+    }
+    case "problem_spaces":
+      return {
+        type,
+        title: "",
+        items: [
+          { ...feature, icon: "target" },
+          { ...feature, icon: "lightbulb" },
+        ],
+      };
+    case "work_model_highlight":
+      return {
+        type,
+        title: "",
+        model_summary: "",
+        highlights: [
+          { ...feature, icon: "house" },
+          { ...feature, icon: "globe" },
+        ],
+      };
   }
 }
 
@@ -62,6 +96,7 @@ const fieldNames = {
   author_name: "author",
   question: "question",
   answer: "answer",
+  model_summary: "summary",
 } as const;
 
 export type CareerFieldName = (typeof fieldNames)[keyof typeof fieldNames];

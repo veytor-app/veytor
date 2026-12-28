@@ -289,8 +289,73 @@ function Fields({ block, onChange }: { block: CareerBlock; onChange: (block: Car
                 )}
               </fieldset>
             ));
+          case "hiring_process":
+            return (
+              <>
+                {field(
+                  t("jobs.careerSite.fields.subtitle"),
+                  block.subtitle,
+                  300,
+                  (subtitle) => onChange({ ...block, subtitle }),
+                  false,
+                  false,
+                )}
+                {block.steps.map((step, index) => {
+                  const edit = (patch: Partial<typeof step>) =>
+                    onChange({
+                      ...block,
+                      steps: block.steps.map((entry, position) =>
+                        position === index ? { ...entry, ...patch } : entry,
+                      ),
+                    });
+                  return (
+                    <fieldset key={step.step_number} className="grid gap-2 border-t pt-2">
+                      {field(t("jobs.careerSite.fields.title"), step.title, 60, (title) => edit({ title }))}
+                      {field(t("jobs.careerSite.fields.description"), step.description, 300, (description) =>
+                        edit({ description }),
+                      )}
+                      {field(
+                        t("jobs.careerSite.fields.duration"),
+                        step.duration_hint,
+                        40,
+                        (duration_hint) => edit({ duration_hint }),
+                        false,
+                        false,
+                      )}
+                    </fieldset>
+                  );
+                })}
+              </>
+            );
+          case "work_model_highlight":
+            return (
+              <>
+                {field(t("jobs.careerSite.fields.summary"), block.model_summary, 300, (model_summary) =>
+                  onChange({ ...block, model_summary }),
+                )}
+                {block.highlights.map((item, index) => {
+                  const edit = (patch: Partial<typeof item>) =>
+                    onChange({
+                      ...block,
+                      highlights: block.highlights.map((entry, position) =>
+                        position === index ? { ...entry, ...patch } : entry,
+                      ),
+                    });
+                  return (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: Fixed-size items have no server IDs and are edited in place.
+                    <fieldset key={index} className="grid gap-2 border-t pt-2">
+                      {field(t("jobs.careerSite.fields.title"), item.title, 60, (title) => edit({ title }))}
+                      {field(t("jobs.careerSite.fields.description"), item.description, 300, (description) =>
+                        edit({ description }),
+                      )}
+                    </fieldset>
+                  );
+                })}
+              </>
+            );
           case "culture_values":
           case "benefits_grid":
+          case "problem_spaces":
             return block.items.map((item, index) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: Fixed-size items have no server IDs and are edited in place.
               <fieldset key={index} className="grid gap-2 border-t pt-2">
