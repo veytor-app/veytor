@@ -21,7 +21,8 @@ use crate::ids::{
     AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, CareerSiteRevisionId,
     ChannelAccountId, ConsentId, InterviewerPoolId, JobApprovalId, JobId, JobOfferId, JobOpeningId,
     LinkShareGrantId, McpGateProposalId, OfferEmailId, OrganizationId, PortalLinkId,
-    PortalSessionId, StageAutomationRunId, UserId, WebhookDeliveryId, WebhookEndpointId,
+    PortalSessionId, RediscoverySuggestionId, StageAutomationRunId, TalentRediscoveryRunId, UserId,
+    WebhookDeliveryId, WebhookEndpointId,
 };
 use crate::jobs::JobStatus;
 use crate::privacy::ai_audit::TalentSearchKind;
@@ -84,6 +85,9 @@ pub enum AuditAction {
     AiAuditChainVerified,
     TalentPoolSearched,
     TalentPoolKeyLookedUp,
+    TalentRediscoveryCompleted,
+    RediscoverySuggestionAdded,
+    RediscoverySuggestionDismissed,
     BusinessUnitRetentionChanged,
     JobCreated,
     PipelineStageCreated,
@@ -254,6 +258,9 @@ impl AuditAction {
         Self::AiAuditChainVerified,
         Self::TalentPoolSearched,
         Self::TalentPoolKeyLookedUp,
+        Self::TalentRediscoveryCompleted,
+        Self::RediscoverySuggestionAdded,
+        Self::RediscoverySuggestionDismissed,
         Self::BusinessUnitRetentionChanged,
         Self::JobCreated,
         Self::PipelineStageCreated,
@@ -372,6 +379,9 @@ impl AuditAction {
             Self::AiAuditChainVerified => "ai_audit.chain_verified",
             Self::TalentPoolSearched => "talent_pool.searched",
             Self::TalentPoolKeyLookedUp => "talent_pool.key_looked_up",
+            Self::TalentRediscoveryCompleted => "talent_rediscovery.completed",
+            Self::RediscoverySuggestionAdded => "rediscovery_suggestion.added",
+            Self::RediscoverySuggestionDismissed => "rediscovery_suggestion.dismissed",
             Self::BusinessUnitRetentionChanged => "business_unit.retention_changed",
             Self::JobCreated => "job.created",
             Self::PipelineStageCreated => "pipeline.stage_created",
@@ -1241,6 +1251,23 @@ pub enum AuditEvent {
         total: u32,
         candidate_ids: Vec<CandidateId>,
     },
+    /// A rediscovery run reached a final status (talent pool search spec §7.5): no count of
+    /// suggestions, and no candidate.
+    TalentRediscoveryCompleted {
+        run_id: TalentRediscoveryRunId,
+        status: &'static str,
+        semantic: Option<&'static str>,
+    },
+    /// A person added a suggested candidate to the job's pipeline.
+    RediscoverySuggestionAdded {
+        suggestion_id: RediscoverySuggestionId,
+        application_id: Uuid,
+        candidate_id: CandidateId,
+    },
+    RediscoverySuggestionDismissed {
+        suggestion_id: RediscoverySuggestionId,
+        candidate_id: CandidateId,
+    },
     ExportGenerated {
         request_id: Uuid,
     },
@@ -1535,6 +1562,11 @@ impl AuditEvent {
             Self::ExportStarted { .. } => AuditAction::ExportStarted,
             Self::TalentPoolSearched { .. } => AuditAction::TalentPoolSearched,
             Self::TalentPoolKeyLookedUp { .. } => AuditAction::TalentPoolKeyLookedUp,
+            Self::TalentRediscoveryCompleted { .. } => AuditAction::TalentRediscoveryCompleted,
+            Self::RediscoverySuggestionAdded { .. } => AuditAction::RediscoverySuggestionAdded,
+            Self::RediscoverySuggestionDismissed { .. } => {
+                AuditAction::RediscoverySuggestionDismissed
+            }
             Self::ExportGenerated { .. } => AuditAction::ExportGenerated,
             Self::ExportRedelivered { .. } => AuditAction::ExportRedelivered,
             Self::ComplianceExportGenerated { .. } => AuditAction::ComplianceExportGenerated,
@@ -2077,12 +2109,37 @@ impl AuditEvent {
             Self::ExportGenerated { request_id } | Self::ExportRedelivered { request_id } => {
                 json!({ "request_id": request_id })
             }
+            Self::RediscoverySuggestionAdded {
+                suggestion_id,
+                application_id,
+                candidate_id,
+            } => json!({
+                "suggestion_id": suggestion_id,
+                "application_id": application_id,
+                "candidate_id": candidate_id,
+            }),
+            Self::RediscoverySuggestionDismissed {
+                suggestion_id,
+                candidate_id,
+            } => json!({
+                "suggestion_id": suggestion_id,
+                "candidate_id": candidate_id,
+            }),
             Self::TalentPoolKeyLookedUp {
                 key_kinds,
                 candidate_ids,
             } => json!({
                 "key_kinds": key_kinds.iter().map(|kind| kind.as_str()).collect::<Vec<_>>(),
                 "candidate_ids": candidate_ids,
+            }),
+            Self::TalentRediscoveryCompleted {
+                run_id,
+                status,
+                semantic,
+            } => json!({
+                "run_id": run_id,
+                "status": status,
+                "semantic": semantic,
             }),
             Self::TalentPoolSearched {
                 kind,

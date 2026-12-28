@@ -16,10 +16,11 @@ const GATED: [&str; 6] = [
 ];
 
 /// The `FOR SHARE` users that are not a stream of background scoring work, and so take no gate:
-/// intake, offers, referrals and messaging, through [`SHARE`].
+/// intake, offers, referrals and messaging, and talent rediscovery, whose lease admits one run
+/// of an organization at a time, through [`SHARE`].
 const UNGATED: [&str; 1] = ["repo/jobs.rs get_for_share"];
 const SHARE: &str = "jobs::get_for_share(";
-const SHARE_USERS: [&str; 11] = [
+const SHARE_USERS: [&str; 14] = [
     "fast_apply/confirmation.rs",
     "fast_apply/confirmation/phone.rs",
     "fast_apply/intake/tx.rs",
@@ -31,6 +32,9 @@ const SHARE_USERS: [&str; 11] = [
     "pipeline/applications.rs",
     "referrals/mod.rs",
     "resumes/inbound/mod.rs",
+    "talent/rediscovery/run.rs",
+    "talent/rediscovery/run.rs",
+    "talent/rediscovery/staff.rs",
 ];
 
 fn sources(directory: &Path, found: &mut Vec<PathBuf>) {

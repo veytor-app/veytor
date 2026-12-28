@@ -1580,6 +1580,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/rediscovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The job's latest rediscovery run and the people it suggests.
+         * @description Lists the suggestions of the job's current run that are still `suggested`, whose candidate has
+         *     no application to the job, and whose two consents are the ones they were made under, ranked
+         *     `1…n`. Needs a user session, `applications.read`, and `candidates.pii.read` in the unit.
+         */
+        get: operations["getJobRediscovery"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links": {
         parameters: {
             query?: never;
@@ -2046,6 +2068,68 @@ export interface paths {
         put?: never;
         /** Resolve an open review request and make the response available in the privacy portal. */
         post: operations["resolvePrivacyRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Adds a suggested person to the job's pipeline.
+         * @description Creates the application in the first active stage with source `talent_rediscovery`, only as
+         *     the confirmed plan said. Needs a user session, `applications.manage`, and
+         *     `candidates.pii.read` in the unit.
+         */
+        post: operations["addRediscoverySuggestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add-plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What adding a suggested person would do now.
+         * @description Needs a user session, `applications.manage`, and `candidates.pii.read` in the unit.
+         */
+        get: operations["getRediscoveryAddPlan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismisses a suggestion, so that no later run suggests the person for this job again.
+         * @description Needs a user session, `applications.manage`, and `candidates.pii.read` in the unit.
+         */
+        post: operations["dismissRediscoverySuggestion"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4189,6 +4273,30 @@ export interface components {
             letter_sha256: string;
             signature_name: string;
         };
+        /** @description What an add would do now. The add is bound to it by `plan_token`. */
+        AddPlan: {
+            automations: components["schemas"]["AddPlanAutomation"][];
+            plan_token: string;
+            /** @description The first active stage. */
+            stage: components["schemas"]["AddPlanStage"];
+        };
+        AddPlanAutomation: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["PipelineAutomationType"];
+            outcome: components["schemas"]["AddPlanOutcome"];
+        };
+        /** @enum {string} */
+        AddPlanOutcome: "runs" | "unavailable_no_email";
+        AddPlanStage: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        AddRediscoverySuggestion: {
+            /** @description The `plan_token` of the plan the user confirmed. */
+            plan_token: string;
+        };
         /** @description The outcome of a chain verification. */
         AiAuditChainVerification: {
             broken_reason?: null | components["schemas"]["BrokenReasonBody"];
@@ -4273,7 +4381,7 @@ export interface components {
             /**
              * Format: uuid
              * @description The LLM gateway usage record of the call. Null on a score computed from stored embeddings
-             *     and on a `talent.search` entry.
+             *     and on a `talent.search` or `talent.rediscovery` entry.
              */
             usage_record_id: string | null;
             weights: components["schemas"]["WeightsBody"];
@@ -5291,7 +5399,8 @@ export interface components {
             talent_search?: components["schemas"]["TalentSearchWeightsBody"];
             /**
              * Format: uuid
-             * @description Null on a score computed from stored embeddings and on a `talent.search` entry.
+             * @description Null on a score computed from stored embeddings and on a `talent.search` or
+             *     `talent.rediscovery` entry.
              */
             usage_record_id: string | null;
             weights: components["schemas"]["CriterionWeight"][];
@@ -6316,6 +6425,24 @@ export interface components {
             /** Format: date-time */
             to: string;
         };
+        ExportRediscoverySuggestion: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            decided_at: string | null;
+            /** Format: uuid */
+            job_id: string;
+            /** @description Null in the candidate's own export unless the job is open. */
+            job_title: string | null;
+            /**
+             * @description Why the candidate was suggested, with no recruiter text and no distance. Null once the
+             *     consent it was made under ended.
+             */
+            justification: unknown;
+            /** Format: int32 */
+            rank: number;
+            status: components["schemas"]["RediscoverySuggestionStatus"];
+        };
         ExportReminder: {
             channel: components["schemas"]["ReminderChannel"];
             offset: components["schemas"]["ReminderOffset"];
@@ -6420,6 +6547,8 @@ export interface components {
             desired_pay: null | components["schemas"]["DesiredPay"];
             /** @description Both consents that the pool needs are active. */
             in_talent_pool: boolean;
+            /** @description The jobs that rediscovery suggested the candidate for. */
+            rediscovery_suggestions: components["schemas"]["ExportRediscoverySuggestion"][];
         };
         ExportTaxId: {
             /** @description The kind of the country pack, such as `cpf`. */
@@ -6926,6 +7055,11 @@ export interface components {
             pending_count: number;
             preview: boolean;
             settings: components["schemas"]["MatchSettings"];
+        };
+        JobRediscovery: {
+            /** @description The listed suggestions, ranked `1…n` with no gap. Their number is the only count there is. */
+            items: components["schemas"]["RediscoverySuggestion"][];
+            run: null | components["schemas"]["TalentRediscoveryRun"];
         };
         /**
          * @description A job's status: `draft` until it is submitted for approval.
@@ -7857,8 +7991,6 @@ export interface components {
              *     eligible one. Null when the application has none.
              */
             resume_document_id: string | null;
-            /** @description Where the application came from, also without submissions. */
-            source: components["schemas"]["ApplicationSource"];
         };
         PipelineApplicationCard: {
             /** @description The resume document of the application has an authenticity warning. */
@@ -7879,6 +8011,8 @@ export interface components {
              */
             revision: number;
             scorecards: components["schemas"]["PipelineScorecardCounts"];
+            /** @description Where the application came from. */
+            source: components["schemas"]["ApplicationSource"];
             /** Format: date-time */
             stage_entered_at: string;
             /** Format: uuid */
@@ -8697,8 +8831,47 @@ export interface components {
             /** @description `in_person`, `phone_call`, `letter`, or `other`. */
             received_via: string;
         };
+        /** @description An add can return a changed plan, a duplicate application, or another conflict. */
+        RediscoveryAddConflict: components["schemas"]["ProblemDetails"] & {
+            /** @description The current plan, present for add-plan-changed. */
+            add_plan?: components["schemas"]["AddPlan"];
+            /**
+             * Format: uuid
+             * @description The existing application ID, present for application-exists.
+             */
+            application_id?: string;
+        };
+        RediscoveryCompensationBody: {
+            currency: string;
+            /**
+             * Format: int64
+             * @description Minor units of `currency`.
+             */
+            max_cents: number;
+            period: string;
+        };
+        RediscoveryExperienceBody: {
+            /** Format: int32 */
+            min_years: number;
+        };
         /** @enum {string} */
         RediscoveryFailureCode: "job_not_open" | "job_changed" | "provider_error";
+        /** @description A rediscovery run's filter, as it was stored and hashed: an absent member did not filter. */
+        RediscoveryFilterBody: {
+            compensation?: components["schemas"]["RediscoveryCompensationBody"];
+            contract_types: string[];
+            experience?: components["schemas"]["RediscoveryExperienceBody"];
+            location?: components["schemas"]["RediscoveryLocationBody"];
+        };
+        RediscoveryLocationBody: {
+            country_code: string;
+            postal_code?: string;
+            /**
+             * Format: int32
+             * @description In the unit's distance unit; only with a postal code.
+             */
+            radius?: number;
+        };
         /** @enum {string} */
         RediscoveryRunStatus: "pending" | "succeeded" | "skipped" | "failed";
         /** @enum {string} */
@@ -9878,9 +10051,14 @@ export interface components {
             /** Format: int32 */
             total: number;
         };
-        /** @description The talent pool's ranking settings. Constants, so they link no entry to one search. */
+        /**
+         * @description The talent pool's ranking settings. `kind` and `rrf_k` are constants; `filter` is data of the
+         *     job, the same on every entry of one rediscovery run.
+         */
         TalentSearchWeightsBody: {
-            /** @description `structured` or `natural`. Absent on a profile embedding's entry. */
+            /** @description The filter a rediscovery run derived from its job. Absent on every other entry. */
+            filter?: components["schemas"]["RediscoveryFilterBody"];
+            /** @description `structured`, `natural` or `rediscovery`. Absent on a profile embedding's entry. */
             kind?: string;
             /** Format: int32 */
             rrf_k?: number;
@@ -17693,6 +17871,74 @@ export interface operations {
             };
         };
     };
+    getJobRediscovery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run and its listed suggestions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobRediscovery"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: an API key, or a missing permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     createReferralLink: {
         parameters: {
             query?: never;
@@ -20269,6 +20515,268 @@ export interface operations {
                 };
             };
             /** @description Service Unavailable. For `service-unavailable` nothing was done; retry. For `outcome-unknown` the connection was lost while saving: the request may be resolved. Read it before resolving it again; a stored resolution still sends its email. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    addRediscoverySuggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddRediscoverySuggestion"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineApplication"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: an API key, or a missing permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description add-plan-changed with the current add_plan, application-exists with the existing application_id, conflict, consent-required, job-state-conflict, or pipeline-not-ready. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["RediscoveryAddConflict"];
+                };
+            };
+            /** @description candidate-anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid input. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getRediscoveryAddPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The plan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddPlan"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: an API key, or a missing permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description not-found: also when a consent the suggestion was made under is no longer the active one. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description conflict (not `suggested`, or not of the job's current run), job-state-conflict, or pipeline-not-ready. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    dismissRediscoverySuggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The dismissed suggestion. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RediscoverySuggestion"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: an API key, or a missing permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description not-found: also when a consent the suggestion was made under is no longer the active one. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description conflict: not `suggested`, or not of the job's current run. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
             503: {
                 headers: {
                     [name: string]: unknown;

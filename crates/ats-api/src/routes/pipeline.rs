@@ -562,6 +562,7 @@ fn card_body(
             anonymized: card.anonymized,
         },
         stage_id: card.current_stage_id,
+        source: decode(Value::String(card.source))?,
         revision: card.revision,
         stage_entered_at: timestamp(card.stage_entered_at)?,
         created_at: timestamp(card.created_at)?,
@@ -651,7 +652,6 @@ async fn application_bodies(
         masked_fields.push("distance".to_owned());
         HashMap::new()
     };
-    let mut sources = repo::applications::sources(tx, unit, applications).await?;
     let fits = Fits::read(tx, state, unit, applications).await?;
     let warned = resumes::warned_documents(tx, unit, &documents, state.clock.now()).await?;
     let mut intakes =
@@ -673,9 +673,7 @@ async fn application_bodies(
                 .into_iter()
                 .map(automation_run_body)
                 .collect::<Result<_, ApiError>>()?;
-            let source = sources.remove(id).ok_or(ApiError::NotFound)?;
             Ok(PipelineApplication {
-                source: decode(Value::String(source))?,
                 resume_document_id: documents.remove(id),
                 automation_runs,
                 card: card_body(state, scope, card, &warned, &fits)?,

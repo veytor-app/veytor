@@ -24,6 +24,16 @@ pub const BACKFILL_QUEUE: &str = "talent.backfill";
 /// Underway queue of one organization's daily repair.
 pub const MAINTAIN_QUEUE: &str = "talent.maintain_organization";
 
+/// Underway queue of the rediscovery runs.
+pub const REDISCOVERY_QUEUE: &str = "talent.rediscovery";
+
+/// The run to execute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RediscoveryInput {
+    pub organization_id: Uuid,
+    pub run_id: Uuid,
+}
+
 /// The candidate whose profile to rebuild. `attempt` counts the results this chain discarded, and
 /// `refused` the times the rate limit refused it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

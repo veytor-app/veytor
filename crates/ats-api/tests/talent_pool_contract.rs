@@ -37,6 +37,52 @@ fn the_talent_search_operations_are_served() {
 }
 
 #[test]
+fn the_rediscovery_operations_are_served() {
+    let doc: Value = serde_json::from_str(&openapi::to_json()).unwrap();
+    let unit = "/v1/business-units/{business_unit_id}";
+    let suggestion = format!("{unit}/rediscovery-suggestions/{{suggestion_id}}");
+    for (method, path, success, body) in [
+        (
+            "get",
+            format!("{unit}/jobs/{{job_id}}/rediscovery"),
+            "200",
+            "JobRediscovery",
+        ),
+        ("get", format!("{suggestion}/add-plan"), "200", "AddPlan"),
+        (
+            "post",
+            format!("{suggestion}/add"),
+            "201",
+            "PipelineApplication",
+        ),
+        (
+            "post",
+            format!("{suggestion}/dismiss"),
+            "200",
+            "RediscoverySuggestion",
+        ),
+    ] {
+        let operation = &doc["paths"][&path][method];
+        assert!(operation["x-contract-only"].is_null(), "{method} {path}");
+        assert_eq!(
+            operation["responses"][success]["content"]["application/json"]["schema"]["$ref"],
+            format!("#/components/schemas/{body}"),
+            "{method} {path}"
+        );
+    }
+    let add = &doc["paths"][format!("{suggestion}/add")]["post"];
+    assert_eq!(
+        add["requestBody"]["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/AddRediscoverySuggestion"
+    );
+    let conflict = &add["responses"]["409"]["content"]["application/problem+json"]["schema"];
+    assert_eq!(
+        conflict["$ref"],
+        "#/components/schemas/RediscoveryAddConflict"
+    );
+}
+
+#[test]
 fn write_bodies_reject_unknown_members_and_default_the_optional_ones() {
     let empty: contract::StructuredSearchFilter = serde_json::from_value(json!({})).unwrap();
     assert!(empty.skills.is_empty() && empty.location.is_none());

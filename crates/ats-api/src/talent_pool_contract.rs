@@ -1,12 +1,12 @@
 //! Talent pool search contracts (talent-pool-search-and-rediscovery spec §§5.3, 6.3, 6.5,
-//! 7.2–7.5), published for clients before the handlers ship. No operation here is served. The
-//! rediscovery and job preference shapes are components only: their slices attach them to
-//! operations.
+//! 7.2–7.5).
 
 use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
+use crate::error::ProblemDetails;
+use crate::pipeline_contract::PipelineAutomationType;
 use crate::resume_matching_contract::DistanceUnit;
 use crate::routes::jobs::{RuleCategoryName, SalaryPeriodName, SeverityName};
 
@@ -40,6 +40,7 @@ names! {
     RediscoveryFailureCode { JobNotOpen, JobChanged, ProviderError, }
     RediscoverySourceChannel { TalentRediscovery, }
     RediscoverySuggestionStatus { Suggested, Added, Dismissed, Superseded, }
+    AddPlanOutcome { Runs, UnavailableNoEmail, }
 }
 
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
@@ -357,6 +358,62 @@ pub struct RediscoverySuggestion {
     pub created_at: String,
 }
 
+#[derive(Clone, Serialize, ToSchema)]
+pub struct JobRediscovery {
+    /// The job's latest run. Null when the job never had one.
+    #[schema(required = true)]
+    pub run: Option<TalentRediscoveryRun>,
+    /// The listed suggestions, ranked `1…n` with no gap. Their number is the only count there is.
+    #[schema(max_items = 20)]
+    pub items: Vec<RediscoverySuggestion>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct AddPlanStage {
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct AddPlanAutomation {
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    pub kind: PipelineAutomationType,
+    pub outcome: AddPlanOutcome,
+}
+
+/// What an add would do now. The add is bound to it by `plan_token`.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct AddPlan {
+    /// The first active stage.
+    pub stage: AddPlanStage,
+    pub automations: Vec<AddPlanAutomation>,
+    pub plan_token: String,
+}
+
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddRediscoverySuggestion {
+    /// The `plan_token` of the plan the user confirmed.
+    pub plan_token: String,
+}
+
+/// An add can return a changed plan, a duplicate application, or another conflict.
+#[derive(Serialize, ToSchema)]
+pub struct RediscoveryAddConflict<'a> {
+    #[serde(flatten)]
+    pub problem: ProblemDetails<'a>,
+    /// The existing application ID, present for application-exists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+    pub application_id: Option<Uuid>,
+    /// The current plan, present for add-plan-changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub add_plan: Option<AddPlan>,
+}
+
 #[derive(OpenApi)]
 #[openapi(components(schemas(
     StructuredSearchFilter,
@@ -371,19 +428,9 @@ pub struct RediscoverySuggestion {
 )))]
 struct TalentPoolContract;
 
-/// Adds the unserved operations, marked `x-contract-only`, and the shared schemas.
+/// Adds the shared schemas, also those no operation returns by itself.
 pub(crate) fn add_to(document: &mut utoipa::openapi::OpenApi) {
-    let mut preview = TalentPoolContract::openapi();
-    for path in preview.paths.paths.values_mut() {
-        for operation in [&mut path.post].into_iter().flatten() {
-            operation.extensions = Some(
-                [("x-contract-only", serde_json::Value::Bool(true))]
-                    .into_iter()
-                    .collect(),
-            );
-        }
-    }
-    document.merge(preview);
+    document.merge(TalentPoolContract::openapi());
 }
 
 impl From<ats_core::candidates::identity::KeyKind> for TalentKeyKind {

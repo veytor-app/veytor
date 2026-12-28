@@ -195,7 +195,7 @@ pub struct MatchedSkill {
     pub last_used: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Semantic {
     pub rank: u32,
     /// Cosine similarity per mille.
@@ -213,6 +213,72 @@ pub struct Justification {
     pub distance_km: Option<f64>,
     pub pay_stated: bool,
     pub contract_type_stated: bool,
+}
+
+/// What `rediscovery_suggestions.justification` holds: the staff's `MatchJustification` (spec
+/// §6.5). Candidate PII and recruiter text. An erased or purged one is `{}`.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StoredJustification {
+    pub semantic: Option<Semantic>,
+    pub text: Option<AuditTextMatch>,
+    pub matched_skills: Vec<StoredMatchedSkill>,
+    pub experience_years: u32,
+    pub distance: Option<StoredDistance>,
+    pub preferences: Option<StoredPreferences>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct StoredMatchedSkill {
+    pub chip: String,
+    pub skill: String,
+    #[serde(default)]
+    pub last_used: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct StoredDistance {
+    pub value: f64,
+    pub unit: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct StoredPreferences {
+    pub pay: String,
+    pub contract_type: String,
+}
+
+impl StoredJustification {
+    /// The form a candidate's export holds: no chip, and no distance, which would come from the
+    /// job's postal code.
+    pub fn for_export(self) -> AuditMatchJustification {
+        let stated = |value: &str| {
+            if value == "match" {
+                "match"
+            } else {
+                "not_stated"
+            }
+        };
+        let preferences = self.preferences.as_ref();
+        AuditMatchJustification {
+            semantic: self.semantic,
+            text: self.text,
+            matched_skills: self
+                .matched_skills
+                .into_iter()
+                .map(|matched| AuditMatchedSkill {
+                    skill: matched.skill,
+                    last_used: matched.last_used,
+                })
+                .collect(),
+            experience_years: self.experience_years,
+            distance: None,
+            preferences: AuditPreferences {
+                pay: stated(preferences.map_or("", |p| &p.pay)),
+                contract_type: stated(preferences.map_or("", |p| &p.contract_type)),
+            },
+        }
+    }
 }
 
 /// A distance as it is shown: one decimal, in the unit of the business unit.
@@ -239,9 +305,9 @@ pub struct AuditMatchJustification {
     preferences: AuditPreferences,
 }
 
-#[derive(Serialize)]
-struct AuditTextMatch {
-    rank: u32,
+#[derive(Serialize, Deserialize)]
+pub struct AuditTextMatch {
+    pub rank: u32,
 }
 
 #[derive(Serialize)]
@@ -257,6 +323,32 @@ struct AuditPreferences {
 }
 
 impl Justification {
+    pub(super) fn stored(&self, unit: DistanceUnit) -> StoredJustification {
+        let stated = |stated: bool| if stated { "match" } else { "not_stated" }.to_owned();
+        StoredJustification {
+            semantic: self.semantic,
+            text: self.text_rank.map(|rank| AuditTextMatch { rank }),
+            matched_skills: self
+                .matched_skills
+                .iter()
+                .map(|matched| StoredMatchedSkill {
+                    chip: matched.chip.clone(),
+                    skill: matched.skill.clone(),
+                    last_used: matched.last_used.clone(),
+                })
+                .collect(),
+            experience_years: self.experience_years,
+            distance: self.distance(unit).map(|shown| StoredDistance {
+                value: shown.value,
+                unit: shown.unit.as_str().to_owned(),
+            }),
+            preferences: Some(StoredPreferences {
+                pay: stated(self.pay_stated),
+                contract_type: stated(self.contract_type_stated),
+            }),
+        }
+    }
+
     pub fn distance(&self, unit: DistanceUnit) -> Option<ShownDistance> {
         self.distance_km.map(|km| ShownDistance {
             value: (from_km(km, unit) * 10.0).round() / 10.0,
@@ -593,6 +685,7 @@ impl TalentSearch {
                         periods_per_year: pay.periods_per_year,
                     }),
                     contract_types: &filter.contract_types,
+                    without_job: None,
                 },
                 text: prepared.screened.text_query.as_deref(),
                 vector: prepared.embedding.as_ref().map(|e| QueryVector {
@@ -618,7 +711,13 @@ impl TalentSearch {
         };
 
         let shown = ranked.candidates.len().min(request.limit as usize);
-        let Some(hits) = hits(&mut tx, prepared, &ranked.candidates[..shown]).await? else {
+        let described = Described {
+            unit,
+            chips: &filter.skills,
+            centre: prepared.centre,
+            fused: prepared.screened.text_query.is_some() || prepared.embedding.is_some(),
+        };
+        let Some(hits) = hits(&mut tx, &described, &ranked.candidates[..shown]).await? else {
             return Ok(None);
         };
         let next_cursor = match ranked.candidates.get(shown) {
@@ -699,14 +798,24 @@ pub(super) async fn in_pool(
         .collect())
 }
 
+/// What the description of a ranked result depends on besides its own rows.
+pub(super) struct Described<'a> {
+    pub unit: BusinessUnitId,
+    /// The skills a result is matched against.
+    pub chips: &'a [String],
+    pub centre: Option<(LatLon, f64)>,
+    /// Whether a branch ranked the result, so it has a fused score.
+    pub fused: bool,
+}
+
 /// What the results show of their guarded candidates, read in two statements; `None` when a
 /// profile is gone.
-async fn hits(
+pub(super) async fn hits(
     tx: &mut TenantTx,
-    prepared: &Prepared<'_>,
+    described: &Described<'_>,
     rows: &[RankedCandidate],
-) -> Result<Option<Vec<Hit>>, SearchError> {
-    let unit = prepared.request.business_unit_id;
+) -> Result<Option<Vec<Hit>>, DbError> {
+    let unit = described.unit;
     let organization = tx.organization_id().as_uuid();
     let ids: Vec<Uuid> = rows
         .iter()
@@ -746,18 +855,17 @@ async fn hits(
         let Some((candidate, stored)) = candidates.remove(&id).zip(profiles.get(&id)) else {
             return Ok(None);
         };
-        hits.push(hit(prepared, row, candidate, stored)?);
+        hits.push(hit(described, row, candidate, stored)?);
     }
     Ok(Some(hits))
 }
 
 fn hit(
-    prepared: &Prepared<'_>,
+    described: &Described<'_>,
     row: &RankedCandidate,
     candidate: Candidate,
     stored: &PgRow,
-) -> Result<Hit, SearchError> {
-    let request = prepared.request;
+) -> Result<Hit, DbError> {
     let candidate_id = row.key.candidate_id;
     let parsed: Option<Value> = stored.try_get("parsed_profile_json")?;
     let parsed: Option<ParsedProfile> = parsed.and_then(|v| serde_json::from_value(v).ok());
@@ -775,9 +883,7 @@ fn hit(
         });
 
     let matched_skills = match (&parsed, received) {
-        (Some(profile), Some(received)) => {
-            matched_skills(&request.filter.skills, profile, received)
-        }
+        (Some(profile), Some(received)) => matched_skills(described.chips, profile, received),
         _ => Vec::new(),
     };
     let experience = match (&parsed, received) {
@@ -787,11 +893,7 @@ fn hit(
     Ok(Hit {
         candidate_id,
         rank: row.rank,
-        rrf: if prepared.screened.text_query.is_none() && prepared.embedding.is_none() {
-            0
-        } else {
-            row.key.k1
-        },
+        rrf: if described.fused { row.key.k1 } else { 0 },
         latest_position: parsed.as_ref().and_then(latest_position),
         justification: Justification {
             semantic: row.semantic.as_ref().map(|found| Semantic {
@@ -801,7 +903,7 @@ fn hit(
             text_rank: row.text_rank,
             matched_skills,
             experience_years: u32::try_from(row.experience_months / 12).unwrap_or(experience),
-            distance_km: prepared
+            distance_km: described
                 .centre
                 .zip(point)
                 .map(|((centre, _), point)| distance(centre, point, DistanceUnit::Km)),
@@ -902,6 +1004,7 @@ async fn record(
         talent_search: Some(TalentSearchWeights {
             kind: Some(prepared.kind),
             rrf_k: u32::try_from(RRF_K).ok(),
+            filter: None,
         }),
         ..Weights::default()
     };

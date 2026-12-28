@@ -199,6 +199,11 @@ pub enum ApiError {
     PipelineNotReady,
     #[error("application exists")]
     ApplicationExists { application_id: uuid::Uuid },
+    /// A rediscovery add whose confirmed plan is no longer what the add would do.
+    #[error("add plan changed")]
+    AddPlanChanged {
+        plan: Box<crate::talent_pool_contract::AddPlan>,
+    },
     #[error("stage conflict")]
     StageConflict {
         current_stage: uuid::Uuid,
@@ -468,6 +473,7 @@ impl ApiError {
             Self::ScorecardAlreadySubmitted => &SCORECARD_ALREADY_SUBMITTED,
             Self::PipelineNotReady => &PIPELINE_NOT_READY,
             Self::ApplicationExists { .. } => &APPLICATION_EXISTS,
+            Self::AddPlanChanged { .. } => &ADD_PLAN_CHANGED,
             Self::StageConflict { .. } | Self::BulkStageConflict { .. } => &STAGE_CONFLICT,
             Self::CareerSiteConflict { .. } => &CAREER_SITE_CONFLICT,
             Self::CandidateAnonymized => &CANDIDATE_ANONYMIZED,
@@ -798,6 +804,8 @@ kinds! {
         "This job has no active stage.";
     APPLICATION_EXISTS: "application-exists", CONFLICT, "Application Exists",
         "This candidate already has an application for this job.";
+    ADD_PLAN_CHANGED: "add-plan-changed", CONFLICT, "Add Plan Changed",
+        "What adding this person would do has changed. Check the plan and confirm again.";
     STAGE_CONFLICT: "stage-conflict", CONFLICT, "Stage Conflict",
         "One or more applications changed stages. Refresh before moving them.";
     CAREER_SITE_CONFLICT: "career-site-conflict", CONFLICT, "Career Site Conflict",
@@ -983,6 +991,13 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
             serde_json::to_vec(&crate::pipeline_contract::PipelineIntakeConflict {
                 problem: body,
                 application_id: Some(*application_id),
+            })
+        }
+        ApiError::AddPlanChanged { plan } => {
+            serde_json::to_vec(&crate::talent_pool_contract::RediscoveryAddConflict {
+                problem: body,
+                application_id: None,
+                add_plan: Some((**plan).clone()),
             })
         }
         ApiError::OfferExists { offer_id } => {
