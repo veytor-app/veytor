@@ -15,7 +15,8 @@ export const optionalBlockTypes = [
   "work_model_highlight",
 ] as const satisfies CareerBlockType[];
 
-export const isRemovableBlock = (type: CareerBlockType) => (optionalBlockTypes as CareerBlockType[]).includes(type);
+/** Also true of a section nobody can add by hand, such as the talent pool: what is in the document can be taken off. */
+export const isRemovableBlock = (type: CareerBlockType) => type !== "hero" && type !== "open_roles_board";
 
 /** A new section with the fewest items the document allows. Its text is empty: nothing is invented for the company. */
 export function emptyBlock(type: (typeof optionalBlockTypes)[number]): CareerBlock {
