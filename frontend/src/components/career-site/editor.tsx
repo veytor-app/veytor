@@ -254,6 +254,20 @@ function Fields({ block, onChange }: { block: CareerBlock; onChange: (block: Car
                 )}
               </>
             );
+          case "talent_pool_cta":
+            return (
+              <>
+                {field(t("jobs.careerSite.fields.headline"), block.headline, 120, (headline) =>
+                  onChange({ ...block, headline }),
+                )}
+                {field(t("jobs.careerSite.fields.description"), block.description, 300, (description) =>
+                  onChange({ ...block, description }),
+                )}
+                {field(t("jobs.careerSite.fields.button"), block.button_label, 40, (button_label) =>
+                  onChange({ ...block, button_label }),
+                )}
+              </>
+            );
           case "open_roles_board":
             return (
               <>

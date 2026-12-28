@@ -9,6 +9,11 @@ describe("career blocks", () => {
     expect(optionalBlockTypes).not.toContain("talent_pool_cta");
   });
 
+  it("removes a talent pool section that is already there, without offering to add one", () => {
+    expect(isRemovableBlock("talent_pool_cta")).toBe(true);
+    expect(optionalBlockTypes).not.toContain("talent_pool_cta");
+  });
+
   it("numbers the steps of a new hiring process from 1", () => {
     expect(emptyBlock("hiring_process")).toMatchObject({ steps: [{ step_number: 1 }, { step_number: 2 }] });
   });
