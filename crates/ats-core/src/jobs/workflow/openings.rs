@@ -149,6 +149,10 @@ async fn change(
             repository::set_job_status(tx, ctx.unit, id, job.status, next, false, ctx.now).await?,
         )?;
     }
+    if next == JobStatus::Open && job.status != JobStatus::Open {
+        let trigger = crate::talent::rediscovery::Trigger::JobReopened;
+        crate::talent::rediscovery::on_job_opened(tx, ctx.unit, id, trigger, ctx.now).await?;
+    }
     audit(tx, ctx, id, operation.event(opening_id)).await?;
     match next {
         JobStatus::Filled if job.status != JobStatus::Filled => {

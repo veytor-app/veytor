@@ -84,6 +84,7 @@ pub enum AuditAction {
     AiAuditChainVerified,
     TalentPoolSearched,
     TalentPoolKeyLookedUp,
+    TalentRediscoveryCompleted,
     BusinessUnitRetentionChanged,
     JobCreated,
     PipelineStageCreated,
@@ -202,6 +203,8 @@ pub enum AuditAction {
     SchedulingPoolCreated,
     SchedulingPoolUpdated,
     SchedulingPoolArchived,
+    /// `scheduling.booked` (interview scheduling spec §7.6): IDs only.
+    SchedulingBooked,
     CandidateDossierRead,
     CareerSiteRevisionCreated,
     CareerSitePublished,
@@ -254,6 +257,7 @@ impl AuditAction {
         Self::AiAuditChainVerified,
         Self::TalentPoolSearched,
         Self::TalentPoolKeyLookedUp,
+        Self::TalentRediscoveryCompleted,
         Self::BusinessUnitRetentionChanged,
         Self::JobCreated,
         Self::PipelineStageCreated,
@@ -324,6 +328,7 @@ impl AuditAction {
         Self::SchedulingPoolCreated,
         Self::SchedulingPoolUpdated,
         Self::SchedulingPoolArchived,
+        Self::SchedulingBooked,
         Self::CandidateDossierRead,
         Self::WebhookEndpointCreated,
         Self::WebhookEndpointUpdated,
@@ -372,6 +377,7 @@ impl AuditAction {
             Self::AiAuditChainVerified => "ai_audit.chain_verified",
             Self::TalentPoolSearched => "talent_pool.searched",
             Self::TalentPoolKeyLookedUp => "talent_pool.key_looked_up",
+            Self::TalentRediscoveryCompleted => "talent_rediscovery.completed",
             Self::BusinessUnitRetentionChanged => "business_unit.retention_changed",
             Self::JobCreated => "job.created",
             Self::PipelineStageCreated => "pipeline.stage_created",
@@ -444,6 +450,7 @@ impl AuditAction {
             Self::SchedulingPoolCreated => "scheduling.pool_created",
             Self::SchedulingPoolUpdated => "scheduling.pool_updated",
             Self::SchedulingPoolArchived => "scheduling.pool_archived",
+            Self::SchedulingBooked => "scheduling.booked",
             Self::CandidateDossierRead => "candidate.dossier_read",
             Self::WebhookEndpointCreated => "webhook_endpoint.created",
             Self::WebhookEndpointUpdated => "webhook_endpoint.updated",
@@ -1241,6 +1248,13 @@ pub enum AuditEvent {
         total: u32,
         candidate_ids: Vec<CandidateId>,
     },
+    /// A rediscovery run reached a final status (talent pool search spec §7.5): no count of
+    /// suggestions, and no candidate.
+    TalentRediscoveryCompleted {
+        run_id: crate::ids::TalentRediscoveryRunId,
+        status: &'static str,
+        semantic: Option<&'static str>,
+    },
     ExportGenerated {
         request_id: Uuid,
     },
@@ -1418,6 +1432,12 @@ pub enum AuditEvent {
     SchedulingPoolArchived {
         pool_id: InterviewerPoolId,
     },
+    SchedulingBooked {
+        event_id: crate::ids::ScheduledEventId,
+        link_id: crate::ids::SchedulingLinkId,
+        interviewer_user_id: UserId,
+        pool_id: Option<InterviewerPoolId>,
+    },
     WebhookEndpointCreated,
     /// The names of the changed fields, never a value.
     WebhookEndpointUpdated {
@@ -1441,6 +1461,7 @@ impl AuditEvent {
             Self::SchedulingPoolCreated { .. } => AuditAction::SchedulingPoolCreated,
             Self::SchedulingPoolUpdated { .. } => AuditAction::SchedulingPoolUpdated,
             Self::SchedulingPoolArchived { .. } => AuditAction::SchedulingPoolArchived,
+            Self::SchedulingBooked { .. } => AuditAction::SchedulingBooked,
             Self::WebhookEndpointCreated => AuditAction::WebhookEndpointCreated,
             Self::WebhookEndpointUpdated { .. } => AuditAction::WebhookEndpointUpdated,
             Self::WebhookEndpointDeleted => AuditAction::WebhookEndpointDeleted,
@@ -1535,6 +1556,7 @@ impl AuditEvent {
             Self::ExportStarted { .. } => AuditAction::ExportStarted,
             Self::TalentPoolSearched { .. } => AuditAction::TalentPoolSearched,
             Self::TalentPoolKeyLookedUp { .. } => AuditAction::TalentPoolKeyLookedUp,
+            Self::TalentRediscoveryCompleted { .. } => AuditAction::TalentRediscoveryCompleted,
             Self::ExportGenerated { .. } => AuditAction::ExportGenerated,
             Self::ExportRedelivered { .. } => AuditAction::ExportRedelivered,
             Self::ComplianceExportGenerated { .. } => AuditAction::ComplianceExportGenerated,
@@ -1894,6 +1916,17 @@ impl AuditEvent {
             Self::OfferWithdrawn { offer_id, reason } => {
                 json!({ "offer_id": offer_id, "reason": reason })
             }
+            Self::SchedulingBooked {
+                event_id,
+                link_id,
+                interviewer_user_id,
+                pool_id,
+            } => json!({
+                "event_id": event_id,
+                "link_id": link_id,
+                "interviewer_user_id": interviewer_user_id,
+                "pool_id": pool_id,
+            }),
             Self::SchedulingCancelled { event_id, by } => {
                 json!({ "event_id": event_id, "by": by })
             }
@@ -2083,6 +2116,15 @@ impl AuditEvent {
             } => json!({
                 "key_kinds": key_kinds.iter().map(|kind| kind.as_str()).collect::<Vec<_>>(),
                 "candidate_ids": candidate_ids,
+            }),
+            Self::TalentRediscoveryCompleted {
+                run_id,
+                status,
+                semantic,
+            } => json!({
+                "run_id": run_id,
+                "status": status,
+                "semantic": semantic,
             }),
             Self::TalentPoolSearched {
                 kind,

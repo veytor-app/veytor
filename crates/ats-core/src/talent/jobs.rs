@@ -80,6 +80,8 @@ const CACHE_UNUSED: Duration = Duration::from_secs(30 * 24 * 3600);
 const CACHE_BATCH: i64 = 1_000;
 /// The refreshes and the purges one daily repair of an organization enqueues, unless configured.
 pub const DEFAULT_REPAIR_BATCH: u32 = 2_000;
+/// How often a rediscovery run renews its claim, well inside the claim's lease.
+pub const DEFAULT_LEASE_RENEWAL: Duration = Duration::from_secs(40);
 
 const EMBED_PURPOSE: &str = "talent.embed";
 /// The tries of the transaction that ends a dispatched call.
@@ -123,6 +125,10 @@ pub struct TalentJobs {
     pub repair_batch: u32,
     /// Which scopes get a dedicated vector index.
     pub index_policy: IndexPolicy,
+    /// `TALENT_AI_AUDIT_ENTRIES_PER_MINUTE_PER_ORG`, which a rediscovery run shares with search.
+    pub audit_entries_per_minute: u32,
+    /// How often a rediscovery run renews its claim while the provider has not answered.
+    pub lease_renewal: Duration,
 }
 
 /// The active grants of both purposes.
@@ -274,7 +280,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 impl TalentJobs {
-    async fn begin(&self, organization: OrganizationId) -> Result<TenantTx, DbError> {
+    pub(super) async fn begin(&self, organization: OrganizationId) -> Result<TenantTx, DbError> {
         TenantTx::begin_guarded(
             &self.pool,
             &TenantScope::new(organization),
@@ -856,6 +862,28 @@ impl TalentJobs {
         .execute(tx.conn())
         .await?
         .rows_affected();
+        // A suggestion made under an ended grant goes; an added one stays, without what it says.
+        for statement in [
+            "DELETE FROM rediscovery_suggestions
+             WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+               AND status <> 'added'
+               AND (talent_pool_grant_id IS DISTINCT FROM $4
+                    OR ai_scoring_grant_id IS DISTINCT FROM $5)",
+            "UPDATE rediscovery_suggestions SET justification = '{}'::jsonb
+             WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+               AND status = 'added' AND justification <> '{}'::jsonb
+               AND (talent_pool_grant_id IS DISTINCT FROM $4
+                    OR ai_scoring_grant_id IS DISTINCT FROM $5)",
+        ] {
+            sqlx::query(&tenant_sql(statement))
+                .bind(organization.as_uuid())
+                .bind(unit.as_uuid())
+                .bind(candidate.as_uuid())
+                .bind(pool)
+                .bind(ai)
+                .execute(tx.conn())
+                .await?;
+        }
         if deleted > 0 && pool.is_some() && ai.is_some() {
             queue::enqueue_refresh(&mut tx, unit, candidate).await?;
         }
@@ -1195,7 +1223,26 @@ impl TalentJobs {
         .bind(batch)
         .fetch_all(tx.conn())
         .await?;
-        for row in ineligible {
+        // A suggestion outlives its profile, so its grants are checked on their own. An `added`
+        // one the purge emptied has nothing left to lose.
+        let unsupported = sqlx::query(&tenant_sql(
+            "SELECT DISTINCT s.business_unit_id, s.candidate_id FROM rediscovery_suggestions s
+             WHERE /*tenant*/s.organization_id = $1
+               AND (s.status <> 'added' OR s.justification <> '{}'::jsonb)
+               AND NOT (talvoro_consent_active($1, s.business_unit_id, s.candidate_id,
+                            'talent_pool', s.talent_pool_grant_id,
+                            to_timestamp($2::float8 / 1000000))
+                        AND talvoro_consent_active($1, s.business_unit_id, s.candidate_id,
+                            'ai_scoring', s.ai_scoring_grant_id,
+                            to_timestamp($2::float8 / 1000000)))
+             LIMIT $3",
+        ))
+        .bind(organization.as_uuid())
+        .bind(now as f64)
+        .bind(batch)
+        .fetch_all(tx.conn())
+        .await?;
+        for row in ineligible.into_iter().chain(unsupported) {
             queue::enqueue_purge(
                 &mut tx,
                 BusinessUnitId::from_uuid(row.try_get("business_unit_id")?),

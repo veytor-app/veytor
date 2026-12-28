@@ -2,6 +2,8 @@
 //! §5.7).
 
 pub mod access;
+pub mod allocation;
+pub mod book;
 pub mod link;
 pub(crate) mod privacy;
 

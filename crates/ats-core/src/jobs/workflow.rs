@@ -567,6 +567,14 @@ async fn approve_with_check(
         )
         .await?,
     )?;
+    crate::talent::rediscovery::on_job_opened(
+        tx,
+        ctx.unit,
+        id,
+        crate::talent::rediscovery::Trigger::JobOpened,
+        ctx.now,
+    )
+    .await?;
     audit(
         tx,
         ctx,
