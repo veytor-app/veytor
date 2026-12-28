@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 
 import { USER_CONTENT } from "@/components/jobs/user-content";
 import { useFormatDateTime } from "@/components/privacy/portal-format";
+import { WorkingHoursEditor } from "@/components/scheduling/working-hours-editor";
 import { PageHeader } from "@/components/shell/page-header";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import {
@@ -34,7 +35,7 @@ import {
   webUrl,
 } from "@/lib/scheduling/api";
 
-/** `/settings/calendar`: the signed-in user's own calendar connection (spec S5 item 1). */
+/** `/settings/calendar`: the signed-in user's own calendar connection and working hours (spec S5 item 1). */
 export function CalendarPage({ result }: { result: CalendarResult | undefined }) {
   const { t } = useTranslation();
   const user = useMe()?.user?.id;
@@ -45,7 +46,10 @@ export function CalendarPage({ result }: { result: CalendarResult | undefined })
         description={t("interviews.scheduling.calendar.description")}
       />
       {result ? <ResultMessage result={result} /> : null}
-      {user ? <Connection user={user} /> : null}
+      <div className="space-y-6">
+        {user ? <Connection user={user} /> : null}
+        <WorkingHoursEditor />
+      </div>
     </div>
   );
 }
@@ -57,7 +61,7 @@ function ResultMessage({ result }: { result: CalendarResult }) {
   return (
     <div
       role={ok ? "status" : "alert"}
-      className="bg-card shadow-card mb-4 flex max-w-2xl items-start gap-3 rounded-xl border p-4 text-sm"
+      className="bg-card shadow-card mb-4 flex max-w-xl items-start gap-3 rounded-xl border p-4 text-sm"
       data-testid="calendar-result"
       data-result={result}
     >
@@ -125,7 +129,7 @@ function Connection({ user }: { user: string }) {
   const failed = connect.error ?? disconnect.error;
   const busy = connect.isPending || disconnect.isPending;
   return (
-    <div className="max-w-2xl space-y-3">
+    <div className="max-w-xl space-y-3">
       {data.connection ? (
         <Connected
           connection={data.connection}

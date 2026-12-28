@@ -84,6 +84,17 @@ scenario("reconnects, reports the redirect result, and disconnects", async ({ pa
   await page.route(authorizationUrl, (route) =>
     route.fulfill({ contentType: "text/html", body: '<p data-testid="provider">provider</p>' }),
   );
+  await page.route("**/v1/me/scheduling-preferences", (route) =>
+    route.fulfill({
+      json: {
+        time_zone: "UTC",
+        weekly_hours: null,
+        buffer_minutes: 15,
+        daily_cap: 3,
+        updated_at: null,
+      } satisfies Schema["SchedulingPreferences"],
+    }),
+  );
   await page.goto("/settings/calendar?result=scope_missing");
   await expect(page.getByTestId("calendar-connection")).toBeVisible();
   await switchLocale(page, appLocale);
@@ -91,6 +102,7 @@ scenario("reconnects, reports the redirect result, and disconnects", async ({ pa
     translate(appLocale, "interviews.scheduling.calendar.results.scope_missing"),
   );
   await expect(page.getByTestId("calendar-reason")).toBeVisible();
+  await expect(page.getByTestId("hours-form")).toBeVisible();
   await expectLocalizedStrings(page, appLocale);
   await captureWidths(page, "calendar", (file) => testInfo.outputPath(file));
   await page.getByTestId("calendar-disconnect").click();

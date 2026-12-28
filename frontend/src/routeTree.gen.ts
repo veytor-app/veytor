@@ -40,6 +40,7 @@ import { Route as AppSettingsApiKeysRouteImport } from './routes/_app/settings/a
 import { Route as AppSettingsBusinessUnitsRouteImport } from './routes/_app/settings/business-units'
 import { Route as AppSettingsCalendarRouteImport } from './routes/_app/settings/calendar'
 import { Route as AppSettingsCareerSiteRouteImport } from './routes/_app/settings/career-site'
+import { Route as AppSettingsInterviewerPoolsRouteImport } from './routes/_app/settings/interviewer-pools'
 import { Route as AppSettingsLicenseRouteImport } from './routes/_app/settings/license'
 import { Route as AppSettingsMcpAndWebhooksRouteImport } from './routes/_app/settings/mcp-and-webhooks'
 import { Route as AppSettingsPrivacyRouteImport } from './routes/_app/settings/privacy'
@@ -219,6 +220,12 @@ const AppSettingsCareerSiteRoute = AppSettingsCareerSiteRouteImport.update({
   path: '/career-site',
   getParentRoute: () => AppSettingsRouteRoute,
 } as any)
+const AppSettingsInterviewerPoolsRoute =
+  AppSettingsInterviewerPoolsRouteImport.update({
+    id: '/interviewer-pools',
+    path: '/interviewer-pools',
+    getParentRoute: () => AppSettingsRouteRoute,
+  } as any)
 const AppSettingsLicenseRoute = AppSettingsLicenseRouteImport.update({
   id: '/license',
   path: '/license',
@@ -367,6 +374,7 @@ export interface FileRoutesByFullPath {
   '/settings/business-units': typeof AppSettingsBusinessUnitsRoute
   '/settings/calendar': typeof AppSettingsCalendarRoute
   '/settings/career-site': typeof AppSettingsCareerSiteRoute
+  '/settings/interviewer-pools': typeof AppSettingsInterviewerPoolsRoute
   '/settings/license': typeof AppSettingsLicenseRoute
   '/settings/mcp-and-webhooks': typeof AppSettingsMcpAndWebhooksRoute
   '/settings/privacy': typeof AppSettingsPrivacyRoute
@@ -416,6 +424,7 @@ export interface FileRoutesByTo {
   '/settings/business-units': typeof AppSettingsBusinessUnitsRoute
   '/settings/calendar': typeof AppSettingsCalendarRoute
   '/settings/career-site': typeof AppSettingsCareerSiteRoute
+  '/settings/interviewer-pools': typeof AppSettingsInterviewerPoolsRoute
   '/settings/license': typeof AppSettingsLicenseRoute
   '/settings/mcp-and-webhooks': typeof AppSettingsMcpAndWebhooksRoute
   '/settings/privacy': typeof AppSettingsPrivacyRoute
@@ -471,6 +480,7 @@ export interface FileRoutesById {
   '/_app/settings/business-units': typeof AppSettingsBusinessUnitsRoute
   '/_app/settings/calendar': typeof AppSettingsCalendarRoute
   '/_app/settings/career-site': typeof AppSettingsCareerSiteRoute
+  '/_app/settings/interviewer-pools': typeof AppSettingsInterviewerPoolsRoute
   '/_app/settings/license': typeof AppSettingsLicenseRoute
   '/_app/settings/mcp-and-webhooks': typeof AppSettingsMcpAndWebhooksRoute
   '/_app/settings/privacy': typeof AppSettingsPrivacyRoute
@@ -526,6 +536,7 @@ export interface FileRouteTypes {
     | '/settings/business-units'
     | '/settings/calendar'
     | '/settings/career-site'
+    | '/settings/interviewer-pools'
     | '/settings/license'
     | '/settings/mcp-and-webhooks'
     | '/settings/privacy'
@@ -575,6 +586,7 @@ export interface FileRouteTypes {
     | '/settings/business-units'
     | '/settings/calendar'
     | '/settings/career-site'
+    | '/settings/interviewer-pools'
     | '/settings/license'
     | '/settings/mcp-and-webhooks'
     | '/settings/privacy'
@@ -629,6 +641,7 @@ export interface FileRouteTypes {
     | '/_app/settings/business-units'
     | '/_app/settings/calendar'
     | '/_app/settings/career-site'
+    | '/_app/settings/interviewer-pools'
     | '/_app/settings/license'
     | '/_app/settings/mcp-and-webhooks'
     | '/_app/settings/privacy'
@@ -883,6 +896,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsCareerSiteRouteImport
       parentRoute: typeof AppSettingsRouteRoute
     }
+    '/_app/settings/interviewer-pools': {
+      id: '/_app/settings/interviewer-pools'
+      path: '/interviewer-pools'
+      fullPath: '/settings/interviewer-pools'
+      preLoaderRoute: typeof AppSettingsInterviewerPoolsRouteImport
+      parentRoute: typeof AppSettingsRouteRoute
+    }
     '/_app/settings/license': {
       id: '/_app/settings/license'
       path: '/license'
@@ -1039,6 +1059,7 @@ interface AppSettingsRouteRouteChildren {
   AppSettingsBusinessUnitsRoute: typeof AppSettingsBusinessUnitsRoute
   AppSettingsCalendarRoute: typeof AppSettingsCalendarRoute
   AppSettingsCareerSiteRoute: typeof AppSettingsCareerSiteRoute
+  AppSettingsInterviewerPoolsRoute: typeof AppSettingsInterviewerPoolsRoute
   AppSettingsLicenseRoute: typeof AppSettingsLicenseRoute
   AppSettingsMcpAndWebhooksRoute: typeof AppSettingsMcpAndWebhooksRoute
   AppSettingsPrivacyRoute: typeof AppSettingsPrivacyRoute
@@ -1054,6 +1075,7 @@ const AppSettingsRouteRouteChildren: AppSettingsRouteRouteChildren = {
   AppSettingsBusinessUnitsRoute: AppSettingsBusinessUnitsRoute,
   AppSettingsCalendarRoute: AppSettingsCalendarRoute,
   AppSettingsCareerSiteRoute: AppSettingsCareerSiteRoute,
+  AppSettingsInterviewerPoolsRoute: AppSettingsInterviewerPoolsRoute,
   AppSettingsLicenseRoute: AppSettingsLicenseRoute,
   AppSettingsMcpAndWebhooksRoute: AppSettingsMcpAndWebhooksRoute,
   AppSettingsPrivacyRoute: AppSettingsPrivacyRoute,
