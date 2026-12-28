@@ -258,6 +258,12 @@ fn documented_routes() -> OpenApiRouter<AppState> {
             )),
         )
         .routes(routes!(fast_apply::request_application_code))
+        .routes(routes!(fast_apply::get_talent_pool_form))
+        .routes(
+            routes!(fast_apply::submit_to_talent_pool).layer(DefaultBodyLimit::max(
+                fast_apply::MAX_APPLICATION_BODY_BYTES,
+            )),
+        )
         .routes(routes!(job_workflow::submit_job))
         .routes(routes!(job_workflow::withdraw_job))
         .routes(routes!(job_workflow::approve_job))

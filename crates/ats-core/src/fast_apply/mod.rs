@@ -18,6 +18,7 @@ pub mod purge;
 pub mod session;
 pub mod staff;
 pub mod staff_erasure;
+pub mod talent_pool;
 pub mod upload;
 
 use jiff::Timestamp;

@@ -316,6 +316,32 @@ fn career_site_plans(
                 Plan::own("GET", site(&own.slug, &own.career_site_slug), None),
             ]);
         }
+        (
+            "get",
+            "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}/talent-pool-form",
+        ) => {
+            let form = |organization: &str, slug: &str| {
+                format!("{}/talent-pool-form", site(organization, slug))
+            };
+            return Some(vec![
+                Plan::foreign("GET", form(&own.slug, &target.career_site_slug), None),
+                Plan::foreign("GET", form(&target.slug, &own.career_site_slug), None),
+                Plan::own("GET", form(&own.slug, &own.career_site_slug), None),
+            ]);
+        }
+        (
+            "post",
+            "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}/talent-pool-submissions",
+        ) => {
+            return Some(vec![Plan::own(
+                "POST",
+                format!(
+                    "{}/talent-pool-submissions",
+                    site(&target.slug, &target.career_site_slug)
+                ),
+                None,
+            )]);
+        }
         _ => {}
     }
     let suffix = path.strip_prefix("/v1/business-units/{business_unit_id}/career-site")?;
@@ -3039,6 +3065,8 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/v1/business-units/{business_unit_id}/referral-links")
             | ("get", "/v1/public/organizations/{organization_slug}/career-sites")
             | ("get", "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}")
+            | ("get", "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}/talent-pool-form")
+            | ("post", "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}/talent-pool-submissions")
             | (
                 "get",
                 "/v1/public/organizations/{organization_slug}/jobs/{job_id}"
