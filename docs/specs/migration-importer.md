@@ -122,6 +122,8 @@ Binary content, including a NUL byte in the first 8 KiB or a known binary signat
 
 The mapping is `{ format?, encoding?, delimiter?, fields, defaults, values }`:
 
+When the format that takes effect (`mapping.format`, else the batch's) is JSON, `encoding` and `delimiter` are ignored: they are neither compared nor stored.
+
 - **`fields`**: target → column index. Targets: `full_name`, `first_name`, `last_name`, `email`, `phone`, `country_code`, `locale`, `tax_id`, `linkedin_url`, `last_activity_on`, `job`, `stage`. Each target at most once; each column at most once (`mapping.column_reused`), and only a column the file has (`mapping.unknown_column`). A wrong default country is `country_code.unknown` and a wrong default locale `locale.unsupported`. Rules (`422 validation-failed`, one `errors` entry per problem):
   - at least one identity key is mapped: `email`, `phone`, `tax_id`, or `linkedin_url` (`mapping.identity_key_required`); none of them is required on its own, so a file without an email column imports;
   - `full_name`, or at least one of `first_name` and `last_name` (joined with one space), is required, never both forms (`mapping.name_required`, `mapping.name_conflict`);
@@ -249,7 +251,7 @@ The commit transaction stores `committed_by`, `committed_at` and `confirmation_v
 
 `imports.commit` processes rows in file order, one small transaction per row, at most 200 rows per job run, then queues its continuation (A1).
 
-1. **Before it commits, each row checks under the batch lock** that the batch is still `committing` with no stop request, and that `committed_by` is still active and holds the three permissions. The batch is locked last, in the order the ADR sets (A1), because an erasure locks the candidate and then the batch (§7.9). A lost permission ends the batch as `failed` `permission_revoked`; rows already written stay.
+1. **Before it commits, each row checks under the batch lock** that the batch is still `committing` with no stop request, and that `committed_by` is still active and holds the three permissions. An archived unit counts as a lost permission. The batch is locked last, in the order the ADR sets (A1), because an erasure locks the candidate and then the batch (§7.9). A lost permission ends the batch as `failed` `permission_revoked`; rows already written stay.
 2. **Decide again** with the planner against current data. The row is written only if its action and its target (candidate, or earlier line's candidate) are those of the preview. If it now writes nothing, it is `skipped`. Any other difference is `error` `row.preview_changed` with no write. A write that loses a race on a unique key is decided again the same way.
 3. **Write** through the `ats-core` functions of §4, with the committing user as actor: candidate or missing keys, their audit rows, the application with source `staff`, the stage move, the privacy notice for a created candidate or one that an added key delivers (consent spec §7.12), and the key change notice for an added email or phone (ADR 0010 §5). An added phone is never enrolled. No consent is written. The row's outcome is written in the same transaction, so a restart or a duplicate delivery writes each row exactly once.
 4. **No stage automations.** Imported applications and moves record no stage automation run and queue none, and nothing releases them later.
