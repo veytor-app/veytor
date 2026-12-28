@@ -18,11 +18,14 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-/** `strings` is off over the pipeline board, whose candidate names are not bundle strings. */
-async function audit(app: AppDriver, testInfo: TestInfo, name: string, { strings = true } = {}) {
+/**
+ * Over the pipeline board, `strings` is off (candidate names are not bundle strings) and `scope`
+ * leaves out the board that the drawer dims.
+ */
+async function audit(app: AppDriver, testInfo: TestInfo, name: string, { strings = true, scope = "body" } = {}) {
   await app.monitor.idle();
   if (strings) await expectLocalizedStrings(app.page, app.locale);
-  await expect.poll(() => findContrastFailures(app.page), { message: `contrast of ${name}` }).toEqual([]);
+  await expect.poll(() => findContrastFailures(app.page, scope), { message: `contrast of ${name}` }).toEqual([]);
   for (const width of [1440, 1280, 1024, 768, 390]) {
     await app.page.setViewportSize({ width, height: width === 1280 ? 720 : 900 });
     expect(
@@ -196,7 +199,10 @@ test("calendars, a pool, and scheduling from the drawer", async ({ app, appLocal
         await openDrawer(emailed);
         await expect(invitation).toHaveAttribute("data-invitation", "email", { timeout: 2_000 });
       }).toPass();
-      await audit(app, testInfo, "drawer-emailed", { strings: false });
+      await audit(app, testInfo, "drawer-emailed", {
+        strings: false,
+        scope: '[data-testid="interviews-section"]',
+      });
     });
 
     await test.step("a candidate with only a phone gets the link by hand", async () => {
