@@ -469,6 +469,50 @@ async fn earlier_lines_come_from_other_batches_of_the_same_file_and_mapping() {
 }
 
 #[tokio::test]
+async fn an_applied_line_of_another_unit_is_not_an_earlier_line() {
+    let mut world = World::new().await;
+    let unit = world.unit;
+    let other = testing::create_business_unit(&world.pool, world.org, "Other unit").await;
+    let applied = [(2, outcome(CommittedAction::Created, Vec::new()))];
+    world.unit = other;
+    world.stopped(&[2], &applied).await;
+    let rows = [row(2, RowValues::default())];
+    // The same file and mapping digests find the line in the unit that applied it.
+    let there = world.committing(&[2]).await;
+    assert_eq!(world.load(there, &rows).await.applied.len(), 1);
+
+    world.unit = unit;
+    let here = world.committing(&[2]).await;
+    assert!(world.load(here, &rows).await.applied.is_empty());
+}
+
+#[tokio::test]
+async fn another_organization_finds_no_candidate_and_no_applied_line() {
+    let world = World::new().await;
+    world
+        .candidate(world.unit, "Ada Example", "ada@example.test")
+        .await;
+    world
+        .stopped(&[2], &[(2, outcome(CommittedAction::Created, Vec::new()))])
+        .await;
+    let current = world.committing(&[2]).await;
+    let rows = [email(2, "ada@example.test")];
+    let existing = world.load(current, &rows).await;
+    assert_eq!((existing.candidates.len(), existing.applied.len()), (1, 1));
+
+    let (other, _) = testing::create_organization(&world.pool, "other").await;
+    let other_unit = testing::create_business_unit(&world.pool, other, "Other").await;
+    for unit in [other_unit, world.unit] {
+        let mut tx = testing::tenant_tx(&world.pool, other).await;
+        let existing = imports::load_existing(&mut tx, unit, current, &FILE, &MAPPING, &rows)
+            .await
+            .unwrap();
+        assert!(existing.candidates.is_empty());
+        assert!(existing.applied.is_empty());
+    }
+}
+
+#[tokio::test]
 async fn keys_beyond_one_chunk_are_all_looked_up() {
     let world = World::new().await;
     let first = world

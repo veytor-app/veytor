@@ -271,3 +271,20 @@ impl StageEntryPolicy {
 
 pub use webhooks::ProtectedWebhookQueue;
 pub use worker::{DeterministicQueue, QueueBackend, QueueHandler, RunOutcome, run_one};
+
+/// The reminder a `scheduling.reminder` job sends (ADR 0023 A6). IDs only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SchedulingReminderInput {
+    pub organization_id: Uuid,
+    pub reminder_id: Uuid,
+}
+
+/// Enqueues a reminder on the caller's transaction, to run after `delay`.
+pub trait SchedulingReminderQueue: Send + Sync {
+    fn enqueue_after<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a SchedulingReminderInput,
+        delay: std::time::Duration,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
+}

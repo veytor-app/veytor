@@ -55,6 +55,8 @@ import { Route as PrivacyOrganizationSlugConfirmRouteImport } from './routes/pri
 import { Route as PrivacyOrganizationSlugEraseRouteImport } from './routes/privacy/$organizationSlug/erase'
 import { Route as PrivacyOrganizationSlugOpenRouteImport } from './routes/privacy/$organizationSlug/open'
 import { Route as PrivacyOrganizationSlugRecoverRouteImport } from './routes/privacy/$organizationSlug/recover'
+import { Route as AppCandidatesImportImportIdRouteImport } from './routes/_app/candidates/import/$importId'
+import { Route as AppCandidatesImportNewRouteImport } from './routes/_app/candidates/import/new'
 import { Route as AppJobsJobIdMatchesRouteImport } from './routes/_app/jobs/$jobId_.matches'
 import { Route as AppJobsJobIdPipelineRouteImport } from './routes/_app/jobs/$jobId_.pipeline'
 import { Route as CareersOrganizationSlugJobsJobIdRouteImport } from './routes/careers/$organizationSlug/jobs/$jobId'
@@ -305,6 +307,17 @@ const PrivacyOrganizationSlugRecoverRoute =
     path: '/recover',
     getParentRoute: () => PrivacyOrganizationSlugRoute,
   } as any)
+const AppCandidatesImportImportIdRoute =
+  AppCandidatesImportImportIdRouteImport.update({
+    id: '/candidates/import/$importId',
+    path: '/candidates/import/$importId',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppCandidatesImportNewRoute = AppCandidatesImportNewRouteImport.update({
+  id: '/candidates/import/new',
+  path: '/candidates/import/new',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppJobsJobIdMatchesRoute = AppJobsJobIdMatchesRouteImport.update({
   id: '/jobs/$jobId_/matches',
   path: '/jobs/$jobId/matches',
@@ -398,6 +411,8 @@ export interface FileRoutesByFullPath {
   '/settings/': typeof AppSettingsIndexRoute
   '/careers/$organizationSlug/': typeof CareersOrganizationSlugIndexRoute
   '/privacy/$organizationSlug/': typeof PrivacyOrganizationSlugIndexRoute
+  '/candidates/import/$importId': typeof AppCandidatesImportImportIdRoute
+  '/candidates/import/new': typeof AppCandidatesImportNewRoute
   '/jobs/$jobId/matches': typeof AppJobsJobIdMatchesRoute
   '/jobs/$jobId/pipeline': typeof AppJobsJobIdPipelineRoute
   '/careers/$organizationSlug/jobs/$jobId': typeof CareersOrganizationSlugJobsJobIdRoute
@@ -449,6 +464,8 @@ export interface FileRoutesByTo {
   '/settings': typeof AppSettingsIndexRoute
   '/careers/$organizationSlug': typeof CareersOrganizationSlugIndexRoute
   '/privacy/$organizationSlug': typeof PrivacyOrganizationSlugIndexRoute
+  '/candidates/import/$importId': typeof AppCandidatesImportImportIdRoute
+  '/candidates/import/new': typeof AppCandidatesImportNewRoute
   '/jobs/$jobId/matches': typeof AppJobsJobIdMatchesRoute
   '/jobs/$jobId/pipeline': typeof AppJobsJobIdPipelineRoute
   '/careers/$organizationSlug/jobs/$jobId': typeof CareersOrganizationSlugJobsJobIdRoute
@@ -506,6 +523,8 @@ export interface FileRoutesById {
   '/_app/settings/': typeof AppSettingsIndexRoute
   '/careers/$organizationSlug/': typeof CareersOrganizationSlugIndexRoute
   '/privacy/$organizationSlug/': typeof PrivacyOrganizationSlugIndexRoute
+  '/_app/candidates/import/$importId': typeof AppCandidatesImportImportIdRoute
+  '/_app/candidates/import/new': typeof AppCandidatesImportNewRoute
   '/_app/jobs/$jobId_/matches': typeof AppJobsJobIdMatchesRoute
   '/_app/jobs/$jobId_/pipeline': typeof AppJobsJobIdPipelineRoute
   '/careers/$organizationSlug/jobs/$jobId': typeof CareersOrganizationSlugJobsJobIdRoute
@@ -563,6 +582,8 @@ export interface FileRouteTypes {
     | '/settings/'
     | '/careers/$organizationSlug/'
     | '/privacy/$organizationSlug/'
+    | '/candidates/import/$importId'
+    | '/candidates/import/new'
     | '/jobs/$jobId/matches'
     | '/jobs/$jobId/pipeline'
     | '/careers/$organizationSlug/jobs/$jobId'
@@ -614,6 +635,8 @@ export interface FileRouteTypes {
     | '/settings'
     | '/careers/$organizationSlug'
     | '/privacy/$organizationSlug'
+    | '/candidates/import/$importId'
+    | '/candidates/import/new'
     | '/jobs/$jobId/matches'
     | '/jobs/$jobId/pipeline'
     | '/careers/$organizationSlug/jobs/$jobId'
@@ -670,6 +693,8 @@ export interface FileRouteTypes {
     | '/_app/settings/'
     | '/careers/$organizationSlug/'
     | '/privacy/$organizationSlug/'
+    | '/_app/candidates/import/$importId'
+    | '/_app/candidates/import/new'
     | '/_app/jobs/$jobId_/matches'
     | '/_app/jobs/$jobId_/pipeline'
     | '/careers/$organizationSlug/jobs/$jobId'
@@ -1014,6 +1039,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PrivacyOrganizationSlugRecoverRouteImport
       parentRoute: typeof PrivacyOrganizationSlugRoute
     }
+    '/_app/candidates/import/$importId': {
+      id: '/_app/candidates/import/$importId'
+      path: '/candidates/import/$importId'
+      fullPath: '/candidates/import/$importId'
+      preLoaderRoute: typeof AppCandidatesImportImportIdRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/candidates/import/new': {
+      id: '/_app/candidates/import/new'
+      path: '/candidates/import/new'
+      fullPath: '/candidates/import/new'
+      preLoaderRoute: typeof AppCandidatesImportNewRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/jobs/$jobId_/matches': {
       id: '/_app/jobs/$jobId_/matches'
       path: '/jobs/$jobId/matches'
@@ -1123,6 +1162,8 @@ interface AppRouteChildren {
   AppJobsJobIdRoute: typeof AppJobsJobIdRoute
   AppCandidatesIndexRoute: typeof AppCandidatesIndexRoute
   AppJobsIndexRoute: typeof AppJobsIndexRoute
+  AppCandidatesImportImportIdRoute: typeof AppCandidatesImportImportIdRoute
+  AppCandidatesImportNewRoute: typeof AppCandidatesImportNewRoute
   AppJobsJobIdMatchesRoute: typeof AppJobsJobIdMatchesRoute
   AppJobsJobIdPipelineRoute: typeof AppJobsJobIdPipelineRoute
   AppJobsJobIdPipelineSettingsRoute: typeof AppJobsJobIdPipelineSettingsRoute
@@ -1143,6 +1184,8 @@ const AppRouteChildren: AppRouteChildren = {
   AppJobsJobIdRoute: AppJobsJobIdRoute,
   AppCandidatesIndexRoute: AppCandidatesIndexRoute,
   AppJobsIndexRoute: AppJobsIndexRoute,
+  AppCandidatesImportImportIdRoute: AppCandidatesImportImportIdRoute,
+  AppCandidatesImportNewRoute: AppCandidatesImportNewRoute,
   AppJobsJobIdMatchesRoute: AppJobsJobIdMatchesRoute,
   AppJobsJobIdPipelineRoute: AppJobsJobIdPipelineRoute,
   AppJobsJobIdPipelineSettingsRoute: AppJobsJobIdPipelineSettingsRoute,

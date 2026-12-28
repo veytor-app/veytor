@@ -272,8 +272,16 @@ export async function readPageStrings(page: Page): Promise<PageStrings> {
 
 const RAW_KEY = /^[a-z][a-zA-Z]*(?:\.[a-zA-Z0-9-]+)+$/;
 
-/** AC-G2, AC-G3, AC-G4: no template strings, no raw keys, and every string from the active bundle. */
-export async function expectLocalizedStrings(page: Page, locale: AppLocale): Promise<void> {
+/**
+ * AC-G2, AC-G3, AC-G4: no template strings, no raw keys, and every string from the active bundle.
+ * A page that shows text no bundle holds (step numbers, counts, format names) lists it in `literals`,
+ * which each string must match whole.
+ */
+export async function expectLocalizedStrings(
+  page: Page,
+  locale: AppLocale,
+  { literals }: { literals?: RegExp } = {},
+): Promise<void> {
   const strings = await readPageStrings(page);
   const everything = [...strings.texts, ...strings.attributes, strings.title, ...strings.meta].join("\n").toLowerCase();
 
@@ -285,7 +293,7 @@ export async function expectLocalizedStrings(page: Page, locale: AppLocale): Pro
 
   const matchers = bundleMatchers(locale);
   const foreign = [...strings.texts, ...strings.attributes].filter(
-    (text) => !matchers.some((matcher) => matcher.test(text)),
+    (text) => !literals?.test(text) && !matchers.some((matcher) => matcher.test(text)),
   );
   expect(foreign, `strings that are not in ${locale}.json (AC-G4)`).toEqual([]);
 }

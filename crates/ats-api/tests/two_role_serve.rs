@@ -115,6 +115,15 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
             })),
         ),
         (
+            ats_core::scheduling::booking::jobs::REMINDER_JOB,
+            value(serde_json::to_value(
+                ats_core::queue::SchedulingReminderInput {
+                    organization_id: org,
+                    reminder_id: id,
+                },
+            )),
+        ),
+        (
             PARSE_RESUME_QUEUE,
             value(serde_json::to_value(ParseResumeInput {
                 organization_id: org,
@@ -235,6 +244,22 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
             })),
         ),
         (
+            ats_core::imports::jobs::INSPECT_QUEUE,
+            value(serde_json::to_value(ats_core::imports::jobs::ImportJob {
+                organization_id: org,
+                batch_id: id,
+                revision: 1,
+            })),
+        ),
+        (
+            ats_core::imports::jobs::DRY_RUN_QUEUE,
+            value(serde_json::to_value(ats_core::imports::jobs::ImportJob {
+                organization_id: org,
+                batch_id: id,
+                revision: 1,
+            })),
+        ),
+        (
             REFRESH_QUEUE,
             value(serde_json::to_value(RefreshInput {
                 organization_id: org,
@@ -290,6 +315,7 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
         ats_workers::webhooks::RECOVERY_JOB,
         ats_workers::webhooks::RETENTION_JOB,
         ats_workers::talent_jobs::SWEEP_JOB,
+        ats_core::imports::jobs::SWEEP_JOB,
         "pipeline.stage_entry_recovery",
         ats_workers::offers::RECOVERY_JOB,
         ats_workers::scheduling::SWEEP_JOB,

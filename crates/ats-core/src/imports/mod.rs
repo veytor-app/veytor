@@ -5,15 +5,20 @@
 //! rows ([`privacy`], §7.9). The stored rows are read and written by [`crate::repo::imports`].
 
 mod end;
+pub mod error_csv;
+pub mod intake;
+pub mod jobs;
 mod mapping;
 pub mod model;
 mod plan;
 pub(crate) mod privacy;
 pub mod reader;
 mod row;
+mod rules;
 mod suggest;
 #[cfg(test)]
 mod test_support;
+mod values;
 
 pub use end::finish;
 pub use mapping::{
@@ -24,4 +29,6 @@ pub use plan::{
     EarlierLine, Existing, ExistingCandidate, PlanRules, last_activity, plan, summarize,
 };
 pub use row::{CheckedRow, RowInput, validate_row};
+pub use rules::{UnitRules, load_unit_rules};
 pub use suggest::{Target, suggest};
+pub use values::{ColumnValue, ColumnValues, MAX_VALUES, column_values};

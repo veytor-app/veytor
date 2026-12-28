@@ -785,7 +785,11 @@ fn item(masker: &PersonMasker<'_>, unit: DistanceUnit, hit: Hit) -> TalentSearch
 }
 
 /// A candidate's contact fields as the caller may see them.
-fn contact(masker: &PersonMasker<'_>, id: CandidateId, contact: Contact) -> CandidateContact {
+pub(super) fn contact(
+    masker: &PersonMasker<'_>,
+    id: CandidateId,
+    contact: Contact,
+) -> CandidateContact {
     let mut masked_fields = Vec::new();
     let full_name = masker.optional_field(
         PiiField::FullName,

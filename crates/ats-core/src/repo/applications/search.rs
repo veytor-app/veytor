@@ -191,7 +191,7 @@ macro_rules! search_filter_sql {
 macro_rules! application_columns {
     () => {
         "ap.id, ap.organization_id, ap.business_unit_id, ap.job_id, ap.candidate_id,
-                        ap.current_stage_id, ap.automations_held, ap.revision, ap.stage_entered_at, ap.created_at,
+                        ap.current_stage_id, ap.source, ap.automations_held, ap.revision, ap.stage_entered_at, ap.created_at,
                         ap.scorecards_requested, ap.scorecards_submitted"
     };
 }

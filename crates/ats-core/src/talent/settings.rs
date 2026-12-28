@@ -15,7 +15,8 @@ pub const PREVIOUS_CURSOR_KEY_VARIABLE: &str = "TALENT_SEARCH_CURSOR_KEY_PREVIOU
 pub const STATEMENT_TIMEOUT_VARIABLE: &str = "TALENT_SEARCH_STATEMENT_TIMEOUT_MS";
 pub const AUDIT_ENTRIES_VARIABLE: &str = "TALENT_AI_AUDIT_ENTRIES_PER_MINUTE_PER_ORG";
 
-pub(super) const DEFAULT_STATEMENT_TIMEOUT_MS: u64 = 5_000;
+const DEFAULT_STATEMENT_TIMEOUT_MS: u64 = 5_000;
+pub const DEFAULT_STATEMENT_TIMEOUT: Duration = Duration::from_millis(DEFAULT_STATEMENT_TIMEOUT_MS);
 /// A quarter of the quota is the 10-second window, which must hold the largest page (50).
 const MIN_AUDIT_ENTRIES: u32 = 200;
 /// Far under `i32::MAX`, because the counter adds in `int4`.

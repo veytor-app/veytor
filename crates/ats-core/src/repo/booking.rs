@@ -101,6 +101,18 @@ SET status = 'cancelled', cancel_reason = $4,
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
   AND status = 'confirmed'";
 
+/// Locked before they are skipped, in the order of ADR 0023 A4: after the event, by ascending ID.
+const LOCK_REMINDERS: &str = "\
+SELECT id FROM scheduled_event_reminders
+WHERE /*tenant*/organization_id = $1 AND event_id = $2
+ORDER BY id FOR UPDATE";
+
+const SKIP_REMINDERS: &str = "\
+UPDATE scheduled_event_reminders
+SET status = 'skipped', outcome_code = 'event_cancelled', claim_token = NULL,
+    claimed_until = NULL
+WHERE /*tenant*/organization_id = $1 AND event_id = $2 AND status IN ('pending', 'sending')";
+
 /// The link as the booking reads it under its lock.
 pub(crate) struct LockedLink {
     pub job_id: JobId,
@@ -371,7 +383,17 @@ pub(crate) async fn cancel_event(
         .bind(micros(at))
         .execute(tx.conn())
         .await?;
-    Ok(updated.rows_affected() == 1)
+    if updated.rows_affected() != 1 {
+        return Ok(false);
+    }
+    for statement in [LOCK_REMINDERS, SKIP_REMINDERS] {
+        sqlx::query(&tenant_sql(statement))
+            .bind(organization_id.as_uuid())
+            .bind(event.as_uuid())
+            .execute(tx.conn())
+            .await?;
+    }
+    Ok(true)
 }
 
 const EVENT_OF_LINK: &str = "\

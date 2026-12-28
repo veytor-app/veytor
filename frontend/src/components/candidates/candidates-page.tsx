@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
-import { FileClock, Plus, Users } from "lucide-react";
+import { FileClock, Plus, Upload, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { PersonAvatar } from "@/components/brand/person-avatar";
@@ -55,6 +55,14 @@ export function CandidatesPage(filter: ReviewFilter) {
                 </Link>
               </Button>
             ) : null}
+            {hasUnitPermission(me, unit?.id, "imports.manage") ? (
+              <Button size="sm" variant="outline" asChild>
+                <Link to="/candidates/import/new" data-testid="candidates-import">
+                  <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
+                  {t("imports.title")}
+                </Link>
+              </Button>
+            ) : null}
             {canManage ? (
               <Button size="sm" onClick={() => setCreating(true)} data-testid="candidate-create">
                 <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -65,7 +73,9 @@ export function CandidatesPage(filter: ReviewFilter) {
         }
       />
       {/* One list per unit: switching units never shows the previous unit's candidates. */}
-      {unit ? <CandidatesList key={`list-${unit.id}`} businessUnitId={unit.id} {...filter} /> : null}
+      {unit ? (
+        <CandidatesList key={`list-${unit.id}`} businessUnitId={unit.id} canManage={canManage} {...filter} />
+      ) : null}
       {unit && canManage ? (
         <CandidateDialog key={`create-${unit.id}`} unit={unit} open={creating} onOpenChange={setCreating} />
       ) : null}
@@ -80,9 +90,10 @@ type ReviewFilter = {
 
 function CandidatesList({
   businessUnitId,
+  canManage,
   waitingOnly,
   onWaitingOnlyChange,
-}: ReviewFilter & { businessUnitId: string }) {
+}: ReviewFilter & { businessUnitId: string; canManage: boolean }) {
   const { t } = useTranslation();
   const candidates = useQuery(candidatesQueryOptions(businessUnitId));
 
@@ -103,7 +114,11 @@ function CandidatesList({
   const waiting = waitingForResumeReview(candidates.data.items);
   if (candidates.data.items.length === 0 && !waitingOnly) {
     return (
-      <EmptyState icon={Users} title={t("candidates.empty.title")} description={t("candidates.empty.description")} />
+      <EmptyState
+        icon={Users}
+        title={t("candidates.empty.title")}
+        description={t(canManage ? "candidates.empty.descriptionManage" : "candidates.empty.description")}
+      />
     );
   }
   const shown = waitingOnly ? waiting : candidates.data.items;

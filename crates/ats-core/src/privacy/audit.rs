@@ -21,7 +21,8 @@ use crate::ids::{
     AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, CareerSiteRevisionId,
     ChannelAccountId, ConsentId, InterviewerPoolId, JobApprovalId, JobId, JobOfferId, JobOpeningId,
     LinkShareGrantId, McpGateProposalId, OfferEmailId, OrganizationId, PortalLinkId,
-    PortalSessionId, StageAutomationRunId, UserId, WebhookDeliveryId, WebhookEndpointId,
+    PortalSessionId, RediscoverySuggestionId, StageAutomationRunId, UserId, WebhookDeliveryId,
+    WebhookEndpointId,
 };
 use crate::jobs::JobStatus;
 use crate::privacy::ai_audit::TalentSearchKind;
@@ -86,6 +87,8 @@ pub enum AuditAction {
     TalentPoolSearched,
     TalentPoolKeyLookedUp,
     TalentRediscoveryCompleted,
+    RediscoverySuggestionAdded,
+    RediscoverySuggestionDismissed,
     BusinessUnitRetentionChanged,
     JobCreated,
     PipelineStageCreated,
@@ -222,6 +225,7 @@ pub enum AuditAction {
     SchedulingProviderEventPurged,
     SchedulingProviderEventPurgeFailed,
     SchedulingConfirmationSent,
+    SchedulingReminderSent,
     CandidateDossierRead,
     CareerSiteRevisionCreated,
     CareerSitePublished,
@@ -276,6 +280,8 @@ impl AuditAction {
         Self::TalentPoolSearched,
         Self::TalentPoolKeyLookedUp,
         Self::TalentRediscoveryCompleted,
+        Self::RediscoverySuggestionAdded,
+        Self::RediscoverySuggestionDismissed,
         Self::BusinessUnitRetentionChanged,
         Self::JobCreated,
         Self::PipelineStageCreated,
@@ -363,6 +369,7 @@ impl AuditAction {
         Self::SchedulingProviderEventPurged,
         Self::SchedulingProviderEventPurgeFailed,
         Self::SchedulingConfirmationSent,
+        Self::SchedulingReminderSent,
         Self::CandidateDossierRead,
         Self::WebhookEndpointCreated,
         Self::WebhookEndpointUpdated,
@@ -413,6 +420,8 @@ impl AuditAction {
             Self::TalentPoolSearched => "talent_pool.searched",
             Self::TalentPoolKeyLookedUp => "talent_pool.key_looked_up",
             Self::TalentRediscoveryCompleted => "talent_rediscovery.completed",
+            Self::RediscoverySuggestionAdded => "rediscovery_suggestion.added",
+            Self::RediscoverySuggestionDismissed => "rediscovery_suggestion.dismissed",
             Self::BusinessUnitRetentionChanged => "business_unit.retention_changed",
             Self::JobCreated => "job.created",
             Self::PipelineStageCreated => "pipeline.stage_created",
@@ -502,6 +511,7 @@ impl AuditAction {
             Self::SchedulingProviderEventPurged => "scheduling.provider_event_purged",
             Self::SchedulingProviderEventPurgeFailed => "scheduling.provider_event_purge_failed",
             Self::SchedulingConfirmationSent => "scheduling.confirmation_sent",
+            Self::SchedulingReminderSent => "scheduling.reminder_sent",
             Self::CandidateDossierRead => "candidate.dossier_read",
             Self::WebhookEndpointCreated => "webhook_endpoint.created",
             Self::WebhookEndpointUpdated => "webhook_endpoint.updated",
@@ -1320,6 +1330,16 @@ pub enum AuditEvent {
         status: &'static str,
         semantic: Option<&'static str>,
     },
+    /// A person added a suggested candidate to the job's pipeline.
+    RediscoverySuggestionAdded {
+        suggestion_id: RediscoverySuggestionId,
+        application_id: Uuid,
+        candidate_id: CandidateId,
+    },
+    RediscoverySuggestionDismissed {
+        suggestion_id: RediscoverySuggestionId,
+        candidate_id: CandidateId,
+    },
     ExportGenerated {
         request_id: Uuid,
     },
@@ -1558,6 +1578,11 @@ pub enum AuditEvent {
     SchedulingProviderEventPurgeFailed {
         event_id: crate::ids::ScheduledEventId,
     },
+    SchedulingReminderSent {
+        event_id: crate::ids::ScheduledEventId,
+        reminder_id: Uuid,
+        channel: &'static str,
+    },
     SchedulingConfirmationSent {
         event_id: crate::ids::ScheduledEventId,
         channel: &'static str,
@@ -1618,6 +1643,7 @@ impl AuditEvent {
                 AuditAction::SchedulingProviderEventPurgeFailed
             }
             Self::SchedulingConfirmationSent { .. } => AuditAction::SchedulingConfirmationSent,
+            Self::SchedulingReminderSent { .. } => AuditAction::SchedulingReminderSent,
             Self::WebhookEndpointCreated => AuditAction::WebhookEndpointCreated,
             Self::WebhookEndpointUpdated { .. } => AuditAction::WebhookEndpointUpdated,
             Self::WebhookEndpointDeleted => AuditAction::WebhookEndpointDeleted,
@@ -1714,6 +1740,10 @@ impl AuditEvent {
             Self::TalentPoolSearched { .. } => AuditAction::TalentPoolSearched,
             Self::TalentPoolKeyLookedUp { .. } => AuditAction::TalentPoolKeyLookedUp,
             Self::TalentRediscoveryCompleted { .. } => AuditAction::TalentRediscoveryCompleted,
+            Self::RediscoverySuggestionAdded { .. } => AuditAction::RediscoverySuggestionAdded,
+            Self::RediscoverySuggestionDismissed { .. } => {
+                AuditAction::RediscoverySuggestionDismissed
+            }
             Self::ExportGenerated { .. } => AuditAction::ExportGenerated,
             Self::ExportRedelivered { .. } => AuditAction::ExportRedelivered,
             Self::ComplianceExportGenerated { .. } => AuditAction::ComplianceExportGenerated,
@@ -2128,6 +2158,16 @@ impl AuditEvent {
             Self::SchedulingCalendarSyncFailed { event_id, reason } => {
                 json!({ "event_id": event_id, "reason": reason })
             }
+            Self::SchedulingReminderSent {
+                event_id,
+                reminder_id,
+                channel,
+            } => json!({
+                "event_id": event_id,
+                "reminder_id": reminder_id,
+                "channel": channel,
+                "outcome": "sent",
+            }),
             Self::SchedulingConfirmationSent {
                 event_id,
                 channel,
@@ -2319,6 +2359,22 @@ impl AuditEvent {
             Self::ExportGenerated { request_id } | Self::ExportRedelivered { request_id } => {
                 json!({ "request_id": request_id })
             }
+            Self::RediscoverySuggestionAdded {
+                suggestion_id,
+                application_id,
+                candidate_id,
+            } => json!({
+                "suggestion_id": suggestion_id,
+                "application_id": application_id,
+                "candidate_id": candidate_id,
+            }),
+            Self::RediscoverySuggestionDismissed {
+                suggestion_id,
+                candidate_id,
+            } => json!({
+                "suggestion_id": suggestion_id,
+                "candidate_id": candidate_id,
+            }),
             Self::TalentPoolKeyLookedUp {
                 key_kinds,
                 candidate_ids,

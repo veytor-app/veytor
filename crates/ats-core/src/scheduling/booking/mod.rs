@@ -15,6 +15,7 @@ pub mod messages;
 pub(crate) mod notices;
 pub mod offer;
 pub(crate) mod privacy;
+pub mod reminders;
 pub mod state;
 pub mod sweep;
 pub mod sync;

@@ -375,6 +375,16 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "post",
+        "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add",
+        "Needs a suggestion of a consenting pool candidate the pass does not hold: the operations pass covers foreign units, talent_rediscovery foreign suggestions.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/dismiss",
+        "Needs a suggestion of a consenting pool candidate the pass does not hold: the operations pass covers foreign units, talent_rediscovery foreign suggestions.",
+    ),
+    (
+        "post",
         "/v1/me/gate-proposals/{proposal_id}/confirm",
         "A proposal belongs to its own user; tests/gate_proposals.rs takes another organization's.",
     ),
@@ -577,6 +587,21 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
         "post",
         "/v1/webhook-endpoints/{endpoint_id}/deliveries/{delivery_id}/redeliver",
         "Needs a finished delivery: the operations pass covers foreign IDs, webhooks its write.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/imports",
+        "Takes a multipart file: the operations pass covers foreign units, the imports tests its write.",
+    ),
+    (
+        "put",
+        "/v1/business-units/{business_unit_id}/imports/{import_id}/mapping",
+        "Needs an inspected import: the operations pass covers real foreign batches, the imports tests its write.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/imports/{import_id}/cancel",
+        "Needs an uploaded file: the operations pass covers real foreign batches, the imports tests its write.",
     ),
 ];
 

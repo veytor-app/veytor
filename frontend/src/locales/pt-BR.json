@@ -462,7 +462,13 @@
         "cta_banner": "Chamada para ação",
         "open_roles_board": "Vagas abertas"
       },
-      "unconfirmed": "Não foi possível confirmar se a alteração foi salva. Confira o histórico de versões antes de tentar novamente."
+      "unconfirmed": "Não foi possível confirmar se a alteração foi salva. Confira o histórico de versões antes de tentar novamente.",
+      "leave": {
+        "title": "Sair sem salvar?",
+        "description": "Suas edições manuais não foram salvas. Se você sair desta página, elas serão perdidas.",
+        "stay": "Ficar nesta página",
+        "confirm": "Sair e perder as edições"
+      }
     },
     "workflow": {
       "reviewDescription": "Revise o número de posições, a remuneração e as constatações de conformidade.",
@@ -656,7 +662,8 @@
     },
     "empty": {
       "title": "Nenhuma vaga ainda",
-      "description": "As vagas que você abrir para contratação vão aparecer aqui."
+      "description": "As vagas abertas para contratação vão aparecer aqui.",
+      "descriptionManage": "Crie uma vaga para começar a contratar."
     },
     "description": "As vagas da unidade de negócio ativa, das mais recentes às mais antigas.",
     "newJob": "Nova vaga",
@@ -766,6 +773,12 @@
       "loadFailed": "Não foi possível carregar a vaga.",
       "description": "Um rascunho não fica visível para candidatos. Salve as alterações conforme avança.",
       "readOnlyNotDraft": "Só um rascunho pode ser editado; por isso esta vaga é somente leitura.",
+      "leave": {
+        "title": "Sair sem salvar?",
+        "description": "Esta vaga tem edições sem confirmação de salvamento. Se você sair desta página, elas podem ser perdidas.",
+        "stay": "Ficar nesta página",
+        "confirm": "Sair e perder as edições"
+      },
       "readOnlyNoPermission": "Sua função permite ver esta vaga, mas não alterá-la.",
       "save": "Salvar rascunho",
       "saving": "Salvando",
@@ -1284,7 +1297,8 @@
     },
     "empty": {
       "title": "Nenhum candidato ainda",
-      "description": "As pessoas que se candidatarem ou forem adicionadas às suas vagas vão aparecer aqui."
+      "description": "Os candidatos aparecem aqui quando as pessoas se candidatam a uma vaga.",
+      "descriptionManage": "Os candidatos aparecem aqui quando as pessoas se candidatam a uma vaga. Você também pode adicionar um manualmente."
     },
     "description": "Os candidatos da unidade de negócio ativa, com o consentimento e a data em que os dados serão anonimizados.",
     "addCandidate": "Adicionar candidato",
@@ -1631,7 +1645,8 @@
     "loadingCount": "Carregando…",
     "unavailable": "Indisponível",
     "retry": "Tentar novamente",
-    "noJobs": "Não há vagas abertas, encerradas ou preenchidas nesta unidade.",
+    "noJobs": "Nenhuma vaga tem quadro ainda. Uma vaga ganha o quadro quando é aberta.",
+    "noJobsTitle": "Nenhum quadro ainda",
     "job": "Vaga",
     "status": "Situação",
     "applications": "Candidaturas",
@@ -1754,7 +1769,9 @@
       "placeholder": "Nome ou e-mail",
       "tooShort": "Digite pelo menos 3 letras ou números para buscar.",
       "matched": "{{matched}} de {{total}}",
-      "noMatch": "Nenhuma candidatura corresponde"
+      "noMatch": "Nenhuma candidatura corresponde",
+      "unavailable": "A busca não está disponível com o seu acesso. Todos os cartões são exibidos.",
+      "unavailableFiltered": "A busca não está disponível com o seu acesso. São exibidos os cartões que atendem aos outros filtros."
     },
     "filters": {
       "column": "Coluna",
@@ -1856,7 +1873,8 @@
       "unsaved": "Já existe uma ficha sua enviada, mostrada abaixo. O que você digitou aqui é diferente e não foi salvo. Copie o que precisar antes de fechar."
     },
     "underAnHour": "há menos de 1 hora",
-    "authenticityWarning": "Alerta de autenticidade no currículo. Revise você mesmo."
+    "authenticityWarning": "Alerta de autenticidade no currículo. Revise você mesmo.",
+    "noJobsAction": "Ir para vagas"
   },
   "interviews": {
     "description": "Suas próximas entrevistas e seus scorecards.",
@@ -3207,6 +3225,12 @@
       "message": "O link está incompleto, expirou, já foi usado ou foi substituído por um mais recente.",
       "signIn": "Ir para o login",
       "requestNewLink": "Pedir um novo link de redefinição"
+    },
+    "missingLink": {
+      "invitationTitle": "Abra novamente o link do convite",
+      "resetTitle": "Abra novamente o link de redefinição",
+      "description": "Esta página não tem mais o seu link.",
+      "message": "Abra novamente o link no seu e-mail."
     }
   },
   "errors": {
@@ -3683,7 +3707,7 @@
     },
     "request": {
       "title": "Sua privacidade",
-      "description": "Informe o e-mail usado na sua candidatura. Enviaremos um link para você ver o aviso de privacidade e gerenciar os seus consentimentos.",
+      "description": "Informe o e-mail usado na sua candidatura. Se você for candidato desta organização com esse e-mail, enviaremos um link para você ver o aviso de privacidade e gerenciar os seus consentimentos. Uma candidatura que você ainda não confirmou não conta.",
       "emailHint": "O link funciona uma vez, por 24 horas.",
       "submit": "Enviar link por e-mail",
       "submitting": "Enviando…",
@@ -3979,6 +4003,7 @@
     "clear": "Limpar",
     "removeChip": "Remover filtro: {{name}}",
     "findingSource": "(de “{{source}}”)",
+    "chipNotUsed": "Este filtro não é usado, porque, além de números, contém apenas palavras sobre sexo ou idade.",
     "findingWords": "Palavras:",
     "unparsed": "Não usado como filtro:",
     "notes": {
@@ -4086,7 +4111,7 @@
       "otherCountry": "outro país",
       "save": "Salvar preferências",
       "saved": "Preferências salvas.",
-      "invalid": "Informe um valor e um código de moeda válidos.",
+      "invalid": "Informe um valor válido, sem separadores de milhar, e um código de moeda.",
       "failed": "Não foi possível salvar as preferências."
     }
   },
@@ -4103,7 +4128,7 @@
     "failed": "Não foi possível copiar. Selecione o link e copie.",
     "get": "Obter link de indicação",
     "getFailed": "Não foi possível criar o link de indicação. Tente novamente.",
-    "jobNotOpen": "Esta vaga não está mais aberta, então não há novo link de indicação.",
+    "jobNotOpen": "Esta vaga não está recebendo candidaturas, então não é possível criar um link de indicação.",
     "columns": {
       "job": "Vaga",
       "applications": "Candidaturas",
@@ -4447,6 +4472,10 @@
       "declinedAt": "Recusada em",
       "reason": "Motivo",
       "note": "Observação da pessoa candidata"
+    },
+    "deadline": {
+      "answerBy": "Resposta até",
+      "expired": "Expirada em"
     }
   },
   "screeningPage": {
@@ -4565,6 +4594,274 @@
     "declined": {
       "title": "Você recusou esta proposta",
       "at": "Recusada em"
+    }
+  },
+  "imports": {
+    "codes": {
+      "holder_line": "A linha {{line}} do arquivo já o usa.",
+      "file": {
+        "unreadable": "Não foi possível ler o arquivo. Salve-o de novo como CSV ou lista JSON e envie.",
+        "not_an_array": "O arquivo JSON precisa ser uma lista de objetos. Ajuste e envie de novo.",
+        "duplicate_member": "Um objeto do arquivo repete um nome de campo. Remova a repetição e envie de novo.",
+        "json_member_limit": "Um objeto do arquivo tem campos demais ou um nome de campo longo demais. Reduza e envie de novo.",
+        "no_header": "O arquivo não tem cabeçalho. Coloque os nomes das colunas na primeira linha e envie de novo.",
+        "too_many_rows": "O arquivo tem mais de 50.000 linhas. Divida-o e envie cada parte.",
+        "too_many_columns": "O arquivo tem mais de 200 colunas. Remova as desnecessárias e envie de novo.",
+        "cell_too_long": "Um valor do arquivo tem mais de 10.000 caracteres. Encurte-o e envie de novo.",
+        "nested_too_deep": "O JSON tem níveis demais. Simplifique a estrutura e envie de novo."
+      },
+      "permission_revoked": "A importação parou porque a permissão de quem a iniciou foi removida. Peça acesso a um administrador e envie de novo.",
+      "job_failed": "A importação parou por um problema no servidor. Envie o arquivo de novo; linhas já importadas são ignoradas.",
+      "mapping": {
+        "identity_key_required": "Mapeie ao menos um entre e-mail, telefone, documento fiscal ou URL do LinkedIn.",
+        "name_required": "Mapeie o nome completo, ou o nome ou sobrenome.",
+        "name_conflict": "Mapeie o nome completo ou nome e sobrenome, não os dois.",
+        "stage_without_job": "Uma etapa precisa de uma vaga. Mapeie também a coluna de vaga ou não importe a etapa.",
+        "tax_id_unsupported": "O país padrão não tem documento fiscal pessoal. Mapeie uma coluna de país, escolha outro país padrão ou não importe o documento.",
+        "unknown_job": "Uma vaga escolhida não está mais nesta unidade. Escolha outra.",
+        "unknown_stage": "Uma etapa escolhida não faz mais parte da vaga. Escolha outra.",
+        "stage_not_active": "Uma importação não pode colocar alguém em etapa de contratado ou reprovado. Escolha uma etapa ativa.",
+        "column_reused": "Uma coluna foi usada duas vezes. Escolha outra coluna para um dos campos.",
+        "unknown_column": "Uma coluna mapeada não existe no arquivo. Mapeie as colunas de novo."
+      },
+      "country_code": {
+        "unknown": "Código de país desconhecido. Use um código ISO de duas ou três letras, como BR ou US."
+      },
+      "locale": {
+        "unsupported": "Idioma não suportado. Use en-US ou pt-BR."
+      },
+      "row": {
+        "cell_count": "A linha tem um número de campos diferente do cabeçalho. Corrija a linha no arquivo.",
+        "preview_changed": "Os dados mudaram depois da prévia. Envie o arquivo de novo para ver o novo resultado."
+      },
+      "value": {
+        "array_not_supported": "Um valor é uma lista. Coloque um único valor no campo."
+      },
+      "candidate": {
+        "identity_required": "A linha não tem e-mail, telefone, documento ou LinkedIn válido. Adicione um.",
+        "key_held": "As chaves pertencem a mais de um candidato. Corrija a linha; candidatos nunca são unidos.",
+        "phone_match_unconfirmed": "Só o telefone coincide com um candidato. Confira quem é e adicione o e-mail ou outra chave à linha."
+      },
+      "email": {
+        "invalid": "O e-mail não é válido. Corrija."
+      },
+      "full_name": {
+        "invalid_length": "O nome deve ter de 1 a 200 caracteres.",
+        "control_characters": "O nome tem caracteres de controle ocultos. Digite-o de novo."
+      },
+      "phone": {
+        "invalid_format": "O telefone não é válido. Escreva-o com o código do país."
+      },
+      "linkedin_url": {
+        "invalid": "Use um endereço de perfil como https://www.linkedin.com/in/nome."
+      },
+      "tax_id": {
+        "unsupported_kind": "Este país não tem documento fiscal pessoal. Deixe o campo vazio.",
+        "invalid_format": "O documento fiscal está no formato errado. Corrija.",
+        "invalid_checksum": "Os dígitos verificadores do documento não conferem. Corrija.",
+        "invalid_value": "Este documento não é um número real. Corrija."
+      },
+      "last_activity_on": {
+        "invalid": "A data não segue o formato escolhido. Corrija a data ou o formato.",
+        "in_future": "A data da última atividade está no futuro. Corrija.",
+        "past_retention": "O prazo de retenção desta pessoa já passou, então ela não pode ser importada. Remova a linha."
+      },
+      "job": {
+        "unmapped_value": "Nenhuma vaga foi escolhida para este valor. Altere o mapeamento.",
+        "not_open": "A vaga não está aberta. Abra-a e confira a prévia de novo."
+      },
+      "stage": {
+        "unmapped_value": "Nenhuma etapa foi escolhida para este valor. Altere o mapeamento.",
+        "archived": "A etapa foi arquivada. Escolha outra.",
+        "not_active": "A etapa é de contratado ou reprovado. Escolha uma etapa ativa."
+      },
+      "full_name_differs": "O nome difere do salvo. O nome salvo é mantido.",
+      "email_differs": "O e-mail difere do salvo. O e-mail salvo é mantido.",
+      "phone_differs": "O telefone difere do salvo. O telefone salvo é mantido.",
+      "tax_id_differs": "O documento difere do salvo. O salvo é mantido.",
+      "linkedin_url_differs": "A URL do LinkedIn difere da salva. A salva é mantida.",
+      "country_code_differs": "O país difere do salvo. O salvo é mantido.",
+      "locale_differs": "O idioma difere do salvo. O salvo é mantido.",
+      "stage_differs": "A candidatura está em outra etapa. Ela não é movida."
+    },
+    "title": "Importar candidatos",
+    "description": "Veja o que o arquivo faria antes de gravar qualquer coisa.",
+    "loading": "Carregando a importação",
+    "loadFailed": "Não foi possível carregar esta importação. Tente de novo.",
+    "retry": "Tentar de novo",
+    "fileId": "ID do arquivo",
+    "inspecting": "Lendo o seu arquivo",
+    "validating": "Verificando cada linha",
+    "stepper": {
+      "label": "Etapas da importação",
+      "upload": "Envio",
+      "columns": "Mapear colunas",
+      "values": "Mapear valores",
+      "preview": "Prévia",
+      "import": "Importação"
+    },
+    "upload": {
+      "description": "Envie um arquivo CSV ou JSON. Nada é gravado até você confirmar.",
+      "drop": "Solte o arquivo aqui",
+      "limits": "CSV ou JSON, até 25 MiB e 50.000 linhas.",
+      "choose": "Escolher arquivo",
+      "progress": "Enviando: {{percent}}%",
+      "wrongType": "Escolha um arquivo .csv ou .json.",
+      "tooLarge": "O arquivo tem mais de 25 MiB. Divida-o em arquivos menores e envie um de cada vez.",
+      "limit": "Esta unidade já tem 10 importações em andamento. Conclua ou cancele uma e envie de novo.",
+      "tooMany": "Muitos envios em pouco tempo. Aguarde alguns minutos e envie de novo.",
+      "storageUnavailable": "O armazenamento de arquivos está indisponível. Nada foi salvo. Tente mais tarde.",
+      "outcomeUnknown": "A conexão caiu, então o arquivo pode ter sido recebido. Envie de novo; uma importação sem uso expira em 14 dias.",
+      "failed": "Não foi possível enviar o arquivo. Tente de novo."
+    },
+    "ended": {
+      "failed": "Não foi possível importar este arquivo",
+      "cancelled": "Esta importação foi cancelada",
+      "expired": "Esta importação expirou",
+      "description": "O arquivo foi excluído. Envie-o de novo para importar.",
+      "again": "Enviar outro arquivo"
+    },
+    "cancel": {
+      "action": "Cancelar importação",
+      "title": "Cancelar esta importação?",
+      "description": "O arquivo e a prévia são excluídos. Nenhum candidato foi alterado.",
+      "keep": "Manter a importação",
+      "confirm": "Cancelar e excluir",
+      "failed": "Não foi possível cancelar. Confira o status e tente de novo."
+    },
+    "parser": {
+      "title": "Como o arquivo é lido",
+      "format": "Formato",
+      "encoding": "Codificação do texto",
+      "delimiter": "Separador",
+      "comma": "Vírgula",
+      "semicolon": "Ponto e vírgula",
+      "tab": "Tabulação",
+      "pipe": "Barra vertical",
+      "readAgain": "Ler o arquivo de novo"
+    },
+    "mapping": {
+      "column": "Coluna",
+      "samples": "Exemplos de valores",
+      "target": "Importar como",
+      "targetOf": "Importar a coluna {{column}} como",
+      "ignore": "Não importar",
+      "suggested": "Sugerido",
+      "continue": "Continuar para os valores",
+      "preview": "Ver prévia",
+      "back": "Voltar às colunas",
+      "conflict": "Esta importação mudou nesse meio-tempo. Confira o status e mapeie de novo.",
+      "unknown": "A resposta se perdeu, então o mapeamento pode ter sido salvo. Confira o status antes de tentar de novo.",
+      "failed": "Não foi possível salvar o mapeamento. Tente de novo."
+    },
+    "defaults": {
+      "title": "Valores para linhas sem valor próprio",
+      "unit": "Padrão da unidade de negócio",
+      "country": "País padrão",
+      "locale": "Idioma padrão",
+      "dateFormat": "Formato de data no arquivo",
+      "locales": {
+        "en-US": "Inglês (Estados Unidos)",
+        "pt-BR": "Português (Brasil)"
+      }
+    },
+    "targets": {
+      "full_name": "Nome completo",
+      "first_name": "Nome",
+      "last_name": "Sobrenome",
+      "email": "E-mail",
+      "phone": "Telefone",
+      "linkedin_url": "URL do LinkedIn",
+      "tax_id": "Documento fiscal",
+      "country_code": "País",
+      "locale": "Idioma",
+      "last_activity_on": "Data da última atividade",
+      "job": "Vaga",
+      "stage": "Etapa"
+    },
+    "keys": {
+      "email": "E-mail",
+      "phone": "Telefone",
+      "tax_id": "Documento fiscal",
+      "linkedin_url": "URL do LinkedIn"
+    },
+    "values": {
+      "loading": "Carregando os valores do arquivo",
+      "loadFailed": "Não foi possível carregar os valores. Tente de novo.",
+      "truncated": "Só os 500 valores mais frequentes aparecem. Linhas com outros valores são recusadas; divida o arquivo se precisar delas.",
+      "jobValue": "Vaga no arquivo",
+      "rows": "Linhas",
+      "job": "Vaga na Veytor",
+      "jobOf": "Vaga para {{value}}",
+      "unset": "Não escolhida (linhas recusadas)",
+      "without": "Importar sem candidatura",
+      "notOpen": "não está aberta",
+      "stagesOf": "Etapas de",
+      "stageValue": "Etapa no arquivo",
+      "stage": "Etapa na Veytor",
+      "stageOf": "Etapa para {{value}}"
+    },
+    "tiles": {
+      "create": "Novos candidatos",
+      "merge": "Mesclados",
+      "applications": "Novas candidaturas",
+      "keys": "Chaves de contato adicionadas",
+      "skip": "Ignorados",
+      "error": "Recusados",
+      "noticeEmail": "Avisos de privacidade por e-mail",
+      "noticePhone": "Avisos de privacidade por telefone",
+      "noticeNone": "Avisos de privacidade sem canal",
+      "keyChange": "Avisos de mudança de contato"
+    },
+    "tileHints": {
+      "create": "Pessoas que o arquivo adiciona",
+      "merge": "Linhas unidas a um candidato existente",
+      "applications": "Candidaturas incluídas em vagas",
+      "keys": "Contatos e documentos incluídos",
+      "skip": "Linhas ignoradas, nada a corrigir",
+      "error": "Linhas a corrigir no arquivo",
+      "noticeEmail": "Candidatos avisados por e-mail",
+      "noticePhone": "Candidatos avisados por telefone",
+      "noticeNone": "Sem e-mail ou telefone para avisar",
+      "keyChange": "Linhas unidas que incluem e-mail ou telefone"
+    },
+    "preview": {
+      "filter": "Linhas por ação",
+      "tabs": {
+        "all": "Todas",
+        "create": "Novas",
+        "merge": "Mescladas",
+        "skip": "Ignoradas",
+        "error": "Recusadas"
+      },
+      "actions": {
+        "create": "Novo",
+        "merge": "Mesclar",
+        "skip": "Ignorar",
+        "error": "Recusada"
+      },
+      "warningsOnly": "Só linhas com avisos",
+      "editMapping": "Alterar mapeamento",
+      "download": "Baixar CSV de erros",
+      "downloadFailed": "Não foi possível baixar o CSV de erros. Tente de novo.",
+      "loading": "Carregando as linhas",
+      "loadFailed": "Não foi possível carregar as linhas. Tente de novo.",
+      "empty": "Nenhuma linha corresponde a este filtro.",
+      "table": "Linhas da prévia",
+      "columns": {
+        "line": "Linha",
+        "name": "Nome",
+        "keys": "Chaves de contato",
+        "action": "Ação",
+        "matched": "Encontrado por",
+        "reasons": "Motivos e avisos"
+      },
+      "openCandidate": "Abrir candidato",
+      "holderLine": "Linha {{line}} deste arquivo"
+    },
+    "skip": {
+      "already_imported": "Já importada. Nada a fazer.",
+      "no_change": "O candidato já tem tudo desta linha. Nada a fazer."
     }
   }
 }
