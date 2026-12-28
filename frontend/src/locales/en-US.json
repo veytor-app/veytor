@@ -1021,7 +1021,8 @@
         "csrf": "The page could not send your application. Reload it and try again.",
         "unavailable": "Your application was not sent. Try again in a few minutes.",
         "offline": "You are offline, so your application was not sent. Send it again when you are back online.",
-        "unknownOutcome": "We do not know whether your application was sent. Check for the confirmation message before you send it again."
+        "unknownOutcome": "We do not know whether your application was sent. Check for the confirmation message before you send it again.",
+        "consentRequired": "Tick this consent to join the talent pool."
       },
       "receipt": {
         "emailTitle": "Check your email",
@@ -1288,6 +1289,30 @@
         "saving": "Saving",
         "failed": "This setting was not saved.",
         "unconfirmed": "We could not confirm whether this setting was saved. Reload the page to check it."
+      }
+    },
+    "poolForm": {
+      "back": "Back to the careers site",
+      "title": "Join our talent pool",
+      "intro": "Leave your details and resume, and this organization can consider you for future roles.",
+      "purposes": {
+        "talent_pool": "Keep me in the talent pool for future roles",
+        "ai_scoring": "AI-assisted evaluation of my profile"
+      },
+      "consentHint": "The talent pool consent is required. AI-assisted evaluation is optional.",
+      "submit": "Join the talent pool",
+      "receipt": {
+        "emailTitle": "Check your email",
+        "email": "A confirmation link is on its way. You join the talent pool only after you confirm.",
+        "emailFallback": "If no email arrives within an hour, send the form again after 24 hours, or ask the organization."
+      },
+      "errors": {
+        "rateLimited": "Too many submissions from this connection. Try again later.",
+        "closed": "This talent pool no longer accepts submissions.",
+        "csrf": "The page could not send your details. Reload it and try again.",
+        "unavailable": "Your details were not sent. Try again in a few minutes.",
+        "offline": "You are offline, so your details were not sent. Send them again when you are back online.",
+        "unknownOutcome": "We do not know whether your details were sent. Check for the confirmation message before you send them again."
       }
     }
   },

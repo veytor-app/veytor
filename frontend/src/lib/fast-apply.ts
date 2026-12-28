@@ -156,6 +156,7 @@ export type ApplyErrorKey =
   | "resumeType"
   | "resumeSize"
   | "answer"
+  | "consentRequired"
   | "formChanged"
   | "noticeChanged"
   | "rateLimited"

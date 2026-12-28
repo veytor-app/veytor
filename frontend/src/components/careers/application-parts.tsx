@@ -81,12 +81,15 @@ export function PhoneField({
   required,
   fields,
   error,
+  countryPlaceholder,
   onPhone,
   onCountry,
 }: {
   required: boolean;
   fields: ApplyFields;
   error?: ApplyErrorKey;
+  /** What the empty country choice says. A form without a job has no job's country. */
+  countryPlaceholder?: string;
   onPhone: (value: string) => void;
   onCountry: (value: string) => void;
 }) {
@@ -107,7 +110,7 @@ export function PhoneField({
           value={fields.phoneCountry}
           onChange={(event) => onCountry(event.currentTarget.value)}
         >
-          <option value="">{t("jobs.fastApply.jobCountry")}</option>
+          <option value="">{countryPlaceholder ?? t("jobs.fastApply.jobCountry")}</option>
           {countries.data?.map(({ code }) => (
             <option key={code} value={code}>
               {countryName(code) ?? code}
