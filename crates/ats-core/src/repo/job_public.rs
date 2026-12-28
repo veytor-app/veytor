@@ -38,6 +38,20 @@ macro_rules! summary_columns {
     };
 }
 
+/// The criteria of the job, in order, with the public members only.
+macro_rules! requirements_column {
+    () => {
+        "ARRAY(SELECT jsonb_build_object(
+           'name', criterion -> 'name',
+           'description', coalesce(criterion -> 'description', '\"\"'::jsonb),
+           'must_have', coalesce(criterion -> 'must_have', 'false'::jsonb)
+       )
+       FROM jsonb_array_elements(j.requirements_json -> 'criteria')
+           WITH ORDINALITY AS requirements(criterion, position)
+       ORDER BY position) AS requirements"
+    };
+}
+
 const LIST_OPEN: &str = concat!(
     "SELECT ",
     summary_columns!(),
@@ -59,7 +73,10 @@ LIMIT $4"
 const FEED: &str = concat!(
     "SELECT ",
     summary_columns!(),
-    ", j.description, o.slug AS organization_slug
+    ", j.description, o.slug AS organization_slug,
+       ",
+    requirements_column!(),
+    "
 FROM jobs j
 JOIN business_units b ON b.organization_id = j.organization_id AND b.id = j.business_unit_id
 JOIN organizations o ON o.id = j.organization_id
@@ -88,15 +105,9 @@ const GET_OPEN: &str = concat!(
           FROM career_site_revisions r
          WHERE r.organization_id = j.organization_id
            AND r.business_unit_id = j.business_unit_id AND r.status = 'published'
-       ) AS logo_url,
-       ARRAY(SELECT jsonb_build_object(
-           'name', criterion -> 'name',
-           'description', coalesce(criterion -> 'description', '\"\"'::jsonb),
-           'must_have', coalesce(criterion -> 'must_have', 'false'::jsonb)
-       )
-       FROM jsonb_array_elements(j.requirements_json -> 'criteria')
-           WITH ORDINALITY AS requirements(criterion, position)
-       ORDER BY position) AS requirements
+       ) AS logo_url, ",
+    requirements_column!(),
+    "
 FROM jobs j
 JOIN business_units b ON b.organization_id = j.organization_id AND b.id = j.business_unit_id
 JOIN organizations o ON o.id = j.organization_id
@@ -267,6 +278,11 @@ fn unknown(column: &'static str) -> DbError {
     DbError::Query(Box::new(UnknownValue(column)))
 }
 
+fn read_requirements(row: &PgRow) -> Result<Vec<PublicRequirementRow>, DbError> {
+    let requirements: Vec<sqlx::types::Json<PublicRequirementRow>> = row.try_get("requirements")?;
+    Ok(requirements.into_iter().map(|item| item.0).collect())
+}
+
 fn read_summary(row: &PgRow) -> Result<PublicSummaryRow, DbError> {
     let text = |column: &'static str| -> Result<String, DbError> { Ok(row.try_get(column)?) };
     let min: Option<i64> = row.try_get("salary_min_cents")?;
@@ -331,6 +347,7 @@ pub struct FeedRow {
     pub summary: PublicSummaryRow,
     pub organization_slug: String,
     pub description: String,
+    pub requirements: Vec<PublicRequirementRow>,
 }
 
 /// Up to `limit` open jobs of the transaction's organization, or of the unit with the career
@@ -353,6 +370,7 @@ pub async fn feed(
                 summary: read_summary(row)?,
                 organization_slug: row.try_get("organization_slug")?,
                 description: row.try_get("description")?,
+                requirements: read_requirements(row)?,
             })
         })
         .collect()
@@ -402,12 +420,11 @@ pub async fn get_open(tx: &mut PublicReadTx, id: JobId) -> Result<Option<PublicJ
     let Some(row) = row else {
         return Ok(None);
     };
-    let requirements: Vec<sqlx::types::Json<PublicRequirementRow>> = row.try_get("requirements")?;
     Ok(Some(PublicJobRow {
         organization_slug: row.try_get("organization_slug")?,
         logo_url: row.try_get("logo_url")?,
         summary: read_summary(&row)?,
         description: row.try_get("description")?,
-        requirements: requirements.into_iter().map(|item| item.0).collect(),
+        requirements: read_requirements(&row)?,
     }))
 }
