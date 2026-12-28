@@ -22,10 +22,25 @@ import { PORTAL_ME_QUERY_KEY } from "@/lib/portal";
 import { MONO_CLASSES, useFormatDateTime } from "./portal-format";
 import { PortalRow } from "./portal-section";
 
+type Failure = "jobClosed" | "cap" | "gone" | "noticeChanged" | "talentPoolClosed" | "talentPoolCap" | "talentPoolGone";
+
 type Result = { id: string; title: string } & (
-  | { confirmation: ApplicationConfirmation }
-  | { failure: "jobClosed" | "cap" | "gone" | "noticeChanged" | "talentPoolCap" }
+  | { confirmation: ApplicationConfirmation; talentPool: boolean }
+  | { failure: Failure }
 );
+
+/** Why a refused submission is over, or `undefined` when it still waits. */
+export function settledFailure(error: unknown, talentPool: boolean): Failure | undefined {
+  // A 404: the submission waited more than 48 hours and is gone.
+  if (isApiError(error) && error.status === 404) return talentPool ? "talentPoolGone" : "gone";
+  // A talent pool request is deleted when its consent notice changed.
+  if (talentPool && isApiError(error) && error.type === "urn:talvoro:problem:notice-changed") return "noticeChanged";
+  // A closed job or an archived unit deleted the submission; a full application never takes it.
+  const failure = confirmationFailure(error);
+  if (failure === "jobClosed") return talentPool ? "talentPoolClosed" : failure;
+  if (failure === "cap") return talentPool ? "talentPoolCap" : failure;
+  return undefined;
+}
 
 /**
  * The unconfirmed submissions of the session's email, the linked one first, each confirmed on its
@@ -86,6 +101,7 @@ export function ApplicationsToConfirm({
           {"confirmation" in result ? (
             <ConfirmationOutcome
               confirmation={result.confirmation}
+              talentPool={result.talentPool}
               organizationName={organizationName ?? t("jobs.fastApply.toConfirm.theOrganization")}
             />
           ) : (
@@ -140,19 +156,11 @@ function Submission({
   const confirm = useMutation({
     gcTime: 0,
     mutationFn: () => write(() => confirmSubmission(id)),
-    onSuccess: (confirmation) => onSettled({ id, title, confirmation }),
+    onSuccess: (confirmation) => onSettled({ id, title, confirmation, talentPool: !job }),
     onError: (error) => {
       if (isNotSent(error)) return;
-      // A 404: the submission waited more than 48 hours and is gone.
-      const failure = isApiError(error) && error.status === 404 ? "gone" : confirmationFailure(error);
-      // A talent pool request is deleted when its consent notice changed, and has its own cap.
-      if (!job && isApiError(error) && error.type === "urn:talvoro:problem:notice-changed") {
-        onSettled({ id, title, failure: "noticeChanged" });
-        return;
-      }
-      // A closed job deleted the submission; a full application never takes it.
-      const final = failure === "jobClosed" || failure === "cap" || failure === "gone";
-      onSettled(final ? { id, title, failure: failure === "cap" && !job ? "talentPoolCap" : failure } : undefined);
+      const failure = settledFailure(error, !job);
+      onSettled(failure ? { id, title, failure } : undefined);
     },
   });
 

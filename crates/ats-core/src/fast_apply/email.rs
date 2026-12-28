@@ -1,6 +1,7 @@
 //! The confirmation email of a Fast Apply submission (career-site-and-fast-apply §7.6): one
 //! message for every case, holding the job (none for the talent pool), the unit, this
-//! submission's reference, the purposes ticked on it, and one link. It holds no other submitted value and nothing from a record.
+//! submission's reference, the purposes ticked on it, and one link. It holds no other submitted value
+//! and nothing from a record.
 
 use jiff::Timestamp;
 
