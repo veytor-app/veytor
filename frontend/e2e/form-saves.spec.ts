@@ -5,7 +5,7 @@
  * colleague is a second signed-in session. A lost answer is one the server stored and the browser
  * never got. Runs in every project: `en-US` and `pt-BR`, Light and Dark.
  */
-import type { Page, TestInfo } from "@playwright/test";
+import type { Page, Route, TestInfo } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
 import { type AppDriver, expect, test } from "./support/app-test";
@@ -476,5 +476,102 @@ test("a lost answer to a webhook edit is not reported as a failure", async ({ ap
     } finally {
       await colleague.write("delete", `/v1/webhook-endpoints/${id}`);
     }
+  });
+});
+
+test("a job action whose answer is lost is unconfirmed, never failed, and offline it sends nothing", async ({
+  app,
+  page,
+}, testInfo) => {
+  test.setTimeout(120_000);
+  await withColleague(app, async (colleague) => {
+    const unit = await colleague.createUnit(unique("Actions"));
+    const member = (role: "recruiter" | "hiring_manager") =>
+      colleague.createUser(`actions-${role}`, "member", [{ business_unit_id: unit, role }]);
+    const recruiter = await member("recruiter");
+    const manager = await member("hiring_manager");
+    const jobs = `v1/business-units/${unit}/jobs`;
+    const { id } = await colleague.write<Schema["JobBody"]>("post", `/${jobs}`, {
+      title: unique("Lost action"),
+      contract_type: "clt",
+      location_city: "Campinas",
+      location_subdivision_code: "BR-SP",
+      description: "Build reliable software for the recruiting team.",
+      requirements_json: { criteria: [{ name: "Software development", weight: 100 }] },
+    } satisfies Schema["CreateJob"]);
+    const url = apiUrl(app, `${jobs}/${id}`);
+    const origin = app.monitor.appOrigin;
+    const status = page.getByTestId("job-status");
+    const error = page.getByTestId("job-workflow-error");
+    const unconfirmed = app.t("jobs.workflow.unconfirmed");
+    const resubmit = () => colleague.write("post", `/${jobs}/${id}/submit`);
+    await signInAs(page, origin, recruiter);
+    app.signedIn();
+    await app.open(`/jobs/${id}`);
+
+    const submits = sentBodies(page, `${url}/submit`, "POST");
+    await actOffline(page, () => page.getByTestId("job-submit").click(), error, app.t("errors.notSent"));
+    await expect(page.getByTestId("job-submit")).toBeEnabled();
+    expect(submits).toHaveLength(0);
+
+    app.monitor.expectErrorResponse({ url: `${url}/submit`, status: 503 });
+    await page.route(
+      `${url}/submit`,
+      (route) =>
+        route.fulfill({
+          status: 503,
+          contentType: "application/problem+json",
+          json: { type: "urn:talvoro:problem:service-unavailable", title: "Service unavailable", status: 503 },
+        }),
+      { times: 1 },
+    );
+    await page.getByTestId("job-submit").click();
+    await expect(error).toHaveText(app.t("jobs.workflow.failed"));
+
+    await loseNextAnswer(app, `${url}/submit`);
+    await page.getByTestId("job-submit").click();
+    await expect(error).toHaveText(unconfirmed);
+    await expect(status).toHaveText(app.t("jobs.statuses.pending_approval"));
+    await screenshot(page, testInfo, "job-submit-unconfirmed");
+
+    await signInAs(page, origin, manager);
+    await app.open(`/jobs/${id}`);
+    const dialog = page.getByTestId("job-reject-dialog");
+    const comment = page.getByTestId("job-reject-comment");
+    const reject = async () => {
+      await page.getByTestId("job-reject").click();
+      await comment.fill("Describe the team.");
+      await loseNextAnswer(app, `${url}/reject`);
+      await page.getByTestId("job-reject-confirm").click();
+    };
+    await reject();
+    await expect(dialog).toBeHidden();
+    await expect(error).toHaveText(unconfirmed);
+    await expect(status).toHaveText(app.t("jobs.statuses.draft"));
+
+    await resubmit();
+    await app.open(`/jobs/${id}`);
+    app.monitor.expectFailedRequest(url);
+    const dropReads = (route: Route) => route.abort();
+    await page.route(url, dropReads);
+    await reject();
+    await expect(dialog.getByRole("alert")).toHaveText(unconfirmed);
+    await expect(comment).toHaveValue("Describe the team.");
+    await screenshot(page, testInfo, "job-reject-unconfirmed");
+    await page.unroute(url, dropReads);
+
+    await resubmit();
+    await app.open(`/jobs/${id}`);
+    await loseNextAnswer(app, `${url}/approve`);
+    await page.getByTestId("job-approve").click();
+    await expect(error).toHaveText(unconfirmed);
+    await expect(status).toHaveText(app.t("jobs.statuses.open"));
+
+    await signInAs(page, origin, recruiter);
+    await app.open(`/jobs/${id}`);
+    await loseNextAnswer(app, `${url}/unpublish`);
+    await page.getByTestId("job-unpublish").click();
+    await expect(error).toHaveText(unconfirmed);
+    await expect(status).toHaveText(app.t("jobs.statuses.draft"));
   });
 });

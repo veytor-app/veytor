@@ -1,7 +1,7 @@
 {
   "common": {
     "appName": "Veytor",
-    "description": "Open-source, consent-first AI recruiting built for global engineering and people teams.",
+    "description": "The open-source hiring platform that shows its reasoning and respects consent.",
     "titleTemplate": "{{page}} · Veytor",
     "countries": {
       "AD": "Andorra",
@@ -253,11 +253,14 @@
       "ZA": "South Africa",
       "ZM": "Zambia",
       "ZW": "Zimbabwe"
-    }
+    },
+    "tagline": "Find the right people. Know why."
   },
   "nav": {
     "groups": {
-      "workspace": "Workspace"
+      "workspace": "Workspace",
+      "hiring": "Hiring",
+      "people": "People"
     },
     "overview": "Overview",
     "jobs": "Jobs",
@@ -265,8 +268,6 @@
     "talentPool": "Talent pool",
     "pipeline": "Pipeline",
     "interviews": "Interviews",
-    "inbox": "Inbox",
-    "documents": "Documents",
     "settings": "Settings",
     "settingsTeam": "Team",
     "settingsRoles": "Roles",
@@ -290,11 +291,14 @@
     "breadcrumbLabel": "Breadcrumb",
     "commandPalette": {
       "trigger": "Search",
-      "title": "Go to a page",
-      "description": "Type a page name, then press Enter to open it.",
-      "placeholder": "Search pages…",
-      "empty": "No page matches your search.",
-      "resultsLabel": "Pages"
+      "title": "Go to a page or a job",
+      "description": "Type the name of a page or of an open job, then press Enter to open it.",
+      "placeholder": "Search pages and open jobs…",
+      "empty": "Nothing matches your search.",
+      "loading": "Reading the open jobs…",
+      "failed": "No page matches, and the open jobs could not be read.",
+      "resultsLabel": "Pages and open jobs",
+      "openJobs": "Open jobs"
     },
     "userMenu": {
       "trigger": "Account: {{name}}",
@@ -313,7 +317,9 @@
   "overview": {
     "empty": {
       "title": "Welcome to Veytor",
-      "description": "Your hiring workspace is ready. Jobs, candidates, and interviews will show up here."
+      "description": "Use the menu to open the pages you have access to.",
+      "jobsDescription": "Start with a job. Create it on the Jobs page, then open it to receive applications.",
+      "openJobs": "Open Jobs"
     },
     "unit": {
       "title": "Active business unit",
@@ -325,6 +331,38 @@
       "externalClient": "External client",
       "none": "You are not a member of any business unit yet. Ask an owner or admin to add you to one.",
       "open": "Open unit"
+    },
+    "greeting": {
+      "morning": "Good morning,",
+      "afternoon": "Good afternoon,",
+      "evening": "Good evening,"
+    },
+    "flow": {
+      "title": "Where everyone is right now",
+      "description": "Applications in each stage, across your open jobs.",
+      "capped": "Applications in each stage, across your {{count}} newest open jobs.",
+      "loading": "Loading applications",
+      "failed": "Could not load the applications.",
+      "other": "Other stages",
+      "none": "No applications yet. They show here as soon as people apply."
+    },
+    "jobs": {
+      "title": "Open jobs",
+      "all": "All jobs",
+      "filled": "{{filled}} of {{total}} filled",
+      "applications": "Applications"
+    },
+    "retry": "Try again",
+    "attention": {
+      "title": "Needs you",
+      "none": "Nothing is waiting for you.",
+      "loading": "Checking what needs you",
+      "failed": "Could not check everything that may be waiting for you.",
+      "scorecards": "Scorecards to fill in",
+      "offers": "Offers to approve",
+      "jobs": "Jobs to approve",
+      "privacyOverdue": "Overdue privacy requests",
+      "privacy": "Open privacy requests"
     }
   },
   "jobs": {
@@ -582,6 +620,7 @@
       "selfApprovalForbidden": "Only an organization owner can approve their own submission.",
       "conflict": "This job changed. Review the latest job details before trying again.",
       "failed": "The job could not be updated. Try again.",
+      "unconfirmed": "We could not confirm that the change was saved. Reload the page and check the status before you try again.",
       "rejectTitle": "Reject this submission?",
       "rejectHint": "Explain what needs to change. Your comment appears in the approval history.",
       "comment": "Rejection comment",
@@ -965,7 +1004,7 @@
         "emailTitle": "Check your email",
         "phoneTitle": "Check your phone",
         "email": "A confirmation link is on its way. Confirm the application whose reference matches this one.",
-        "emailFallback": "If no email arrives within an hour, open the link of a confirmation email this organization sent you earlier, or sign in to its privacy portal with an email link: either lists every application made under your email in the last 48 hours, this one included. Otherwise apply again after 24 hours, or ask the organization.",
+        "emailFallback": "If no email arrives within an hour, open the link of a confirmation email this organization sent you earlier: it lists every application made under your email in the last 48 hours, this one included. If this organization already has a confirmed application from you, you can also sign in to its privacy portal with an email link. Otherwise apply again after 24 hours, or ask the organization.",
         "phone": "A code is on its way by text message. Enter it here. A code that does not arrive can be requested again later, or asked of the organization.",
         "reference": "Your reference"
       },
@@ -1009,7 +1048,7 @@
         "confirming": "Confirming…",
         "failed": "That did not work. Try again in a few minutes.",
         "invalidTitle": "This link cannot be used",
-        "invalid": "A confirmation link works once and for a limited time. Open the link of another confirmation email, or sign in to the privacy portal with an email link.",
+        "invalid": "A confirmation link works once and for a limited time. If you already confirmed your application, you do not need to do anything. If not, open the link of another confirmation email, or apply again. The privacy portal helps only if this organization already has a confirmed application from you.",
         "toPortal": "Go to the privacy portal",
         "signOut": "Sign out",
         "signOutFailed": "You could not be signed out. Try again.",
@@ -1230,6 +1269,16 @@
     }
   },
   "candidates": {
+    "reviewWaiting": {
+      "notice_one": "{{count}} candidate has a resume waiting for review.",
+      "notice_other": "{{count}} candidates have a resume waiting for review.",
+      "showOnly_one": "Show only this one",
+      "showOnly_other": "Show only these",
+      "showAll": "Show all candidates",
+      "mark_one": "Resume waiting for review",
+      "mark_other": "Resume waiting for review ({{count}})",
+      "none": "No resume is waiting for review."
+    },
     "empty": {
       "title": "No candidates yet",
       "description": "People who apply or are added to your jobs will be listed here."
@@ -1570,7 +1619,6 @@
       "title": "The pipeline board is coming",
       "description": "A board to move candidates through hiring stages is coming to this page."
     },
-    "boardDescription": "Move applications through the stages for this job.",
     "allJobs": "All pipelines",
     "loading": "Loading pipeline…",
     "live": {
@@ -1818,18 +1866,6 @@
       "submitted": "Submitted"
     }
   },
-  "inbox": {
-    "empty": {
-      "title": "Your inbox is empty",
-      "description": "Messages with candidates and your team will show up here."
-    }
-  },
-  "documents": {
-    "empty": {
-      "title": "No documents yet",
-      "description": "Offer letters, contracts, and other hiring files will be listed here."
-    }
-  },
   "settings": {
     "navLabel": "Settings sections",
     "team": {
@@ -2039,6 +2075,10 @@
         },
         "scorecards": {
           "read_all": "View all scorecards"
+        },
+        "scheduling": {
+          "read": "View interview scheduling",
+          "manage": "Manage interviewer pools"
         },
         "referrals": {
           "create": "Create referral links"
@@ -3246,7 +3286,7 @@
       "submit": "Email me a link",
       "submitting": "Sending…",
       "sentTitle": "Check your email",
-      "sentDescription": "If this organization holds an application with that email, we sent it a link to its privacy portal. The link works once, for 24 hours.",
+      "sentDescription": "If this organization has you as a candidate with that email, we sent it a link to its privacy portal. The link works once, for 24 hours. An application you have not confirmed yet does not count: use the link in its confirmation email, or apply again.",
       "invalidLinkTitle": "This link does not work",
       "invalidLinkDescription": "The link is incomplete, has expired, or was already used. Ask for a new one below.",
       "offline": "You are offline, so nothing was sent. Try again when you are back online.",
@@ -4004,6 +4044,45 @@
       "declinedAt": "Declined on",
       "reason": "Reason",
       "note": "Candidate's note"
+    }
+  },
+  "screeningPage": {
+    "title": "Your screening",
+    "loading": "Opening your screening…",
+    "loadFailed": "We could not load this page.",
+    "retry": "Try again",
+    "invalid": {
+      "title": "This link cannot be used",
+      "body": "Open the link in the latest message again, or contact the organization."
+    },
+    "heading": "Screening with {{organization}}",
+    "open": "The screening happens in your WhatsApp chat. There is nothing to fill in here.",
+    "ended": "This screening has ended. There is nothing to fill in here.",
+    "choice": {
+      "title": "What is recorded",
+      "granted": "You allowed AI to transcribe and score your answers.",
+      "declined": "You chose that only people review your answers.",
+      "unverified": "Only people review your answers, because your number is not verified for AI review.",
+      "pending": "No choice is recorded yet. In the chat, tap button 1 or 2 under the message that asks for your choice.",
+      "none": "No choice was recorded.",
+      "peopleReview": "In this version, people review the answers. AI does not transcribe or score them."
+    },
+    "stop": {
+      "title": "How to stop",
+      "body": "To stop these messages, reply STOP in the chat."
+    },
+    "withdraw": {
+      "title": "How to withdraw the AI consents",
+      "portal": "Sign in to the privacy portal with an email link.",
+      "link": "Open the privacy portal",
+      "noEmail": "If {{organization}} has no email address of yours, ask it to withdraw them.",
+      "contact": "Privacy contact:"
+    },
+    "notices": {
+      "title": "Privacy notices",
+      "privacy": "Privacy notice",
+      "ai_scoring": "AI evaluation consent",
+      "interview_recording": "Interview recording consent"
     }
   },
   "offerPage": {

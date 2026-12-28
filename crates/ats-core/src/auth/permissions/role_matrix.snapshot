@@ -35,3 +35,5 @@ screening.manage | business_unit | owner, admin | - | -
 career_site.manage | business_unit | owner, admin | recruiter | -
 analytics.read | business_unit | owner, admin | recruiter, hiring_manager | admin, recruiter, hiring_manager
 referrals.create | business_unit | owner, admin | recruiter, hiring_manager, interviewer | -
+scheduling.read | business_unit | owner, admin | recruiter, hiring_manager | admin, recruiter, hiring_manager
+scheduling.manage | business_unit | owner, admin | recruiter, hiring_manager | admin, recruiter, hiring_manager

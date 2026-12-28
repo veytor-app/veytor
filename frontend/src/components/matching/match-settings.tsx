@@ -173,9 +173,9 @@ export function MatchSettingsPanel({
     <section
       aria-labelledby="match-settings-title"
       data-testid="match-settings"
-      className="bg-card flex flex-col gap-4 self-start rounded-md border p-4"
+      className="bg-card flex flex-col gap-4 self-start shadow-card rounded-xl border p-5"
     >
-      <h2 id="match-settings-title" className="font-display text-base font-semibold tracking-tight">
+      <h2 id="match-settings-title" className="font-display text-xl font-bold tracking-tight">
         {t("jobs.matching.settings.title")}
       </h2>
       {canManage ? null : (
@@ -187,7 +187,7 @@ export function MatchSettingsPanel({
         <div key={key} className="flex flex-col gap-1">
           <div className="flex items-baseline justify-between gap-2">
             <Label htmlFor={`match-weight-${key}`}>{t(`jobs.matching.components.${key}`)}</Label>
-            <output className="font-mono text-xs tabular-nums" data-testid={`match-weight-${key}-value`}>
+            <output className="text-xs tabular-nums" data-testid={`match-weight-${key}-value`}>
               {weights[key]}
             </output>
           </div>
@@ -208,7 +208,7 @@ export function MatchSettingsPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm" role="status">
           {t("jobs.matching.settings.total")}{" "}
-          <span className="font-mono text-xs tabular-nums" data-testid="match-weight-total">
+          <span className="text-xs tabular-nums" data-testid="match-weight-total">
             {total}
           </span>
         </p>
@@ -252,7 +252,7 @@ export function MatchSettingsPanel({
           disabled={!canManage || save.isPending}
           aria-invalid={!windowValid}
           onChange={(event) => setRecency(event.target.value)}
-          className="font-mono tabular-nums"
+          className="tabular-nums"
           data-testid="match-recency"
         />
         {windowValid ? null : (
@@ -292,13 +292,13 @@ export function MatchSettingsPanel({
             {WEIGHT_KEYS.map((key) => (
               <Fragment key={key}>
                 <dt>{t(`jobs.matching.components.${key}`)}</dt>
-                <dd className="text-right font-mono tabular-nums" data-testid={`match-moved-${key}`}>
+                <dd className="text-right tabular-nums" data-testid={`match-moved-${key}`}>
                   {stored.weights[key]}
                 </dd>
               </Fragment>
             ))}
             <dt>{t("jobs.matching.settings.recency")}</dt>
-            <dd className="text-right font-mono tabular-nums" data-testid="match-moved-recency">
+            <dd className="text-right tabular-nums" data-testid="match-moved-recency">
               {stored.recency_window_months}
             </dd>
             <dt>{t("jobs.matching.settings.seniority")}</dt>
@@ -374,7 +374,7 @@ export function MatchSettingsPanel({
               {stored.seniority_levels.map((entry) => (
                 <tr key={entry.level} className="border-b last:border-0">
                   <td className="py-1">{t(`jobs.matching.levels.${entry.level}`)}</td>
-                  <td className="py-1 text-right font-mono tabular-nums">{entry.min_years}</td>
+                  <td className="py-1 text-right tabular-nums">{entry.min_years}</td>
                 </tr>
               ))}
             </tbody>

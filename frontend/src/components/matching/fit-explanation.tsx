@@ -63,7 +63,7 @@ export function FitExplanation({
           {t(`jobs.matching.explanation.${status}`)}
         </p>
       ) : (
-        <div className="bg-card space-y-3 rounded-md border p-3">
+        <div className="bg-card space-y-3 shadow-card rounded-xl border p-3">
           {items.length === 0 ? (
             <p className="text-muted-foreground text-sm" data-testid="fit-explanation-empty">
               {t("jobs.matching.explanation.empty")}
@@ -105,7 +105,7 @@ export function FitExplanation({
                           <Button
                             size="sm"
                             variant="outline"
-                            className="h-7 gap-1 font-mono text-xs tabular-nums"
+                            className="h-7 gap-1 text-xs tabular-nums"
                             aria-label={t("jobs.matching.explanation.cite", {
                               page: span.page,
                               criterion: name ?? "",
@@ -123,7 +123,7 @@ export function FitExplanation({
                           </Button>
                         ) : span && parseId !== null ? (
                           <p
-                            className="text-muted-foreground font-mono text-xs tabular-nums"
+                            className="text-muted-foreground text-xs tabular-nums"
                             data-testid={`fit-explanation-page-${key}`}
                           >
                             {t("candidates.resume.viewer.page", { page: span.page })}

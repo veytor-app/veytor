@@ -49,6 +49,12 @@ impl From<Uuid> for StageAutomationRunId {
 }
 
 typed_ids! {
+    /// A user's connection to a calendar provider.
+    CalendarConnectionId;
+    /// A pool of interviewers of one business unit.
+    InterviewerPoolId;
+    /// A booked interview.
+    ScheduledEventId;
     /// An offer of employment to the candidate of one application.
     JobOfferId;
     /// One approver's row for one submitted revision of an offer.

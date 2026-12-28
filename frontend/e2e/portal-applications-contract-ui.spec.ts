@@ -102,7 +102,7 @@ async function openPortal(
   const record = { organizationSlug: slug, organizationName: "Northstar", businessUnitName: "Engineering" };
   await page.context().addCookies([
     {
-      name: "talvoro_portal_org",
+      name: "veytor_portal_org",
       value: encodeURIComponent(JSON.stringify(record)),
       domain: new URL(baseURL ?? "").hostname,
       path: "/privacy",

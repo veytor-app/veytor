@@ -230,7 +230,7 @@ describe("the offer reads", () => {
     onlineManager.setOnline(true);
     await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
     const headers = get.mock.calls.map((call) => (call[1] as { headers?: unknown }).headers);
-    expect(headers).toEqual([undefined, { "X-Talvoro-Background": "1" }]);
+    expect(headers).toEqual([undefined, { "X-Veytor-Background": "1" }]);
     stop();
     client.unmount();
     client.clear();

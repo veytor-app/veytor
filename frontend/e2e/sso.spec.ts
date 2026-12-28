@@ -235,8 +235,8 @@ enterpriseTest.describe("Single sign-on (Enterprise)", () => {
           const viewport = page.viewportSize();
           for (const width of [1440, 1024, 768, 390]) {
             await page.setViewportSize({ width, height: 900 });
-            await expect(remove).toHaveCSS("width", "24px");
-            await expect(remove).toHaveCSS("height", "24px");
+            await expect(remove).toHaveCSS("width", "32px");
+            await expect(remove).toHaveCSS("height", "32px");
             await screenshot(page, `sso-domain-${width}-${testInfo.project.name}.png`, (name) =>
               testInfo.outputPath(name),
             );
@@ -494,15 +494,15 @@ enterpriseTest.describe("Single sign-on (Enterprise)", () => {
       const recruiter = await arrange(app);
       await useOwnClientAddress(page);
       const startUrl = api(app, "v1/auth/sso/start");
-      await app.open("/auth/sign-in?redirect=%2Finbox", { layout: "auth" });
+      await app.open("/auth/sign-in?redirect=%2Fpipeline", { layout: "auth" });
       const started = page.waitForRequest((request) => request.url() === startUrl);
       await startSso(app, recruiter.email);
-      expect((await started).postDataJSON()).toMatchObject({ redirect: "/inbox" });
+      expect((await started).postDataJSON()).toMatchObject({ redirect: "/pipeline" });
       await expectProviderLogin(page);
       await page.getByTestId("idp-sign-in").click();
       app.signedIn();
-      await expect(page).toHaveURL(`${app.monitor.appOrigin}/inbox`);
-      await expect(page.getByTestId("page-inbox")).toBeVisible();
+      await expect(page).toHaveURL(`${app.monitor.appOrigin}/pipeline`);
+      await expect(page.getByTestId("page-pipeline")).toBeVisible();
     },
   );
 

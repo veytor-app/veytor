@@ -1,6 +1,8 @@
 //! `fit_explanations` (resume-parsing-matching-and-explainability spec §§5.7, 7.9). Every
 //! function works in the caller's transaction.
 
+use std::collections::HashMap;
+
 use jiff::Timestamp;
 use sqlx::Row;
 use uuid::Uuid;
@@ -11,17 +13,19 @@ use crate::ids::BusinessUnitId;
 use crate::repo::{self, tenant_sql};
 use crate::tenancy::TenantTx;
 
-/// The explanation of an application with this input hash. A succeeded one is read only under
+/// The explanation of each application with its input hash. A succeeded one is read only under
 /// the candidate's active grant.
 const CURRENT: &str = "\
-SELECT status, items::text AS items, downgraded_count, resume_parse_id, ai_audit_entry_id,
-    (extract(epoch FROM completed_at) * 1000000)::bigint AS completed_at
-FROM fit_explanations
-WHERE /*tenant*/organization_id = $1 AND application_id = $2 AND input_hash = $3
-  AND business_unit_id = $5
-  AND (status <> 'succeeded'
-       OR talvoro_consent_active(organization_id, business_unit_id, candidate_id, 'ai_scoring',
-              consent_grant_id, to_timestamp($4::float8 / 1000000)))";
+SELECT f.application_id, f.status, f.items::text AS items, f.downgraded_count,
+    f.resume_parse_id, f.ai_audit_entry_id,
+    (extract(epoch FROM f.completed_at) * 1000000)::bigint AS completed_at
+FROM fit_explanations f
+JOIN unnest($2::uuid[], $3::bytea[]) AS wanted (application_id, input_hash)
+  ON wanted.application_id = f.application_id AND wanted.input_hash = f.input_hash
+WHERE /*tenant*/f.organization_id = $1 AND f.business_unit_id = $5
+  AND (f.status <> 'succeeded'
+       OR talvoro_consent_active(f.organization_id, f.business_unit_id, f.candidate_id,
+              'ai_scoring', f.consent_grant_id, to_timestamp($4::float8 / 1000000)))";
 
 const DELETE_STALE: &str = "\
 DELETE FROM fit_explanations
@@ -104,29 +108,47 @@ pub async fn current_explanation(
     input_hash: &[u8; 32],
     now: Timestamp,
 ) -> Result<Option<StoredExplanation>, DbError> {
-    let row = sqlx::query(&tenant_sql(CURRENT))
+    let wanted = [(application_id, *input_hash)];
+    Ok(current_explanations(tx, business_unit_id, &wanted, now)
+        .await?
+        .remove(&application_id))
+}
+
+/// [`current_explanation`] of each application and input hash of `wanted` that has one, in one
+/// query.
+pub(crate) async fn current_explanations(
+    tx: &mut TenantTx,
+    business_unit_id: BusinessUnitId,
+    wanted: &[(Uuid, [u8; 32])],
+    now: Timestamp,
+) -> Result<HashMap<Uuid, StoredExplanation>, DbError> {
+    let applications: Vec<Uuid> = wanted.iter().map(|(application, _)| *application).collect();
+    let hashes: Vec<&[u8]> = wanted.iter().map(|(_, hash)| &hash[..]).collect();
+    let rows = sqlx::query(&tenant_sql(CURRENT))
         .bind(tx.organization_id().as_uuid())
-        .bind(application_id)
-        .bind(&input_hash[..])
+        .bind(applications)
+        .bind(hashes)
         .bind(now.as_microsecond() as f64)
         .bind(business_unit_id.as_uuid())
-        .fetch_optional(tx.conn())
+        .fetch_all(tx.conn())
         .await?;
-    let Some(row) = row else {
-        return Ok(None);
-    };
     let unreadable = || DbError::Query("a stored explanation does not parse".into());
-    Ok(Some(StoredExplanation {
-        status: ExplanationStatus::parse(row.try_get("status")?).ok_or_else(unreadable)?,
-        items: serde_json::from_str(row.try_get("items")?).map_err(|_| unreadable())?,
-        downgraded_count: u32::try_from(row.try_get::<i32, _>("downgraded_count")?)
-            .map_err(|_| unreadable())?,
-        resume_parse_id: row.try_get("resume_parse_id")?,
-        ai_audit_entry_id: row.try_get("ai_audit_entry_id")?,
-        completed_at: row
-            .try_get::<Option<i64>, _>("completed_at")?
-            .map(repo::from_micros),
-    }))
+    let mut explanations = HashMap::new();
+    for row in &rows {
+        let explanation = StoredExplanation {
+            status: ExplanationStatus::parse(row.try_get("status")?).ok_or_else(unreadable)?,
+            items: serde_json::from_str(row.try_get("items")?).map_err(|_| unreadable())?,
+            downgraded_count: u32::try_from(row.try_get::<i32, _>("downgraded_count")?)
+                .map_err(|_| unreadable())?,
+            resume_parse_id: row.try_get("resume_parse_id")?,
+            ai_audit_entry_id: row.try_get("ai_audit_entry_id")?,
+            completed_at: row
+                .try_get::<Option<i64>, _>("completed_at")?
+                .map(repo::from_micros),
+        };
+        explanations.insert(row.try_get("application_id")?, explanation);
+    }
+    Ok(explanations)
 }
 
 /// Stores the explanation of `input_hash` and deletes the application's others.

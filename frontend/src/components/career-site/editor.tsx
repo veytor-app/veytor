@@ -43,7 +43,7 @@ export function DocumentEditor({
         <label className="grid gap-1 text-sm">
           {t("jobs.careerSite.mode")}
           <select
-            className="bg-background h-9 rounded-md border px-2"
+            className="bg-card border-input shadow-control h-11 rounded-md border px-4 text-sm"
             data-testid="career-theme-mode"
             value={document.theme.theme_mode}
             onChange={(event) => editTheme({ theme_mode: event.target.value === "dark" ? "dark" : "light" })}
@@ -67,7 +67,7 @@ export function DocumentEditor({
         <label className="grid gap-1 text-sm">
           {t("jobs.careerSite.font")}
           <select
-            className="bg-background h-9 rounded-md border px-2"
+            className="bg-card border-input shadow-control h-11 rounded-md border px-4 text-sm"
             data-testid="career-font-pair"
             value={document.theme.font_pair}
             onChange={(event) => {

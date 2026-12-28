@@ -13,9 +13,10 @@ import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
 import { hasUnitPermission, useMe } from "@/lib/access";
 import { type MeBusinessUnit, useActiveBusinessUnit } from "@/lib/active-business-unit";
-import { isApiError } from "@/lib/api-client";
+import { isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
 import { jobQueryOptions } from "@/lib/jobs/api";
 import { type JobTransition, transitionJob } from "@/lib/jobs/workflow";
+import { onlineWrites } from "@/lib/not-sent";
 
 import { JobDetails } from "./job-details";
 import { JobEditor } from "./job-editor";
@@ -46,8 +47,9 @@ function UnitJobPage({ unit, jobId }: { unit: MeBusinessUnit; jobId: string }) {
     return state?.isInvalidated ? state.dataUpdatedAt : null;
   });
   const outdated = job.dataUpdatedAt === outdatedAt;
+  const [write] = useState(() => onlineWrites(isWriteOutcomeUnknown));
   const mutation = useMutation({
-    mutationFn: (transition: JobTransition) => transitionJob(queryClient, unit.id, jobId, transition),
+    mutationFn: (transition: JobTransition) => write(() => transitionJob(queryClient, unit.id, jobId, transition)),
   });
 
   const pendingWithoutId = job.data?.status === "pending_approval" && !job.data.pending_approval?.id;
@@ -62,7 +64,7 @@ function UnitJobPage({ unit, jobId }: { unit: MeBusinessUnit; jobId: string }) {
         <BackLink />
         {job.fetchStatus === "paused" ? (
           // Offline, the read waits for the connection: a skeleton alone would not say why.
-          <p role="status" data-testid="job-offline" className="bg-card rounded-md border p-4 text-sm">
+          <p role="status" data-testid="job-offline" className="bg-card shadow-card rounded-xl border p-5 text-sm">
             {t("jobs.editor.offline")}
           </p>
         ) : (

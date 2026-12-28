@@ -83,7 +83,7 @@ pub async fn drive(
             .get(format!("{base}/jobs/{}/pipeline/events", dataset.large.id))
             .header(
                 "cookie",
-                format!("__Host-talvoro_session={}", token.cookie_value()),
+                format!("__Host-veytor_session={}", token.cookie_value()),
             )
             .send()
             .await

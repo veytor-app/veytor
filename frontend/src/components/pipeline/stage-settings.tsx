@@ -178,7 +178,7 @@ function UnitStageSettings({ unit, job, createKey }: { unit: string; job: string
           />
         ))}
       {stages.data && (
-        <ol className="bg-card divide-y rounded-md border">
+        <ol className="bg-card divide-y shadow-card rounded-xl border">
           {items.map((stage) => (
             <li
               key={stage.id}
@@ -186,7 +186,7 @@ function UnitStageSettings({ unit, job, createKey }: { unit: string; job: string
               className="flex flex-wrap items-center justify-between gap-3 p-3"
             >
               <div className="min-w-0">
-                <h2 className="font-display text-sm font-semibold break-words">
+                <h2 className="font-display text-xl font-bold break-words">
                   <bdi {...USER_CONTENT}>{stageName(t, stage)}</bdi>
                 </h2>
                 <p className="text-muted-foreground text-xs">

@@ -16,6 +16,7 @@ import {
   resolveReview,
   unitPrivacyRequestsQueryOptions,
   updateCandidate,
+  waitingForResumeReview,
 } from "./candidates";
 import { codeChannel } from "./code-channel";
 import { jobsQueryOptions } from "./jobs/api";
@@ -443,11 +444,17 @@ describe("the candidate page's reads", () => {
     onlineManager.setOnline(true);
     await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
     const headers = get.mock.calls.map((call) => (call[1] as { headers?: unknown }).headers);
-    expect(headers).toEqual([undefined, { "X-Talvoro-Background": "1" }]);
+    expect(headers).toEqual([undefined, { "X-Veytor-Background": "1" }]);
     stop();
     client.unmount();
     client.clear();
     get.mockRestore();
     onlineManager.setOnline(true);
   });
+});
+
+it("a candidate waits for review exactly when a resume of theirs is pending, whatever brought it", () => {
+  const candidate = (id: string, pending: number) => ({ id, resume: { pending_review_count: pending } }) as Candidate;
+  const waiting = waitingForResumeReview([candidate("a", 0), candidate("b", 1), candidate("c", 3)]);
+  expect(waiting.map((item) => item.id)).toEqual(["b", "c"]);
 });

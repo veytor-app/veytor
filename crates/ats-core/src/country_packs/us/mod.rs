@@ -267,6 +267,10 @@ static MESSAGES: MessageFiles = MessageFiles {
 };
 
 impl CountryPack for UsPack {
+    fn header_synonyms(&self) -> &'static str {
+        include_str!("imports/header_synonyms.tsv")
+    }
+
     /// The first five digits of a ZIP or ZIP+4.
     fn normalize_postal_code(&self, _country: CountryCode, input: &str) -> Option<String> {
         let input = input.trim();

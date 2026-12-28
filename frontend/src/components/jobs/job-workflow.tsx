@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { hasUnitPermission } from "@/lib/access";
-import { isApiError } from "@/lib/api-client";
+import { isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
 import { JOB_STATE_CONFLICT_TYPE, type Job } from "@/lib/jobs/api";
 import {
   type Approval,
@@ -20,6 +20,7 @@ import {
   type JobTransition,
   SELF_APPROVAL_TYPE,
 } from "@/lib/jobs/workflow";
+import { isNotSent } from "@/lib/not-sent";
 import { fieldErrorKey } from "@/lib/server-errors";
 import type { Me } from "@/lib/session";
 
@@ -187,7 +188,7 @@ function ApprovalSnapshot({ approval }: { approval: Approval }) {
     <dl className="grid gap-3 sm:grid-cols-2">
       <div>
         <dt className="text-muted-foreground text-sm">{t("jobs.workflow.submittedHeadcount")}</dt>
-        <dd className="font-mono tabular-nums" data-testid="job-approval-headcount" {...USER_CONTENT}>
+        <dd className="tabular-nums" data-testid="job-approval-headcount" {...USER_CONTENT}>
           {new Intl.NumberFormat(i18n.language).format(approval.headcount)}
         </dd>
       </div>
@@ -239,7 +240,7 @@ function ApprovalHistory({ items }: { items: Approval[] }) {
               {item.self_approved ? (
                 <span className="text-muted-foreground">{t("jobs.workflow.selfApproved")}</span>
               ) : null}
-              <time dateTime={date} className="text-muted-foreground font-mono text-xs tabular-nums" {...USER_CONTENT}>
+              <time dateTime={date} className="text-muted-foreground text-xs tabular-nums" {...USER_CONTENT}>
                 {dateFormat.format(new Date(date))}
               </time>
             </div>
@@ -302,9 +303,16 @@ function WorkflowError({ error, job, editable }: { error: unknown; job: Job; edi
         ? t("jobs.workflow.conflict")
         : type === SELF_APPROVAL_TYPE
           ? t("jobs.workflow.selfApprovalForbidden")
-          : t("jobs.workflow.failed")}
+          : t(failureKey(error))}
     </p>
   );
+}
+
+/** The text for a failed action that has no refusal of its own. */
+function failureKey(error: unknown) {
+  if (isNotSent(error)) return "errors.notSent";
+  // The server may have stored the change, so the page never says that it failed.
+  return isWriteOutcomeUnknown(error) ? "jobs.workflow.unconfirmed" : "jobs.workflow.failed";
 }
 
 function rejectionCommentError(error: unknown) {
@@ -397,7 +405,7 @@ function RejectDialog({
           />
           {error ? (
             <p id="job-reject-error" role="alert" className="text-sm">
-              {fieldError ? t(fieldErrorKey(i18n, fieldError.code)) : t("jobs.workflow.failed")}
+              {fieldError ? t(fieldErrorKey(i18n, fieldError.code)) : t(failureKey(error))}
             </p>
           ) : null}
           <div className="flex flex-wrap justify-end gap-2">

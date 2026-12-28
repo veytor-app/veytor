@@ -83,7 +83,7 @@ async fn a_live_candidate_without_an_email_reads_as_live_everywhere() {
         common::PEER,
     );
     request.headers_mut().insert(
-        "talvoro-portal-session-reference",
+        "veytor-portal-session-reference",
         me.json()["session_reference"]
             .as_str()
             .unwrap()

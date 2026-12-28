@@ -14,8 +14,6 @@ import { Route as AuthRouteImport } from './routes/auth'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppSplatRouteImport } from './routes/_app/$'
 import { Route as AppAnalyticsRouteImport } from './routes/_app/analytics'
-import { Route as AppDocumentsRouteImport } from './routes/_app/documents'
-import { Route as AppInboxRouteImport } from './routes/_app/inbox'
 import { Route as AppInterviewsRouteImport } from './routes/_app/interviews'
 import { Route as AppOffersRouteImport } from './routes/_app/offers'
 import { Route as AppPipelineRouteImport } from './routes/_app/pipeline'
@@ -30,6 +28,7 @@ import { Route as AuthSignInRouteImport } from './routes/auth/sign-in'
 import { Route as CareersOrganizationSlugRouteImport } from './routes/careers/$organizationSlug'
 import { Route as OfferOpenRouteImport } from './routes/offer/open'
 import { Route as PrivacyOrganizationSlugRouteImport } from './routes/privacy/$organizationSlug'
+import { Route as ScreeningOpenRouteImport } from './routes/screening/open'
 import { Route as AppBusinessUnitsBusinessUnitIdRouteImport } from './routes/_app/business-units/$businessUnitId'
 import { Route as AppCandidatesIndexRouteImport } from './routes/_app/candidates/index'
 import { Route as AppCandidatesCandidateIdRouteImport } from './routes/_app/candidates/$candidateId'
@@ -84,16 +83,6 @@ const AppSplatRoute = AppSplatRouteImport.update({
 const AppAnalyticsRoute = AppAnalyticsRouteImport.update({
   id: '/analytics',
   path: '/analytics',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppDocumentsRoute = AppDocumentsRouteImport.update({
-  id: '/documents',
-  path: '/documents',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppInboxRoute = AppInboxRouteImport.update({
-  id: '/inbox',
-  path: '/inbox',
   getParentRoute: () => AppRoute,
 } as any)
 const AppInterviewsRoute = AppInterviewsRouteImport.update({
@@ -164,6 +153,11 @@ const OfferOpenRoute = OfferOpenRouteImport.update({
 const PrivacyOrganizationSlugRoute = PrivacyOrganizationSlugRouteImport.update({
   id: '/privacy/$organizationSlug',
   path: '/privacy/$organizationSlug',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ScreeningOpenRoute = ScreeningOpenRouteImport.update({
+  id: '/screening/open',
+  path: '/screening/open',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AppBusinessUnitsBusinessUnitIdRoute =
@@ -345,8 +339,6 @@ export interface FileRoutesByFullPath {
   '/settings': typeof AppSettingsRouteRouteWithChildren
   '/$': typeof AppSplatRoute
   '/analytics': typeof AppAnalyticsRoute
-  '/documents': typeof AppDocumentsRoute
-  '/inbox': typeof AppInboxRoute
   '/interviews': typeof AppInterviewsRoute
   '/offers': typeof AppOffersRoute
   '/pipeline': typeof AppPipelineRoute
@@ -359,6 +351,7 @@ export interface FileRoutesByFullPath {
   '/careers/$organizationSlug': typeof CareersOrganizationSlugRouteWithChildren
   '/offer/open': typeof OfferOpenRoute
   '/privacy/$organizationSlug': typeof PrivacyOrganizationSlugRouteWithChildren
+  '/screening/open': typeof ScreeningOpenRoute
   '/auth/': typeof AuthIndexRoute
   '/business-units/$businessUnitId': typeof AppBusinessUnitsBusinessUnitIdRoute
   '/candidates/$candidateId': typeof AppCandidatesCandidateIdRoute
@@ -395,8 +388,6 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/$': typeof AppSplatRoute
   '/analytics': typeof AppAnalyticsRoute
-  '/documents': typeof AppDocumentsRoute
-  '/inbox': typeof AppInboxRoute
   '/interviews': typeof AppInterviewsRoute
   '/offers': typeof AppOffersRoute
   '/pipeline': typeof AppPipelineRoute
@@ -407,6 +398,7 @@ export interface FileRoutesByTo {
   '/auth/reset-password': typeof AuthResetPasswordRoute
   '/auth/sign-in': typeof AuthSignInRoute
   '/offer/open': typeof OfferOpenRoute
+  '/screening/open': typeof ScreeningOpenRoute
   '/': typeof AppIndexRoute
   '/auth': typeof AuthIndexRoute
   '/business-units/$businessUnitId': typeof AppBusinessUnitsBusinessUnitIdRoute
@@ -448,8 +440,6 @@ export interface FileRoutesById {
   '/_app/settings': typeof AppSettingsRouteRouteWithChildren
   '/_app/$': typeof AppSplatRoute
   '/_app/analytics': typeof AppAnalyticsRoute
-  '/_app/documents': typeof AppDocumentsRoute
-  '/_app/inbox': typeof AppInboxRoute
   '/_app/interviews': typeof AppInterviewsRoute
   '/_app/offers': typeof AppOffersRoute
   '/_app/pipeline': typeof AppPipelineRoute
@@ -462,6 +452,7 @@ export interface FileRoutesById {
   '/careers/$organizationSlug': typeof CareersOrganizationSlugRouteWithChildren
   '/offer/open': typeof OfferOpenRoute
   '/privacy/$organizationSlug': typeof PrivacyOrganizationSlugRouteWithChildren
+  '/screening/open': typeof ScreeningOpenRoute
   '/_app/': typeof AppIndexRoute
   '/auth/': typeof AuthIndexRoute
   '/_app/business-units/$businessUnitId': typeof AppBusinessUnitsBusinessUnitIdRoute
@@ -504,8 +495,6 @@ export interface FileRouteTypes {
     | '/settings'
     | '/$'
     | '/analytics'
-    | '/documents'
-    | '/inbox'
     | '/interviews'
     | '/offers'
     | '/pipeline'
@@ -518,6 +507,7 @@ export interface FileRouteTypes {
     | '/careers/$organizationSlug'
     | '/offer/open'
     | '/privacy/$organizationSlug'
+    | '/screening/open'
     | '/auth/'
     | '/business-units/$businessUnitId'
     | '/candidates/$candidateId'
@@ -554,8 +544,6 @@ export interface FileRouteTypes {
   to:
     | '/$'
     | '/analytics'
-    | '/documents'
-    | '/inbox'
     | '/interviews'
     | '/offers'
     | '/pipeline'
@@ -566,6 +554,7 @@ export interface FileRouteTypes {
     | '/auth/reset-password'
     | '/auth/sign-in'
     | '/offer/open'
+    | '/screening/open'
     | '/'
     | '/auth'
     | '/business-units/$businessUnitId'
@@ -606,8 +595,6 @@ export interface FileRouteTypes {
     | '/_app/settings'
     | '/_app/$'
     | '/_app/analytics'
-    | '/_app/documents'
-    | '/_app/inbox'
     | '/_app/interviews'
     | '/_app/offers'
     | '/_app/pipeline'
@@ -620,6 +607,7 @@ export interface FileRouteTypes {
     | '/careers/$organizationSlug'
     | '/offer/open'
     | '/privacy/$organizationSlug'
+    | '/screening/open'
     | '/_app/'
     | '/auth/'
     | '/_app/business-units/$businessUnitId'
@@ -661,6 +649,7 @@ export interface RootRouteChildren {
   CareersOrganizationSlugRoute: typeof CareersOrganizationSlugRouteWithChildren
   OfferOpenRoute: typeof OfferOpenRoute
   PrivacyOrganizationSlugRoute: typeof PrivacyOrganizationSlugRouteWithChildren
+  ScreeningOpenRoute: typeof ScreeningOpenRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -698,20 +687,6 @@ declare module '@tanstack/react-router' {
       path: '/analytics'
       fullPath: '/analytics'
       preLoaderRoute: typeof AppAnalyticsRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/documents': {
-      id: '/_app/documents'
-      path: '/documents'
-      fullPath: '/documents'
-      preLoaderRoute: typeof AppDocumentsRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/inbox': {
-      id: '/_app/inbox'
-      path: '/inbox'
-      fullPath: '/inbox'
-      preLoaderRoute: typeof AppInboxRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/interviews': {
@@ -810,6 +785,13 @@ declare module '@tanstack/react-router' {
       path: '/privacy/$organizationSlug'
       fullPath: '/privacy/$organizationSlug'
       preLoaderRoute: typeof PrivacyOrganizationSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/screening/open': {
+      id: '/screening/open'
+      path: '/screening/open'
+      fullPath: '/screening/open'
+      preLoaderRoute: typeof ScreeningOpenRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_app/business-units/$businessUnitId': {
@@ -1067,8 +1049,6 @@ interface AppRouteChildren {
   AppSettingsRouteRoute: typeof AppSettingsRouteRouteWithChildren
   AppSplatRoute: typeof AppSplatRoute
   AppAnalyticsRoute: typeof AppAnalyticsRoute
-  AppDocumentsRoute: typeof AppDocumentsRoute
-  AppInboxRoute: typeof AppInboxRoute
   AppInterviewsRoute: typeof AppInterviewsRoute
   AppOffersRoute: typeof AppOffersRoute
   AppPipelineRoute: typeof AppPipelineRoute
@@ -1089,8 +1069,6 @@ const AppRouteChildren: AppRouteChildren = {
   AppSettingsRouteRoute: AppSettingsRouteRouteWithChildren,
   AppSplatRoute: AppSplatRoute,
   AppAnalyticsRoute: AppAnalyticsRoute,
-  AppDocumentsRoute: AppDocumentsRoute,
-  AppInboxRoute: AppInboxRoute,
   AppInterviewsRoute: AppInterviewsRoute,
   AppOffersRoute: AppOffersRoute,
   AppPipelineRoute: AppPipelineRoute,
@@ -1187,6 +1165,7 @@ const rootRouteChildren: RootRouteChildren = {
   CareersOrganizationSlugRoute: CareersOrganizationSlugRouteWithChildren,
   OfferOpenRoute: OfferOpenRoute,
   PrivacyOrganizationSlugRoute: PrivacyOrganizationSlugRouteWithChildren,
+  ScreeningOpenRoute: ScreeningOpenRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

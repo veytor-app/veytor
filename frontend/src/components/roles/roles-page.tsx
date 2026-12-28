@@ -50,11 +50,11 @@ function EnterpriseBadge({ active, roleId }: { active: boolean; roleId: string }
 
   return (
     <span className="flex flex-col items-center gap-1" data-testid={`role-enterprise-badge-${roleId}`}>
-      <Badge variant="outline" className="text-muted-foreground text-center font-normal whitespace-normal">
+      <Badge variant="outline" className="text-muted-foreground px-2 text-center font-normal whitespace-normal">
         {t("settings.roles.enterprise")}
       </Badge>
       {active ? null : (
-        <Badge variant="secondary" className="font-normal" data-testid={`role-inactive-badge-${roleId}`}>
+        <Badge variant="secondary" className="px-2 font-normal" data-testid={`role-inactive-badge-${roleId}`}>
           {t("settings.roles.inactive")}
         </Badge>
       )}
@@ -84,11 +84,11 @@ function RoleMatrixTable({ matrix, whiteLabel }: { matrix: RoleMatrix; whiteLabe
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="bg-card rounded-md border">
+      <div className="bg-card shadow-card rounded-xl border">
         <Table data-testid="roles-matrix">
           <TableHeader>
             <TableRow>
-              <TableHead rowSpan={2} scope="col" className="align-bottom">
+              <TableHead rowSpan={2} scope="col" className="align-bottom first:pl-5">
                 {t("settings.roles.permission")}
               </TableHead>
               <TableHead colSpan={orgCount} scope="colgroup" className="border-l text-center whitespace-normal">
@@ -106,7 +106,7 @@ function RoleMatrixTable({ matrix, whiteLabel }: { matrix: RoleMatrix; whiteLabe
                   data-testid={`role-column-${column.id}`}
                   className={cn(
                     // Long role names wrap, so the pt-BR matrix fits at 1280 px.
-                    "h-auto px-1.5 py-2 text-center align-bottom whitespace-normal",
+                    "h-auto px-1 py-2 text-center first:pl-1 align-bottom tracking-tight whitespace-normal last:pr-3",
                     (index === 0 || index === orgCount) && "border-l",
                   )}
                 >
@@ -121,7 +121,7 @@ function RoleMatrixTable({ matrix, whiteLabel }: { matrix: RoleMatrix; whiteLabe
           <TableBody>
             {matrix.permissions.map((permission) => (
               <TableRow key={permission.id} data-testid={`role-permission-${permission.id}`}>
-                <TableCell className="min-w-40 whitespace-normal">
+                <TableCell className="min-w-36 pr-2 whitespace-normal first:pl-5">
                   <div className="flex flex-col gap-0.5">
                     <PermissionName id={permission.id} />
                     <span className="text-muted-foreground text-xs">
@@ -136,7 +136,7 @@ function RoleMatrixTable({ matrix, whiteLabel }: { matrix: RoleMatrix; whiteLabe
                       key={column.id}
                       data-testid={`role-cell-${permission.id}-${column.id}`}
                       data-granted={granted}
-                      className={cn("px-1.5 text-center", (index === 0 || index === orgCount) && "border-l")}
+                      className={cn("px-1 text-center last:pr-3", (index === 0 || index === orgCount) && "border-l")}
                     >
                       {granted ? (
                         <Check size={16} strokeWidth={1.75} aria-hidden="true" className="text-foreground inline" />

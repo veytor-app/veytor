@@ -121,3 +121,126 @@ test("a recruiter accepts and rejects mailed-in resumes", async ({ app, account 
     await page.screenshot({ path: test.info().outputPath("job-postal-code.png"), fullPage: true });
   });
 });
+
+test("the Candidates page shows which candidates have a resume waiting for review", async ({ app, account }) => {
+  test.setTimeout(180_000);
+  const { page } = app;
+  const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+  await app.signIn();
+  const unit = await createActiveUnit(app, owner);
+  const candidate = (name: string, email: string) =>
+    owner.write<Schema["CandidateBody"]>("post", `/v1/business-units/${unit}/candidates`, { full_name: name, email });
+  // The existing candidate is added first, so two newer ones sit above them in the list.
+  const existingEmail = uniqueEmail(account, "existing");
+  const existing = await candidate("Existing Person", existingEmail);
+  const quiet = await candidate("Quiet Person", uniqueEmail(account, "quiet"));
+  await candidate("Newest Person", uniqueEmail(account, "newest"));
+  const other = await owner.createUnit(`Other ${randomUUID().slice(0, 8)}`, { countryCode: "US" });
+  await owner.dispose();
+  const url = new URL(`v1/business-units/${unit}/inbound-email`, app.monitor.apiBase).toString();
+  const mail = async (from: string, marker: string) => {
+    const response = await page.request.post(url, {
+      headers: { Origin: app.monitor.appOrigin, "content-type": "message/rfc822" },
+      data: message(from, pdfResume([RESUME_MARKER, marker])),
+    });
+    expect(response.status(), "import the message").toBe(201);
+    return (await response.json()) as Schema["InboundEmailResult"];
+  };
+
+  const text = page.getByTestId("candidates-review-notice-text");
+  const control = page.getByTestId("candidates-review-filter");
+  const rows = page.getByTestId("candidates-table").locator("tbody tr");
+  const marks = page.getByTestId("candidate-row-review-waiting");
+
+  await test.step("nothing waits: no notice and no mark", async () => {
+    await app.open("/candidates");
+    await expect(rows).toHaveCount(3);
+    await expect(page.getByTestId("candidates-review-notice")).toHaveCount(0);
+    await expect(marks).toHaveCount(0);
+  });
+
+  const fromExisting = await mail(existingEmail, "first");
+  expect(fromExisting.candidate_id).toBe(existing.id);
+  const second = await mail(existingEmail, "second");
+  const fromNew = await mail(uniqueEmail(account, "new-sender"), "third");
+  const waitingRows = [existing.id, fromNew.candidate_id].map((id) => page.getByTestId(`candidate-row-${id}`));
+
+  await test.step("a new sender and an existing candidate raise the notice and mark their rows", async () => {
+    await app.open("/candidates");
+    await expect(text).toHaveText(app.t("candidates.reviewWaiting.notice_other", { count: "2" }));
+    await expect(rows).toHaveCount(4);
+    await expect(marks).toHaveCount(2);
+    await expect(
+      page.getByTestId(`candidate-row-${existing.id}`).getByTestId("candidate-row-review-waiting"),
+    ).toHaveText(app.t("candidates.reviewWaiting.mark_other", { count: "2" }));
+    await expect(
+      page.getByTestId(`candidate-row-${fromNew.candidate_id}`).getByTestId("candidate-row-review-waiting"),
+    ).toHaveText(app.t("candidates.reviewWaiting.mark_one"));
+    await page.screenshot({ path: test.info().outputPath("candidates-waiting.png"), fullPage: true });
+  });
+
+  await test.step("another business unit shows none of this unit's count or rows", async () => {
+    const switchTo = async (id: string) => {
+      await page.getByTestId("business-unit-switcher-trigger").click();
+      await page.getByTestId(`business-unit-option-${id}`).click();
+    };
+    await app.open("/candidates?review=waiting");
+    await expect(rows).toHaveCount(2);
+    await switchTo(other);
+    await expect(text).toHaveText(app.t("candidates.reviewWaiting.none"));
+    await expect(rows).toHaveCount(0);
+    await control.click();
+    await expect(page.getByTestId("candidates-review-notice")).toHaveCount(0);
+    await switchTo(unit);
+    await expect(text).toHaveText(app.t("candidates.reviewWaiting.notice_other", { count: "2" }));
+    await app.open("/candidates");
+  });
+
+  await test.step("the filter works by keyboard and survives a reload and Back", async () => {
+    await control.focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/review=waiting/);
+    await expect(control).toBeFocused();
+    await expect(rows).toHaveCount(2);
+    for (const row of waitingRows) await expect(row).toBeVisible();
+    await expect(page.getByTestId(`candidate-row-${quiet.id}`)).toHaveCount(0);
+    await page.reload();
+    await expect(rows).toHaveCount(2);
+    await page.getByTestId(`candidate-row-${existing.id}`).getByTestId("candidate-row-link").click();
+    await expect(page.getByTestId(`document-review-${fromExisting.document_ids[0]}`)).toBeVisible();
+    await page.goBack();
+    await expect(rows).toHaveCount(2);
+    await page.getByTestId(`candidate-row-${existing.id}`).getByTestId("candidate-row-link").click();
+    await page.getByTestId("candidate-back").click();
+    await expect(page).toHaveURL(/review=waiting/);
+    await expect(rows).toHaveCount(2);
+  });
+
+  await test.step("after the last decision the filtered view says that nothing waits", async () => {
+    const decisions = [
+      { candidate: existing.id, document: fromExisting.document_ids[0] },
+      { candidate: existing.id, document: second.document_ids[0] },
+      { candidate: fromNew.candidate_id, document: fromNew.document_ids[0] },
+    ];
+    for (const decision of decisions) {
+      await app.open(`/candidates/${decision.candidate}`);
+      const review = page.getByTestId(`document-review-${decision.document}`);
+      await review.getByTestId(/-reject$/).click();
+      await page.getByTestId(/-confirm-reject$/).click();
+      await expect(review).toHaveCount(0);
+    }
+    await app.open("/candidates?review=waiting");
+    await expect(text).toHaveText(app.t("candidates.reviewWaiting.none"));
+    await expect(page.getByTestId("candidates-table")).toHaveCount(0);
+    await page.screenshot({ path: test.info().outputPath("candidates-none-waiting.png"), fullPage: true });
+    await control.click();
+    await expect(rows).toHaveCount(4);
+    await expect(page.getByTestId("candidates-review-notice")).toHaveCount(0);
+    await expect(marks).toHaveCount(0);
+  });
+
+  await test.step("an unknown value is ignored", async () => {
+    await app.open("/candidates?review=other");
+    await expect(rows).toHaveCount(4);
+  });
+});

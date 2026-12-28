@@ -6,6 +6,7 @@ import { candidatesListRequests } from "./support/candidates";
 import { interviewsListRequests } from "./support/interviews-list";
 import { jobsListRequests } from "./support/jobs-list";
 import { type AppLocale, translate } from "./support/locale-bundles";
+import { overviewRequests } from "./support/overview";
 
 type RouteCase = {
   key: string;
@@ -24,17 +25,17 @@ type RouteCase = {
  * each shows the same heading and empty state as a route shell, after one request for the list,
  * which every audit below declares.
  */
-const WORKSPACE_ROUTES: readonly RouteCase[] = (
-  ["jobs", "candidates", "pipeline", "interviews", "inbox", "documents"] as const
-).map((key) => ({
-  key,
-  path: `/${key}`,
-  testId: `page-${key}`,
-  headingKey: `nav.${key}`,
-  emptyPrefix: key,
-  breadcrumbGroupKey: "nav.groups.workspace",
-  sidebarNav: `nav-${key}`,
-}));
+const WORKSPACE_ROUTES: readonly RouteCase[] = (["jobs", "candidates", "pipeline", "interviews"] as const).map(
+  (key) => ({
+    key,
+    path: `/${key}`,
+    testId: `page-${key}`,
+    headingKey: `nav.${key}`,
+    emptyPrefix: key,
+    breadcrumbGroupKey: "nav.groups.workspace",
+    sidebarNav: `nav-${key}`,
+  }),
+);
 
 /**
  * Every settings page has its own spec now: Team in `team.spec.ts`, Business units and Roles in
@@ -57,10 +58,15 @@ const SETTINGS_PAGES = [
 
 /**
  * The list requests the workspace pages send: `/jobs` and `/candidates` list the active unit's jobs
- * and candidates (none for the owner's default unit), so every audit declares them.
+ * and candidates (none for the owner's default unit), and the Overview reads its own, so every audit declares them.
  */
 function listRequests(monitor: AppDriver["monitor"]): string[] {
-  return [...jobsListRequests(monitor), ...candidatesListRequests(monitor), ...interviewsListRequests(monitor)];
+  return [
+    ...jobsListRequests(monitor),
+    ...candidatesListRequests(monitor),
+    ...interviewsListRequests(monitor),
+    ...overviewRequests(monitor),
+  ];
 }
 
 /** `GET /v1/roles`, which the Roles page calls. */
@@ -268,8 +274,8 @@ test.describe("Command palette", () => {
   });
 
   test("Esc closes the palette and returns focus to the element that had it", async ({ app, page }) => {
-    await app.open("/inbox");
-    const link = page.getByTestId("nav-documents");
+    await app.open("/pipeline");
+    const link = page.getByTestId("nav-interviews");
     await link.focus();
     await expect(link).toBeFocused();
 
@@ -281,7 +287,7 @@ test.describe("Command palette", () => {
     await page.keyboard.press("Escape");
     await expect(palette).toBeHidden();
     await expect(link).toBeFocused();
-    await expect(page).toHaveURL("/inbox");
+    await expect(page).toHaveURL("/pipeline");
 
     // The header trigger opens it from the keyboard as well, and focus returns to the trigger.
     const trigger = page.getByTestId("command-palette-trigger");

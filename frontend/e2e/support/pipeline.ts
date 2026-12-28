@@ -50,7 +50,7 @@ function id(number: number): string {
 }
 
 /** The height of a board card row, which the virtualized journeys count with. */
-export const CARD_HEIGHT = 112;
+export const CARD_HEIGHT = 164;
 
 export const pipelineFixtureIds = {
   businessUnit: id(1),

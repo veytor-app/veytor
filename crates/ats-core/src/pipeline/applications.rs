@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use crate::candidates;
+use crate::candidates::{self, Activity};
 use crate::country_packs::CountryCode;
 use crate::db::DbError;
 use crate::ids::ReferralLinkId;
@@ -51,9 +51,13 @@ pub enum ApplicationError {
 }
 
 /// Staff intake enqueues automations; held intake waits for release.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dispatch {
     Enqueue,
     Hold,
+    /// No automation runs for this write and none waits: the application is not held, so no
+    /// release runs them later. A later move runs those of the stage it enters.
+    Skip,
 }
 
 pub struct Intake {
@@ -73,6 +77,17 @@ pub async fn create(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     input: Intake,
+    queue: &dyn StageEntryDispatch,
+) -> Result<ApplicationId, ApplicationError> {
+    create_with_activity(tx, unit, input, Activity::Now, queue).await
+}
+
+/// [`create`], with what it does to the candidate's last activity.
+pub async fn create_with_activity(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    input: Intake,
+    activity: Activity,
     queue: &dyn StageEntryDispatch,
 ) -> Result<ApplicationId, ApplicationError> {
     let candidate = repo::candidates::get_for_update(tx, unit, input.candidate)
@@ -133,7 +148,9 @@ pub async fn create(
         )
         .await?;
     }
-    record_activity(tx, unit, &candidate, input.at).await?;
+    if let Some(at) = activity_time(activity, input.at) {
+        record_activity(tx, unit, &candidate, at).await?;
+    }
     repo::audit_logs::append(
         tx,
         &NewAuditEntry {
@@ -210,6 +227,15 @@ pub async fn release(
         }
     }
     Ok(released)
+}
+
+/// The activity a write at `now` records, `None` to record none.
+fn activity_time(activity: Activity, now: Timestamp) -> Option<Timestamp> {
+    match activity {
+        Activity::Now => Some(now),
+        Activity::At(at) => Some(at),
+        Activity::Keep => None,
+    }
 }
 
 pub(crate) async fn record_activity(
@@ -297,12 +323,36 @@ pub async fn move_stage(
     move_stage_audited(tx, unit, input, audit_actor, queue).await
 }
 
+/// What a move does beside the move itself.
+#[derive(Debug, Clone, Copy)]
+pub struct MoveEffects {
+    /// Only [`Dispatch::Enqueue`] runs the automations of the target stage.
+    pub dispatch: Dispatch,
+    pub activity: Activity,
+}
+
 /// [`move_stage`], with the actor its audit rows name. It says more than `moved_by` when a
 /// person moves through `/mcp` (ADR 0020 B6).
 pub async fn move_stage_audited(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     input: Move,
+    audit_actor: Actor,
+    queue: &dyn StageEntryDispatch,
+) -> Result<Moved, ApplicationError> {
+    let effects = MoveEffects {
+        dispatch: Dispatch::Enqueue,
+        activity: Activity::Now,
+    };
+    move_stage_with(tx, unit, input, effects, audit_actor, queue).await
+}
+
+/// [`move_stage_audited`], with the choice of its [`MoveEffects`].
+pub async fn move_stage_with(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    input: Move,
+    effects: MoveEffects,
     audit_actor: Actor,
     queue: &dyn StageEntryDispatch,
 ) -> Result<Moved, ApplicationError> {
@@ -435,7 +485,9 @@ pub async fn move_stage_audited(
         .filter(|(row, _)| !row.automations_held)
         .map(|(_, transition)| *transition)
         .collect();
-    automations::enqueue(tx, queue, unit, &released, at, StageEntryPurpose::Move).await?;
+    if effects.dispatch == Dispatch::Enqueue {
+        automations::enqueue(tx, queue, unit, &released, at, StageEntryPurpose::Move).await?;
+    }
     if input
         .candidate_message_provenance
         .as_deref()
@@ -447,7 +499,9 @@ pub async fn move_stage_audited(
         .iter()
         .map(|row| &locked_candidates[&row.candidate_id])
         .collect();
-    record_activities(tx, unit, &moved_candidates, at).await?;
+    if let Some(at) = activity_time(effects.activity, at) {
+        record_activities(tx, unit, &moved_candidates, at).await?;
+    }
     let entries: Vec<_> = applications
         .iter()
         .zip(&moved_candidates)

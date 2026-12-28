@@ -411,7 +411,7 @@ scenario("a fallback poll keeps the drawer's viewer open and reads the resume in
   const marks: (string | undefined)[] = [];
   page.on("request", (request) => {
     if (new URL(request.url()).pathname.endsWith("/resume-parses")) {
-      marks.push(request.headers()["x-talvoro-background"]);
+      marks.push(request.headers()["x-veytor-background"]);
     }
   });
   await page.goto(`/jobs/${pipeline.job}/pipeline?application=${pipeline.application}`);
@@ -439,7 +439,7 @@ scenario(
     const marks: (string | undefined)[] = [];
     page.on("request", (request) => {
       if (request.method() === "GET" && new URL(request.url()).pathname.endsWith("/resume-parses")) {
-        marks.push(request.headers()["x-talvoro-background"]);
+        marks.push(request.headers()["x-veytor-background"]);
       }
     });
     let documentReads = 0;
@@ -486,7 +486,7 @@ scenario("reads a merged candidate's resume as background only", async ({ page }
     Object.assign(window, { mergedReads: reads });
     window.fetch = (input, init) => {
       if (input instanceof Request && new URL(input.url).pathname.includes(`/candidates/${candidate}/`)) {
-        reads.push(input.headers.get("x-talvoro-background"));
+        reads.push(input.headers.get("x-veytor-background"));
       }
       return send(input, init);
     };
@@ -524,7 +524,7 @@ scenario("a reload of the open drawer reads the documents as background only", a
     Object.assign(window, { documentReads: reads });
     window.fetch = (input, init) => {
       if (input instanceof Request && new URL(input.url).pathname.endsWith("/documents")) {
-        reads.push(input.headers.get("x-talvoro-background"));
+        reads.push(input.headers.get("x-veytor-background"));
       }
       return send(input, init);
     };
