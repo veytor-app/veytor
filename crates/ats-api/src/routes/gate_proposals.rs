@@ -126,7 +126,7 @@ pub(crate) async fn propose_job_decision(
     require_approve(&mut tx, scope, decision.job_id).await?;
     let approver = approver(scope)?;
     let request_id = None;
-    let mut job_context = context(state, &request_id, scope);
+    let mut job_context = context(state, &request_id, scope).await?;
     job_context.trace_id = TraceId::parse(trace_id);
     workflow::check_decision(
         &mut tx,
@@ -383,7 +383,7 @@ pub async fn confirm_gate_proposal(
     let scope = locked_scope(&mut tx, &ctx, role, proposal.business_unit_id).await?;
     require_approve(&mut tx, &scope, proposal.job_id).await?;
     let approver = approver(&scope)?;
-    let mut job_context = context(&state, &request_id, &scope);
+    let mut job_context = context(&state, &request_id, &scope).await?;
     job_context.confirmed = Some(ProposalConfirmation {
         proposal_id: proposal.id,
         via_api_key_id: proposal.via_api_key_id,

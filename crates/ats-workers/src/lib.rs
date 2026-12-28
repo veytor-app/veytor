@@ -12,6 +12,7 @@ pub mod extraction;
 pub mod fast_apply_jobs;
 mod import_commit_job;
 pub mod import_jobs;
+pub mod jobs;
 pub mod offers;
 pub mod queue_upkeep;
 pub mod resume_jobs;
@@ -30,6 +31,8 @@ use ats_core::candidates::identity::{DigestKeys, KeyError};
 use ats_core::fast_apply::delivery::ConfirmationMail;
 use ats_core::imports::commit::CommitSettings;
 use ats_core::imports::jobs::DryRun;
+use ats_core::jobs::indexing::GOOGLE_INDEXING_QUEUE;
+use ats_core::jobs::indexing::google::IndexingClient;
 use ats_core::portal::email_intents::{self, Confirmations};
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::{
@@ -413,6 +416,9 @@ pub struct WorkerSettings {
     /// Sends interview reminders. `None` as `offer_mail`: their tasks stay queued.
     pub reminder_mail: Option<ats_core::scheduling::booking::reminders::Settings>,
     pub webhooks: Option<webhooks::WebhookWorkerSettings>,
+    /// What sends the Google Indexing notifications. `None` while the setting is off: then they
+    /// are consumed and nothing is sent.
+    pub google_indexing: Option<Arc<dyn IndexingClient>>,
     /// The resume parse and purge jobs. `None` without an LLM gateway: their tasks stay queued.
     pub resumes: Option<resume_jobs::ResumeSettings>,
     /// The talent index jobs.
@@ -451,6 +457,7 @@ impl WorkerSettings {
             message_mail: None,
             reminder_mail: None,
             webhooks: None,
+            google_indexing: None,
             resumes: None,
             talent: talent_jobs::TalentSettings::default(),
             restart: RestartPolicy::default(),
@@ -464,7 +471,7 @@ impl WorkerSettings {
 const IMPORT_LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
-pub const JOB_WORKERS: u32 = 53;
+pub const JOB_WORKERS: u32 = 54;
 
 /// The jobs that also have a schedule, and so a running scheduler.
 pub const SCHEDULERS: u32 = 21;
@@ -868,6 +875,10 @@ impl Workers {
             )
             .await?;
         }
+        let google_indexing =
+            jobs::google_indexing::google_indexing_job(pool.clone(), settings.google_indexing)
+                .await?;
+        supervisor.add(GOOGLE_INDEXING_QUEUE, &google_indexing);
         supervisor.add(NOOP_JOB, &noop);
         supervisor.add(queue_upkeep::QUEUE_UPKEEP_JOB, &queue_upkeep);
         supervisor.add(PURGE_RATE_WINDOWS_JOB, &purge_rate_windows);

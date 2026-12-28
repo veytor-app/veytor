@@ -59,6 +59,8 @@ pub struct Refusal {
 
 /// What an answer writes through.
 pub struct Deps<'a> {
+    /// Tells Google that a filled job has left the public pages.
+    pub indexing: &'a crate::jobs::indexing::Indexing,
     pub keys: Keys<'a>,
     pub emails: &'a dyn OfferEmailQueue,
     pub onboarding: &'a dyn Onboarding,
@@ -372,6 +374,7 @@ pub async fn accept(
             trace_id: ctx.trace_id.clone(),
             now,
             confirmed: None,
+            indexing: deps.indexing.clone(),
         },
         job_id,
         JobOpeningId::from_uuid(offer.row.job_opening_id),

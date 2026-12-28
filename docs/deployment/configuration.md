@@ -405,6 +405,21 @@ decides what an endpoint can reach. An unreadable value stops the process at sta
 Veytor also refuses an endpoint on the host and port of `PUBLIC_ORIGIN`. It cannot know every
 service your network exposes: list the ones the worker can reach in `WEBHOOK_DENIED_CIDRS`.
 
+## Google Indexing API
+
+Veytor can tell Google when a job page appears, changes, or goes away. It is off by default.
+The worker sends the requests, to `oauth2.googleapis.com` and `indexing.googleapis.com`.
+
+| Variable | Default | Meaning |
+| :--- | :--- | :--- |
+| `GOOGLE_INDEXING_ENABLED` | `false` | `true` sends the notifications. Another value stops the process at startup. |
+| `GOOGLE_INDEXING_SERVICE_ACCOUNT_JSON` | empty | The JSON key file of a Google service account that owns the site in Search Console. Required when enabled; a key that cannot be read stops the process at startup. It never appears in logs or errors. |
+
+It needs `PUBLIC_ORIGIN`: without it, no notification is queued. While the setting is off, the
+queued notifications are consumed and nothing is sent, so turning it on later does not send the
+earlier changes. A notification that Google cannot take for now, such as over the daily quota, is
+tried again for about a day; a refused one is logged and dropped.
+
 ## Reverse proxy paths
 
 The web app and the API share one origin (ADR 0003 section 3). In production, the reverse proxy

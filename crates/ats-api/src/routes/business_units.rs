@@ -11,6 +11,7 @@ use ats_core::candidates;
 use ats_core::country_packs::DistanceUnit;
 use ats_core::extensions::pii::PiiField;
 use ats_core::ids::BusinessUnitId;
+use ats_core::jobs::indexing::IndexingAction;
 use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, Subject, TraceId};
 use ats_core::repo;
 use ats_core::repo::business_units::{BusinessUnit, WriteError};
@@ -549,7 +550,13 @@ pub async fn archive_business_unit(
                 detail: LAST_ACTIVE_UNIT,
             });
         }
-        repo::business_units::archive(&mut tx, unit.id, state.clock.now()).await?;
+        if repo::business_units::archive(&mut tx, unit.id, state.clock.now()).await? {
+            state
+                .indexing()
+                .await?
+                .unit_jobs(&mut tx, unit.id, IndexingAction::Deleted)
+                .await?;
+        }
     }
     let unit = repo::business_units::get(&mut tx, unit.id)
         .await?
@@ -577,15 +584,22 @@ pub async fn archive_business_unit(
     ),
 )]
 pub async fn unarchive_business_unit(
+    State(state): State<AppState>,
     ctx: AuthContext,
     Path(raw_id): Path<String>,
 ) -> Result<Json<BusinessUnitBody>, ApiError> {
     let mut tx = ctx.tenant_tx().await?;
     let unit = managed_unit(&ctx, &mut tx, &raw_id).await?;
-    if unit.is_archived() {
-        repo::business_units::unarchive(&mut tx, unit.id)
+    if unit.is_archived()
+        && repo::business_units::unarchive(&mut tx, unit.id)
             .await
-            .map_err(write_error)?;
+            .map_err(write_error)?
+    {
+        state
+            .indexing()
+            .await?
+            .unit_jobs(&mut tx, unit.id, IndexingAction::Updated)
+            .await?;
     }
     let unit = repo::business_units::get(&mut tx, unit.id)
         .await?

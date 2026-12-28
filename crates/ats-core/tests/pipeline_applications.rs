@@ -459,6 +459,7 @@ async fn close_and_intake_order_on_the_same_job_lock() {
             trace_id: None,
             now: later(),
             confirmed: None,
+            indexing: Default::default(),
         };
         let intake = Intake {
             job,

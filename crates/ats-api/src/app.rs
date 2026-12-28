@@ -28,6 +28,8 @@ use ats_core::fast_apply::delivery::ConfirmationMail;
 use ats_core::fast_apply::upload::{Admission, AdmissionSettings, Limits};
 use ats_core::ids::OrganizationId;
 use ats_core::jobs::architect;
+use ats_core::jobs::indexing::google::GoogleIndexingSettings;
+use ats_core::jobs::indexing::{Indexing, IndexingProducer};
 use ats_core::llm_credentials::{CredentialsFallback, PrivateEndpoints, StoredKeyCheckError};
 use ats_core::messaging::ChannelKind;
 use ats_core::messaging::hash_key::{HashKey, HashKeyError};
@@ -110,6 +112,8 @@ pub struct ApiConfig {
     pub calendars: Vec<Arc<ProviderSettings>>,
     /// `WEBHOOK_ALLOW_HTTP`, `WEBHOOK_ALLOWED_CIDRS`, `WEBHOOK_DENIED_CIDRS`.
     pub webhooks: WebhookSettings,
+    /// `GOOGLE_INDEXING_ENABLED` and the service account it needs.
+    pub google_indexing: GoogleIndexingSettings,
     /// Stable independent screening hash key (ADR 0018 A6). Without it, account-secret writes are disabled.
     pub screening_hash_key: Option<HashKey>,
     /// `SCREENING_PAGE_TOKEN_KEY` and the turn settings; `None` while the key is unset.
@@ -352,6 +356,7 @@ impl ApiConfig {
                 .map(Arc::new)
                 .collect(),
             webhooks: WebhookSettings::from_lookup(&lookup)?,
+            google_indexing: GoogleIndexingSettings::from_lookup(&lookup)?,
             screening_hash_key: HashKey::from_lookup(&lookup)?,
             screening: ScreeningConfig::from_lookup(&lookup)?,
             whatsapp: crate::screening::whatsapp(&lookup)?,
@@ -649,6 +654,9 @@ pub struct AppState {
     webhook_queue: Arc<OnceCell<Arc<dyn WebhookQueue>>>,
     /// What webhook endpoints this deployment accepts.
     pub webhooks: Arc<WebhookSettings>,
+    indexing: Arc<OnceCell<Indexing>>,
+    /// Whether and as whom the workers call Google's Indexing API.
+    pub google_indexing: GoogleIndexingSettings,
     /// Encrypts stored third-party secrets (`SECRETS_ENCRYPTION_KEYS`). `None` when unset: then
     /// no BYOK key can be stored (`503 encryption-not-configured`).
     pub secrets: Option<Arc<SecretKeys>>,
@@ -773,6 +781,8 @@ impl AppState {
             stage_entry: Arc::new(OnceCell::new()),
             webhook_queue: Arc::new(OnceCell::new()),
             webhooks: Arc::new(WebhookSettings::default()),
+            indexing: Arc::default(),
+            google_indexing: GoogleIndexingSettings::default(),
             secrets: None,
             screening_hash_key: None,
             talent_search: SearchSettings::ephemeral(),
@@ -901,6 +911,22 @@ impl AppState {
             })
             .await?;
         Ok(queue.as_ref())
+    }
+
+    /// What a change of a job's public state tells Google with. It enqueues nothing without a
+    /// `PUBLIC_ORIGIN`. It does not depend on `GOOGLE_INDEXING_ENABLED`: the worker reads that.
+    pub(crate) async fn indexing(&self) -> Result<&Indexing, ApiError> {
+        self.indexing
+            .get_or_try_init(|| async {
+                let Some(origin) = self.auth.public_origin.clone() else {
+                    return Ok(Indexing::default());
+                };
+                IndexingProducer::build(self.pool.clone())
+                    .await
+                    .map(|queue| Indexing::new(origin, Arc::new(queue)))
+                    .map_err(ApiError::internal)
+            })
+            .await
     }
 
     /// Uses the configured webhook rules instead of the defaults.
@@ -1237,6 +1263,8 @@ async fn log_request(request: Request, next: Next) -> Response {
 pub enum StartupError {
     #[error("cannot set up the calendar provider client")]
     CalendarClient,
+    #[error("cannot set up the Google Indexing client")]
+    IndexingClient,
     #[error(transparent)]
     Database(#[from] DbError),
     #[error("cannot listen on the configured address")]
@@ -1526,6 +1554,7 @@ impl PreparedApi {
             state.calendars.insert(Arc::new(client));
         }
         state.webhooks = Arc::new(config.webhooks.clone());
+        state.google_indexing = config.google_indexing.clone();
         state.screening_hash_key = config.screening_hash_key.clone();
         state.screening = config.screening.clone();
         state = state.with_account_validators(
@@ -1665,6 +1694,11 @@ impl PreparedApi {
             message_mail: self.state.message_mail_settings(),
             reminder_mail: self.state.reminder_mail_settings(),
             restart: ats_workers::RestartPolicy::default(),
+            google_indexing: self
+                .state
+                .google_indexing
+                .client(self.state.clock.clone())
+                .map_err(|_| StartupError::IndexingClient)?,
             webhooks: Some(WebhookWorkerSettings {
                 keys: self.state.secrets.clone(),
                 settings: self.state.webhooks.clone(),

@@ -7,6 +7,7 @@
 //! order, and writes with the expected status in its `WHERE` clause.
 
 use crate::ids::{JobId, JobOpeningId};
+use crate::jobs::indexing::IndexingAction;
 use crate::jobs::{JobStatus, OpeningStatus};
 use crate::privacy::audit::AuditEvent;
 use crate::tenancy::TenantTx;
@@ -152,6 +153,14 @@ async fn change(
     if next == JobStatus::Open && job.status != JobStatus::Open {
         let trigger = crate::talent::rediscovery::Trigger::JobReopened;
         crate::talent::rediscovery::on_job_opened(tx, ctx.unit, id, trigger, ctx.now).await?;
+    }
+    if next != job.status {
+        let action = if next == JobStatus::Open {
+            IndexingAction::Updated
+        } else {
+            IndexingAction::Deleted
+        };
+        ctx.indexing.job(tx, id, action).await?;
     }
     audit(tx, ctx, id, operation.event(opening_id)).await?;
     match next {
