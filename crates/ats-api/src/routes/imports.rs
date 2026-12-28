@@ -594,11 +594,31 @@ fn within_value_limits(values: &ImportValueMappings) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// A file value is compared after trimming, so a key with outer spaces would match no row. It is
+/// refused rather than trimmed, which could make two keys one. No error names a value.
+fn trimmed_value_keys(values: &ImportValueMappings) -> Result<(), ApiError> {
+    let padded = |value: &String| value.trim() != value;
+    let refused = |pointer| {
+        ApiError::Validation(vec![FieldError::new(
+            pointer,
+            "Give each value without leading or trailing spaces.",
+        )])
+    };
+    if values.job.keys().any(padded) {
+        return Err(refused("/mapping/values/job"));
+    }
+    if values.stage.values().flat_map(|s| s.keys()).any(padded) {
+        return Err(refused("/mapping/values/stage"));
+    }
+    Ok(())
+}
+
 /// Map the file's columns and values.
 ///
 /// Changing the format, encoding or delimiter reads the file again. Any other mapping starts the
 /// dry run. `values.job` takes at most 500 entries, `values.stage` at most 500 stage entries in
-/// all (a job with an empty map counts as one), and a file value at most 10000 characters.
+/// all (a job with an empty map counts as one), and a file value at most 10000 characters. A file
+/// value with a leading or trailing space is refused.
 #[utoipa::path(
     put, path = "/v1/business-units/{business_unit_id}/imports/{import_id}/mapping", tag = "imports",
     operation_id = "putImportMapping",
@@ -628,6 +648,7 @@ pub async fn put_import_mapping(
     importer(&scope)?;
     let id = batch_id(&raw)?;
     within_value_limits(&body.mapping.values)?;
+    trimmed_value_keys(&body.mapping.values)?;
     let unit = scope.business_unit.id;
     let mapping: Mapping = serde_json::to_value(&body.mapping)
         .and_then(serde_json::from_value)

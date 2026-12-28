@@ -597,6 +597,43 @@ async fn a_value_map_beyond_the_limits_is_refused_without_its_values() {
 }
 
 #[tokio::test]
+async fn a_value_key_with_outer_spaces_is_refused_without_its_value() {
+    let world = World::new().await;
+    let id = world.uploaded(b"name\nAda\n").await;
+    let job = uuid::Uuid::new_v4().to_string();
+    let stage = uuid::Uuid::new_v4().to_string();
+    let cases = [
+        (json!({ "job": { "CANARY ": null } }), "/mapping/values/job"),
+        (
+            json!({ "job": { "CANARY": null, "CANARY ": null } }),
+            "/mapping/values/job",
+        ),
+        (
+            json!({ "stage": { job: { "CANARY ": stage } } }),
+            "/mapping/values/stage",
+        ),
+    ];
+    for (values, pointer) in cases {
+        let body = mapping(0, json!({ "fields": {}, "values": values }));
+        let response = world
+            .call("PUT", &format!("/{id}/mapping"), Some(body))
+            .await;
+        assert_eq!(response.status, 422, "{}", response.text);
+        assert_eq!(response.json()["errors"][0]["pointer"], pointer);
+        assert!(!response.text.contains("CANARY"), "{}", response.text);
+    }
+    // The empty key stands for an empty cell, so the request goes on to the batch.
+    let body = mapping(
+        0,
+        json!({ "fields": {}, "values": { "job": { "": null } } }),
+    );
+    let response = world
+        .call("PUT", &format!("/{id}/mapping"), Some(body))
+        .await;
+    assert_eq!(response.status, 409, "{}", response.text);
+}
+
+#[tokio::test]
 async fn a_row_with_a_wrong_cell_count_stores_no_values() {
     let w = World::new().await;
     let id = w

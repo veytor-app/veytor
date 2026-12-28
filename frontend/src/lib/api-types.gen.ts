@@ -1218,7 +1218,8 @@ export interface paths {
          * Map the file's columns and values.
          * @description Changing the format, encoding or delimiter reads the file again. Any other mapping starts the
          *     dry run. `values.job` takes at most 500 entries, `values.stage` at most 500 stage entries in
-         *     all (a job with an empty map counts as one), and a file value at most 10000 characters.
+         *     all (a job with an empty map counts as one), and a file value at most 10000 characters. A file
+         *     value with a leading or trailing space is refused.
          */
         put: operations["putImportMapping"];
         post?: never;
