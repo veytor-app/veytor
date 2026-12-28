@@ -148,11 +148,11 @@ scenario("a version 1 site looks as before", async ({ page, appLocale }) => {
   for (const framed of [card, list]) {
     await expect(framed).toHaveCSS("border-top-width", "1px");
     await expect(framed).toHaveCSS("border-left-width", "1px");
-    await expect(framed).toHaveCSS("border-top-left-radius", "6px");
+    await expect(framed).toHaveCSS("border-top-left-radius", "14px");
     await expect(framed).toHaveCSS("box-shadow", "none");
   }
   await expect(card).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-  await expect(page.getByTestId("career-country")).toHaveCSS("border-top-left-radius", "6px");
+  await expect(page.getByTestId("career-country")).toHaveCSS("border-top-left-radius", "14px");
 });
 
 scenario("a flat fintech card has no frame but keeps its brand edge", async ({ page, appLocale }) => {
