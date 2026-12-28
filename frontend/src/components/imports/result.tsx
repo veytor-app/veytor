@@ -6,7 +6,6 @@ import { Link } from "@tanstack/react-router";
 import { Download } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { MONO_CLASSES } from "@/components/privacy/portal-format";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -124,7 +123,7 @@ function ResultRow({ row }: { row: ImportRow }) {
     // biome-ignore lint/a11y/useFocusableInteractive: a row is not a control.
     <div role="row" className={`${GRID} border-b py-3 text-sm`} data-testid={`import-row-${row.line}`}>
       <Cell>
-        <span className={MONO_CLASSES}>{row.line}</span>
+        <span className="font-mono text-xs tabular-nums">{row.line}</span>
       </Cell>
       <Cell>
         <Badge variant={outcome === "error" ? "destructive" : "secondary"} data-testid="import-row-outcome">

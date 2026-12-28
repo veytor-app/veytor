@@ -157,8 +157,8 @@ export const previewRows: Schema["ImportRow"][] = [
 
 /** The rows after a commit: the values are gone, the outcomes and record IDs stay. */
 const committedRows: Schema["ImportRow"][] = [
-  row(2, "create", { values: null, committed_action: "created", candidate_id: ids.candidate }),
-  row(3, "merge", { values: null, committed_action: "merged", candidate_id: ids.otherCandidate }),
+  row(2, "create", { values: null, committed_action: "created", candidate_id: ids.candidate, job_id: ids.job }),
+  row(3, "merge", { values: null, committed_action: "merged", candidate_id: ids.otherCandidate, job_id: ids.job }),
   row(5, "create", {
     values: null,
     committed_action: "error",

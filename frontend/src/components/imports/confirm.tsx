@@ -5,7 +5,6 @@ import { Link } from "@tanstack/react-router";
 
 import { useTranslation } from "react-i18next";
 
-import { MONO_CLASSES } from "@/components/privacy/portal-format";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
@@ -101,7 +100,7 @@ function CommitProblem({ error }: { error: unknown }) {
             className="underline underline-offset-4"
             data-testid="import-running-batch"
           >
-            <span className={MONO_CLASSES}>{error.importId}</span>
+            <span className="font-mono text-xs tabular-nums">{error.importId}</span>
           </Link>
         </>
       ) : null}
