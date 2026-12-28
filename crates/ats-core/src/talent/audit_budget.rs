@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::ai::clock;
 use crate::auth::password_reset::take_window_weighted;
@@ -42,11 +42,28 @@ pub async fn reserve(
     now: Timestamp,
 ) -> Result<Result<(), Duration>, DbError> {
     let mut tx = pool.begin().await?;
+    let taken = reserve_on(&mut tx, organization, rows, per_minute, now).await?;
+    match taken {
+        Ok(()) => tx.commit().await?,
+        Err(_) => tx.rollback().await?,
+    }
+    Ok(taken)
+}
+
+/// [`reserve`] in the caller's transaction, which it must roll back on `Err`: the first window
+/// may already hold the rows.
+pub(super) async fn reserve_on(
+    connection: &mut PgConnection,
+    organization: OrganizationId,
+    rows: u32,
+    per_minute: u32,
+    now: Timestamp,
+) -> Result<Result<(), Duration>, DbError> {
     for (seconds, divisor) in WINDOWS {
         let second = now.as_second();
         let start = Timestamp::from_second(second - second.rem_euclid(seconds)).unwrap_or(now);
         let taken = take_window_weighted(
-            &mut *tx,
+            &mut *connection,
             &counter_key(organization, seconds),
             start,
             i32::try_from(rows).unwrap_or(i32::MAX),
@@ -54,11 +71,9 @@ pub async fn reserve(
         )
         .await?;
         if !taken {
-            tx.rollback().await?;
             let end = clock::add(start, Duration::from_secs(seconds.unsigned_abs()));
             return Ok(Err(clock::until(now, end)));
         }
     }
-    tx.commit().await?;
     Ok(Ok(()))
 }

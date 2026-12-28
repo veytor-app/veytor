@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::db::DbError;
 use crate::geo::LatLon;
-use crate::ids::{BusinessUnitId, CandidateId};
+use crate::ids::{BusinessUnitId, CandidateId, JobId};
 use crate::repo::tenant_sql;
 use crate::tenancy::TenantTx;
 
@@ -90,6 +90,8 @@ pub struct Filters<'a> {
     pub within: Option<(LatLon, f64)>,
     pub pay: Option<PayCeiling<'a>>,
     pub contract_types: &'a [String],
+    /// A rediscovery run's job: its applicants and decided suggestions are left out.
+    pub without_job: Option<JobId>,
 }
 
 /// The sort key of a result, which a cursor seals. For a search with a branch it is the fused
@@ -311,6 +313,7 @@ async fn fetch(
         .bind(RRF_K)
         .bind(BRANCH_DEPTH)
         .bind(MAX_RESULTS)
+        .bind(filters.without_job.map(JobId::as_uuid))
         .fetch_all(tx.conn())
         .await?)
 }

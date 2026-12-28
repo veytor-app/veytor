@@ -2780,7 +2780,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "talent_pool": {
 <     "desired_contract_types": [],
 <     "desired_pay": null,
-<     "in_talent_pool": false
+<     "in_talent_pool": false,
+<     "rediscovery_suggestions": []
 <   },
 <   "version": 1
 < }
@@ -2880,7 +2881,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "talent_pool": {
 <     "desired_contract_types": [],
 <     "desired_pay": null,
-<     "in_talent_pool": false
+<     "in_talent_pool": false,
+<     "rediscovery_suggestions": []
 <   },
 <   "version": 1
 < }

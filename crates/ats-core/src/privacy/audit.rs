@@ -84,6 +84,7 @@ pub enum AuditAction {
     AiAuditChainVerified,
     TalentPoolSearched,
     TalentPoolKeyLookedUp,
+    TalentRediscoveryCompleted,
     BusinessUnitRetentionChanged,
     JobCreated,
     PipelineStageCreated,
@@ -256,6 +257,7 @@ impl AuditAction {
         Self::AiAuditChainVerified,
         Self::TalentPoolSearched,
         Self::TalentPoolKeyLookedUp,
+        Self::TalentRediscoveryCompleted,
         Self::BusinessUnitRetentionChanged,
         Self::JobCreated,
         Self::PipelineStageCreated,
@@ -375,6 +377,7 @@ impl AuditAction {
             Self::AiAuditChainVerified => "ai_audit.chain_verified",
             Self::TalentPoolSearched => "talent_pool.searched",
             Self::TalentPoolKeyLookedUp => "talent_pool.key_looked_up",
+            Self::TalentRediscoveryCompleted => "talent_rediscovery.completed",
             Self::BusinessUnitRetentionChanged => "business_unit.retention_changed",
             Self::JobCreated => "job.created",
             Self::PipelineStageCreated => "pipeline.stage_created",
@@ -1245,6 +1248,13 @@ pub enum AuditEvent {
         total: u32,
         candidate_ids: Vec<CandidateId>,
     },
+    /// A rediscovery run reached a final status (talent pool search spec §7.5): no count of
+    /// suggestions, and no candidate.
+    TalentRediscoveryCompleted {
+        run_id: crate::ids::TalentRediscoveryRunId,
+        status: &'static str,
+        semantic: Option<&'static str>,
+    },
     ExportGenerated {
         request_id: Uuid,
     },
@@ -1546,6 +1556,7 @@ impl AuditEvent {
             Self::ExportStarted { .. } => AuditAction::ExportStarted,
             Self::TalentPoolSearched { .. } => AuditAction::TalentPoolSearched,
             Self::TalentPoolKeyLookedUp { .. } => AuditAction::TalentPoolKeyLookedUp,
+            Self::TalentRediscoveryCompleted { .. } => AuditAction::TalentRediscoveryCompleted,
             Self::ExportGenerated { .. } => AuditAction::ExportGenerated,
             Self::ExportRedelivered { .. } => AuditAction::ExportRedelivered,
             Self::ComplianceExportGenerated { .. } => AuditAction::ComplianceExportGenerated,
@@ -2105,6 +2116,15 @@ impl AuditEvent {
             } => json!({
                 "key_kinds": key_kinds.iter().map(|kind| kind.as_str()).collect::<Vec<_>>(),
                 "candidate_ids": candidate_ids,
+            }),
+            Self::TalentRediscoveryCompleted {
+                run_id,
+                status,
+                semantic,
+            } => json!({
+                "run_id": run_id,
+                "status": status,
+                "semantic": semantic,
             }),
             Self::TalentPoolSearched {
                 kind,
