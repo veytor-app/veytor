@@ -36,7 +36,8 @@ pub const KEY_LIMIT: i32 = 20;
 pub struct NewSubmission {
     pub id: ApplicationSubmissionId,
     pub business_unit_id: BusinessUnitId,
-    pub job_id: JobId,
+    /// None for a talent pool submission (career-builder-v2 §5.4).
+    pub job_id: Option<JobId>,
     pub orphan_id: Uuid,
     pub reference: String,
     pub contact_key_kind: ContactKeyKind,
@@ -74,7 +75,7 @@ pub enum Outcome {
 
 #[derive(Debug, thiserror::Error)]
 pub enum IntakeError {
-    /// The job is not open, or its unit is archived.
+    /// The job is not open, or the unit is archived.
     #[error("the job was not found")]
     NotFound,
     #[error("the application form changed")]
@@ -159,33 +160,48 @@ async fn record(
     now: Timestamp,
 ) -> Result<Outcome, IntakeError> {
     let organization = tx.organization_id();
-    let job = tx
-        .job_for_share(new.business_unit_id, new.job_id)
-        .await?
-        .filter(accepts_applications)
-        .ok_or(IntakeError::NotFound)?;
+    let job = match new.job_id {
+        Some(job_id) => Some(
+            tx.job_for_share(new.business_unit_id, job_id)
+                .await?
+                .filter(accepts_applications)
+                .ok_or(IntakeError::NotFound)?,
+        ),
+        None => None,
+    };
     if tx.unit_archived(new.business_unit_id).await? {
         return Err(IntakeError::NotFound);
     }
-    let questions = &job.content.knockout_questions;
+    let questions = job
+        .as_ref()
+        .map_or(&[][..], |job| &job.content.knockout_questions[..]);
     if keys.form_revision(organization, questions) != new.form_revision {
         return Err(IntakeError::FormChanged);
     }
     let answers = answers(questions, &new.answers)?;
 
     if !tx.within_limits(new, ip, now).await? {
-        tx.count_limit_drop(new.business_unit_id, new.job_id, now)
-            .await?;
-        tx.audit_limit_drop(new.business_unit_id, new.job_id, now)
-            .await?;
+        match new.job_id {
+            Some(job_id) => {
+                tx.count_limit_drop(new.business_unit_id, job_id, now)
+                    .await?;
+                tx.audit_limit_drop(new.business_unit_id, job_id, now)
+                    .await?;
+            }
+            // `job_intake_drops` counts per job, so these are only audited.
+            None => {
+                tx.audit_talent_pool_limit_drop(new.business_unit_id, now)
+                    .await?;
+            }
+        }
         return Ok(Outcome::Dropped);
     }
 
     let flagged = answers.iter().any(|answer| answer.disqualifying);
     // A code that does not resolve is ignored: a broken link never blocks an application (§7.7).
-    let referral = match &new.referral_code {
-        Some(code) => tx.referral(new.business_unit_id, new.job_id, code).await?,
-        None => None,
+    let referral = match (new.job_id, &new.referral_code) {
+        (Some(job_id), Some(code)) => tx.referral(new.business_unit_id, job_id, code).await?,
+        _ => None,
     };
     let (source, source_detail) = match referral {
         Some(_) => (SubmissionSource::Referral, None),

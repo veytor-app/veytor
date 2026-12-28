@@ -237,7 +237,7 @@ impl Fixture {
         let new = NewSubmission {
             id,
             business_unit_id: self.unit,
-            job_id: self.job,
+            job_id: Some(self.job),
             orphan_id: orphan,
             reference: "ABCD1234".to_owned(),
             contact_key_kind: kind,

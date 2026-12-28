@@ -19643,6 +19643,104 @@
         ],
         "type": "string"
       },
+      "TalentPoolForm": {
+        "description": "The form of the talent pool, which has no job.",
+        "properties": {
+          "files": {
+            "$ref": "#/components/schemas/ApplicationFiles"
+          },
+          "form_revision": {
+            "type": "string"
+          },
+          "privacy": {
+            "$ref": "#/components/schemas/ApplicationPrivacy"
+          }
+        },
+        "required": [
+          "form_revision",
+          "privacy",
+          "files"
+        ],
+        "type": "object"
+      },
+      "TalentPoolInput": {
+        "additionalProperties": false,
+        "description": "The `application` part of a talent pool submission. The contact key is the email.",
+        "properties": {
+          "consents": {
+            "description": "`talent_pool` is required.",
+            "items": {
+              "$ref": "#/components/schemas/ApplicationConsentChoice"
+            },
+            "type": "array"
+          },
+          "email": {
+            "type": "string"
+          },
+          "form_revision": {
+            "type": "string"
+          },
+          "full_name": {
+            "type": "string"
+          },
+          "linkedin_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "locale": {
+            "$ref": "#/components/schemas/JobLanguageName"
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone_country_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "privacy_notice": {
+            "$ref": "#/components/schemas/ApplicationNoticeShown"
+          },
+          "website": {
+            "description": "The honeypot the form hides. A person leaves it empty.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "full_name",
+          "email",
+          "locale",
+          "form_revision",
+          "consents",
+          "privacy_notice",
+          "website"
+        ],
+        "type": "object"
+      },
+      "TalentPoolUpload": {
+        "additionalProperties": false,
+        "properties": {
+          "application": {
+            "$ref": "#/components/schemas/TalentPoolInput"
+          },
+          "resume": {
+            "description": "PDF, DOCX, JPEG, or PNG by magic bytes, at most 10 MiB.",
+            "format": "binary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "application",
+          "resume"
+        ],
+        "type": "object"
+      },
       "TalentPosition": {
         "properties": {
           "end": {
@@ -44793,6 +44891,229 @@
         "summary": "A published career site. Drafts and prompt history are never served.",
         "tags": [
           "career-site"
+        ]
+      }
+    },
+    "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}/talent-pool-form": {
+      "get": {
+        "description": "Public: no credential. A site that is not published, whose published revision has no\n`talent_pool_cta` block, or whose unit is archived, an unknown site, and an unknown\norganization all get the same `404`.",
+        "operationId": "getTalentPoolForm",
+        "parameters": [
+          {
+            "description": "The organization's slug.",
+            "in": "path",
+            "name": "organization_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The career site's slug.",
+            "in": "path",
+            "name": "career_site_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The notices' language. en-US when absent.",
+            "in": "query",
+            "name": "locale",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/JobLanguageName"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalentPoolForm"
+                }
+              }
+            },
+            "description": "The form."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: the same answer whatever the cause."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "The form of the talent pool behind a career site's button.",
+        "tags": [
+          "fast-apply"
+        ]
+      }
+    },
+    "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}/talent-pool-submissions": {
+      "post": {
+        "description": "Public: no credential. The request must carry `Origin` equal to the public origin. Every\n`202` has the same form, whatever exists.",
+        "operationId": "submitToTalentPool",
+        "parameters": [
+          {
+            "description": "The organization's slug.",
+            "in": "path",
+            "name": "organization_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The career site's slug.",
+            "in": "path",
+            "name": "career_site_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/TalentPoolUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationReceipt"
+                }
+              }
+            },
+            "description": "Accepted. The same shape in every case."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: the request carries an `Authorization` header."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "`notice-changed` or `form-changed`. Nothing was stored."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Payload Too Large."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "`validation-failed` or `unsupported-file`."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate Limited: 10 applications per address per hour.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the limit resets.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable. Nothing was stored; retry later."
+          }
+        },
+        "summary": "Join a unit's talent pool, without a job.",
+        "tags": [
+          "fast-apply"
         ]
       }
     },
