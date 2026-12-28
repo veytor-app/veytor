@@ -994,14 +994,23 @@ fn scheduling_link_plans(
         };
         format!("/v1/business-units/{unit}/{collection}/{id}/{action}")
     };
-    let unit = readable_unit(own, caller)
-        .unwrap_or(own.units[0].id)
-        .to_string();
+    let unit_id = readable_unit(own, caller).unwrap_or(own.units[0].id);
+    let unit = unit_id.to_string();
     let mut plans: Vec<Plan> = foreign_ids(target)
         .into_iter()
         .map(|foreign| Plan::foreign(verb, uri(&foreign, target), body.clone()))
         .collect();
-    plans.push(Plan::foreign(verb, uri(&unit, target), body.clone()));
+    let permission = if verb == "GET" {
+        ats_core::auth::permissions::UnitPermission::SchedulingRead
+    } else {
+        ats_core::auth::permissions::UnitPermission::SchedulingManage
+    };
+    let held = ats_core::auth::permissions::Permissions::for_user(caller.role, &caller.memberships)
+        .has_in(unit_id, permission);
+    // As for the pools: a caller without the permission is refused with `403` before any lookup,
+    // so that request has to leak and change nothing, and cannot answer `404`.
+    let plan = if held { Plan::foreign } else { Plan::own };
+    plans.push(plan(verb, uri(&unit, target), body.clone()));
     if verb == "POST" && !by_link {
         for (member, id) in [
             ("pool_id", target.interviewer_pool),

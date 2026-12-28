@@ -2124,6 +2124,14 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                                 "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}"
                                 | "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/archive",
                             ) => 404,
+                            // The matrix names no stored interviewer and no stored link.
+                            (
+                                "POST",
+                                "/v1/business-units/{business_unit_id}/applications/{application_id}/scheduling-links"
+                                | "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/resend"
+                                | "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/share"
+                                | "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/cancel",
+                            ) => 404,
                             // A job of an archived unit takes no applications, so it gets no link.
                             (
                                 "POST",
