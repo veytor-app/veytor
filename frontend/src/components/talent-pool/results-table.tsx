@@ -13,6 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { TalentItem, TalentResult } from "@/lib/talent-pool";
 
 import { Contact } from "./contact";
+import { Justification } from "./justification";
 
 const column = createColumnHelper<TalentItem>();
 
@@ -95,21 +96,6 @@ function useColumns() {
 /** The justification the server computed from the same row, with no AI call (spec §6.5). */
 function Why({ item }: { item: TalentItem }) {
   const { t } = useTranslation();
-  const { semantic, text, matched_skills: skills, preferences } = item.justification;
-  const rows = [
-    {
-      id: "semantic",
-      value: semantic
-        ? t("talentPool.why.semanticValue", { rank: semantic.rank, similarity: semantic.similarity })
-        : t("talentPool.why.notRanked"),
-    },
-    { id: "text", value: text ? t("talentPool.why.rankValue", { rank: text.rank }) : t("talentPool.why.notRanked") },
-    { id: "pay", value: preferences ? t(`talentPool.why.preference.${preferences.pay}`) : t("candidates.masked") },
-    {
-      id: "contractType",
-      value: preferences ? t(`talentPool.why.preference.${preferences.contract_type}`) : t("candidates.masked"),
-    },
-  ] as const;
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -118,33 +104,7 @@ function Why({ item }: { item: TalentItem }) {
         </Button>
       </PopoverTrigger>
       <PopoverContent data-testid="talent-why-content">
-        <dl className="grid gap-2">
-          {rows.map((row) => (
-            <div key={row.id} className="flex justify-between gap-3" data-testid={`talent-why-${row.id}`}>
-              <dt className="text-muted-foreground">{t(`talentPool.why.${row.id}`)}</dt>
-              <dd className="text-right">{row.value}</dd>
-            </div>
-          ))}
-          <div className="flex flex-col gap-1" data-testid="talent-why-skills">
-            <dt className="text-muted-foreground">{t("talentPool.columns.skills")}</dt>
-            <dd>
-              {skills === null ? (
-                t("candidates.masked")
-              ) : skills.length === 0 ? (
-                "—"
-              ) : (
-                <ul {...USER_CONTENT}>
-                  {skills.map((skill) => (
-                    <li key={`${skill.chip}:${skill.skill}`} className="flex justify-between gap-3">
-                      <span>{skill.skill}</span>
-                      <span className={MONO_CLASSES}>{skill.last_used}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </dd>
-          </div>
-        </dl>
+        <Justification justification={item.justification} testId="talent-why" />
       </PopoverContent>
     </Popover>
   );
