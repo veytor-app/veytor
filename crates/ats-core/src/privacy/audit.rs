@@ -100,6 +100,8 @@ pub enum AuditAction {
     ApplicationSubmissionConfirmed,
     ApplicationSubmissionDropped,
     ApplicationSubmissionsErased,
+    TalentPoolSubmissionConfirmed,
+    TalentPoolSubmissionDropped,
     ApplicationStageMoved,
     AutomationEmailSent,
     ScorecardPanelChanged,
@@ -295,6 +297,8 @@ impl AuditAction {
         Self::ApplicationSubmissionConfirmed,
         Self::ApplicationSubmissionDropped,
         Self::ApplicationSubmissionsErased,
+        Self::TalentPoolSubmissionConfirmed,
+        Self::TalentPoolSubmissionDropped,
         Self::ApplicationStageMoved,
         Self::AutomationEmailSent,
         Self::ScorecardPanelChanged,
@@ -437,6 +441,8 @@ impl AuditAction {
             Self::ApplicationSubmissionConfirmed => "application.submission_confirmed",
             Self::ApplicationSubmissionDropped => "application.submission_dropped",
             Self::ApplicationSubmissionsErased => "application.submissions_erased",
+            Self::TalentPoolSubmissionConfirmed => "talent_pool.submission_confirmed",
+            Self::TalentPoolSubmissionDropped => "talent_pool.submission_dropped",
             Self::ApplicationStageMoved => "application.stage_moved",
             Self::AutomationEmailSent => "automation.email_sent",
             Self::ScorecardPanelChanged => "scorecard.panel_changed",
@@ -1009,6 +1015,14 @@ pub enum AuditEvent {
     /// Staff deleted a person's unconfirmed submissions. Only the count, never the email.
     ApplicationSubmissionsErased {
         count: u64,
+    },
+    /// A talent pool submission, one without a job, was confirmed.
+    TalentPoolSubmissionConfirmed {
+        confirmed_via: &'static str,
+    },
+    /// An unconfirmed talent pool submission was deleted. The reason is a fixed code.
+    TalentPoolSubmissionDropped {
+        reason: &'static str,
     },
     /// A consent ticked on the application form, granted at its confirmation.
     ConsentGrantedByConfirmation {
@@ -1690,6 +1704,10 @@ impl AuditEvent {
             }
             Self::ApplicationSubmissionDropped { .. } => AuditAction::ApplicationSubmissionDropped,
             Self::ApplicationSubmissionsErased { .. } => AuditAction::ApplicationSubmissionsErased,
+            Self::TalentPoolSubmissionConfirmed { .. } => {
+                AuditAction::TalentPoolSubmissionConfirmed
+            }
+            Self::TalentPoolSubmissionDropped { .. } => AuditAction::TalentPoolSubmissionDropped,
             Self::ConsentGrantedByConfirmation { .. } => AuditAction::ConsentGranted,
             Self::ApplicationStageMoved { .. } => AuditAction::ApplicationStageMoved,
             Self::AutomationEmailSent { .. } => AuditAction::AutomationEmailSent,
@@ -2004,6 +2022,10 @@ impl AuditEvent {
                 json!({ "job_id": job_id, "reason": reason })
             }
             Self::ApplicationSubmissionsErased { count } => json!({ "count": count }),
+            Self::TalentPoolSubmissionConfirmed { confirmed_via } => {
+                json!({ "confirmed_via": confirmed_via })
+            }
+            Self::TalentPoolSubmissionDropped { reason } => json!({ "reason": reason }),
             Self::ConsentGrantedByConfirmation {
                 purpose,
                 consent_id,

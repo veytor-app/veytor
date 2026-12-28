@@ -4046,6 +4046,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}/talent-pool-form": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The form of the talent pool behind a career site's button.
+         * @description Public: no credential. A site that is not published, whose published revision has no
+         *     `talent_pool_cta` block, or whose unit is archived, an unknown site, and an unknown
+         *     organization all get the same `404`.
+         */
+        get: operations["getTalentPoolForm"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}/talent-pool-submissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Join a unit's talent pool, without a job.
+         * @description Public: no credential. The request must carry `Origin` equal to the public origin. Every
+         *     `202` has the same form, whatever exists.
+         */
+        post: operations["submitToTalentPool"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/public/organizations/{organization_slug}/feeds/jobs.xml": {
         parameters: {
             query?: never;
@@ -6990,7 +7033,8 @@ export interface components {
             confirmed_via: string;
             /** Format: date-time */
             created_at: string;
-            job_title: string;
+            /** @description Null for a talent pool submission. */
+            job_title: string | null;
             privacy_notice: components["schemas"]["ExportNoticeIdentity"];
             /** @description Purposes the person ticked on the form and the confirmation granted. */
             purposes: string[];
@@ -10861,6 +10905,35 @@ export interface components {
         };
         /** @enum {string} */
         TalentNoteCode: "contract_type_unknown" | "currency_unknown" | "postal_code_invalid" | "radius_without_postal_code" | "radius_clamped" | "experience_range_invalid" | "number_reference_unknown";
+        /** @description The form of the talent pool, which has no job. */
+        TalentPoolForm: {
+            files: components["schemas"]["ApplicationFiles"];
+            form_revision: string;
+            privacy: components["schemas"]["ApplicationPrivacy"];
+        };
+        /** @description The `application` part of a talent pool submission. The contact key is the email. */
+        TalentPoolInput: {
+            /** @description `talent_pool` is required. */
+            consents: components["schemas"]["ApplicationConsentChoice"][];
+            email: string;
+            form_revision: string;
+            full_name: string;
+            linkedin_url?: string | null;
+            locale: components["schemas"]["JobLanguageName"];
+            phone?: string | null;
+            phone_country_code?: string | null;
+            privacy_notice: components["schemas"]["ApplicationNoticeShown"];
+            /** @description The honeypot the form hides. A person leaves it empty. */
+            website: string;
+        };
+        TalentPoolUpload: {
+            application: components["schemas"]["TalentPoolInput"];
+            /**
+             * Format: binary
+             * @description PDF, DOCX, JPEG, or PNG by magic bytes, at most 10 MiB.
+             */
+            resume: string;
+        };
         TalentPosition: {
             /** @description Null while current. */
             end: string | null;
@@ -11011,7 +11084,7 @@ export interface components {
             document: components["schemas"]["UnconfirmedSubmissionDocument"];
             /** Format: uuid */
             id: string;
-            job: components["schemas"]["UnconfirmedSubmissionJob"];
+            job: null | components["schemas"]["UnconfirmedSubmissionJob"];
             knockout_answers: components["schemas"]["SubmittedKnockoutAnswer"][];
             pending_purposes: components["schemas"]["ApplicationConsentPurpose"][];
             reference: string;
@@ -26983,7 +27056,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description submission-cap or job-state-conflict. The submission is deleted. */
+            /** @description submission-cap, job-state-conflict or notice-changed. The submission is deleted. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -28814,6 +28887,164 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getTalentPoolForm: {
+        parameters: {
+            query?: {
+                /** @description The notices' language. en-US when absent. */
+                locale?: components["schemas"]["JobLanguageName"];
+            };
+            header?: never;
+            path: {
+                /** @description The organization's slug. */
+                organization_slug: string;
+                /** @description The career site's slug. */
+                career_site_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The form. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TalentPoolForm"];
+                };
+            };
+            /** @description Not Found: the same answer whatever the cause. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    submitToTalentPool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's slug. */
+                organization_slug: string;
+                /** @description The career site's slug. */
+                career_site_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["TalentPoolUpload"];
+            };
+        };
+        responses: {
+            /** @description Accepted. The same shape in every case. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplicationReceipt"];
+                };
+            };
+            /** @description Unauthenticated: the request carries an `Authorization` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `notice-changed` or `form-changed`. Nothing was stored. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Payload Too Large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `validation-failed` or `unsupported-file`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate Limited: 10 applications per address per hour. */
+            429: {
+                headers: {
+                    /** @description Seconds until the limit resets. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable. Nothing was stored; retry later. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

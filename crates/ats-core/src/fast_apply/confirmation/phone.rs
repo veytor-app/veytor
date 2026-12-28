@@ -77,8 +77,7 @@ impl Confirming<'_> {
     pub async fn by_code(&self, challenge: Uuid) -> Result<ByCode, ConfirmError> {
         match self.code_attempt(challenge).await {
             Ok(outcome) => Ok(outcome),
-            Err(Stop::Cap) => Err(ConfirmError::SubmissionCap),
-            Err(Stop::Fail(error)) => Err(error),
+            Err(Stop::Dropped(error) | Stop::Fail(error)) => Err(error),
             // A staff write took the number meanwhile: this code cannot reach that record.
             Err(Stop::Retry) => Ok(ByCode::Invalid),
         }
@@ -141,12 +140,14 @@ impl Confirming<'_> {
             .collect::<Result<Vec<_>, _>>()?;
         // The holder this confirmation would attach to, so its application is locked in order.
         let expected = recorded.iter().map(|holder| holder.candidate_id).min();
-        let application = self.application(&mut tx, unit, expected, seen.job).await?;
-        let job = repo::jobs::get_for_share(&mut tx, unit, seen.job)
+        // A talent pool submission is confirmed by email only.
+        let job_id = seen.job.ok_or(ConfirmError::NotFound)?;
+        let application = self.application(&mut tx, unit, expected, job_id).await?;
+        let job = repo::jobs::get_for_share(&mut tx, unit, job_id)
             .await?
             .ok_or(ConfirmError::NotFound)?;
         if application.is_none() {
-            repo::applications::first_active_stage(&mut tx, unit, seen.job).await?;
+            repo::applications::first_active_stage(&mut tx, unit, job_id).await?;
         }
         sqlx::query(&tenant_sql(LOCK_SUBMISSIONS))
             .bind(organization)
@@ -220,8 +221,7 @@ impl Confirming<'_> {
         };
         if let Some(refusal) = refusal(&mut tx, unit, &job).await? {
             tx.rollback().await?;
-            self.drop_for_closed_job(&proven, id, submission.job)
-                .await?;
+            self.drop_for_closed_job(&proven, id, job_id).await?;
             return Err(refusal.into());
         }
         proven.method = Method::PhoneCode {
@@ -236,7 +236,7 @@ impl Confirming<'_> {
             application: application.filter(|_| holder == expected),
             now,
         };
-        let outcome = self.complete(&mut tx, &proven, found).await;
+        let outcome = self.complete(&mut tx, &proven, found, job_id).await;
         settle(tx, outcome).await.map(ByCode::Confirmed)
     }
 

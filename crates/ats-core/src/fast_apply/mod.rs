@@ -18,6 +18,7 @@ pub mod purge;
 pub mod session;
 pub mod staff;
 pub mod staff_erasure;
+pub mod talent_pool;
 pub mod upload;
 
 use jiff::Timestamp;
@@ -196,7 +197,8 @@ pub struct SubmissionConfirmation {
 pub struct ApplicationSubmission {
     pub id: ApplicationSubmissionId,
     pub business_unit_id: BusinessUnitId,
-    pub job_id: JobId,
+    /// `None` for a talent pool submission.
+    pub job_id: Option<JobId>,
     /// Eight Crockford base-32 characters, shown as `XXXX-XXXX`. Not a credential.
     pub reference: String,
     pub contact_key_kind: ContactKeyKind,
