@@ -87,6 +87,15 @@ async fn owner(app: &AuthApp) -> String {
     session_for(&app.pool, org.organization_id, org.owner_id).await
 }
 
+/// The one cookie that authorize sets. 1.0.0 had no state cookie, so there is no old name to
+/// clear beside it.
+fn state_cookie(response: &common::TestResponse) -> &str {
+    let mut values = response.headers.get_all("set-cookie").iter();
+    let value = values.next().expect("a Set-Cookie header");
+    assert!(values.next().is_none(), "one Set-Cookie header");
+    value.to_str().expect("ascii")
+}
+
 async fn stored_requests(app: &AuthApp) -> Vec<(Vec<u8>, Vec<u8>)> {
     let mut tx = app.pool.begin().await.expect("begin");
     sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
@@ -116,7 +125,7 @@ async fn authorize_sets_the_cookie_and_stores_one_request_without_a_secret_in_th
     .await;
 
     assert_eq!(response.status, StatusCode::OK, "{}", response.text);
-    let cookie = response.set_cookie();
+    let cookie = state_cookie(&response);
     let (pair, attributes) = cookie.split_once("; ").expect("attributes");
     assert_eq!(
         attributes,
@@ -219,7 +228,7 @@ async fn begin(router: &Router, session: &str, provider: &str) -> Pending {
     )
     .await;
     assert_eq!(response.status, StatusCode::OK, "{}", response.text);
-    let cookie = response.set_cookie().split(';').next().expect("a pair");
+    let cookie = state_cookie(&response).split(';').next().expect("a pair");
     let page = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
