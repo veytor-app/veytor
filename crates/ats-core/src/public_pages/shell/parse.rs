@@ -98,8 +98,9 @@ fn end_of_raw_text(html: &str, from: usize, name: &str) -> Option<usize> {
 }
 
 pub(super) fn parse(html: &str) -> Result<Parsed, ShellError> {
-    let mut found: [Option<Range<usize>>; 8] = Default::default();
+    let mut found: [Option<Range<usize>>; 11] = Default::default();
     let mut inline_scripts = Vec::new();
+    let mut image_sizes = Vec::new();
     let mut in_head = false;
     let mut at = 0;
     while let Some(offset) = html[at..].find('<') {
@@ -134,6 +135,11 @@ pub(super) fn parse(html: &str) -> Result<Parsed, ShellError> {
                     (_, Some("og:title")) => Some(Place::OgTitle),
                     (_, Some("og:description")) => Some(Place::OgDescription),
                     (_, Some("og:image")) => Some(Place::OgImage),
+                    (Some("twitter:image"), _) => Some(Place::TwitterImage),
+                    (_, Some("og:image:width" | "og:image:height")) => {
+                        image_sizes.push((start..tag.end, Place::OgImageSize));
+                        None
+                    }
                     _ => None,
                 };
                 if let Some(place) = place {
@@ -172,6 +178,11 @@ pub(super) fn parse(html: &str) -> Result<Parsed, ShellError> {
             .ok_or(ShellError::Missing(name))?;
         places.push((range, place));
     }
+    // A shell may lack these.
+    if let Some(range) = found[Place::TwitterImage as usize].take() {
+        places.push((range, Place::TwitterImage));
+    }
+    places.append(&mut image_sizes);
     places.sort_by_key(|(range, _)| range.start);
     Ok(Parsed {
         places,
