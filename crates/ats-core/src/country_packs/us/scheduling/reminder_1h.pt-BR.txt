@@ -1,0 +1,12 @@
+Sua entrevista para {job_title} em {organization_name} começa em breve
+---
+Olá,
+
+Sua entrevista com {organization_name} para a vaga de {job_title} começa em breve.
+
+Entrevista: {interview_title}
+Quando: {start_local}
+Quem entrevista: {interviewer_name}
+Link do vídeo: {video_link}
+
+Para remarcar ou cancelar: {link}

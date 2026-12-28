@@ -416,6 +416,44 @@ fn requirement(
         ),
         ("get", "/v1/offers/current") => (Nothing, "GET", "/v1/offers/current", None),
         ("get", "/v1/scheduling/current") => (Nothing, "GET", "/v1/scheduling/current", None),
+        // A staff session is not a link token: `401` for every role.
+        ("get", "/v1/scheduling/current/slots") => (
+            Nothing,
+            "GET",
+            "/v1/scheduling/current/slots?from=2026-03-02T00:00:00Z&to=2026-03-03T00:00:00Z",
+            None,
+        ),
+        ("get", "/v1/scheduling/current/calendar.ics") => {
+            (Nothing, "GET", "/v1/scheduling/current/calendar.ics", None)
+        }
+        ("post", "/v1/scheduling/current/book") => (
+            Nothing,
+            "POST",
+            "/v1/scheduling/current/book",
+            Some(
+                json!({ "starts_at": "2026-03-02T10:00:00Z", "time_zone": "Etc/UTC",
+                "reminder_channel": "email" }),
+            ),
+        ),
+        ("post", "/v1/scheduling/current/reschedule") => (
+            Nothing,
+            "POST",
+            "/v1/scheduling/current/reschedule",
+            Some(json!({ "booking_id": "00000000-0000-4000-8000-000000000000" })),
+        ),
+        ("post", "/v1/scheduling/current/cancel") => (
+            Nothing,
+            "POST",
+            "/v1/scheduling/current/cancel",
+            Some(json!({ "booking_id": "00000000-0000-4000-8000-000000000000" })),
+        ),
+        ("get", "/v1/me/interviews") => (Nothing, "GET", "/v1/me/interviews", None),
+        ("post", "/v1/business-units/{business_unit_id}/interviews/{event_id}/cancel") => (
+            Unit(UnitPermission::SchedulingManage),
+            "POST",
+            "/v1/business-units/{u}/interviews/00000000-0000-4000-8000-000000000000/cancel",
+            Some(json!({ "reopen_link": false })),
+        ),
         ("get", "/v1/screening/current") => (Nothing, "GET", "/v1/screening/current", None),
         ("post", "/v1/offers/current/accept") => (
             Nothing,
@@ -2269,6 +2307,11 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                                 | "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/resend"
                                 | "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/share"
                                 | "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/cancel",
+                            ) => 404,
+                            // Nor a booked interview.
+                            (
+                                "POST",
+                                "/v1/business-units/{business_unit_id}/interviews/{event_id}/cancel",
                             ) => 404,
                             // A job of an archived unit takes no applications, so it gets no link.
                             (

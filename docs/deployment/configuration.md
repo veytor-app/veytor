@@ -81,6 +81,11 @@ A correction of a candidate's email ends the links sent to the old address. It d
 booked interview's calendar event, so the old address stays an attendee of that event until the
 interview is rescheduled or cancelled.
 
+A booking reads the interviewers' free and busy times once, just before it is stored. An event an
+interviewer adds in their own calendar between that read and the write of the interview to that
+calendar is not seen, and the calendar then holds two events at once. Veytor never books two of its
+own interviews over each other.
+
 ## Required by a feature
 
 Storage and email are off while `STORAGE_BACKEND` and `EMAIL_BACKEND` are unset. The

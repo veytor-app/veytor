@@ -10,14 +10,15 @@ use std::time::Duration;
 use ats_core::ai::Clock;
 use ats_core::db::DbError;
 use ats_core::queue::{
-    CalendarSyncInput, SchedulingInvitationInput, SchedulingInvitationQueue, SchedulingMessageInput,
+    CalendarSyncInput, SchedulingInvitationInput, SchedulingInvitationQueue,
+    SchedulingMessageInput, SchedulingReminderInput, SchedulingReminderQueue,
 };
 use ats_core::scheduling::booking::delivery::{self, Outcome, Settings};
 use ats_core::scheduling::booking::jobs::{
-    CALENDAR_SYNC_JOB, CONFIRMATION_JOB, CalendarSyncProducer, MessageProducer,
-    calendar_sync_retry_policy, message_retry_policy,
+    CALENDAR_SYNC_JOB, CONFIRMATION_JOB, CalendarSyncProducer, MessageProducer, REMINDER_JOB,
+    ReminderProducer, calendar_sync_retry_policy, message_retry_policy, reminder_retry_policy,
 };
-use ats_core::scheduling::booking::{messages, sweep, sync};
+use ats_core::scheduling::booking::{messages, reminders, sweep, sync};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
 use underway::task::RetryPolicy;
@@ -183,15 +184,48 @@ pub(crate) async fn add_messages(
     Ok(())
 }
 
+/// Builds the reminder job and hands it to `supervisor`.
+pub(crate) async fn add_reminders(
+    supervisor: &mut Supervisor,
+    pool: PgPool,
+    settings: reminders::Settings,
+) -> Result<(), crate::WorkerError> {
+    let worker_pool = pool.clone();
+    let settings = Arc::new(settings);
+    let job = Job::builder()
+        .step(move |_, input: SchedulingReminderInput| {
+            let pool = worker_pool.clone();
+            let settings = settings.clone();
+            async move {
+                match reminders::deliver(&pool, &settings, input).await {
+                    Ok(reminders::Outcome::Done) => To::done(),
+                    Ok(reminders::Outcome::Retry) | Err(_) => {
+                        Err(underway::task::Error::Retryable(
+                            "an interview reminder needs a retry".into(),
+                        ))
+                    }
+                }
+            }
+        })
+        .retry_policy(reminder_retry_policy())
+        .name(REMINDER_JOB)
+        .pool(pool)
+        .build()
+        .await?;
+    supervisor.add(REMINDER_JOB, &job);
+    Ok(())
+}
+
 #[derive(Clone, Copy, Serialize, Deserialize)]
 struct Sweep {}
 
-/// Adds the sweep and its schedule. It enqueues lost invitations again only where they can be
-/// sent.
+/// Adds the sweep and its schedule. It enqueues lost invitations and reminders again only where
+/// they can be sent.
 pub(crate) async fn add_sweep(
     supervisor: &mut Supervisor,
     pool: PgPool,
     invitations: bool,
+    reminder_mail: bool,
     lock_timeout: Duration,
     clock: Arc<dyn Clock>,
 ) -> Result<(), crate::WorkerError> {
@@ -203,25 +237,31 @@ pub(crate) async fn add_sweep(
     } else {
         None
     };
+    let reminder_producer = if reminder_mail {
+        Some(ReminderProducer::build(pool.clone()).await?)
+    } else {
+        None
+    };
     let job = Job::builder()
         .step(move |_, Sweep {}| {
             let pool = worker_pool.clone();
             let producer = producer.clone();
             let syncs = syncs.clone();
             let messages = messages.clone();
+            let reminder_producer = reminder_producer.clone();
             let now = clock.now();
             async move {
-                let queue = producer
-                    .as_ref()
-                    .map(|producer| producer as &dyn SchedulingInvitationQueue);
-                sweep::sweep(&pool, queue, lock_timeout)
-                    .await
-                    .map_err(|_| {
-                        underway::task::Error::Retryable(
-                            "the scheduling sweep needs a retry".into(),
-                        )
-                    })?;
-                sweep::sweep_events(&pool, &syncs, &messages, now, lock_timeout)
+                let queues = sweep::SweepQueues {
+                    invitations: producer
+                        .as_ref()
+                        .map(|producer| producer as &dyn SchedulingInvitationQueue),
+                    syncs: &syncs,
+                    messages: &messages,
+                    reminders: reminder_producer
+                        .as_ref()
+                        .map(|producer| producer as &dyn SchedulingReminderQueue),
+                };
+                sweep::run_all(&pool, queues, now, lock_timeout)
                     .await
                     .map_err(|_| {
                         underway::task::Error::Retryable(

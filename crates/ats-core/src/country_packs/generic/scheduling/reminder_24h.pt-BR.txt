@@ -1,0 +1,12 @@
+Lembrete: sua entrevista para {job_title} em {organization_name} está chegando
+---
+Olá,
+
+Este é um lembrete da sua entrevista com {organization_name} para a vaga de {job_title}.
+
+Entrevista: {interview_title}
+Quando: {start_local}
+Quem entrevista: {interviewer_name}
+Link do vídeo: {video_link}
+
+Para remarcar ou cancelar: {link}
