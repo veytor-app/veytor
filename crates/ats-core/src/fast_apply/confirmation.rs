@@ -2,10 +2,10 @@
 //! (career-site-and-fast-apply §§7.6, 7.8; ADR 0014 A2 and A11).
 //!
 //! One `READ COMMITTED` tenant transaction. Lock order: the advisory lock of the proven key, the
-//! holder's candidate row, the application, the job, the first stage, the submissions in
-//! ascending ID order, the proof session. Everything is checked again, on a fresh clock, after
-//! the last lock. A talent pool submission has no job, so no application, job or stage
-//! (`talent_pool`).
+//! unit row (without a job only), the holder's candidate row, the application, the job, the first
+//! stage, the submissions in ascending ID order, the proof session. Everything is checked again,
+//! on a fresh clock, after the last lock. A talent pool submission has no job, so no application,
+//! job or stage (`talent_pool`).
 
 use jiff::Timestamp;
 use serde::de::DeserializeOwned;
@@ -420,6 +420,14 @@ impl Confirming<'_> {
             .email
             .as_deref()
             .ok_or(ConfirmError::NotFound)?;
+        // Without a job, the unit's country decides whether a candidate is stored at all, so it
+        // must not change under the confirmation. A unit change locks the unit, then its
+        // candidates: this is taken before the holder.
+        if seen.job.is_none() {
+            repo::business_units::country_code_for_share(&mut tx, unit)
+                .await?
+                .ok_or(ConfirmError::NotFound)?;
+        }
         let holder: Option<Uuid> = sqlx::query_scalar(&tenant_sql(HOLDER))
             .bind(organization)
             .bind(unit.as_uuid())
