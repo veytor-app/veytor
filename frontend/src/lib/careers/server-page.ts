@@ -5,7 +5,7 @@
  */
 import type { PageHead } from "./page-head";
 
-const SERVER_PAGE_ID = "server-page";
+export const SERVER_PAGE_ID = "server-page";
 
 function readServerHead(): PageHead {
   const content = (selector: string) => document.head.querySelector(selector)?.getAttribute("content") ?? undefined;

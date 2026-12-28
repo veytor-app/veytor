@@ -1,6 +1,8 @@
 import type { Page } from "@playwright/test";
 
 import { expect, test } from "./support/app-test";
+import { careerSiteFixtureIds, useCareerSiteFixture } from "./support/career-site";
+import { fastApplyForm } from "./support/fast-apply";
 import { type AppLocale, translate } from "./support/locale-bundles";
 
 /**
@@ -28,6 +30,31 @@ const job = {
   posting_json_ld: posting,
 };
 
+type ServerPage = { title: string; description?: string; heading: string; lang: string; extra?: string };
+
+/** Answers the address with the built shell, filled in as ADR 0025 §3 says. */
+async function serveServerPage(page: Page, path: string, server: ServerPage) {
+  await page.route(`**${path}`, async (route) => {
+    const canonical = new URL(path, route.request().url()).href;
+    let body = (await (await route.fetch()).text())
+      .replace("<title>Veytor</title>", `<title>${server.title}</title>`)
+      .replace(/(<meta property="og:title" content=")[^"]*/, `$1${server.title}`)
+      .replace("</head>", `<link rel="canonical" href="${canonical}"/></head>`)
+      .replace(
+        "<body>",
+        `<body><div id="server-page" lang="${server.lang}"><h1>${server.heading}</h1><p>${server.description ?? ""}</p>` +
+          `<p><a href="/careers/acme">All open jobs</a></p>${"<p>We work in small teams.</p>".repeat(60)}` +
+          `${server.extra ?? ""}</div>`,
+      );
+    if (server.description) {
+      body = body
+        .replace(/(<meta name="description" content=")[^"]*/, `$1${server.description}`)
+        .replace(/(<meta property="og:description" content=")[^"]*/, `$1${server.description}`);
+    }
+    await route.fulfill({ contentType: "text/html; charset=utf-8", body });
+  });
+}
+
 /** Serves the server page for the job's address, and answers the public API once `release` runs. */
 async function serverRenderedJob(page: Page, locale: AppLocale, { found = true } = {}) {
   let release = () => {};
@@ -42,22 +69,12 @@ async function serverRenderedJob(page: Page, locale: AppLocale, { found = true }
       if (document.title && titles.at(-1) !== document.title) titles.push(document.title);
     }).observe(document, { subtree: true, childList: true, characterData: true });
   }, locale);
-  await page.route(`**${jobPath}`, async (route) => {
-    const shell = await (await route.fetch()).text();
-    const canonical = new URL(jobPath, route.request().url()).href;
-    const body = shell
-      .replace("<title>Veytor</title>", `<title>${title}</title>`)
-      .replace(/(<meta name="description" content=")[^"]*/, `$1${description}`)
-      .replace(/(<meta property="og:title" content=")[^"]*/, `$1${title}`)
-      .replace(/(<meta property="og:description" content=")[^"]*/, `$1${description}`)
-      .replace("</head>", `<link rel="canonical" href="${canonical}"/></head>`)
-      .replace(
-        "<body>",
-        `<body><div id="server-page" lang="en-US"><h1>${job.title}</h1><p>${description}</p>` +
-          `<p><a href="/careers/acme">All open jobs</a></p>${"<p>We work in small teams.</p>".repeat(60)}` +
-          `<script type="application/ld+json">${JSON.stringify(posting)}</script></div>`,
-      );
-    await route.fulfill({ contentType: "text/html; charset=utf-8", body });
+  await serveServerPage(page, jobPath, {
+    title,
+    description,
+    heading: job.title,
+    lang: "en-US",
+    extra: `<script type="application/ld+json">${JSON.stringify(posting)}</script>`,
   });
   await page.route("**/v1/countries", (route) => route.fulfill({ json: { countries: [] } }));
   await page.route("**/v1/public/**", async (route) => {
@@ -108,11 +125,97 @@ test("takes over a server-rendered job page", async ({ page, monitor, appLocale 
   await page.screenshot({ path: testInfo.outputPath("taken-over.png") });
 
   // Leaving the page takes the server's values with it.
-  await page.getByTestId("careers-apply").click();
-  await expect(page).toHaveURL(/\/apply$/);
-  await expect(page).not.toHaveTitle(title);
-  await expect(page.locator('link[rel="canonical"]')).toHaveCount(0);
+  await expectApplyHead(page);
 });
+
+/** The application form is another page: it must not call itself a copy of the job page. */
+async function expectApplyHead(page: Page) {
+  await page.route("**/v1/public/**/application-form?*", (route) => route.fulfill({ json: fastApplyForm }));
+  await page.getByTestId("careers-apply").click();
+  await expect(page.getByTestId("apply-form")).toBeVisible();
+  await expect(page).toHaveTitle("Veytor");
+  await expect(page.locator('link[rel="canonical"]')).toHaveCount(0);
+}
+
+test("gives the next page its own head after a job page the server did not render", async ({ page }) => {
+  await page.route("**/v1/countries", (route) => route.fulfill({ json: { countries: [] } }));
+  await page.route("**/v1/public/**", (route) => route.fulfill({ json: job }));
+  await page.goto(jobPath);
+  await expect(page).toHaveTitle(title);
+  await expect(page.locator('link[rel="canonical"]')).toHaveCount(1);
+  await expectApplyHead(page);
+});
+
+test("leaves a visitor who scrolled before the scripts loaded where they are", async ({ page, appLocale }) => {
+  const api = await serverRenderedJob(page, appLocale);
+  let release = () => {};
+  const scripts = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/assets/*.js", async (route) => {
+    await scripts;
+    await route.fallback();
+  });
+  await page.goto(jobPath, { waitUntil: "commit" });
+  await expect(page.locator("#server-page h1")).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, 600));
+  release();
+  api.release();
+  await expect(page.getByTestId("careers-job")).toBeVisible();
+  await expect(page.locator("#server-page")).toHaveCount(0);
+  expect(await page.evaluate(() => window.scrollY)).toBe(600);
+});
+
+const organizationPath = `/careers/${careerSiteFixtureIds.organizationSlug}`;
+const namedPages = [
+  {
+    kind: "site page with a roles board",
+    path: `${organizationPath}/${careerSiteFixtureIds.careerSiteSlug}`,
+    server: { title: "Northstar", description: "Make work better", heading: "Build with us", lang: "en-US" },
+    ready: "career-block-open_roles_board",
+  },
+  {
+    kind: "organization page",
+    path: organizationPath,
+    server: { title: "Northstar", heading: "Northstar", lang: "en-US" },
+    ready: "careers-list",
+  },
+];
+
+for (const { kind, path, server, ready } of namedPages) {
+  test(`takes over a server-rendered ${kind}`, async ({ page, monitor }) => {
+    await useCareerSiteFixture(page, { published: true });
+    await page.route("**/v1/countries", (route) => route.fulfill({ json: { countries: [] } }));
+    await serveServerPage(page, path, server);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/v1/public/**", async (route) => {
+      await held;
+      await route.fallback();
+    });
+    const apiAsked = page.waitForRequest("**/v1/public/**");
+    await page.goto(path);
+    await apiAsked;
+    await expect(page.locator("#server-page")).toBeVisible();
+    release();
+
+    await expect(page.getByTestId(ready)).toBeVisible();
+    await expect(page.locator("#server-page")).toHaveCount(0);
+    await expect(page.locator("h1:visible")).toHaveCount(1);
+    await expect(page).toHaveTitle(server.title);
+    await expect(page.locator('meta[name="description"]')).toHaveCount(1);
+    if (server.description) {
+      await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", server.description);
+    }
+    await expect(page.locator('meta[property="og:title"]')).toHaveCount(1);
+    await expect(page.locator('link[rel="canonical"]')).toHaveCount(1);
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", new URL(path, page.url()).href);
+    expect(monitor.consoleErrors).toEqual([]);
+    expect(monitor.pageErrors).toEqual([]);
+  });
+}
 
 test("removes the server's page when the visitor leaves before the app is ready", async ({ page, appLocale }) => {
   const api = await serverRenderedJob(page, appLocale);

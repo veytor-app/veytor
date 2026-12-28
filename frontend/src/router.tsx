@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { createRouter } from "@tanstack/react-router";
 
 import { parseSearch, stringifySearch } from "@/lib/attribution";
+import { SERVER_PAGE_ID } from "@/lib/careers/server-page";
 import { createQueryClient } from "@/lib/query-client";
 import { watchSessionExpiry, watchSessionIdentity } from "@/lib/session";
 import { signInRedirect } from "@/lib/talent-pool-pending";
@@ -21,7 +22,8 @@ export function getRouter() {
     stringifySearch,
     // Unknown paths always render the root not-found page inside the app shell (AC-R5).
     notFoundMode: "root",
-    scrollRestoration: true,
+    // A visitor may scroll the server's page before the app loads: the first render leaves it there.
+    scrollRestoration: () => typeof document === "undefined" || !document.getElementById(SERVER_PAGE_ID),
     defaultPreload: false,
   });
 

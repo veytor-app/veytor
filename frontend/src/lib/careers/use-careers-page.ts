@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect } from "react";
 
-import { useLocation, useRouter } from "@tanstack/react-router";
+import { useLocation, useMatch, useRouter } from "@tanstack/react-router";
 
 import type { PageHead } from "./page-head";
 import { pagePath, servedPath, setPageHead, takeOverServerPage } from "./server-page";
@@ -26,7 +26,9 @@ export function useServerPageLeave(): void {
  */
 export function usePageHead(head: PageHead | "keep" | undefined): void {
   const router = useRouter();
-  const pathname = useLocation({ select: (location) => location.pathname });
+  // The path of the match this component renders for. The router's location changes before the page
+  // it leaves is unmounted, so reading it would give that page's head to the next one.
+  const pathname = useMatch({ strict: false, select: (match) => match.pathname });
   const key = JSON.stringify(head) ?? "";
   // biome-ignore lint/correctness/useExhaustiveDependencies: `key` stands for `head`, a new object on every render.
   useEffect(() => {
