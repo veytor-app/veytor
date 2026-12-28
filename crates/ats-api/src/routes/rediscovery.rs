@@ -340,7 +340,9 @@ pub async fn add_rediscovery_suggestion(
     Ok((StatusCode::CREATED, Json(body)))
 }
 
-/// Dismisses a suggestion, so that no later run suggests the person for this job again.
+/// Dismisses a suggestion, so that no later run suggests the person for this job again. The one
+/// exception: a consent withdrawal deletes the dismissal, so after a new grant a later run can
+/// suggest the person again.
 ///
 /// Needs a user session, `applications.manage`, and `candidates.pii.read` in the unit.
 #[utoipa::path(

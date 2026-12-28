@@ -35971,7 +35971,7 @@
             "description": "Retryable lock timeout."
           }
         },
-        "summary": "Dismisses a suggestion, so that no later run suggests the person for this job again.",
+        "summary": "Dismisses a suggestion, so that no later run suggests the person for this job again. The one\nexception: a consent withdrawal deletes the dismissal, so after a new grant a later run can\nsuggest the person again.",
         "tags": [
           "talent-pool"
         ]

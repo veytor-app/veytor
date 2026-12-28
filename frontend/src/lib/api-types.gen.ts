@@ -2263,7 +2263,9 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Dismisses a suggestion, so that no later run suggests the person for this job again.
+         * Dismisses a suggestion, so that no later run suggests the person for this job again. The one
+         *     exception: a consent withdrawal deletes the dismissal, so after a new grant a later run can
+         *     suggest the person again.
          * @description Needs a user session, `applications.manage`, and `candidates.pii.read` in the unit.
          */
         post: operations["dismissRediscoverySuggestion"];
