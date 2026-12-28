@@ -6,6 +6,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ats_core::ai::{CredentialResolver, EmbeddingSupport, FakeStep};
+use ats_core::fit::job::{ExplanationTurns, reset_claims};
 use ats_core::fit::read::{self, Explanation, explanation};
 use ats_core::fit::{ExplanationEvidence, ExplanationPolarity, ExplanationStatus};
 use ats_core::queue::ExplainFitInput;
@@ -73,6 +74,43 @@ impl Fixture {
             })
             .await
             .expect("the job");
+    }
+
+    /// The job as a task of one process runs it.
+    async fn explain_in_turn(&self, turns: &ExplanationTurns) {
+        let input = ExplainFitInput {
+            organization_id: self.org.as_uuid(),
+            business_unit_id: self.unit.as_uuid(),
+            application_id: self.application,
+        };
+        self.jobs
+            .explain_in_turn(turns, input)
+            .await
+            .expect("the job");
+    }
+
+    fn hold_explanation(&self) -> Gate {
+        let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        self.fake.script(FakeStep::Gated {
+            output: one_real_quote(),
+            started: started.clone(),
+            release: release.clone(),
+        });
+        (started, release)
+    }
+
+    /// Two tasks of the application in one process, the second started while the call of the
+    /// first is held and `meanwhile` has happened.
+    async fn two_tasks_at_once(&self, meanwhile: impl Future<Output = ()>) {
+        let turns = ExplanationTurns::default();
+        let (started, release) = self.hold_explanation();
+        tokio::join!(self.explain_in_turn(&turns), async {
+            started.notified().await;
+            meanwhile.await;
+            tokio::join!(biased; self.explain_in_turn(&turns), async {
+                release.notify_one();
+            });
+        });
     }
 
     /// Runs the job while its call is held, and `meanwhile` with it.
@@ -363,6 +401,69 @@ async fn a_job_edit_during_the_call_discards_the_answer_and_asks_again() {
     assert_eq!(f.count("fit_explanations").await, 0);
     assert_eq!(f.explain_outcomes().await, (0, 0, 1));
     assert_eq!(f.queue.take_explanations().len(), 1);
+}
+
+#[tokio::test]
+async fn two_tasks_of_one_application_at_once_pay_and_store_once() {
+    let f = fixture().await;
+    f.scored().await;
+    f.two_tasks_at_once(async {}).await;
+    assert_eq!(f.explain_requests(), 1);
+    assert_eq!(f.explain_outcomes().await, (1, 0, 0));
+    assert_eq!(f.count("fit_explanations").await, 1);
+}
+
+/// A request by staff deletes the claims, also the one of a call that is in flight.
+#[tokio::test]
+async fn a_request_by_staff_during_the_call_does_not_pay_twice() {
+    let f = fixture().await;
+    f.scored().await;
+    f.two_tasks_at_once(async {
+        let mut tx = testing::tenant_tx(&f.pool, f.org).await;
+        reset_claims(&mut tx, f.application).await.unwrap();
+        tx.commit().await.unwrap();
+    })
+    .await;
+    assert_eq!(f.explain_requests(), 1);
+    assert_eq!(f.count("fit_explanations").await, 1);
+}
+
+/// The older run asks again for itself, never for the call another process has in flight.
+#[tokio::test]
+async fn a_superseded_run_does_not_release_the_claim_of_a_call_in_flight() {
+    let f = fixture().await;
+    f.scored().await;
+    let older = f.hold_explanation();
+    let newer = f.hold_explanation();
+    let newer_started = Notify::new();
+    let older_ended = Notify::new();
+    tokio::join!(
+        async {
+            f.explain().await;
+            older_ended.notify_one();
+        },
+        async {
+            older.0.notified().await;
+            f.run(&format!(
+                "UPDATE jobs SET title = 'Another title' WHERE id = '{}'",
+                f.job
+            ))
+            .await;
+            newer_started.notify_one();
+            f.explain().await;
+        },
+        async {
+            newer_started.notified().await;
+            newer.0.notified().await;
+            older.1.notify_one();
+            older_ended.notified().await;
+            // The task the older run asked for.
+            f.explain().await;
+            newer.1.notify_one();
+        }
+    );
+    assert_eq!(f.explain_requests(), 2);
+    assert_eq!(f.count("fit_explanations").await, 1);
 }
 
 #[tokio::test]

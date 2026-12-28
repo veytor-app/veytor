@@ -134,7 +134,7 @@ use sqlx::{
 };
 use tokio::{
     sync::Semaphore,
-    task::{JoinHandle, JoinSet},
+    task::{JoinError, JoinHandle, JoinSet},
 };
 use tokio_util::sync::CancellationToken;
 use tracing::instrument;
@@ -558,6 +558,11 @@ impl<T: Task + Sync> Worker<T> {
                     break
                 }
 
+                // A finished task leaves the set here, so it holds only the unfinished ones.
+                Some(result) = processing_tasks.join_next() => {
+                    self.log_failed_task(result);
+                }
+
                 // Pending task polling fallback.
                 _ = polling_interval.tick() => {
                     self.trigger_task_processing(concurrency_limit.clone(), &mut processing_tasks).await;
@@ -585,9 +590,7 @@ impl<T: Task + Sync> Worker<T> {
         // Wait for processing tasks to complete or timeout
         let shutdown_result = tokio::time::timeout(task_timeout.try_into()?, async {
             while let Some(res) = processing_tasks.join_next().await {
-                if let Err(err) = res {
-                    tracing::error!(%err, "A processing task failed during shutdown");
-                }
+                self.log_failed_task(res);
             }
         })
         .await;
@@ -606,6 +609,19 @@ impl<T: Task + Sync> Worker<T> {
         }
 
         Ok(())
+    }
+
+    /// Logs a processing task that did not end on its own, with a fixed text. The error holds
+    /// the panic message, which may hold personal data, so it is never logged.
+    fn log_failed_task(&self, result: std::result::Result<(), JoinError>) {
+        if let Err(err) = result {
+            tracing::error!(
+                queue.name = %self.queue.name,
+                panicked = err.is_panic(),
+                cancelled = err.is_cancelled(),
+                "A processing task failed"
+            );
+        }
     }
 
     async fn handle_task_change(
@@ -914,27 +930,34 @@ impl<T: Task + Sync> Worker<T> {
 
 /// The pause before the next try after an error, so that an error that comes back at once does
 /// not spin the worker. It doubles from one second to thirty.
-struct ErrorBackoff(std::time::Duration);
+pub(crate) struct ErrorBackoff(std::time::Duration);
 
 impl ErrorBackoff {
     const FIRST: std::time::Duration = std::time::Duration::from_secs(1);
     const MAX: std::time::Duration = std::time::Duration::from_secs(30);
 
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(Self::FIRST)
     }
 
-    fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         self.0 = Self::FIRST;
     }
 
     /// Ends early when the worker is told to shut down.
     async fn pause(&mut self, shutdown_token: &CancellationToken) {
+        let pause = self.next_pause();
         tokio::select! {
             _ = shutdown_token.cancelled() => {}
-            _ = tokio::time::sleep(self.0) => {}
+            _ = tokio::time::sleep(pause) => {}
         }
+    }
+
+    /// How long to pause now. The pause after this one is twice as long.
+    pub(crate) fn next_pause(&mut self) -> std::time::Duration {
+        let pause = self.0;
         self.0 = (self.0 * 2).min(Self::MAX);
+        pause
     }
 }
 

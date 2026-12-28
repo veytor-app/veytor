@@ -6,6 +6,8 @@ mod common;
 mod job_gate;
 #[path = "job_match_settings/recovery_gaps.rs"]
 mod recovery_gaps;
+#[path = "job_match_settings/recovery_sets.rs"]
+mod recovery_sets;
 #[path = "job_match_settings/rescore_absorb.rs"]
 mod rescore_absorb;
 #[path = "job_match_settings/rescore_races.rs"]
@@ -302,6 +304,10 @@ struct Scored {
 
 impl Scored {
     async fn new() -> Self {
+        Self::with_applicants(2).await
+    }
+
+    async fn with_applicants(count: usize) -> Self {
         let fake = Arc::new(FakeProvider::new());
         let clock = Arc::new(ats_core::ai::ManualClock::new(
             "2026-12-07T09:00:00Z".parse().unwrap(),
@@ -321,7 +327,7 @@ impl Scored {
             clock: app.clock.clone(),
             lock_timeout: Duration::from_secs(10),
         };
-        let job = seed(&app, org, unit, user).await;
+        let job = seed(&app, org, unit, user, count).await;
         for application in testing::snapshot(&app.pool, "applications").await {
             let row: Value = serde_json::from_str(&application).unwrap();
             jobs.evaluate(EvaluateFitInput {
@@ -1245,13 +1251,24 @@ async fn a_change_of_candidate_visibility_alone_scores_nothing_again() {
     assert_eq!(f.number(saves).await, 2);
 }
 
-/// An open job with two criteria and two applications, each with a consented, parsed resume.
-async fn seed(app: &AuthApp, org: OrganizationId, unit: BusinessUnitId, user: UserId) -> Uuid {
+/// An open job with `count` applications, each with a consented, parsed resume.
+async fn seed(
+    app: &AuthApp,
+    org: OrganizationId,
+    unit: BusinessUnitId,
+    user: UserId,
+    count: usize,
+) -> Uuid {
     let now = "2026-12-07T09:00:00Z".parse().unwrap();
     let (mut first, mut job) = (None, None);
-    for email in ["ana@example.com", "bia@example.com"] {
+    for index in 0..count {
+        let email = match index {
+            0 => "ana@example.com".to_owned(),
+            1 => "bia@example.com".to_owned(),
+            _ => format!("cai{index}@example.com"),
+        };
         let candidate =
-            testing::insert_candidate(&app.pool, org, unit, user, "Ana", email, now).await;
+            testing::insert_candidate(&app.pool, org, unit, user, "Ana", &email, now).await;
         let application = match first {
             None => {
                 let inserted = insert_application(&app.pool, org, unit, candidate, user, now).await;
@@ -1259,7 +1276,7 @@ async fn seed(app: &AuthApp, org: OrganizationId, unit: BusinessUnitId, user: Us
                 job = Some(inserted.job_id);
                 inserted.application_id
             }
-            // The second application joins the first one's job.
+            // The later applications join the first one's job.
             Some(first) => {
                 let id = Uuid::new_v4();
                 execute(
