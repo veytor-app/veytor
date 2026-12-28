@@ -35,7 +35,9 @@ pub fn markdown_text(value: &str) -> String {
     let line = value.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut escaped = String::with_capacity(line.len());
     // Where the marker of an ordered list would end.
-    let number_end = line.find(|c: char| !c.is_ascii_digit()).filter(|&at| at > 0);
+    let number_end = line
+        .find(|c: char| !c.is_ascii_digit())
+        .filter(|&at| at > 0);
     for (at, c) in line.char_indices() {
         let marks = match c {
             '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '&' | '#' | '|' | '~' | '@' => true,
@@ -189,10 +191,45 @@ mod tests {
     /// Strings made of the pieces of Markdown and YAML syntax.
     fn syntax() -> impl Strategy<Value = String> {
         let pieces = vec![
-            "# ", "## ", "- ", "+ ", "* ", "1. ", "12) ", "> ", "```", "~~~", "    ", "\n", "\r\n",
-            "===", "---", "...", "[a]", "(b)", "![", "]: ", "<a>", "http://x.y", "www.x.y",
-            "a@b.co", "&amp;", "|", ":--", "\\", "\"", "'", "key: ", "_", "**", " ", "word",
-            "é", "\u{85}", "\u{2028}", "\0",
+            "# ",
+            "## ",
+            "- ",
+            "+ ",
+            "* ",
+            "1. ",
+            "12) ",
+            "> ",
+            "```",
+            "~~~",
+            "    ",
+            "\n",
+            "\r\n",
+            "===",
+            "---",
+            "...",
+            "[a]",
+            "(b)",
+            "![",
+            "]: ",
+            "<a>",
+            "http://x.y",
+            "www.x.y",
+            "a@b.co",
+            "&amp;",
+            "|",
+            ":--",
+            "\\",
+            "\"",
+            "'",
+            "key: ",
+            "_",
+            "**",
+            " ",
+            "word",
+            "é",
+            "\u{85}",
+            "\u{2028}",
+            "\0",
         ];
         prop::collection::vec(
             prop_oneof![

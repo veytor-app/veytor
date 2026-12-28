@@ -12,6 +12,9 @@
 
 use sqlx::PgPool;
 
+/// What the sitemaps and llms files list.
+pub mod discovery;
+
 use crate::candidates::identity::DigestKeys;
 use crate::country_packs::CountryPackRegistry;
 use crate::db::DbError;

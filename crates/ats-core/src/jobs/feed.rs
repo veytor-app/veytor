@@ -76,7 +76,7 @@ fn date(at: Timestamp) -> String {
 }
 
 /// `None` for a currency this build does not know, whose decimal places are unknown.
-fn salary_text(salary: &PublicSalary) -> Option<String> {
+pub(crate) fn salary_text(salary: &PublicSalary) -> Option<String> {
     let exponent = Currency::parse(&salary.currency)?.minor_unit_exponent();
     let period = match salary.period {
         SalaryPeriod::Year => "year",

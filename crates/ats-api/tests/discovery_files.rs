@@ -1,0 +1,186 @@
+//! ATS-024 S7 (Career Builder v2 spec §8.3, §9; ADR 0025): `robots.txt`, the sitemaps and the
+//! llms files.
+//!
+//! - The root files list exactly the organizations with an open job or a published site.
+//! - The files of an organization list its open jobs and published sites, never a draft, a
+//!   closed job or another organization's job; with nothing public they are not there.
+
+mod common;
+
+use ats_core::auth::OrgRole;
+use ats_core::ids::BusinessUnitId;
+use ats_core::testing;
+use serde_json::{Value, json};
+
+use common::{AuthApp, ORIGIN, TestResponse, call};
+
+struct Org {
+    unit: BusinessUnitId,
+    owner: String,
+}
+
+async fn org(app: &AuthApp, slug: &str) -> Org {
+    let (id, unit) = testing::create_organization(&app.pool, slug).await;
+    let owner_id = testing::insert_user(
+        &app.pool,
+        id,
+        &format!("owner@{slug}.example.com"),
+        OrgRole::Owner,
+        None,
+    )
+    .await;
+    let owner = common::session_for(&app.pool, id, owner_id).await;
+    Org { unit, owner }
+}
+
+impl Org {
+    async fn call(&self, app: &AuthApp, method: &str, uri: &str, body: Option<Value>) -> Value {
+        let response = call(&app.router, method, uri, &self.owner, body).await;
+        assert!(response.status.is_success(), "{uri}: {}", response.text);
+        response.json()
+    }
+
+    async fn draft(&self, app: &AuthApp, title: &str) -> Value {
+        let uri = format!("/v1/business-units/{}/jobs", self.unit);
+        let content = json!({
+            "title": title,
+            "description": "Build the services.\n\n- Rust",
+            "contract_type": "full_time",
+            "location_subdivision_code": "US-TX",
+            "location_city": "Austin",
+            "scorecard_template": { "attributes": [
+                { "name": "Systems thinking", "description": "Designs for failure." }
+            ] },
+            "requirements_json": { "criteria": [
+                { "name": "Rust", "description": "Production services.", "weight": 100,
+                  "must_have": true },
+            ] },
+        });
+        self.call(app, "POST", &uri, Some(content)).await
+    }
+
+    async fn transition(
+        &self,
+        app: &AuthApp,
+        job: &Value,
+        operation: &str,
+        body: Option<Value>,
+    ) -> Value {
+        let id = job["id"].as_str().unwrap();
+        let uri = format!("/v1/business-units/{}/jobs/{id}/{operation}", self.unit);
+        self.call(app, "POST", &uri, body).await
+    }
+
+    async fn open(&self, app: &AuthApp, title: &str) -> String {
+        let job = self.draft(app, title).await;
+        let pending = self.transition(app, &job, "submit", None).await;
+        let approval = pending["pending_approval"]["id"].clone();
+        let body = Some(json!({ "approval_id": approval }));
+        let open = self.transition(app, &pending, "approve", body).await;
+        open["id"].as_str().unwrap().to_owned()
+    }
+}
+
+async fn fetch(app: &AuthApp, uri: &str) -> TestResponse {
+    common::get(&app.router, uri).await
+}
+
+async fn text(app: &AuthApp, uri: &str, content_type: &str) -> String {
+    let response = fetch(app, uri).await;
+    assert_eq!(response.status, 200, "{uri}: {}", response.text);
+    assert_eq!(response.headers["content-type"], content_type, "{uri}");
+    assert_eq!(
+        response.headers["cache-control"], "public, max-age=300",
+        "{uri}"
+    );
+    response.text
+}
+
+const XML: &str = "application/xml; charset=utf-8";
+const MARKDOWN: &str = "text/markdown; charset=utf-8";
+
+#[tokio::test]
+async fn robots_txt_names_the_sitemap() {
+    let app = AuthApp::new().await;
+    let robots = text(&app, "/robots.txt", "text/plain; charset=utf-8").await;
+    assert!(robots.contains("Disallow: /careers/*/apply\n"));
+    assert!(robots.contains(&format!("Sitemap: {ORIGIN}/sitemap.xml\n")));
+}
+
+#[tokio::test]
+async fn the_root_files_list_only_organizations_with_something_public() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let quiet = org(&app, "quiet").await;
+    acme.open(&app, "Engineer").await;
+    quiet.draft(&app, "Draft job").await;
+
+    for (uri, content_type, file) in [
+        ("/sitemap.xml", XML, "sitemap.xml"),
+        ("/llms.txt", MARKDOWN, "llms.txt"),
+        ("/llms-full.txt", MARKDOWN, "llms-full.txt"),
+    ] {
+        let body = text(&app, uri, content_type).await;
+        assert!(
+            body.contains(&format!("{ORIGIN}/careers/acme/{file}")),
+            "{body}"
+        );
+        assert!(!body.contains("quiet"), "{body}");
+    }
+}
+
+#[tokio::test]
+async fn the_files_of_an_organization_list_its_open_jobs_only() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let globex = org(&app, "globex").await;
+    let open = acme.open(&app, "Open job").await;
+    let draft = acme.draft(&app, "Draft job").await;
+    let closed = acme.open(&app, "Closed job").await;
+    acme.transition(&app, &json!({ "id": closed }), "close", None)
+        .await;
+    let foreign = globex.open(&app, "Foreign job").await;
+
+    let url = format!("{ORIGIN}/careers/acme/jobs/{open}");
+    let sitemap = text(&app, "/careers/acme/sitemap.xml", XML).await;
+    let llms = text(&app, "/careers/acme/llms.txt", MARKDOWN).await;
+    let full = text(&app, "/careers/acme/llms-full.txt", MARKDOWN).await;
+    assert!(sitemap.contains(&format!("<loc>{url}</loc>")), "{sitemap}");
+    assert!(llms.contains(&format!("[Open job]({url})")), "{llms}");
+    assert!(llms.contains(&format!("({url}.md)")), "{llms}");
+    for line in [
+        "## Open job",
+        "Build the services.",
+        "- Rust (required): Production services.",
+    ] {
+        assert!(full.contains(line), "{line}: {full}");
+    }
+    let draft = draft["id"].as_str().unwrap();
+    for body in [&sitemap, &llms, &full] {
+        for hidden in [
+            draft,
+            &closed,
+            &foreign,
+            "Draft job",
+            "Closed job",
+            "Foreign job",
+        ] {
+            assert!(!body.contains(hidden), "{hidden}: {body}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_organization_with_nothing_public_has_no_files() {
+    let app = AuthApp::new().await;
+    let quiet = org(&app, "quiet").await;
+    quiet.draft(&app, "Draft job").await;
+
+    let unknown = fetch(&app, "/careers/nobody/llms.txt").await;
+    assert_eq!(unknown.status, 404);
+    for file in ["sitemap.xml", "llms.txt", "llms-full.txt"] {
+        let response = fetch(&app, &format!("/careers/quiet/{file}")).await;
+        assert_eq!(response.status, 404, "{file}");
+        assert_eq!(response.text, unknown.text, "{file}");
+    }
+}

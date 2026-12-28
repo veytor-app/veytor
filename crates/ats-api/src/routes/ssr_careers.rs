@@ -18,6 +18,7 @@ use axum::routing::get;
 
 use crate::app::AppState;
 use crate::error::PageResponse;
+use crate::routes::ssr_discovery::{self, OrganizationFile};
 
 const ROBOTS_TAG: HeaderName = HeaderName::from_static("x-robots-tag");
 
@@ -26,12 +27,14 @@ pub fn routes() -> Router<AppState> {
         .route("/careers", get(careers))
         .route("/careers/", get(careers))
         .route("/careers/{*path}", get(careers))
+        .merge(ssr_discovery::root_routes())
 }
 
 /// What an address under `/careers` asks for.
 #[derive(Debug, PartialEq, Eq)]
 enum Address<'a> {
     Organization(&'a str),
+    File(&'a str, OrganizationFile),
     Site(&'a str, &'a str),
     Job(&'a str, &'a str),
     /// A page of the web app, such as the application form.
@@ -46,6 +49,9 @@ fn address(path: &str) -> Address<'_> {
     let segments: Vec<&str> = path.split('/').collect();
     match segments[..] {
         [organization] if !organization.is_empty() => Address::Organization(organization),
+        [organization, "sitemap.xml"] => Address::File(organization, OrganizationFile::Sitemap),
+        [organization, "llms.txt"] => Address::File(organization, OrganizationFile::Llms),
+        [organization, "llms-full.txt"] => Address::File(organization, OrganizationFile::LlmsFull),
         [organization, site] if site != "jobs" => Address::Site(organization, site),
         [organization, "jobs", job] => Address::Job(organization, job),
         _ => Address::Application,
@@ -59,6 +65,11 @@ async fn careers(State(state): State<AppState>, uri: Uri) -> Response {
     };
     match address(uri.path()) {
         Address::Application => application(shell),
+        Address::File(organization, file) => {
+            ssr_discovery::organization_file(&state, organization, file)
+                .await
+                .unwrap_or_else(|| not_found(shell))
+        }
         Address::Organization(_) | Address::Site(..) | Address::Job(..) => not_found(shell),
     }
 }

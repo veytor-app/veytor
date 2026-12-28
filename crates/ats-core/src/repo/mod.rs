@@ -27,6 +27,7 @@ pub mod export_requests;
 pub mod identity_quota;
 pub mod imports;
 pub mod invitations;
+pub mod job_discovery;
 pub(crate) mod job_gate;
 pub mod job_public;
 /// Read access to job approvals. Status writes live in the workflow.
