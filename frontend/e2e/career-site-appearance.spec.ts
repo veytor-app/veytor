@@ -231,3 +231,13 @@ scenario("search and the workplace filter narrow the roles at once", async ({ pa
   await expect(page.getByTestId("career-workplace-type")).toHaveValue("remote");
   await expect(roles).toHaveCount(1);
 });
+
+scenario("a search in the address that is not text is ignored", async ({ page, appLocale }) => {
+  await useCareerSiteFixture(page, { published: true });
+  await publish(page, appLocale, version1, "light");
+  for (const q of ["2024", "true"]) {
+    await page.goto(`${publicPath}?q=${q}`);
+    await expect(page.getByTestId("career-search")).toHaveValue("");
+    await expect(page.getByTestId(/^career-role-/)).toHaveCount(2);
+  }
+});
