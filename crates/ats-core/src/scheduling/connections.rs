@@ -432,6 +432,7 @@ async fn store(
         user_id,
         request.provider.as_str(),
         &grant.provider_account_id,
+        now,
     )
     .await?;
     tx.commit().await?;

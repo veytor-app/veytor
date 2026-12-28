@@ -73,15 +73,16 @@ const MOVE_CURSOR: &str = "\
 UPDATE interviewer_pools SET round_robin_cursor = $4
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
 
-/// The delete of a create that was never attempted is done: the first generation of the create
-/// with no attempt and no provider event.
+/// The delete of a create that was never sent is done at once: the first generation of the
+/// create, waiting or refused, with no attempt and no provider event.
 const CANCEL_EVENT: &str = "\
 UPDATE scheduled_events
 SET status = 'cancelled', cancel_reason = $4,
     cancelled_at = to_timestamp($5::float8 / 1000000),
     sync_operation = 'delete',
     calendar_sync = CASE
-        WHEN sync_operation = 'create' AND calendar_sync = 'pending' AND sync_attempts = 0
+        WHEN sync_operation = 'create' AND calendar_sync IN ('pending', 'failed')
+            AND sync_attempts = 0
             AND sync_generation = 1 AND provider_event_id IS NULL THEN 'synced'
         ELSE 'pending'
     END,
