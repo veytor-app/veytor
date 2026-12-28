@@ -1249,7 +1249,23 @@ fn plans(
             plans
         }
         ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/rediscovery") => {
-            per_job("GET", "/rediscovery", None)
+            use ats_core::auth::permissions::{Permissions, UnitPermission};
+            let mut plans = per_job("GET", "/rediscovery", None);
+            // A caller without the permission is refused with `403` before any lookup: that
+            // request has to leak and change nothing, and cannot answer `404`.
+            if let Some(unit) = readable_unit(own, caller)
+                && !Permissions::for_user(caller.role, &caller.memberships)
+                    .has_in(unit, UnitPermission::CandidatesPiiRead)
+            {
+                let own_unit = format!("/v1/business-units/{unit}/");
+                for plan in plans
+                    .iter_mut()
+                    .filter(|plan| plan.uri.starts_with(&own_unit))
+                {
+                    plan.foreign = false;
+                }
+            }
+            plans
         }
         (
             "get",
