@@ -404,6 +404,22 @@ function BasicsSection() {
           )}
         </FieldShell>
       </div>
+      <FieldShell
+        testId="job-valid-through"
+        label={t("jobs.editor.fields.validThrough")}
+        hint={t("jobs.editor.fields.validThroughHint")}
+        error={errorText(errors.valid_through?.message)}
+      >
+        {(props) => (
+          <Input
+            {...props}
+            type="date"
+            className="tabular-nums sm:w-56"
+            data-testid="field-job-valid-through"
+            {...register("valid_through")}
+          />
+        )}
+      </FieldShell>
     </EditorSection>
   );
 }
@@ -526,6 +542,7 @@ function LocationSection() {
         <FieldShell
           testId="job-postal-code"
           label={t("jobs.editor.fields.postalCode")}
+          hint={t("jobs.editor.fields.postalCodeHint")}
           error={errorText(errors.location_postal_code?.message)}
         >
           {(props) => (

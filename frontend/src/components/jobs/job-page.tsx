@@ -22,6 +22,7 @@ import { onlineWrites } from "@/lib/not-sent";
 import { JobDetails } from "./job-details";
 import { JobEditor } from "./job-editor";
 import { JobStatusBadge } from "./job-status-badge";
+import { JobValidThrough } from "./job-valid-through";
 import { JobWorkflow, type WorkflowActions } from "./job-workflow";
 import { USER_CONTENT } from "./user-content";
 
@@ -109,6 +110,8 @@ function UnitJobPage({ unit, jobId, onUnsavedChange, unitSwitch }: UnitJobPagePr
 
   const canManage = hasUnitPermission(me, unit.id, "jobs.manage");
   const editable = job.data.status === "draft" && canManage;
+  // The one content member an open job still changes.
+  const extendable = job.data.status === "open" && canManage;
   const actions: WorkflowActions = {
     busy: mutation.isPending,
     error: mutation.error,
@@ -177,7 +180,19 @@ function UnitJobPage({ unit, jobId, onUnsavedChange, unitSwitch }: UnitJobPagePr
       ) : (
         <div className="flex flex-col gap-6">
           {workflow()}
-          <JobDetails job={job.data} {...(canManage ? { openingActions: actions } : {})} />
+          {extendable ? (
+            <JobValidThrough
+              businessUnitId={unit.id}
+              job={job.data}
+              onUnsavedChange={onUnsavedChange}
+              unitSwitch={unitSwitch}
+            />
+          ) : null}
+          <JobDetails
+            job={job.data}
+            showValidThrough={!extendable}
+            {...(canManage ? { openingActions: actions } : {})}
+          />
         </div>
       )}
     </div>
