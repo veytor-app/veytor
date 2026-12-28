@@ -11,6 +11,9 @@ import { readFile } from "node:fs/promises";
 
 type Schema = components["schemas"];
 
+/** Step numbers, counts and the names of file formats read the same in every language. */
+const SAME_IN_EVERY_LANGUAGE = ["\\d+", "CSV", "JSON", "UTF-8", "Windows-1252"];
+
 test("import a legacy spreadsheet up to its preview and download the errors", async ({
   app,
   page,
@@ -56,15 +59,25 @@ test("import a legacy spreadsheet up to its preview and download the errors", as
     "",
   ].join("\r\n");
 
-  const capture = async (name: string) => {
+  // A row's reason names its field or key, then a colon.
+  const labels = ["targets.phone", "targets.last_activity_on", "keys.email", "keys.phone"].map((key) =>
+    app.t(`imports.${key}`),
+  );
+  const literals = new RegExp(
+    `^(${[...SAME_IN_EVERY_LANGUAGE, ":", ...labels.map((label) => `${label}:`)].join("|")})$`,
+  );
+
+  /** `inactive` is the text of a disabled button, which WCAG 1.4.3 exempts from contrast. */
+  const capture = async (name: string, inactive?: string) => {
     const desktop = page.viewportSize();
     await animationsFinished(page);
-    await expectLocalizedStrings(page, app.locale);
+    await expectLocalizedStrings(page, app.locale, { literals });
     for (const width of [1440, 1280, 1024, 768, 390]) {
       await page.setViewportSize({ width, height: 720 });
       const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
       expect(fits, `${name} fits ${width}px`).toBe(true);
-      expect(await findContrastFailures(page), `${name} contrast at ${width}px`).toEqual([]);
+      const contrast = (await findContrastFailures(page)).filter(({ text }) => text !== inactive);
+      expect(contrast, `${name} contrast at ${width}px`).toEqual([]);
       await page.screenshot({ path: testInfo.outputPath(`${name}-${width}.png`), fullPage: true });
     }
     if (desktop) await page.setViewportSize(desktop);
@@ -92,7 +105,8 @@ test("import a legacy spreadsheet up to its preview and download the errors", as
     }
   };
   await suggestions();
-  await capture("columns");
+  await expect(page.getByTestId("import-read-again")).toBeDisabled();
+  await capture("columns", app.t("imports.parser.readAgain"));
 
   // A parser override alone is sent with no fields: the file is read again and nothing is refused.
   const readWith = async (delimiter: "comma" | "semicolon") => {
