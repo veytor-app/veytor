@@ -253,7 +253,15 @@ export async function useImportFixture(
     route.fulfill({
       json: {
         items: [
-          { id: ids.stage, job_id: ids.job, name: "Screening", category: "active", position: 1, archived_at: null },
+          {
+            id: ids.stage,
+            job_id: ids.job,
+            name: null,
+            default_key: "screening",
+            category: "active",
+            position: 1,
+            archived_at: null,
+          },
           { id: id(8), job_id: ids.job, name: "Hired", category: "hired", position: 2, archived_at: null },
         ],
       },

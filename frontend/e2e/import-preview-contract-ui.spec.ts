@@ -55,7 +55,8 @@ scenario("upload, map, preview and download the errors", async ({ page, appLocal
   await page.getByRole("option", { name: "Platform Engineer" }).click();
   await page.getByTestId(`import-stage-select-${ids.job}-0`).click();
   await expect(page.getByRole("option", { name: "Hired" })).toHaveCount(0);
-  await page.getByRole("option", { name: "Screening" }).click();
+  // A default stage has no name of its own: its key is translated.
+  await page.getByRole("option", { name: t("pipeline.stages.screening") }).click();
   await page.screenshot({ path: testInfo.outputPath("values.png"), fullPage: true });
   await page.getByTestId("import-preview-submit").click();
 
