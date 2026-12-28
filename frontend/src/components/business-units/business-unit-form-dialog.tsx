@@ -14,7 +14,6 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
 import { isApiError } from "@/lib/api-client";
 import {
   BUSINESS_UNITS_QUERY_KEY,
@@ -30,7 +29,6 @@ import {
 } from "@/lib/business-units";
 import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
 import { isTranslationKey } from "@/lib/i18n";
-import { INDUSTRY_VERTICALS } from "@/lib/industry-verticals";
 import { isNotSent, onlineWrites } from "@/lib/not-sent";
 import { SESSION_QUERY_KEY } from "@/lib/session";
 
@@ -42,9 +40,6 @@ import {
   formValuesOf,
 } from "./business-unit-schema";
 import { useCountryName } from "./use-country-name";
-
-/** Radix selects have no empty value: this one stands for "none" and is stored as `""`. */
-const NO_VERTICAL = "none";
 
 /** The translated text of a field error: a key from the schema or from a server error code. */
 function useErrorText(): (message: string | undefined) => string | undefined {
@@ -121,14 +116,8 @@ function BusinessUnitForm({ unit, onDone }: { unit: BusinessUnit | null; onDone:
 
   const save = async (values: BusinessUnitFormValues) => {
     const taxId = taxIdKind && values.tax_id !== "" ? values.tax_id : null;
-    // The API refuses an empty text: `null` is no value, and clears a stored one.
-    const profile = {
-      industry_vertical: values.industry_vertical || null,
-      company_summary: values.company_summary || null,
-      website_url: values.website_url || null,
-    };
     if (!unit) {
-      return createBusinessUnit(queryClient, { ...values, ...profile, tax_id: taxId });
+      return createBusinessUnit(queryClient, { ...values, tax_id: taxId });
     }
     // Only what changed, so an untouched tax ID is not sent again.
     const send = (name: keyof UpdateBusinessUnit & keyof BusinessUnitFormValues) =>
@@ -140,9 +129,6 @@ function BusinessUnitForm({ unit, onDone }: { unit: BusinessUnit | null; onDone:
       ...(send("currency_code") ? { currency_code: values.currency_code } : {}),
       ...(send("distance_unit") ? { distance_unit: values.distance_unit } : {}),
       ...(send("is_external_client") ? { is_external_client: values.is_external_client } : {}),
-      ...(send("industry_vertical") ? { industry_vertical: profile.industry_vertical } : {}),
-      ...(send("company_summary") ? { company_summary: profile.company_summary } : {}),
-      ...(send("website_url") ? { website_url: profile.website_url } : {}),
     };
     try {
       return await updateBusinessUnit(queryClient, unit.id, changes);
@@ -354,75 +340,6 @@ function BusinessUnitForm({ unit, onDone }: { unit: BusinessUnit | null; onDone:
             />
           )}
         />
-
-        <FieldShell
-          testId="vertical"
-          label={t("settings.businessUnits.form.vertical")}
-          hint={t("settings.businessUnits.form.verticalHint")}
-          error={errorText(errors.industry_vertical?.message)}
-        >
-          {(control) => (
-            <Controller
-              control={form.control}
-              name="industry_vertical"
-              render={({ field }) => (
-                <Select
-                  value={field.value || NO_VERTICAL}
-                  onValueChange={(value) => field.onChange(value === NO_VERTICAL ? "" : value)}
-                >
-                  <SelectTrigger {...control} ref={field.ref} className="w-full" data-testid="field-vertical">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent position="popper" className="max-h-72" data-testid="vertical-options">
-                    <SelectItem value={NO_VERTICAL} data-testid="vertical-option-none">
-                      {t("settings.businessUnits.form.verticalNone")}
-                    </SelectItem>
-                    {INDUSTRY_VERTICALS.map((option) => (
-                      <SelectItem key={option} value={option} data-testid={`vertical-option-${option}`}>
-                        {t(`settings.businessUnits.verticals.${option}`)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-            />
-          )}
-        </FieldShell>
-
-        <FieldShell
-          testId="company-summary"
-          label={t("settings.businessUnits.form.companySummary")}
-          hint={t("settings.businessUnits.form.companySummaryHint")}
-          error={errorText(errors.company_summary?.message)}
-        >
-          {(control) => (
-            <Textarea
-              {...control}
-              data-testid="field-company-summary"
-              maxLength={1000}
-              rows={3}
-              {...form.register("company_summary")}
-            />
-          )}
-        </FieldShell>
-
-        <FieldShell
-          testId="website"
-          label={t("settings.businessUnits.form.website")}
-          hint={t("settings.businessUnits.form.websiteHint")}
-          error={errorText(errors.website_url?.message)}
-        >
-          {(control) => (
-            <Input
-              {...control}
-              type="url"
-              data-testid="field-website"
-              autoComplete="off"
-              maxLength={512}
-              {...form.register("website_url")}
-            />
-          )}
-        </FieldShell>
 
         {generalError ? (
           <p

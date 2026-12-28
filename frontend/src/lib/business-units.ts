@@ -145,9 +145,6 @@ export const BUSINESS_UNIT_FIELDS = [
   "currency_code",
   "distance_unit",
   "is_external_client",
-  "industry_vertical",
-  "company_summary",
-  "website_url",
 ] as const;
 export type BusinessUnitField = (typeof BUSINESS_UNIT_FIELDS)[number];
 
