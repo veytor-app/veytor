@@ -479,6 +479,12 @@ fn requirement(
         ),
         ("get", "/v1/me/offer-approvals") => (Nothing, "GET", "/v1/me/offer-approvals", None),
         // Career site spec §7.3 to §7.5: users with `career_site.manage` only.
+        ("get", "/v1/career-site/inspirations") => (
+            AnyUnit(UnitPermission::CareerSiteManage),
+            "GET",
+            "/v1/career-site/inspirations?vertical=other",
+            None,
+        ),
         ("get", "/v1/business-units/{business_unit_id}/career-site") => (
             Unit(UnitPermission::CareerSiteManage),
             "GET",

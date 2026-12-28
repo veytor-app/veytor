@@ -1,10 +1,12 @@
 //! Career site wire types.
 
+use ats_core::business_units::IndustryVertical;
 use ats_core::career_site::document::{
     CareerSiteArchetype, CareerSiteBlock, CareerSiteCornerRadius, CareerSiteDensity,
     CareerSiteDocument, CareerSiteFontPair, CareerSiteHeroVariant, CareerSiteSurfaceStyle,
     CareerSiteThemeMode,
 };
+use ats_core::career_site::inspirations::CareerSiteInspiration;
 use ats_core::career_site::theme::{CareerSitePalette, CareerSiteSurfaces};
 use ats_core::ids::CareerSiteRevisionId;
 use serde::{Deserialize, Serialize};
@@ -213,4 +215,28 @@ pub struct CareerSiteJobFilters {
 pub struct CareerSiteJobFacets {
     pub countries: Vec<String>,
     pub departments: Vec<String>,
+}
+
+/// The presets of one vertical.
+#[derive(Serialize, ToSchema)]
+pub struct CareerSiteInspirationList {
+    pub items: Vec<CareerSiteInspirationItem>,
+}
+
+/// One preset with the colors of its default theme.
+#[derive(Serialize, ToSchema)]
+pub struct CareerSiteInspirationItem {
+    #[serde(flatten)]
+    pub preset: CareerSiteInspiration,
+    pub palette: CareerSitePalette,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct ListCareerSiteInspirations {
+    pub vertical: IndustryVertical,
+    /// Of the names and placeholder texts. Default `en-US`.
+    #[serde(default)]
+    pub language: Option<JobLanguageName>,
 }

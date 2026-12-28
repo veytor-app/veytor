@@ -2,6 +2,7 @@
 
 pub mod document;
 pub mod generate;
+pub mod inspirations;
 pub mod public;
 pub mod publish;
 pub mod revisions;

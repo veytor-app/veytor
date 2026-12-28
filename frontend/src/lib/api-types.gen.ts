@@ -2607,6 +2607,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/career-site/inspirations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The inspiration catalogue of one vertical.
+         * @description Requires a user session with career_site.manage in at least one business unit.
+         */
+        get: operations["listCareerSiteInspirations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/compliance-exports": {
         parameters: {
             query?: never;
@@ -5600,6 +5620,27 @@ export interface components {
         };
         /** @enum {string} */
         CareerSiteIcon: "award" | "book_open" | "briefcase" | "calendar" | "clock" | "coffee" | "compass" | "globe" | "graduation_cap" | "handshake" | "heart" | "heart_pulse" | "house" | "laptop" | "leaf" | "lightbulb" | "map_pin" | "rocket" | "shield" | "sparkles" | "star" | "target" | "users" | "wallet";
+        /** @description One preset in one language. */
+        CareerSiteInspiration: {
+            archetype: components["schemas"]["CareerSiteArchetype"];
+            default_theme: components["schemas"]["CareerSiteTheme"];
+            /** @description `<vertical>.<archetype>`. */
+            id: string;
+            name: string;
+            /** @description Brands whose style inspired the preset. Plain text: no partnership is claimed. */
+            reference_brands: string[];
+            /** @description Placeholders the user edits, in order, without IDs. */
+            skeleton_blocks: components["schemas"]["CareerSiteBlock"][];
+            why_it_converts: string;
+        };
+        /** @description One preset with the colors of its default theme. */
+        CareerSiteInspirationItem: components["schemas"]["CareerSiteInspiration"] & {
+            palette: components["schemas"]["CareerSitePalette"];
+        };
+        /** @description The presets of one vertical. */
+        CareerSiteInspirationList: {
+            items: components["schemas"]["CareerSiteInspirationItem"][];
+        };
         CareerSiteJobFacets: {
             countries: string[];
             departments: string[];
@@ -23855,6 +23896,66 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listCareerSiteInspirations: {
+        parameters: {
+            query: {
+                vertical: components["schemas"]["IndustryVertical"];
+                /** @description Of the names and placeholder texts. Default `en-US`. */
+                language?: components["schemas"]["JobLanguageName"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CareerSiteInspirationList"];
+                };
+            };
+            /** @description Missing or unknown vertical or language. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
