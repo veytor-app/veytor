@@ -29071,6 +29071,8 @@ export interface operations {
             /** @description Calendar-unavailable, or a database lock wait timed out: retryable. */
             503: {
                 headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -29410,6 +29412,8 @@ export interface operations {
             /** @description Calendar-unavailable: retryable. */
             503: {
                 headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {

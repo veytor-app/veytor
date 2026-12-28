@@ -98,8 +98,11 @@ pub async fn change_booking(
         return Err(ChangeError::InvalidToken);
     }
 
+    // With a newer booking, a reschedule of an older one is not a retry: it moves nothing.
+    let open = current.is_none();
     let Some(event) = current.filter(|event| event.id == booking) else {
         let retry = change == Change::Reschedule
+            && open
             && repo::booking::event_of_link(&mut tx, unit, link_id, booking)
                 .await?
                 .is_some_and(|event| {
