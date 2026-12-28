@@ -5,8 +5,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ats_core::jobs::public::PublicError;
 use ats_core::jobs::public::discovery as reads;
+use ats_core::jobs::public::{self as jobs_public, JobLookup, PublicError};
 use ats_core::organizations::{self, PublicOrganization};
 use ats_core::public_pages::discovery::{self, FullText, MAX_FULL_TEXT};
 use axum::extract::State;
@@ -20,7 +20,7 @@ use tokio::time::Instant;
 
 use crate::app::AppState;
 use crate::error::{ApiError, PageResponse};
-use crate::routes::ssr_careers::{self, Found, Job};
+use crate::routes::ssr_careers::Found;
 
 const TEXT: &str = "text/plain; charset=utf-8";
 const XML: &str = "application/xml; charset=utf-8";
@@ -164,8 +164,9 @@ pub(super) async fn job_markdown(
     job: &str,
 ) -> Result<Found, ats_core::db::DbError> {
     let origin = state.auth.public_origin.as_deref().unwrap_or_default();
-    Ok(match ssr_careers::job(state, organization, job).await? {
-        Job::Open(open) => {
+    let found = jobs_public::lookup(&state.pool, &state.digest_keys, organization, job).await?;
+    Ok(match found {
+        JobLookup::Open(open) => {
             let slug = open.organization_slug.clone();
             let job = reads::JobText {
                 summary: open.summary,
@@ -174,11 +175,14 @@ pub(super) async fn job_markdown(
             };
             Found::Markdown(StatusCode::OK, discovery::job_markdown(origin, &slug, &job))
         }
-        Job::Closed { language, linked } => Found::Markdown(
+        JobLookup::Closed {
+            language,
+            has_open_pages,
+        } => Found::Markdown(
             StatusCode::GONE,
-            discovery::closed_markdown(origin, language, linked.then_some(organization)),
+            discovery::closed_markdown(origin, language, has_open_pages.then_some(organization)),
         ),
-        Job::Nothing => Found::Nothing,
+        JobLookup::NotFound => Found::Nothing,
     })
 }
 

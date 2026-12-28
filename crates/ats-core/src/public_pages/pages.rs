@@ -273,7 +273,6 @@ pub fn site_page(
     jobs: &[PublicJobSummary],
     origin: Option<&str>,
 ) -> Page {
-    let texts = texts(site.language);
     let mut html = String::from(STYLE);
     html.push_str("<main>");
     let mut description = None;
@@ -341,16 +340,6 @@ pub fn site_page(
             json_ld["logo"] = json!(logo);
         }
         script(&mut html, &json_ld);
-    }
-    // A site without a board block still names its jobs.
-    if !site
-        .document
-        .blocks
-        .iter()
-        .any(|block| matches!(block, CareerSiteBlock::OpenRolesBoard { .. }))
-    {
-        element(&mut html, "h2", &texts.open_positions);
-        job_list(&mut html, organization, jobs);
     }
     Page {
         head: Head {

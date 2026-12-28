@@ -14,7 +14,7 @@ function CareersLayout() {
   // A site page and a job page draw their own frame: a published site themes all of it.
   const Frame = site || job ? Fragment : CareersChrome;
   return (
-    <main data-testid="careers-layout">
+    <main data-testid="careers-layout" tabIndex={-1} className="outline-none">
       <Frame>
         <Outlet />
       </Frame>

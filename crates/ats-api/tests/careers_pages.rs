@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 
 use common::{AuthApp, ORIGIN, TestResponse, call};
 
-/// A production build's `index.html`, without its module preload links.
+/// A production build's `index.html`.
 const SHELL: &str = include_str!("fixtures/web-app-shell.html");
 
 /// An app whose careers pages use the built shell.
@@ -199,6 +199,7 @@ fn assert_security_headers(response: &TestResponse) {
     let policy = header(response, "content-security-policy");
     for directive in [
         "default-src 'self';",
+        "font-src 'self' data:;",
         "object-src 'none';",
         "frame-ancestors 'self'",
     ] {

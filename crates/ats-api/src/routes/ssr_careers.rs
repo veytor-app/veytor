@@ -7,10 +7,9 @@
 use std::sync::Arc;
 
 use ats_core::career_site::public as sites_public;
-use ats_core::ids::JobId;
 use ats_core::jobs::JobLanguage;
 use ats_core::jobs::public::{
-    self as jobs_public, JobFilters, Page as JobsPage, PublicError, PublicJob,
+    self as jobs_public, JobFilters, JobLookup, Page as JobsPage, PublicError,
 };
 use ats_core::public_pages::pages::{self, Page};
 use ats_core::public_pages::shell::Shell;
@@ -23,7 +22,6 @@ use axum::http::header::{
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::error::{ApiError, FixedInstance, PageResponse};
@@ -145,55 +143,23 @@ fn shown<T>(read: Result<T, PublicError>) -> Result<Option<T>, ats_core::db::DbE
     }
 }
 
-/// What the address of a job leads to, for both of its forms.
-pub(super) enum Job {
-    Open(Box<PublicJob>),
-    /// The job was public and has closed. `linked` says whether the organization still has
-    /// something public to link to.
-    Closed {
-        language: JobLanguage,
-        linked: bool,
-    },
-    Nothing,
-}
-
-/// The one lookup behind the `200`, `410` and `404` of a job (ADR 0025 §4).
-pub(super) async fn job(
-    state: &AppState,
-    organization: &str,
-    job: &str,
-) -> Result<Job, ats_core::db::DbError> {
-    let Ok(job) = Uuid::parse_str(job) else {
-        return Ok(Job::Nothing);
-    };
-    let job = JobId::from_uuid(job);
-    let open =
-        shown(jobs_public::get_open(&state.pool, &state.digest_keys, organization, job).await)?;
-    if let Some(open) = open {
-        return Ok(Job::Open(Box::new(open)));
-    }
-    let Some(language) = jobs_public::closed_language(&state.pool, organization, job).await? else {
-        return Ok(Job::Nothing);
-    };
-    let linked = shown(sites_public::list_sites(&state.pool, organization).await)?.is_some()
-        || open_jobs(state, organization, JobFilters::default())
-            .await?
-            .is_some();
-    Ok(Job::Closed { language, linked })
-}
-
 async fn job_page(
     state: &AppState,
     organization: &str,
-    id: &str,
+    job: &str,
 ) -> Result<Found, ats_core::db::DbError> {
     let origin = state.auth.public_origin.as_deref();
-    Ok(match job(state, organization, id).await? {
-        Job::Open(open) => Found::Page(pages::job_page(&open, origin)),
-        Job::Closed { language, linked } => {
-            Found::Closed(pages::closed_page(language, linked.then_some(organization)))
-        }
-        Job::Nothing => Found::Nothing,
+    let found = jobs_public::lookup(&state.pool, &state.digest_keys, organization, job).await?;
+    Ok(match found {
+        JobLookup::Open(open) => Found::Page(pages::job_page(&open, origin)),
+        JobLookup::Closed {
+            language,
+            has_open_pages,
+        } => Found::Closed(pages::closed_page(
+            language,
+            has_open_pages.then_some(organization),
+        )),
+        JobLookup::NotFound => Found::Nothing,
     })
 }
 
@@ -312,7 +278,7 @@ fn page(status: StatusCode, shell: &Shell, body: String) -> Response {
     let hashes = shell.script_hashes().join(" ");
     let policy = format!(
         "default-src 'self'; script-src 'self' {hashes}; style-src 'self' 'unsafe-inline'; \
-         img-src 'self' https: data: blob:; media-src 'self' blob:; font-src 'self'; \
+         img-src 'self' https: data: blob:; media-src 'self' blob:; font-src 'self' data:; \
          connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; \
          frame-ancestors 'self'"
     );
