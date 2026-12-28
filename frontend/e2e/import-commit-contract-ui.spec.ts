@@ -56,7 +56,12 @@ scenario("confirm, watch the progress, read the result and the history", async (
     "href",
     `/candidates/${ids.candidate}`,
   );
-  await expect(page.getByTestId("import-open-jobs")).toHaveAttribute("href", "/jobs");
+  // Each row with a job links to its board under its own name; a row without one has no link.
+  for (const line of [2, 3]) {
+    const board = page.getByRole("link", { name: t("imports.result.openBoardLine").replace("{{line}}", String(line)) });
+    await expect(board).toHaveAttribute("href", `/jobs/${ids.job}/pipeline`);
+  }
+  await expect(page.getByTestId("import-row-5").getByTestId("import-row-board")).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("result.png"), fullPage: true });
   await page.getByTestId("import-tab-changed").click();
   await expect(page.getByTestId("import-row-5")).toContainText(t("imports.codes.row.preview_changed"));

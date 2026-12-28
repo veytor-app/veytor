@@ -20,7 +20,10 @@ export function ImportProgress({
   const total = batch.row_count ?? 0;
   const canStop = batch.available_actions.includes("stop");
   return (
-    <div className="bg-card shadow-card flex max-w-2xl flex-col gap-4 rounded-xl border p-4" data-testid="import-progress">
+    <div
+      className="bg-card shadow-card flex max-w-2xl flex-col gap-4 rounded-xl border p-4"
+      data-testid="import-progress"
+    >
       <div role="status" className="flex flex-col gap-2">
         <p className="font-medium" data-testid="import-progress-count">
           {t("imports.progress.rows", { done: count.format(batch.processed_rows), total: count.format(total) })}

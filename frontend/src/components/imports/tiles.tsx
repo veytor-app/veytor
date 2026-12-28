@@ -13,7 +13,10 @@ function Tiles({ tiles }: { tiles: readonly (readonly [string, string, number, s
       {tiles.map(([key, label, value, hint]) => (
         <div key={key} className="bg-card shadow-card flex flex-col gap-1 rounded-xl border p-5">
           <dt className="text-muted-foreground text-sm">{label}</dt>
-          <dd className="font-display text-4xl font-bold tracking-tight tabular-nums" data-testid={`import-tile-${key}`}>
+          <dd
+            className="font-display text-4xl font-bold tracking-tight tabular-nums"
+            data-testid={`import-tile-${key}`}
+          >
             {count.format(value)}
           </dd>
           <dd className="text-muted-foreground text-xs">{hint}</dd>
@@ -38,7 +41,13 @@ export function PreviewTiles({ summary }: { summary: Schema["ImportPreviewSummar
     ["noticeNone", summary.notices.undelivered],
     ["keyChange", summary.key_change_notices],
   ] as const;
-  return <Tiles tiles={values.map(([key, value]) => [key, t(`imports.tiles.${key}`), value, t(`imports.tileHints.${key}`)] as const)} />;
+  return (
+    <Tiles
+      tiles={values.map(
+        ([key, value]) => [key, t(`imports.tiles.${key}`), value, t(`imports.tileHints.${key}`)] as const,
+      )}
+    />
+  );
 }
 
 /** What a commit did. */
@@ -52,5 +61,11 @@ export function CommitTiles({ summary }: { summary: Schema["ImportCommitSummary"
     ["skipped", summary.skipped],
     ["error", summary.error],
   ] as const;
-  return <Tiles tiles={values.map(([key, value]) => [key, t(`imports.result.tiles.${key}`), value, t(`imports.result.tileHints.${key}`)] as const)} />;
+  return (
+    <Tiles
+      tiles={values.map(
+        ([key, value]) => [key, t(`imports.result.tiles.${key}`), value, t(`imports.result.tileHints.${key}`)] as const,
+      )}
+    />
+  );
 }
