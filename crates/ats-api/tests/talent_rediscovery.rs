@@ -33,6 +33,7 @@ use ats_core::talent::queue::{
     MaintainInput, PurgeTalentInput, REDISCOVERY_QUEUE, RediscoveryInput,
 };
 use ats_core::talent::rediscovery::{REDISCOVERY_LIMIT, renew_lease};
+use ats_core::talent::settings::DEFAULT_STATEMENT_TIMEOUT;
 use ats_core::testing;
 use axum::Router;
 use serde_json::{Value, json};
@@ -101,6 +102,7 @@ async fn org_with(fake: FakeProvider) -> Org {
         index_policy: IndexPolicy::default(),
         audit_entries_per_minute: 6_000,
         lease_renewal: DEFAULT_LEASE_RENEWAL,
+        statement_timeout: DEFAULT_STATEMENT_TIMEOUT,
     };
     let pool = World::attach(app.pool.clone(), id, unit, owner_id, common::start_time());
     Org {
@@ -1122,9 +1124,6 @@ async fn the_audit_log_returns_a_runs_filter() {
     );
     assert_eq!(search["filter"]["contract_types"], json!(["full_time"]));
 }
-        .await;
-    assert!(fresh);
-}
 
 // The staff operations (spec §7.5, slice S3 item 3).
 
@@ -1666,9 +1665,53 @@ async fn the_repair_queues_a_stuck_run_again() {
     org.jobs.sweep().await.expect("a sweep");
     let repairs = "underway.task WHERE task_queue_name = 'talent.maintain_organization'";
     assert_eq!(org.count(repairs).await, 1);
+    let logs = common::CapturedLogs::default();
+    let guard = logs.install();
     org.jobs.maintain(maintain).await.expect("a repair");
+    drop(guard);
 
     assert_eq!(org.take_tasks().await, [input]);
+    let logs = logs.contents();
+    assert!(logs.contains("talent_rediscovery_run_requeued"), "{logs}");
+    assert!(logs.contains(&input.run_id.to_string()), "{logs}");
+    assert!(logs.contains(&org.id.as_uuid().to_string()), "{logs}");
+}
+
+/// The configured search timeout bounds the ranking, and the failed attempt is logged.
+#[tokio::test]
+async fn a_ranking_past_the_configured_timeout_fails_the_attempt_and_is_logged() {
+    let mut org = org().await;
+    org.jobs.statement_timeout = Duration::from_millis(100);
+    org.jobs.lock_timeout = Duration::from_secs(60);
+    org.candidate().await;
+    org.open_job().await;
+    let input = org.take_tasks().await[0];
+    let (started, release) = org.gate();
+    let logs = common::CapturedLogs::default();
+    let _guard = logs.install();
+
+    let blocked = async {
+        arrived(&started).await;
+        let mut lock = org.pool.raw().await;
+        sqlx::query("LOCK TABLE talent_profiles IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut *lock)
+            .await
+            .expect("a lock");
+        release.notify_one();
+        lock
+    };
+    // Under the default of five seconds this bound passes first.
+    let run = tokio::time::timeout(Duration::from_secs(4), org.jobs.rediscover(input));
+    let (attempt, _lock) = tokio::join!(run, blocked);
+
+    assert!(attempt.expect("the configured timeout").is_err());
+    let logs = logs.contents();
+    let line = logs
+        .lines()
+        .find(|line| line.contains("a rediscovery run failed on the database"))
+        .expect("a warning");
+    assert!(line.contains(&input.run_id.to_string()), "{line}");
+    assert!(line.contains("57014"), "{line}");
 }
 
 #[tokio::test]

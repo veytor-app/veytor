@@ -88,19 +88,32 @@ const EMBED_PURPOSE: &str = "talent.embed";
 const FINALIZE_TRIES: u32 = 5;
 
 /// The job could not finish and the queue runs it again. Fixed text: it is logged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("a talent index job needs a retry")]
-pub struct Retry;
+pub struct Retry(
+    /// The SQLSTATE of the database failure behind it, when the database reported one.
+    pub Option<String>,
+);
+
+fn sqlstate(error: &sqlx::Error) -> Option<String> {
+    Some(error.as_database_error()?.code()?.into_owned())
+}
 
 impl From<DbError> for Retry {
-    fn from(_: DbError) -> Self {
-        Retry
+    fn from(error: DbError) -> Self {
+        Retry(match &error {
+            DbError::LockTimeout => Some("55P03".to_owned()),
+            DbError::BudgetExceeded => Some("57014".to_owned()),
+            DbError::Unavailable(source) => sqlstate(source),
+            DbError::Query(source) => source.downcast_ref().and_then(sqlstate),
+            _ => None,
+        })
     }
 }
 
 impl From<sqlx::Error> for Retry {
-    fn from(_: sqlx::Error) -> Self {
-        Retry
+    fn from(error: sqlx::Error) -> Self {
+        Retry(sqlstate(&error))
     }
 }
 
@@ -129,6 +142,8 @@ pub struct TalentJobs {
     pub audit_entries_per_minute: u32,
     /// How often a rediscovery run renews its claim while the provider has not answered.
     pub lease_renewal: Duration,
+    /// `TALENT_SEARCH_STATEMENT_TIMEOUT_MS`, which also bounds the ranking of a rediscovery run.
+    pub statement_timeout: Duration,
 }
 
 /// The active grants of both purposes.
@@ -300,7 +315,7 @@ impl TalentJobs {
             .credentials
             .embedding_configuration(tx)
             .await
-            .map_err(|_| Retry)?;
+            .map_err(|_| Retry(None))?;
         Ok(configured.map(|_| {
             let a_minute = u64::from(ai.gateway.rate_per_minute() / 2).max(1);
             Duration::from_micros(60_000_000_u64.div_ceil(a_minute))
@@ -457,7 +472,7 @@ impl TalentJobs {
                 .credentials
                 .embedding_configuration(&mut tx)
                 .await
-                .map_err(|_| Retry)?,
+                .map_err(|_| Retry(None))?,
             None => None,
         };
         let prepared = Prepared {
@@ -512,7 +527,7 @@ impl TalentJobs {
                 Some(Call {
                     claim,
                     input: ai_inputs::talent_profile(&mut tx, &grants.ai, &sources.inputs.embedded)
-                        .map_err(|_| Retry)?,
+                        .map_err(|_| Retry(None))?,
                     ticket: grants.ai.ticket(),
                     pool_ticket: grants.pool.ticket(),
                 })
@@ -534,7 +549,7 @@ impl TalentJobs {
             grant: &call.pool_ticket,
             clock: self.clock.as_ref(),
         };
-        let gateway = &self.ai.as_ref().ok_or(Retry)?.gateway;
+        let gateway = &self.ai.as_ref().ok_or(Retry(None))?.gateway;
         let outcome = gateway
             .embed_for_candidate(&ctx, &call.ticket, vec![call.input], &check)
             .await;
@@ -554,7 +569,7 @@ impl TalentJobs {
             Err(CandidateCallError::AccountingUnavailable { sent }) => Answer::failed(sent),
             Err(CandidateCallError::Llm(LlmError::Storage(_))) => {
                 self.release(organization, call.claim).await?;
-                return Err(Retry);
+                return Err(Retry(None));
             }
             // The minute's calls are used up and nothing was sent.
             Err(CandidateCallError::Llm(LlmError::RateLimited { retry_after })) => {
@@ -730,11 +745,11 @@ impl TalentJobs {
             .filter(|sources| sources.digest == prepared.digest);
         let fenced = match answer {
             Answer::Embedded(embeddings, _) => {
-                let ai = self.ai.as_ref().ok_or(Retry)?;
+                let ai = self.ai.as_ref().ok_or(Retry(None))?;
                 ai.credentials
                     .lock_embedding_configuration(&mut tx)
                     .await
-                    .map_err(|_| Retry)?
+                    .map_err(|_| Retry(None))?
                     .is_some_and(|configuration| {
                         configuration.digest(embeddings.embeddings.dimensions)
                             == embeddings.embeddings.config_digest
@@ -820,7 +835,7 @@ impl TalentJobs {
             .await?;
             ai_audit::append_profile_embedding(&mut tx, &grants.ai, embeddings, digest, now)
                 .await
-                .map_err(|_| Retry)?;
+                .map_err(|_| Retry(None))?;
         }
         tx.commit().await?;
         Ok(())
@@ -1080,7 +1095,7 @@ impl TalentJobs {
                 ai.credentials
                     .embedding_configuration(&mut tx)
                     .await
-                    .map_err(|_| Retry)?,
+                    .map_err(|_| Retry(None))?,
             ),
             None => None,
         };
@@ -1110,7 +1125,7 @@ impl TalentJobs {
                 .credentials
                 .embedding_configuration(&mut tx)
                 .await
-                .map_err(|_| Retry)?,
+                .map_err(|_| Retry(None))?,
             None => None,
         };
         // A backfill has the organization's share of the AI calls until its last refresh is due.
@@ -1295,6 +1310,12 @@ async fn requeue_stuck_runs(tx: &mut TenantTx, now: i64, batch: i64) -> Result<(
             run_id,
         };
         queue::enqueue(tx.conn(), REDISCOVERY_QUEUE, &input, Duration::ZERO).await?;
+        tracing::warn!(
+            metric = "talent_rediscovery_run_requeued",
+            %run_id,
+            organization_id = %organization,
+            "a pending rediscovery run had no task and was queued again"
+        );
     }
     Ok(())
 }

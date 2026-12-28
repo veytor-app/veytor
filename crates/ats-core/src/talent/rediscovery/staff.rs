@@ -440,7 +440,7 @@ async fn plan(
         automations.push(PlanAutomation { id, kind, outcome });
     }
     let mut hasher = Sha256::new();
-    hasher.update(b"talvoro.rediscovery-add-plan.v1");
+    hasher.update(b"veytor.rediscovery-add-plan.v1");
     hasher.update(canonical_inputs([
         ("suggestion", suggestion.as_uuid().to_string().as_str()),
         ("actor", actor.as_uuid().to_string().as_str()),
