@@ -933,6 +933,24 @@ fn requirement(
             "/v1/public/organizations/nobody/jobs/{j}/applications",
             None,
         ),
+        (
+            "get",
+            "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}/talent-pool-form",
+        ) => (
+            Nothing,
+            "GET",
+            "/v1/public/organizations/nobody/career-sites/nothing/talent-pool-form",
+            None,
+        ),
+        (
+            "post",
+            "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}/talent-pool-submissions",
+        ) => (
+            Nothing,
+            "POST",
+            "/v1/public/organizations/nobody/career-sites/nothing/talent-pool-submissions",
+            None,
+        ),
         ("post", "/v1/public/organizations/{organization_slug}/application-codes") => (
             Nothing,
             "POST",

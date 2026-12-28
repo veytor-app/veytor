@@ -322,7 +322,9 @@ pub struct ExportScreeningMessage {
 #[derive(ToSchema)]
 pub struct ExportSubmission {
     pub reference: String,
-    pub job_title: String,
+    /// Null for a talent pool submission.
+    #[schema(required = true)]
+    pub job_title: Option<String>,
     #[schema(format = "date-time")]
     pub created_at: String,
     #[schema(format = "date-time")]

@@ -80,8 +80,11 @@ pub async fn resend(
     let open = match &submission {
         Some(row) => {
             let unit = BusinessUnitId::from_uuid(row.try_get("business_unit_id")?);
-            let job = JobId::from_uuid(row.try_get("job_id")?);
-            takes_applications(&mut tx, unit, job).await?
+            // A talent pool submission takes no code: it answers as an unknown token does.
+            match row.try_get::<Option<Uuid>, _>("job_id")? {
+                Some(job) => takes_applications(&mut tx, unit, JobId::from_uuid(job)).await?,
+                None => false,
+            }
         }
         None => false,
     };
@@ -138,7 +141,10 @@ impl SubmissionDirectory for SubmissionContacts {
             };
             let organization = OrganizationId::from_uuid(row.try_get("organization_id")?);
             let business_unit_id = BusinessUnitId::from_uuid(row.try_get("business_unit_id")?);
-            let job = JobId::from_uuid(row.try_get("job_id")?);
+            let Some(job) = row.try_get::<Option<Uuid>, _>("job_id")? else {
+                return Ok(None);
+            };
+            let job = JobId::from_uuid(job);
             let scope = TenantScope::new(organization);
             let mut tx = TenantTx::begin_read_committed(&self.pool, &scope).await?;
             let open = takes_applications(&mut tx, business_unit_id, job).await?;

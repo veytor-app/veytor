@@ -495,6 +495,11 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "post",
+        "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}/talent-pool-submissions",
+        "Public and multipart: the talent_pool_intake tests cover its tenant rows.",
+    ),
+    (
+        "post",
         "/v1/public/organizations/{organization_slug}/application-codes",
         "Public: the fast_apply_apply and identity_delivery tests cover its tenant rows.",
     ),
