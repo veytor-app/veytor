@@ -2164,7 +2164,7 @@
       },
       "deactivateDialog": {
         "title": "Desativar {{name}}?",
-        "description": "A pessoa é desconectada na hora e não pode mais entrar. Se ela conectou um calendário, ele é desconectado. Você pode reativá-la depois, mas ela precisará conectar o calendário novamente.",
+        "description": "A pessoa é desconectada na hora e não pode mais entrar. Se ela conectou um calendário, ele é desconectado. As entrevistas já marcadas com essa pessoa não são canceladas, e as pessoas candidatas não são avisadas. Cancele essas entrevistas antes. Você pode reativá-la depois, mas ela precisará conectar o calendário novamente.",
         "confirm": "Desativar"
       },
       "reactivateDialog": {

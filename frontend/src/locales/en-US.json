@@ -2164,7 +2164,7 @@
       },
       "deactivateDialog": {
         "title": "Deactivate {{name}}?",
-        "description": "They are signed out at once and can no longer sign in. If they connected a calendar, it is disconnected. You can reactivate them later, but they must connect their calendar again.",
+        "description": "They are signed out at once and can no longer sign in. If they connected a calendar, it is disconnected. Interviews already booked with them are not cancelled, and candidates are not told. Cancel those interviews first. You can reactivate them later, but they must connect their calendar again.",
         "confirm": "Deactivate"
       },
       "reactivateDialog": {
