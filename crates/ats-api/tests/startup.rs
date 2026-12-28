@@ -843,7 +843,9 @@ async fn startup_refuses_a_web_app_shell_it_cannot_use() {
         let mut config = config_for(&test_db, false);
         config.web_app_shell_path = Some(path);
 
-        let error = PreparedApi::prepare(&config).await.err().expect("refused");
+        let Err(error) = PreparedApi::prepare(&config).await else {
+            panic!("startup accepted the file");
+        };
 
         assert!(matches!(error, StartupError::WebAppShell(_)), "{error}");
         assert!(error.to_string().starts_with("WEB_APP_SHELL_PATH: "));
