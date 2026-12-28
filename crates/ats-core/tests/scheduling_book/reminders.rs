@@ -17,7 +17,7 @@ use ats_core::queue::{
 use ats_core::repo;
 use ats_core::scheduling::booking::change::{Change, Queues, change_booking};
 use ats_core::scheduling::booking::reminders::{self, Outcome, Settings, plan};
-use ats_core::scheduling::booking::{ReminderOutcome, ReminderRecipient, delivery, links};
+use ats_core::scheduling::booking::{ReminderOutcome, ReminderRecipient, delivery, links, sweep};
 use ats_core::scheduling::pools::Writer;
 use ats_core::testing::scheduling_messages::RecordingSchedulingMessageQueue;
 use jiff::SignedDuration;
@@ -723,6 +723,58 @@ async fn the_sweep_enqueues_only_a_due_reminder_whose_task_is_lost() {
         let jobs = fixture.world.reminders.jobs(&fixture.world.pool).await;
         assert_eq!(jobs.len(), expected, "{now}");
     }
+}
+
+/// The invitation queue of a sweep whose link part fails.
+struct BrokenQueue;
+
+impl SchedulingInvitationQueue for BrokenQueue {
+    fn enqueue<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        _input: &'a SchedulingInvitationInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        Box::pin(async { Err(DbError::Query("the queue is down".into())) })
+    }
+}
+
+#[tokio::test]
+async fn a_failed_link_sweep_does_not_hold_the_lost_work_of_another_organization() {
+    let fixture = Reminders::booked().await;
+    let world = fixture.world.neighbour().await;
+    // This organization has only a lost invitation; the fixture's has a lost sync and reminders.
+    let bea = world.interviewer("bea").await;
+    let link = world.link(Who::One(bea.interviewer)).await;
+    world
+        .sql(&format!(
+            "UPDATE scheduling_links SET invitation_delivery = 'pending',
+                 updated_at = now() - INTERVAL '1 hour' WHERE id = '{}'",
+            link.id
+        ))
+        .await;
+    world
+        .sql("DELETE FROM test_calendar_sync_jobs; DELETE FROM test_scheduling_reminder_jobs")
+        .await;
+    let messages = RecordingSchedulingMessageQueue::create(&world.pool).await;
+
+    let swept = sweep::run_all(
+        &world.pool,
+        sweep::SweepQueues {
+            invitations: Some(&BrokenQueue),
+            syncs: &world.queue,
+            messages: &messages,
+            reminders: Some(&world.reminders),
+        },
+        at("2094-03-01T10:15:00Z"),
+        Duration::from_secs(60),
+    )
+    .await;
+
+    assert!(swept.is_err(), "the run is retried");
+    let syncs = world.queue.jobs(&world.pool).await;
+    assert_eq!(syncs.len(), 1, "the lost calendar sync");
+    let reminders = world.reminders.jobs(&world.pool).await;
+    assert_eq!(reminders.len(), 2, "the lost reminders");
 }
 
 proptest! {

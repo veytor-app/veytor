@@ -11,7 +11,7 @@ use ats_core::ai::Clock;
 use ats_core::db::DbError;
 use ats_core::queue::{
     CalendarSyncInput, SchedulingInvitationInput, SchedulingInvitationQueue,
-    SchedulingMessageInput, SchedulingReminderInput,
+    SchedulingMessageInput, SchedulingReminderInput, SchedulingReminderQueue,
 };
 use ats_core::scheduling::booking::delivery::{self, Outcome, Settings};
 use ats_core::scheduling::booking::jobs::{
@@ -251,32 +251,23 @@ pub(crate) async fn add_sweep(
             let reminder_producer = reminder_producer.clone();
             let now = clock.now();
             async move {
-                let queue = producer
-                    .as_ref()
-                    .map(|producer| producer as &dyn SchedulingInvitationQueue);
-                sweep::sweep(&pool, queue, lock_timeout)
+                let queues = sweep::SweepQueues {
+                    invitations: producer
+                        .as_ref()
+                        .map(|producer| producer as &dyn SchedulingInvitationQueue),
+                    syncs: &syncs,
+                    messages: &messages,
+                    reminders: reminder_producer
+                        .as_ref()
+                        .map(|producer| producer as &dyn SchedulingReminderQueue),
+                };
+                sweep::run_all(&pool, queues, now, lock_timeout)
                     .await
                     .map_err(|_| {
                         underway::task::Error::Retryable(
                             "the scheduling sweep needs a retry".into(),
                         )
                     })?;
-                sweep::sweep_events(&pool, &syncs, &messages, now, lock_timeout)
-                    .await
-                    .map_err(|_| {
-                        underway::task::Error::Retryable(
-                            "the scheduling sweep needs a retry".into(),
-                        )
-                    })?;
-                if let Some(queue) = &reminder_producer {
-                    reminders::sweep(&pool, queue, now, lock_timeout)
-                        .await
-                        .map_err(|_| {
-                            underway::task::Error::Retryable(
-                                "the scheduling sweep needs a retry".into(),
-                            )
-                        })?;
-                }
                 To::done()
             }
         })
