@@ -1026,7 +1026,8 @@
         "csrf": "A página não conseguiu enviar a candidatura. Recarregue e tente de novo.",
         "unavailable": "Sua candidatura não foi enviada. Tente novamente em alguns minutos.",
         "offline": "Você está offline, por isso sua candidatura não foi enviada. Envie novamente quando estiver online.",
-        "unknownOutcome": "Não sabemos se sua candidatura foi enviada. Verifique se a mensagem de confirmação chegou antes de enviar novamente."
+        "unknownOutcome": "Não sabemos se sua candidatura foi enviada. Verifique se a mensagem de confirmação chegou antes de enviar novamente.",
+        "consentRequired": "Marque este consentimento para entrar no banco de talentos."
       },
       "receipt": {
         "emailTitle": "Verifique seu e-mail",
@@ -1306,6 +1307,30 @@
       "title": "Período de divulgação",
       "save": "Salvar data",
       "conflict": "Esta vaga não está mais aberta e a data não pode ser alterada."
+    },
+    "poolForm": {
+      "back": "Voltar ao site de carreiras",
+      "title": "Entre para o nosso banco de talentos",
+      "intro": "Deixe seus dados e seu currículo, e esta organização poderá considerar você para vagas futuras.",
+      "purposes": {
+        "talent_pool": "Quero ficar no banco de talentos para vagas futuras",
+        "ai_scoring": "Avaliação do meu perfil com apoio de IA"
+      },
+      "consentHint": "O consentimento para o banco de talentos é obrigatório. A avaliação com apoio de IA é opcional.",
+      "submit": "Entrar no banco de talentos",
+      "receipt": {
+        "emailTitle": "Verifique seu e-mail",
+        "email": "Um link de confirmação está a caminho. Você só entra no banco de talentos depois de confirmar.",
+        "emailFallback": "Se nenhum e-mail chegar em uma hora, envie o formulário novamente depois de 24 horas ou fale com a organização."
+      },
+      "errors": {
+        "rateLimited": "Muitos envios a partir desta conexão. Tente novamente mais tarde.",
+        "closed": "Este banco de talentos não aceita mais envios.",
+        "csrf": "A página não conseguiu enviar seus dados. Recarregue-a e tente novamente.",
+        "unavailable": "Seus dados não foram enviados. Tente novamente em alguns minutos.",
+        "offline": "Você está sem conexão, por isso seus dados não foram enviados. Envie-os novamente quando a conexão voltar.",
+        "unknownOutcome": "Não sabemos se seus dados foram enviados. Procure a mensagem de confirmação antes de enviar novamente."
+      }
     }
   },
   "candidates": {
