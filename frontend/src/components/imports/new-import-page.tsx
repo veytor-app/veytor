@@ -13,6 +13,7 @@ import { ApiError, isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
 import { type ImportHistoryState, importKey, MAX_UPLOAD_BYTES, uploadImport } from "@/lib/imports";
 
 import { isFileCode } from "./codes";
+import { ProgressBar } from "./progress-bar";
 import { ImportStepper } from "./stepper";
 
 /** `/candidates/import/new` (migration importer spec §9 S3, criterion 1). */
@@ -130,7 +131,7 @@ function UploadForm({ businessUnitId }: { businessUnitId: string }) {
       {upload.isPending ? (
         <div role="status" className="flex flex-col gap-2" data-testid="import-upload-progress">
           <p className="text-sm font-medium">{t("imports.upload.progress", { percent })}</p>
-          <progress className="accent-primary h-2 w-full" max={100} value={percent} />
+          <ProgressBar max={100} value={percent} />
         </div>
       ) : null}
       {problem ? (

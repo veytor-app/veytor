@@ -50,6 +50,8 @@ scenario("confirm, watch the progress, read the result and the history", async (
   await page.getByTestId("import-commit").click();
 
   await expect(page.getByTestId("import-progress-count")).toContainText("3");
+  // The bar is styled here: left native, the style reset makes the browser paint its own colors.
+  await expect(page.getByTestId("import-progress").locator("progress")).toHaveCSS("appearance", "none");
   expect(fixture.commits).toEqual([{ expected_preview_revision: 1, confirmation_version: 1 }]);
   await page.screenshot({ path: testInfo.outputPath("progress.png"), fullPage: true });
   finishCommit(fixture);
