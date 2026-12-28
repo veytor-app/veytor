@@ -1381,7 +1381,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Scheduling contract preview. Needs `scheduling.manage`. */
+        /**
+         * Cancel an interview.
+         * @description Requires `scheduling.manage`. The candidate is told by email, or `candidate_notified` is
+         *     false. With `reopen_link` the candidate may book again with the same link.
+         */
         post: operations["cancelInterview"];
         delete?: never;
         options?: never;
@@ -3041,7 +3045,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Scheduling contract preview. Your own confirmed interviews, each only while you have access to its business unit and hold `interviews.feedback.write` there. A user session only. */
+        /**
+         * Your confirmed interviews, soonest first.
+         * @description A user session only. Each interview is listed only while you have access to its business unit
+         *     and hold `interviews.feedback.write` there.
+         */
         get: operations["listMyInterviews"];
         put?: never;
         post?: never;
@@ -4138,7 +4146,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Candidate booking page contract preview. Public. Requires Origin. */
+        /** @description Public. Requires Origin. */
         post: operations["bookSchedulingSlot"];
         delete?: never;
         options?: never;
@@ -4153,7 +4161,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Candidate booking page contract preview. Public. The interview as an RFC 5545 file, without the link or its token. */
+        /** @description Public. The interview as an RFC 5545 file, without the link or its token. */
         get: operations["getSchedulingCalendarFile"];
         put?: never;
         post?: never;
@@ -4172,7 +4180,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Candidate booking page contract preview. Public. Requires Origin. A cancel ends the link, so a retry answers 401. */
+        /** @description Public. Requires Origin. A cancel ends the link, so a retry answers 401. */
         post: operations["cancelSchedulingBooking"];
         delete?: never;
         options?: never;
@@ -4189,7 +4197,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Candidate booking page contract preview. Public. Requires Origin. A retry with the same booking_id answers the current state. */
+        /** @description Public. Requires Origin. A retry with the same booking_id answers the current state. */
         post: operations["rescheduleSchedulingBooking"];
         delete?: never;
         options?: never;
@@ -4204,7 +4212,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Candidate booking page contract preview. Public. A slot is in the window when from <= starts_at < to. The window is at most 336 elapsed hours (not 14 calendar days). The server cuts the window to the minimum notice and the horizon instead of refusing it, and a window with nothing left answers 200 with an empty list. At most 30 reads per link per minute. */
+        /** @description Public. A slot is in the window when from <= starts_at < to. The window is at most 336 elapsed hours (not 14 calendar days). The server cuts the window to the minimum notice and the horizon instead of refusing it, and a window with nothing left answers 200 with an empty list. At most 30 reads per link per minute. */
         get: operations["listSchedulingSlots"];
         put?: never;
         post?: never;
@@ -17711,9 +17719,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The business unit's ID. */
                 business_unit_id: string;
-                /** @description The interview's ID. */
                 event_id: string;
             };
             cookie?: never;
@@ -29062,7 +29068,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Calendar-unavailable: retryable. */
+            /** @description Calendar-unavailable, or a database lock wait timed out: retryable. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -29192,6 +29198,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["SchedulingConflict"];
                 };
             };
+            /** @description Validation-failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Rate limited. */
             429: {
                 headers: {
@@ -29205,6 +29220,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out: retryable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -29268,6 +29292,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["SchedulingConflict"];
                 };
             };
+            /** @description Validation-failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Rate limited. */
             429: {
                 headers: {
@@ -29281,6 +29314,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out: retryable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

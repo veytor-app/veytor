@@ -822,3 +822,84 @@ async fn an_interviewer_sees_their_interviews_only_while_they_have_access_to_the
         .await;
     assert_eq!(feed("").await.json()["items"], json!([]));
 }
+
+#[tokio::test]
+async fn twenty_bookings_of_one_start_over_http_give_one_booking() {
+    let world = World::new().await;
+    let mut links = Vec::new();
+    for n in 0..20 {
+        let email = format!("c{n}@booking.example");
+        links.push(world.link(Some(&email)).await);
+    }
+    let start = slot(2);
+
+    let answers =
+        futures_util::future::join_all(links.iter().map(|link| world.book(link, start))).await;
+
+    let booked = answers.iter().filter(|answer| answer.status == 200).count();
+    let refused = answers
+        .iter()
+        .filter(|answer| answer.status == 409 && answer.text.contains("slot-unavailable"))
+        .count();
+    assert_eq!((booked, refused), (1, 19));
+    assert_eq!(world.sync.jobs(&world.app.pool).await.len(), 1);
+}
+
+#[tokio::test]
+async fn erasure_purges_nothing_for_a_cancel_whose_create_never_ran() {
+    let world = World::new().await;
+    let link = world.link(Some("a@booking.example")).await;
+    let booking = world.booked(&link, slot(2)).await;
+    let cancelled = world.change(&link, "cancel", &booking).await;
+    assert_eq!(cancelled.status, 200, "{}", cancelled.text);
+
+    let erased = world
+        .staff(
+            "POST",
+            &format!("candidates/{}/erasure", link.candidate),
+            Some(json!({ "confirm": true })),
+        )
+        .await;
+
+    assert_eq!(erased.status, 200, "{}", erased.text);
+    assert_eq!(
+        world
+            .value(
+                "SELECT concat_ws(' ', sync_operation, calendar_sync,
+                     purge_requested_at IS NULL) FROM scheduled_events"
+            )
+            .await,
+        "delete synced t"
+    );
+    let gone = world.page("GET", STATE, &link.token, None).await;
+    assert_eq!(gone.status, 401, "{}", gone.text);
+}
+
+/// The title and the name are free text: no audit row of a booking or its changes holds them.
+#[tokio::test]
+async fn the_audit_rows_of_a_booking_and_its_changes_hold_ids_only() {
+    let world = World::new().await;
+    let link = world.link(Some("a@booking.example")).await;
+    let booking = world.booked(&link, slot(2)).await;
+    world.change(&link, "reschedule", &booking).await;
+    let booking = world.booked(&link, slot(3)).await;
+    world.change(&link, "cancel", &booking).await;
+
+    let rows = world
+        .value(
+            "SELECT string_agg(action || ' ' || details::text, ';') FROM audit_logs
+             WHERE action LIKE 'scheduling.%'",
+        )
+        .await;
+    for action in ["booked", "rescheduled", "cancelled"] {
+        assert!(rows.contains(&format!("scheduling.{action}")), "{rows}");
+    }
+    for canary in [
+        "Canary",
+        "Technical interview",
+        "booking.example",
+        &link.token,
+    ] {
+        assert!(!rows.contains(canary), "{canary} in {rows}");
+    }
+}
