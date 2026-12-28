@@ -28,6 +28,7 @@ import { Route as AuthSignInRouteImport } from './routes/auth/sign-in'
 import { Route as CareersOrganizationSlugRouteImport } from './routes/careers/$organizationSlug'
 import { Route as OfferOpenRouteImport } from './routes/offer/open'
 import { Route as PrivacyOrganizationSlugRouteImport } from './routes/privacy/$organizationSlug'
+import { Route as ScheduleOpenRouteImport } from './routes/schedule/open'
 import { Route as ScreeningOpenRouteImport } from './routes/screening/open'
 import { Route as AppBusinessUnitsBusinessUnitIdRouteImport } from './routes/_app/business-units/$businessUnitId'
 import { Route as AppCandidatesIndexRouteImport } from './routes/_app/candidates/index'
@@ -158,6 +159,11 @@ const OfferOpenRoute = OfferOpenRouteImport.update({
 const PrivacyOrganizationSlugRoute = PrivacyOrganizationSlugRouteImport.update({
   id: '/privacy/$organizationSlug',
   path: '/privacy/$organizationSlug',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ScheduleOpenRoute = ScheduleOpenRouteImport.update({
+  id: '/schedule/open',
+  path: '/schedule/open',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ScreeningOpenRoute = ScreeningOpenRouteImport.update({
@@ -384,6 +390,7 @@ export interface FileRoutesByFullPath {
   '/careers/$organizationSlug': typeof CareersOrganizationSlugRouteWithChildren
   '/offer/open': typeof OfferOpenRoute
   '/privacy/$organizationSlug': typeof PrivacyOrganizationSlugRouteWithChildren
+  '/schedule/open': typeof ScheduleOpenRoute
   '/screening/open': typeof ScreeningOpenRoute
   '/auth/': typeof AuthIndexRoute
   '/business-units/$businessUnitId': typeof AppBusinessUnitsBusinessUnitIdRoute
@@ -436,6 +443,7 @@ export interface FileRoutesByTo {
   '/auth/reset-password': typeof AuthResetPasswordRoute
   '/auth/sign-in': typeof AuthSignInRoute
   '/offer/open': typeof OfferOpenRoute
+  '/schedule/open': typeof ScheduleOpenRoute
   '/screening/open': typeof ScreeningOpenRoute
   '/': typeof AppIndexRoute
   '/auth': typeof AuthIndexRoute
@@ -495,6 +503,7 @@ export interface FileRoutesById {
   '/careers/$organizationSlug': typeof CareersOrganizationSlugRouteWithChildren
   '/offer/open': typeof OfferOpenRoute
   '/privacy/$organizationSlug': typeof PrivacyOrganizationSlugRouteWithChildren
+  '/schedule/open': typeof ScheduleOpenRoute
   '/screening/open': typeof ScreeningOpenRoute
   '/_app/': typeof AppIndexRoute
   '/auth/': typeof AuthIndexRoute
@@ -555,6 +564,7 @@ export interface FileRouteTypes {
     | '/careers/$organizationSlug'
     | '/offer/open'
     | '/privacy/$organizationSlug'
+    | '/schedule/open'
     | '/screening/open'
     | '/auth/'
     | '/business-units/$businessUnitId'
@@ -607,6 +617,7 @@ export interface FileRouteTypes {
     | '/auth/reset-password'
     | '/auth/sign-in'
     | '/offer/open'
+    | '/schedule/open'
     | '/screening/open'
     | '/'
     | '/auth'
@@ -665,6 +676,7 @@ export interface FileRouteTypes {
     | '/careers/$organizationSlug'
     | '/offer/open'
     | '/privacy/$organizationSlug'
+    | '/schedule/open'
     | '/screening/open'
     | '/_app/'
     | '/auth/'
@@ -712,6 +724,7 @@ export interface RootRouteChildren {
   CareersOrganizationSlugRoute: typeof CareersOrganizationSlugRouteWithChildren
   OfferOpenRoute: typeof OfferOpenRoute
   PrivacyOrganizationSlugRoute: typeof PrivacyOrganizationSlugRouteWithChildren
+  ScheduleOpenRoute: typeof ScheduleOpenRoute
   ScreeningOpenRoute: typeof ScreeningOpenRoute
 }
 
@@ -848,6 +861,13 @@ declare module '@tanstack/react-router' {
       path: '/privacy/$organizationSlug'
       fullPath: '/privacy/$organizationSlug'
       preLoaderRoute: typeof PrivacyOrganizationSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/schedule/open': {
+      id: '/schedule/open'
+      path: '/schedule/open'
+      fullPath: '/schedule/open'
+      preLoaderRoute: typeof ScheduleOpenRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/screening/open': {
@@ -1273,6 +1293,7 @@ const rootRouteChildren: RootRouteChildren = {
   CareersOrganizationSlugRoute: CareersOrganizationSlugRouteWithChildren,
   OfferOpenRoute: OfferOpenRoute,
   PrivacyOrganizationSlugRoute: PrivacyOrganizationSlugRouteWithChildren,
+  ScheduleOpenRoute: ScheduleOpenRoute,
   ScreeningOpenRoute: ScreeningOpenRoute,
 }
 export const routeTree = rootRouteImport

@@ -281,7 +281,9 @@
     "settingsMcp": "MCP and webhooks",
     "referrals": "Referrals",
     "analytics": "Analytics",
-    "offers": "Offers"
+    "offers": "Offers",
+    "settingsCalendar": "Calendar",
+    "settingsInterviewerPools": "Interviewer pools"
   },
   "shell": {
     "home": "Veytor home",
@@ -1872,10 +1874,45 @@
     },
     "underAnHour": "less than an hour ago",
     "authenticityWarning": "Resume authenticity warning. Review it yourself.",
-    "noJobsAction": "Go to jobs"
+    "noJobsAction": "Go to jobs",
+    "rediscovery": {
+      "title": "Sourced / Rediscovered",
+      "badge": "Rediscovered",
+      "suggestion": "Suggestion",
+      "sheetDescription": "Why the talent pool suggests this person.",
+      "pending": "Searching the talent pool…",
+      "completed": "Searched {{time}}",
+      "failed": "The search failed. It runs again when the job next opens.",
+      "skipped": "The search did not run because the job changed or closed.",
+      "semanticUnavailable": "Semantic search unavailable",
+      "empty": "No suggestions. The job last opened {{time}}.",
+      "neverOpened": "Suggestions appear when the job opens.",
+      "loadFailed": "The suggestions could not be loaded.",
+      "rank": "Rank {{rank}}",
+      "consent": "Consented to the talent pool and to AI scoring.",
+      "openCandidate": "Open candidate",
+      "add": "Add to pipeline",
+      "dismiss": "Dismiss",
+      "confirmTitle": "Add {{name}} to the pipeline?",
+      "confirmStage": "The application starts in {{stage}}.",
+      "noAutomations": "No automations will run.",
+      "outcome": {
+        "runs": "Runs",
+        "unavailable_no_email": "Unavailable: no email"
+      },
+      "planChanged": "The automations changed since you opened this dialog. Review them and confirm again.",
+      "confirm": "Add",
+      "openApplication": "Open application",
+      "error": {
+        "unconfirmed": "We could not confirm the change. Check the board before you try again.",
+        "gone": "This suggestion is no longer available.",
+        "decided": "This suggestion was already decided or is out of date.",
+        "consent": "The candidate's consent changed, so they cannot be added."
+      }
+    }
   },
   "interviews": {
-    "description": "The scorecards you are asked to fill in, and the ones you submitted.",
+    "description": "Your upcoming interviews and your scorecards.",
     "empty": {
       "title": "No scorecards to show",
       "description": "Scorecards you are asked to fill in appear here."
@@ -1883,6 +1920,207 @@
     "group": {
       "requested": "Waiting for your scorecard",
       "submitted": "Submitted"
+    },
+    "scheduling": {
+      "back": "Back",
+      "retry": "Try again",
+      "loading": "Loading interviews",
+      "untitled": "Title removed",
+      "minutes_one": "{{count}} minute",
+      "minutes_other": "{{count}} minutes",
+      "calendar": {
+        "title": "Calendar",
+        "description": "Connect your calendar and set when candidates can book interviews with you.",
+        "loading": "Loading your calendar connection",
+        "none": "No calendar is connected. Candidates cannot book time with you until you connect one.",
+        "noProviders": "No calendar provider is configured on this server. Ask your administrator.",
+        "connect": {
+          "google": "Connect Google Calendar",
+          "microsoft": "Connect Microsoft 365"
+        },
+        "provider": {
+          "google": "Google Calendar",
+          "microsoft": "Microsoft 365"
+        },
+        "status": {
+          "active": "Connected",
+          "needs_reconnect": "Reconnect needed"
+        },
+        "reason": {
+          "token_revoked": "The provider no longer accepts this connection. Reconnect to keep receiving bookings.",
+          "scope_missing": "A required permission is missing. Reconnect and allow every requested permission."
+        },
+        "connectedOn": "Connected on",
+        "reconnect": "Reconnect",
+        "disconnect": "Disconnect",
+        "disconnectTitle": "Disconnect this calendar?",
+        "disconnectDescription": "Candidates can no longer book time with you. Interviews already booked stay, but later changes to them will not reach this calendar until you connect the same account again.",
+        "results": {
+          "connected": "Your calendar is connected.",
+          "denied": "The connection was declined at the provider. Nothing was saved.",
+          "expired": "The connection took too long and expired. Start again.",
+          "invalid_state": "The connection could not be checked. Start again from this page.",
+          "scope_missing": "A required permission was not granted. Start again and allow every requested permission.",
+          "exchange_failed": "The provider did not complete the connection. Try again.",
+          "already_connected": "That account is already connected, by you or by another person here."
+        }
+      },
+      "mine": {
+        "title": "Upcoming interviews",
+        "empty": "You have no upcoming interviews."
+      },
+      "section": {
+        "title": "Interviews",
+        "schedule": "Schedule interview",
+        "empty": "No interview has been scheduled for this application.",
+        "titleWarnings": "Check the wording of the interview title:"
+      },
+      "form": {
+        "title": "Schedule interview",
+        "description": "The candidate receives a link to choose a time.",
+        "interviewer": "Interviewer or pool",
+        "choose": "Choose a person or a pool",
+        "interviewTitle": "Interview title",
+        "titleHint": "The candidate sees this title.",
+        "duration": "Duration",
+        "min_notice_hours": "Minimum notice (hours)",
+        "horizon_days": "Days ahead to offer",
+        "expires_in_days": "Link expires after (days)",
+        "numberRequired": "Enter a number.",
+        "missing": "Choose an interviewer or a pool and write a title.",
+        "submit": "Create link",
+        "pools": "Interviewer pools",
+        "people": "Interviewers",
+        "poolHint_one": "{{allocation}} · {{eligible}} of {{count}} can be booked",
+        "poolHint_other": "{{allocation}} · {{eligible}} of {{count}} can be booked"
+      },
+      "eligibility": {
+        "not_connected": "has no calendar connected",
+        "needs_reconnect": "must reconnect the calendar",
+        "no_preferences": "has not set working hours",
+        "no_access": "can no longer interview in this unit",
+        "other": "cannot be booked now"
+      },
+      "link": {
+        "status": {
+          "open": "Waiting for booking",
+          "booked": "Booked",
+          "cancelled": "Cancelled",
+          "expired": "Expired",
+          "completed": "Completed"
+        },
+        "expires": "Link expires on",
+        "invitation": {
+          "pending": "Invitation is being sent",
+          "email": "Sent by email",
+          "whatsapp": "Sent by WhatsApp",
+          "sms": "Sent by SMS",
+          "shared": "Link shared by your team",
+          "notSent": "Invitation not sent. Share the link."
+        },
+        "resend": "Resend",
+        "share": "Share link",
+        "cancel": "Cancel link"
+      },
+      "interview": {
+        "status": {
+          "confirmed": "Confirmed",
+          "cancelled": "Cancelled"
+        },
+        "video": "Join video call",
+        "cancel": "Cancel interview",
+        "notTold": "The candidate was not told",
+        "sync": {
+          "pending": "Calendar update pending",
+          "sending": "Updating the calendar",
+          "synced": "Calendar up to date",
+          "failed": "Calendar not updated."
+        },
+        "syncReason": {
+          "no_credential": "The calendar is not connected.",
+          "access_revoked": "The interviewer no longer has access to this business unit, so the interview was not written to their calendar. Reassign or cancel it.",
+          "provider_error": "The provider returned an error.",
+          "conflict": "The interviewer was busy at this time.",
+          "unverified": "The result could not be confirmed. Check the calendar."
+        }
+      },
+      "reminders": {
+        "line": "{{offset}} reminder to {{recipient}}, {{channel}}: {{status}}.",
+        "offset": {
+          "24h": "24-hour",
+          "1h": "1-hour"
+        },
+        "recipient": {
+          "candidate": "the candidate",
+          "interviewer": "the interviewer"
+        },
+        "channel": {
+          "email": "by email",
+          "whatsapp": "by WhatsApp",
+          "sms": "by SMS",
+          "none": "no channel"
+        },
+        "status": {
+          "pending": "scheduled",
+          "sending": "sending",
+          "sent": "sent",
+          "skipped": "skipped",
+          "failed": "failed"
+        },
+        "outcome": {
+          "event_cancelled": "The interview was cancelled.",
+          "too_late": "It was too late to send it.",
+          "candidate_erased": "The candidate's data was erased.",
+          "no_address": "There is no address to send to.",
+          "no_channel": "No channel was available.",
+          "suppressed_fallback_email": "The number is blocked, so email was used.",
+          "channel_unavailable_fallback_email": "The channel was unavailable, so email was used.",
+          "destination_changed_fallback_email": "The contact changed, so email was used.",
+          "access_revoked": "The interviewer's access was removed.",
+          "send_failed": "Sending failed."
+        }
+      },
+      "confirm": {
+        "share": {
+          "title": "Share the booking link?",
+          "description": "Anyone with the link can book, change, or cancel this interview. Sharing ends the previous link.",
+          "accept": "Share link"
+        },
+        "cancelLink": {
+          "title": "Cancel this link?",
+          "description": "The link stops working, and a booked interview on it is cancelled.",
+          "accept": "Cancel link"
+        },
+        "cancelInterview": {
+          "title": "Cancel this interview?",
+          "description": "The time is released and the calendar event is removed.",
+          "accept": "Cancel interview",
+          "reopen": "Let the candidate book again"
+        }
+      },
+      "share": {
+        "title": "Booking link",
+        "once": "Copy it now. It is shown only once.",
+        "link": "Booking link",
+        "copy": "Copy link",
+        "copied": "Copied",
+        "failed": "Copy failed. Select the link and copy it.",
+        "close": "Close"
+      },
+      "errors": {
+        "load": "This could not be loaded.",
+        "generic": "This did not work. Try again.",
+        "outcomeUnknown": "The answer was lost, so the change may have been saved. Check before you try again.",
+        "stateConflict": "This changed in the meantime. Check the current state and try again.",
+        "alreadyConnected": "A calendar is already connected.",
+        "notConfigured": "Calendar connections are not configured on this server.",
+        "notConnected": "This interviewer cannot be booked yet.",
+        "held": "This application is on hold, so no interview can be scheduled.",
+        "anonymized": "This candidate's data was erased.",
+        "linkExists": "This application already has an open link for this stage. Resend, share, or cancel it.",
+        "validation": "Check the fields and try again.",
+        "title": "The title has wording that is not allowed here. Change it."
+      }
     }
   },
   "settings": {
@@ -1979,7 +2217,7 @@
       },
       "deactivateDialog": {
         "title": "Deactivate {{name}}?",
-        "description": "They are signed out at once and can no longer sign in. You can reactivate them later.",
+        "description": "They are signed out at once and can no longer sign in. If they connected a calendar, it is disconnected. Interviews already booked with them are not cancelled, and candidates are not told. Cancel those interviews first. You can reactivate them later, but they must connect their calendar again.",
         "confirm": "Deactivate"
       },
       "reactivateDialog": {
@@ -2829,8 +3067,6 @@
       }
     },
     "workingHours": {
-      "pageTitle": "Calendar",
-      "pageDescription": "Set when candidates can book interviews with you.",
       "title": "Working hours",
       "description": "Candidates are offered times inside these hours only.",
       "loading": "Loading your working hours",
@@ -2907,7 +3143,22 @@
         "not_connected": "No calendar connected",
         "needs_reconnect": "Calendar needs reconnecting",
         "no_preferences": "No working hours set",
-        "no_access": "No interviewer access"
+        "no_access": "No interviewer access",
+        "provider_unavailable": "Calendar provider did not answer"
+      },
+      "preview": {
+        "open": "Availability",
+        "close": "Close",
+        "description": "Times in your time zone, {{zone}}.",
+        "duration": "Interview length",
+        "previousWeek": "Previous week",
+        "nextWeek": "Next week",
+        "loading": "Reading the calendars…",
+        "loadError": "We could not read the availability.",
+        "emptyTitle": "No free time this week",
+        "emptyDescription": "Try a shorter interview or the next week.",
+        "slots_one": "{{count}} free time",
+        "slots_other": "{{count}} free times"
       }
     }
   },
@@ -3258,7 +3509,9 @@
         "time_zone_unknown": "Choose a time zone by its IANA name, such as America/Sao_Paulo.",
         "hours_invalid": "Set at least one interval in the week. Each day takes up to 3 intervals, in order, without overlap, on quarter hours.",
         "buffer_invalid": "Use 0 to 120 minutes, in steps of 5.",
-        "daily_cap_invalid": "Use 1 to 20 interviews a day."
+        "daily_cap_invalid": "Use 1 to 20 interviews a day.",
+        "pool_archived": "This pool is archived. Choose another one.",
+        "interviewer_without_access": "This person cannot interview in this business unit."
       },
       "pool": {
         "name_invalid": "Use 1 to 80 characters.",
@@ -3278,6 +3531,90 @@
     "switcherLabel": "Language: {{locale}}",
     "en-US": "English (US)",
     "pt-BR": "Português (Brasil)"
+  },
+  "bookingPage": {
+    "title": "Schedule your interview",
+    "loading": "Opening your interview…",
+    "loadFailed": "We could not load this page.",
+    "retry": "Try again",
+    "privacy": "Privacy portal",
+    "invalid": {
+      "title": "This link is not valid",
+      "body": "Ask the hiring team for a new link."
+    },
+    "cancelRefused": {
+      "title": "Nothing more to do with this link",
+      "body": "This interview is cancelled or this link is no longer valid."
+    },
+    "interview": "Interview",
+    "duration_one": "{{count}} minute",
+    "duration_other": "{{count}} minutes",
+    "timeZone": "Time zone",
+    "slots": {
+      "title": "Available times",
+      "loading": "Looking for free times…",
+      "failed": "We could not read the free times. Try again in a moment.",
+      "days": "Days",
+      "times": "Times",
+      "more": "Show later times",
+      "none": "There are no free times. Contact the hiring team.",
+      "noneYet": "There are no free times in these two weeks."
+    },
+    "form": {
+      "chosen": "Your time:",
+      "reminder": "Reminder before the interview",
+      "confirm": "Confirm"
+    },
+    "channels": {
+      "email": "Email",
+      "whatsapp": "WhatsApp",
+      "sms": "Text message (SMS)",
+      "none": "No reminder messages; I will add the interview to my calendar"
+    },
+    "booked": {
+      "title": "Your interview is booked",
+      "when": "When",
+      "interviewer": "Interviewer",
+      "video": "Meeting link",
+      "videoPending": "The meeting link will appear here once it is ready.",
+      "addToCalendar": "Add to my calendar",
+      "reschedulesLeft_one": "You can reschedule {{count}} more time.",
+      "reschedulesLeft_other": "You can reschedule {{count}} more times.",
+      "reschedulesLeft_zero": "You cannot reschedule this interview again."
+    },
+    "keep": "Keep my interview",
+    "reschedule": {
+      "action": "Reschedule",
+      "title": "Choose another time?",
+      "body": "Your current time is released right away, and you pick a new one.",
+      "confirm": "Release and choose"
+    },
+    "cancel": {
+      "action": "Cancel interview",
+      "title": "Cancel your interview?",
+      "body": "This link stops working. Ask the hiring team if you want to book again.",
+      "confirm": "Cancel interview"
+    },
+    "cancelled": {
+      "title": "Your interview is cancelled",
+      "body": "Ask the hiring team if you want to book again."
+    },
+    "notices": {
+      "bookingFailed": "We could not book that time. Choose another one.",
+      "slotTaken": "This time was just taken. Choose another one.",
+      "destinationChanged": "Your phone number changed. Check the reminder choice and confirm again.",
+      "alreadyBooked": "This link already has a booking.",
+      "bookingChanged": "Your interview changed since this page was opened. This is how it stands now.",
+      "rescheduling": "Your earlier time was released. Choose a new one.",
+      "changeClosed": "This interview can no longer be changed here. Contact the hiring team.",
+      "unconfirmed": "We could not confirm the change. Check below how your interview stands."
+    },
+    "errors": {
+      "unavailable": "The calendars cannot be read right now. Try again.",
+      "rateLimited": "Too many attempts. Wait a moment and try again.",
+      "failed": "We could not book this time. Try again or choose another one.",
+      "file": "We could not get the calendar file. Try again."
+    }
   },
   "businessUnit": {
     "title": "Business unit",

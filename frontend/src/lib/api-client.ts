@@ -31,6 +31,7 @@ export const INVALID_RESPONSE_TYPE = "urn:talvoro:problem:invalid-response";
 
 /** The generated RFC 7807 Problem Details schema (`components.schemas.ProblemDetails`). */
 type GeneratedProblemDetails = components["schemas"]["ProblemDetails"];
+type SchedulingState = components["schemas"]["SchedulingState"];
 
 /** One invalid field of a `validation-failed` problem (`components.schemas.FieldError`). */
 export type FieldError = components["schemas"]["FieldError"];
@@ -54,6 +55,21 @@ type PipelineConflict = Pick<
   "current_stage_id" | "items" | "application_id"
 >;
 
+/** One entry of the `interviewers` member of a `calendar-not-connected` problem. */
+export type IneligibleInterviewer = { user: { id: string; display_name: string }; eligibility: string };
+
+function ineligibleInterviewers(value: unknown): IneligibleInterviewer[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.flatMap((entry) => {
+    const { user, eligibility } = (entry ?? {}) as { user?: Record<string, unknown>; eligibility?: unknown };
+    return typeof user?.id === "string" && typeof user.display_name === "string" && typeof eligibility === "string"
+      ? [{ user: { id: user.id, display_name: user.display_name }, eligibility }]
+      : [];
+  });
+}
+
+type AddPlan = components["schemas"]["AddPlan"];
+
 export class ApiError extends Error implements ProblemDetails {
   override readonly name = "ApiError";
   readonly type: string;
@@ -73,10 +89,26 @@ export class ApiError extends Error implements ProblemDetails {
   readonly retryAfterSeconds?: number;
 
   readonly pipelineConflict?: PipelineConflict;
+  /** The booking page's current state, on the `409`s that carry it. */
+  readonly scheduling?: SchedulingState;
+
+  /** Why nobody can be booked, on a `calendar-not-connected` refusal. */
+  readonly interviewers?: IneligibleInterviewer[];
+
+  /** The current plan of a `409 add-plan-changed`, to confirm again. */
+  readonly addPlan?: AddPlan;
 
   constructor(
     problem: ProblemDetails,
-    options?: { cause?: unknown; retryAfterSeconds?: number; pipelineConflict?: PipelineConflict; importId?: string },
+    options?: {
+      cause?: unknown;
+      retryAfterSeconds?: number;
+      pipelineConflict?: PipelineConflict;
+      interviewers?: IneligibleInterviewer[] | undefined;
+      scheduling?: SchedulingState;
+      addPlan?: AddPlan;
+      importId?: string;
+    },
   ) {
     // The message carries the status and title only, never a body or a URL with query data.
     super(problem.status > 0 ? `${problem.status} ${problem.title}` : problem.title, options);
@@ -103,6 +135,9 @@ export class ApiError extends Error implements ProblemDetails {
     }
     if (options?.pipelineConflict) this.pipelineConflict = options.pipelineConflict;
     if (options?.importId) this.importId = options.importId;
+    if (options?.interviewers) this.interviewers = options.interviewers;
+    if (options?.scheduling) this.scheduling = options.scheduling;
+    if (options?.addPlan) this.addPlan = options.addPlan;
     if (options?.retryAfterSeconds !== undefined) {
       this.retryAfterSeconds = options.retryAfterSeconds;
     }
@@ -294,6 +329,40 @@ function readPipelineConflict(status: number, body: Record<string, unknown>): Pi
   }
 }
 
+const SCHEDULING_STATE_PROBLEMS = [
+  "urn:talvoro:problem:booking-changed",
+  "urn:talvoro:problem:reminder-destination-changed",
+];
+
+function readSchedulingState(status: number, body: Record<string, unknown>): SchedulingState | undefined {
+  if (status !== 409 || !SCHEDULING_STATE_PROBLEMS.includes(body.type as string)) return;
+  const state = body.scheduling as Partial<SchedulingState> | null | undefined;
+  // Enough to tell a state from anything else; a partial one is read again from the API.
+  return state && typeof state.status === "string" && state.interview && Array.isArray(state.reminder_channels)
+    ? (state as SchedulingState)
+    : undefined;
+}
+
+function readAddPlan(status: number, body: Record<string, unknown>): AddPlan | undefined {
+  if (status !== 409 || body.type !== "urn:talvoro:problem:add-plan-changed") return;
+  const plan = body.add_plan as Record<string, unknown> | null | undefined;
+  const stage = plan?.stage as Record<string, unknown> | null | undefined;
+  const id = conflictId(stage?.id);
+  if (!plan || typeof plan.plan_token !== "string" || !id || typeof stage?.name !== "string") return;
+  if (!Array.isArray(plan.automations)) return;
+  const automations = plan.automations.flatMap((item: unknown): AddPlan["automations"] => {
+    const { id, kind, outcome } = (item ?? {}) as Record<string, unknown>;
+    return conflictId(id) &&
+      (kind === "send_candidate_email" || kind === "notify_users") &&
+      (outcome === "runs" || outcome === "unavailable_no_email")
+      ? [{ id: id as string, kind, outcome }]
+      : [];
+  });
+  // A plan with an unreadable line would confirm something the user did not see.
+  if (automations.length !== plan.automations.length) return;
+  return { plan_token: plan.plan_token, stage: { id, name: stage.name }, automations };
+}
+
 function candidateConflicts(value: unknown): GeneratedProblemDetails["conflicts"] {
   if (!Array.isArray(value)) {
     return undefined;
@@ -336,6 +405,9 @@ async function toApiError(response: Response): Promise<ApiError> {
   const importId =
     problem.type === "urn:talvoro:problem:import-in-progress" ? conflictId(problem.import_id) : undefined;
   const conflicts = candidateConflicts(problem.conflicts);
+  const interviewers = ineligibleInterviewers(problem.interviewers);
+  const scheduling = readSchedulingState(response.status, problem);
+  const addPlan = readAddPlan(response.status, problem);
   return new ApiError(
     {
       type: optionalString(problem.type) || HTTP_ERROR_TYPE,
@@ -349,7 +421,14 @@ async function toApiError(response: Response): Promise<ApiError> {
       ...(conflicts === undefined ? {} : { conflicts }),
       ...(code === undefined ? {} : { code }),
     },
-    pipelineConflict || importId ? { ...options, pipelineConflict, importId } : options,
+    {
+      ...options,
+      interviewers,
+      ...(pipelineConflict ? { pipelineConflict } : {}),
+      ...(scheduling ? { scheduling } : {}),
+      ...(addPlan ? { addPlan } : {}),
+      ...(importId ? { importId } : {}),
+    },
   );
 }
 

@@ -1,0 +1,9 @@
+Escolha um novo horário para a sua entrevista para {job_title} em {organization_name}
+---
+Olá,
+
+Sua entrevista para a vaga de {job_title} em {start_local} não será mais nesse horário, porque você decidiu remarcá-la.
+
+Escolha um novo horário na sua página de agendamento. Enviaremos uma confirmação quando ele estiver marcado.
+
+{organization_name}

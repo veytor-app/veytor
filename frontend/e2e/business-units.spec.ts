@@ -421,13 +421,10 @@ test.describe("Business units", () => {
 });
 
 test.describe("Permissions in navigation", () => {
-  test("a member with no settings permission sees no Settings link, and /settings shows the 403 page", async ({
-    app,
-    page,
-  }) => {
+  test("a member with no settings permission reaches only their calendar under Settings", async ({ app, page }) => {
     await actAsMember(page, app.monitor.sessionUrl(), ["organization.read"], { oneUnit: true });
     await app.open("/");
-    await expect(page.getByTestId("nav-settings")).toHaveCount(0);
+    await expect(page.getByTestId("nav-settings")).toBeVisible();
 
     // AC 1: with one unit, the switcher shows it without a menu.
     const switcher = page.getByTestId("business-unit-switcher");
@@ -439,11 +436,16 @@ test.describe("Permissions in navigation", () => {
       (await page.getByTestId("business-unit-current-name").textContent()) ?? "",
     );
     await page.goto("/settings");
-    await expect(page).toHaveURL("/settings");
-    await expect(page.getByTestId("forbidden-page")).toBeVisible();
-    await expect(page.getByTestId("settings-subnav").getByRole("link")).toHaveCount(0);
+    await expect(page).toHaveURL("/settings/calendar");
+    await expect(page.getByTestId("page-calendar")).toBeVisible();
+    await expect(page.getByTestId("settings-subnav").getByRole("link")).toHaveText([app.t("nav.settingsCalendar")]);
     await page.goto("/settings/roles");
     await expect(page.getByTestId("forbidden-page")).toBeVisible();
-    await app.expectGlobalCriteria("nav.settingsRoles");
+    await app.expectGlobalCriteria("nav.settingsRoles", {
+      // What the calendar page reads.
+      apiRequests: ["v1/me/calendar-connection", "v1/me/scheduling-preferences"].map((path) =>
+        new URL(path, app.monitor.apiBase).toString(),
+      ),
+    });
   });
 });

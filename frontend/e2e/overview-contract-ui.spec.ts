@@ -141,7 +141,8 @@ scenario("keeps every page of the menu and every part of a drawer within reach",
   await page.getByTestId("sidebar-toggle").click();
   const menu = page.locator('[data-mobile="true"]');
   await expect(menu).toBeInViewport({ ratio: 1 });
-  expect((await menu.boundingBox())?.width).toBeLessThanOrEqual(256);
+  // The layout width, in whole pixels: the box of a sliding menu can carry a fraction, as in 256.0000076.
+  expect(await menu.evaluate((element: HTMLElement) => element.offsetWidth)).toBeLessThanOrEqual(256);
   await page.getByTestId("nav-pipeline").click();
   await expect(menu).toHaveCount(0);
   await page.goto("/");

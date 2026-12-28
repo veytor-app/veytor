@@ -375,6 +375,16 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "post",
+        "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add",
+        "Needs a suggestion of a consenting pool candidate the pass does not hold: the operations pass covers foreign units, talent_rediscovery foreign suggestions.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/dismiss",
+        "Needs a suggestion of a consenting pool candidate the pass does not hold: the operations pass covers foreign units, talent_rediscovery foreign suggestions.",
+    ),
+    (
+        "post",
         "/v1/me/gate-proposals/{proposal_id}/confirm",
         "A proposal belongs to its own user; tests/gate_proposals.rs takes another organization's.",
     ),
@@ -407,6 +417,26 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
         "post",
         "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/cancel",
         "Needs a connected calendar and working hours the pass's interviewer does not hold: the operations pass covers foreign IDs, scheduling_links.rs its writes.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/interviews/{event_id}/cancel",
+        "Needs a confirmed interview, whose cancel queues jobs the pass does not run: the operations pass covers foreign IDs, scheduling_booking_page.rs its writes.",
+    ),
+    (
+        "post",
+        "/v1/scheduling/current/book",
+        "Public, scoped by the booking link alone: scheduling_booking_page.rs covers its tenant rows.",
+    ),
+    (
+        "post",
+        "/v1/scheduling/current/reschedule",
+        "Public, scoped by the booking link alone: scheduling_booking_page.rs covers its tenant rows.",
+    ),
+    (
+        "post",
+        "/v1/scheduling/current/cancel",
+        "Public, scoped by the booking link alone: scheduling_booking_page.rs covers its tenant rows.",
     ),
     (
         "post",

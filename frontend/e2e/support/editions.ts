@@ -30,12 +30,19 @@ export function e2ePorts(env: NodeJS.ProcessEnv = process.env) {
     // The messaging provider's stand-in (screening spec §7.15), outside every range above.
     inspectorPort: apiPort + 400,
     identityProviderPort: webPort + IDENTITY_PROVIDER_PORT_OFFSET,
+    // The calendar provider's stand-in (interview scheduling spec §9 S6), outside every range above.
+    calendarMockPort: apiPort + 500,
   };
 }
 
 /** The origin (and issuer) of the local test identity provider of the SSO scenarios. */
 export function identityProviderOrigin(env: NodeJS.ProcessEnv = process.env): string {
   return `http://127.0.0.1:${e2ePorts(env).identityProviderPort}`;
+}
+
+/** The origin of `ats-calendar-mock`, which stands in for the calendar provider. */
+export function calendarMockOrigin(env: NodeJS.ProcessEnv = process.env): string {
+  return `http://127.0.0.1:${e2ePorts(env).calendarMockPort}`;
 }
 
 /** The origin of the app served with the Enterprise Edition API. */

@@ -10,6 +10,7 @@ import { FitBreakdown } from "@/components/matching/fit-breakdown";
 import { OfferSection } from "@/components/offers/offer-section";
 import { useFormatDateTime } from "@/components/privacy/portal-format";
 import { ResumeSection } from "@/components/resumes/resume-section";
+import { InterviewsSection } from "@/components/scheduling/interviews-section";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { hasUnitPermission, useMe } from "@/lib/access";
@@ -289,6 +290,10 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
           <AutomationRuns runs={ready.automation_runs} history={ready.history} stageName={name} />
         </>
       )}
+      {/* Hidden, not unmounted, so a booking link that is shown once stays during a reload. */}
+      <div hidden={Boolean(status)} className="empty:hidden">
+        <InterviewsSection unit={unit} applicationId={id} />
+      </div>
       {/* Hidden, not unmounted, while the application is not shown: the candidate may have been
           erased since the last read. */}
       {offers && (

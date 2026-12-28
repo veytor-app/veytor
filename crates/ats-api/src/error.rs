@@ -199,6 +199,11 @@ pub enum ApiError {
     PipelineNotReady,
     #[error("application exists")]
     ApplicationExists { application_id: uuid::Uuid },
+    /// A rediscovery add whose confirmed plan is no longer what the add would do.
+    #[error("add plan changed")]
+    AddPlanChanged {
+        plan: Box<crate::talent_pool_contract::AddPlan>,
+    },
     #[error("stage conflict")]
     StageConflict {
         current_stage: uuid::Uuid,
@@ -234,6 +239,22 @@ pub enum ApiError {
     },
     #[error("scheduling change closed")]
     SchedulingChangeClosed,
+    /// No calendar of the link's interviewers answered.
+    #[error("calendar unavailable")]
+    CalendarUnavailable,
+    #[error("slot unavailable")]
+    SlotUnavailable,
+    #[error("link already booked")]
+    LinkAlreadyBooked,
+    /// The booking the candidate named is no longer the link's (interview scheduling spec §7.5).
+    #[error("booking changed")]
+    BookingChanged {
+        scheduling: Box<crate::booking_page_contract::SchedulingState>,
+    },
+    #[error("reminder destination changed")]
+    ReminderDestinationChanged {
+        scheduling: Box<crate::booking_page_contract::SchedulingState>,
+    },
     /// The offer's status, or its application's stage, does not allow the operation (offers
     /// spec §4).
     #[error("offer state conflict")]
@@ -504,6 +525,7 @@ impl ApiError {
             Self::ScorecardAlreadySubmitted => &SCORECARD_ALREADY_SUBMITTED,
             Self::PipelineNotReady => &PIPELINE_NOT_READY,
             Self::ApplicationExists { .. } => &APPLICATION_EXISTS,
+            Self::AddPlanChanged { .. } => &ADD_PLAN_CHANGED,
             Self::StageConflict { .. } | Self::BulkStageConflict { .. } => &STAGE_CONFLICT,
             Self::CareerSiteConflict { .. } => &CAREER_SITE_CONFLICT,
             Self::CandidateAnonymized => &CANDIDATE_ANONYMIZED,
@@ -541,6 +563,11 @@ impl ApiError {
             Self::ApplicationHeld => &APPLICATION_HELD,
             Self::CalendarNotConnected { .. } => &CALENDAR_NOT_CONNECTED,
             Self::SchedulingChangeClosed => &SCHEDULING_CHANGE_CLOSED,
+            Self::CalendarUnavailable => &CALENDAR_UNAVAILABLE,
+            Self::SlotUnavailable => &SLOT_UNAVAILABLE,
+            Self::LinkAlreadyBooked => &LINK_ALREADY_BOOKED,
+            Self::BookingChanged { .. } => &BOOKING_CHANGED,
+            Self::ReminderDestinationChanged { .. } => &REMINDER_DESTINATION_CHANGED,
             Self::OfferStateConflict { .. } => &OFFER_STATE_CONFLICT,
             Self::OfferExists { .. } => &OFFER_EXISTS,
             Self::OfferLive { .. } | Self::BulkOfferLive { .. } => &OFFER_LIVE,
@@ -639,6 +666,7 @@ impl ApiError {
             | Self::BudgetExhausted { retry_after }
             | Self::TooManyStreams { retry_after }
             | Self::LockTimeout { retry_after } => Some(*retry_after),
+            Self::CalendarUnavailable => Some(CALENDAR_RETRY_AFTER),
             _ => None,
         }
     }
@@ -799,6 +827,9 @@ struct ProblemKind {
     detail: &'static str,
 }
 
+/// The `Retry-After` of `calendar-unavailable` (interview scheduling spec §4).
+const CALENDAR_RETRY_AFTER: Duration = Duration::from_secs(30);
+
 const GENERIC_5XX_DETAIL: &str = "The server could not complete the request. Try again later.";
 
 macro_rules! kinds {
@@ -857,6 +888,16 @@ kinds! {
         "No interviewer of this link can be booked. Each one needs a connected calendar and working hours.";
     SCHEDULING_CHANGE_CLOSED: "scheduling-change-closed", CONFLICT, "Scheduling Change Closed",
         "The link or its interview can no longer change.";
+    CALENDAR_UNAVAILABLE: "calendar-unavailable", SERVICE_UNAVAILABLE, "Calendar Unavailable",
+        "The interviewers' calendars did not answer. Try again in a moment.";
+    SLOT_UNAVAILABLE: "slot-unavailable", CONFLICT, "Slot Unavailable",
+        "This time is no longer free. Choose another one.";
+    LINK_ALREADY_BOOKED: "link-already-booked", CONFLICT, "Link Already Booked",
+        "This link already has a booking.";
+    BOOKING_CHANGED: "booking-changed", CONFLICT, "Booking Changed",
+        "The booking is not what you last saw.";
+    REMINDER_DESTINATION_CHANGED: "reminder-destination-changed", CONFLICT, "Reminder Destination Changed",
+        "Your contact details changed. Choose a reminder again.";
     CONFLICT: "conflict", CONFLICT, "Conflict",
         "The request conflicts with the current state of the resource.";
     USER_ACCESS_CHANGED: "user-access-changed", CONFLICT, "User Access Changed",
@@ -873,6 +914,8 @@ kinds! {
         "This job has no active stage.";
     APPLICATION_EXISTS: "application-exists", CONFLICT, "Application Exists",
         "This candidate already has an application for this job.";
+    ADD_PLAN_CHANGED: "add-plan-changed", CONFLICT, "Add Plan Changed",
+        "What adding this person would do has changed. Check the plan and confirm again.";
     STAGE_CONFLICT: "stage-conflict", CONFLICT, "Stage Conflict",
         "One or more applications changed stages. Refresh before moving them.";
     CAREER_SITE_CONFLICT: "career-site-conflict", CONFLICT, "Career Site Conflict",
@@ -1075,6 +1118,13 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
                 application_id: Some(*application_id),
             })
         }
+        ApiError::AddPlanChanged { plan } => {
+            serde_json::to_vec(&crate::talent_pool_contract::RediscoveryAddConflict {
+                problem: body,
+                application_id: None,
+                add_plan: Some((**plan).clone()),
+            })
+        }
         ApiError::OfferExists { offer_id } => {
             serde_json::to_vec(&crate::pipeline_contract::OfferProblem {
                 problem: body,
@@ -1136,6 +1186,13 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
             serde_json::to_vec(&crate::scheduling_contract::SchedulingLinkCreateConflict {
                 problem: body,
                 interviewers: Some(interviewers),
+            })
+        }
+        ApiError::BookingChanged { scheduling }
+        | ApiError::ReminderDestinationChanged { scheduling } => {
+            serde_json::to_vec(&crate::booking_page_contract::SchedulingConflict {
+                problem: body,
+                scheduling: Some((**scheduling).clone()),
             })
         }
         ApiError::SchedulingLinkExists { link_id, .. } => {

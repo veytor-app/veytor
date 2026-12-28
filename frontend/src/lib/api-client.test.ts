@@ -273,6 +273,28 @@ describe("createApiClient", () => {
     });
   });
 
+  it("keeps the current plan of a changed add, and drops one it cannot read in full", async () => {
+    const stage = { id: "0f3e1c9a-1b2c-4d5e-8f90-123456789abc", name: "Applied" };
+    const automation = { id: "0f3e1c9a-1b2c-4d5e-8f90-123456789abd", kind: "send_candidate_email", outcome: "runs" };
+    const answer = async (automations: unknown[]) => {
+      const { jobs } = clientWith(() =>
+        jsonResponse(
+          {
+            type: "urn:talvoro:problem:add-plan-changed",
+            title: "Add Plan Changed",
+            status: 409,
+            add_plan: { plan_token: "next", stage, automations },
+          },
+          { status: 409 },
+          "application/problem+json",
+        ),
+      );
+      return (await rejection(jobs.GET("/jobs"))) as ApiError;
+    };
+    expect((await answer([automation])).addPlan).toEqual({ plan_token: "next", stage, automations: [automation] });
+    expect((await answer([automation, { ...automation, outcome: "later" }])).addPlan).toBeUndefined();
+  });
+
   it("keeps the well-formed field errors of a validation-failed problem, with their codes", async () => {
     const problem = {
       type: "urn:talvoro:problem:validation-failed",

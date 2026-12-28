@@ -41,6 +41,16 @@ pub async fn lock_interviewers(tx: &mut TenantTx, users: &[UserId]) -> Result<()
     Ok(())
 }
 
+/// The shared form for one user, which the calendar sync takes before the event row (A4).
+pub async fn lock_interviewer_shared(tx: &mut TenantTx, user: UserId) -> Result<(), DbError> {
+    let key = interviewer_key(tx.organization_id(), user);
+    sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
+        .bind(key)
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use uuid::Uuid;

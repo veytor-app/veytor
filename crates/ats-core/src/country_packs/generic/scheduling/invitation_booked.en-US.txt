@@ -1,0 +1,15 @@
+Your interview for {job_title} at {organization_name} is booked
+---
+Hello,
+
+Your interview is booked.
+
+Position: {job_title}
+Organization: {organization_name}
+Interview: {interview_title}
+Length: {duration}
+
+See, change or cancel it with your personal link:
+{link}
+
+Do not share it: anyone who has it can change or cancel your interview.

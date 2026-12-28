@@ -13,7 +13,9 @@ use crate::ids::{
 use crate::repo::{from_micros, micros, record_query, tenant_sql};
 use crate::scheduling::Interval;
 use crate::scheduling::availability::BookedInterview;
-use crate::scheduling::booking::{ReminderChannel, SchedulingLinkStatus};
+use crate::scheduling::booking::{
+    ReminderChannel, ScheduledEventCancelReason, ScheduledEventStatus, SchedulingLinkStatus,
+};
 use crate::tenancy::TenantTx;
 
 const LINK_CANDIDATE: &str = "\
@@ -22,11 +24,18 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
 
 const LOCK_LINK: &str = "\
 SELECT job_id, application_id, candidate_id, pool_id, interviewer_user_id, duration_minutes,
-       min_notice_minutes, horizon_days, status, link_version,
+       min_notice_minutes, horizon_days, status, link_version, reschedule_count,
        (extract(epoch FROM expires_at) * 1000000)::bigint AS expires_at
 FROM scheduling_links
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
 FOR UPDATE";
+
+const READ_LINK: &str = "\
+SELECT job_id, application_id, candidate_id, pool_id, interviewer_user_id, duration_minutes,
+       min_notice_minutes, horizon_days, status, link_version, reschedule_count,
+       (extract(epoch FROM expires_at) * 1000000)::bigint AS expires_at
+FROM scheduling_links
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
 
 const LOCK_CONNECTIONS: &str = "\
 SELECT id, user_id, provider, provider_account_id, status, revision
@@ -71,6 +80,39 @@ const MOVE_CURSOR: &str = "\
 UPDATE interviewer_pools SET round_robin_cursor = $4
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
 
+/// The delete of a create that was never sent is done at once: the first generation of the
+/// create, waiting or refused, with no attempt and no provider event.
+const CANCEL_EVENT: &str = "\
+UPDATE scheduled_events
+SET status = 'cancelled', cancel_reason = $4,
+    cancelled_at = to_timestamp($5::float8 / 1000000),
+    sync_operation = 'delete',
+    calendar_sync = CASE
+        WHEN sync_operation = 'create' AND calendar_sync IN ('pending', 'failed')
+            AND sync_attempts = 0
+            AND sync_generation = 1 AND provider_event_id IS NULL THEN 'synced'
+        ELSE 'pending'
+    END,
+    calendar_sync_reason = NULL, sync_generation = sync_generation + 1, sync_attempts = 0,
+    sync_claim_token = NULL,
+    confirmation_delivery = CASE
+        WHEN confirmation_delivery = 'pending' THEN 'skipped' ELSE confirmation_delivery
+    END
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+  AND status = 'confirmed'";
+
+/// Locked before they are skipped, in the order of ADR 0023 A4: after the event, by ascending ID.
+const LOCK_REMINDERS: &str = "\
+SELECT id FROM scheduled_event_reminders
+WHERE /*tenant*/organization_id = $1 AND event_id = $2
+ORDER BY id FOR UPDATE";
+
+const SKIP_REMINDERS: &str = "\
+UPDATE scheduled_event_reminders
+SET status = 'skipped', outcome_code = 'event_cancelled', claim_token = NULL,
+    claimed_until = NULL
+WHERE /*tenant*/organization_id = $1 AND event_id = $2 AND status IN ('pending', 'sending')";
+
 /// The link as the booking reads it under its lock.
 pub(crate) struct LockedLink {
     pub job_id: JobId,
@@ -84,6 +126,7 @@ pub(crate) struct LockedLink {
     pub status: SchedulingLinkStatus,
     pub link_version: i32,
     pub expires_at: Timestamp,
+    pub reschedule_count: i16,
 }
 
 pub(crate) struct ConnectionRow {
@@ -137,8 +180,26 @@ pub(crate) async fn lock_link(
     unit: BusinessUnitId,
     link: SchedulingLinkId,
 ) -> Result<Option<LockedLink>, DbError> {
+    link_row(LOCK_LINK, tx, unit, link).await
+}
+
+/// The link as [`lock_link`] reads it, without the lock.
+pub(crate) async fn read_link(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    link: SchedulingLinkId,
+) -> Result<Option<LockedLink>, DbError> {
+    link_row(READ_LINK, tx, unit, link).await
+}
+
+async fn link_row(
+    statement: &'static str,
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    link: SchedulingLinkId,
+) -> Result<Option<LockedLink>, DbError> {
     let organization_id = tx.organization_id();
-    let row = sqlx::query(&tenant_sql(LOCK_LINK))
+    let row = sqlx::query(&tenant_sql(statement))
         .bind(organization_id.as_uuid())
         .bind(unit.as_uuid())
         .bind(link.as_uuid())
@@ -161,6 +222,7 @@ pub(crate) async fn lock_link(
             status: SchedulingLinkStatus::parse(&status)
                 .ok_or_else(|| unreadable("link status"))?,
             link_version: row.try_get("link_version")?,
+            reschedule_count: row.try_get("reschedule_count")?,
             expires_at: from_micros(row.try_get("expires_at")?),
         })
     })
@@ -299,6 +361,224 @@ pub(crate) async fn move_cursor(
         .bind(unit.as_uuid())
         .bind(pool.as_uuid())
         .bind(member.as_uuid())
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+/// Cancels the event when it is `confirmed`. Returns whether it did.
+pub(crate) async fn cancel_event(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    event: ScheduledEventId,
+    reason: ScheduledEventCancelReason,
+    at: Timestamp,
+) -> Result<bool, DbError> {
+    let organization_id = tx.organization_id();
+    let updated = sqlx::query(&tenant_sql(CANCEL_EVENT))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(event.as_uuid())
+        .bind(reason.as_str())
+        .bind(micros(at))
+        .execute(tx.conn())
+        .await?;
+    if updated.rows_affected() != 1 {
+        return Ok(false);
+    }
+    for statement in [LOCK_REMINDERS, SKIP_REMINDERS] {
+        sqlx::query(&tenant_sql(statement))
+            .bind(organization_id.as_uuid())
+            .bind(event.as_uuid())
+            .execute(tx.conn())
+            .await?;
+    }
+    Ok(true)
+}
+
+const EVENT_OF_LINK: &str = "\
+SELECT id, status, cancel_reason,
+    (extract(epoch FROM starts_at) * 1000000)::bigint AS starts_at,
+    (extract(epoch FROM ends_at) * 1000000)::bigint AS ends_at
+FROM scheduled_events
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND link_id = $3
+  AND (($4::uuid IS NULL AND status = 'confirmed') OR id = $4)";
+
+const EVENT_OWNER: &str = "\
+SELECT link_id, candidate_id, application_id FROM scheduled_events
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
+
+const NOT_NOTIFIED: &str = "\
+UPDATE scheduled_events SET candidate_notified = false
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
+
+const RESCHEDULE_LINK: &str = "\
+UPDATE scheduling_links
+SET status = 'open', reschedule_count = reschedule_count + 1,
+    expires_at = greatest(expires_at, to_timestamp($5::float8 / 1000000)),
+    updated_at = to_timestamp($4::float8 / 1000000)
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
+
+const REOPEN_LINK: &str = "\
+UPDATE scheduling_links
+SET status = 'open', expires_at = greatest(expires_at, to_timestamp($5::float8 / 1000000)),
+    updated_at = to_timestamp($4::float8 / 1000000)
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
+
+const CANCEL_LINK: &str = "\
+UPDATE scheduling_links
+SET status = 'cancelled', cancel_reason = $4, updated_at = to_timestamp($5::float8 / 1000000)
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
+
+pub(crate) struct EventRow {
+    pub id: ScheduledEventId,
+    pub status: ScheduledEventStatus,
+    pub cancel_reason: Option<ScheduledEventCancelReason>,
+    pub starts_at: Timestamp,
+    pub ends_at: Timestamp,
+}
+
+async fn event_row(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    link: SchedulingLinkId,
+    event: Option<ScheduledEventId>,
+) -> Result<Option<EventRow>, DbError> {
+    let organization_id = tx.organization_id();
+    let row = sqlx::query(&tenant_sql(EVENT_OF_LINK))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(link.as_uuid())
+        .bind(event.map(ScheduledEventId::as_uuid))
+        .fetch_optional(tx.conn())
+        .await?;
+    row.map(|row| {
+        let status: String = row.try_get("status")?;
+        let reason: Option<String> = row.try_get("cancel_reason")?;
+        Ok(EventRow {
+            id: ScheduledEventId::from_uuid(row.try_get("id")?),
+            status: ScheduledEventStatus::parse(&status)
+                .ok_or_else(|| unreadable("event status"))?,
+            cancel_reason: reason
+                .map(|reason| {
+                    ScheduledEventCancelReason::parse(&reason)
+                        .ok_or_else(|| unreadable("cancel reason"))
+                })
+                .transpose()?,
+            starts_at: from_micros(row.try_get("starts_at")?),
+            ends_at: from_micros(row.try_get("ends_at")?),
+        })
+    })
+    .transpose()
+}
+
+pub(crate) async fn confirmed_event_of_link(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    link: SchedulingLinkId,
+) -> Result<Option<EventRow>, DbError> {
+    event_row(tx, unit, link, None).await
+}
+
+pub(crate) async fn event_of_link(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    link: SchedulingLinkId,
+    event: ScheduledEventId,
+) -> Result<Option<EventRow>, DbError> {
+    event_row(tx, unit, link, Some(event)).await
+}
+
+pub(crate) async fn event_owner(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    event: ScheduledEventId,
+) -> Result<Option<(SchedulingLinkId, CandidateId, ApplicationId)>, DbError> {
+    let organization_id = tx.organization_id();
+    let row: Option<(Uuid, Uuid, Uuid)> = sqlx::query_as(&tenant_sql(EVENT_OWNER))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(event.as_uuid())
+        .fetch_optional(tx.conn())
+        .await?;
+    Ok(row.map(|(link, candidate, application)| {
+        (
+            SchedulingLinkId::from_uuid(link),
+            CandidateId::from_uuid(candidate),
+            ApplicationId::from_uuid(application),
+        )
+    }))
+}
+
+pub(crate) async fn not_notified(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    event: ScheduledEventId,
+) -> Result<(), DbError> {
+    let organization_id = tx.organization_id();
+    sqlx::query(&tenant_sql(NOT_NOTIFIED))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(event.as_uuid())
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+async fn open_link(
+    statement: &'static str,
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    link: SchedulingLinkId,
+    at: Timestamp,
+    until: Timestamp,
+) -> Result<(), DbError> {
+    let organization_id = tx.organization_id();
+    sqlx::query(&tenant_sql(statement))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(link.as_uuid())
+        .bind(micros(at))
+        .bind(micros(until))
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+pub(crate) async fn reschedule_link(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    link: SchedulingLinkId,
+    at: Timestamp,
+    until: Timestamp,
+) -> Result<(), DbError> {
+    open_link(RESCHEDULE_LINK, tx, unit, link, at, until).await
+}
+
+pub(crate) async fn reopen_link(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    link: SchedulingLinkId,
+    at: Timestamp,
+    until: Timestamp,
+) -> Result<(), DbError> {
+    open_link(REOPEN_LINK, tx, unit, link, at, until).await
+}
+
+pub(crate) async fn cancel_link(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    link: SchedulingLinkId,
+    reason: &'static str,
+    at: Timestamp,
+) -> Result<(), DbError> {
+    let organization_id = tx.organization_id();
+    sqlx::query(&tenant_sql(CANCEL_LINK))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(link.as_uuid())
+        .bind(reason)
+        .bind(micros(at))
         .execute(tx.conn())
         .await?;
     Ok(())

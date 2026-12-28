@@ -277,7 +277,10 @@ jobs:
           # connections (`docs/deployment/database.md`, Connections). This cannot go in `options`:
           # the runner places those before the image in `docker create`, where `-c` means
           # --cpu-shares. initdb's own `-c` writes the setting into postgresql.conf instead.
-          POSTGRES_INITDB_ARGS: "-c max_connections=700"
+          # fsync=off: this test database is thrown away with the job, so a commit does not have to
+          # wait for the runner's disk. A slow flush once stalled every write for 14 seconds.
+          # Never use it for a database whose data must survive.
+          POSTGRES_INITDB_ARGS: "-c max_connections=700 -c fsync=off"
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -h 127.0.0.1 -U veytor -d talvoro_test"
@@ -325,6 +328,7 @@ jobs:
           # The non-superuser test provisioning role cannot install these extensions.
           # Install them in the template and in the already existing test database.
           psql -v ON_ERROR_STOP=1 -d talvoro_test \
+            -c 'SHOW fsync' \
             -c "CREATE ROLE talvoro_app LOGIN PASSWORD 'veytor-app-ci-throwaway' NOSUPERUSER NOBYPASSRLS CREATEDB CREATEROLE" \
             -c 'CREATE ROLE talvoro_search_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT BYPASSRLS' \
             -c 'GRANT talvoro_search_owner TO talvoro_app WITH INHERIT FALSE, SET TRUE' \
