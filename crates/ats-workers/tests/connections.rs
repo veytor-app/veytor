@@ -102,6 +102,18 @@ fn every_job(fixture: &Fixture, files: &std::path::Path) -> WorkerSettings {
         lock_timeout,
         monotonic: Arc::new(std::time::Instant::now),
     });
+    settings.calendar_sync = Some(ats_core::scheduling::booking::sync::Settings {
+        providers: Default::default(),
+        keys: None,
+        clock: clock.clone(),
+        lock_timeout,
+    });
+    settings.message_mail = Some(ats_core::scheduling::booking::messages::Settings {
+        sender: email.clone(),
+        public_origin: ORIGIN.to_owned(),
+        clock: clock.clone(),
+        lock_timeout,
+    });
     settings.offer_mail = Some(ats_core::offers::delivery::Settings {
         sender: email,
         public_origin: ORIGIN.to_owned(),

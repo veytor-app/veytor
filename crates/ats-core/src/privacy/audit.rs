@@ -214,6 +214,13 @@ pub enum AuditAction {
     SchedulingLinkShared,
     SchedulingLinkCancelled,
     SchedulingInvitationSent,
+    SchedulingCalendarSynced,
+    SchedulingCalendarConflict,
+    SchedulingCalendarSyncFailed,
+    SchedulingProviderEventUnverified,
+    SchedulingProviderEventPurged,
+    SchedulingProviderEventPurgeFailed,
+    SchedulingConfirmationSent,
     CandidateDossierRead,
     CareerSiteRevisionCreated,
     CareerSitePublished,
@@ -347,6 +354,13 @@ impl AuditAction {
         Self::SchedulingLinkShared,
         Self::SchedulingLinkCancelled,
         Self::SchedulingInvitationSent,
+        Self::SchedulingCalendarSynced,
+        Self::SchedulingCalendarConflict,
+        Self::SchedulingCalendarSyncFailed,
+        Self::SchedulingProviderEventUnverified,
+        Self::SchedulingProviderEventPurged,
+        Self::SchedulingProviderEventPurgeFailed,
+        Self::SchedulingConfirmationSent,
         Self::CandidateDossierRead,
         Self::WebhookEndpointCreated,
         Self::WebhookEndpointUpdated,
@@ -478,6 +492,13 @@ impl AuditAction {
             Self::SchedulingLinkShared => "scheduling.link_shared",
             Self::SchedulingLinkCancelled => "scheduling.link_cancelled",
             Self::SchedulingInvitationSent => "scheduling.invitation_sent",
+            Self::SchedulingCalendarSynced => "scheduling.calendar_synced",
+            Self::SchedulingCalendarConflict => "scheduling.calendar_conflict",
+            Self::SchedulingCalendarSyncFailed => "scheduling.calendar_sync_failed",
+            Self::SchedulingProviderEventUnverified => "scheduling.provider_event_unverified",
+            Self::SchedulingProviderEventPurged => "scheduling.provider_event_purged",
+            Self::SchedulingProviderEventPurgeFailed => "scheduling.provider_event_purge_failed",
+            Self::SchedulingConfirmationSent => "scheduling.confirmation_sent",
             Self::CandidateDossierRead => "candidate.dossier_read",
             Self::WebhookEndpointCreated => "webhook_endpoint.created",
             Self::WebhookEndpointUpdated => "webhook_endpoint.updated",
@@ -1511,6 +1532,31 @@ pub enum AuditEvent {
         link_version: i32,
         channel: &'static str,
     },
+    SchedulingCalendarSynced {
+        event_id: crate::ids::ScheduledEventId,
+    },
+    SchedulingCalendarConflict {
+        event_id: crate::ids::ScheduledEventId,
+    },
+    SchedulingCalendarSyncFailed {
+        event_id: crate::ids::ScheduledEventId,
+        reason: &'static str,
+    },
+    SchedulingProviderEventUnverified {
+        event_id: crate::ids::ScheduledEventId,
+    },
+    SchedulingProviderEventPurged {
+        event_id: crate::ids::ScheduledEventId,
+    },
+    SchedulingProviderEventPurgeFailed {
+        event_id: crate::ids::ScheduledEventId,
+    },
+    SchedulingConfirmationSent {
+        event_id: crate::ids::ScheduledEventId,
+        channel: &'static str,
+        /// The pack text that was sent.
+        message: &'static str,
+    },
     WebhookEndpointCreated,
     /// The names of the changed fields, never a value.
     WebhookEndpointUpdated {
@@ -1551,6 +1597,19 @@ impl AuditEvent {
             Self::SchedulingLinkShared { .. } => AuditAction::SchedulingLinkShared,
             Self::SchedulingLinkCancelled { .. } => AuditAction::SchedulingLinkCancelled,
             Self::SchedulingInvitationSent { .. } => AuditAction::SchedulingInvitationSent,
+            Self::SchedulingCalendarSynced { .. } => AuditAction::SchedulingCalendarSynced,
+            Self::SchedulingCalendarConflict { .. } => AuditAction::SchedulingCalendarConflict,
+            Self::SchedulingCalendarSyncFailed { .. } => AuditAction::SchedulingCalendarSyncFailed,
+            Self::SchedulingProviderEventUnverified { .. } => {
+                AuditAction::SchedulingProviderEventUnverified
+            }
+            Self::SchedulingProviderEventPurged { .. } => {
+                AuditAction::SchedulingProviderEventPurged
+            }
+            Self::SchedulingProviderEventPurgeFailed { .. } => {
+                AuditAction::SchedulingProviderEventPurgeFailed
+            }
+            Self::SchedulingConfirmationSent { .. } => AuditAction::SchedulingConfirmationSent,
             Self::WebhookEndpointCreated => AuditAction::WebhookEndpointCreated,
             Self::WebhookEndpointUpdated { .. } => AuditAction::WebhookEndpointUpdated,
             Self::WebhookEndpointDeleted => AuditAction::WebhookEndpointDeleted,
@@ -2051,6 +2110,21 @@ impl AuditEvent {
                 "interviewer_user_id": interviewer_user_id,
                 "pool_id": pool_id,
             }),
+            Self::SchedulingCalendarSynced { event_id }
+            | Self::SchedulingCalendarConflict { event_id }
+            | Self::SchedulingProviderEventUnverified { event_id }
+            | Self::SchedulingProviderEventPurged { event_id }
+            | Self::SchedulingProviderEventPurgeFailed { event_id } => {
+                json!({ "event_id": event_id })
+            }
+            Self::SchedulingCalendarSyncFailed { event_id, reason } => {
+                json!({ "event_id": event_id, "reason": reason })
+            }
+            Self::SchedulingConfirmationSent {
+                event_id,
+                channel,
+                message,
+            } => json!({ "event_id": event_id, "channel": channel, "message": message }),
             Self::SchedulingCancelled { event_id, by } => {
                 json!({ "event_id": event_id, "by": by })
             }
