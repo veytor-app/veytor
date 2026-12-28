@@ -8,9 +8,12 @@ import type { ApplicationConfirmation } from "@/lib/fast-apply";
 export function ConfirmationOutcome({
   confirmation,
   organizationName,
+  talentPool = false,
 }: {
   confirmation: ApplicationConfirmation;
   organizationName: string;
+  /** A request to join the talent pool, which is no application. */
+  talentPool?: boolean;
 }) {
   const { t } = useTranslation();
   const purposes = confirmation.granted.map((purpose) => t(`jobs.fastApply.purposes.${purpose}`)).join("; ");
@@ -18,7 +21,7 @@ export function ConfirmationOutcome({
     <div role="status" className="grid gap-2" data-testid="confirmation-outcome">
       <h2 className="font-display flex items-center gap-2 text-2xl font-semibold tracking-tight">
         <CircleCheck aria-hidden="true" size={18} strokeWidth={1.75} className="shrink-0" />
-        {t("jobs.fastApply.outcome.title")}
+        {t(talentPool ? "jobs.fastApply.outcome.talentPoolTitle" : "jobs.fastApply.outcome.title")}
       </h2>
       <p data-testid={`confirmation-consent-${confirmation.consent}`}>
         {t(`jobs.fastApply.outcome.${confirmation.consent}`, { organization: organizationName, purposes })}

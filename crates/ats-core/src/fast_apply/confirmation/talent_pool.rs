@@ -111,10 +111,6 @@ impl Confirming<'_> {
             now,
         )
         .await?;
-        if created {
-            self.audit(tx, unit, candidate.id, AuditEvent::CandidateCreated, now)
-                .await?;
-        }
         self.settle_candidate(tx, proven, &candidate, created, document, &consent, now)
             .await?;
         Ok(consent.into_confirmation(now))

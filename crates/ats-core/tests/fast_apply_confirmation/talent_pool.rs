@@ -130,6 +130,10 @@ async fn nothing_is_on_a_candidate_before_the_confirmation_and_all_of_it_after()
         ))
         .await;
     assert_eq!(audited, 1);
+    let created: i64 = fixture
+        .scalar("SELECT count(*) FROM audit_logs WHERE action = 'candidate.created'")
+        .await;
+    assert_eq!(created, 1);
     // Idempotent.
     let again = fixture.confirm(&proof, submission).await.unwrap();
     assert_eq!(again, confirmed);
