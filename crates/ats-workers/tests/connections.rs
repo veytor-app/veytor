@@ -105,7 +105,6 @@ fn every_job(fixture: &Fixture, files: &std::path::Path) -> WorkerSettings {
     settings.calendar_sync = Some(ats_core::scheduling::booking::sync::Settings {
         providers: Default::default(),
         keys: None,
-        sender: Some(email.clone()),
         clock: clock.clone(),
         lock_timeout,
     });

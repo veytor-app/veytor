@@ -27,7 +27,7 @@ use ats_core::scheduling::calendar::{CalendarError, ReconnectReason};
 use ats_core::scheduling::connections::CalendarProviders;
 use ats_core::secrets::{SecretContext, SecretKeys};
 use ats_core::testing::calendar_sync::RecordingCalendarSyncQueue;
-use ats_core::testing::fake_calendar::{FakeCalendarProvider, Method};
+use ats_core::testing::fake_calendar::{FakeCalendarProvider, Hold, Method};
 use ats_core::testing::pipeline::insert_application;
 use ats_core::testing::scheduling_messages::RecordingSchedulingMessageQueue;
 use ats_core::testing::{self, TestDatabase};
@@ -260,7 +260,6 @@ impl World {
         let settings = sync::Settings {
             providers,
             keys: Some(self.keys.clone()),
-            sender: Some(self.mail.clone()),
             clock: self.clock.clone(),
             lock_timeout: Duration::from_secs(60),
         };
@@ -288,6 +287,34 @@ impl World {
         messages::deliver(&self.pool, &settings, input)
             .await
             .unwrap()
+    }
+
+    /// Connects `account` again and queues what failed for lack of it, as the callback does.
+    async fn reconnect(&self) {
+        self.connect(ACCOUNT).await;
+        let mut tx = testing::tenant_tx(&self.pool, self.org).await;
+        sync::requeue_no_credential(
+            &mut tx,
+            &self.syncs,
+            self.interviewer,
+            "google",
+            ACCOUNT,
+            self.clock.now(),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// The notices the sync has queued, in order.
+    async fn notices(&self) -> Vec<SchedulingMessage> {
+        self.messages
+            .jobs(&self.pool)
+            .await
+            .into_iter()
+            .map(|job| job.message)
+            .filter(|message| *message != SchedulingMessage::Confirmation)
+            .collect()
     }
 
     /// `calendar_sync`, reason, operation, generation, attempts.
@@ -502,7 +529,9 @@ async fn five_failed_attempts_end_the_create_and_tell_the_links_creator() {
     }
 
     assert_eq!(world.state(event).await, "failed provider_error create 1 5");
-    assert_eq!(world.messages_queued().await, 1);
+    assert_eq!(world.notices().await, [SchedulingMessage::SyncFailed]);
+    assert_eq!(world.messages_queued().await, 2);
+    world.deliver(event, SchedulingMessage::SyncFailed).await;
     let sent = world.sent();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].email.to()[0].address(), "owner@example.test");
@@ -531,10 +560,26 @@ async fn an_interviewer_without_access_gets_no_provider_event() {
     assert_eq!(world.state(event).await, "failed access_revoked create 1 0");
     assert_eq!(world.calls(), []);
 
-    // The cancel still runs its delete: it needs no access of the interviewer.
+    // The create was never sent, so its delete is done at once.
     world.cancel(event, ScheduledEventCancelReason::Staff).await;
+    assert_eq!(world.state(event).await, "synced - delete 2 0");
+    assert_eq!(world.sync(event).await, Outcome::Done);
+    assert_eq!(world.calls(), []);
+    assert_eq!(world.notices().await, [SchedulingMessage::SyncFailed]);
+}
+
+#[tokio::test]
+async fn erasure_leaves_a_refused_create_that_was_never_sent_alone() {
+    let world = World::new().await;
+    let event = world.event().await;
+    world.disconnect().await;
     world.sync(event).await;
-    assert_eq!(world.calls(), [Method::FindEvent]);
+    assert_eq!(world.state(event).await, "failed no_credential create 1 0");
+
+    world.erase().await;
+
+    assert_eq!(world.state(event).await, "synced - delete 2 0");
+    assert_eq!(world.queued_purges(event).await, 0);
 }
 
 #[tokio::test]
@@ -681,6 +726,7 @@ async fn an_ambiguous_delete_that_neither_lookup_finds_ends_unverified() {
     world.sync(event).await;
 
     assert_eq!(world.state(event).await, "synced unverified delete 2 2");
+    world.deliver(event, SchedulingMessage::Unverified).await;
     let sent = world.sent();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].email.to()[0].address(), "ana@example.test");
@@ -758,6 +804,7 @@ async fn a_purge_without_the_account_asks_the_interviewer_to_delete_the_event() 
     world.sync(event).await;
 
     assert_eq!(world.state(event).await, "failed no_credential purge 2 0");
+    world.deliver(event, SchedulingMessage::ManualCleanup).await;
     let sent = world.sent();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].email.to()[0].address(), "ana@example.test");
@@ -783,9 +830,16 @@ async fn an_ambiguous_create_a_disconnect_and_a_reconnect_still_purge_at_erasure
 
     world.connect(ACCOUNT).await;
     let mut tx = testing::tenant_tx(&world.pool, world.org).await;
-    sync::requeue_no_credential(&mut tx, &world.syncs, world.interviewer, "google", ACCOUNT)
-        .await
-        .unwrap();
+    sync::requeue_no_credential(
+        &mut tx,
+        &world.syncs,
+        world.interviewer,
+        "google",
+        ACCOUNT,
+        world.clock.now(),
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(world.state(event).await, "pending - create 2 0");
     world.erase().await;
@@ -872,4 +926,288 @@ async fn the_second_lookup_is_queued_one_hour_later() {
     .await
     .unwrap();
     assert_eq!(seconds, 3600);
+}
+
+/// Runs a sync on its own task and holds its next call of `method`.
+async fn held(
+    world: &Arc<World>,
+    event: Uuid,
+    method: Method,
+) -> (Hold, tokio::task::JoinHandle<Outcome>) {
+    let mut hold = world.fake.hold_next(method);
+    let running = tokio::spawn({
+        let world = world.clone();
+        async move { world.sync(event).await }
+    });
+    hold.reached().await;
+    (hold, running)
+}
+
+const REFUSED: CalendarError = CalendarError::NeedsReconnect {
+    reason: ReconnectReason::TokenRevoked,
+};
+const PERMANENT: CalendarError = CalendarError::Permanent {
+    code: "invalid_request",
+};
+
+#[tokio::test]
+async fn a_token_refused_before_a_reconnect_does_not_end_the_event() {
+    let world = Arc::new(World::new().await);
+    let event = world.event().await;
+    let (hold, running) = held(&world, event, Method::FindEvent).await;
+    world.fake.fail_next(1, REFUSED);
+    world.reconnect().await;
+    hold.release();
+
+    assert_eq!(running.await.unwrap(), Outcome::Retry);
+    assert_eq!(world.state(event).await, "pending - create 1 1");
+    assert_eq!(world.sync(event).await, Outcome::Done);
+    assert_eq!(world.state(event).await, "synced - create 1 2");
+}
+
+fn overlapping() -> Vec<ats_core::scheduling::calendar::Interval> {
+    vec![ats_core::scheduling::calendar::Interval {
+        start: at("2027-03-02T10:30:00Z"),
+        end: at("2027-03-02T11:30:00Z"),
+    }]
+}
+
+#[tokio::test]
+async fn a_create_that_timed_out_after_a_conflict_still_reports_it() {
+    let world = World::new().await;
+    world.fake.set_busy(ACCOUNT, overlapping());
+    let event = world.event().await;
+    world.fake.lose_next_answer(Method::CreateEvent);
+
+    assert_eq!(world.sync(event).await, Outcome::Retry);
+    assert_eq!(world.sync(event).await, Outcome::Done);
+
+    assert_eq!(world.state(event).await, "synced conflict create 1 2");
+}
+
+#[tokio::test]
+async fn an_event_closed_without_its_video_link_keeps_its_conflict() {
+    // By a refusal at the claim.
+    let world = World::new().await;
+    world.fake.set_busy(ACCOUNT, overlapping());
+    world.fake.withhold_join_url(true);
+    let event = world.event().await;
+    world.sync(event).await;
+    world.sql("DELETE FROM business_unit_memberships").await;
+    world.sync(event).await;
+    assert_eq!(world.state(event).await, "synced conflict create 1 1");
+
+    // By a call that fails for good.
+    let world = World::new().await;
+    world.fake.set_busy(ACCOUNT, overlapping());
+    world.fake.withhold_join_url(true);
+    let event = world.event().await;
+    world.sync(event).await;
+    world.fake.fail_next(1, PERMANENT);
+    world.sync(event).await;
+    assert_eq!(world.state(event).await, "synced conflict create 1 2");
+}
+
+#[tokio::test]
+async fn an_interview_whose_start_has_passed_is_neither_created_nor_confirmed() {
+    let after = at("2027-03-02T10:00:00Z");
+    // Pending at its start.
+    let world = World::new().await;
+    let event = world.event().await;
+    world.clock.set(after);
+    world.sync(event).await;
+    assert_eq!(world.state(event).await, "failed provider_error create 1 0");
+    assert_eq!(world.calls(), []);
+    world.deliver(event, SchedulingMessage::Confirmation).await;
+    assert_eq!(world.confirmation(event).await, "skipped -");
+    assert_eq!(world.sent().len(), 0);
+
+    // Refused for lack of the connection, which comes back too late.
+    let world = World::new().await;
+    let event = world.event().await;
+    world.disconnect().await;
+    world.sync(event).await;
+    world.clock.set(after);
+    world.reconnect().await;
+    assert_eq!(world.state(event).await, "failed no_credential create 1 0");
+    assert_eq!(world.syncs.queue.jobs(&world.pool).await, []);
+}
+
+#[tokio::test]
+async fn a_failed_notice_is_retried_and_each_failure_has_its_own_key() {
+    let world = World::new().await;
+    let event = world.event().await;
+    world.fake.fail_next(1, PERMANENT);
+    world.sync(event).await;
+    world
+        .mail
+        .fail_next(EmailError::Rejected { permanent: false });
+    assert_eq!(
+        world.deliver(event, SchedulingMessage::SyncFailed).await,
+        messages::Outcome::Retry
+    );
+    world.deliver(event, SchedulingMessage::SyncFailed).await;
+
+    world.cancel(event, ScheduledEventCancelReason::Staff).await;
+    world.fake.fail_next(1, PERMANENT);
+    world.sync(event).await;
+    assert_eq!(world.state(event).await, "failed provider_error delete 2 1");
+    world.deliver(event, SchedulingMessage::SyncFailed).await;
+
+    assert_eq!(world.notices().await, [SchedulingMessage::SyncFailed; 2]);
+    let keys: Vec<String> = world
+        .sent()
+        .iter()
+        .map(|sent| format!("{:?}", sent.email.idempotency_key()))
+        .collect();
+    let key = |generation| {
+        let key = format!("scheduling-notice.{event}.{generation}");
+        format!("{:?}", ats_core::email::IdempotencyKey::new(&key).unwrap())
+    };
+    assert_eq!(keys, [key(1), key(2)]);
+}
+
+#[tokio::test]
+async fn a_notice_is_not_sent_once_a_reconnect_has_queued_the_event_again() {
+    let world = World::new().await;
+    let event = world.event().await;
+    world.disconnect().await;
+    world.sync(event).await;
+    world.reconnect().await;
+
+    world.deliver(event, SchedulingMessage::SyncFailed).await;
+
+    assert_eq!(world.sent().len(), 0);
+}
+
+#[tokio::test]
+async fn erasure_purges_a_cancelled_event_whose_delete_failed() {
+    let world = World::new().await;
+    let event = world.event().await;
+    world.sync(event).await;
+    world.cancel(event, ScheduledEventCancelReason::Staff).await;
+    world.fake.fail_next(1, PERMANENT);
+    world.sync(event).await;
+    assert_eq!(world.state(event).await, "failed provider_error delete 2 1");
+
+    world.erase().await;
+    world.sync(event).await;
+
+    assert_eq!(world.state(event).await, "synced - purge 3 1");
+    assert_eq!(world.events_held(), 0);
+}
+
+#[tokio::test]
+async fn a_purge_and_a_delete_without_credential_complete_after_the_account_returns() {
+    for purge in [true, false] {
+        let world = World::new().await;
+        let event = world.event().await;
+        world.sync(event).await;
+        if !purge {
+            world.cancel(event, ScheduledEventCancelReason::Staff).await;
+        }
+        world.disconnect().await;
+        if purge {
+            world.erase().await;
+        }
+        world.sync(event).await;
+        let operation = if purge { "purge" } else { "delete" };
+        assert_eq!(
+            world.state(event).await,
+            format!("failed no_credential {operation} 2 0")
+        );
+        // Also after the interview's start.
+        world.clock.set(at("2027-03-05T00:00:00Z"));
+        world.reconnect().await;
+        world.sync(event).await;
+
+        assert_eq!(
+            world.state(event).await,
+            format!("synced - {operation} 3 1")
+        );
+        assert_eq!(world.events_held(), 0);
+    }
+}
+
+/// An erased candidate whose create was sent and not answered.
+async fn ambiguous_purge(world: &World) -> Uuid {
+    let event = world.event().await;
+    world.fake.fail_next(1, CalendarError::Retryable);
+    world.sync(event).await;
+    world.erase().await;
+    event
+}
+
+#[tokio::test]
+async fn an_ambiguous_purge_looks_again_one_hour_later() {
+    for late in [true, false] {
+        let world = World::new().await;
+        let event = ambiguous_purge(&world).await;
+        world.sync(event).await;
+        assert_eq!(world.state(event).await, "pending - purge 2 1");
+        if late {
+            late_create(&world, event).await;
+        }
+        world.clock.advance(SECOND_LOOKUP);
+        world.sync(event).await;
+
+        assert_eq!(world.events_held(), 0);
+        if late {
+            assert_eq!(world.state(event).await, "synced - purge 2 2");
+            assert_eq!(world.notices().await, []);
+        } else {
+            assert_eq!(world.state(event).await, "synced unverified purge 2 2");
+            assert_eq!(world.notices().await, [SchedulingMessage::Unverified]);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_purge_whose_lookups_all_fail_asks_for_a_manual_cleanup() {
+    let world = World::new().await;
+    let event = ambiguous_purge(&world).await;
+
+    for _ in 0..5 {
+        world.fake.fail_next(1, CalendarError::Retryable);
+        world.sync(event).await;
+    }
+
+    assert_eq!(world.state(event).await, "failed provider_error purge 2 5");
+    assert_eq!(world.notices().await, [SchedulingMessage::ManualCleanup]);
+}
+
+#[tokio::test]
+async fn a_purge_has_its_own_attempts_after_a_create_that_spent_its_five() {
+    let world = World::new().await;
+    world.fake.withhold_join_url(true);
+    let event = world.event().await;
+    for _ in 0..5 {
+        world.sync(event).await;
+    }
+    assert_eq!(world.state(event).await, "synced - create 1 5");
+
+    world.erase().await;
+    assert_eq!(world.state(event).await, "pending - purge 2 0");
+    world.sync(event).await;
+
+    assert_eq!(world.state(event).await, "synced - purge 2 1");
+    assert_eq!(world.events_held(), 0);
+}
+
+#[tokio::test]
+async fn a_change_while_a_call_runs_stops_the_create() {
+    for cancel in [false, true] {
+        let world = Arc::new(World::new().await);
+        let event = world.event().await;
+        let (hold, running) = held(&world, event, Method::FindEvent).await;
+        if cancel {
+            world.cancel(event, ScheduledEventCancelReason::Staff).await;
+        } else {
+            world.sql("DELETE FROM business_unit_memberships").await;
+        }
+        hold.release();
+        running.await.unwrap();
+
+        assert_eq!(world.calls(), [Method::FindEvent], "{cancel}");
+    }
 }

@@ -888,7 +888,6 @@ impl AppState {
         ats_core::scheduling::booking::sync::Settings {
             providers: self.calendars.clone(),
             keys: self.secrets.clone(),
-            sender: self.email.clone(),
             clock: self.clock.clone(),
             lock_timeout: self.lock_timeout,
         }
