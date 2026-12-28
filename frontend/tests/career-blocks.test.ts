@@ -9,6 +9,10 @@ describe("career blocks", () => {
     expect(optionalBlockTypes).not.toContain("talent_pool_cta");
   });
 
+  it("numbers the steps of a new hiring process from 1", () => {
+    expect(emptyBlock("hiring_process")).toMatchObject({ steps: [{ step_number: 1 }, { step_number: 2 }] });
+  });
+
   it("shows the field name in the preview for an empty text, without changing the document", () => {
     const block = emptyBlock("team_testimonials");
     const [shown] = withPlaceholders([block], (field) => `<${field}>`);

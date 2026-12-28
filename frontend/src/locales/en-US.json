@@ -443,7 +443,10 @@
         "author": "Author name",
         "role": "Author role",
         "question": "Question",
-        "answer": "Answer"
+        "answer": "Answer",
+        "subtitle": "Subtitle",
+        "duration": "Duration (optional)",
+        "summary": "Summary"
       },
       "fonts": {
         "veytor": "Veytor fonts",
