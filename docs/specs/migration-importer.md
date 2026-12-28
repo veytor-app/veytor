@@ -87,12 +87,16 @@ Column lists are the product contract. The ADR may add technical columns.
 | `committed_action`, `committed_errors`, `committed_warnings` | `created`, `merged`, `skipped` or `error`, decided at commit. |
 | `candidate_id`, `application_id` | What the row created or joined. Composite foreign keys; never cascade. |
 
+### 5.3 `import_batch_candidates` (CE, S1)
+
+One row for each batch and candidate that a row of the batch names as target, result or conflict, with the composite foreign keys and row-level security of §5.2. The erasure and the export find a candidate's batches through it. The end of a batch deletes its rows here.
+
 ## 6. The file, the mapping, and the planner
 
 ### 6.1 Formats and limits (S1)
 
 - **Upload size:** at most 25 MiB of file bytes, enforced while reading the multipart upload. Return `413 payload-too-large` for transport-size overflow and discard staging (§7.9.1). Decoded parser limits have the separate `422 unsupported-file` response below.
-- **Format detection:** after an optional UTF-8 byte order mark, a first non-whitespace byte `[` means JSON; anything else is CSV.
+- **Format detection:** after any leading UTF-8 byte order marks, a first non-whitespace byte `[` means JSON; anything else is CSV.
 - **CSV:** RFC 4180 quoting, the first record is the header, records may span lines inside quotes. The delimiter is the candidate among `,`, `;`, `\t`, `|` that splits the first 20 records into the same number of fields most often (ties in that order). The encoding is UTF-8 when the bytes are valid UTF-8, otherwise Windows-1252. A record with another number of fields than the header is a row error `row.cell_count`. Empty headers become `column_<n>`; duplicate headers get ` (2)`, ` (3)` appended.
 - **JSON:** a top-level array of objects. A column's identity is the ordered list of its decoded member names from the record root to the value, at most 8 levels. Preserve exact names, including case, dots, empty names and whitespace. Compare paths segment by segment. For example, `["contact.email"]` and `["contact","email"]` identify different columns. Assign column indexes from the union of distinct paths in document order of first appearance. Persist the internal index-to-path table for the inspected source and parser revision. The mapping API uses those indexes, and readers extract values by that table. Header labels and normalized suggestion text are display inputs and cannot select a column. Project safe, distinct labels under §7.3 even when path names cannot be shown. A string, number, boolean or null is a value (numbers keep their JSON text). An array value is a row error `value.array_not_supported`.
 - **Duplicate JSON members:** fail the whole file with `file.duplicate_member` when any object contains the same decoded member name twice, including escaped spellings that decode identically, unmapped objects and objects inside array values. Detect duplicates before a parser or map can discard either member. For every object, track at most 200 decoded names and 64 KiB of their UTF-8 bytes. Limit each decoded name to 1,024 UTF-8 bytes while decoding it. Count empty names toward the member limit. Enforce the limits before allocating or inserting excess state, including in unmapped objects and unsupported arrays. With the ten-container limit, live name payload is at most 640 KiB plus one name being decoded. Release tracking state when its object closes. Use one exact membership lookup per admitted name with worst-case logarithmic comparisons over at most 200 entries. The transport cap bounds the number of input tokens. Return `file.json_member_limit` on overflow without disclosing the name. Inspection validates the entire source before publishing the column table, samples or suggestions. Mapping-value reads and dry run use the same bounded decoder and inspected path table. A rejected source yields no mapping, preview or commit effects. Commit uses the persisted normalized preview rows and checks their batch, source, parser, mapping and approved preview revision binding. Any source re-read uses the same decoder and table. If the binding is missing or does not match, fail the batch before any row writes with `job_failed`.
@@ -118,7 +122,7 @@ Binary content, including a NUL byte in the first 8 KiB or a known binary signat
 
 The mapping is `{ format?, encoding?, delimiter?, fields, defaults, values }`:
 
-- **`fields`**: target → column index. Targets: `full_name`, `first_name`, `last_name`, `email`, `phone`, `country_code`, `locale`, `tax_id`, `linkedin_url`, `last_activity_on`, `job`, `stage`. Each target at most once; each column at most once. Rules (`422 validation-failed`, one `errors` entry per problem):
+- **`fields`**: target → column index. Targets: `full_name`, `first_name`, `last_name`, `email`, `phone`, `country_code`, `locale`, `tax_id`, `linkedin_url`, `last_activity_on`, `job`, `stage`. Each target at most once; each column at most once (`mapping.column_reused`), and only a column the file has (`mapping.unknown_column`). A wrong default country is `country_code.unknown` and a wrong default locale `locale.unsupported`. Rules (`422 validation-failed`, one `errors` entry per problem):
   - at least one identity key is mapped: `email`, `phone`, `tax_id`, or `linkedin_url` (`mapping.identity_key_required`); none of them is required on its own, so a file without an email column imports;
   - `full_name`, or at least one of `first_name` and `last_name` (joined with one space), is required, never both forms (`mapping.name_required`, `mapping.name_conflict`);
   - `stage` requires `job` (`mapping.stage_without_job`);
@@ -141,7 +145,7 @@ Each row is validated with the same rules that the REST API applies, and normali
 | `country_code` | ISO 3166-1 alpha-2 or alpha-3, case-insensitive, from the committed country list; empty is allowed | `country_code.unknown` |
 | `locale` | `en-US` or `pt-BR`, case-insensitive, `_` accepted for `-`; empty takes the default | `locale.unsupported` |
 | `tax_id` | the person tax ID rule of the row's country pack, or the default country's (checksum included), then the keyed digest (ADR 0010 §2); empty is allowed | `tax_id.unsupported_kind`, `tax_id.invalid_format`, `tax_id.invalid_checksum`, `tax_id.invalid_value` |
-| `last_activity_on` | a date in `date_format`, not after today in the unit's time zone; empty is allowed | `last_activity_on.invalid`, `last_activity_on.in_future` |
+| `last_activity_on` | a date in `date_format`, not after today at UTC+14 (the latest "today" anywhere); empty is allowed | `last_activity_on.invalid`, `last_activity_on.in_future` |
 | `job` | the value is mapped | `job.unmapped_value`, `job.not_open` |
 | `stage` | the value is mapped for the row's job; empty means the job's first active stage; the resolved stage has category `active` and is unarchived | `stage.unmapped_value`, `stage.archived`, `stage.not_active` |
 
@@ -153,11 +157,11 @@ A row with an error from its applicable validation steps is an `error` row and i
 
 1. **Same file again.** If an earlier batch of the unit with the same `file_digest` and `mapping_digest` applied this line (`created`, `merged` or `skipped`), the row is `skip` `already_imported`. If it refused this line as `candidate.phone_match_unconfirmed`, the refusal repeats. This covers completed batches and the processed rows of a stopped or failed commit. Other refused lines are decided again, so a user can fix the cause (for example, open the job) and import again.
 2. **Row errors.** Any error of §6.3 except the destination codes (`job.*`, `stage.*`) refuses the row.
-3. **Retention.** When `last_activity_on` is present, the row's last activity is the start of that date in the unit's time zone (the import time, if the date is today). The retention period is the one the candidate would have: the existing `retention_days_for` and `retention_until` functions, for the unit and the row's `country_code` (for a row that joins a candidate, that candidate's country). If that date plus the period is not in the future, the row is refused with `last_activity_on.past_retention`. Without a date, the last activity is the import time.
+3. **Retention.** When `last_activity_on` is present, the row's last activity is the start of that date in UTC, or the import time when that start is not before the import time or the date is today in UTC (units have no time zone). The retention period is the one the candidate would have: the existing `retention_days_for` and `retention_until` functions, for the unit and the row's `country_code` (for a row that joins a candidate, that candidate's country). If that date plus the period is not in the future, the row is refused with `last_activity_on.past_retention`. Without a date, the last activity is the import time.
 4. **Destination errors** of §6.3 refuse the row.
 5. **No holder:** `create`.
-6. **Two or more holders:** `error` `candidate.key_held`, with `conflicts: [ { key, candidate_id } ]` for every colliding key, as `409 candidate-key-held` answers a staff write. Candidates are never merged.
-7. **One holder, phone only:** when the only held key is the phone, `error` `candidate.phone_match_unconfirmed`, with the holder's ID.
+6. **Two or more holders:** `error` `candidate.key_held`, with `conflicts` of `{ key, candidate_id }`, or `{ key, holder_line }` when an earlier line of the file holds the key, for every colliding key, as `409 candidate-key-held` answers a staff write. Candidates are never merged.
+7. **One holder, phone only:** when the only held key is the phone, `error` `candidate.phone_match_unconfirmed`, with the holder's ID or line.
 8. **One holder, with a held email, tax ID or LinkedIn URL:** the row joins that candidate. It adds each key the candidate lacks and an application, and changes nothing stored. A row value that differs from a stored name, key, country or locale is not written and gives a warning (`full_name_differs`, `email_differs`, `phone_differs`, `tax_id_differs`, `linkedin_url_differs`, `country_code_differs`, `locale_differs`). Action: `merge` when it adds a key or an application, otherwise `skip` (`already_imported` when the application for the named job exists, `no_change` when the row names no job).
 
 **Applications.** With a job, the row creates an application in the mapped stage, unless the candidate already has an application for that job (also one created by an earlier row). Then no application is written, and a different current stage gives the warning `stage_differs`.
@@ -168,7 +172,7 @@ A row with an error from its applicable validation steps is an `error` row and i
 
 ### 6.5 Warnings and errors shown to staff
 
-Each error and warning code, including `row.preview_changed` (§7.7), has an `en-US` and a `pt-BR` message in the locale bundles that says what to do. The API returns codes, the field and candidate IDs, never compared values.
+Each error and warning code, including `row.preview_changed` (§7.7), has an `en-US` and a `pt-BR` message in the locale bundles that says what to do. The API returns codes, the field, candidate IDs and line numbers, never compared values.
 
 ## 7. Contracts
 

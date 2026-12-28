@@ -61,12 +61,14 @@ const SETTINGS_PAGES = [
 /**
  * The list requests the workspace pages send: `/jobs` and `/candidates` list the active unit's jobs
  * and candidates (none for the owner's default unit), and the Overview reads its own, so every audit declares them.
+ * `/interviews` also lists the user's own interviews.
  */
 function listRequests(monitor: AppDriver["monitor"]): string[] {
   return [
     ...jobsListRequests(monitor),
     ...candidatesListRequests(monitor),
     ...interviewsListRequests(monitor),
+    new URL("v1/me/interviews", monitor.apiBase).toString(),
     ...overviewRequests(monitor),
   ];
 }

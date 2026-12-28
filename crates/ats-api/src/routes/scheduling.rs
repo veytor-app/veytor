@@ -11,10 +11,12 @@ use ats_core::scheduling::pools::{self, NewPool, Pool, PoolChanges, PoolError, W
 use ats_core::scheduling::preferences::{
     self, DEFAULT_BUFFER_MINUTES, DEFAULT_DAILY_CAP, Preferences, PreferencesInput, WeeklyHours,
 };
+use ats_core::scheduling::preview::{self, MemberState, Preview, PreviewError};
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -24,6 +26,7 @@ use crate::auth::{AuthContext, BusinessUnitScope};
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
+use crate::routes::calendar_connection;
 use crate::routes::team::path_id;
 
 /// Your scheduling preferences. `time_zone`, `weekly_hours`, and `updated_at` are null until you
@@ -275,6 +278,16 @@ fn users(ids: Vec<Uuid>) -> Vec<UserId> {
     ids.into_iter().map(UserId::from_uuid).collect()
 }
 
+fn eligibility(value: pools::Eligibility) -> InterviewerEligibility {
+    match value {
+        pools::Eligibility::Eligible => InterviewerEligibility::Eligible,
+        pools::Eligibility::NotConnected => InterviewerEligibility::NotConnected,
+        pools::Eligibility::NeedsReconnect => InterviewerEligibility::NeedsReconnect,
+        pools::Eligibility::NoPreferences => InterviewerEligibility::NoPreferences,
+        pools::Eligibility::NoAccess => InterviewerEligibility::NoAccess,
+    }
+}
+
 fn pool_body(pool: Pool) -> Result<InterviewerPool, ApiError> {
     let record = pool.record;
     Ok(InterviewerPool {
@@ -287,13 +300,7 @@ fn pool_body(pool: Pool) -> Result<InterviewerPool, ApiError> {
         members: (0..)
             .zip(pool.members)
             .map(|(position, member)| PoolMember {
-                eligibility: match member.eligibility() {
-                    pools::Eligibility::Eligible => InterviewerEligibility::Eligible,
-                    pools::Eligibility::NotConnected => InterviewerEligibility::NotConnected,
-                    pools::Eligibility::NeedsReconnect => InterviewerEligibility::NeedsReconnect,
-                    pools::Eligibility::NoPreferences => InterviewerEligibility::NoPreferences,
-                    pools::Eligibility::NoAccess => InterviewerEligibility::NoAccess,
-                },
+                eligibility: eligibility(member.eligibility()),
                 user: PoolMemberUser {
                     id: member.user_id.as_uuid(),
                     display_name: member.display_name,
@@ -501,4 +508,161 @@ pub async fn archive_interviewer_pool(
         .map_err(pool_error)?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
     Ok(Json(pool_body(pool)?))
+}
+
+/// Whether a member can be booked now. `provider_unavailable` is a member whose calendar
+/// provider did not answer.
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewEligibility {
+    Eligible,
+    NotConnected,
+    NeedsReconnect,
+    NoPreferences,
+    NoAccess,
+    ProviderUnavailable,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct AvailabilityMember {
+    pub user: PoolMemberUser,
+    pub eligibility: PreviewEligibility,
+    /// How many of the slot starts this member is free for.
+    pub slot_count: u32,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct AvailabilitySlot {
+    #[schema(format = DateTime)]
+    pub starts_at: String,
+    /// The members who are free, in rotation order.
+    #[schema(value_type = Vec<String>)]
+    pub user_ids: Vec<Uuid>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct InterviewerPoolAvailability {
+    pub members: Vec<AvailabilityMember>,
+    /// By start. Busy times and event titles are never part of the answer.
+    pub slots: Vec<AvailabilitySlot>,
+}
+
+#[derive(Deserialize)]
+pub struct AvailabilityParameters {
+    from: Option<String>,
+    to: Option<String>,
+    duration_minutes: Option<String>,
+}
+
+fn preview_query(parameters: AvailabilityParameters) -> Result<preview::Query, ApiError> {
+    let instant = |value: Option<String>, pointer: &str| {
+        value
+            .and_then(|text| text.parse::<Timestamp>().ok())
+            .ok_or_else(|| {
+                invalid(
+                    pointer,
+                    "scheduling.window_invalid",
+                    "An RFC 3339 instant is required.",
+                )
+            })
+    };
+    Ok(preview::Query {
+        from: instant(parameters.from, "/from")?,
+        to: instant(parameters.to, "/to")?,
+        duration_minutes: parameters
+            .duration_minutes
+            .and_then(|text| text.parse().ok())
+            .ok_or_else(|| preview_error(PreviewError::Duration))?,
+    })
+}
+
+fn preview_error(error: PreviewError) -> ApiError {
+    let message = error.to_string();
+    match error {
+        PreviewError::NotFound => ApiError::NotFound,
+        PreviewError::Window(window) => invalid("/to", window.code(), &message),
+        PreviewError::Duration => {
+            invalid("/duration_minutes", "scheduling.duration_invalid", &message)
+        }
+        PreviewError::NoKeys => ApiError::EncryptionNotConfigured,
+        PreviewError::Db(error) => error.into(),
+    }
+}
+
+fn availability_body(preview: Preview) -> InterviewerPoolAvailability {
+    InterviewerPoolAvailability {
+        members: preview
+            .members
+            .into_iter()
+            .map(|member| AvailabilityMember {
+                eligibility: match member.state {
+                    MemberState::ProviderUnavailable => PreviewEligibility::ProviderUnavailable,
+                    MemberState::Known(known) => match known {
+                        pools::Eligibility::Eligible => PreviewEligibility::Eligible,
+                        pools::Eligibility::NotConnected => PreviewEligibility::NotConnected,
+                        pools::Eligibility::NeedsReconnect => PreviewEligibility::NeedsReconnect,
+                        pools::Eligibility::NoPreferences => PreviewEligibility::NoPreferences,
+                        pools::Eligibility::NoAccess => PreviewEligibility::NoAccess,
+                    },
+                },
+                user: PoolMemberUser {
+                    id: member.user_id.as_uuid(),
+                    display_name: member.display_name,
+                },
+                slot_count: u32::try_from(member.slot_count).unwrap_or(u32::MAX),
+            })
+            .collect(),
+        slots: preview
+            .slots
+            .into_iter()
+            .map(|(starts_at, users)| AvailabilitySlot {
+                starts_at: starts_at.to_string(),
+                user_ids: users.into_iter().map(UserId::as_uuid).collect(),
+            })
+            .collect(),
+    }
+}
+
+/// When the members of a pool are free.
+///
+/// Reads every eligible member's free/busy from their calendar provider. Requires
+/// `scheduling.read`.
+#[utoipa::path(
+    get, path = "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/availability", tag = "scheduling",
+    operation_id = "getInterviewerPoolAvailability",
+    params(
+        ("business_unit_id" = String, Path, format = "uuid"),
+        ("pool_id" = String, Path, format = "uuid"),
+        ("from" = String, Query, format = DateTime, description = "The first instant a slot may start."),
+        ("to" = String, Query, format = DateTime, description = "Slots start before this; at most 336 hours after `from`."),
+        ("duration_minutes" = u32, Query, description = "15 to 240."),
+    ),
+    responses(
+        (status = 200, description = "The free slots.", body = InterviewerPoolAvailability),
+        (status = 400, description = "Malformed request.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed. Codes: `scheduling.window_invalid`, `scheduling.duration_invalid`.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Encryption-not-configured.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn get_interviewer_pool_availability(
+    State(state): State<AppState>,
+    request_id: Option<Extension<RequestId>>,
+    scope: BusinessUnitScope,
+    Path((_, raw_pool)): Path<(String, String)>,
+    query: Result<Query<AvailabilityParameters>, QueryRejection>,
+) -> Result<Json<InterviewerPoolAvailability>, ApiError> {
+    let unit = scope.business_unit.id;
+    scope.ctx.require_in(unit, UnitPermission::SchedulingRead)?;
+    let id = pool_id(&raw_pool)?;
+    let Query(parameters) = query.map_err(|_| ApiError::MalformedRequest)?;
+    let query = preview_query(parameters)?;
+    let trace = TraceId::parse(trace_id(&request_id));
+    let context = calendar_connection::context(&state, state.secrets.as_deref(), trace.as_ref());
+    let preview = preview::preview(context, scope.ctx.tenant_scope(), unit, id, query)
+        .await
+        .map_err(preview_error)?;
+    Ok(Json(availability_body(preview)))
 }

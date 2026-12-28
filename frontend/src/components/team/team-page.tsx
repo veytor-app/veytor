@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useMe } from "@/lib/access";
+import { assertOnline } from "@/lib/not-sent";
 import { resolveLocale } from "@/lib/preferences";
 import {
   assignableOrgRoles,
@@ -338,8 +339,11 @@ export function TeamPage() {
   const [notice, setNotice] = useState<Notice | null>(null);
 
   const resend = useMutation({
-    mutationFn: (invitation: Invitation) =>
-      resendInvitation(queryClient, invitation.id, resolveLocale(i18n.resolvedLanguage ?? null)),
+    // A write of its own each time: an unknown outcome of one invitation says nothing about another.
+    mutationFn: async (invitation: Invitation) => {
+      assertOnline();
+      return resendInvitation(queryClient, invitation.id, resolveLocale(i18n.resolvedLanguage ?? null));
+    },
     onSuccess: (invitation) =>
       setNotice({ tone: "info", text: t("settings.team.notices.resent", { email: invitation.email }) }),
     onError: (error) =>

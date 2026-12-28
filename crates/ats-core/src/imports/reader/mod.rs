@@ -10,7 +10,10 @@ mod json;
 mod split;
 
 use std::collections::BTreeSet;
+use std::fmt;
 use std::io::{self, BufRead};
+
+use serde::{Deserialize, Serialize};
 
 pub use detect::detect;
 
@@ -28,17 +31,51 @@ pub const MAX_NAME_BYTES: usize = 1_024;
 
 const BOM: &[u8] = b"\xef\xbb\xbf";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Format {
     Csv,
     Json,
 }
 
 /// The encoding of a CSV file. JSON is always UTF-8.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Encoding {
+    #[serde(rename = "utf-8")]
     Utf8,
+    #[serde(rename = "windows-1252")]
     Windows1252,
+}
+
+/// The character between the fields of a CSV record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Delimiter {
+    #[serde(rename = ",")]
+    Comma,
+    #[serde(rename = ";")]
+    Semicolon,
+    #[serde(rename = "\t")]
+    Tab,
+    #[serde(rename = "|")]
+    Pipe,
+}
+
+impl Delimiter {
+    /// In the order that breaks a tie of the detection.
+    pub const ALL: [Self; 4] = [Self::Comma, Self::Semicolon, Self::Tab, Self::Pipe];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Comma => ",",
+            Self::Semicolon => ";",
+            Self::Tab => "\t",
+            Self::Pipe => "|",
+        }
+    }
+
+    fn byte(self) -> u8 {
+        self.as_str().as_bytes()[0]
+    }
 }
 
 /// What a person chose instead of the detected values.
@@ -46,8 +83,7 @@ pub enum Encoding {
 pub struct Overrides {
     pub format: Option<Format>,
     pub encoding: Option<Encoding>,
-    /// One of `,`, `;`, tab and `|`.
-    pub delimiter: Option<u8>,
+    pub delimiter: Option<Delimiter>,
 }
 
 /// How to read a file. `encoding` and `delimiter` are `None` for JSON.
@@ -55,7 +91,7 @@ pub struct Overrides {
 pub struct Dialect {
     pub format: Format,
     pub encoding: Option<Encoding>,
-    pub delimiter: Option<u8>,
+    pub delimiter: Option<Delimiter>,
 }
 
 /// Why a whole file is refused. No variant holds anything from the file.
@@ -108,7 +144,7 @@ pub enum ReadError {
 }
 
 /// A column of the file. Its index in the returned list is its identity.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Column {
     /// Text to show and to match synonyms against, unique in the file. It selects nothing.
     pub label: String,
@@ -116,7 +152,7 @@ pub struct Column {
     pub path: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Cell {
     /// No value, a JSON `null` or an empty string.
     Empty,
@@ -135,14 +171,45 @@ impl Cell {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Record {
     /// 1 for the first record after the header.
     pub number: u64,
+    /// The line the preview names the record by (spec §5.2): for CSV the physical line where it
+    /// starts, the header being line 1; for JSON its position in the array.
+    pub line: u64,
     /// By column index. A JSON record ends at the last column known when it was read.
     pub cells: Vec<Cell>,
     /// The row finding `row.cell_count` of a CSV record.
     pub cell_count_mismatch: bool,
+}
+
+// `Debug` of what a file holds shows no text, label or path, so no log carries candidate data.
+impl fmt::Debug for Column {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Column").finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for Cell {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Empty => "Empty",
+            Self::Text(_) => "Text",
+            Self::Array => "Array",
+        })
+    }
+}
+
+impl fmt::Debug for Record {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Record")
+            .field("number", &self.number)
+            .field("cell_count", &self.cells.len())
+            .field("cells", &self.cells)
+            .field("cell_count_mismatch", &self.cell_count_mismatch)
+            .finish()
+    }
 }
 
 /// Reads `source`, gives each record to `record` as it arrives, and returns the columns. Records

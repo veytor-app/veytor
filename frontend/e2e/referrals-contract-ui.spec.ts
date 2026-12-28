@@ -6,6 +6,7 @@ import { expectLocalizedStrings, PageMonitor } from "./support/audits";
 import { careerSiteFixture, careerSiteFixtureIds, useCareerSiteFixture } from "./support/career-site";
 import { chooseLocale } from "./support/locale";
 import { translate } from "./support/locale-bundles";
+import { loseAnswer } from "./support/lost-answer";
 import { referralFixtureIds as ids, type ReferralFixtureOptions, useReferralFixture } from "./support/referrals";
 
 type Schema = components["schemas"];
@@ -109,6 +110,13 @@ scenario("gets the link from an open job", async ({ page, appLocale }, testInfo)
   await page.goto(`/jobs/${ids.openJob}`);
   await expect(page.getByTestId("job-referral-get")).toBeVisible();
   await switchLocale(page, appLocale);
+  await loseAnswer(page, {
+    url: "**/referral-links",
+    method: "POST",
+    act: () => page.getByTestId("job-referral-get").click(),
+    message: page.getByTestId("job-referral-error"),
+    text: translate(appLocale, "referrals.unconfirmed"),
+  });
   await page.getByTestId("job-referral-get").click();
   await expect(page.getByTestId("job-referral-url")).toContainText(`/jobs/${ids.openJob}?ref=`);
   await page.screenshot({ path: testInfo.outputPath("job-referral.png") });

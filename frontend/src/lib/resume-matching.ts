@@ -5,9 +5,9 @@
  */
 import { focusManager, mutationOptions, type QueryClient, type QueryKey, queryOptions } from "@tanstack/react-query";
 
-import { assertOnline, isNotSent, onlineWrites } from "@/lib/not-sent";
+import { isNotSent, onlineWrites, writeFailureKey } from "@/lib/not-sent";
 
-import { ApiError, apiClient, isApiError } from "./api-client";
+import { ApiError, apiClient, isApiError, isWriteOutcomeUnknown } from "./api-client";
 import type { components } from "./api-types.gen";
 import { backgroundHeaders, liveReads, refreshActive } from "./background-reads";
 import { isCandidateWriteOutcomeUnknown } from "./candidates";
@@ -180,41 +180,53 @@ export function uploadErrorKey(error: unknown) {
 export type ReviewDecision = components["schemas"]["DocumentReviewDecision"];
 
 /** A staff member's decision on a document that waits for review (spec §7.1). */
-export function reviewDocumentMutation(unit: string, candidate: string, document: string) {
+export function reviewDocumentMutation(
+  unit: string,
+  candidate: string,
+  document: string,
+  write = onlineWrites(isWriteOutcomeUnknown),
+) {
   return mutationOptions({
     networkMode: "always",
     mutationFn: async (decision: ReviewDecision) => {
-      assertOnline();
-      await apiClient.POST(
-        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/review",
-        { params: { path: { ...candidatePath(unit, candidate), document_id: document } }, body: { decision } },
+      await write(() =>
+        apiClient.POST(
+          "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/review",
+          { params: { path: { ...candidatePath(unit, candidate), document_id: document } }, body: { decision } },
+        ),
       );
       return decision;
     },
   });
 }
 
-export function selectResumeDocumentMutation(unit: string, application: string) {
+export function selectResumeDocumentMutation(
+  unit: string,
+  application: string,
+  write = onlineWrites(isWriteOutcomeUnknown),
+) {
   return mutationOptions({
     networkMode: "always",
     mutationFn: async (document: string) => {
-      assertOnline();
-      return apiClient.PUT("/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document", {
-        params: { path: { business_unit_id: unit, application_id: application } },
-        body: { document_id: document },
-      });
+      return write(() =>
+        apiClient.PUT("/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document", {
+          params: { path: { business_unit_id: unit, application_id: application } },
+          body: { document_id: document },
+        }),
+      );
     },
   });
 }
 
 export function selectResumeErrorKey(error: unknown) {
-  if (isNotSent(error)) return "errors.notSent";
   if (isApiError(error) && error.status === 422) return "candidates.resume.selectIneligible";
-  return "candidates.resume.selectFailed";
+  return writeFailureKey(error, "candidates.resume.selectFailed" as const);
 }
 
 export function reviewErrorKey(error: unknown) {
-  if (isNotSent(error)) return "errors.notSent";
+  if (isNotSent(error) || isWriteOutcomeUnknown(error)) {
+    return writeFailureKey(error, "candidates.documentReview.failed" as const);
+  }
   if (!isApiError(error)) return "candidates.documentReview.failed";
   if (error.type.endsWith(":job-state-conflict")) return "candidates.documentReview.jobClosed";
   if (error.type.endsWith(":pipeline-not-ready")) return "candidates.documentReview.pipelineNotReady";

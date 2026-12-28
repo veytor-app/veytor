@@ -6,7 +6,8 @@ use std::rc::Rc;
 
 use ats_core::country_packs::{CountryCode, CountryPackRegistry};
 use ats_core::imports::reader::{
-    Cell, Column, Dialect, Encoding, FileError, Format, Overrides, ReadError, Record, detect, read,
+    Cell, Column, Delimiter, Dialect, Encoding, FileError, Format, Overrides, ReadError, Record,
+    detect, read,
 };
 use ats_core::imports::{Target, suggest};
 use proptest::prelude::*;
@@ -156,8 +157,8 @@ fn csv_cells_headers_and_row_findings() {
 
 #[test]
 fn each_delimiter_is_detected_and_ties_follow_the_order() {
-    for delimiter in *b",;\t|" {
-        let d = char::from(delimiter);
+    for delimiter in Delimiter::ALL {
+        let d = delimiter.as_str();
         let text = format!("a{d}b{d}c\n1{d}2{d}3\n4{d}5{d}6\n");
         let (dialect, (columns, _)) = load_with(text.as_bytes(), Overrides::default()).unwrap();
         assert_eq!(dialect.delimiter, Some(delimiter));
@@ -168,10 +169,13 @@ fn each_delimiter_is_detected_and_ties_follow_the_order() {
             .unwrap()
             .delimiter
     };
-    assert_eq!(detected("a;b,c\n1;2,3\n"), Some(b','));
-    assert_eq!(detected("only\none\n"), Some(b','));
+    assert_eq!(detected("a;b,c\n1;2,3\n"), Some(Delimiter::Comma));
+    assert_eq!(detected("only\none\n"), Some(Delimiter::Comma));
     // A delimiter inside quotes does not count, and a short row does not change the winner.
-    assert_eq!(detected("a;b\n\"1,2,3\";x\ny\n3;4\n"), Some(b';'));
+    assert_eq!(
+        detected("a;b\n\"1,2,3\";x\ny\n3;4\n"),
+        Some(Delimiter::Semicolon)
+    );
 }
 
 #[test]
@@ -181,7 +185,7 @@ fn the_brazil_windows_1252_fixture_is_read() {
     let (dialect, (columns, records)) = load_with(bytes, Overrides::default()).unwrap();
     assert_eq!(dialect.format, Format::Csv);
     assert_eq!(dialect.encoding, Some(Encoding::Windows1252));
-    assert_eq!(dialect.delimiter, Some(b';'));
+    assert_eq!(dialect.delimiter, Some(Delimiter::Semicolon));
     let mut expected =
         include_str!("../src/country_packs/br/imports/candidates.expected.txt").lines();
     assert_eq!(Some(labels(&columns)[3]), expected.next());
@@ -207,7 +211,7 @@ fn an_encoding_override_is_used() {
     );
     let overrides = Overrides {
         encoding: Some(Encoding::Windows1252),
-        delimiter: Some(b'|'),
+        delimiter: Some(Delimiter::Pipe),
         ..Overrides::default()
     };
     let (_, (columns, records)) = load_with("a|b\né|2\n".as_bytes(), overrides).unwrap();
@@ -409,7 +413,7 @@ fn an_oversized_token_is_refused_before_the_file_is_read() {
     let csv = Dialect {
         format: Format::Csv,
         encoding: Some(Encoding::Utf8),
-        delimiter: Some(b','),
+        delimiter: Some(Delimiter::Comma),
     };
     let json = Dialect {
         format: Format::Json,
@@ -479,7 +483,7 @@ fn a_source_failure_is_not_a_file_error() {
         let dialect = Dialect {
             format,
             encoding: Some(Encoding::Utf8),
-            delimiter: Some(b','),
+            delimiter: Some(Delimiter::Comma),
         };
         assert!(matches!(
             read(BufReader::new(Broken), dialect, |_| {}),
@@ -539,10 +543,10 @@ proptest! {
     #[test]
     fn writing_and_reading_a_csv_table_gives_the_same_cells(
         rows in table(),
-        delimiter in proptest::sample::select(vec![b',', b';', b'\t', b'|']),
+        delimiter in proptest::sample::select(Delimiter::ALL.to_vec()),
     ) {
         let width = rows.first().map_or(1, Vec::len);
-        let mut writer = csv::WriterBuilder::new().delimiter(delimiter).from_writer(Vec::new());
+        let mut writer = csv::WriterBuilder::new().delimiter(delimiter.as_str().as_bytes()[0]).from_writer(Vec::new());
         writer.write_record((0..width).map(|i| format!("h{i}"))).unwrap();
         for row in &rows {
             writer.write_record(row).unwrap();
@@ -571,4 +575,84 @@ proptest! {
         let read: Vec<Vec<&str>> = records.iter().map(texts).collect();
         prop_assert_eq!(read, rows);
     }
+}
+
+/// Reads with a buffer of `capacity` bytes, so that a mark can arrive split.
+fn load_split(bytes: &[u8], capacity: usize) -> (Dialect, Table) {
+    let source = || BufReader::with_capacity(capacity, bytes);
+    let dialect = detect(source(), Overrides::default()).unwrap();
+    let mut records = Vec::new();
+    let columns = read(source(), dialect, |record| records.push(record)).unwrap();
+    (dialect, (columns, records))
+}
+
+#[test]
+fn every_leading_byte_order_mark_is_dropped() {
+    for file in [
+        &b"name,email\nAna,a@example.com\n"[..],
+        br#"[{"name":"Ana"}]"#,
+    ] {
+        let marked = [b"\xef\xbb\xbf\xef\xbb\xbf", file].concat();
+        let plain = load_split(file, 8192);
+        for capacity in [1, 8192] {
+            assert_eq!(load_split(&marked, capacity), plain, "{capacity}");
+        }
+    }
+}
+
+#[test]
+fn a_skipped_value_has_the_character_limit_too() {
+    let long = |n: usize| "é".repeat(n);
+    let digits = |n: usize| "1".repeat(n);
+    for (limit, expected) in [(10_000, None), (10_001, Some(FileError::CellTooLong))] {
+        for array in [
+            format!("[\"{}\"]", long(limit)),
+            format!("[{}]", digits(limit)),
+            format!("[{{\"a\":\"{}\"}}]", long(limit)),
+            format!("[{{\"a\":{}}}]", digits(limit)),
+        ] {
+            let file = format!("[{{\"tags\":{array}}}]");
+            assert_eq!(load_json(file.as_bytes()).err(), expected, "{limit}");
+        }
+    }
+}
+
+#[test]
+fn debug_output_holds_nothing_from_the_file() {
+    let (columns, records) = load(b"MARKER,b\nMARKER,\n").unwrap();
+    let (nested, _) = load_json(br#"[{"MARKER":{"MARKER":1}}]"#).unwrap();
+    let shown = format!("{columns:?} {records:?} {nested:?}");
+    assert!(!shown.contains("MARKER"), "{shown}");
+    assert!(
+        shown.contains("number: 1") && shown.contains("Text"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn a_record_names_the_line_it_starts_on() {
+    let lines = |bytes: &[u8]| {
+        let (_, records) = load(bytes).unwrap();
+        records.iter().map(|record| record.line).collect::<Vec<_>>()
+    };
+    // A quoted value that spans two lines, a blank line, and CRLF endings.
+    assert_eq!(lines(b"a,b\n1,\"x\ny\"\n2,z\n\n3,w\n"), [2, 4, 6]);
+    assert_eq!(lines(b"a,b\r\n1,\"x\r\ny\"\r\n\r\n2,z\r\n"), [2, 5]);
+    assert_eq!(lines(b"a,b\r1,x\r\r2,z"), [2, 4]);
+    // The same lines when the source gives one byte at a time.
+    let source = BufReader::with_capacity(1, &b"a,b\r\n1,\"x\r\ny\"\r\n\r\n2,z\r\n"[..]);
+    let dialect = Dialect {
+        format: Format::Csv,
+        delimiter: Some(Delimiter::Comma),
+        encoding: Some(Encoding::Utf8),
+    };
+    let mut seen = Vec::new();
+    read(source, dialect, |record| seen.push(record.line)).unwrap();
+    assert_eq!(seen, [2, 5]);
+    let (_, records) = load_json(
+        br#"[{"a":1},
+        {"a":2}]"#,
+    )
+    .unwrap();
+    assert_eq!(records.iter().map(|r| r.line).collect::<Vec<_>>(), [1, 2]);
 }

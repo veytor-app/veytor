@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
@@ -11,12 +12,14 @@ use crate::country_packs::{CountryPack, CountryPackRegistry};
 macro_rules! targets {
     ($($variant:ident => $name:literal),+ $(,)?) => {
         /// A field a column can be mapped to.
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
         pub enum Target {
-            $($variant),+
+            $(#[serde(rename = $name)] $variant),+
         }
 
         impl Target {
+            pub const ALL: &'static [Self] = &[$(Self::$variant),+];
+
             pub fn as_str(self) -> &'static str {
                 match self {
                     $(Self::$variant => $name),+

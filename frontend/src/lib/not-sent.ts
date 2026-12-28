@@ -1,5 +1,7 @@
 import { onlineManager } from "@tanstack/react-query";
 
+import { isWriteOutcomeUnknown } from "./api-client";
+
 /** The browser was already offline when an action was started, so nothing left it. */
 export class NotSentError extends Error {
   override readonly name = "NotSentError";
@@ -36,4 +38,11 @@ export function onlineWrites(isUnknown: (error: unknown) => boolean) {
       throw error;
     }
   };
+}
+
+/** The text for a failed write that has no refusal of its own: `failed` only when nothing was stored. */
+export function writeFailureKey<Key>(error: unknown, failed: Key) {
+  if (isNotSent(error)) return "errors.notSent";
+  // The server may have stored the change, so the page never says that it failed.
+  return isWriteOutcomeUnknown(error) ? "errors.unconfirmed" : failed;
 }

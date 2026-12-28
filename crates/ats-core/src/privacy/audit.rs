@@ -26,6 +26,7 @@ use crate::ids::{
 use crate::jobs::JobStatus;
 use crate::privacy::ai_audit::TalentSearchKind;
 use crate::privacy::requests::{IdentityConfirmedVia, RequestKind};
+use crate::scheduling::calendar::ReconnectReason;
 
 /// Every action the trail records (spec §7.7). Later slices write the ones this slice does not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -84,6 +85,7 @@ pub enum AuditAction {
     AiAuditChainVerified,
     TalentPoolSearched,
     TalentPoolKeyLookedUp,
+    TalentRediscoveryCompleted,
     BusinessUnitRetentionChanged,
     JobCreated,
     PipelineStageCreated,
@@ -202,6 +204,24 @@ pub enum AuditAction {
     SchedulingPoolCreated,
     SchedulingPoolUpdated,
     SchedulingPoolArchived,
+    SchedulingCalendarConnected,
+    SchedulingCalendarDisconnected,
+    SchedulingCalendarNeedsReconnect,
+    /// `scheduling.booked` (interview scheduling spec §7.6): IDs only.
+    SchedulingBooked,
+    SchedulingRescheduled,
+    SchedulingLinkCreated,
+    SchedulingLinkResent,
+    SchedulingLinkShared,
+    SchedulingLinkCancelled,
+    SchedulingInvitationSent,
+    SchedulingCalendarSynced,
+    SchedulingCalendarConflict,
+    SchedulingCalendarSyncFailed,
+    SchedulingProviderEventUnverified,
+    SchedulingProviderEventPurged,
+    SchedulingProviderEventPurgeFailed,
+    SchedulingConfirmationSent,
     CandidateDossierRead,
     CareerSiteRevisionCreated,
     CareerSitePublished,
@@ -212,6 +232,7 @@ pub enum AuditAction {
     WebhookEndpointSecretRotated,
     WebhookEndpointTestSent,
     WebhookDeliveryRedelivered,
+    ImportFinished,
 }
 
 impl AuditAction {
@@ -254,6 +275,7 @@ impl AuditAction {
         Self::AiAuditChainVerified,
         Self::TalentPoolSearched,
         Self::TalentPoolKeyLookedUp,
+        Self::TalentRediscoveryCompleted,
         Self::BusinessUnitRetentionChanged,
         Self::JobCreated,
         Self::PipelineStageCreated,
@@ -324,6 +346,23 @@ impl AuditAction {
         Self::SchedulingPoolCreated,
         Self::SchedulingPoolUpdated,
         Self::SchedulingPoolArchived,
+        Self::SchedulingCalendarConnected,
+        Self::SchedulingCalendarDisconnected,
+        Self::SchedulingCalendarNeedsReconnect,
+        Self::SchedulingBooked,
+        Self::SchedulingRescheduled,
+        Self::SchedulingLinkCreated,
+        Self::SchedulingLinkResent,
+        Self::SchedulingLinkShared,
+        Self::SchedulingLinkCancelled,
+        Self::SchedulingInvitationSent,
+        Self::SchedulingCalendarSynced,
+        Self::SchedulingCalendarConflict,
+        Self::SchedulingCalendarSyncFailed,
+        Self::SchedulingProviderEventUnverified,
+        Self::SchedulingProviderEventPurged,
+        Self::SchedulingProviderEventPurgeFailed,
+        Self::SchedulingConfirmationSent,
         Self::CandidateDossierRead,
         Self::WebhookEndpointCreated,
         Self::WebhookEndpointUpdated,
@@ -331,6 +370,7 @@ impl AuditAction {
         Self::WebhookEndpointSecretRotated,
         Self::WebhookEndpointTestSent,
         Self::WebhookDeliveryRedelivered,
+        Self::ImportFinished,
     ];
 
     /// The stable name, such as `consent.granted`.
@@ -372,6 +412,7 @@ impl AuditAction {
             Self::AiAuditChainVerified => "ai_audit.chain_verified",
             Self::TalentPoolSearched => "talent_pool.searched",
             Self::TalentPoolKeyLookedUp => "talent_pool.key_looked_up",
+            Self::TalentRediscoveryCompleted => "talent_rediscovery.completed",
             Self::BusinessUnitRetentionChanged => "business_unit.retention_changed",
             Self::JobCreated => "job.created",
             Self::PipelineStageCreated => "pipeline.stage_created",
@@ -444,6 +485,23 @@ impl AuditAction {
             Self::SchedulingPoolCreated => "scheduling.pool_created",
             Self::SchedulingPoolUpdated => "scheduling.pool_updated",
             Self::SchedulingPoolArchived => "scheduling.pool_archived",
+            Self::SchedulingCalendarConnected => "scheduling.calendar_connected",
+            Self::SchedulingCalendarDisconnected => "scheduling.calendar_disconnected",
+            Self::SchedulingCalendarNeedsReconnect => "scheduling.calendar_needs_reconnect",
+            Self::SchedulingBooked => "scheduling.booked",
+            Self::SchedulingRescheduled => "scheduling.rescheduled",
+            Self::SchedulingLinkCreated => "scheduling.link_created",
+            Self::SchedulingLinkResent => "scheduling.link_resent",
+            Self::SchedulingLinkShared => "scheduling.link_shared",
+            Self::SchedulingLinkCancelled => "scheduling.link_cancelled",
+            Self::SchedulingInvitationSent => "scheduling.invitation_sent",
+            Self::SchedulingCalendarSynced => "scheduling.calendar_synced",
+            Self::SchedulingCalendarConflict => "scheduling.calendar_conflict",
+            Self::SchedulingCalendarSyncFailed => "scheduling.calendar_sync_failed",
+            Self::SchedulingProviderEventUnverified => "scheduling.provider_event_unverified",
+            Self::SchedulingProviderEventPurged => "scheduling.provider_event_purged",
+            Self::SchedulingProviderEventPurgeFailed => "scheduling.provider_event_purge_failed",
+            Self::SchedulingConfirmationSent => "scheduling.confirmation_sent",
             Self::CandidateDossierRead => "candidate.dossier_read",
             Self::WebhookEndpointCreated => "webhook_endpoint.created",
             Self::WebhookEndpointUpdated => "webhook_endpoint.updated",
@@ -451,6 +509,7 @@ impl AuditAction {
             Self::WebhookEndpointSecretRotated => "webhook_endpoint.secret_rotated",
             Self::WebhookEndpointTestSent => "webhook_endpoint.test_sent",
             Self::WebhookDeliveryRedelivered => "webhook_delivery.redelivered",
+            Self::ImportFinished => "import.finished",
         }
     }
 
@@ -558,6 +617,8 @@ pub enum Subject {
     MessagingAccount(ChannelAccountId),
     /// A user, such as the owner of an MCP key.
     User(UserId),
+    /// A batch of the migration importer.
+    Import(crate::ids::ImportBatchId),
 }
 
 impl Subject {
@@ -570,6 +631,7 @@ impl Subject {
             Self::WebhookEndpoint(_) => "webhook_endpoint",
             Self::MessagingAccount(_) => "messaging_account",
             Self::User(_) => "user",
+            Self::Import(_) => "import",
         }
     }
 
@@ -582,6 +644,7 @@ impl Subject {
             Self::WebhookEndpoint(id) => id.as_uuid(),
             Self::MessagingAccount(id) => id.as_uuid(),
             Self::User(id) => id.as_uuid(),
+            Self::Import(id) => id.as_uuid(),
         }
     }
 
@@ -812,6 +875,15 @@ impl DispatchedCall {
             details["inputs"] = json!(evaluation.inputs);
         }
     }
+}
+
+/// Who removed a calendar connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CalendarDisconnectedBy {
+    User,
+    Admin,
+    /// A reconnect to another account replaced it.
+    Reconnect,
 }
 
 /// One action and its details. Every value is an ID or a closed-set value.
@@ -1241,6 +1313,13 @@ pub enum AuditEvent {
         total: u32,
         candidate_ids: Vec<CandidateId>,
     },
+    /// A rediscovery run reached a final status (talent pool search spec §7.5): no count of
+    /// suggestions, and no candidate.
+    TalentRediscoveryCompleted {
+        run_id: crate::ids::TalentRediscoveryRunId,
+        status: &'static str,
+        semantic: Option<&'static str>,
+    },
     ExportGenerated {
         request_id: Uuid,
     },
@@ -1418,6 +1497,73 @@ pub enum AuditEvent {
     SchedulingPoolArchived {
         pool_id: InterviewerPoolId,
     },
+    /// The subject is the user whose calendar it is, as for the two events below.
+    SchedulingCalendarConnected {
+        connection_id: crate::ids::CalendarConnectionId,
+    },
+    SchedulingCalendarDisconnected {
+        connection_id: crate::ids::CalendarConnectionId,
+        by: CalendarDisconnectedBy,
+    },
+    SchedulingCalendarNeedsReconnect {
+        connection_id: crate::ids::CalendarConnectionId,
+        reason: ReconnectReason,
+    },
+    SchedulingBooked {
+        event_id: crate::ids::ScheduledEventId,
+        link_id: crate::ids::SchedulingLinkId,
+        interviewer_user_id: UserId,
+        pool_id: Option<InterviewerPoolId>,
+    },
+    SchedulingRescheduled {
+        event_id: crate::ids::ScheduledEventId,
+        link_id: crate::ids::SchedulingLinkId,
+    },
+    SchedulingLinkCreated {
+        link_id: crate::ids::SchedulingLinkId,
+        application_id: crate::ids::ApplicationId,
+    },
+    SchedulingLinkResent {
+        link_id: crate::ids::SchedulingLinkId,
+        link_version: i32,
+    },
+    SchedulingLinkShared {
+        link_id: crate::ids::SchedulingLinkId,
+        link_version: i32,
+    },
+    SchedulingLinkCancelled {
+        link_id: crate::ids::SchedulingLinkId,
+    },
+    SchedulingInvitationSent {
+        link_id: crate::ids::SchedulingLinkId,
+        link_version: i32,
+        channel: &'static str,
+    },
+    SchedulingCalendarSynced {
+        event_id: crate::ids::ScheduledEventId,
+    },
+    SchedulingCalendarConflict {
+        event_id: crate::ids::ScheduledEventId,
+    },
+    SchedulingCalendarSyncFailed {
+        event_id: crate::ids::ScheduledEventId,
+        reason: &'static str,
+    },
+    SchedulingProviderEventUnverified {
+        event_id: crate::ids::ScheduledEventId,
+    },
+    SchedulingProviderEventPurged {
+        event_id: crate::ids::ScheduledEventId,
+    },
+    SchedulingProviderEventPurgeFailed {
+        event_id: crate::ids::ScheduledEventId,
+    },
+    SchedulingConfirmationSent {
+        event_id: crate::ids::ScheduledEventId,
+        channel: &'static str,
+        /// The pack text that was sent.
+        message: &'static str,
+    },
     WebhookEndpointCreated,
     /// The names of the changed fields, never a value.
     WebhookEndpointUpdated {
@@ -1432,6 +1578,10 @@ pub enum AuditEvent {
         delivery_id: WebhookDeliveryId,
         redelivery_of: WebhookDeliveryId,
     },
+    /// A commit ended. The status it ended with, never a count of the file's content.
+    ImportFinished {
+        status: &'static str,
+    },
 }
 
 impl AuditEvent {
@@ -1441,12 +1591,40 @@ impl AuditEvent {
             Self::SchedulingPoolCreated { .. } => AuditAction::SchedulingPoolCreated,
             Self::SchedulingPoolUpdated { .. } => AuditAction::SchedulingPoolUpdated,
             Self::SchedulingPoolArchived { .. } => AuditAction::SchedulingPoolArchived,
+            Self::SchedulingCalendarConnected { .. } => AuditAction::SchedulingCalendarConnected,
+            Self::SchedulingCalendarDisconnected { .. } => {
+                AuditAction::SchedulingCalendarDisconnected
+            }
+            Self::SchedulingCalendarNeedsReconnect { .. } => {
+                AuditAction::SchedulingCalendarNeedsReconnect
+            }
+            Self::SchedulingBooked { .. } => AuditAction::SchedulingBooked,
+            Self::SchedulingRescheduled { .. } => AuditAction::SchedulingRescheduled,
+            Self::SchedulingLinkCreated { .. } => AuditAction::SchedulingLinkCreated,
+            Self::SchedulingLinkResent { .. } => AuditAction::SchedulingLinkResent,
+            Self::SchedulingLinkShared { .. } => AuditAction::SchedulingLinkShared,
+            Self::SchedulingLinkCancelled { .. } => AuditAction::SchedulingLinkCancelled,
+            Self::SchedulingInvitationSent { .. } => AuditAction::SchedulingInvitationSent,
+            Self::SchedulingCalendarSynced { .. } => AuditAction::SchedulingCalendarSynced,
+            Self::SchedulingCalendarConflict { .. } => AuditAction::SchedulingCalendarConflict,
+            Self::SchedulingCalendarSyncFailed { .. } => AuditAction::SchedulingCalendarSyncFailed,
+            Self::SchedulingProviderEventUnverified { .. } => {
+                AuditAction::SchedulingProviderEventUnverified
+            }
+            Self::SchedulingProviderEventPurged { .. } => {
+                AuditAction::SchedulingProviderEventPurged
+            }
+            Self::SchedulingProviderEventPurgeFailed { .. } => {
+                AuditAction::SchedulingProviderEventPurgeFailed
+            }
+            Self::SchedulingConfirmationSent { .. } => AuditAction::SchedulingConfirmationSent,
             Self::WebhookEndpointCreated => AuditAction::WebhookEndpointCreated,
             Self::WebhookEndpointUpdated { .. } => AuditAction::WebhookEndpointUpdated,
             Self::WebhookEndpointDeleted => AuditAction::WebhookEndpointDeleted,
             Self::WebhookEndpointSecretRotated => AuditAction::WebhookEndpointSecretRotated,
             Self::WebhookEndpointTestSent { .. } => AuditAction::WebhookEndpointTestSent,
             Self::WebhookDeliveryRedelivered { .. } => AuditAction::WebhookDeliveryRedelivered,
+            Self::ImportFinished { .. } => AuditAction::ImportFinished,
             Self::CandidateCreated => AuditAction::CandidateCreated,
             Self::JobCreated => AuditAction::JobCreated,
             Self::MessagingAccountCreated { .. } => AuditAction::MessagingAccountCreated,
@@ -1535,6 +1713,7 @@ impl AuditEvent {
             Self::ExportStarted { .. } => AuditAction::ExportStarted,
             Self::TalentPoolSearched { .. } => AuditAction::TalentPoolSearched,
             Self::TalentPoolKeyLookedUp { .. } => AuditAction::TalentPoolKeyLookedUp,
+            Self::TalentRediscoveryCompleted { .. } => AuditAction::TalentRediscoveryCompleted,
             Self::ExportGenerated { .. } => AuditAction::ExportGenerated,
             Self::ExportRedelivered { .. } => AuditAction::ExportRedelivered,
             Self::ComplianceExportGenerated { .. } => AuditAction::ComplianceExportGenerated,
@@ -1594,11 +1773,45 @@ impl AuditEvent {
                 "removed_user_ids": removed_user_ids,
             }),
             Self::SchedulingPoolArchived { pool_id } => json!({ "pool_id": pool_id }),
+            Self::SchedulingCalendarConnected { connection_id } => {
+                json!({ "connection_id": connection_id })
+            }
+            Self::SchedulingCalendarDisconnected { connection_id, by } => json!({
+                "connection_id": connection_id,
+                "by": match by {
+                    CalendarDisconnectedBy::User => "self",
+                    CalendarDisconnectedBy::Admin => "admin",
+                    CalendarDisconnectedBy::Reconnect => "reconnect",
+                },
+            }),
+            Self::SchedulingCalendarNeedsReconnect {
+                connection_id,
+                reason,
+            } => json!({ "connection_id": connection_id, "reason": reason.as_str() }),
+            Self::SchedulingLinkCreated {
+                link_id,
+                application_id,
+            } => json!({ "link_id": link_id, "application_id": application_id }),
+            Self::SchedulingLinkResent {
+                link_id,
+                link_version,
+            }
+            | Self::SchedulingLinkShared {
+                link_id,
+                link_version,
+            } => json!({ "link_id": link_id, "link_version": link_version }),
+            Self::SchedulingLinkCancelled { link_id } => json!({ "link_id": link_id }),
+            Self::SchedulingInvitationSent {
+                link_id,
+                link_version,
+                channel,
+            } => json!({ "link_id": link_id, "link_version": link_version, "channel": channel }),
             Self::WebhookEndpointCreated
             | Self::WebhookEndpointDeleted
             | Self::WebhookEndpointSecretRotated => json!({}),
             Self::WebhookEndpointUpdated { fields } => json!({ "fields": fields }),
             Self::WebhookEndpointTestSent { delivery_id } => json!({ "delivery_id": delivery_id }),
+            Self::ImportFinished { status } => json!({ "status": status }),
             Self::WebhookDeliveryRedelivered {
                 delivery_id,
                 redelivery_of,
@@ -1894,6 +2107,35 @@ impl AuditEvent {
             Self::OfferWithdrawn { offer_id, reason } => {
                 json!({ "offer_id": offer_id, "reason": reason })
             }
+            Self::SchedulingBooked {
+                event_id,
+                link_id,
+                interviewer_user_id,
+                pool_id,
+            } => json!({
+                "event_id": event_id,
+                "link_id": link_id,
+                "interviewer_user_id": interviewer_user_id,
+                "pool_id": pool_id,
+            }),
+            Self::SchedulingCalendarSynced { event_id }
+            | Self::SchedulingCalendarConflict { event_id }
+            | Self::SchedulingProviderEventUnverified { event_id }
+            | Self::SchedulingProviderEventPurged { event_id }
+            | Self::SchedulingProviderEventPurgeFailed { event_id } => {
+                json!({ "event_id": event_id })
+            }
+            Self::SchedulingCalendarSyncFailed { event_id, reason } => {
+                json!({ "event_id": event_id, "reason": reason })
+            }
+            Self::SchedulingConfirmationSent {
+                event_id,
+                channel,
+                message,
+            } => json!({ "event_id": event_id, "channel": channel, "message": message }),
+            Self::SchedulingRescheduled { event_id, link_id } => {
+                json!({ "event_id": event_id, "link_id": link_id })
+            }
             Self::SchedulingCancelled { event_id, by } => {
                 json!({ "event_id": event_id, "by": by })
             }
@@ -2083,6 +2325,15 @@ impl AuditEvent {
             } => json!({
                 "key_kinds": key_kinds.iter().map(|kind| kind.as_str()).collect::<Vec<_>>(),
                 "candidate_ids": candidate_ids,
+            }),
+            Self::TalentRediscoveryCompleted {
+                run_id,
+                status,
+                semantic,
+            } => json!({
+                "run_id": run_id,
+                "status": status,
+                "semantic": semantic,
             }),
             Self::TalentPoolSearched {
                 kind,

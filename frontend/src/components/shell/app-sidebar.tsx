@@ -1,7 +1,8 @@
-import { useRef } from "react";
+import { useState } from "react";
 
 import { Link } from "@tanstack/react-router";
 
+import { ChevronDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -21,12 +22,13 @@ import {
 import { BusinessUnitSwitcher } from "./business-unit-switcher";
 import { NAV_SECTIONS, type NavItem, SETTINGS_NAV, SETTINGS_SUB_NAV, WORKSPACE_NAV } from "./nav-items";
 import { useCurrentLinkInView } from "./use-current-link-in-view";
+import { useMoreBelow } from "./use-more-below";
 import { useCanOpen } from "./use-nav-access";
 
 // The open item is the page itself reaching into the menu (`nav-tab` in tokens.css).
 // TanStack Router sets `aria-current="page"` on it.
 const NAV_LINK_CLASSES =
-  "nav-tab scroll-my-6 overflow-visible! hover:aria-[current=page]:bg-background hover:aria-[current=page]:text-foreground aria-[current=page]:font-bold aria-[current=page]:[&>svg]:text-primary";
+  "nav-tab scroll-my-6 overflow-visible! hover:aria-[current=page]:bg-background hover:aria-[current=page]:text-foreground aria-[current=page]:font-bold aria-[current=page]:[&>svg]:text-primary [@media(min-width:768px)_and_(max-height:879px)]:h-10";
 
 function NavLink({ item }: { item: NavItem }) {
   const { t } = useTranslation();
@@ -63,8 +65,9 @@ export function AppSidebar() {
     items: testIds.flatMap((testId) => WORKSPACE_NAV.filter((item) => item.testId === testId && canOpen(item))),
   })).filter(({ items }) => items.length > 0);
   const showSettings = SETTINGS_SUB_NAV.some(canOpen);
-  const content = useRef<HTMLDivElement>(null);
+  const [content, setContent] = useState<HTMLDivElement | null>(null);
   useCurrentLinkInView(content, sections.flatMap(({ items }) => items).length);
+  const more = useMoreBelow(content);
 
   return (
     <Sidebar
@@ -76,7 +79,7 @@ export function AppSidebar() {
       mobileTitle={t("shell.navigationLabel")}
       mobileDescription={t("shell.mobileNavigationDescription")}
     >
-      <SidebarHeader className="gap-6 px-5 pt-7 pb-0 group-data-[collapsible=icon]:items-center">
+      <SidebarHeader className="gap-6 px-5 pt-7 pb-0 group-data-[collapsible=icon]:items-center [@media(min-width:768px)_and_(max-height:879px)]:gap-3 [@media(min-width:768px)_and_(max-height:879px)]:pt-4">
         <Link
           to="/"
           className="focus-visible:ring-sidebar-ring flex w-fit items-center gap-3 rounded-md outline-hidden focus-visible:ring-2"
@@ -100,8 +103,8 @@ export function AppSidebar() {
         <BusinessUnitSwitcher />
       </SidebarHeader>
       <SidebarContent
-        ref={content}
-        className="scrollbar-none gap-1 overflow-x-hidden pt-5 pb-5"
+        ref={setContent}
+        className="scrollbar-none gap-1 overflow-x-hidden pt-5 [@media(min-width:768px)_and_(max-height:879px)]:pt-3"
         data-testid="sidebar-content"
       >
         {sections.map(({ id, labelKey, items }) => (
@@ -121,8 +124,12 @@ export function AppSidebar() {
           </SidebarGroup>
         ))}
       </SidebarContent>
+      {/* The space under the list. The hidden scrollbar says nothing, so this says that the list goes on. */}
+      <div className="text-sidebar-muted flex h-5 shrink-0 justify-center max-md:invisible" aria-hidden="true">
+        {more ? <ChevronDown size={18} strokeWidth={1.75} data-testid="sidebar-more" /> : null}
+      </div>
       {showSettings ? (
-        <SidebarFooter className="pt-5 pr-0 pb-16 pl-5 max-md:pr-5 max-md:pb-6">
+        <SidebarFooter className="pt-5 pr-0 pb-16 pl-5 max-md:pr-5 max-md:pb-6 [@media(min-width:768px)_and_(400px<=height<=879px)]:pt-2 [@media(min-width:768px)_and_(400px<=height<=879px)]:pb-4 [@media(min-width:768px)_and_(height<400px)]:pt-2 [@media(min-width:768px)_and_(height<400px)]:pb-2">
           <SidebarMenu>
             <NavLink item={SETTINGS_NAV} />
           </SidebarMenu>

@@ -17,6 +17,7 @@ installation, follow [Install Veytor](install.md).
 | `IDENTITY_DIGEST_KEY` | 32 random bytes in standard base64, with padding | [Identity digest key](#identity-digest-key) |
 | `PIPELINE_CURSOR_KEY` | 32 random bytes in base64url, without padding | [Pipeline cursor key](#pipeline-cursor-key) |
 | `OFFER_LINK_KEY` | 32 random bytes in base64url, without padding | [Offer link key](#offer-link-key) |
+| `SCHEDULING_LINK_KEY` | 32 random bytes in base64url, without padding | [Scheduling link key](#scheduling-link-key) |
 | `TALENT_SEARCH_CURSOR_KEY` | 32 random bytes in base64url, without padding | [Talent pool](#talent-pool) |
 
 `PUBLIC_ORIGIN` does not stop the startup when it is unset, but a deployment needs it: set it to
@@ -57,6 +58,33 @@ value.
 
 Rotating this key ends every open offer link and onboarding link. There is no previous-key
 setting: after a rotation, staff send or share each open offer again.
+
+## Scheduling link key
+
+`SCHEDULING_LINK_KEY` derives the links that candidates open to see and, later, book an interview.
+It is required, even if nobody schedules one. It holds 32 random bytes encoded as base64url
+**without padding** (43 characters). Set the same value on every API instance. Generate it as the
+pipeline cursor key above, and keep it in the secret store of the deployment. Do not reuse another
+key's value.
+
+Rotating this key ends every open scheduling link. There is no previous-key setting: after a
+rotation, staff send or share each open link again.
+
+The link is never stored: the database, the logs, and the exports do not hold it. A staff share
+answers it once, and anyone who holds it can use it.
+
+The invitation email is delivered at least once: a send whose result is lost is repeated with the
+same idempotency key, which a provider that honours it uses to drop the second message. At most 5
+attempts are made for each send or resend.
+
+A correction of a candidate's email ends the links sent to the old address. It does not change a
+booked interview's calendar event, so the old address stays an attendee of that event until the
+interview is rescheduled or cancelled.
+
+A booking reads the interviewers' free and busy times once, just before it is stored. An event an
+interviewer adds in their own calendar between that read and the write of the interview to that
+calendar is not seen, and the calendar then holds two events at once. Veytor never books two of its
+own interviews over each other.
 
 ## Required by a feature
 
@@ -169,6 +197,33 @@ the version is a number and the key is 32 bytes in standard base64. It is option
 is stored. From then on, every version that a stored secret uses must stay in the list, or the API
 does not start.
 
+## Calendar providers
+
+Interviewers connect their own Google or Microsoft 365 calendar. The deployment registers one
+OAuth client with each provider it offers. A provider is offered only when both its client ID and
+its client secret are set, and connecting a calendar also needs
+[`SECRETS_ENCRYPTION_KEYS`](#stored-secrets) and `PUBLIC_ORIGIN`.
+
+| Variable | Value |
+| :--- | :--- |
+| `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | The Google OAuth client |
+| `MICROSOFT_OAUTH_CLIENT_ID`, `MICROSOFT_OAUTH_CLIENT_SECRET` | The Microsoft Entra app registration, for work or school accounts |
+
+Register `<PUBLIC_ORIGIN>/v1/calendar/oauth/callback` as the redirect URI of each client.
+
+| Provider | Scopes the client asks for |
+| :--- | :--- |
+| Google | `openid`, `email`, `https://www.googleapis.com/auth/calendar.events`, `https://www.googleapis.com/auth/calendar.freebusy` |
+| Microsoft | `openid`, `email`, `profile`, `offline_access`, `Calendars.ReadWrite` |
+
+Google treats the calendar scopes as sensitive, so a public client may need Google's
+verification. Disconnecting a Google calendar revokes the grant at Google. Microsoft has no
+matching endpoint: a user removes the app's access in their Microsoft account.
+
+`GOOGLE_OAUTH_BASE_URL`, `GOOGLE_CALENDAR_BASE_URL`, `MICROSOFT_LOGIN_BASE_URL` and
+`MICROSOFT_GRAPH_BASE_URL` replace the provider hosts, for tests. Leave them unset. A value must be `https`, or `http` on a loopback address, else the API does not
+start.
+
 ## Identity digest key
 
 `IDENTITY_DIGEST_KEY` is described by ADR 0010 section 2.
@@ -232,7 +287,8 @@ A database restored without its key cannot be started with another one for the r
 ## Upgrading an installation
 
 Before you start a version that requires them, set [`IDENTITY_DIGEST_KEY`](#identity-digest-key),
-[`PIPELINE_CURSOR_KEY`](#pipeline-cursor-key), [`OFFER_LINK_KEY`](#offer-link-key), and
+[`PIPELINE_CURSOR_KEY`](#pipeline-cursor-key), [`OFFER_LINK_KEY`](#offer-link-key),
+[`SCHEDULING_LINK_KEY`](#scheduling-link-key), and
 [`TALENT_SEARCH_CURSOR_KEY`](#talent-pool). An installation that lacks one of them does not start.
 See also the upgrade notes in [database.md](database.md).
 

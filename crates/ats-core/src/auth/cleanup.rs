@@ -23,6 +23,7 @@ pub struct PurgeReport {
     pub portal_links: u64,
     pub portal_sessions: u64,
     pub sso_flows: u64,
+    pub calendar_requests: u64,
     pub submissions: u64,
     pub identity: crate::identity::cleanup::PurgeReport,
 }
@@ -71,6 +72,10 @@ pub async fn purge_expired(pool: &PgPool, now: Timestamp) -> Result<PurgeReport,
         crate::portal::sessions::purge_expired(pool, now).await,
     );
     let sso_flows = logged("sso_sign_in_flows", purge_sso_flows(pool, now).await);
+    let calendar_requests = logged(
+        "calendar_oauth_requests",
+        purge_calendar_requests(pool, now).await,
+    );
     let submissions = crate::fast_apply::purge::expired(pool, now).await;
     let identity = logged(
         "identity_rows",
@@ -86,6 +91,7 @@ pub async fn purge_expired(pool: &PgPool, now: Timestamp) -> Result<PurgeReport,
         &portal_links,
         &portal_sessions,
         &sso_flows,
+        &calendar_requests,
     ]
     .iter()
     .any(|purge| purge.is_err())
@@ -99,6 +105,7 @@ pub async fn purge_expired(pool: &PgPool, now: Timestamp) -> Result<PurgeReport,
             portal_links: portal_links?,
             portal_sessions: portal_sessions?,
             sso_flows: sso_flows?,
+            calendar_requests: calendar_requests?,
             submissions: submissions?,
             identity: identity?,
         })
@@ -113,6 +120,20 @@ pub async fn purge_expired(pool: &PgPool, now: Timestamp) -> Result<PurgeReport,
 /// Logs the failure of one purge. The submission purge logs its own, with the organization.
 fn logged<T>(purge: &'static str, result: Result<T, DbError>) -> Result<T, DbError> {
     result.inspect_err(|error| purge_failed(purge, None, None, error))
+}
+
+async fn purge_calendar_requests(pool: &PgPool, now: Timestamp) -> Result<u64, DbError> {
+    let mut tx = SystemTx::begin(pool).await?;
+    let deleted = sqlx::query(
+        "DELETE FROM calendar_oauth_requests
+         WHERE expires_at <= to_timestamp($1::float8 / 1000000)",
+    )
+    .bind(micros(now))
+    .execute(tx.conn())
+    .await?
+    .rows_affected();
+    tx.commit().await?;
+    Ok(deleted)
 }
 
 async fn purge_sso_flows(pool: &PgPool, now: Timestamp) -> Result<u64, DbError> {

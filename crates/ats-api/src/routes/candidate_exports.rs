@@ -47,7 +47,9 @@ use crate::routes::auth::trace_id;
 use crate::routes::portal::PortalController;
 use crate::routes::screening_questions::ScreeningQuestionBody;
 use crate::routes::team::path_id;
-use crate::talent_pool_contract::DesiredPay;
+use uuid::Uuid;
+
+use crate::talent_pool_contract::{DesiredPay, RediscoverySuggestionStatus};
 
 /// The schema of the document assembled by the registered candidate data providers.
 #[derive(ToSchema)]
@@ -80,11 +82,23 @@ pub struct CandidateExport {
     pub fit_explanations: Vec<ExportFitExplanation>,
     pub talent_pool: ExportTalentPool,
     pub application_submissions: Vec<ExportSubmission>,
+    /// The rows of uploaded files, still kept, that name the candidate.
+    pub import_rows: Vec<ExportImportRow>,
     /// The scheduling links sent to the candidate, with their interviews.
     pub interviews: Vec<ExportInterviewLink>,
     /// `complete`, or `partial` when `omitted` or `offers_status` says that something was left out.
     pub status: String,
     pub omitted: Vec<ExportOmission>,
+}
+
+/// One row of an import that has not yet deleted its file content.
+#[derive(ToSchema)]
+pub struct ExportImportRow {
+    #[schema(value_type = String, format = "uuid")]
+    pub import_id: uuid::Uuid,
+    pub line: u64,
+    /// The mapped values. A tax ID is shown by its kind only.
+    pub values: Value,
 }
 
 /// One scheduling link and the interviews booked through it.
@@ -144,6 +158,27 @@ pub struct ExportTalentPool {
     #[schema(required = true)]
     pub desired_pay: Option<DesiredPay>,
     pub desired_contract_types: Vec<String>,
+    /// The jobs that rediscovery suggested the candidate for.
+    pub rediscovery_suggestions: Vec<ExportRediscoverySuggestion>,
+}
+
+#[derive(ToSchema)]
+pub struct ExportRediscoverySuggestion {
+    #[schema(value_type = String, format = "uuid")]
+    pub job_id: Uuid,
+    /// Null in the candidate's own export unless the job is open.
+    #[schema(required = true)]
+    pub job_title: Option<String>,
+    pub status: RediscoverySuggestionStatus,
+    pub rank: u32,
+    #[schema(format = "date-time")]
+    pub created_at: String,
+    #[schema(required = true, format = "date-time")]
+    pub decided_at: Option<String>,
+    /// Why the candidate was suggested, with no recruiter text and no distance. Null once the
+    /// consent it was made under ended.
+    #[schema(required = true)]
+    pub justification: Option<Value>,
 }
 
 #[derive(ToSchema)]

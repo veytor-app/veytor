@@ -5,9 +5,9 @@
 
 use std::collections::HashMap;
 
-use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::Offset;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::ids::UserId;
 use crate::scheduling::Interval;
@@ -17,6 +17,34 @@ const SECOND: i128 = 1_000_000_000;
 const MINUTE: i128 = 60 * SECOND;
 /// A slot starts on a multiple of this many nanoseconds of UTC.
 const GRID: i128 = 15 * MINUTE;
+
+/// The longest window that is asked for at once: the 14 days of spec §7.3 as elapsed time.
+pub const MAX_WINDOW_HOURS: i64 = 14 * 24;
+
+/// The window is empty, too long, or outside the years a calendar can name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the window must end after it starts, and span at most 336 hours")]
+pub struct WindowInvalid;
+
+impl WindowInvalid {
+    /// The stable code of this failure.
+    pub fn code(self) -> &'static str {
+        "scheduling.window_invalid"
+    }
+}
+
+/// The check of every window that comes from a request, before any provider call and before
+/// [`solve`], whose cost grows with the window and which has no limit of its own.
+pub fn check_window(from: Timestamp, to: Timestamp) -> Result<(), WindowInvalid> {
+    let longest = SignedDuration::from_hours(MAX_WINDOW_HOURS);
+    // 9000-01-01T00:00:00Z: nothing a calculation adds to the window overflows below it.
+    const LAST_SECOND: i64 = 221_845_392_000;
+    let valid = from >= Timestamp::UNIX_EPOCH
+        && to.as_second() < LAST_SECOND
+        && from < to
+        && to.duration_since(from) <= longest;
+    valid.then_some(()).ok_or(WindowInvalid)
+}
 
 /// Wall-clock working time within one day, `[start, end)` in minutes after midnight.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

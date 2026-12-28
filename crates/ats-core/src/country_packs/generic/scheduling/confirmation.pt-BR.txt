@@ -1,0 +1,10 @@
+Sua entrevista para {job_title} em {organization_name} está marcada
+---
+Olá,
+
+Sua entrevista com {organization_name} para a vaga de {job_title} está marcada.
+
+Entrevista: {interview_title}
+Quando: {start_local}
+Quem entrevista: {interviewer_name}
+Link do vídeo: {video_link}

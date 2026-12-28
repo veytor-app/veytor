@@ -58,6 +58,86 @@
         ],
         "type": "object"
       },
+      "AddPlan": {
+        "description": "What an add would do now. The add is bound to it by `plan_token`.",
+        "properties": {
+          "automations": {
+            "items": {
+              "$ref": "#/components/schemas/AddPlanAutomation"
+            },
+            "type": "array"
+          },
+          "plan_token": {
+            "type": "string"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/AddPlanStage",
+            "description": "The first active stage."
+          }
+        },
+        "required": [
+          "stage",
+          "automations",
+          "plan_token"
+        ],
+        "type": "object"
+      },
+      "AddPlanAutomation": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PipelineAutomationType"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/AddPlanOutcome"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "AddPlanOutcome": {
+        "enum": [
+          "runs",
+          "unavailable_no_email"
+        ],
+        "type": "string"
+      },
+      "AddPlanStage": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "AddRediscoverySuggestion": {
+        "additionalProperties": false,
+        "properties": {
+          "plan_token": {
+            "description": "The `plan_token` of the plan the user confirmed.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan_token"
+        ],
+        "type": "object"
+      },
       "AiAuditChainVerification": {
         "description": "The outcome of a chain verification.",
         "properties": {
@@ -211,7 +291,7 @@
             "type": "string"
           },
           "usage_record_id": {
-            "description": "The LLM gateway usage record of the call. Null on a score computed from stored embeddings\nand on a `talent.search` entry.",
+            "description": "The LLM gateway usage record of the call. Null on a score computed from stored embeddings\nand on a `talent.search` or `talent.rediscovery` entry.",
             "format": "uuid",
             "type": [
               "string",
@@ -1524,6 +1604,77 @@
         ],
         "type": "object"
       },
+      "AvailabilityMember": {
+        "properties": {
+          "eligibility": {
+            "$ref": "#/components/schemas/PreviewEligibility"
+          },
+          "slot_count": {
+            "description": "How many of the slot starts this member is free for.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "user": {
+            "$ref": "#/components/schemas/PoolMemberUser"
+          }
+        },
+        "required": [
+          "user",
+          "eligibility",
+          "slot_count"
+        ],
+        "type": "object"
+      },
+      "AvailabilitySlot": {
+        "properties": {
+          "starts_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "user_ids": {
+            "description": "The members who are free, in rotation order.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "starts_at",
+          "user_ids"
+        ],
+        "type": "object"
+      },
+      "BookSchedulingSlot": {
+        "additionalProperties": false,
+        "properties": {
+          "reminder_channel": {
+            "$ref": "#/components/schemas/SchedulingReminderChannel"
+          },
+          "reminder_offer": {
+            "description": "As received with the channel. Required for `whatsapp` and `sms`: a missing one is `422`\nand one that no longer matches is `409 reminder-destination-changed`. For `email` and\n`none`, a value other than `null` is `422`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "starts_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "time_zone": {
+            "description": "An IANA time zone name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "starts_at",
+          "time_zone",
+          "reminder_channel"
+        ],
+        "type": "object"
+      },
       "BrandingConfigBody": {
         "additionalProperties": false,
         "description": "A business unit's branding. Every member is optional; unknown members are rejected.",
@@ -2322,6 +2473,13 @@
             "format": "date-time",
             "type": "string"
           },
+          "import_rows": {
+            "description": "The rows of uploaded files, still kept, that name the candidate.",
+            "items": {
+              "$ref": "#/components/schemas/ExportImportRow"
+            },
+            "type": "array"
+          },
           "inbound_email_receipts": {
             "items": {
               "$ref": "#/components/schemas/ExportInboundEmail"
@@ -2410,6 +2568,7 @@
           "fit_explanations",
           "talent_pool",
           "application_submissions",
+          "import_rows",
           "interviews",
           "status",
           "omitted"
@@ -3326,6 +3485,20 @@
         ],
         "type": "object"
       },
+      "ChangeSchedulingBooking": {
+        "additionalProperties": false,
+        "description": "The body of a reschedule and of a cancel.",
+        "properties": {
+          "booking_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "booking_id"
+        ],
+        "type": "object"
+      },
       "Check": {
         "description": "One readiness check result. It never carries the failure's cause.",
         "properties": {
@@ -3496,6 +3669,26 @@
         ],
         "type": "object"
       },
+      "CommitImport": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmation_version": {
+            "description": "The version of the confirmation text the person checked (§7.6). Now `1`.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "expected_preview_revision": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_preview_revision",
+          "confirmation_version"
+        ],
+        "type": "object"
+      },
       "ComplianceAiAuditEntry": {
         "properties": {
           "business_unit_id": {
@@ -3574,7 +3767,7 @@
             "description": "The ranking settings of a talent pool entry."
           },
           "usage_record_id": {
-            "description": "Null on a score computed from stored embeddings and on a `talent.search` entry.",
+            "description": "Null on a score computed from stored embeddings and on a `talent.search` or\n`talent.rediscovery` entry.",
             "format": "uuid",
             "type": [
               "string",
@@ -6208,6 +6401,29 @@
         ],
         "type": "object"
       },
+      "ExportImportRow": {
+        "description": "One row of an import that has not yet deleted its file content.",
+        "properties": {
+          "import_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "line": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "values": {
+            "description": "The mapped values. A tax ID is shown by its kind only."
+          }
+        },
+        "required": [
+          "import_id",
+          "line",
+          "values"
+        ],
+        "type": "object"
+      },
       "ExportInboundEmail": {
         "description": "One mailed-in message stored for the candidate.",
         "properties": {
@@ -6529,6 +6745,53 @@
           "from",
           "to",
           "business_unit_id"
+        ],
+        "type": "object"
+      },
+      "ExportRediscoverySuggestion": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decided_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "job_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "job_title": {
+            "description": "Null in the candidate's own export unless the job is open.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "justification": {
+            "description": "Why the candidate was suggested, with no recruiter text and no distance. Null once the\nconsent it was made under ended."
+          },
+          "rank": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RediscoverySuggestionStatus"
+          }
+        },
+        "required": [
+          "job_id",
+          "job_title",
+          "status",
+          "rank",
+          "created_at",
+          "decided_at",
+          "justification"
         ],
         "type": "object"
       },
@@ -6901,12 +7164,20 @@
           "in_talent_pool": {
             "description": "Both consents that the pool needs are active.",
             "type": "boolean"
+          },
+          "rediscovery_suggestions": {
+            "description": "The jobs that rediscovery suggested the candidate for.",
+            "items": {
+              "$ref": "#/components/schemas/ExportRediscoverySuggestion"
+            },
+            "type": "array"
           }
         },
         "required": [
           "in_talent_pool",
           "desired_pay",
-          "desired_contract_types"
+          "desired_contract_types",
+          "rediscovery_suggestions"
         ],
         "type": "object"
       },
@@ -7691,6 +7962,1081 @@
         ],
         "type": "object"
       },
+      "ImportAvailableAction": {
+        "enum": [
+          "edit_mapping",
+          "download_errors",
+          "cancel",
+          "commit",
+          "stop"
+        ],
+        "type": "string"
+      },
+      "ImportBatch": {
+        "properties": {
+          "available_actions": {
+            "items": {
+              "$ref": "#/components/schemas/ImportAvailableAction"
+            },
+            "type": "array"
+          },
+          "columns": {
+            "description": "`null` before inspection and after the file content is deleted.",
+            "items": {
+              "$ref": "#/components/schemas/ImportColumn"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "committed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "committed_by": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confirmation_version": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "delimiter": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ImportDelimiter"
+              }
+            ]
+          },
+          "encoding": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ImportEncoding"
+              }
+            ]
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "failure_code": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ImportFailureCode"
+              }
+            ]
+          },
+          "finished_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "format": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ImportFormat"
+              }
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "mapping": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ImportMapping"
+              }
+            ]
+          },
+          "mapping_revision": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "preview_revision": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "processed_rows": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "purged_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "row_count": {
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "size_bytes": {
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/ImportStatus"
+          },
+          "suggested_mapping": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ImportFields"
+              }
+            ]
+          },
+          "summary": {
+            "$ref": "#/components/schemas/ImportSummary"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "format",
+          "encoding",
+          "delimiter",
+          "size_bytes",
+          "row_count",
+          "processed_rows",
+          "columns",
+          "suggested_mapping",
+          "mapping",
+          "mapping_revision",
+          "preview_revision",
+          "summary",
+          "failure_code",
+          "created_by",
+          "committed_by",
+          "confirmation_version",
+          "created_at",
+          "committed_at",
+          "finished_at",
+          "expires_at",
+          "purged_at",
+          "available_actions"
+        ],
+        "type": "object"
+      },
+      "ImportBatchPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ImportBatch"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
+      "ImportColumn": {
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "samples": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 5,
+            "type": "array"
+          }
+        },
+        "required": [
+          "label",
+          "samples"
+        ],
+        "type": "object"
+      },
+      "ImportColumnValue": {
+        "properties": {
+          "first_line": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rows": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "value": {
+            "type": "string"
+          },
+          "within_value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "rows",
+          "first_line"
+        ],
+        "type": "object"
+      },
+      "ImportColumnValues": {
+        "properties": {
+          "items": {
+            "description": "Distinct trimmed values, most frequent first.",
+            "items": {
+              "$ref": "#/components/schemas/ImportColumnValue"
+            },
+            "maxItems": 500,
+            "type": "array"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "ImportCommitCode": {
+        "description": "The codes in the `errors` of a `422 validation-failed` commit (§7.6).",
+        "enum": [
+          "import.confirmation_required",
+          "import.nothing_to_commit"
+        ],
+        "type": "string"
+      },
+      "ImportCommitSummary": {
+        "properties": {
+          "applications": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "created": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "error": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "keys_added": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "merged": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "skipped": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "created",
+          "merged",
+          "skipped",
+          "error",
+          "applications",
+          "keys_added"
+        ],
+        "type": "object"
+      },
+      "ImportCommittedAction": {
+        "enum": [
+          "created",
+          "merged",
+          "skipped",
+          "error"
+        ],
+        "type": "string"
+      },
+      "ImportDateFormat": {
+        "enum": [
+          "YYYY-MM-DD",
+          "DD/MM/YYYY",
+          "MM/DD/YYYY"
+        ],
+        "type": "string"
+      },
+      "ImportDefaults": {
+        "additionalProperties": false,
+        "properties": {
+          "country_code": {
+            "type": "string"
+          },
+          "date_format": {
+            "$ref": "#/components/schemas/ImportDateFormat"
+          },
+          "locale": {
+            "description": "`en-US` or `pt-BR`.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ImportDelimiter": {
+        "enum": [
+          ",",
+          ";",
+          "\t",
+          "|"
+        ],
+        "type": "string"
+      },
+      "ImportEncoding": {
+        "enum": [
+          "utf-8",
+          "windows-1252"
+        ],
+        "type": "string"
+      },
+      "ImportFailureCode": {
+        "description": "Why a batch is `failed` (§5.1).",
+        "enum": [
+          "file.unreadable",
+          "file.not_an_array",
+          "file.duplicate_member",
+          "file.json_member_limit",
+          "file.no_header",
+          "file.too_many_rows",
+          "file.too_many_columns",
+          "file.cell_too_long",
+          "file.nested_too_deep",
+          "permission_revoked",
+          "job_failed"
+        ],
+        "type": "string"
+      },
+      "ImportFields": {
+        "additionalProperties": false,
+        "description": "Target to column index.",
+        "properties": {
+          "country_code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "email": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "first_name": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "full_name": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "job": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "last_activity_on": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "last_name": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "linkedin_url": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "locale": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "phone": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "stage": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tax_id": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "ImportFormat": {
+        "enum": [
+          "csv",
+          "json"
+        ],
+        "type": "string"
+      },
+      "ImportKey": {
+        "enum": [
+          "email",
+          "phone",
+          "tax_id",
+          "linkedin_url"
+        ],
+        "type": "string"
+      },
+      "ImportKeyConflict": {
+        "properties": {
+          "candidate_id": {
+            "description": "The candidate that holds the key. Exactly one of this and `holder_line` is set.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "holder_line": {
+            "description": "The earlier line of the file that holds the key",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "key": {
+            "$ref": "#/components/schemas/ImportKey"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "type": "object"
+      },
+      "ImportMapping": {
+        "additionalProperties": false,
+        "properties": {
+          "defaults": {
+            "$ref": "#/components/schemas/ImportDefaults"
+          },
+          "delimiter": {
+            "$ref": "#/components/schemas/ImportDelimiter"
+          },
+          "encoding": {
+            "$ref": "#/components/schemas/ImportEncoding"
+          },
+          "fields": {
+            "$ref": "#/components/schemas/ImportFields"
+          },
+          "format": {
+            "$ref": "#/components/schemas/ImportFormat"
+          },
+          "values": {
+            "$ref": "#/components/schemas/ImportValueMappings"
+          }
+        },
+        "required": [
+          "fields"
+        ],
+        "type": "object"
+      },
+      "ImportMappingCode": {
+        "description": "The codes in the `errors` of a `422 validation-failed` mapping (§6.2).",
+        "enum": [
+          "mapping.identity_key_required",
+          "mapping.name_required",
+          "mapping.name_conflict",
+          "mapping.stage_without_job",
+          "mapping.tax_id_unsupported",
+          "mapping.unknown_job",
+          "mapping.unknown_stage",
+          "mapping.stage_not_active",
+          "mapping.column_reused",
+          "mapping.unknown_column"
+        ],
+        "type": "string"
+      },
+      "ImportNoticeCounts": {
+        "properties": {
+          "email": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "phone": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "undelivered": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "email",
+          "phone",
+          "undelivered"
+        ],
+        "type": "object"
+      },
+      "ImportPreviewSummary": {
+        "properties": {
+          "applications_to_create": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "by_error_code": {
+            "additionalProperties": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "description": "Count by error code.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "by_skip_reason": {
+            "additionalProperties": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "description": "Count by skip reason.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "by_warning_code": {
+            "additionalProperties": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "description": "Count by warning code.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "candidates_to_create": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "create": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "error": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "key_change_notices": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "keys_to_add": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "merge": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "notices": {
+            "$ref": "#/components/schemas/ImportNoticeCounts"
+          },
+          "rows": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "skip": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "with_warnings": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rows",
+          "create",
+          "merge",
+          "skip",
+          "error",
+          "with_warnings",
+          "candidates_to_create",
+          "applications_to_create",
+          "keys_to_add",
+          "notices",
+          "key_change_notices",
+          "by_skip_reason",
+          "by_error_code",
+          "by_warning_code"
+        ],
+        "type": "object"
+      },
+      "ImportRow": {
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/ImportRowAction"
+          },
+          "application_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "candidate_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "changed_since_preview": {
+            "type": "boolean"
+          },
+          "committed_action": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ImportCommittedAction"
+              }
+            ]
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ImportRowError"
+            },
+            "type": "array"
+          },
+          "line": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "matched_on": {
+            "items": {
+              "$ref": "#/components/schemas/ImportKey"
+            },
+            "type": "array"
+          },
+          "skip_reason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ImportSkipReason"
+              }
+            ]
+          },
+          "values": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ImportRowValues",
+                "description": "`null` after the file content is deleted."
+              }
+            ]
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/ImportRowWarning"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "line",
+          "action",
+          "skip_reason",
+          "errors",
+          "warnings",
+          "matched_on",
+          "values",
+          "candidate_id",
+          "application_id",
+          "committed_action",
+          "changed_since_preview"
+        ],
+        "type": "object"
+      },
+      "ImportRowAction": {
+        "enum": [
+          "create",
+          "merge",
+          "skip",
+          "error"
+        ],
+        "type": "string"
+      },
+      "ImportRowError": {
+        "properties": {
+          "candidate_id": {
+            "description": "The holder of `candidate.phone_match_unconfirmed`. At most one of this and\n`holder_line` is set.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "code": {
+            "$ref": "#/components/schemas/ImportRowErrorCode"
+          },
+          "conflicts": {
+            "items": {
+              "$ref": "#/components/schemas/ImportKeyConflict"
+            },
+            "type": "array"
+          },
+          "field": {
+            "$ref": "#/components/schemas/ImportTarget"
+          },
+          "holder_line": {
+            "description": "The earlier line of the file that holds the key",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      },
+      "ImportRowErrorCode": {
+        "enum": [
+          "row.cell_count",
+          "row.preview_changed",
+          "value.array_not_supported",
+          "candidate.identity_required",
+          "candidate.key_held",
+          "candidate.phone_match_unconfirmed",
+          "email.invalid",
+          "full_name.invalid_length",
+          "full_name.control_characters",
+          "phone.invalid_format",
+          "linkedin_url.invalid",
+          "country_code.unknown",
+          "locale.unsupported",
+          "tax_id.unsupported_kind",
+          "tax_id.invalid_format",
+          "tax_id.invalid_checksum",
+          "tax_id.invalid_value",
+          "last_activity_on.invalid",
+          "last_activity_on.in_future",
+          "last_activity_on.past_retention",
+          "job.unmapped_value",
+          "job.not_open",
+          "stage.unmapped_value",
+          "stage.archived",
+          "stage.not_active"
+        ],
+        "type": "string"
+      },
+      "ImportRowPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ImportRow"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
+      "ImportRowValues": {
+        "description": "A row's mapped values. A tax ID is shown as present or not, never its value or digest.",
+        "properties": {
+          "country_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "full_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "job_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_activity_on": {
+            "format": "date",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "linkedin_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stage_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tax_id_present": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "full_name",
+          "email",
+          "phone",
+          "linkedin_url",
+          "country_code",
+          "locale",
+          "last_activity_on",
+          "job_id",
+          "stage_id",
+          "tax_id_present"
+        ],
+        "type": "object"
+      },
+      "ImportRowWarning": {
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ImportRowWarningCode"
+          },
+          "field": {
+            "$ref": "#/components/schemas/ImportTarget"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      },
+      "ImportRowWarningCode": {
+        "enum": [
+          "full_name_differs",
+          "email_differs",
+          "phone_differs",
+          "tax_id_differs",
+          "linkedin_url_differs",
+          "country_code_differs",
+          "locale_differs",
+          "stage_differs"
+        ],
+        "type": "string"
+      },
+      "ImportSkipReason": {
+        "enum": [
+          "already_imported",
+          "no_change"
+        ],
+        "type": "string"
+      },
+      "ImportStatus": {
+        "enum": [
+          "inspecting",
+          "needs_mapping",
+          "validating",
+          "previewed",
+          "committing",
+          "completed",
+          "cancelled",
+          "failed",
+          "expired"
+        ],
+        "type": "string"
+      },
+      "ImportSummary": {
+        "properties": {
+          "commit": {
+            "$ref": "#/components/schemas/ImportCommitSummary"
+          },
+          "preview": {
+            "$ref": "#/components/schemas/ImportPreviewSummary"
+          }
+        },
+        "type": "object"
+      },
+      "ImportTarget": {
+        "enum": [
+          "full_name",
+          "first_name",
+          "last_name",
+          "email",
+          "phone",
+          "country_code",
+          "locale",
+          "tax_id",
+          "linkedin_url",
+          "last_activity_on",
+          "job",
+          "stage"
+        ],
+        "type": "string"
+      },
+      "ImportUpload": {
+        "properties": {
+          "file": {
+            "description": "A CSV or JSON file of at most 25 MiB. Its name is discarded.",
+            "format": "binary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "ImportValueMappings": {
+        "additionalProperties": false,
+        "properties": {
+          "job": {
+            "additionalProperties": {
+              "format": "uuid",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "File value to job ID; `null` imports the candidate without an application.",
+            "type": "object"
+          },
+          "stage": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "propertyNames": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "description": "Job ID to file value to stage ID.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
       "InboundEmailResult": {
         "properties": {
           "candidate_id": {
@@ -7967,6 +9313,28 @@
           "created_by",
           "created_at",
           "updated_at"
+        ],
+        "type": "object"
+      },
+      "InterviewerPoolAvailability": {
+        "properties": {
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/AvailabilityMember"
+            },
+            "type": "array"
+          },
+          "slots": {
+            "description": "By start. Busy times and event titles are never part of the answer.",
+            "items": {
+              "$ref": "#/components/schemas/AvailabilitySlot"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "members",
+          "slots"
         ],
         "type": "object"
       },
@@ -8525,6 +9893,34 @@
           "pending_count",
           "next_cursor",
           "not_scored_next_cursor"
+        ],
+        "type": "object"
+      },
+      "JobRediscovery": {
+        "properties": {
+          "items": {
+            "description": "The listed suggestions, ranked `1…n` with no gap. Their number is the only count there is.",
+            "items": {
+              "$ref": "#/components/schemas/RediscoverySuggestion"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "run": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TalentRediscoveryRun",
+                "description": "The job's latest run. Null when the job never had one."
+              }
+            ]
+          }
+        },
+        "required": [
+          "run",
+          "items"
         ],
         "type": "object"
       },
@@ -12824,6 +14220,18 @@
         ],
         "type": "string"
       },
+      "PreviewEligibility": {
+        "description": "Whether a member can be booked now. `provider_unavailable` is a member whose calendar\nprovider did not answer.",
+        "enum": [
+          "eligible",
+          "not_connected",
+          "needs_reconnect",
+          "no_preferences",
+          "no_access",
+          "provider_unavailable"
+        ],
+        "type": "string"
+      },
       "PrincipalKind": {
         "description": "Who created a job.",
         "enum": [
@@ -13003,6 +14411,11 @@
               "$ref": "#/components/schemas/FieldError"
             },
             "type": "array"
+          },
+          "import_id": {
+            "description": "The batch of the unit that is committing. Only on `import-in-progress`.",
+            "format": "uuid",
+            "type": "string"
           },
           "instance": {
             "description": "The request path.",
@@ -13498,6 +14911,24 @@
         ],
         "type": "string"
       },
+      "PutImportMapping": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_mapping_revision": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "mapping": {
+            "$ref": "#/components/schemas/ImportMapping"
+          }
+        },
+        "required": [
+          "expected_mapping_revision",
+          "mapping"
+        ],
+        "type": "object"
+      },
       "PutLlmCredentials": {
         "additionalProperties": false,
         "description": "A complete LLM provider configuration.",
@@ -13848,6 +15279,62 @@
         ],
         "type": "object"
       },
+      "RediscoveryAddConflict": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProblemDetails"
+          },
+          {
+            "properties": {
+              "add_plan": {
+                "$ref": "#/components/schemas/AddPlan",
+                "description": "The current plan, present for add-plan-changed."
+              },
+              "application_id": {
+                "description": "The existing application ID, present for application-exists.",
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        ],
+        "description": "An add can return a changed plan, a duplicate application, or another conflict."
+      },
+      "RediscoveryCompensationBody": {
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "max_cents": {
+            "description": "Minor units of `currency`.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "period": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "max_cents",
+          "currency",
+          "period"
+        ],
+        "type": "object"
+      },
+      "RediscoveryExperienceBody": {
+        "properties": {
+          "min_years": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "min_years"
+        ],
+        "type": "object"
+      },
       "RediscoveryFailureCode": {
         "enum": [
           "job_not_open",
@@ -13855,6 +15342,50 @@
           "provider_error"
         ],
         "type": "string"
+      },
+      "RediscoveryFilterBody": {
+        "description": "A rediscovery run's filter, as it was stored and hashed: an absent member did not filter.",
+        "properties": {
+          "compensation": {
+            "$ref": "#/components/schemas/RediscoveryCompensationBody"
+          },
+          "contract_types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "experience": {
+            "$ref": "#/components/schemas/RediscoveryExperienceBody"
+          },
+          "location": {
+            "$ref": "#/components/schemas/RediscoveryLocationBody"
+          }
+        },
+        "required": [
+          "contract_types"
+        ],
+        "type": "object"
+      },
+      "RediscoveryLocationBody": {
+        "properties": {
+          "country_code": {
+            "type": "string"
+          },
+          "postal_code": {
+            "type": "string"
+          },
+          "radius": {
+            "description": "In the unit's distance unit; only with a postal code.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "country_code"
+        ],
+        "type": "object"
       },
       "RediscoveryRunStatus": {
         "enum": [
@@ -15191,6 +16722,88 @@
         ],
         "type": "object"
       },
+      "SchedulingBooking": {
+        "properties": {
+          "ends_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "The revision of the booking: a reschedule or a cancel names it.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "interviewer_display_name": {
+            "type": "string"
+          },
+          "reminder_channel": {
+            "$ref": "#/components/schemas/SchedulingReminderChannel"
+          },
+          "starts_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "time_zone": {
+            "description": "The IANA time zone the candidate chose.",
+            "type": "string"
+          },
+          "video_url": {
+            "description": "Null until the calendar event holds a meeting link.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "starts_at",
+          "ends_at",
+          "interviewer_display_name",
+          "time_zone",
+          "video_url",
+          "reminder_channel"
+        ],
+        "type": "object"
+      },
+      "SchedulingConflict": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProblemDetails"
+          },
+          {
+            "properties": {
+              "scheduling": {
+                "$ref": "#/components/schemas/SchedulingState",
+                "description": "The current state. Always present on `booking-changed` and\n`reminder-destination-changed`, and absent, not `null`, on every other `409`."
+              }
+            },
+            "type": "object"
+          }
+        ],
+        "description": "The `409` of a booking, a reschedule and a cancel."
+      },
+      "SchedulingInterview": {
+        "properties": {
+          "duration_minutes": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "title": {
+            "description": "Null once the candidate's data is erased.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "title",
+          "duration_minutes"
+        ],
+        "type": "object"
+      },
       "SchedulingInterviewer": {
         "properties": {
           "display_name": {
@@ -15428,6 +17041,17 @@
         ],
         "type": "string"
       },
+      "SchedulingNotice": {
+        "properties": {
+          "privacy_portal_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "privacy_portal_url"
+        ],
+        "type": "object"
+      },
       "SchedulingPoolName": {
         "description": "An interviewer pool or an interviewer, as a link or an interview names them.",
         "properties": {
@@ -15488,6 +17112,160 @@
           "updated_at"
         ],
         "type": "object"
+      },
+      "SchedulingReminderChannel": {
+        "enum": [
+          "email",
+          "whatsapp",
+          "sms",
+          "none"
+        ],
+        "type": "string"
+      },
+      "SchedulingReminderOption": {
+        "description": "A reminder channel the candidate may choose. The last three members are null for `email` and\n`none`.",
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/SchedulingReminderChannel"
+          },
+          "consent_text": {
+            "description": "The consent sentence in the state's locale, shown as received.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "destination_hint": {
+            "description": "The candidate's number, masked to its last two digits.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reminder_offer": {
+            "description": "Opaque. Sent back with the booking.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "channel",
+          "destination_hint",
+          "reminder_offer",
+          "consent_text"
+        ],
+        "type": "object"
+      },
+      "SchedulingSlot": {
+        "properties": {
+          "starts_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "starts_at"
+        ],
+        "type": "object"
+      },
+      "SchedulingSlots": {
+        "properties": {
+          "duration_minutes": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "server_now": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/SchedulingSlot"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "duration_minutes",
+          "slots",
+          "server_now"
+        ],
+        "type": "object"
+      },
+      "SchedulingState": {
+        "description": "What the candidate's booking page reads.",
+        "properties": {
+          "booking": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SchedulingBooking"
+              }
+            ]
+          },
+          "horizon_end": {
+            "description": "The server's time at the answer plus the link's horizon, so it moves with each answer.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "interview": {
+            "$ref": "#/components/schemas/SchedulingInterview"
+          },
+          "job_title": {
+            "type": "string"
+          },
+          "locale": {
+            "description": "The language of the page.",
+            "type": "string"
+          },
+          "notice": {
+            "$ref": "#/components/schemas/SchedulingNotice"
+          },
+          "organization_name": {
+            "type": "string"
+          },
+          "reminder_channels": {
+            "items": {
+              "$ref": "#/components/schemas/SchedulingReminderOption"
+            },
+            "type": "array"
+          },
+          "reschedules_left": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SchedulingStateStatus"
+          }
+        },
+        "required": [
+          "organization_name",
+          "job_title",
+          "locale",
+          "status",
+          "interview",
+          "horizon_end",
+          "reminder_channels",
+          "booking",
+          "reschedules_left",
+          "notice"
+        ],
+        "type": "object"
+      },
+      "SchedulingStateStatus": {
+        "description": "The status of a link. `cancelled` appears only in the answer to the page's own cancel: every\nlater request on that link, and every other link state, answers `401`.",
+        "enum": [
+          "open",
+          "booked",
+          "cancelled"
+        ],
+        "type": "string"
       },
       "ScorecardAttribute": {
         "description": "One attribute of a scorecard template.",
@@ -17727,10 +19505,14 @@
         "type": "object"
       },
       "TalentSearchWeightsBody": {
-        "description": "The talent pool's ranking settings. Constants, so they link no entry to one search.",
+        "description": "The talent pool's ranking settings. `kind` and `rrf_k` are constants; `filter` is data of the\njob, the same on every entry of one rediscovery run.",
         "properties": {
+          "filter": {
+            "$ref": "#/components/schemas/RediscoveryFilterBody",
+            "description": "The filter a rediscovery run derived from its job. Absent on every other entry."
+          },
           "kind": {
-            "description": "`structured` or `natural`. Absent on a profile embedding's entry.",
+            "description": "`structured`, `natural` or `rediscovery`. Absent on a profile embedding's entry.",
             "type": "string"
           },
           "rrf_k": {
@@ -21276,11 +23058,10 @@
     },
     "/v1/business-units/{business_unit_id}/applications/{application_id}/interviews": {
       "get": {
-        "description": "Scheduling contract preview. Needs `scheduling.read`.",
+        "description": "Requires `scheduling.read`.",
         "operationId": "listApplicationInterviews",
         "parameters": [
           {
-            "description": "The business unit's ID.",
             "in": "path",
             "name": "business_unit_id",
             "required": true,
@@ -21290,7 +23071,6 @@
             }
           },
           {
-            "description": "The application's ID.",
             "in": "path",
             "name": "application_id",
             "required": true,
@@ -21352,10 +23132,10 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "The interviews of an application, newest first.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage": {
@@ -21853,11 +23633,10 @@
     },
     "/v1/business-units/{business_unit_id}/applications/{application_id}/scheduling-links": {
       "get": {
-        "description": "Scheduling contract preview. Needs `scheduling.read`.",
+        "description": "Requires `scheduling.read`.",
         "operationId": "listSchedulingLinks",
         "parameters": [
           {
-            "description": "The business unit's ID.",
             "in": "path",
             "name": "business_unit_id",
             "required": true,
@@ -21867,7 +23646,6 @@
             }
           },
           {
-            "description": "The application's ID.",
             "in": "path",
             "name": "application_id",
             "required": true,
@@ -21929,17 +23707,16 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "The scheduling links of an application, newest first, with their interviews.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       },
       "post": {
-        "description": "Scheduling contract preview. Needs `scheduling.manage`. A candidate without an email or a phone is never a reason to refuse.",
+        "description": "Requires `scheduling.manage`. A candidate without an email or a phone is never a reason to\nrefuse.",
         "operationId": "createSchedulingLink",
         "parameters": [
           {
-            "description": "The business unit's ID.",
             "in": "path",
             "name": "business_unit_id",
             "required": true,
@@ -21949,7 +23726,6 @@
             }
           },
           {
-            "description": "The application's ID.",
             "in": "path",
             "name": "application_id",
             "required": true,
@@ -22071,10 +23847,10 @@
             }
           }
         },
+        "summary": "Create a scheduling link and send its invitation.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/applications/{application_id}/scorecards": {
@@ -25852,6 +27628,1529 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/imports": {
+      "get": {
+        "operationId": "listImports",
+        "parameters": [
+          {
+            "description": "The business unit.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "From `next_cursor`.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "20 when absent.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportBatchPage"
+                }
+              }
+            },
+            "description": "A page of batches.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The unit's imports, newest first.",
+        "tags": [
+          "imports"
+        ],
+        "x-contract-only": true
+      },
+      "post": {
+        "operationId": "createImport",
+        "parameters": [
+          {
+            "description": "The business unit.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportBatch"
+                }
+              }
+            },
+            "description": "The batch, in `inspecting`.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, or CSRF Rejected.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "`import-limit`: the unit has 10 batches that are not terminal.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Payload Too Large.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unsupported File, with the file-level `code`; or Validation Failed.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate Limited.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Storage is unavailable, or too many uploads run.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Upload a file to import.",
+        "tags": [
+          "imports"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/business-units/{business_unit_id}/imports/{import_id}": {
+      "get": {
+        "operationId": "getImport",
+        "parameters": [
+          {
+            "description": "The business unit.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The import.",
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportBatch"
+                }
+              }
+            },
+            "description": "The batch.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One import.",
+        "tags": [
+          "imports"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/business-units/{business_unit_id}/imports/{import_id}/cancel": {
+      "post": {
+        "operationId": "cancelImport",
+        "parameters": [
+          {
+            "description": "The business unit.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The import.",
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportBatch"
+                }
+              }
+            },
+            "description": "The batch: `cancelled`, or committing with a stop requested.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, or CSRF Rejected.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "`import-state-conflict`: the batch is terminal.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Cancel an import, or stop it while it commits.",
+        "tags": [
+          "imports"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/business-units/{business_unit_id}/imports/{import_id}/commit": {
+      "post": {
+        "operationId": "commitImport",
+        "parameters": [
+          {
+            "description": "The business unit.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The import.",
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommitImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportBatch"
+                }
+              }
+            },
+            "description": "The batch, in `committing`.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: it also needs `candidates.manage` and `applications.manage`; or CSRF Rejected.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "`import-state-conflict`, or `import-in-progress` naming the batch of the unit that is committing.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: `import.confirmation_required` or `import.nothing_to_commit`.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Confirm the preview and import its rows.",
+        "tags": [
+          "imports"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/business-units/{business_unit_id}/imports/{import_id}/errors.csv": {
+      "get": {
+        "operationId": "downloadImportErrors",
+        "parameters": [
+          {
+            "description": "The business unit.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The import.",
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv; charset=utf-8": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "`line, field, column, code, message`, then the row's values, with a byte order mark.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "`import-state-conflict`: there is no preview yet.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The errors as CSV, one record per error, in the caller's locale.",
+        "tags": [
+          "imports"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/business-units/{business_unit_id}/imports/{import_id}/mapping": {
+      "put": {
+        "operationId": "putImportMapping",
+        "parameters": [
+          {
+            "description": "The business unit.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The import.",
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutImportMapping"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportBatch"
+                }
+              }
+            },
+            "description": "The batch, in `validating`, or `inspecting` for a parser override.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, or CSRF Rejected.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "`import-state-conflict`.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "`import-purged`.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed, one `errors` entry for each broken mapping rule.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Store the mapping and compute a preview.",
+        "tags": [
+          "imports"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/business-units/{business_unit_id}/imports/{import_id}/rows": {
+      "get": {
+        "operationId": "listImportRows",
+        "parameters": [
+          {
+            "description": "The business unit.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The import.",
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The preview action.",
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ImportRowAction"
+            }
+          },
+          {
+            "description": "Only rows with a warning.",
+            "in": "query",
+            "name": "has_warnings",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Only rows the commit refused because the data changed.",
+            "in": "query",
+            "name": "changed_since_preview",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "From `next_cursor`.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "100 when absent.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportRowPage"
+                }
+              }
+            },
+            "description": "A page of rows.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "`import-state-conflict`: there is no preview yet.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The rows of the preview, by line, with what the commit did.",
+        "tags": [
+          "imports"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/business-units/{business_unit_id}/imports/{import_id}/values": {
+      "get": {
+        "operationId": "getImportColumnValues",
+        "parameters": [
+          {
+            "description": "The business unit.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The import.",
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The column index.",
+            "in": "query",
+            "name": "column",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Groups the values within another column's, such as stages within jobs.",
+            "in": "query",
+            "name": "within_column",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportColumnValues"
+                }
+              }
+            },
+            "description": "The values.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "`import-state-conflict`.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "`import-purged`: the file content was deleted.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The distinct values of a column, to map jobs and stages.",
+        "tags": [
+          "imports"
+        ],
+        "x-contract-only": true
+      }
+    },
     "/v1/business-units/{business_unit_id}/inbound-email": {
       "post": {
         "description": "For the unit's inbound relay key, or a caller with `candidates.manage`. Every attached resume\nwaits for a person's review, and no application is created. The relay key's message must carry\nits server's `Authentication-Results` as the first header field, with an aligned DMARC pass.",
@@ -26521,13 +29820,12 @@
         ]
       }
     },
-    "/v1/business-units/{business_unit_id}/interviews/{event_id}/cancel": {
-      "post": {
-        "description": "Scheduling contract preview. Needs `scheduling.manage`.",
-        "operationId": "cancelInterview",
+    "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/availability": {
+      "get": {
+        "description": "Reads every eligible member's free/busy from their calendar provider. Requires\n`scheduling.read`.",
+        "operationId": "getInterviewerPoolAvailability",
         "parameters": [
           {
-            "description": "The business unit's ID.",
             "in": "path",
             "name": "business_unit_id",
             "required": true,
@@ -26537,7 +29835,149 @@
             }
           },
           {
-            "description": "The interview's ID.",
+            "in": "path",
+            "name": "pool_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The first instant a slot may start.",
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Slots start before this; at most 336 hours after `from`.",
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "15 to 240.",
+            "in": "query",
+            "name": "duration_minutes",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InterviewerPoolAvailability"
+                }
+              }
+            },
+            "description": "The free slots."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed. Codes: `scheduling.window_invalid`, `scheduling.duration_invalid`."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Encryption-not-configured."
+          }
+        },
+        "summary": "When the members of a pool are free.",
+        "tags": [
+          "scheduling"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/interviews/{event_id}/cancel": {
+      "post": {
+        "description": "Requires `scheduling.manage`. The candidate is told by email, or `candidate_notified` is\nfalse. With `reopen_link` the candidate may book again with the same link.",
+        "operationId": "cancelInterview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
             "in": "path",
             "name": "event_id",
             "required": true,
@@ -26649,10 +30089,10 @@
             }
           }
         },
+        "summary": "Cancel an interview.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/jobs": {
@@ -29132,6 +32572,98 @@
         "tags": [
           "jobs"
         ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/rediscovery": {
+      "get": {
+        "description": "Contract preview. The job's latest run and the suggestions of its current run that are still `suggested`, whose candidate has no application to the job, and whose two consents are the ones they were made under. Requires applications.read.",
+        "operationId": "getJobRediscovery",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobRediscovery"
+                }
+              }
+            },
+            "description": "The run and its listed suggestions."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource is outside the caller's scope or does not exist."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
+          }
+        },
+        "tags": [
+          "talent-pool"
+        ],
+        "x-contract-only": true
       }
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links": {
@@ -32600,6 +36132,352 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add": {
+      "post": {
+        "description": "Contract preview. Creates the application in the first active stage with source `talent_rediscovery`. Requires applications.manage.",
+        "operationId": "addRediscoverySuggestion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "suggestion_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddRediscoverySuggestion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineApplication"
+                }
+              }
+            },
+            "description": "Created."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource is outside the caller's scope or does not exist."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RediscoveryAddConflict"
+                }
+              }
+            },
+            "description": "add-plan-changed with the current add_plan, application-exists with the existing application_id, conflict, consent-required, job-state-conflict, or pipeline-not-ready."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "candidate-anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid input."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
+          }
+        },
+        "tags": [
+          "talent-pool"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add-plan": {
+      "get": {
+        "description": "Contract preview. What adding the suggestion would do now. Requires applications.manage.",
+        "operationId": "getRediscoveryAddPlan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "suggestion_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddPlan"
+                }
+              }
+            },
+            "description": "The plan."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "not-found: also when a consent the suggestion was made under is no longer the active one."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "conflict (not `suggested`, or not of the job's current run), job-state-conflict, or pipeline-not-ready."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
+          }
+        },
+        "tags": [
+          "talent-pool"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/dismiss": {
+      "post": {
+        "description": "Contract preview. Dismisses a suggestion of the job's current run. Requires applications.manage.",
+        "operationId": "dismissRediscoverySuggestion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "suggestion_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RediscoverySuggestion"
+                }
+              }
+            },
+            "description": "The dismissed suggestion."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "not-found: also when a consent the suggestion was made under is no longer the active one."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "conflict: not `suggested`, or not of the job's current run."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
+          }
+        },
+        "tags": [
+          "talent-pool"
+        ],
+        "x-contract-only": true
+      }
+    },
     "/v1/business-units/{business_unit_id}/referral-links": {
       "get": {
         "description": "Requires a user session with `referrals.create`.",
@@ -32706,11 +36584,10 @@
     },
     "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/cancel": {
       "post": {
-        "description": "Scheduling contract preview. Needs `scheduling.manage`. Also cancels the confirmed interview of the link.",
+        "description": "Requires `scheduling.manage`.",
         "operationId": "cancelSchedulingLink",
         "parameters": [
           {
-            "description": "The business unit's ID.",
             "in": "path",
             "name": "business_unit_id",
             "required": true,
@@ -32720,7 +36597,6 @@
             }
           },
           {
-            "description": "The scheduling link's ID.",
             "in": "path",
             "name": "link_id",
             "required": true,
@@ -32779,7 +36655,7 @@
                 }
               }
             },
-            "description": "Scheduling-change-closed: the link is not `open` or `booked`, or its interview has started."
+            "description": "Scheduling-change-closed: the link is not `open` or `booked`."
           },
           "500": {
             "content": {
@@ -32812,19 +36688,18 @@
             }
           }
         },
+        "summary": "Cancel a scheduling link.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/resend": {
       "post": {
-        "description": "Scheduling contract preview. Needs `scheduling.manage`. Ends every older link and sends a new one.",
+        "description": "Requires `scheduling.manage`. Ends every older link.",
         "operationId": "resendSchedulingLink",
         "parameters": [
           {
-            "description": "The business unit's ID.",
             "in": "path",
             "name": "business_unit_id",
             "required": true,
@@ -32834,7 +36709,6 @@
             }
           },
           {
-            "description": "The scheduling link's ID.",
             "in": "path",
             "name": "link_id",
             "required": true,
@@ -32956,19 +36830,18 @@
             }
           }
         },
+        "summary": "Send a scheduling link again.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/share": {
       "post": {
-        "description": "Scheduling contract preview. Needs `scheduling.manage`. Ends every older link and answers the new booking URL, once.",
+        "description": "Requires `scheduling.manage`. Ends every older link and answers the new booking URL, once.",
         "operationId": "shareSchedulingLink",
         "parameters": [
           {
-            "description": "The business unit's ID.",
             "in": "path",
             "name": "business_unit_id",
             "required": true,
@@ -32978,7 +36851,6 @@
             }
           },
           {
-            "description": "The scheduling link's ID.",
             "in": "path",
             "name": "link_id",
             "required": true,
@@ -33088,10 +36960,10 @@
             }
           }
         },
+        "summary": "Get a scheduling link to hand to the candidate.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/scorecard-requests": {
@@ -34013,7 +37885,6 @@
     },
     "/v1/calendar/oauth/callback": {
       "get": {
-        "description": "Calendar connection contract preview. The provider's redirect, a top-level browser navigation with the session cookie and the state cookie. Every answer clears the state cookie.",
         "operationId": "completeCalendarAuthorization",
         "parameters": [
           {
@@ -34073,10 +37944,10 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "Where the provider sends the browser back. Every answer clears the state cookie.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/compliance-exports": {
@@ -35478,7 +39349,6 @@
     },
     "/v1/me/calendar-connection": {
       "delete": {
-        "description": "Calendar connection contract preview. A user session only.",
         "operationId": "disconnectMyCalendar",
         "responses": {
           "204": {
@@ -35535,13 +39405,12 @@
             }
           }
         },
+        "summary": "Disconnect your calendar. A user session only.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       },
       "get": {
-        "description": "Calendar connection contract preview. Your own connection; a user session only.",
         "operationId": "getMyCalendarConnection",
         "responses": {
           "200": {
@@ -35585,15 +39454,15 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "Your calendar connection, or `null`, and the providers you can connect.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/me/calendar-connection/authorize": {
       "post": {
-        "description": "Calendar connection contract preview. Starts a connect or a reconnect; a user session only. Sets the `__Host-veytor_calendar_oauth` cookie that the callback needs.",
+        "description": "Send the browser to `authorization_url`. A user session only.",
         "operationId": "authorizeCalendarConnection",
         "requestBody": {
           "content": {
@@ -35682,13 +39551,13 @@
                 }
               }
             },
-            "description": "Encryption-not-configured."
+            "description": "Encryption-not-configured, or a database lock wait timed out."
           }
         },
+        "summary": "Start a connect, or a reconnect of a connection that needs one.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/me/gate-proposals": {
@@ -35956,7 +39825,7 @@
     },
     "/v1/me/interviews": {
       "get": {
-        "description": "Scheduling contract preview. Your own confirmed interviews, each only while you have access to its business unit and hold `interviews.feedback.write` there. A user session only.",
+        "description": "A user session only. Each interview is listed only while you have access to its business unit\nand hold `interviews.feedback.write` there.",
         "operationId": "listMyInterviews",
         "parameters": [
           {
@@ -36032,10 +39901,10 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "Your confirmed interviews, soonest first.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/me/mcp-keys": {
@@ -40883,6 +44752,738 @@
         ]
       }
     },
+    "/v1/scheduling/current": {
+      "get": {
+        "description": "The state of the link's token. Public: the link token is the only credential.",
+        "operationId": "getSchedulingState",
+        "parameters": [
+          {
+            "description": "`Scheduling <token>`, the link token.",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingState"
+                }
+              }
+            },
+            "description": "The link's state.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid-token: one body for every refused link."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited.",
+            "headers": {
+              "Retry-After": {
+                "description": "When the client may retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable: service unavailable."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "tags": [
+          "scheduling"
+        ]
+      }
+    },
+    "/v1/scheduling/current/book": {
+      "post": {
+        "description": "Public. Requires Origin.",
+        "operationId": "bookSchedulingSlot",
+        "parameters": [
+          {
+            "description": "`Scheduling <token>`, the link token.",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BookSchedulingSlot"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingState"
+                }
+              }
+            },
+            "description": "The state with the booking.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid-token: one body for every refused link."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Csrf-rejected."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingConflict"
+                }
+              }
+            },
+            "description": "Slot-unavailable, link-already-booked, or reminder-destination-changed (with the current state in `scheduling`). After link-already-booked, read the state."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation-failed."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited.",
+            "headers": {
+              "Retry-After": {
+                "description": "When the client may retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Calendar-unavailable, or a database lock wait timed out: retryable.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ],
+        "tags": [
+          "scheduling"
+        ]
+      }
+    },
+    "/v1/scheduling/current/calendar.ics": {
+      "get": {
+        "description": "Public. The interview as an RFC 5545 file, without the link or its token.",
+        "operationId": "getSchedulingCalendarFile",
+        "parameters": [
+          {
+            "description": "`Scheduling <token>`, the link token.",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/calendar": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The calendar file.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Disposition": {
+                "description": "attachment",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid-token: one body for every refused link."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not-found: no confirmed booking."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited.",
+            "headers": {
+              "Retry-After": {
+                "description": "When the client may retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "tags": [
+          "scheduling"
+        ]
+      }
+    },
+    "/v1/scheduling/current/cancel": {
+      "post": {
+        "description": "Public. Requires Origin. A cancel ends the link, so a retry answers 401.",
+        "operationId": "cancelSchedulingBooking",
+        "parameters": [
+          {
+            "description": "`Scheduling <token>`, the link token.",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeSchedulingBooking"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingState"
+                }
+              }
+            },
+            "description": "The cancelled state.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid-token: one body for every refused link."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Csrf-rejected."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingConflict"
+                }
+              }
+            },
+            "description": "Booking-changed (with the current state in `scheduling`) or scheduling-change-closed."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation-failed."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited.",
+            "headers": {
+              "Retry-After": {
+                "description": "When the client may retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out: retryable."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "tags": [
+          "scheduling"
+        ]
+      }
+    },
+    "/v1/scheduling/current/reschedule": {
+      "post": {
+        "description": "Public. Requires Origin. A retry with the same booking_id answers the current state.",
+        "operationId": "rescheduleSchedulingBooking",
+        "parameters": [
+          {
+            "description": "`Scheduling <token>`, the link token.",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeSchedulingBooking"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingState"
+                }
+              }
+            },
+            "description": "The state, open again.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid-token: one body for every refused link."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Csrf-rejected."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingConflict"
+                }
+              }
+            },
+            "description": "Booking-changed (with the current state in `scheduling`) or scheduling-change-closed."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation-failed."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited.",
+            "headers": {
+              "Retry-After": {
+                "description": "When the client may retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out: retryable."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "tags": [
+          "scheduling"
+        ]
+      }
+    },
+    "/v1/scheduling/current/slots": {
+      "get": {
+        "description": "Public. A slot is in the window when from <= starts_at < to. The window is at most 336 elapsed hours (not 14 calendar days). The server cuts the window to the minimum notice and the horizon instead of refusing it, and a window with nothing left answers 200 with an empty list. At most 30 reads per link per minute.",
+        "operationId": "listSchedulingSlots",
+        "parameters": [
+          {
+            "description": "`Scheduling <token>`, the link token.",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The first instant of the range.",
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The end of the range, not included.",
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingSlots"
+                }
+              }
+            },
+            "description": "The free slots.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid-token: one body for every refused link."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Link-already-booked."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation-failed: a missing or malformed from or to, to <= from, or more than 336 hours."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited.",
+            "headers": {
+              "Retry-After": {
+                "description": "When the client may retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Calendar-unavailable: retryable.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ],
+        "tags": [
+          "scheduling"
+        ]
+      }
+    },
     "/v1/screening/current": {
       "get": {
         "description": "What the screening link of a message shows: the privacy notices, the recorded choice, and whether the screening is open. Public and read only. A link stays readable after its screening has ended.",
@@ -41358,7 +45959,7 @@
     },
     "/v1/users/{user_id}/calendar-connection": {
       "delete": {
-        "description": "Calendar connection contract preview. Removes another user's connection. Needs `users.manage`.",
+        "description": "Only a user session removes the connection of an `owner` or an `admin`: an API key acts on `member` users only (spec §6.2).",
         "operationId": "disconnectUserCalendar",
         "parameters": [
           {
@@ -41384,7 +45985,7 @@
                 }
               }
             },
-            "description": "Unauthenticated."
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
           },
           "403": {
             "content": {
@@ -41394,7 +45995,7 @@
                 }
               }
             },
-            "description": "Forbidden: the caller lacks `users.manage`; or CSRF Rejected."
+            "description": "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; an API key on an owner or an admin; or CSRF Rejected."
           },
           "404": {
             "content": {
@@ -41437,15 +46038,15 @@
             }
           }
         },
+        "summary": "Remove another user's calendar connection. Needs `users.manage`, and `owners.manage` for an\nowner.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/users/{user_id}/deactivate": {
       "post": {
-        "description": "The user can no longer sign in, and every session of theirs ends before the response is\nsent. Needs `users.manage`, and `owners.manage` for an owner. Nobody deactivates themselves,\nand the last active owner stays.\n\nOnly a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).",
+        "description": "The user can no longer sign in, and every session of theirs ends before the response is\nsent. Needs `users.manage`, and `owners.manage` for an owner. Nobody deactivates themselves,\nand the last active owner stays. Their calendar connection is removed and its token revoked at\nthe provider; reactivation restores no connection, so they connect again.\n\nOnly a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).",
         "operationId": "deactivateUser",
         "parameters": [
           {
@@ -41676,7 +46277,7 @@
     },
     "/v1/users/{user_id}/reactivate": {
       "post": {
-        "description": "The user can sign in again with their password. Needs `users.manage`, and `owners.manage`\nfor an owner.\n\nOnly a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).",
+        "description": "The user can sign in again with their password. Needs `users.manage`, and `owners.manage`\nfor an owner. No calendar connection is restored: the user connects again.\n\nOnly a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).",
         "operationId": "reactivateUser",
         "parameters": [
           {
@@ -42726,6 +47327,10 @@
     {
       "description": "Offers of employment and their human approval gate.",
       "name": "offers"
+    },
+    {
+      "description": "Interview scheduling: the candidate's booking page.",
+      "name": "scheduling"
     },
     {
       "description": "The built-in roles and the role matrix.",

@@ -12,7 +12,7 @@ use axum::http::{Method, Request};
 /// listed too: AC 7 requires `204` without a session. Routes of later slices join their
 /// entries here: the privacy portal's link request, link redemption, and sign-out (consent and
 /// privacy spec §7.3), the last also `204` without a session.
-const PUBLIC: [(&str, &str); 39] = [
+const PUBLIC: [(&str, &str); 45] = [
     // Authenticated by the account's secrets (async screening spec §7.6).
     ("get", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}"),
     ("post", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}"),
@@ -52,6 +52,13 @@ const PUBLIC: [(&str, &str); 39] = [
     ("get", "/v1/offers/current"),
     // The link token is the credential (screening spec §7.13).
     ("get", "/v1/screening/current"),
+    // The link token is the credential (interview scheduling spec §7.5).
+    ("get", "/v1/scheduling/current"),
+    ("get", "/v1/scheduling/current/slots"),
+    ("get", "/v1/scheduling/current/calendar.ics"),
+    ("post", "/v1/scheduling/current/book"),
+    ("post", "/v1/scheduling/current/reschedule"),
+    ("post", "/v1/scheduling/current/cancel"),
     ("post", "/v1/offers/current/accept"),
     ("post", "/v1/offers/current/decline"),
     ("delete", "/v1/portal/sessions/current"),
@@ -78,6 +85,11 @@ const PUBLIC: [(&str, &str); 39] = [
     ),
 ];
 
+/// The provider sends the user's browser here (interview scheduling spec §7.3), so this
+/// operation answers a redirect to the settings page instead of `401`: without a session it
+/// reads `result=expired` and stores nothing.
+const CALLBACK: &str = "/v1/calendar/oauth/callback";
+
 const METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
 
 #[tokio::test]
@@ -87,7 +99,10 @@ async fn every_operation_outside_the_allowlist_requires_credentials() {
     let mut checked = Vec::new();
     for (path, item) in doc["paths"].as_object().unwrap() {
         for method in METHODS {
-            if item.get(method).is_none() || PUBLIC.contains(&(method, path.as_str())) {
+            if item.get(method).is_none()
+                || PUBLIC.contains(&(method, path.as_str()))
+                || (method == "get" && path == CALLBACK)
+            {
                 continue;
             }
             let uri = path
@@ -120,6 +135,21 @@ async fn every_operation_outside_the_allowlist_requires_credentials() {
         }
     }
     assert!(checked.contains(&"get /v1/me".to_owned()), "{checked:?}");
+
+    assert!(doc["paths"][CALLBACK]["get"].is_object());
+    let response = common::get(&app.router, &format!("{CALLBACK}?code=c&state=s")).await;
+    assert_eq!(response.status, 303, "{}", response.text);
+    assert_eq!(
+        response.headers["location"],
+        "/settings/calendar?result=expired"
+    );
+    let stored = ats_core::testing::system_scalar(
+        &app.pool,
+        "SELECT ((SELECT count(*) FROM calendar_connections)
+              + (SELECT count(*) FROM calendar_oauth_requests))::text",
+    )
+    .await;
+    assert_eq!(stored.as_deref(), Some("0"));
 }
 
 /// The allowlist names only documented operations, so it cannot hide a route.

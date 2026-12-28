@@ -8,6 +8,7 @@ use crate::db::DbError;
 use crate::ids::UserId;
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::repo;
+use crate::scheduling::availability::{self, DayInterval};
 use crate::scheduling::lock::lock_interviewers;
 use crate::tenancy::TenantTx;
 
@@ -59,6 +60,20 @@ impl WeeklyHours {
             ("sat", &self.sat),
             ("sun", &self.sun),
         ]
+    }
+
+    /// The same hours as the solver reads them. `None` for hours that no write accepts.
+    pub(crate) fn for_solver(&self) -> Option<availability::WeeklyHours> {
+        let mut days: [Vec<DayInterval>; 7] = Default::default();
+        for (day, (_, intervals)) in days.iter_mut().zip(self.days()) {
+            *day = intervals
+                .iter()
+                .map(|interval| {
+                    DayInterval::new(quarter_hour(&interval.start)?, quarter_hour(&interval.end)?)
+                })
+                .collect::<Option<_>>()?;
+        }
+        Some(availability::WeeklyHours::new(days))
     }
 }
 

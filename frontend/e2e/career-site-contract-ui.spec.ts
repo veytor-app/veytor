@@ -6,6 +6,8 @@ import { findContrastFailures, PageMonitor } from "./support/audits";
 import { careerSiteFixtureIds as ids, useCareerSiteFixture } from "./support/career-site";
 import { fastApplyFixture } from "./support/fast-apply";
 import { translate } from "./support/locale-bundles";
+import { loseAnswer } from "./support/lost-answer";
+import { actOffline } from "./support/offline";
 
 const scenario = test.extend<AppOptions>({
   appLocale: ["en-US", { option: true }],
@@ -235,6 +237,62 @@ scenario(
     await expect(page.getByTestId("career-confirm-publish")).toHaveCount(0);
   },
 );
+
+scenario("reads the history again after a lost answer, and keeps the edits", async ({ page, appLocale, appTheme }) => {
+  await prepare(page, appLocale, appTheme);
+  await page.goto("/settings/career-site");
+  const headline = await generateAndEdit(page, appLocale);
+  const error = page.getByTestId("career-error");
+  const revisions = page.getByTestId(/^career-revision-[a-f0-9-]+$/);
+  const save = () => page.getByTestId("career-save").click();
+  const unconfirmed = translate(appLocale, "jobs.careerSite.unconfirmed");
+  await actOffline(page, save, error, translate(appLocale, "errors.notSent"));
+  await expect(revisions).toHaveCount(1);
+
+  // The revision is stored, and the answer never arrives.
+  let stored = false;
+  await page.route(`**${unitSite}/revisions`, async (route) => {
+    if (stored || route.request().method() !== "POST") return route.fallback();
+    stored = true;
+    await saveElsewhere(page);
+    await route.abort();
+  });
+  await save();
+  await expect(error).toHaveText(unconfirmed);
+  await expect(revisions).toHaveCount(2);
+  await expect(headline).toHaveValue("My unsaved headline");
+
+  await page.getByTestId("career-discard").click();
+  // Another kind of write, started offline, was never sent: the lost save says nothing about it.
+  await page.getByTestId("career-publish").click();
+  await page.getByTestId("career-slug").fill(ids.careerSiteSlug);
+  await actOffline(
+    page,
+    () => page.getByTestId("career-confirm-publish").click(),
+    page.getByTestId("career-publish-error"),
+    translate(appLocale, "errors.notSent"),
+  );
+  await page.keyboard.press("Escape");
+  await page.getByTestId("career-prompt").fill("Refine it");
+  await loseAnswer(page, {
+    url: `**${unitSite}/revisions/generate`,
+    method: "POST",
+    act: () => page.getByTestId("career-generate").click(),
+    message: error,
+    text: unconfirmed,
+  });
+  await expect(page.getByTestId("career-prompt")).toHaveValue("Refine it");
+
+  await page.getByTestId("career-publish").click();
+  await page.getByTestId("career-slug").fill(ids.careerSiteSlug);
+  await loseAnswer(page, {
+    url: `**${unitSite}/revisions/*/publish`,
+    method: "POST",
+    act: () => page.getByTestId("career-confirm-publish").click(),
+    message: page.getByTestId("career-publish-error"),
+    text: unconfirmed,
+  });
+});
 
 scenario("keeps unsaved edits when a newer revision arrives", async ({ page, appLocale, appTheme }) => {
   await page.clock.install();
@@ -623,6 +681,13 @@ scenario(
     await page.goto("/settings/career-site");
     await expect(page.getByTestId("confirmation-emails-sent")).toBeVisible();
     await page.getByTestId("confirmation-emails-ceiling").fill("2500");
+    await loseAnswer(page, {
+      url: "**/v1/privacy/confirmation-emails",
+      method: "PUT",
+      act: () => page.getByTestId("confirmation-emails-save").click(),
+      message: page.getByTestId("confirmation-emails-save-error"),
+      text: translate(appLocale, "errors.unconfirmed"),
+    });
     await page.getByTestId("confirmation-emails-save").click();
     await expect(page.getByTestId("confirmation-emails-sent")).toContainText("2500");
     await page.getByTestId("confirmation-emails").scrollIntoViewIfNeeded();

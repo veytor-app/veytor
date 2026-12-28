@@ -371,7 +371,7 @@ impl From<ComplianceReport> for ComplianceBody {
     }
 }
 
-fn finding_body(finding: Finding) -> FindingBody {
+pub(crate) fn finding_body(finding: Finding) -> FindingBody {
     let offset = |value: usize| u32::try_from(value).unwrap_or(u32::MAX);
     let code = finding.code();
     let (start, end, excerpt) = match finding.text {

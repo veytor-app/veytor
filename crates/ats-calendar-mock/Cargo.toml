@@ -1,0 +1,35 @@
+[package]
+name = "ats-calendar-mock"
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+# A test stand-in for Google and Microsoft: never published, never in a release image.
+publish = false
+
+[features]
+# The standalone server. Off by default, so a release build of the workspace leaves it out.
+bin = []
+
+[[bin]]
+name = "ats-calendar-mock"
+path = "src/main.rs"
+required-features = ["bin"]
+
+[dependencies]
+# Already in the tree through ats-core.
+axum = { workspace = true, features = ["form"] }
+base64 = "0.22"
+hex = "0.4"
+jiff = { version = "0.1", features = ["serde"] }
+reqwest = { workspace = true }
+ring = "0.17"
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
+tokio = { workspace = true }
+
+[dev-dependencies]
+uuid = { workspace = true }
+ats-core = { path = "../ats-core", version = "1.0.0", features = ["test-support"] }

@@ -8,7 +8,8 @@
 -- $7 country, $8 latitude, $9 longitude, $10 radius in km, $11 pay ceiling, $12 currency,
 -- $13 pay periods of the ceiling in a year, $14 contract types, $15 text query,
 -- $16 query vector, $17 configuration digest, $18 dimensions, $19 to $21 the cursor's key,
--- $22 page rows, $23 whether a branch exists, $24 RRF_K, $25 BRANCH_DEPTH, $26 MAX_RESULTS.
+-- $22 page rows, $23 whether a branch exists, $24 RRF_K, $25 BRANCH_DEPTH, $26 MAX_RESULTS,
+-- $27 the job of a rediscovery run.
 -- Consent is not part of `eligible`: each order ranks its rows first and then checks both stored
 -- grants in rank order until its limit is full, so a search checks the rows it
 -- can answer and not the whole pool.
@@ -34,6 +35,15 @@ WITH eligible AS NOT MATERIALIZED (
                    <= $11 * $13::bigint))
       AND (cardinality($14::text[]) = 0 OR cardinality(c.desired_contract_types) = 0
            OR c.desired_contract_types && $14)
+      -- A rediscovery run leaves out who applied to its job or was decided on for it.
+      AND ($27::uuid IS NULL
+           OR (NOT EXISTS (SELECT 1 FROM applications a
+                   WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2
+                     AND a.job_id = $27 AND a.candidate_id = p.candidate_id)
+               AND NOT EXISTS (SELECT 1 FROM rediscovery_suggestions r
+                   WHERE /*tenant*/r.organization_id = $1 AND r.business_unit_id = $2
+                     AND r.job_id = $27 AND r.candidate_id = p.candidate_id
+                     AND r.status IN ('added', 'dismissed'))))
 ),
 {semantic}txt AS (
     SELECT candidate_id, row_number() OVER (ORDER BY score DESC, candidate_id) AS rnk

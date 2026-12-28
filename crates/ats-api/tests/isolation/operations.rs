@@ -876,6 +876,20 @@ fn scheduling_plans(
     caller: &User,
     target: &Tenant,
 ) -> Option<Vec<Plan>> {
+    match (method, path) {
+        ("get" | "delete", "/v1/me/calendar-connection") => {
+            let verb = if method == "get" { "GET" } else { "DELETE" };
+            return Some(vec![Plan::own(verb, path, None)]);
+        }
+        ("post", "/v1/me/calendar-connection/authorize") => {
+            let body = Some(json!({ "provider": "google" }));
+            return Some(vec![Plan::own("POST", path, body)]);
+        }
+        ("get", "/v1/calendar/oauth/callback") => {
+            return Some(vec![Plan::own("GET", path, None)]);
+        }
+        _ => {}
+    }
     if path == "/v1/me/scheduling-preferences" {
         return Some(vec![match method {
             "get" => Plan::own("GET", path, None),
@@ -888,6 +902,9 @@ fn scheduling_plans(
                 })),
             ),
         }]);
+    }
+    if let Some(plans) = scheduling_link_plans(method, path, own, caller, target) {
+        return Some(plans);
     }
     let suffix = path.strip_prefix("/v1/business-units/{business_unit_id}/interviewer-pools")?;
     let (verb, action, body) = match (method, suffix) {
@@ -904,12 +921,17 @@ fn scheduling_plans(
         ("get", "/{pool_id}") => ("GET", "", None),
         ("patch", "/{pool_id}") => ("PATCH", "", Some(json!({ "allocation": "least_busy" }))),
         ("post", "/{pool_id}/archive") => ("POST", "/archive", None),
+        ("get", "/{pool_id}/availability") => ("GET", "/availability", None),
         _ => return None,
     };
     let uri = |unit: &str, pool: uuid::Uuid| {
         let root = format!("/v1/business-units/{unit}/interviewer-pools");
         if suffix.is_empty() {
             root
+        } else if action == "/availability" {
+            format!(
+                "{root}/{pool}{action}?from=2026-03-02T00:00:00Z&to=2026-03-03T00:00:00Z&duration_minutes=60"
+            )
         } else {
             format!("{root}/{pool}{action}")
         }
@@ -950,6 +972,80 @@ fn scheduling_plans(
         ));
     }
     plans.push(Plan::own(verb, uri(&unit, own.interviewer_pool), body));
+    Some(plans)
+}
+
+/// Links are addressed by unit and link, their creation and both lists by application, and a
+/// create names a pool or an interviewer.
+fn scheduling_link_plans(
+    method: &str,
+    path: &str,
+    own: &Tenant,
+    caller: &User,
+    target: &Tenant,
+) -> Option<Vec<Plan>> {
+    let suffix = path.strip_prefix("/v1/business-units/{business_unit_id}/")?;
+    let (verb, by_link, action, body) = match (method, suffix) {
+        ("post", "applications/{application_id}/scheduling-links") => (
+            "POST",
+            false,
+            "scheduling-links",
+            Some(json!({
+                "pool_id": own.interviewer_pool,
+                "title": "Isolation",
+                "duration_minutes": 30,
+            })),
+        ),
+        ("get", "applications/{application_id}/scheduling-links") => {
+            ("GET", false, "scheduling-links", None)
+        }
+        ("get", "applications/{application_id}/interviews") => ("GET", false, "interviews", None),
+        ("post", "scheduling-links/{link_id}/resend") => ("POST", true, "resend", Some(json!({}))),
+        ("post", "scheduling-links/{link_id}/share") => ("POST", true, "share", None),
+        ("post", "scheduling-links/{link_id}/cancel") => ("POST", true, "cancel", None),
+        ("post", "interviews/{event_id}/cancel") => {
+            ("POST", true, "cancel", Some(json!({ "reopen_link": true })))
+        }
+        _ => return None,
+    };
+    let uri = |unit: &str, tenant: &Tenant| {
+        let (collection, id) = if suffix.starts_with("interviews/") {
+            ("interviews", tenant.scheduled_event)
+        } else if by_link {
+            ("scheduling-links", tenant.scheduling_link)
+        } else {
+            ("applications", tenant.pipeline.application_id)
+        };
+        format!("/v1/business-units/{unit}/{collection}/{id}/{action}")
+    };
+    let unit_id = readable_unit(own, caller).unwrap_or(own.units[0].id);
+    let unit = unit_id.to_string();
+    let mut plans: Vec<Plan> = foreign_ids(target)
+        .into_iter()
+        .map(|foreign| Plan::foreign(verb, uri(&foreign, target), body.clone()))
+        .collect();
+    let permission = if verb == "GET" {
+        ats_core::auth::permissions::UnitPermission::SchedulingRead
+    } else {
+        ats_core::auth::permissions::UnitPermission::SchedulingManage
+    };
+    let held = ats_core::auth::permissions::Permissions::for_user(caller.role, &caller.memberships)
+        .has_in(unit_id, permission);
+    // As for the pools: a caller without the permission is refused with `403` before any lookup,
+    // so that request has to leak and change nothing, and cannot answer `404`.
+    let plan = if held { Plan::foreign } else { Plan::own };
+    plans.push(plan(verb, uri(&unit, target), body.clone()));
+    if verb == "POST" && !by_link {
+        for (member, id) in [
+            ("pool_id", target.interviewer_pool),
+            ("interviewer_user_id", target.users[0].id.as_uuid()),
+        ] {
+            let mut foreign = json!({ "title": "Isolation", "duration_minutes": 30 });
+            foreign[member] = json!(id);
+            plans.push(Plan::own(verb, uri(&unit, own), Some(foreign)));
+        }
+    }
+    plans.push(Plan::own(verb, uri(&unit, own), body));
     Some(plans)
 }
 
@@ -1704,6 +1800,9 @@ fn plans(
         ("post", "/v1/users/{user_id}/reactivate") => {
             under("/v1/users", "POST", "/reactivate", None)
         }
+        ("delete", "/v1/users/{user_id}/calendar-connection") => {
+            under("/v1/users", "DELETE", "/calendar-connection", None)
+        }
         // A portal link for an address the other organization does not have: `202`, nothing of
         // it changes. (A link for one of its candidates would rightly be stored there.)
         ("post", "/v1/portal/links") => vec![Plan::own(
@@ -1786,6 +1885,39 @@ fn plans(
         ("delete", "/v1/portal/sessions/current") => {
             vec![Plan::own("DELETE", "/v1/portal/sessions/current", None)]
         }
+        // A staff session is not a link token: `401`, whatever the link.
+        ("get", "/v1/scheduling/current") => {
+            vec![Plan::own("GET", "/v1/scheduling/current", None)]
+        }
+        ("get", "/v1/scheduling/current/slots") => vec![Plan::own(
+            "GET",
+            "/v1/scheduling/current/slots?from=2026-03-02T00:00:00Z&to=2026-03-03T00:00:00Z",
+            None,
+        )],
+        ("get", "/v1/scheduling/current/calendar.ics") => {
+            vec![Plan::own(
+                "GET",
+                "/v1/scheduling/current/calendar.ics",
+                None,
+            )]
+        }
+        ("post", "/v1/scheduling/current/book") => vec![Plan::own(
+            "POST",
+            "/v1/scheduling/current/book",
+            Some(
+                json!({ "starts_at": "2026-03-02T10:00:00Z", "time_zone": "Etc/UTC",
+                "reminder_channel": "email" }),
+            ),
+        )],
+        ("post", "/v1/scheduling/current/reschedule" | "/v1/scheduling/current/cancel") => {
+            vec![Plan::own(
+                "POST",
+                path,
+                Some(json!({ "booking_id": target.scheduled_event })),
+            )]
+        }
+        // A person's own interviews: the session is the only input.
+        ("get", "/v1/me/interviews") => vec![Plan::own("GET", "/v1/me/interviews", None)],
         // A staff session is not a link token: `400`, whatever the offer.
         ("get", "/v1/offers/current") => {
             vec![Plan::own("GET", "/v1/offers/current", None)]
@@ -2675,6 +2807,10 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/v1/countries/{country_code}/job-profile")
             | ("get", "/v1/public/organizations/{organization_slug}/jobs")
             | ("get", "/v1/public/organizations/{organization_slug}/feeds/jobs.xml")
+            // A person's own calendar, and the provider's redirect to their browser.
+            | ("get" | "delete", "/v1/me/calendar-connection")
+            | ("post", "/v1/me/calendar-connection/authorize")
+            | ("get", "/v1/calendar/oauth/callback")
             // A person's own preferences.
             | ("get" | "put", "/v1/me/scheduling-preferences")
             // Referral links belong to a user: no key holds `referrals.create`.
@@ -2728,6 +2864,18 @@ fn key_open(method: &str, path: &str) -> bool {
             // pair could be counted. The Enterprise tests cover keys and foreign IDs.
             | ("post", "/v1/compliance-exports")
             // Its link token names the only offer it reads: the offer tests cover a foreign one.
+            // `scheduling_links.rs` reads it with a token of each of two organizations.
+            // `scheduling_booking_page.rs` covers the link's token on all six operations.
+            | ("get", "/v1/scheduling/current" | "/v1/scheduling/current/slots")
+            | ("get", "/v1/scheduling/current/calendar.ics")
+            | (
+                "post",
+                "/v1/scheduling/current/book"
+                    | "/v1/scheduling/current/reschedule"
+                    | "/v1/scheduling/current/cancel"
+            )
+            // A person's own interviews: a session operation.
+            | ("get", "/v1/me/interviews")
             | ("get", "/v1/offers/current")
             | ("post", "/v1/offers/current/accept")
             | ("post", "/v1/offers/current/decline")
@@ -2820,7 +2968,7 @@ const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 20] = [
 /// a unit key holds (`business_units.manage`, `organization.manage`, `roles.read`,
 /// `users.read`, `privacy.read`). The admin pair is counted on its `2xx`; the unit
 /// pairs are dropped from the expected set and their `403` is asserted separately.
-const KEY_ADMIN_ONLY: [(&str, &str); 18] = [
+const KEY_ADMIN_ONLY: [(&str, &str); 19] = [
     ("delete", "/v1/invitations/{invitation_id}"),
     ("get", "/v1/ai-audit-logs"),
     ("get", "/v1/audit-logs"),
@@ -2839,12 +2987,13 @@ const KEY_ADMIN_ONLY: [(&str, &str); 18] = [
     ("post", "/v1/users/{user_id}/deactivate"),
     ("post", "/v1/users/{user_id}/reactivate"),
     ("put", "/v1/users/{user_id}/memberships"),
+    ("delete", "/v1/users/{user_id}/calendar-connection"),
 ];
 
 /// The §7.5 operations that need `users.manage` (S8a3, item 5): an organization-wide `admin` key
 /// resolves their scope and answers `404` for a foreign ID; a business unit key lacks the
 /// permission, which is checked before any lock and any lookup, and answers `403`.
-const KEY_TEAM_OPERATIONS: [(&str, &str); 8] = [
+const KEY_TEAM_OPERATIONS: [(&str, &str); 9] = [
     ("delete", "/v1/invitations/{invitation_id}"),
     ("get", "/v1/invitations"),
     ("patch", "/v1/users/{user_id}"),
@@ -2853,6 +3002,7 @@ const KEY_TEAM_OPERATIONS: [(&str, &str); 8] = [
     ("post", "/v1/users/{user_id}/deactivate"),
     ("post", "/v1/users/{user_id}/reactivate"),
     ("put", "/v1/users/{user_id}/memberships"),
+    ("delete", "/v1/users/{user_id}/calendar-connection"),
 ];
 
 /// Added to the session phase's plan numbering so the key phases create units, users
@@ -3503,6 +3653,8 @@ fn every_documented_operation_has_a_request_builder() {
         mcp_key: ats_core::ids::ApiKeyId::new(),
         gate_proposal: uuid::Uuid::new_v4(),
         interviewer_pool: uuid::Uuid::new_v4(),
+        scheduling_link: uuid::Uuid::new_v4(),
+        scheduled_event: uuid::Uuid::new_v4(),
         account: ats_core::ids::ChannelAccountId::new(),
         question_sets: vec![ats_core::ids::ScreeningQuestionSetId::new()],
         screening_session: uuid::Uuid::new_v4(),
