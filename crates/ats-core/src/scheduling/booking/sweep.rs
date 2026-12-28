@@ -19,16 +19,24 @@ const ORGANIZATIONS: &str = "\
 SELECT DISTINCT organization_id FROM scheduling_links WHERE status IN ('open', 'booked')
 ORDER BY organization_id";
 
+/// Both take their links in ID order and pass over one that another write holds: the next run
+/// takes it, and no sweep waits in a cycle.
 const EXPIRE: &str = "\
 UPDATE scheduling_links SET status = 'expired', updated_at = now()
-WHERE /*tenant*/organization_id = $1 AND status = 'open' AND expires_at <= now()";
+WHERE /*tenant*/organization_id = $1 AND id = ANY(ARRAY(
+    SELECT l.id FROM scheduling_links l
+    WHERE /*tenant*/l.organization_id = $1 AND l.status = 'open' AND l.expires_at <= now()
+    ORDER BY l.id FOR UPDATE SKIP LOCKED))";
 
 const COMPLETE: &str = "\
-UPDATE scheduling_links l SET status = 'completed', updated_at = now()
-WHERE /*tenant*/l.organization_id = $1 AND l.status = 'booked' AND EXISTS (
-    SELECT 1 FROM scheduled_events e
-    WHERE e.organization_id = l.organization_id AND e.link_id = l.id AND e.status = 'confirmed'
-      AND e.ends_at + INTERVAL '24 hours' < now())";
+UPDATE scheduling_links SET status = 'completed', updated_at = now()
+WHERE /*tenant*/organization_id = $1 AND id = ANY(ARRAY(
+    SELECT l.id FROM scheduling_links l
+    WHERE /*tenant*/l.organization_id = $1 AND l.status = 'booked' AND EXISTS (
+        SELECT 1 FROM scheduled_events e
+        WHERE e.organization_id = l.organization_id AND e.link_id = l.id
+          AND e.status = 'confirmed' AND e.ends_at + INTERVAL '24 hours' < now())
+    ORDER BY l.id FOR UPDATE SKIP LOCKED))";
 
 /// Deliverable for 15 minutes, with no task that can still send it.
 const LOST_INVITATIONS: &str = "\

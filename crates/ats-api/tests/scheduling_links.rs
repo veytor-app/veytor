@@ -1203,6 +1203,61 @@ async fn an_expired_link_the_sweep_has_not_reached_is_over() {
     assert_eq!(again.status, 201, "{}", again.text);
 }
 
+/// A write that settles several dead links of one application locks them by ascending ID, as
+/// every writer of several links does.
+#[tokio::test]
+async fn a_write_settles_its_dead_links_in_id_order() {
+    const LOW: &str = "00000000-0000-0000-0000-000000000001";
+    const HIGH: &str = "00000000-0000-0000-0000-000000000002";
+    let world = World::new().await;
+    let applied = world.applied(Some("ana@example.com")).await;
+    let link = world.link(&applied).await;
+    let cancel = format!("scheduling-links/{link}/cancel");
+    assert_eq!(world.call("POST", &cancel, None).await.status, 200);
+    // The higher ID is stored first, so an unordered update locks it first.
+    for (id, nth) in [(HIGH, 0), (LOW, 1)] {
+        world
+            .execute(&format!(
+                "INSERT INTO scheduling_links
+                 SELECT (jsonb_populate_record(l, jsonb_build_object(
+                     'id', '{id}', 'status', 'open', 'cancel_reason', NULL,
+                     'expires_at', now() - interval '1 second', 'stage_id',
+                     (SELECT s.id FROM pipeline_stages s WHERE s.job_id = l.job_id
+                      ORDER BY s.id = l.stage_id DESC, s.id OFFSET {nth} LIMIT 1)))).*
+                 FROM scheduling_links l WHERE l.id = '{link}'"
+            ))
+            .await;
+    }
+
+    let mut holder = world.app.pool.begin().await.expect("begin");
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(world.org.as_uuid().to_string())
+        .execute(&mut *holder)
+        .await
+        .expect("scope");
+    let lock = |id: &str| format!("SELECT id FROM scheduling_links WHERE id = '{id}' FOR UPDATE");
+    sqlx::query(&lock(LOW))
+        .execute(&mut *holder)
+        .await
+        .expect("lock");
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *holder)
+        .await
+        .expect("pid");
+    let meanwhile = async {
+        testing::until_waiters_on(&world.app.pool, pid, 1).await;
+        sqlx::query(&lock(HIGH))
+            .execute(&mut *holder)
+            .await
+            .expect("no deadlock");
+        holder.commit().await.expect("commit");
+    };
+
+    let (created, ()) = tokio::join!(world.create(&applied), meanwhile);
+
+    assert_eq!(created.status, 201, "{}", created.text);
+}
+
 #[tokio::test]
 async fn a_correction_leaves_a_booked_interview_and_a_resend_shows_it() {
     let world = World::new().await;
