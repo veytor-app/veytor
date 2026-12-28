@@ -46,7 +46,7 @@ use crate::error::ApiError;
 /// Unsafe operations whose route accepts an API key as its principal (§7.1): every route
 /// that authenticates a session or a key through `AuthContext`, `BusinessUnitScope`, or
 /// `DeferredSession`. `(method, matched path)` pairs, as served.
-const KEY_ROUTES: [(&str, &str); 110] = [
+const KEY_ROUTES: [(&str, &str); 113] = [
     (
         "POST",
         "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add",
@@ -348,6 +348,10 @@ const KEY_ROUTES: [(&str, &str); 110] = [
     ("POST", "/v1/users/{user_id}/reactivate"),
     // A key gets `403` from the handler: preferences belong to a person.
     ("PUT", "/v1/me/scheduling-preferences"),
+    // A key gets `403` from the handler, as above.
+    ("POST", "/v1/me/calendar-connection/authorize"),
+    ("DELETE", "/v1/me/calendar-connection"),
+    ("DELETE", "/v1/users/{user_id}/calendar-connection"),
     (
         "POST",
         "/v1/business-units/{business_unit_id}/interviewer-pools",

@@ -37,3 +37,4 @@ analytics.read | business_unit | owner, admin | recruiter, hiring_manager | admi
 referrals.create | business_unit | owner, admin | recruiter, hiring_manager, interviewer | -
 scheduling.read | business_unit | owner, admin | recruiter, hiring_manager | admin, recruiter, hiring_manager
 scheduling.manage | business_unit | owner, admin | recruiter, hiring_manager | admin, recruiter, hiring_manager
+imports.manage | business_unit | owner, admin | recruiter | -

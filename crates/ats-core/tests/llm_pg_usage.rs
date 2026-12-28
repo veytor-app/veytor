@@ -622,6 +622,8 @@ async fn no_migration_adds_another_vector_column_or_stores_provider_keys() {
         "candidate_documents.object_key",
         "object_deletions.object_key",
         "upload_orphans.object_key",
+        // The uploaded file of an import batch.
+        "import_batches.object_key",
     ];
     // An integration key's public ID is separate from the secret and cannot authenticate.
     let public_key_id = "api_keys.key_id";
@@ -635,6 +637,8 @@ async fn no_migration_adds_another_vector_column_or_stores_provider_keys() {
     let search_key = "candidates.search_key";
     // Which API key record a gate proposal came through: its row ID, never the token.
     let proposal_key_reference = "mcp_gate_proposals.via_api_key_id";
+    // How many duplicate keys an imported row added: a count, no key material.
+    let added_key_count = "import_rows.keys_added";
     let allowed_notice_kinds: String = sqlx::query_scalar(
         "SELECT pg_get_constraintdef(oid) FROM pg_constraint
          WHERE conrelid = 'key_notice_outcomes'::regclass
@@ -659,6 +663,7 @@ async fn no_migration_adds_another_vector_column_or_stores_provider_keys() {
                 && column.as_str() != call_attempt_key
                 && column.as_str() != search_key
                 && column.as_str() != proposal_key_reference
+                && column.as_str() != added_key_count
         })
         .collect();
     assert!(key_columns.is_empty(), "{key_columns:?}");
