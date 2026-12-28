@@ -1114,6 +1114,143 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The unit's imports, newest first. */
+        get: operations["listImports"];
+        put?: never;
+        /** Upload a file to import. */
+        post: operations["createImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/imports/{import_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One import. */
+        get: operations["getImport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/imports/{import_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel an import, or stop it while it commits. */
+        post: operations["cancelImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/imports/{import_id}/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm the preview and import its rows. */
+        post: operations["commitImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/imports/{import_id}/errors.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The errors as CSV, one record per error, in the caller's locale. */
+        get: operations["downloadImportErrors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/imports/{import_id}/mapping": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Store the mapping and compute a preview. */
+        put: operations["putImportMapping"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/imports/{import_id}/rows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The rows of the preview, by line, with what the commit did. */
+        get: operations["listImportRows"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/imports/{import_id}/values": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The distinct values of a column, to map jobs and stages. */
+        get: operations["getImportColumnValues"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/inbound-email": {
         parameters: {
             query?: never;
@@ -5052,6 +5189,8 @@ export interface components {
             format: string;
             /** Format: date-time */
             generated_at: string;
+            /** @description The rows of uploaded files, still kept, that name the candidate. */
+            import_rows: components["schemas"]["ExportImportRow"][];
             inbound_email_receipts: components["schemas"]["ExportInboundEmail"][];
             /** @description The scheduling links sent to the candidate, with their interviews. */
             interviews: components["schemas"]["ExportInterviewLink"][];
@@ -5350,6 +5489,15 @@ export interface components {
              * @description `daily_ceiling` plus today's staff raise.
              */
             today_ceiling: number;
+        };
+        CommitImport: {
+            /**
+             * Format: int32
+             * @description The version of the confirmation text the person checked (§7.6). Now `1`.
+             */
+            confirmation_version: number;
+            /** Format: int32 */
+            expected_preview_revision: number;
         };
         ComplianceAiAuditEntry: {
             /** Format: uuid */
@@ -6314,6 +6462,15 @@ export interface components {
             generated_at: string;
             items: components["schemas"]["ExplanationItem"][];
         };
+        /** @description One row of an import that has not yet deleted its file content. */
+        ExportImportRow: {
+            /** Format: uuid */
+            import_id: string;
+            /** Format: int64 */
+            line: number;
+            /** @description The mapped values. A tax ID is shown by its kind only. */
+            values: unknown;
+        };
         /** @description One mailed-in message stored for the candidate. */
         ExportInboundEmail: {
             /** @description Whether this message created the candidate. */
@@ -6795,6 +6952,299 @@ export interface components {
             phone_revision?: number | null;
             /** @description How the person was checked: `in_person`, `phone_call`, `letter`, or `other` (default). */
             received_via?: string | null;
+        };
+        /** @enum {string} */
+        ImportAvailableAction: "edit_mapping" | "download_errors" | "cancel" | "commit" | "stop";
+        ImportBatch: {
+            available_actions: components["schemas"]["ImportAvailableAction"][];
+            /** @description `null` before inspection and after the file content is deleted. */
+            columns: components["schemas"]["ImportColumn"][] | null;
+            /** Format: date-time */
+            committed_at: string | null;
+            /** Format: uuid */
+            committed_by: string | null;
+            /** Format: int32 */
+            confirmation_version: number | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            created_by: string;
+            delimiter: null | components["schemas"]["ImportDelimiter"];
+            encoding: null | components["schemas"]["ImportEncoding"];
+            /** Format: date-time */
+            expires_at: string;
+            failure_code: null | components["schemas"]["ImportFailureCode"];
+            /** Format: date-time */
+            finished_at: string | null;
+            format: null | components["schemas"]["ImportFormat"];
+            /** Format: uuid */
+            id: string;
+            mapping: null | components["schemas"]["ImportMapping"];
+            /** Format: int32 */
+            mapping_revision: number;
+            /** Format: int32 */
+            preview_revision: number | null;
+            /** Format: int64 */
+            processed_rows: number;
+            /** Format: date-time */
+            purged_at: string | null;
+            /** Format: int64 */
+            row_count: number | null;
+            /** Format: int64 */
+            size_bytes: number | null;
+            status: components["schemas"]["ImportStatus"];
+            suggested_mapping: null | components["schemas"]["ImportFields"];
+            summary: components["schemas"]["ImportSummary"];
+        };
+        ImportBatchPage: {
+            items: components["schemas"]["ImportBatch"][];
+            next_cursor: string | null;
+        };
+        ImportColumn: {
+            label: string;
+            samples: string[];
+        };
+        ImportColumnValue: {
+            /** Format: int64 */
+            first_line: number;
+            /** Format: int64 */
+            rows: number;
+            value: string;
+            within_value?: string;
+        };
+        ImportColumnValues: {
+            /** @description Distinct trimmed values, most frequent first. */
+            items: components["schemas"]["ImportColumnValue"][];
+            truncated: boolean;
+        };
+        /**
+         * @description The codes in the `errors` of a `422 validation-failed` commit (§7.6).
+         * @enum {string}
+         */
+        ImportCommitCode: "import.confirmation_required" | "import.nothing_to_commit";
+        ImportCommitSummary: {
+            /** Format: int64 */
+            applications: number;
+            /** Format: int64 */
+            created: number;
+            /** Format: int64 */
+            error: number;
+            /** Format: int64 */
+            keys_added: number;
+            /** Format: int64 */
+            merged: number;
+            /** Format: int64 */
+            skipped: number;
+        };
+        /** @enum {string} */
+        ImportCommittedAction: "created" | "merged" | "skipped" | "error";
+        /** @enum {string} */
+        ImportDateFormat: "YYYY-MM-DD" | "DD/MM/YYYY" | "MM/DD/YYYY";
+        ImportDefaults: {
+            country_code?: string;
+            date_format?: components["schemas"]["ImportDateFormat"];
+            /** @description `en-US` or `pt-BR`. */
+            locale?: string;
+        };
+        /** @enum {string} */
+        ImportDelimiter: "," | ";" | "\t" | "|";
+        /** @enum {string} */
+        ImportEncoding: "utf-8" | "windows-1252";
+        /**
+         * @description Why a batch is `failed` (§5.1).
+         * @enum {string}
+         */
+        ImportFailureCode: "file.unreadable" | "file.not_an_array" | "file.duplicate_member" | "file.json_member_limit" | "file.no_header" | "file.too_many_rows" | "file.too_many_columns" | "file.cell_too_long" | "file.nested_too_deep" | "permission_revoked" | "job_failed";
+        /** @description Target to column index. */
+        ImportFields: {
+            /** Format: int32 */
+            country_code?: number;
+            /** Format: int32 */
+            email?: number;
+            /** Format: int32 */
+            first_name?: number;
+            /** Format: int32 */
+            full_name?: number;
+            /** Format: int32 */
+            job?: number;
+            /** Format: int32 */
+            last_activity_on?: number;
+            /** Format: int32 */
+            last_name?: number;
+            /** Format: int32 */
+            linkedin_url?: number;
+            /** Format: int32 */
+            locale?: number;
+            /** Format: int32 */
+            phone?: number;
+            /** Format: int32 */
+            stage?: number;
+            /** Format: int32 */
+            tax_id?: number;
+        };
+        /** @enum {string} */
+        ImportFormat: "csv" | "json";
+        /** @enum {string} */
+        ImportKey: "email" | "phone" | "tax_id" | "linkedin_url";
+        ImportKeyConflict: {
+            /**
+             * Format: uuid
+             * @description The candidate that holds the key. Exactly one of this and `holder_line` is set.
+             */
+            candidate_id?: string;
+            /**
+             * Format: int64
+             * @description The earlier line of the file that holds the key
+             */
+            holder_line?: number;
+            key: components["schemas"]["ImportKey"];
+        };
+        ImportMapping: {
+            defaults?: components["schemas"]["ImportDefaults"];
+            delimiter?: components["schemas"]["ImportDelimiter"];
+            encoding?: components["schemas"]["ImportEncoding"];
+            fields: components["schemas"]["ImportFields"];
+            format?: components["schemas"]["ImportFormat"];
+            values?: components["schemas"]["ImportValueMappings"];
+        };
+        /**
+         * @description The codes in the `errors` of a `422 validation-failed` mapping (§6.2).
+         * @enum {string}
+         */
+        ImportMappingCode: "mapping.identity_key_required" | "mapping.name_required" | "mapping.name_conflict" | "mapping.stage_without_job" | "mapping.tax_id_unsupported" | "mapping.unknown_job" | "mapping.unknown_stage" | "mapping.stage_not_active" | "mapping.column_reused" | "mapping.unknown_column";
+        ImportNoticeCounts: {
+            /** Format: int64 */
+            email: number;
+            /** Format: int64 */
+            phone: number;
+            /** Format: int64 */
+            undelivered: number;
+        };
+        ImportPreviewSummary: {
+            /** Format: int64 */
+            applications_to_create: number;
+            /** @description Count by error code. */
+            by_error_code: {
+                [key: string]: number;
+            };
+            /** @description Count by skip reason. */
+            by_skip_reason: {
+                [key: string]: number;
+            };
+            /** @description Count by warning code. */
+            by_warning_code: {
+                [key: string]: number;
+            };
+            /** Format: int64 */
+            candidates_to_create: number;
+            /** Format: int64 */
+            create: number;
+            /** Format: int64 */
+            error: number;
+            /** Format: int64 */
+            key_change_notices: number;
+            /** Format: int64 */
+            keys_to_add: number;
+            /** Format: int64 */
+            merge: number;
+            notices: components["schemas"]["ImportNoticeCounts"];
+            /** Format: int64 */
+            rows: number;
+            /** Format: int64 */
+            skip: number;
+            /** Format: int64 */
+            with_warnings: number;
+        };
+        ImportRow: {
+            action: components["schemas"]["ImportRowAction"];
+            /** Format: uuid */
+            application_id: string | null;
+            /** Format: uuid */
+            candidate_id: string | null;
+            changed_since_preview: boolean;
+            committed_action: null | components["schemas"]["ImportCommittedAction"];
+            errors: components["schemas"]["ImportRowError"][];
+            /** Format: int64 */
+            line: number;
+            matched_on: components["schemas"]["ImportKey"][];
+            skip_reason: null | components["schemas"]["ImportSkipReason"];
+            values: null | components["schemas"]["ImportRowValues"];
+            warnings: components["schemas"]["ImportRowWarning"][];
+        };
+        /** @enum {string} */
+        ImportRowAction: "create" | "merge" | "skip" | "error";
+        ImportRowError: {
+            /**
+             * Format: uuid
+             * @description The holder of `candidate.phone_match_unconfirmed`. At most one of this and
+             *     `holder_line` is set.
+             */
+            candidate_id?: string;
+            code: components["schemas"]["ImportRowErrorCode"];
+            conflicts?: components["schemas"]["ImportKeyConflict"][];
+            field?: components["schemas"]["ImportTarget"];
+            /**
+             * Format: int64
+             * @description The earlier line of the file that holds the key
+             */
+            holder_line?: number;
+        };
+        /** @enum {string} */
+        ImportRowErrorCode: "row.cell_count" | "row.preview_changed" | "value.array_not_supported" | "candidate.identity_required" | "candidate.key_held" | "candidate.phone_match_unconfirmed" | "email.invalid" | "full_name.invalid_length" | "full_name.control_characters" | "phone.invalid_format" | "linkedin_url.invalid" | "country_code.unknown" | "locale.unsupported" | "tax_id.unsupported_kind" | "tax_id.invalid_format" | "tax_id.invalid_checksum" | "tax_id.invalid_value" | "last_activity_on.invalid" | "last_activity_on.in_future" | "last_activity_on.past_retention" | "job.unmapped_value" | "job.not_open" | "stage.unmapped_value" | "stage.archived" | "stage.not_active";
+        ImportRowPage: {
+            items: components["schemas"]["ImportRow"][];
+            next_cursor: string | null;
+        };
+        /** @description A row's mapped values. A tax ID is shown as present or not, never its value or digest. */
+        ImportRowValues: {
+            country_code: string | null;
+            email: string | null;
+            full_name: string | null;
+            /** Format: uuid */
+            job_id: string | null;
+            /** Format: date */
+            last_activity_on: string | null;
+            linkedin_url: string | null;
+            locale: string | null;
+            phone: string | null;
+            /** Format: uuid */
+            stage_id: string | null;
+            tax_id_present: boolean;
+        };
+        ImportRowWarning: {
+            code: components["schemas"]["ImportRowWarningCode"];
+            field?: components["schemas"]["ImportTarget"];
+        };
+        /** @enum {string} */
+        ImportRowWarningCode: "full_name_differs" | "email_differs" | "phone_differs" | "tax_id_differs" | "linkedin_url_differs" | "country_code_differs" | "locale_differs" | "stage_differs";
+        /** @enum {string} */
+        ImportSkipReason: "already_imported" | "no_change";
+        /** @enum {string} */
+        ImportStatus: "inspecting" | "needs_mapping" | "validating" | "previewed" | "committing" | "completed" | "cancelled" | "failed" | "expired";
+        ImportSummary: {
+            commit?: components["schemas"]["ImportCommitSummary"];
+            preview?: components["schemas"]["ImportPreviewSummary"];
+        };
+        /** @enum {string} */
+        ImportTarget: "full_name" | "first_name" | "last_name" | "email" | "phone" | "country_code" | "locale" | "tax_id" | "linkedin_url" | "last_activity_on" | "job" | "stage";
+        ImportUpload: {
+            /**
+             * Format: binary
+             * @description A CSV or JSON file of at most 25 MiB. Its name is discarded.
+             */
+            file: string;
+        };
+        ImportValueMappings: {
+            /** @description File value to job ID; `null` imports the candidate without an application. */
+            job?: {
+                [key: string]: string | null;
+            };
+            /** @description Job ID to file value to stage ID. */
+            stage?: {
+                [key: string]: {
+                    [key: string]: string;
+                };
+            };
         };
         InboundEmailResult: {
             /** Format: uuid */
@@ -8509,6 +8959,11 @@ export interface components {
             detail: string;
             /** @description The invalid fields. Only on `validation-failed`. */
             errors?: components["schemas"]["FieldError"][];
+            /**
+             * Format: uuid
+             * @description The batch of the unit that is committing. Only on `import-in-progress`.
+             */
+            import_id?: string;
             /** @description The request path. */
             instance?: string;
             /**
@@ -8665,6 +9120,11 @@ export interface components {
          * @enum {string}
          */
         PurposeBody: "ai_scoring" | "interview_recording" | "talent_pool";
+        PutImportMapping: {
+            /** Format: int32 */
+            expected_mapping_revision: number;
+            mapping: components["schemas"]["ImportMapping"];
+        };
         /** @description A complete LLM provider configuration. */
         PutLlmCredentials: {
             /**
@@ -15520,6 +15980,872 @@ export interface operations {
             /** @description Retryable lock timeout. */
             503: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listImports: {
+        parameters: {
+            query?: {
+                /** @description From `next_cursor`. */
+                cursor?: string;
+                /** @description 20 when absent. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The business unit. */
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of batches. */
+            200: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportBatchPage"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. */
+            422: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    createImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit. */
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["ImportUpload"];
+            };
+        };
+        responses: {
+            /** @description The batch, in `inspecting`. */
+            201: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportBatch"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden, or CSRF Rejected. */
+            403: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `import-limit`: the unit has 10 batches that are not terminal. */
+            409: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Payload Too Large. */
+            413: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unsupported File, with the file-level `code`; or Validation Failed. */
+            422: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate Limited. */
+            429: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Storage is unavailable, or too many uploads run. */
+            503: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit. */
+                business_unit_id: string;
+                /** @description The import. */
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The batch. */
+            200: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportBatch"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    cancelImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit. */
+                business_unit_id: string;
+                /** @description The import. */
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The batch: `cancelled`, or committing with a stop requested. */
+            200: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportBatch"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden, or CSRF Rejected. */
+            403: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `import-state-conflict`: the batch is terminal. */
+            409: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    commitImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit. */
+                business_unit_id: string;
+                /** @description The import. */
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommitImport"];
+            };
+        };
+        responses: {
+            /** @description The batch, in `committing`. */
+            202: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportBatch"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: it also needs `candidates.manage` and `applications.manage`; or CSRF Rejected. */
+            403: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `import-state-conflict`, or `import-in-progress` naming the batch of the unit that is committing. */
+            409: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: `import.confirmation_required` or `import.nothing_to_commit`. */
+            422: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    downloadImportErrors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit. */
+                business_unit_id: string;
+                /** @description The import. */
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description `line, field, column, code, message`, then the row's values, with a byte order mark. */
+            200: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv; charset=utf-8": string;
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `import-state-conflict`: there is no preview yet. */
+            409: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    putImportMapping: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit. */
+                business_unit_id: string;
+                /** @description The import. */
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutImportMapping"];
+            };
+        };
+        responses: {
+            /** @description The batch, in `validating`, or `inspecting` for a parser override. */
+            202: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportBatch"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden, or CSRF Rejected. */
+            403: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `import-state-conflict`. */
+            409: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `import-purged`. */
+            410: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed, one `errors` entry for each broken mapping rule. */
+            422: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listImportRows: {
+        parameters: {
+            query?: {
+                /** @description The preview action. */
+                action?: components["schemas"]["ImportRowAction"];
+                /** @description Only rows with a warning. */
+                has_warnings?: boolean;
+                /** @description Only rows the commit refused because the data changed. */
+                changed_since_preview?: boolean;
+                /** @description From `next_cursor`. */
+                cursor?: string;
+                /** @description 100 when absent. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The business unit. */
+                business_unit_id: string;
+                /** @description The import. */
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of rows. */
+            200: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportRowPage"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `import-state-conflict`: there is no preview yet. */
+            409: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. */
+            422: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getImportColumnValues: {
+        parameters: {
+            query: {
+                /** @description The column index. */
+                column: number;
+                /** @description Groups the values within another column's, such as stages within jobs. */
+                within_column?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The business unit. */
+                business_unit_id: string;
+                /** @description The import. */
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The values. */
+            200: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportColumnValues"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `import-state-conflict`. */
+            409: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `import-purged`: the file content was deleted. */
+            410: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. */
+            422: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
                     [name: string]: unknown;
                 };
                 content: {

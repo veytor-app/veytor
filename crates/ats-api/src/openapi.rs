@@ -398,6 +398,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     crate::resume_matching_contract::add_to(&mut document);
     crate::talent_pool_contract::add_to(&mut document);
     crate::scheduling_contract::add_to(&mut document);
+    crate::import_contract::add_to(&mut document);
     for item in document.paths.paths.values_mut() {
         for operation in [
             &mut item.get,
@@ -437,7 +438,7 @@ fn state_membership_cap(document: &mut utoipa::openapi::OpenApi) {
 
 /// Any handler can fail unexpectedly (a panic becomes a `500`), so every operation lists the
 /// `500` Problem Details response. Operations list their other error responses themselves.
-fn add_internal_error(operation: &mut Operation) {
+pub(crate) fn add_internal_error(operation: &mut Operation) {
     operation
         .responses
         .responses

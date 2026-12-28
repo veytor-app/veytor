@@ -82,11 +82,23 @@ pub struct CandidateExport {
     pub fit_explanations: Vec<ExportFitExplanation>,
     pub talent_pool: ExportTalentPool,
     pub application_submissions: Vec<ExportSubmission>,
+    /// The rows of uploaded files, still kept, that name the candidate.
+    pub import_rows: Vec<ExportImportRow>,
     /// The scheduling links sent to the candidate, with their interviews.
     pub interviews: Vec<ExportInterviewLink>,
     /// `complete`, or `partial` when `omitted` or `offers_status` says that something was left out.
     pub status: String,
     pub omitted: Vec<ExportOmission>,
+}
+
+/// One row of an import that has not yet deleted its file content.
+#[derive(ToSchema)]
+pub struct ExportImportRow {
+    #[schema(value_type = String, format = "uuid")]
+    pub import_id: uuid::Uuid,
+    pub line: u64,
+    /// The mapped values. A tax ID is shown by its kind only.
+    pub values: Value,
 }
 
 /// One scheduling link and the interviews booked through it.

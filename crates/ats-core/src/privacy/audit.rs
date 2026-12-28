@@ -215,6 +215,7 @@ pub enum AuditAction {
     WebhookEndpointSecretRotated,
     WebhookEndpointTestSent,
     WebhookDeliveryRedelivered,
+    ImportFinished,
 }
 
 impl AuditAction {
@@ -336,6 +337,7 @@ impl AuditAction {
         Self::WebhookEndpointSecretRotated,
         Self::WebhookEndpointTestSent,
         Self::WebhookDeliveryRedelivered,
+        Self::ImportFinished,
     ];
 
     /// The stable name, such as `consent.granted`.
@@ -458,6 +460,7 @@ impl AuditAction {
             Self::WebhookEndpointSecretRotated => "webhook_endpoint.secret_rotated",
             Self::WebhookEndpointTestSent => "webhook_endpoint.test_sent",
             Self::WebhookDeliveryRedelivered => "webhook_delivery.redelivered",
+            Self::ImportFinished => "import.finished",
         }
     }
 
@@ -565,6 +568,8 @@ pub enum Subject {
     MessagingAccount(ChannelAccountId),
     /// A user, such as the owner of an MCP key.
     User(UserId),
+    /// A batch of the migration importer.
+    Import(crate::ids::ImportBatchId),
 }
 
 impl Subject {
@@ -577,6 +582,7 @@ impl Subject {
             Self::WebhookEndpoint(_) => "webhook_endpoint",
             Self::MessagingAccount(_) => "messaging_account",
             Self::User(_) => "user",
+            Self::Import(_) => "import",
         }
     }
 
@@ -589,6 +595,7 @@ impl Subject {
             Self::WebhookEndpoint(id) => id.as_uuid(),
             Self::MessagingAccount(id) => id.as_uuid(),
             Self::User(id) => id.as_uuid(),
+            Self::Import(id) => id.as_uuid(),
         }
     }
 
@@ -1452,6 +1459,10 @@ pub enum AuditEvent {
         delivery_id: WebhookDeliveryId,
         redelivery_of: WebhookDeliveryId,
     },
+    /// A commit ended. The status it ended with, never a count of the file's content.
+    ImportFinished {
+        status: &'static str,
+    },
 }
 
 impl AuditEvent {
@@ -1468,6 +1479,7 @@ impl AuditEvent {
             Self::WebhookEndpointSecretRotated => AuditAction::WebhookEndpointSecretRotated,
             Self::WebhookEndpointTestSent { .. } => AuditAction::WebhookEndpointTestSent,
             Self::WebhookDeliveryRedelivered { .. } => AuditAction::WebhookDeliveryRedelivered,
+            Self::ImportFinished { .. } => AuditAction::ImportFinished,
             Self::CandidateCreated => AuditAction::CandidateCreated,
             Self::JobCreated => AuditAction::JobCreated,
             Self::MessagingAccountCreated { .. } => AuditAction::MessagingAccountCreated,
@@ -1621,6 +1633,7 @@ impl AuditEvent {
             | Self::WebhookEndpointSecretRotated => json!({}),
             Self::WebhookEndpointUpdated { fields } => json!({ "fields": fields }),
             Self::WebhookEndpointTestSent { delivery_id } => json!({ "delivery_id": delivery_id }),
+            Self::ImportFinished { status } => json!({ "status": status }),
             Self::WebhookDeliveryRedelivered {
                 delivery_id,
                 redelivery_of,

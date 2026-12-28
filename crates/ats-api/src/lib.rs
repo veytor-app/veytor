@@ -11,6 +11,7 @@ pub mod error;
 mod fair_admission;
 pub mod fast_apply_contract;
 pub mod health;
+pub mod import_contract;
 pub mod live;
 pub mod mcp;
 pub mod offer_contract;
