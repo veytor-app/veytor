@@ -233,6 +233,12 @@ async fn a_blocked_phrase_is_refused_before_and_after_the_translation() {
     assert_eq!(before.json()["errors"][0]["pointer"], "/query");
     assert!(setup.fake.requests().is_empty());
 
+    let reduced = setup.ask("developer, christians 12 only").await;
+
+    assert_eq!(error_codes(&reduced)[0], "talent_search.query_blocked");
+    assert_eq!(reduced.json()["errors"][0]["pointer"], "/query");
+    assert!(setup.fake.requests().is_empty());
+
     setup.script(answer("male candidates only", json!({})));
     let after = setup.ask("developer").await;
 

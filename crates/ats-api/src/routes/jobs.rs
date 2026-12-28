@@ -15,6 +15,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use crate::error::Query;
 use ats_core::auth::permissions::UnitPermission;
 use ats_core::country_packs::{CountryCode, Currency};
 use ats_core::country_packs::{RuleCategory, Severity};
@@ -35,7 +36,7 @@ use ats_core::repo::candidates::CreatedBy;
 use ats_core::repo::job_workflow::JobApproval;
 use ats_core::repo::jobs::{Job, Opening};
 use ats_core::tenancy::TenantTx;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -1169,12 +1170,12 @@ pub async fn list_jobs(
     scope.ctx.require_in(unit, UnitPermission::JobsRead)?;
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
     if !(1..=MAX_LIMIT).contains(&limit) {
-        return Err(ApiError::MalformedRequest);
+        return Err(ApiError::MalformedQuery);
     }
     let after = query
         .cursor
         .as_deref()
-        .map(|text| ListCursor::decode(text).ok_or(ApiError::MalformedRequest))
+        .map(|text| ListCursor::decode(text).ok_or(ApiError::MalformedQuery))
         .transpose()?;
     let mut tx = scope.ctx.tenant_read_snapshot().await?;
     // One more than the page, to know whether another page follows.

@@ -2580,3 +2580,196 @@ async fn cancelled_start(guard_check: bool) {
         pool.close().await;
     }
 }
+
+/// Stores what a dump of an older, busier server leaves behind: positions above this server's.
+async fn restore_foreign_positions(board: &Board) -> i64 {
+    let pool = &board.app.pool;
+    let foreign = testing::system_scalar(
+        pool,
+        "SELECT (pg_snapshot_xmax(pg_current_snapshot())::text::bigint + 1000000)::text",
+    )
+    .await
+    .unwrap();
+    board.add(1).await;
+    for sql in [
+        format!("UPDATE pipeline_event_frontier SET frontier = {foreign}"),
+        format!(
+            "INSERT INTO pipeline_event_horizons (sampled_at, horizon)
+             VALUES (clock_timestamp() - interval '20 minutes', {foreign})"
+        ),
+        format!(
+            "UPDATE pipeline_events
+             SET tx_id = {foreign}, created_at = created_at - interval '1 day'"
+        ),
+    ] {
+        testing::system_execute(pool, &sql).await;
+    }
+    assert_eq!(stored(pool).await.1, 1, "one foreign event");
+    foreign.parse().unwrap()
+}
+
+/// The frontier, the number of events, and the number of samples above this server.
+async fn stored(pool: &sqlx::PgPool) -> (i64, i64, i64) {
+    let row = testing::system_scalar(
+        pool,
+        "SELECT concat_ws(' ',
+                (SELECT frontier FROM pipeline_event_frontier),
+                (SELECT count(*) FROM pipeline_events),
+                (SELECT count(*) FROM pipeline_event_horizons
+                  WHERE horizon >= pg_snapshot_xmax(pg_current_snapshot())::text::bigint))",
+    )
+    .await
+    .unwrap();
+    let mut values = row.split(' ').map(|value| value.parse().unwrap());
+    let mut next = || values.next().unwrap();
+    (next(), next(), next())
+}
+
+fn test_hub(board: &Board) -> std::sync::Arc<ats_api::live::LiveHub> {
+    ats_api::live::LiveHub::for_tests(
+        ats_core::pipeline::events::LiveSettings::default(),
+        std::sync::Arc::new(ats_core::pipeline::events::CursorKeys::for_tests(7)),
+        std::sync::Arc::new(ats_core::ai::clock::SystemClock),
+        board.app.pool.clone(),
+    )
+}
+
+#[tokio::test]
+async fn live_board_recovers_from_positions_of_another_server() {
+    use ats_core::pipeline::events;
+    let board = Board::new().await;
+    let foreign = restore_foreign_positions(&board).await;
+    let hub = test_hub(&board);
+    let subscription = hub
+        .subscribe(
+            board.org,
+            JobId::from_uuid(Uuid::parse_str(&board.job).unwrap()),
+            ats_core::ids::SessionId::new(),
+            ats_core::ids::UserId::new(),
+        )
+        .unwrap();
+
+    events::sweep(&board.app.pool).await.unwrap();
+    assert_eq!(stored(&board.app.pool).await, (0, 0, 0));
+    let poll = hub.poll_once().await.unwrap();
+    assert!(poll.frontier < foreign);
+    assert_eq!(poll.oldest_pending_secs, None, "nothing is pending");
+
+    board.add(2).await;
+    wait_for_readable_event(
+        &board.app.pool,
+        hub.delivered(),
+        events::EventKind::ApplicationCreated,
+    )
+    .await;
+    hub.poll_once().await.unwrap();
+    let frame = hub.next_frame(subscription.id).await.unwrap();
+    assert_eq!(
+        frame.event.as_deref(),
+        Some("application_created"),
+        "the first frame is the new event: no resync and no delayed"
+    );
+    events::sweep(&board.app.pool).await.unwrap();
+    assert_eq!(stored(&board.app.pool).await.1, 1);
+}
+
+#[tokio::test]
+async fn live_board_start_drops_positions_of_another_server() {
+    let board = Board::new().await;
+    restore_foreign_positions(&board).await;
+    let hub = test_hub(&board);
+    hub.start().await;
+    hub.shutdown();
+    assert_eq!(stored(&board.app.pool).await, (0, 0, 0));
+}
+
+#[tokio::test]
+async fn live_board_reset_keeps_positions_of_this_server() {
+    use ats_core::pipeline::events;
+    let board = Board::new().await;
+    // An older transaction holds the horizon below the event written next.
+    let mut open = board.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_current_xact_id()")
+        .execute(&mut *open)
+        .await
+        .unwrap();
+    board.add(1).await;
+    testing::system_execute(
+        &board.app.pool,
+        "UPDATE pipeline_event_frontier
+         SET frontier = pg_snapshot_xmin(pg_current_snapshot())::text::bigint",
+    )
+    .await;
+    let before = stored(&board.app.pool).await;
+    assert_eq!(before.1, 1);
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(board.org.to_string())
+        .execute(&mut *open)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO pipeline_events
+             (organization_id, business_unit_id, job_id, kind, stage_ids, application_ids)
+         SELECT organization_id, business_unit_id, job_id, kind, stage_ids, application_ids
+         FROM pipeline_events",
+    )
+    .execute(&mut *open)
+    .await
+    .unwrap();
+
+    events::reset_foreign_positions(&board.app.pool)
+        .await
+        .unwrap();
+    assert_eq!(stored(&board.app.pool).await, before);
+    open.commit().await.unwrap();
+    assert_eq!(stored(&board.app.pool).await.1, before.1 * 2);
+}
+
+#[tokio::test]
+async fn live_board_cursor_of_another_server_gets_a_resync() {
+    let board = Board::new().await;
+    let job = JobId::from_uuid(Uuid::parse_str(&board.job).unwrap());
+    let hub = test_hub(&board);
+    let cursor = hub.seal(
+        board.org,
+        job,
+        ats_core::pipeline::events::Position::at_horizon(i64::MAX / 2),
+    );
+    hub.poll_once().await.unwrap();
+    let subscriber = ats_api::app::router(
+        common::state(board.app.pool.clone())
+            .with_clock(board.app.clock.clone())
+            .with_live(hub.clone()),
+        ats_api::app::LayerConfig::default(),
+    );
+    let uri = format!(
+        "{}{}/pipeline/events?after={cursor}",
+        board.scope,
+        board.job_path()
+    );
+    let response = tower::ServiceExt::oneshot(
+        subscriber,
+        common::session_request("GET", &uri, Some(&board.session), None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), 200);
+    let mut body = response.into_body();
+    assert!(next_event(&mut body).await.contains("event: resync"));
+}
+
+#[tokio::test]
+async fn a_refused_query_string_names_the_query() {
+    let board = Board::new().await;
+    for suffix in ["/applications", "/applications?stage_id=nope"] {
+        let response = board
+            .call("GET", &format!("{}{suffix}", board.job_path()), None)
+            .await;
+        assert_eq!(response.status, 400, "{}", response.text);
+        let problem = response.json();
+        assert_eq!(problem["type"], "urn:talvoro:problem:malformed-request");
+        assert_eq!(problem["detail"], "The query string is not valid.");
+    }
+    let body = board.call("POST", "/candidates", Some(json!("x"))).await;
+    assert_ne!(body.json()["detail"], "The query string is not valid.");
+}

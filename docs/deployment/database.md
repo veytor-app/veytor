@@ -260,8 +260,22 @@ TALENT_INDEX_DDL_DATABASE_URL='postgres://talvoro_index:...@db:5432/veytor' \
 ```
 
 Never give that variable to the API or the workers. The executor exits at start when its role does
-not own `talent_profile_embeddings`. A single-role install, whose one role owns the table, can set
-`TALENT_INDEX_EXECUTOR=inprocess` instead.
+not own `talent_profile_embeddings`, and then when the event trigger does not confine that role.
+A single-role install, whose one role owns the table, can set
+`TALENT_INDEX_EXECUTOR=inprocess` instead, which needs no event trigger.
+
+**`the event trigger talvoro_index_guard does not confine the index executor's role`** means that
+the database the executor connects to lacks the trigger of the statements above, or holds it
+disabled, limited to some command tags, or on another event. As a superuser, connected to that
+database, create the function and the trigger (not the role again), or, when the trigger exists and
+is only disabled, run:
+
+```sql
+ALTER EVENT TRIGGER talvoro_index_guard ENABLE;
+```
+
+A trigger with a tag filter or on another event must be dropped and created again. Then start the
+executor: it checks only at start.
 
 - **Memory.** Every dedicated index is a graph that should stay in memory: size the server for up
   to the cap times the number of organizations with large units.
@@ -2442,12 +2456,12 @@ short transactions, never while the lock is held (ADR 0007). Three rules follow 
 One API process opens three connection pools with the same `DATABASE_URL`:
 
 - the API's own, of `VEYTOR_DB_MAX_CONNECTIONS` (default 10);
-- the job workers', of 191;
+- the job workers', of 195;
 - one connection that polls for the live pipeline boards.
 
 The workers' pool keeps up to 95 connections while idle: one notification listener for each job
 worker (up to 53 workers), and an advisory lock and a listener for each scheduler of a scheduled
-job (up to 21 schedulers). The other 96 serve the jobs that run: 18 of them are sized for the match
+job (up to 21 schedulers). The other 100 serve the jobs that run: 22 of them are sized for the match
 score and explanation jobs, 4 for the talent profile refresh, and 64 for webhook delivery. A worker
 process makes up to 32 webhook attempts at once, and each holds its task's connection until the
 endpoint answers, for at most 10 seconds, and uses a second one for its own short transactions. The
@@ -2457,13 +2471,13 @@ requests need, and its size does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
 With `TALENT_INDEX_EXECUTOR=inprocess`, a process that builds or drops a talent pool index opens one
 more connection outside these pools for as long as that takes.
 
-One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 192 connections: 202 with the
+One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 196 connections: 206 with the
 default. Builds of `main` before commit bedfa6c3 opened up to `VEYTOR_DB_MAX_CONNECTIONS` + 97.
 Size the server's `max_connections` for that per API process, counting the old and the new
 processes together during a rolling deploy, plus your other clients (the owner role that
 migrates, backups, monitoring), plus the connections the server reserves
 (`superuser_reserved_connections`, 3 by default, and `reserved_connections`). For example, two
-API processes with the default pool, deployed one at a time, need 3 × 202 = 606 connections, plus
+API processes with the default pool, deployed one at a time, need 3 × 206 = 618 connections, plus
 the other clients, plus 3. Already one process with the default pool needs more than PostgreSQL's
 usual `max_connections` of 100, so raise it before you start the release. A
 process whose pools can open more than the server gives an ordinary role logs one warning when it

@@ -13,7 +13,7 @@ use crate::db::DbError;
 use crate::ids::{BusinessUnitId, JobId, OrganizationId};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use crate::repo::{self, micros, tenant_sql};
-use crate::safe_cause::{SafeCause, purge_failed};
+use crate::safe_cause::purge_failed;
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
 /// How many submissions one transaction deletes, so that the locks are short.
@@ -108,7 +108,7 @@ async fn organization_expired(
             Ok(batch) => *deleted += batch,
             Err(error) => {
                 purge_failed(PURGE, organization, None, &error);
-                let stop = stops_the_organization(&error);
+                let stop = error.is_no_single_rows_fault();
                 failure.get_or_insert(error);
                 if stop {
                     break;
@@ -128,7 +128,7 @@ async fn organization_expired(
                         Ok(one) => *deleted += one,
                         Err(error) => {
                             purge_failed(PURGE, organization, Some(id), &error);
-                            if stops_the_organization(&error) {
+                            if error.is_no_single_rows_fault() {
                                 return failure.map_or(Ok(()), Err);
                             }
                         }
@@ -142,17 +142,6 @@ async fn organization_expired(
         }
     }
     failure.map_or(Ok(()), Err)
-}
-
-/// Whether `error` is the fault of no single row: the database is out of reach or ends the
-/// session (SQLSTATE classes `08` and `57P`), a lock or the time ran out.
-fn stops_the_organization(error: &DbError) -> bool {
-    matches!(
-        error,
-        DbError::Unavailable(_) | DbError::LockTimeout | DbError::BudgetExceeded
-    ) || SafeCause::of(error)
-        .sqlstate
-        .is_some_and(|code| code.starts_with("08") || code.starts_with("57P"))
 }
 
 async fn ended(pool: &PgPool, statement: &'static str, now: Timestamp) -> Result<(), DbError> {

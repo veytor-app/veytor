@@ -142,7 +142,11 @@ fn index_executor(runtime: &tokio::runtime::Runtime) -> ExitCode {
     };
     let executor = IndexExecutor::new(config.connect_options, Arc::new(SystemClock));
     runtime.block_on(async {
-        if let Err(err) = executor.check_ownership().await {
+        let checked = match executor.check_ownership().await {
+            Ok(()) => executor.check_guard().await,
+            refused => refused,
+        };
+        if let Err(err) = checked {
             tracing::error!(error = %err, "startup failed");
             eprintln!("{}: startup failed: {err}", program());
             return ExitCode::from(EXIT_STARTUP);

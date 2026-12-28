@@ -23323,7 +23323,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation failed. */
+            /** @description Validation failed. `talent_search.empty_query`: the translation left no filter and no search text. */
             422: {
                 headers: {
                     [name: string]: unknown;

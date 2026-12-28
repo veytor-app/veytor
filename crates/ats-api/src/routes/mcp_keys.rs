@@ -9,6 +9,7 @@
 
 use std::time::Duration;
 
+use crate::error::Query;
 use ats_core::auth::api_keys::{ApiKeyToken, Guard, MAX_NAME_CHARS};
 use ats_core::auth::mcp_keys::{self, IssueError, IssueRequest, McpKeyError};
 use ats_core::auth::password::Verification;
@@ -21,7 +22,7 @@ use ats_core::privacy::audit::TraceId;
 use ats_core::repo;
 use ats_core::repo::mcp_keys::{KeyPosition, McpKey};
 use ats_core::secret::Secret;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::header::CACHE_CONTROL;
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -503,7 +504,7 @@ pub async fn list_mcp_keys(
     let after = query
         .cursor
         .as_deref()
-        .map(|text| decode_cursor(text).ok_or(ApiError::MalformedRequest))
+        .map(|text| decode_cursor(text).ok_or(ApiError::MalformedQuery))
         .transpose()?;
     let mut tx = ctx.tenant_tx().await?;
     let mut keys = repo::mcp_keys::page(&mut tx, after, PAGE + 1).await?;

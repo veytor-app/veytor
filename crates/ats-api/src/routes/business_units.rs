@@ -5,6 +5,7 @@
 //! not there), then the permission is checked (`403`), so a unit of another organization is
 //! indistinguishable from one that does not exist (spec §4, ADR 0003 §1).
 
+use crate::error::Query;
 use ats_core::auth::permissions::{ApiKeyGrant, BusinessUnitRole, OrgPermission};
 use ats_core::business_units::{self, BrandingConfig, BusinessUnitDraft};
 use ats_core::candidates;
@@ -14,7 +15,7 @@ use ats_core::ids::BusinessUnitId;
 use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, Subject, TraceId};
 use ats_core::repo;
 use ats_core::repo::business_units::{BusinessUnit, WriteError};
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};

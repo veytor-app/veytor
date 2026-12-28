@@ -9,13 +9,14 @@ use std::time::Duration;
 
 use ats_core::ai::{BoxFuture, Clock, ImageFailure, ImageFormat, ImageSanitizer, LlmGateway};
 use ats_core::db::DbError;
-use ats_core::fit::job::FitJobs;
+use ats_core::fit::job::{ExplanationTurns, FitJobs};
 use ats_core::queue::{
-    EVALUATE_FIT_QUEUE, EXPLAIN_FIT_QUEUE, Enqueued, EnqueuedIfAbsent, EvaluateFitInput,
-    ExplainFitInput, Liveness, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE, ParseResumeInput,
-    PurgeAiDerivedInput, RECOVER_RESCORE_QUEUE, RECOVER_RESUMES_QUEUE, REEVALUATE_FIT_QUEUE,
-    RESCORE_APPLICATION_QUEUE, RESCORE_JOB_QUEUE, RESCORE_ORGANIZATION_QUEUE, RecoverResumesInput,
-    ReevaluateFitInput, RescoreJobInput, RescoreOrganizationInput, ResumeQueue, purge_retry_policy,
+    EVALUATE_FIT_QUEUE, EXPLAIN_FIT_QUEUE, Enqueued, EnqueuedIfAbsent, EnqueuedOfMany,
+    EvaluateFitInput, ExplainFitInput, Liveness, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE,
+    ParseResumeInput, PurgeAiDerivedInput, RECOVER_RESCORE_QUEUE, RECOVER_RESUMES_QUEUE,
+    REEVALUATE_FIT_QUEUE, RESCORE_APPLICATION_QUEUE, RESCORE_JOB_QUEUE, RESCORE_ORGANIZATION_QUEUE,
+    RecoverResumesInput, ReevaluateFitInput, RescoreJobInput, RescoreOrganizationInput,
+    ResumeQueue, purge_retry_policy,
 };
 use ats_core::resumes::job::{Extracted, ExtractionFailure, ResumeJobs, TextExtractor};
 use ats_core::resumes::{Extractor, ParseFailureCode};
@@ -59,9 +60,9 @@ pub struct ResumeSettings {
 /// workers' pool across its provider call, and the two limits share the pool's spare ones.
 pub const EVALUATION_CONCURRENCY: usize = 2;
 
-/// The explanations a process runs at once: one, so that two tasks of one application do not
-/// both pay for the call.
-pub const EXPLANATION_CONCURRENCY: usize = 1;
+/// The explanations a process runs at once. Two tasks of one application still make one call:
+/// they take turns (`ExplanationTurns`).
+pub const EXPLANATION_CONCURRENCY: usize = 3;
 
 /// The re-evaluations of a job a process runs at once.
 pub const REEVALUATION_CONCURRENCY: usize = 1;
@@ -448,6 +449,36 @@ impl ResumeQueue for ResumeQueues {
         })
     }
 
+    fn evaluate_fits_if_absent<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        tasks: &'a [(EvaluateFitInput, String)],
+    ) -> EnqueuedOfMany<'a> {
+        Box::pin(async move {
+            let written = self
+                .evaluate
+                .enqueue_if_absent_multi_using(&mut *connection, tasks)
+                .await
+                .map_err(queue_error)?;
+            if usize::try_from(written) == Ok(tasks.len()) {
+                return Ok(tasks.iter().map(|(task, _)| task.application_id).collect());
+            }
+            // A live task held some keys. The statement only counts, so read back the rows this
+            // transaction wrote.
+            let keys: Vec<&str> = tasks.iter().map(|(_, key)| key.as_str()).collect();
+            let found: Vec<String> = sqlx::query_scalar(
+                "SELECT input -> 'step_input' ->> 'application_id' FROM underway.task
+                 WHERE task_queue_name = $1 AND state = 'pending' AND concurrency_key = ANY($2)
+                   AND xmin = pg_current_xact_id()::xid",
+            )
+            .bind(EVALUATE_FIT_QUEUE)
+            .bind(&keys)
+            .fetch_all(connection)
+            .await?;
+            Ok(found.iter().filter_map(|id| id.parse().ok()).collect())
+        })
+    }
+
     fn rescore_applications<'a>(
         &'a self,
         connection: &'a mut PgConnection,
@@ -660,11 +691,12 @@ impl ResumeWorkers {
             .build()
             .await?;
         let step = fit.clone();
+        let turns = Arc::new(ExplanationTurns::default());
         let explain = Job::builder()
             .step(move |_, input: ExplainFitInput| {
-                let fit = step.clone();
+                let (fit, turns) = (step.clone(), turns.clone());
                 async move {
-                    fit.explain(input)
+                    fit.explain_in_turn(&turns, input)
                         .await
                         .map_err(|error| underway::task::Error::Retryable(error.to_string()))?;
                     To::done()

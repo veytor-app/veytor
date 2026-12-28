@@ -6,6 +6,7 @@ use serde::Deserialize as _;
 use serde::de::IntoDeserializer;
 use serde::de::value::{Error as ValueError, StrDeserializer};
 
+use crate::error::Query;
 use ats_core::auth::permissions::UnitPermission;
 use ats_core::auth::sessions;
 use ats_core::db::DbError;
@@ -17,7 +18,7 @@ use ats_core::pipeline::stages::{self, Automation, StageError, StagePatch};
 use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, PipelineStageField, Subject, TraceId};
 use ats_core::repo;
 use ats_core::resumes::staff as resumes;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::http::header::{AUTHORIZATION, HeaderMap};
 use axum::response::sse::Sse;
@@ -772,7 +773,7 @@ fn page_limit(limit: Option<&str>, field: &str) -> Result<u16, ApiError> {
     let limit = limit.unwrap_or("50");
     let digits = limit.strip_prefix(['+', '-']).unwrap_or(limit);
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(ApiError::MalformedRequest);
+        return Err(ApiError::MalformedQuery);
     }
     limit
         .parse::<u16>()
@@ -1105,7 +1106,7 @@ pub async fn list_pipeline_applications(
     let cursor = query
         .cursor
         .as_deref()
-        .map(|text| repo::applications::Cursor::decode(text).ok_or(ApiError::MalformedRequest))
+        .map(|text| repo::applications::Cursor::decode(text).ok_or(ApiError::MalformedQuery))
         .transpose()?;
     let mut tx = scope.ctx.tenant_read_snapshot().await?;
     let cards = if filters.is_empty() {

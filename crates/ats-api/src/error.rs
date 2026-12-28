@@ -124,6 +124,9 @@ pub enum ApiError {
     MethodNotAllowed,
     #[error("malformed request")]
     MalformedRequest,
+    /// The query string is refused. The same problem type as `MalformedRequest`.
+    #[error("malformed query string")]
+    MalformedQuery,
     #[error("unsupported media type")]
     UnsupportedMediaType,
     #[error("payload too large")]
@@ -503,7 +506,7 @@ impl ApiError {
         match self {
             Self::NotFound => &NOT_FOUND,
             Self::MethodNotAllowed => &METHOD_NOT_ALLOWED,
-            Self::MalformedRequest => &MALFORMED_REQUEST,
+            Self::MalformedRequest | Self::MalformedQuery => &MALFORMED_REQUEST,
             Self::UnsupportedMediaType => &UNSUPPORTED_MEDIA_TYPE,
             Self::PayloadTooLarge => &PAYLOAD_TOO_LARGE,
             Self::Validation(_) | Self::SchedulingLinkExists { .. } => &VALIDATION_FAILED,
@@ -609,6 +612,7 @@ impl ApiError {
             | Self::PipelineConflict { detail }
             | Self::OfferStateConflict { detail }
             | Self::CareerSiteConflict { detail, .. } => detail,
+            Self::MalformedQuery => "The query string is not valid.",
             Self::OfferSelfApproval => "You submitted this offer, so another user must approve it.",
             Self::OfferHoldsOpening => "An offer holds the opening. Withdraw the offer first.",
             Self::OfferNamesOpening => "An offer names the opening, so it cannot be removed.",
@@ -1235,6 +1239,28 @@ fn render(
     let mut response = (kind.status, bytes).into_response();
     *response.headers_mut() = headers;
     response
+}
+
+/// [`axum::extract::Query`], whose refusal names the query string. It keeps the name `Query`,
+/// which the OpenAPI derive looks for.
+pub struct Query<T>(pub T);
+
+impl<S, T> axum::extract::FromRequestParts<S> for Query<T>
+where
+    S: Send + Sync,
+    T: serde::de::DeserializeOwned,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &S,
+    ) -> Result<Self, ApiError> {
+        axum::extract::Query::from_request_parts(parts, state)
+            .await
+            .map(|axum::extract::Query(query)| Self(query))
+            .map_err(|_| ApiError::MalformedQuery)
+    }
 }
 
 /// Middleware that turns every error response into complete Problem Details.

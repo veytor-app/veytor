@@ -320,7 +320,7 @@ pub async fn receive_inbound_email(
     State(state): State<AppState>,
     request_id: Option<Extension<RequestId>>,
     poster: Poster,
-    axum::extract::Query(destination): axum::extract::Query<Destination>,
+    crate::error::Query(destination): crate::error::Query<Destination>,
     request: Request,
 ) -> Result<Response, ApiError> {
     let job = destination

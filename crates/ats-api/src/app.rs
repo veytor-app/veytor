@@ -1710,7 +1710,7 @@ impl PreparedApi {
         if let Ok(addr) = listener.local_addr() {
             tracing::info!(%addr, "serving");
         }
-        self.state.live.spawn();
+        self.state.live.start().await;
         let live = Arc::clone(&self.state.live);
         let shutdown = async move {
             shutdown.await;

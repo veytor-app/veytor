@@ -10,6 +10,7 @@ use ats_core::privacy::jobs::{
     EnqueueDueDeletions, delete_due_objects_job, enqueue_due_deletions_job,
 };
 use ats_core::repo::object_deletions::{self, DeletionReason, Due, DueClock, NewDeletion};
+use ats_core::safe_cause::SafeCause;
 use ats_core::storage::{
     ContentKind, DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore, ObjectKey, ObjectStore,
 };
@@ -154,13 +155,21 @@ pub(super) fn counting() -> Arc<Counting> {
 }
 
 pub(super) fn confirmation_mail(fixture: &Fixture, sender: Arc<Counting>) -> ConfirmationMail {
+    confirmation_mail_waiting(fixture, sender, Duration::from_millis(500))
+}
+
+fn confirmation_mail_waiting(
+    fixture: &Fixture,
+    sender: Arc<Counting>,
+    lock_timeout: Duration,
+) -> ConfirmationMail {
     ConfirmationMail::new(
         fixture.pool.clone(),
         fixture.keys.clone(),
         sender,
         ORIGIN.to_owned(),
         Arc::new(ManualClock::new(now()).holding_every_sleep()),
-        Duration::from_millis(500),
+        lock_timeout,
         Duration::from_secs(10),
     )
 }
@@ -215,30 +224,141 @@ async fn nothing_is_sent_for_a_submission_removed_after_a_timed_out_attempt() {
     assert_eq!(sender.sends.load(Ordering::SeqCst), 0);
 }
 
-#[tokio::test]
-async fn a_failure_after_the_provider_call_sends_no_second_email() {
-    let fixture = fixture().await;
-    fixture.submit("New Person", 'a').await;
+/// Fails every statement of `event` on the outbox that `condition` selects, with `code`.
+async fn refuse_outbox(fixture: &Fixture, event: &str, condition: &str, code: &str) {
     fixture
-        .run(
-            "CREATE FUNCTION refuse_retire() RETURNS trigger LANGUAGE plpgsql AS
-             $$ BEGIN RAISE EXCEPTION USING ERRCODE = 'lock_not_available'; END $$",
-        )
+        .run(&format!(
+            "CREATE FUNCTION refuse_outbox() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN RAISE EXCEPTION USING ERRCODE = '{code}'; END $$"
+        ))
         .await;
-    let sender = counting();
     fixture
-        .run(
-            "CREATE TRIGGER refuse_retire BEFORE DELETE ON confirmation_email_outbox
-             FOR EACH ROW EXECUTE FUNCTION refuse_retire()",
-        )
+        .run(&format!(
+            "CREATE TRIGGER refuse_outbox BEFORE {event} ON confirmation_email_outbox
+             FOR EACH ROW WHEN ({condition}) EXECUTE FUNCTION refuse_outbox()"
+        ))
         .await;
-    let mail = confirmation_mail(&fixture, sender.clone());
+}
 
-    assert!(matches!(mail.drain().await, Err(DbError::LockTimeout)));
+async fn allow_outbox(fixture: &Fixture) {
     fixture
-        .run("DROP TRIGGER refuse_retire ON confirmation_email_outbox")
+        .run("DROP TRIGGER refuse_outbox ON confirmation_email_outbox")
         .await;
+    fixture.run("DROP FUNCTION refuse_outbox()").await;
+}
+
+#[tokio::test]
+async fn an_email_whose_session_the_database_ended_is_sent_once_by_a_later_drain() {
+    let fixture = fixture().await;
+    let submission = fixture.submit("New Person", 'a').await;
+    let sender = counting();
+    let mail = confirmation_mail_waiting(&fixture, sender.clone(), Duration::from_secs(60));
+    let (holder, pid) = hold(&fixture, &lock_submission(submission)).await;
+    let attempt = tokio::spawn({
+        let mail = mail.clone();
+        async move { mail.drain().await }
+    });
+    until_waiters_on(&fixture.pool, pid, 1).await;
+    fixture
+        .run(&format!(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+             WHERE {pid} = ANY(pg_blocking_pids(pid))"
+        ))
+        .await;
+    let ended = attempt.await.unwrap().unwrap_err();
+    assert_eq!(SafeCause::of(&ended).sqlstate.as_deref(), Some("57P01"));
+    holder.rollback().await.unwrap();
+
+    assert_eq!(mail.drain().await.unwrap(), 1);
     assert_eq!(mail.drain().await.unwrap(), 0);
 
     assert_eq!(sender.sends.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_release_that_failed_is_tried_again_by_the_next_drain_of_a_clone() {
+    let fixture = fixture().await;
+    let submission = fixture.submit("New Person", 'a').await;
+    let sender = counting();
+    let mail = confirmation_mail(&fixture, sender.clone());
+    refuse_outbox(&fixture, "UPDATE", "NEW.claimed_at IS NULL", "08006").await;
+    let (holder, _) = hold(&fixture, &lock_submission(submission)).await;
+    assert!(matches!(mail.drain().await, Err(DbError::LockTimeout)));
+    holder.rollback().await.unwrap();
+    // The release fails again: the claim stays, and it is kept for later.
+    assert_eq!(mail.drain().await.unwrap(), 0);
+    allow_outbox(&fixture).await;
+
+    assert_eq!(mail.clone().drain().await.unwrap(), 1);
+    assert_eq!(mail.drain().await.unwrap(), 0);
+
+    assert_eq!(sender.sends.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn an_error_of_one_row_keeps_its_claim_and_the_next_row_is_sent() {
+    let fixture = fixture().await;
+    let broken = fixture.submit("New Person", 'a').await;
+    fixture.submit("Other Person", 'b').await;
+    fixture
+        .run(&format!(
+            "UPDATE application_submissions SET pending_consents = '[1]' WHERE id = '{}'",
+            broken.as_uuid()
+        ))
+        .await;
+    fixture
+        .run(&format!(
+            "UPDATE confirmation_email_outbox SET created_at = created_at - interval '1 hour'
+             WHERE application_submission_id = '{}'",
+            broken.as_uuid()
+        ))
+        .await;
+    let sender = counting();
+    let mail = confirmation_mail(&fixture, sender.clone());
+
+    assert!(matches!(mail.drain().await, Err(DbError::Query(_))));
+    assert_eq!(mail.drain().await.unwrap(), 1);
+    assert_eq!(mail.drain().await.unwrap(), 0);
+
+    assert_eq!(sender.sends.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.count("confirmation_email_outbox").await, 1);
+}
+
+#[tokio::test]
+async fn only_an_error_of_no_single_row_stops_a_run() {
+    let fixture = fixture().await;
+    for (code, expected) in [
+        ("08006", true),
+        ("57P01", true),
+        ("53100", true),
+        ("53300", true),
+        ("P0001", false),
+        ("23505", false),
+    ] {
+        let raise = format!("DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = '{code}'; END $$");
+        let error = DbError::from(
+            sqlx::query(&raise)
+                .execute(&fixture.pool)
+                .await
+                .unwrap_err(),
+        );
+        assert_eq!(error.is_no_single_rows_fault(), expected, "{code}");
+    }
+}
+
+#[tokio::test]
+async fn a_failure_after_the_provider_call_sends_no_second_email() {
+    for code in ["55P03", "08006", "57P01", "53100"] {
+        let fixture = fixture().await;
+        fixture.submit("New Person", 'a').await;
+        refuse_outbox(&fixture, "DELETE", "true", code).await;
+        let sender = counting();
+        let mail = confirmation_mail(&fixture, sender.clone());
+
+        assert!(mail.drain().await.is_err(), "{code}");
+        allow_outbox(&fixture).await;
+        assert_eq!(mail.drain().await.unwrap(), 0, "{code}");
+
+        assert_eq!(sender.sends.load(Ordering::SeqCst), 1, "{code}");
+    }
 }

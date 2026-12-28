@@ -2,6 +2,7 @@
 //! request is authenticated by the account's secrets alone. The signature is checked over the raw
 //! body before anything reads it, and every authentication failure is the same `401`.
 
+use crate::error::Query;
 use ats_core::ids::ChannelAccountId;
 use ats_core::messaging::adapters::{whatsapp_signature, whatsapp_webhook};
 use ats_core::messaging::inbound::Services;
@@ -9,7 +10,7 @@ use ats_core::messaging::ingress::{self, Ingest, WebhookAccount};
 use ats_core::resumes::hooks::Hooks;
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::IntoResponse;
 use serde::Deserialize;

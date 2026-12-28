@@ -165,7 +165,7 @@ pub fn is_default_ignorable(c: char) -> bool {
 }
 
 /// Whether the matcher drops `c` (step 1), so that it does not split the word it is in.
-fn is_dropped(c: char) -> bool {
+pub(crate) fn is_dropped(c: char) -> bool {
     is_default_ignorable(c)
         || (c.is_control() && !c.is_whitespace())
         || c.general_category() == GeneralCategory::Format

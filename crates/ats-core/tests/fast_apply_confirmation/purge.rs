@@ -326,16 +326,22 @@ async fn failures_in_two_batches_do_not_keep_the_others() {
     assert_only_the_broken_stay(&fixture, &ids, &[ids[3], ids[60]]).await;
 }
 
-/// A lost connection and a lock timeout are no single row's fault: the organization waits for
+/// A lost connection, a lock timeout and a full disk are no single row's fault: the organization waits for
 /// the next run after one attempt, and the other organizations go on.
 #[tokio::test]
-async fn a_lost_connection_or_a_lock_timeout_stops_only_that_organization() {
+async fn a_lost_connection_a_lock_timeout_or_a_full_disk_stops_only_that_organization() {
     const TERMINATE: &str = "PERFORM pg_terminate_backend(pg_backend_pid());";
     const LOCK: &str = "RAISE EXCEPTION USING ERRCODE = 'lock_not_available';";
+    const FULL: &str = "RAISE EXCEPTION USING ERRCODE = 'disk_full';";
     const DELETE: (&str, &str) = ("DELETE ON application_submissions", "OLD");
     // The purge queues the deletion of each upload, which can fail the same way.
     const QUEUE: (&str, &str) = ("INSERT ON object_deletions", "NEW");
-    for (fault, (event, row)) in [(TERMINATE, DELETE), (LOCK, DELETE), (LOCK, QUEUE)] {
+    for (fault, (event, row)) in [
+        (TERMINATE, DELETE),
+        (LOCK, DELETE),
+        (LOCK, QUEUE),
+        (FULL, DELETE),
+    ] {
         let fixture = fixture().await;
         let neighbor = fixture.neighbor().await;
         // The purge takes organizations in ID order: fail the first one.
