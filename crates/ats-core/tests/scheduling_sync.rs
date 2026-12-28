@@ -667,6 +667,48 @@ async fn a_cancel_deletes_the_event_and_each_change_message_names_its_reason() {
     assert_eq!(sent[1].message_id, sent[0].message_id);
 }
 
+#[tokio::test]
+async fn a_staff_cancel_that_leaves_the_link_open_says_until_when_to_book_again() {
+    let world = World::new().await;
+    let event = world.event().await;
+    world.cancel(event, ScheduledEventCancelReason::Staff).await;
+
+    for (locale, sentence) in [
+        (
+            "en-US",
+            "You can choose another time with the booking link you already have, until \
+             Saturday, March 20, 2027, 3:00 PM (America/Sao_Paulo).",
+        ),
+        (
+            "pt-BR",
+            "Você pode escolher outro horário pelo link de agendamento que já recebeu, até \
+             sábado, 20 de março de 2027, 15:00 (America/Sao_Paulo).",
+        ),
+    ] {
+        world
+            .sql(&format!("UPDATE candidates SET locale = '{locale}'"))
+            .await;
+        let mut texts = Vec::new();
+        // Booked, open, and open past its end.
+        for link in [
+            "status = 'booked', expires_at = '2027-03-20T18:00Z'",
+            "status = 'open', expires_at = '2027-03-20T18:00Z'",
+            "status = 'open', expires_at = '2027-03-01T08:00Z'",
+        ] {
+            world
+                .sql(&format!("UPDATE scheduling_links SET {link}"))
+                .await;
+            world
+                .deliver(event, SchedulingMessage::CancelledByTeam)
+                .await;
+            texts.push(world.sent().last().unwrap().email.text_body().to_owned());
+        }
+        assert!(texts[1].contains(sentence), "{}", texts[1]);
+        assert!(!texts[0].contains(sentence), "{}", texts[0]);
+        assert_eq!(texts[2], texts[0]);
+    }
+}
+
 /// A cancelled event whose create was claimed, with nothing at the provider.
 async fn ambiguous_cancel(world: &World) -> Uuid {
     let event = world.event().await;
