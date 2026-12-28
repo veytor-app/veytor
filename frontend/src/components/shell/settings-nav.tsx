@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useState } from "react";
 
 import { Link } from "@tanstack/react-router";
 
@@ -20,12 +20,12 @@ export function SettingsNav() {
   const { t } = useTranslation();
   const canOpen = useCanOpen();
   const items = SETTINGS_SUB_NAV.filter(canOpen);
-  const nav = useRef<HTMLElement>(null);
+  const [nav, setNav] = useState<HTMLElement | null>(null);
   useCurrentLinkInView(nav, items.length);
 
   return (
     <nav
-      ref={nav}
+      ref={setNav}
       aria-label={t("settings.navLabel")}
       data-testid="settings-subnav"
       className="max-xl:-m-0.5 max-xl:overflow-x-auto max-xl:p-0.5"
