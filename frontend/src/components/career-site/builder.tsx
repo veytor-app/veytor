@@ -486,6 +486,15 @@ function Builder({
               </p>
             )}
             {gallery}
+            <Button
+              variant="outline"
+              className="justify-self-end"
+              disabled={busy}
+              onClick={() => setExploring(false)}
+              data-testid="career-explore-close"
+            >
+              {t("jobs.careerSite.cancel")}
+            </Button>
           </DialogContent>
         )}
       </Dialog>
