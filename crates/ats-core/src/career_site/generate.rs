@@ -94,10 +94,20 @@ fn instructions(brief: &Brief<'_>) -> Result<String, LlmError> {
          output language. Do not invent numbers, names, or quotes you were not given, and name \
          no other company or brand. When a current document is given, keep every block and \
          text of it that the request does not ask to change, and write the whole next \
-         document. In the theme, choose archetype, surface_style, corner_radius, density and \
-         hero_variant to suit the industry vertical and the company. When a style preset is \
-         given, take these five from its theme.\n",
+         document.",
     );
+    // A preset restyles a site; a refinement without one keeps the look it has.
+    text.push_str(match (brief.mode(), brief.preset) {
+        (Mode::Refine, None) => {
+            " In the theme, keep the current document's archetype, surface_style, \
+             corner_radius, density and hero_variant unless the request asks for another look.\n"
+        }
+        _ => {
+            " In the theme, choose archetype, surface_style, corner_radius, density and \
+             hero_variant to suit the industry vertical and the company. When a style preset is \
+             given, take these five from its theme.\n"
+        }
+    });
     if let Some(vertical) = brief.industry_vertical {
         text.push_str(&format!("Industry vertical: {}\n", vertical.as_str()));
     }
@@ -357,6 +367,40 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_refinement_keeps_the_look_unless_a_preset_gives_one() {
+        let parent = finish(fixture(include_str!("fixtures/generate.en-US.json")), None).unwrap();
+        let preset = inspirations::for_vertical(IndustryVertical::Healthcare, JobLanguage::EnUs)
+            .into_iter()
+            .next()
+            .unwrap();
+        let told = |parent, preset| {
+            instructions(&Brief {
+                prompt: "Shorten the headline",
+                language: JobLanguage::EnUs,
+                unit_display_name: "Acme",
+                industry_vertical: None,
+                company_summary: None,
+                accent_color: None,
+                open_jobs: &OpenJobs::default(),
+                preset,
+                parent,
+            })
+            .unwrap()
+        };
+        let choose = "choose archetype, surface_style, corner_radius, density and hero_variant";
+        let keep = "keep the current document's archetype, surface_style, corner_radius, \
+                    density and hero_variant unless the request asks for another look";
+        let from_preset = "take these five from its theme";
+
+        let new = told(None, None);
+        assert!(new.contains(choose) && !new.contains(keep));
+        let refine = told(Some(&parent), None);
+        assert!(refine.contains(keep) && !refine.contains(choose));
+        let restyle = told(Some(&parent), Some(&preset));
+        assert!(restyle.contains(from_preset) && !restyle.contains(keep));
     }
 
     #[test]
