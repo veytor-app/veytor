@@ -4056,7 +4056,8 @@ export interface paths {
         /**
          * The XML feed of an organization's open jobs, for job boards.
          * @description Public: no credential. Newest first, at most 5,000 jobs. An unknown organization and an
-         *     organization with no open job get the same `404` as every public read.
+         *     organization with no open job get the same `404` as every public read. A job whose
+         *     `valid_through` has passed is not in the feed.
          */
         get: operations["getJobFeed"];
         put?: never;
@@ -9415,8 +9416,8 @@ export interface components {
             postal_code: string | null;
             /**
              * @description The schema.org `JobPosting` of the job. Escape `<`, `>`, `&`, U+2028, and U+2029 as
-             *     `\u` sequences before writing it into a `script` element. `null` only when the server has
-             *     no public origin configured.
+             *     `\u` sequences before writing it into a `script` element. `null` once `valid_through` has
+             *     passed, and when the server has no public origin configured.
              */
             posting_json_ld: {
                 [key: string]: unknown;

@@ -93,8 +93,10 @@ JOIN organizations o ON o.id = j.organization_id
 WHERE /*tenant*/j.organization_id = $1 AND j.status = 'open'
   AND b.archived_at IS NULL
   AND ($2::text IS NULL OR b.career_site_slug = $2)
+  AND (j.valid_through IS NULL
+       OR j.valid_through > timestamptz 'epoch' + $3::bigint * interval '1 microsecond')
 ORDER BY j.opened_at DESC, j.id DESC
-LIMIT $3"
+LIMIT $4"
 );
 
 const ORGANIZATION_WITH_OPEN_JOBS: &str = "
@@ -388,12 +390,14 @@ pub struct FeedRow {
 pub async fn feed(
     tx: &mut PublicReadTx,
     site: Option<&str>,
+    now: Timestamp,
     limit: u32,
 ) -> Result<Vec<FeedRow>, DbError> {
     let organization_id = tx.organization_id();
     let rows = sqlx::query(&tenant_sql(FEED))
         .bind(organization_id.as_uuid())
         .bind(site)
+        .bind(micros(now))
         .bind(i64::from(limit))
         .fetch_all(tx.conn())
         .await?;

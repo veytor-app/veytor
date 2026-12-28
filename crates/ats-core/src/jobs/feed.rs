@@ -48,7 +48,11 @@ pub fn job_feed(
             location.subdivision_code.as_deref().unwrap_or(""),
         );
         element(&mut xml, "country", &location.country_code);
-        element(&mut xml, "postalcode", "");
+        element(
+            &mut xml,
+            "postalcode",
+            job.postal_code.as_deref().unwrap_or(""),
+        );
         element(&mut xml, "description", &job_body_html(job));
         let salary = summary.salary.as_ref().and_then(salary_text);
         element(&mut xml, "salary", salary.as_deref().unwrap_or(""));

@@ -1,6 +1,7 @@
 //! What a public job looks like to job boards and search engines (career site spec §7.7): the
 //! schema.org `JobPosting` of its page.
 
+use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -8,12 +9,23 @@ use crate::country_packs::{CountryCode, CountryPackRegistry, Currency};
 use crate::jobs::public::{PublicJob, PublicSalary};
 use crate::jobs::{JobLanguage, SalaryPeriod, WorkplaceType};
 
-/// The `JobPosting` JSON-LD of `job`. `public_origin` is the configured origin of the public
-/// pages, without a trailing slash.
+/// Whether a job with this `valid_through` is still offered to search engines and job boards at
+/// `now`. From that instant on, it has no `JobPosting` and is not in the XML feed, although it
+/// stays `open` and its page stays up. The feed's query (`repo::job_public`) applies the same
+/// rule before its limit.
+pub fn is_offered(valid_through: Option<Timestamp>, now: Timestamp) -> bool {
+    valid_through.is_none_or(|until| now < until)
+}
+
+/// The `JobPosting` JSON-LD of `job`, or `None` when it is no longer [offered](is_offered) at
+/// `now`. `public_origin` is the configured origin of the public pages, without a trailing slash.
 ///
 /// Every text of the job goes through [`xml_text`]. The result is JSON, not HTML: whoever writes
 /// it into a `script` element escapes it for that context.
-pub fn job_posting(job: &PublicJob, public_origin: &str) -> Value {
+pub fn job_posting(job: &PublicJob, public_origin: &str, now: Timestamp) -> Option<Value> {
+    if !is_offered(job.valid_through, now) {
+        return None;
+    }
     let summary = &job.summary;
     let id = summary.id.as_uuid().to_string();
     let display_name = xml_text(&summary.business_unit_display_name);
@@ -24,6 +36,9 @@ pub fn job_posting(job: &PublicJob, public_origin: &str) -> Value {
     ]);
     if let Some(logo) = &job.logo_url {
         organization.insert("logo".to_owned(), json!(logo));
+    }
+    if let Some(website) = &job.website_url {
+        organization.insert("sameAs".to_owned(), json!(website));
     }
 
     let mut posting = object([
@@ -65,6 +80,9 @@ pub fn job_posting(job: &PublicJob, public_origin: &str) -> Value {
         if let Some(region) = &location.subdivision_code {
             address.insert("addressRegion".to_owned(), json!(region));
         }
+        if let Some(postal_code) = &job.postal_code {
+            address.insert("postalCode".to_owned(), json!(xml_text(postal_code)));
+        }
         posting.insert(
             "jobLocation".to_owned(),
             json!({ "@type": "Place", "address": address }),
@@ -84,7 +102,10 @@ pub fn job_posting(job: &PublicJob, public_origin: &str) -> Value {
     if let Some(salary) = summary.salary.as_ref().and_then(base_salary) {
         posting.insert("baseSalary".to_owned(), salary);
     }
-    Value::Object(posting)
+    if let Some(until) = job.valid_through {
+        posting.insert("validThrough".to_owned(), json!(until.to_string()));
+    }
+    Some(Value::Object(posting))
 }
 
 /// The body of a job as the public sees it: the description, then the requirements under a
