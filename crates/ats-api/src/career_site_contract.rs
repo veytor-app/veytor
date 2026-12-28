@@ -137,6 +137,10 @@ pub struct GenerateCareerSiteRevision {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>, format = "uuid")]
     pub parent_revision_id: Option<CareerSiteRevisionId>,
+    /// A preset of the inspiration catalogue, whose style the site takes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub inspiration_preset_id: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, ToSchema)]

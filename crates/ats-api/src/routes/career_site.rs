@@ -17,7 +17,7 @@ use ats_core::ids::{BusinessUnitId, CareerSiteRevisionId, JobId, UserId};
 use ats_core::jobs::JobLanguage;
 use ats_core::jobs::drafts::{self, ListCursor};
 use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, Subject, TraceId};
-use ats_core::repo::{audit_logs, business_units, organizations};
+use ats_core::repo::{audit_logs, business_units, career_site_brief, organizations};
 use ats_core::tenancy::TenantTx;
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
@@ -445,6 +445,18 @@ pub async fn generate_career_site_revision(
             "career_site.control_character",
         ));
     }
+    let preset = match &request.inspiration_preset_id {
+        Some(id) => Some(
+            inspirations::find(id, request.language.into()).ok_or_else(|| {
+                invalid(
+                    "/inspiration_preset_id",
+                    "Choose a preset of the catalogue.",
+                    "career_site.unknown_preset",
+                )
+            })?,
+        ),
+        None => None,
+    };
     // First transaction: read and commit. None stays open across the AI call (ADR 0005 §3).
     let mut tx = scope.ctx.tenant_tx().await?;
     let parent = match request.parent_revision_id {
@@ -465,6 +477,7 @@ pub async fn generate_career_site_revision(
                 .name
         }
     };
+    let open_jobs = career_site_brief::open_jobs(&mut tx, unit).await?;
     tx.commit().await?;
     let gateway = state.llm_gateway.clone().ok_or(ApiError::AiNotConfigured)?;
     let ctx = AiCallContext {
@@ -481,6 +494,11 @@ pub async fn generate_career_site_revision(
             prompt: &request.prompt,
             language,
             unit_display_name: &unit_display_name,
+            industry_vertical: scope.business_unit.industry_vertical,
+            company_summary: scope.business_unit.company_summary.as_deref(),
+            accent_color: scope.business_unit.branding_config.accent_color.as_deref(),
+            open_jobs: &open_jobs,
+            preset: preset.as_ref(),
             parent: parent.as_ref(),
         };
         let kind = match brief.mode() {
