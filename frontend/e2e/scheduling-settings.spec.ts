@@ -132,7 +132,7 @@ test("calendars, a pool, and scheduling from the drawer", async ({ app, appLocal
     });
 
     await test.step("Ana connects Google, in Berlin", () => connectCalendar(app, page, ana, "google", "Europe/Berlin"));
-    await test.step("Bruno connects Microsoft 365, in São Paulo", () =>
+    await test.step("Bruno connects Microsoft 365, in Sao Paulo", () =>
       connectCalendar(app, page, bruno, "microsoft", "America/Sao_Paulo"));
 
     const day = freeWeekday();
