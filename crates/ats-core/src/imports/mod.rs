@@ -4,6 +4,7 @@
 //! ([`model`]), the one function that ends a batch ([`finish`]) and the candidate data of the
 //! rows ([`privacy`], §7.9). The stored rows are read and written by [`crate::repo::imports`].
 
+pub mod commit;
 mod end;
 pub mod error_csv;
 pub mod intake;

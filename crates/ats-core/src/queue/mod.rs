@@ -73,6 +73,32 @@ pub trait StageEntryRecovery: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<bool, DbError>> + Send + 'a>>;
 }
 
+/// The producer of a write that runs no automation
+/// ([`crate::pipeline::applications::Dispatch::Skip`]): it is never called, and refuses if it is.
+pub struct NoStageEntry;
+
+impl StageEntryQueue for NoStageEntry {
+    fn enqueue<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        _input: &'a StageEntryInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        Box::pin(async { Err(DbError::Query("this write runs no automation".into())) })
+    }
+}
+
+impl StageEntryRecovery for NoStageEntry {
+    fn recovery_eligible<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        _input: &'a StageEntryInput,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, DbError>> + Send + 'a>> {
+        Box::pin(async { Ok(false) })
+    }
+}
+
+impl crate::pipeline::automations::StageEntryDispatch for NoStageEntry {}
+
 /// The identity of one outbound screening message to deliver (async screening spec §7.8). No
 /// recipient and no body are carried in the queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

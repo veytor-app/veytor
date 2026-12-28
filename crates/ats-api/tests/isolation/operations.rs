@@ -1083,6 +1083,10 @@ fn import_plans(
         ("get", "" | "/{import_id}" | "/{import_id}/values") => ("GET", None),
         ("get", "/{import_id}/rows" | "/{import_id}/errors.csv") => ("GET", None),
         ("post", "" | "/{import_id}/cancel") => ("POST", None),
+        ("post", "/{import_id}/commit") => (
+            "POST",
+            Some(json!({ "expected_preview_revision": 0, "confirmation_version": 1 })),
+        ),
         ("put", "/{import_id}/mapping") => (
             "PUT",
             Some(json!({ "expected_mapping_revision": 1, "mapping": { "fields": {} } })),

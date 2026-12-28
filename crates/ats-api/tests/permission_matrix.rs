@@ -1240,6 +1240,12 @@ fn requirement(
             "/v1/business-units/{u}/imports/00000000-0000-0000-0000-000000000000/mapping",
             Some(json!({ "expected_mapping_revision": 0, "mapping": { "fields": {} } })),
         ),
+        ("post", "/v1/business-units/{business_unit_id}/imports/{import_id}/commit") => (
+            Unit(UnitPermission::ImportsManage),
+            "POST",
+            "/v1/business-units/{u}/imports/00000000-0000-0000-0000-000000000000/commit",
+            Some(json!({ "expected_preview_revision": 0, "confirmation_version": 1 })),
+        ),
         ("post", "/v1/business-units/{business_unit_id}/imports/{import_id}/cancel") => (
             Unit(UnitPermission::ImportsManage),
             "POST",
@@ -2195,7 +2201,8 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                             )
                             | (
                                 "POST",
-                                "/v1/business-units/{business_unit_id}/imports/{import_id}/cancel",
+                                "/v1/business-units/{business_unit_id}/imports/{import_id}/commit"
+                                | "/v1/business-units/{business_unit_id}/imports/{import_id}/cancel",
                             ) => 404,
                             // The matrix sends no message.
                             ("POST", "/v1/business-units/{business_unit_id}/inbound-email") => 422,
