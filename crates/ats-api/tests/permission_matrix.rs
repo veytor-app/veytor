@@ -2315,6 +2315,11 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                                 | "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/share"
                                 | "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/cancel",
                             ) => 404,
+                            // Nor a booked interview.
+                            (
+                                "POST",
+                                "/v1/business-units/{business_unit_id}/interviews/{event_id}/cancel",
+                            ) => 404,
                             // A job of an archived unit takes no applications, so it gets no link.
                             (
                                 "POST",
