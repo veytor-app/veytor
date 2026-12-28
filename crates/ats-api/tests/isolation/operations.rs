@@ -1396,6 +1396,12 @@ fn plans(
         ("get", "/readyz") => vec![Plan::own("GET", "/readyz", None)],
         ("get", "/openapi.json") => vec![Plan::own("GET", "/openapi.json", None)],
         ("get", "/v1/countries") => vec![Plan::own("GET", "/v1/countries", None)],
+        // A catalogue of the build, with no tenant data.
+        ("get", "/v1/career-site/inspirations") => vec![Plan::own(
+            "GET",
+            "/v1/career-site/inspirations?vertical=other",
+            None,
+        )],
         ("get", "/v1/edition") => vec![Plan::own("GET", "/v1/edition", None)],
         ("get", "/v1/auth/sso/callback") => {
             vec![Plan::own("GET", "/v1/auth/sso/callback", None)]
@@ -3154,11 +3160,10 @@ async fn send_as_key(app: &AuthApp, presented: &str, plan: &Plan) -> common::Tes
 
 /// Own-phase operations no API key can pass the permission check of (item 16): the
 /// permission is one `available_to_api_keys` is false for (`api_keys.manage`,
-/// `llm_credentials.manage`, `messaging.manage`, `privacy.manage`, `webhooks.manage`),
-/// so every key answers `403 forbidden`
-/// before any scope resolution. No pair of these operations is counted; their `403`
+/// `career_site.manage`, `llm_credentials.manage`, `messaging.manage`, `privacy.manage`,
+/// `webhooks.manage`), so every key answers `403 forbidden` before any scope resolution. No pair of these operations is counted; their `403`
 /// is asserted separately in the own phase.
-const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 20] = [
+const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 21] = [
     ("delete", "/v1/webhook-endpoints/{endpoint_id}"),
     ("get", "/v1/webhook-endpoints"),
     ("get", "/v1/webhook-endpoints/{endpoint_id}"),
@@ -3182,6 +3187,7 @@ const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 20] = [
     ("put", "/v1/privacy/code-channel"),
     ("put", "/v1/privacy/code-channel/today"),
     ("put", "/v1/privacy/confirmation-emails"),
+    ("get", "/v1/career-site/inspirations"),
 ];
 
 /// Own-phase operations an organization-wide key passes but a business-unit key never

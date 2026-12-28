@@ -195,6 +195,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(career_site::get_career_site_revision))
         .routes(routes!(career_site::generate_career_site_revision))
         .routes(routes!(career_site::publish_career_site_revision))
+        .routes(routes!(career_site::list_career_site_inspirations))
         .routes(routes!(career_site::list_public_career_sites))
         .routes(routes!(career_site::get_public_career_site))
         .routes(routes!(public_jobs::list_public_jobs))
