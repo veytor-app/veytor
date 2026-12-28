@@ -8,7 +8,7 @@ import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { useMe } from "@/lib/access";
 import { myInterviewsQuery } from "@/lib/scheduling/api";
 
-import { InterviewStatus, InterviewTime, VideoLink } from "./interview-details";
+import { CalendarSyncState, InterviewStatus, InterviewTime, VideoLink } from "./interview-details";
 
 /** The signed-in user's own upcoming interviews, across units (spec S5 item 5). */
 export function MyInterviews() {
@@ -66,6 +66,7 @@ function Upcoming({ user }: { user: string }) {
                 <bdi {...USER_CONTENT}>{interview.job.title}</bdi>
               </p>
               <VideoLink interview={interview} />
+              <CalendarSyncState interview={interview} />
             </li>
           ))}
         </ul>

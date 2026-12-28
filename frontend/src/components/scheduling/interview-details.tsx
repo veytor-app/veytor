@@ -43,17 +43,16 @@ export function InterviewStatus({ interview }: { interview: ScheduledInterview }
 
 export function CalendarSyncState({ interview }: { interview: ScheduledInterview }) {
   const { t } = useTranslation();
-  const failed = interview.calendar_sync === "failed";
+  const { calendar_sync: sync, calendar_sync_reason: reason } = interview;
+  // A conflict and an unverified delete arrive as `synced` (spec §5.6): the reason replaces "up to date".
   return (
     <p
-      className={failed ? "text-destructive text-xs" : "text-muted-foreground text-xs"}
+      className={sync === "failed" || reason ? "text-destructive text-xs" : "text-muted-foreground text-xs"}
       data-testid="interview-sync"
-      data-sync={interview.calendar_sync}
+      data-sync={sync}
     >
-      {t(`interviews.scheduling.interview.sync.${interview.calendar_sync}`)}
-      {failed && interview.calendar_sync_reason
-        ? ` ${t(`interviews.scheduling.interview.syncReason.${interview.calendar_sync_reason}`)}`
-        : null}
+      {sync === "synced" && reason ? null : t(`interviews.scheduling.interview.sync.${sync}`)}
+      {reason ? ` ${t(`interviews.scheduling.interview.syncReason.${reason}`)}` : null}
     </p>
   );
 }

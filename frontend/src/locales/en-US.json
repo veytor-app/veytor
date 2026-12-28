@@ -1932,6 +1932,7 @@
         "min_notice_hours": "Minimum notice (hours)",
         "horizon_days": "Days ahead to offer",
         "expires_in_days": "Link expires after (days)",
+        "numberRequired": "Enter a number.",
         "missing": "Choose an interviewer and write a title.",
         "submit": "Create link"
       },
@@ -1981,7 +1982,7 @@
           "no_credential": "The calendar is not connected.",
           "access_revoked": "Access to the calendar was revoked.",
           "provider_error": "The provider returned an error.",
-          "conflict": "The event was changed in the calendar.",
+          "conflict": "The interviewer was busy at this time.",
           "unverified": "The result could not be confirmed. Check the calendar."
         }
       },

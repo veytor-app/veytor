@@ -1932,6 +1932,7 @@
         "min_notice_hours": "Antecedência mínima (horas)",
         "horizon_days": "Dias à frente oferecidos",
         "expires_in_days": "Link expira após (dias)",
+        "numberRequired": "Digite um número.",
         "missing": "Escolha um entrevistador e escreva um título.",
         "submit": "Criar link"
       },
@@ -1981,7 +1982,7 @@
           "no_credential": "O calendário não está conectado.",
           "access_revoked": "O acesso ao calendário foi revogado.",
           "provider_error": "O provedor retornou um erro.",
-          "conflict": "O evento foi alterado no calendário.",
+          "conflict": "O entrevistador estava ocupado nesse horário.",
           "unverified": "Não foi possível confirmar o resultado. Verifique o calendário."
         }
       },

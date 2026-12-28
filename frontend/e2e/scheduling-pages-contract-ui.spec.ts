@@ -22,7 +22,7 @@ const scenario = test.extend<AppOptions>({
   appTheme: ["light", { option: true }],
 });
 
-async function signIn(page: Page) {
+async function signIn(page: Page, scheduling = ["scheduling.read", "scheduling.manage"]) {
   const me: Schema["Me"] = {
     business_units: [
       {
@@ -41,7 +41,7 @@ async function signIn(page: Page) {
     permissions: {
       organization: ["organization.read"],
       business_units: {
-        [ids.businessUnit]: ["applications.read", "jobs.read", "scheduling.read", "scheduling.manage"],
+        [ids.businessUnit]: ["applications.read", "jobs.read", ...scheduling],
       },
     },
     user: { id: ids.candidate, org_role: "member", display_name: "Example Recruiter", email: "r@example.test" },
@@ -119,13 +119,18 @@ scenario("shows the user's own upcoming interviews", async ({ page, appLocale, b
   await signIn(page);
   await page.route("**/v1/me/interviews", (route) =>
     route.fulfill({
-      json: { items: [interview(ids.application, ids.job)] } satisfies Schema["ScheduledInterviewList"],
+      json: {
+        items: [{ ...interview(ids.application, ids.job), calendar_sync_reason: "conflict" }],
+      } satisfies Schema["ScheduledInterviewList"],
     }),
   );
   await page.goto("/interviews");
   await expect(page.getByTestId(`my-interview-${schedulingFixtureIds.event}`)).toBeVisible();
   await switchLocale(page, appLocale);
   await expect(page.getByTestId("interview-video")).toHaveAttribute("href", "https://meet.example.test/room");
+  await expect(page.getByTestId("interview-sync")).toHaveText(
+    translate(appLocale, "interviews.scheduling.interview.syncReason.conflict"),
+  );
   await expectLocalizedStrings(page, appLocale);
   await captureWidths(page, "my-interviews", (file) => testInfo.outputPath(file));
   expect(monitor.consoleErrors).toEqual([]);
@@ -190,3 +195,99 @@ scenario("schedules, shares a link once, and cancels from the drawer", async ({ 
     { path: "cancel-interview", body: { reopen_link: false } },
   ]);
 });
+
+async function openDrawer(page: Page, locale: AppOptions["appLocale"]) {
+  await page.goto(`/jobs/${ids.job}/pipeline`);
+  await expect(page.getByTestId("pipeline-board")).toBeVisible();
+  await switchLocale(page, locale);
+  await page.getByTestId(`application-open-${ids.application}`).click();
+  await expect(page.getByTestId("pipeline-application-stage")).toBeVisible();
+}
+
+scenario("explains refused schedules, then resends and cancels a link", async ({ page, appLocale }) => {
+  await signIn(page);
+  await installPipelineFixture(page, pipelineFixture(2));
+  const fixture = await installSchedulingFixture(page, {
+    unit: ids.businessUnit,
+    application: ids.application,
+    job: ids.job,
+  });
+  fixture.refusals.push(
+    {
+      status: 409,
+      type: "urn:talvoro:problem:calendar-not-connected",
+      interviewers: [
+        {
+          user: { id: schedulingFixtureIds.interviewer, display_name: "Sam Interviewer" },
+          eligibility: "needs_reconnect",
+        },
+      ],
+    },
+    { status: 422, type: "urn:talvoro:problem:validation-failed", errors: [{ pointer: "/title", code: "invalid" }] },
+  );
+  await openDrawer(page, appLocale);
+  await page.getByTestId("scheduling-open").click();
+  await page.getByTestId("scheduling-interviewer").click();
+  await page.getByTestId(`scheduling-interviewer-${schedulingFixtureIds.interviewer}`).click();
+  await page.getByTestId("scheduling-title").fill("Portfolio review");
+
+  const notice = page.getByTestId("scheduling-min_notice_hours");
+  await notice.fill("");
+  await page.getByTestId("scheduling-submit").click();
+  await expect(notice).toHaveAttribute("aria-invalid", "true");
+  await expect(notice).toBeFocused();
+  await expect(notice).toHaveAccessibleDescription(translate(appLocale, "interviews.scheduling.form.numberRequired"));
+  expect(fixture.writes).toEqual([]);
+  await notice.fill("12");
+
+  await page.getByTestId("scheduling-submit").click();
+  await expect(page.getByTestId("scheduling-ineligible")).toContainText(
+    `Sam Interviewer: ${translate(appLocale, "interviews.scheduling.eligibility.needs_reconnect")}`,
+  );
+  await page.getByTestId("scheduling-submit").click();
+  const title = page.getByTestId("scheduling-title");
+  await expect(title).toHaveAttribute("aria-invalid", "true");
+  await expect(title).toHaveAccessibleDescription(
+    `${translate(appLocale, "interviews.scheduling.form.titleHint")} ${translate(appLocale, "errors.fields.invalid")}`,
+  );
+  await expect(page.getByTestId("field-scheduling-title-error")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  const section = page.getByTestId("interviews-section");
+  await section.getByTestId("scheduling-resend").click();
+  await expect.poll(() => fixture.writes.at(-1)).toEqual({ path: "resend", body: {} });
+  await section.getByTestId("scheduling-cancel-link").click();
+  await page.getByTestId("scheduling-confirm-accept").click();
+  await expect(section.getByTestId("scheduling-link-status")).toHaveText(
+    translate(appLocale, "interviews.scheduling.link.status.cancelled"),
+  );
+  await expect(section.getByTestId("scheduling-resend")).toHaveCount(0);
+  expect(fixture.writes.at(-1)).toEqual({ path: "cancel-link", body: null });
+});
+
+for (const [name, permissions] of [
+  ["shows no interviews section without scheduling.read", []],
+  ["shows no interview actions without scheduling.manage", ["scheduling.read"]],
+] as const) {
+  scenario(name, async ({ page, appLocale }) => {
+    await signIn(page, [...permissions]);
+    await installPipelineFixture(page, pipelineFixture(2));
+    await installSchedulingFixture(page, { unit: ids.businessUnit, application: ids.application, job: ids.job });
+    await openDrawer(page, appLocale);
+    const section = page.getByTestId("interviews-section");
+    if (permissions.length === 0) {
+      await expect(section).toHaveCount(0);
+      return;
+    }
+    await expect(section.getByTestId("interview-status")).toBeVisible();
+    for (const action of [
+      "scheduling-open",
+      "scheduling-resend",
+      "scheduling-share",
+      "scheduling-cancel-link",
+      "interview-cancel",
+    ]) {
+      await expect(section.getByTestId(action)).toHaveCount(0);
+    }
+  });
+}

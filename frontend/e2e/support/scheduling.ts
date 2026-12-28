@@ -60,6 +60,8 @@ export function interview(application: string, job: string): Schema["ScheduledIn
 export type SchedulingFixture = {
   /** The bodies of the writes, by the last path segment. */
   writes: { path: string; body: unknown }[];
+  /** Problem bodies that answer the next creates, in order, instead of a new link. */
+  refusals: { status: number; type: string; [member: string]: unknown }[];
 };
 
 /** Serves the links of one application, and the writes on them. */
@@ -67,7 +69,7 @@ export async function installSchedulingFixture(
   page: Page,
   { unit, application, job }: { unit: string; application: string; job: string },
 ): Promise<SchedulingFixture> {
-  const fixture: SchedulingFixture = { writes: [] };
+  const fixture: SchedulingFixture = { writes: [], refusals: [] };
   const unitPath = `/v1/business-units/${unit}`;
   let event = interview(application, job);
   let link: Schema["SchedulingLink"] = {
@@ -110,6 +112,14 @@ export async function installSchedulingFixture(
   await page.route(`**${unitPath}/applications/${application}/scheduling-links`, (route) => {
     if (route.request().method() === "POST") {
       fixture.writes.push({ path: "create", body: route.request().postDataJSON() });
+      const refusal = fixture.refusals.shift();
+      if (refusal) {
+        return route.fulfill({
+          status: refusal.status,
+          contentType: "application/problem+json",
+          body: JSON.stringify({ title: "Refused", ...refusal }),
+        });
+      }
       return route.fulfill({ status: 201, json: { ...link, events: [event] } });
     }
     return route.fulfill({ json: { items: [{ ...link, events: [event] }] } satisfies Schema["SchedulingLinkList"] });
@@ -121,6 +131,16 @@ export async function installSchedulingFixture(
       json: { link: { ...link, events: [event] }, url: sharedBookingUrl } satisfies Schema["SharedSchedulingLink"],
       headers: { "cache-control": "no-store" },
     });
+  });
+  await page.route(`**${unitPath}/scheduling-links/${ids.link}/resend`, (route) => {
+    fixture.writes.push({ path: "resend", body: route.request().postDataJSON() });
+    return route.fulfill({ json: { ...link, events: [event] } });
+  });
+  await page.route(`**${unitPath}/scheduling-links/${ids.link}/cancel`, (route) => {
+    fixture.writes.push({ path: "cancel-link", body: null });
+    link = { ...link, status: "cancelled" };
+    event = { ...event, status: "cancelled", cancel_reason: "staff" };
+    return route.fulfill({ json: { ...link, events: [event] } });
   });
   await page.route(`**${unitPath}/interviews/${ids.event}/cancel`, (route) => {
     fixture.writes.push({ path: "cancel-interview", body: route.request().postDataJSON() });

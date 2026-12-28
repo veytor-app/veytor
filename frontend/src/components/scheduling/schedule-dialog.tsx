@@ -4,12 +4,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useTranslation } from "react-i18next";
 
+import { FieldShell } from "@/components/forms/field-shell";
 import { USER_CONTENT } from "@/components/jobs/user-content";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { isApiError } from "@/lib/api-client";
 import { isTranslationKey } from "@/lib/i18n";
@@ -80,7 +80,7 @@ function ScheduleForm({ unit, applicationId, close, created }: Props) {
   const [numbers, setNumbers] = useState<Record<string, string>>(
     Object.fromEntries(NUMBERS.map(({ field, initial }) => [field, initial])),
   );
-  const [missing, setMissing] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
   const create = useMutation({
     mutationFn: () =>
       createSchedulingLink(unit, applicationId, {
@@ -100,22 +100,21 @@ function ScheduleForm({ unit, applicationId, close, created }: Props) {
   });
   function submit(event: FormEvent) {
     event.preventDefault();
-    const incomplete = !interviewer || !title.trim();
-    setMissing(incomplete);
-    if (!incomplete && !create.isPending) create.mutate();
+    setSubmitted(true);
+    // An emptied number would be sent as 0, which the server accepts for the minimum notice.
+    const blank = NUMBERS.find(({ field }) => numbers[field]?.trim() === "");
+    if (blank)
+      (event.currentTarget as HTMLFormElement).querySelector<HTMLInputElement>(`[name="${blank.field}"]`)?.focus();
+    if (interviewer && title.trim() && !blank && !create.isPending) create.mutate();
   }
   const error = create.error;
   const fields = isApiError(error) ? serverFieldErrors(error, SERVER_FIELDS) : [];
   const fieldError = (field: (typeof SERVER_FIELDS)[number]) => {
     const found = isApiError(error) && fields.find((item) => item.field === field);
-    if (!found) return null;
+    if (!found) return undefined;
     // A title finding of the legal guardrail has a rule code that the field messages do not list.
     const known = found.code && isTranslationKey(i18n, `errors.fields.${found.code}`);
-    return (
-      <p className="text-destructive text-sm" data-testid={`scheduling-error-${field}`}>
-        {field === "title" && !known ? t("interviews.scheduling.errors.title") : t(fieldErrorKey(i18n, found.code))}
-      </p>
-    );
+    return field === "title" && !known ? t("interviews.scheduling.errors.title") : t(fieldErrorKey(i18n, found.code));
   };
   return (
     <form onSubmit={submit} className="space-y-3" noValidate>
@@ -133,79 +132,98 @@ function ScheduleForm({ unit, applicationId, close, created }: Props) {
           onRetry={() => void members.refetch()}
         />
       ) : null}
-      <div className="space-y-1">
-        <Label htmlFor="scheduling-interviewer">{t("interviews.scheduling.form.interviewer")}</Label>
-        <Select value={interviewer} onValueChange={setInterviewer}>
-          <SelectTrigger id="scheduling-interviewer" className="w-full" data-testid="scheduling-interviewer">
-            <SelectValue placeholder={t("interviews.scheduling.form.choose")} />
-          </SelectTrigger>
-          <SelectContent>
-            {members.data?.map((member) => (
-              <SelectItem
-                key={member.user_id}
-                value={member.user_id}
-                data-testid={`scheduling-interviewer-${member.user_id}`}
-              >
-                <bdi {...USER_CONTENT}>{member.display_name ?? member.email}</bdi>
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {fieldError("interviewer_user_id")}
-      </div>
-      <div className="space-y-1">
-        <Label htmlFor="scheduling-title">{t("interviews.scheduling.form.interviewTitle")}</Label>
-        <Input
-          id="scheduling-title"
-          value={title}
-          maxLength={120}
-          data-testid="scheduling-title"
-          aria-describedby="scheduling-title-hint"
-          onChange={(event) => setTitle(event.target.value)}
-        />
-        <p id="scheduling-title-hint" className="text-muted-foreground text-xs">
-          {t("interviews.scheduling.form.titleHint")}
-        </p>
-        {fieldError("title")}
-      </div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div className="space-y-1">
-          <Label htmlFor="scheduling-duration">{t("interviews.scheduling.form.duration")}</Label>
-          <Select value={duration} onValueChange={setDuration}>
-            <SelectTrigger id="scheduling-duration" className="w-full" data-testid="scheduling-duration">
-              <SelectValue />
+      <FieldShell
+        testId="scheduling-interviewer"
+        label={t("interviews.scheduling.form.interviewer")}
+        error={fieldError("interviewer_user_id")}
+      >
+        {(control) => (
+          <Select value={interviewer} onValueChange={setInterviewer}>
+            <SelectTrigger {...control} className="w-full" data-testid="scheduling-interviewer">
+              <SelectValue placeholder={t("interviews.scheduling.form.choose")} />
             </SelectTrigger>
             <SelectContent>
-              {DURATIONS.map((minutes) => (
-                <SelectItem key={minutes} value={String(minutes)}>
-                  {t("interviews.scheduling.minutes", { count: minutes })}
+              {members.data?.map((member) => (
+                <SelectItem
+                  key={member.user_id}
+                  value={member.user_id}
+                  data-testid={`scheduling-interviewer-${member.user_id}`}
+                >
+                  <bdi {...USER_CONTENT}>{member.display_name ?? member.email}</bdi>
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
-          {fieldError("duration_minutes")}
-        </div>
+        )}
+      </FieldShell>
+      <FieldShell
+        testId="scheduling-title"
+        label={t("interviews.scheduling.form.interviewTitle")}
+        hint={t("interviews.scheduling.form.titleHint")}
+        error={fieldError("title")}
+      >
+        {(control) => (
+          <Input
+            {...control}
+            value={title}
+            maxLength={120}
+            data-testid="scheduling-title"
+            onChange={(event) => setTitle(event.target.value)}
+          />
+        )}
+      </FieldShell>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <FieldShell
+          testId="scheduling-duration"
+          label={t("interviews.scheduling.form.duration")}
+          error={fieldError("duration_minutes")}
+        >
+          {(control) => (
+            <Select value={duration} onValueChange={setDuration}>
+              <SelectTrigger {...control} className="w-full" data-testid="scheduling-duration">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {DURATIONS.map((minutes) => (
+                  <SelectItem key={minutes} value={String(minutes)}>
+                    {t("interviews.scheduling.minutes", { count: minutes })}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+        </FieldShell>
         {NUMBERS.map(({ field, min, max }) => (
-          <div key={field} className="space-y-1">
-            <Label htmlFor={`scheduling-${field}`}>{t(`interviews.scheduling.form.${field}`)}</Label>
-            <Input
-              id={`scheduling-${field}`}
-              type="number"
-              inputMode="numeric"
-              min={min}
-              max={max}
-              step={1}
-              required
-              value={numbers[field]}
-              data-testid={`scheduling-${field}`}
-              onChange={(event) => setNumbers((current) => ({ ...current, [field]: event.target.value }))}
-              className="tabular-nums"
-            />
-            {fieldError(field === "min_notice_hours" ? "min_notice_minutes" : field)}
-          </div>
+          <FieldShell
+            key={field}
+            testId={`scheduling-${field}`}
+            label={t(`interviews.scheduling.form.${field}`)}
+            error={
+              submitted && numbers[field]?.trim() === ""
+                ? t("interviews.scheduling.form.numberRequired")
+                : fieldError(field === "min_notice_hours" ? "min_notice_minutes" : field)
+            }
+          >
+            {(control) => (
+              <Input
+                {...control}
+                name={field}
+                type="number"
+                inputMode="numeric"
+                min={min}
+                max={max}
+                step={1}
+                required
+                value={numbers[field]}
+                data-testid={`scheduling-${field}`}
+                onChange={(event) => setNumbers((current) => ({ ...current, [field]: event.target.value }))}
+                className="tabular-nums"
+              />
+            )}
+          </FieldShell>
         ))}
       </div>
-      {missing && (!interviewer || !title.trim()) ? (
+      {submitted && (!interviewer || !title.trim()) ? (
         <p role="alert" className="text-destructive text-sm" data-testid="scheduling-missing">
           {t("interviews.scheduling.form.missing")}
         </p>
