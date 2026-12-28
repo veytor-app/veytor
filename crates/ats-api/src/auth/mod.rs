@@ -40,26 +40,37 @@ use sqlx::PgPool;
 
 use crate::app::AppState;
 use crate::error::ApiError;
+use crate::renamed;
 
 /// The session cookie (spec §7.3). The `__Host-` prefix makes browsers require `Secure`,
 /// `Path=/`, and no `Domain`.
-pub const SESSION_COOKIE: &str = "__Host-talvoro_session";
+pub const SESSION_COOKIE: &str = "__Host-veytor_session";
+/// The name of the session cookie in 1.0.0, read until 2.0 and cleared with the new one.
+pub const OLD_SESSION_COOKIE: &str = "__Host-talvoro_session";
 
-/// The `Set-Cookie` value that stores `token`: `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`,
+/// The `Set-Cookie` values that store `token` and clear the 1.0.0 name (ADR 0019), to be
+/// appended, never inserted. The cookie is: `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`,
 /// no `Domain`, always, including on `localhost`.
-pub fn session_cookie(token: &SessionToken) -> HeaderValue {
-    HeaderValue::from_str(&format!(
+pub fn session_cookie(token: &SessionToken) -> [HeaderValue; 2] {
+    let [_, cleared_old] = cleared_session_cookies();
+    let set = HeaderValue::from_str(&format!(
         "{SESSION_COOKIE}={}; HttpOnly; Secure; SameSite=Lax; Path=/",
         token.cookie_value()
     ))
-    .expect("a base64url token is a valid header value")
+    .expect("a base64url token is a valid header value");
+    [set, cleared_old]
 }
 
-/// The `Set-Cookie` value that clears the session cookie.
-pub fn cleared_session_cookie() -> HeaderValue {
-    HeaderValue::from_static(
-        "__Host-talvoro_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0",
-    )
+/// The `Set-Cookie` values that clear the session cookie, under its new and its old name.
+pub fn cleared_session_cookies() -> [HeaderValue; 2] {
+    [
+        HeaderValue::from_static(
+            "__Host-veytor_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0",
+        ),
+        HeaderValue::from_static(
+            "__Host-talvoro_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0",
+        ),
+    ]
 }
 
 /// Whether the request carries a cookie called `name`, well-formed or not.
@@ -81,8 +92,15 @@ pub(crate) fn cookie_named(headers: &HeaderMap, name: &str) -> bool {
 /// Whether the request carries either Veytor cookie (the staff session cookie or the
 /// candidate portal cookie, §7.1): a Bearer key presented with one is mixed credentials
 /// and authenticates nothing.
-pub(crate) fn has_talvoro_cookie(headers: &HeaderMap) -> bool {
-    cookie_named(headers, SESSION_COOKIE) || cookie_named(headers, portal::PORTAL_COOKIE)
+pub(crate) fn has_session_cookie(headers: &HeaderMap) -> bool {
+    [
+        SESSION_COOKIE,
+        OLD_SESSION_COOKIE,
+        portal::PORTAL_COOKIE,
+        portal::OLD_PORTAL_COOKIE,
+    ]
+    .iter()
+    .any(|name| cookie_named(headers, name))
 }
 
 /// The key of an `Authorization: Bearer <key>` header: `Ok(None)` without an
@@ -123,7 +141,7 @@ pub(crate) async fn resolve_bearer(
     let Ok(Some(key)) = bearer_key(headers) else {
         return Ok(None);
     };
-    if has_talvoro_cookie(headers) {
+    if has_session_cookie(headers) {
         return Ok(None);
     }
     Ok(api_keys::resolve(&state.pool, key, state.clock.now()).await?)
@@ -149,27 +167,21 @@ impl<S: Send + Sync> FromRequestParts<S> for NoBearer {
 
 /// The header a client sets on a request it makes on its own, so that the
 /// request reads the session without extending its idle expiry (spec §7.10).
-pub const BACKGROUND_HEADER: &str = "x-talvoro-background";
+pub const BACKGROUND_HEADER: &str = "x-veytor-background";
+/// The name of [`BACKGROUND_HEADER`] in 1.0.0, accepted until 2.0.
+pub const OLD_BACKGROUND_HEADER: &str = "x-talvoro-background";
 
 /// Whether this request carries the background marker, honoured on a `GET` only.
 pub fn background_read(parts: &Parts) -> bool {
     parts.method == axum::http::Method::GET
-        && parts
-            .headers
-            .get(BACKGROUND_HEADER)
-            .is_some_and(|value| value.as_bytes() == b"1")
+        && renamed::header(&parts.headers, BACKGROUND_HEADER, OLD_BACKGROUND_HEADER)
+            == Some(b"1".as_slice())
 }
 
 /// The session token in the request's cookies, if one is present and well-formed.
 pub fn session_token(headers: &HeaderMap) -> Option<SessionToken> {
-    headers
-        .get_all(COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(';'))
-        .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(name, _)| *name == SESSION_COOKIE)
-        .and_then(|(_, value)| SessionToken::from_cookie_value(value.trim()))
+    renamed::cookie(headers, SESSION_COOKIE, OLD_SESSION_COOKIE)
+        .and_then(SessionToken::from_cookie_value)
 }
 
 /// The client's IP address: the socket peer, unless the peer is a trusted proxy
@@ -682,7 +694,7 @@ pub(crate) async fn resolve_mcp_bearer(
     let Ok(Some(key)) = bearer_key(headers) else {
         return Ok(None);
     };
-    if has_talvoro_cookie(headers) {
+    if has_session_cookie(headers) {
         return Ok(None);
     }
     let now = state.clock.now();
@@ -1190,7 +1202,7 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.append(
             COOKIE,
-            HeaderValue::from_static("__Host-talvoro_session=bad"),
+            HeaderValue::from_static("__Host-veytor_session=bad"),
         );
         assert!(session_token(&headers).is_none());
     }
@@ -1198,19 +1210,18 @@ mod tests {
     #[test]
     fn the_cookie_has_exactly_the_required_attributes() {
         let token = SessionToken::generate();
-        let cookie = session_cookie(&token);
+        let [cookie, _] = session_cookie(&token);
         assert_eq!(
             cookie.to_str().unwrap(),
             format!(
-                "__Host-talvoro_session={}; HttpOnly; Secure; SameSite=Lax; Path=/",
+                "__Host-veytor_session={}; HttpOnly; Secure; SameSite=Lax; Path=/",
                 token.cookie_value()
             )
         );
         assert!(
-            !cleared_session_cookie()
-                .to_str()
-                .unwrap()
-                .contains("Domain")
+            !cleared_session_cookies()
+                .iter()
+                .any(|cookie| cookie.to_str().unwrap().contains("Domain"))
         );
     }
 
@@ -1237,26 +1248,28 @@ mod tests {
     }
 
     #[test]
-    fn either_talvoro_cookie_makes_mixed_credentials() {
+    fn either_session_cookie_makes_mixed_credentials() {
         let with_cookie = |value: &'static str| {
             let mut headers = HeaderMap::new();
             headers.append(COOKIE, HeaderValue::from_static(value));
             headers
         };
         for value in [
+            "__Host-veytor_session=abc",
+            "theme=dark; __Host-veytor_portal=abc",
+            "__Host-veytor_portal",
             "__Host-talvoro_session=abc",
-            "theme=dark; __Host-talvoro_portal=abc",
-            "__Host-talvoro_portal",
+            "__Host-talvoro_portal=abc",
         ] {
-            assert!(has_talvoro_cookie(&with_cookie(value)), "{value}");
+            assert!(has_session_cookie(&with_cookie(value)), "{value}");
         }
         for value in [
             "theme=dark",
-            "__Host-talvoro_session_other=abc",
-            "__Host-talvoro_portal2=abc",
+            "__Host-veytor_session_other=abc",
+            "__Host-veytor_portal2=abc",
         ] {
-            assert!(!has_talvoro_cookie(&with_cookie(value)), "{value}");
+            assert!(!has_session_cookie(&with_cookie(value)), "{value}");
         }
-        assert!(!has_talvoro_cookie(&HeaderMap::new()));
+        assert!(!has_session_cookie(&HeaderMap::new()));
     }
 }

@@ -7,6 +7,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { accountFor } from "./support/accounts";
 import { apiBaseUrl } from "./support/api-base";
 import { PageMonitor } from "./support/audits";
+import { overviewRequests } from "./support/overview";
 import { signInThroughApi } from "./support/session";
 
 const MISSING = "/__monitor-probe/missing";
@@ -124,15 +125,22 @@ test.describe("Page monitor", () => {
     await openApp(page, origin);
     await monitor.idle();
     // The document, scripts, styles, and fonts share the origin root but are not API requests; the
-    // guard's session check and the shell's readiness probe are.
+    // guard's session check, the shell's readiness probe, and the Overview's own reads are.
+    const besidesOverview = () => {
+      const overview = new Set(overviewRequests(monitor));
+      return monitor
+        .apiRequests()
+        .filter((url) => !overview.has(url))
+        .toSorted();
+    };
     expect(monitor.requests.length).toBeGreaterThan(0);
     expect(monitor.readinessUrl()).toBe(`${origin}/readyz`);
     expect(monitor.sessionUrl()).toBe(`${origin}/v1/me`);
-    expect(monitor.apiRequests().toSorted()).toEqual([`${origin}/readyz`, `${origin}/v1/me`]);
+    expect(besidesOverview()).toEqual([`${origin}/readyz`, `${origin}/v1/me`]);
 
     await fetchFromPage(page, monitor, [HEALTH]);
 
-    expect(monitor.apiRequests().toSorted()).toEqual([`${origin}${HEALTH}`, `${origin}/readyz`, `${origin}/v1/me`]);
+    expect(besidesOverview()).toEqual([`${origin}${HEALTH}`, `${origin}/readyz`, `${origin}/v1/me`]);
     expect(previousFallback.apiRequests()).toEqual([]);
   });
 

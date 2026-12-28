@@ -306,7 +306,7 @@ INSERT INTO candidates (
     created_by, last_activity_at, retention_until, created_at, tax_id_kind, tax_id_digest,
     linkedin_url, phone_digest, postal_code
 ) VALUES ($3, $1, $2, $4, $5, $6, $7, $8, $9::jsonb, to_timestamp($10::float8 / 1000000),
-    to_timestamp($11::float8 / 1000000), to_timestamp($10::float8 / 1000000), $12, $13, $14, $15, $16)";
+    to_timestamp($11::float8 / 1000000), to_timestamp($17::float8 / 1000000), $12, $13, $14, $15, $16)";
 
 const UPDATE: &str = "\
 WITH previous AS (
@@ -317,8 +317,8 @@ WITH previous AS (
 )
 UPDATE candidates AS c
 SET full_name = $4, email = $5, phone = $6, country_code = $7, locale = $8,
-    last_activity_at = to_timestamp($9::float8 / 1000000),
-    retention_until = to_timestamp($10::float8 / 1000000),
+    last_activity_at = coalesce(to_timestamp($9::float8 / 1000000), c.last_activity_at),
+    retention_until = coalesce(to_timestamp($10::float8 / 1000000), c.retention_until),
     tax_id_kind = $11, tax_id_digest = $12, linkedin_url = $13, phone_digest = $14,
     postal_code = $15,
     -- A change of the phone ends its enrollment and counts as a new revision (ADR 0010 section 6).
@@ -597,6 +597,32 @@ pub async fn create(
     now: Timestamp,
     retention_until: Timestamp,
 ) -> Result<Candidate, WriteError> {
+    let dates = Dates {
+        last_activity_at: now,
+        retention_until,
+    };
+    create_dated(tx, keys, unit, id, candidate, created_by, now, dates).await
+}
+
+/// A candidate's last activity and the retention date counted from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dates {
+    pub last_activity_at: Timestamp,
+    pub retention_until: Timestamp,
+}
+
+/// [`create`], for a candidate whose last activity is not the time of the write, `now`.
+#[allow(clippy::too_many_arguments)]
+pub async fn create_dated(
+    tx: &mut TenantTx,
+    keys: &DigestKeys,
+    unit: BusinessUnitId,
+    id: CandidateId,
+    candidate: &ValidCandidate,
+    created_by: CreatedBy,
+    now: Timestamp,
+    dates: Dates,
+) -> Result<Candidate, WriteError> {
     let organization_id = tx.organization_id();
     let phone_digest = phone_digest(keys, organization_id, candidate.phone.as_deref());
     record_query(INSERT);
@@ -610,8 +636,8 @@ pub async fn create(
         .bind(candidate.country.map(CountryCode::as_str))
         .bind(candidate.locale.as_str())
         .bind(created_by.to_json())
-        .bind(micros(now))
-        .bind(micros(retention_until))
+        .bind(micros(dates.last_activity_at))
+        .bind(micros(dates.retention_until))
         .bind(candidate.tax_id.as_ref().map(|tax_id| tax_id.kind.as_str()))
         .bind(
             candidate
@@ -622,6 +648,7 @@ pub async fn create(
         .bind(candidate.linkedin_url.as_deref())
         .bind(phone_digest.as_ref().map(Digest::as_bytes))
         .bind(candidate.postal_code.as_deref())
+        .bind(micros(now))
         .execute(tx.conn())
         .await?;
     if let Some(digest) = &phone_digest {
@@ -794,8 +821,27 @@ pub async fn update(
     unit: BusinessUnitId,
     id: CandidateId,
     candidate: &ValidCandidate,
-    last_activity_at: Timestamp,
+    now: Timestamp,
     retention_until: Timestamp,
+) -> Result<Option<(Candidate, ContactChange)>, WriteError> {
+    let dates = Dates {
+        last_activity_at: now,
+        retention_until,
+    };
+    update_dated(tx, keys, unit, id, candidate, Some(dates), now).await
+}
+
+/// [`update`], with the activity and the time of the write apart. `None` keeps the last activity
+/// and the retention date. `at` is when the write happens: number marks, screening and offer
+/// links take it, whatever the activity is.
+pub async fn update_dated(
+    tx: &mut TenantTx,
+    keys: &DigestKeys,
+    unit: BusinessUnitId,
+    id: CandidateId,
+    candidate: &ValidCandidate,
+    dates: Option<Dates>,
+    at: Timestamp,
 ) -> Result<Option<(Candidate, ContactChange)>, WriteError> {
     let organization_id = tx.organization_id();
     // Read under the row lock, to tell whether this write changes what links are bound to.
@@ -812,8 +858,8 @@ pub async fn update(
         .bind(candidate.phone.as_deref())
         .bind(candidate.country.map(CountryCode::as_str))
         .bind(candidate.locale.as_str())
-        .bind(micros(last_activity_at))
-        .bind(micros(retention_until))
+        .bind(dates.map(|dates| micros(dates.last_activity_at)))
+        .bind(dates.map(|dates| micros(dates.retention_until)))
         .bind(candidate.tax_id.as_ref().map(|tax_id| tax_id.kind.as_str()))
         .bind(
             candidate
@@ -840,10 +886,10 @@ pub async fn update(
     if change.phone {
         let old: Option<Vec<u8>> = changed.try_get("old_phone_digest").map_err(DbError::from)?;
         if let Some(old) = old.and_then(|bytes| Digest::from_bytes(&bytes)) {
-            super::phone_state::lost(tx, unit, id, &old, last_activity_at).await?;
+            super::phone_state::lost(tx, unit, id, &old, at).await?;
         }
         if let Some(digest) = &new_digest {
-            super::phone_state::gained(tx, unit, digest, last_activity_at).await?;
+            super::phone_state::gained(tx, unit, digest, at).await?;
         }
     }
     for (changed, kind) in [
@@ -856,15 +902,7 @@ pub async fn update(
     }
     // Screening sessions that ran on the old contact, and the grants they made (screening
     // spec §6.2). Here, so that no caller can change a contact and miss it.
-    crate::messaging::operations::contact_corrected(
-        tx,
-        unit,
-        id,
-        change,
-        candidate,
-        last_activity_at,
-    )
-    .await?;
+    crate::messaging::operations::contact_corrected(tx, unit, id, change, candidate, at).await?;
     let updated = get(tx, unit, id).await?;
     // Offer links and queued emails of the old contact end with this write (offers spec §7.6,
     // **A correction ends every link**). Here, for the same reason.
@@ -872,7 +910,7 @@ pub async fn update(
         && crate::offers::contact_binding(keys, organization_id, &before)
             != crate::offers::contact_binding(keys, organization_id, updated)
     {
-        crate::offers::correct_links(tx, unit, id, last_activity_at).await?;
+        crate::offers::correct_links(tx, unit, id, at).await?;
     }
     Ok(updated.map(|candidate| (candidate, change)))
 }

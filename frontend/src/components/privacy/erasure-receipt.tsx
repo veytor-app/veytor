@@ -32,7 +32,7 @@ export function ErasureReceiptView({
         title={t("privacy.erase.receiptTitle")}
         description={t("privacy.erase.receiptDescription")}
       />
-      <dl className="bg-card text-card-foreground rounded-md border px-5 py-2">
+      <dl className="bg-card text-card-foreground shadow-card rounded-xl border px-5 py-2">
         <PortalRow label={t("privacy.home.organization")} testId="privacy-erasure-receipt-organization">
           <span {...USER_CONTENT}>{organizationName}</span>
         </PortalRow>

@@ -21,8 +21,7 @@ use crate::ids::{
     AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, CareerSiteRevisionId,
     ChannelAccountId, ConsentId, InterviewerPoolId, JobApprovalId, JobId, JobOfferId, JobOpeningId,
     LinkShareGrantId, McpGateProposalId, OfferEmailId, OrganizationId, PortalLinkId,
-    PortalSessionId, ScheduledEventId, StageAutomationRunId, UserId, WebhookDeliveryId,
-    WebhookEndpointId,
+    PortalSessionId, StageAutomationRunId, UserId, WebhookDeliveryId, WebhookEndpointId,
 };
 use crate::jobs::JobStatus;
 use crate::privacy::ai_audit::TalentSearchKind;
@@ -1053,7 +1052,7 @@ pub enum AuditEvent {
         reason: &'static str,
     },
     SchedulingCancelled {
-        event_id: ScheduledEventId,
+        event_id: crate::ids::ScheduledEventId,
         /// `candidate`, `staff`, or `erasure`.
         by: &'static str,
     },

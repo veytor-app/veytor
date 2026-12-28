@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useTranslation } from "react-i18next";
 
+import { PersonAvatar } from "@/components/brand/person-avatar";
 import { USER_CONTENT } from "@/components/jobs/user-content";
 import { FitBreakdown } from "@/components/matching/fit-breakdown";
 import { OfferSection } from "@/components/offers/offer-section";
@@ -53,7 +54,7 @@ export function ApplicationSheet({
       <SheetContent
         closeLabel={t("pipeline.close")}
         closeTestId="pipeline-application-close"
-        className="w-full overflow-y-auto sm:max-w-md"
+        className="w-full overflow-y-auto sm:max-w-lg"
         data-testid="pipeline-application-sheet"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -61,8 +62,10 @@ export function ApplicationSheet({
         }}
       >
         <SheetHeader>
-          <SheetTitle className="font-display">{t("pipeline.application")}</SheetTitle>
-          <SheetDescription>{t("pipeline.applicationDescription")}</SheetDescription>
+          <SheetTitle className="text-muted-foreground font-sans text-sm font-semibold tracking-normal">
+            {t("pipeline.application")}
+          </SheetTitle>
+          <SheetDescription className="sr-only">{t("pipeline.applicationDescription")}</SheetDescription>
         </SheetHeader>
         {applicationId && (
           <ApplicationDetails
@@ -190,7 +193,7 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
       onRetry={() => void failed.refetch()}
     />
   ) : !ready ? (
-    <p className="px-4" role="alert">
+    <p className="px-6" role="alert">
       {t("pipeline.applicationUnavailable")}
     </p>
   ) : null;
@@ -201,17 +204,20 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
     );
   // Each child keeps its place while the application reloads, so React keeps the offer section.
   return (
-    <div className={ready ? "space-y-5 px-4 pb-4" : undefined}>
+    <div className={ready ? "space-y-6 px-6 pb-6" : undefined}>
       {status}
       {ready && (
         <>
-          <div>
-            <h3 className="font-display text-lg font-semibold break-words">
-              <bdi {...USER_CONTENT}>{cardName(t, ready)}</bdi>
-            </h3>
-            <p className="text-muted-foreground text-sm" data-testid="pipeline-application-stage">
-              {t("pipeline.currentStage", { stage: name(ready.stage_id) })}
-            </p>
+          <div className="flex items-center gap-4">
+            <PersonAvatar id={ready.candidate.id} name={ready.candidate.full_name} size="lg" />
+            <div className="min-w-0">
+              <h3 className="font-display text-2xl font-bold tracking-tight break-words">
+                <bdi {...USER_CONTENT}>{cardName(t, ready)}</bdi>
+              </h3>
+              <p className="text-muted-foreground text-sm" data-testid="pipeline-application-stage">
+                {t("pipeline.currentStage", { stage: name(ready.stage_id) })}
+              </p>
+            </div>
           </div>
         </>
       )}
@@ -265,8 +271,8 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
       {ready && (
         <>
           <div>
-            <h3 className="font-display mb-2 text-sm font-semibold">{t("pipeline.history")}</h3>
-            <ol className="bg-card divide-y rounded-md border">
+            <h3 className="font-display mb-2 text-base font-semibold">{t("pipeline.history")}</h3>
+            <ol className="bg-card divide-y shadow-card rounded-xl border">
               {ready.history.map((entry) => (
                 <li key={entry.id} className="flex flex-col gap-1 p-3 text-sm" data-testid="pipeline-history-entry">
                   <span>
@@ -274,7 +280,7 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
                       ? t("pipeline.historyMove", { from: name(entry.from_stage_id), to: name(entry.to_stage_id) })
                       : t("pipeline.historyCreated", { to: name(entry.to_stage_id) })}
                   </span>
-                  <time dateTime={entry.moved_at} className="text-muted-foreground font-mono text-xs tabular-nums">
+                  <time dateTime={entry.moved_at} className="text-muted-foreground text-xs tabular-nums">
                     {formatDate(entry.moved_at)}
                   </time>
                 </li>

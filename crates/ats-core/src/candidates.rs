@@ -20,6 +20,19 @@ use crate::ids::{CandidateId, OrganizationId};
 
 pub mod identity;
 pub mod preferences;
+pub mod write;
+
+/// What a write does to a candidate's last activity, and with it to the retention date
+/// (ADR 0024 A2). It never changes the time of the write itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Activity {
+    /// The write is the activity: every request of a person.
+    Now,
+    /// The activity happened at this time, such as the date of an imported row.
+    At(Timestamp),
+    /// `last_activity_at` and `retention_until` stay as they are.
+    Keep,
+}
 
 /// The longest full name, in characters, after trimming.
 pub const MAX_FULL_NAME_CHARS: usize = 200;

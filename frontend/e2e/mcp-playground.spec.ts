@@ -511,11 +511,11 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
       const expiredReads: (string | undefined)[] = [];
       await page.route(listed, async (route) => {
         if (asksExpired(route.request().url())) {
-          expiredReads.push(route.request().headers()["x-talvoro-background"]);
+          expiredReads.push(route.request().headers()["x-veytor-background"]);
           return route.fulfill({ json: { items: [expiring], next_cursor: null } });
         }
         const second = route.request().url().includes("cursor=next");
-        if (expired && !second) readsAfterExpiry.push(route.request().headers()["x-talvoro-background"]);
+        if (expired && !second) readsAfterExpiry.push(route.request().headers()["x-veytor-background"]);
         await route.fulfill({
           json: second
             ? { items: [later], next_cursor: null }
@@ -543,7 +543,7 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
       const reads: (string | undefined)[] = [];
       await page.route(listed, async (route) => {
         const why = asksExpired(route.request().url());
-        if (!why) reads.push(route.request().headers()["x-talvoro-background"]);
+        if (!why) reads.push(route.request().headers()["x-veytor-background"]);
         await route.fulfill({ json: { items: expired || why ? [] : [ahead], next_cursor: null } });
       });
       await page.reload();

@@ -23,7 +23,9 @@ use jiff::Timestamp;
 use lettre::Address;
 use lettre::address::Envelope;
 
-use crate::email::{EmailError, IDEMPOTENCY_HEADER, Mailbox, OutboundEmail};
+use crate::email::{
+    EmailError, IDEMPOTENCY_HEADER, Mailbox, OLD_IDEMPOTENCY_HEADER, OutboundEmail,
+};
 
 /// The longest header line, CRLF excluded (RFC 5322 §2.1.1).
 pub(crate) const MAX_HEADER_LINE: usize = 78;
@@ -86,11 +88,13 @@ pub(crate) fn compose(
         );
     }
     header(&mut out, "Subject", &subject_words(email.subject()));
-    header(
-        &mut out,
-        IDEMPOTENCY_HEADER,
-        &[email.idempotency_key().as_str().to_owned()],
-    );
+    for name in [IDEMPOTENCY_HEADER, OLD_IDEMPOTENCY_HEADER] {
+        header(
+            &mut out,
+            name,
+            &[email.idempotency_key().as_str().to_owned()],
+        );
+    }
 
     match email.html_body() {
         None => {
@@ -391,6 +395,7 @@ mod tests {
         assert_eq!(field(&fields, "Message-ID"), "<abc@veytor.test>");
         assert_eq!(field(&fields, "MIME-Version"), "1.0");
         assert_eq!(field(&fields, IDEMPOTENCY_HEADER), "key-1");
+        assert_eq!(field(&fields, OLD_IDEMPOTENCY_HEADER), "key-1");
         assert_eq!(
             decode_header(field(&fields, "Subject")),
             "Interview with Ana — Monday at 10:00 🎉"

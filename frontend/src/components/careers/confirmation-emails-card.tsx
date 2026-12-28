@@ -41,8 +41,8 @@ function Ceiling({ organization, editable }: { organization: string; editable: b
   }
 
   return (
-    <section className="bg-card grid gap-3 rounded-md border p-4" data-testid="confirmation-emails">
-      <h2 className="font-display text-base font-semibold">{t("jobs.fastApply.emails.title")}</h2>
+    <section className="bg-card grid gap-3 shadow-card rounded-xl border p-5" data-testid="confirmation-emails">
+      <h2 className="font-display text-xl font-bold">{t("jobs.fastApply.emails.title")}</h2>
       <p className="text-muted-foreground text-sm">{t("jobs.fastApply.emails.description")}</p>
       {usage.isPending && <QueryLoading testId="confirmation-emails-loading" label={t("jobs.fastApply.loading")} />}
       {usage.isError && (

@@ -1,59 +1,76 @@
-# Veytor Brand Guidelines — Option 2: Nordic Precision
+# Veytor Brand Guidelines: The Overlap
 
-> **Scope:** Authoritative visual identity and brand standard for **Veytor** (independent, Global-First Open-Source AI-Native ATS). All product UI, marketing pages, documentation, GitHub assets, and agent-generated artifacts MUST comply with this specification.
+> **Scope:** the authoritative visual identity of **Veytor**. Product UI, marketing pages, documentation, GitHub assets, and generated artifacts MUST follow it.
 
-## 1. Brand Positioning & Voice
-- **Name:** `Veytor` (always Title Case in prose; never `VEYTOR` except inside micro-labels/badges if strictly needed, never `veytor.io` or hyphenated).
-- **Default Language:** English (`en-US`).
-- **Primary Tagline:** `Hire anywhere. Comply everywhere.`
-- **Secondary Tagline:** `Open-source, consent-first AI recruiting built for global engineering and people teams.`
-- **Voice:** Clear, direct, technical-yet-approachable, transparent. Zero corporate fluff, zero AI hype buzzwords ("revolutionary", "magic", "next-gen"). Speak like Linear, Stripe, or PostHog documentation.
+## 1. The Idea
+A person and a role are two shapes. Hiring is finding where they overlap, and being able to say why. Everything in the identity repeats that idea: the logo is two ribbons that cross, the match score is two discs that overlap more as the score rises, and the Overview shows people moving through one continuous ribbon.
 
-## 2. Logo System & Usage Rules
-The Veytor mark is a geometric **V** monogram: a white stroke and a separate Signal Teal stroke, representing precision alignment between talent and global teams.
+- **Name:** `Veytor`, always in title case. Never `VEYTOR`, `veytor.io`, or hyphenated.
+- **Tagline:** `Find the right people. Know why.` (`common.tagline` in the locale bundles)
+- **Promise:** `The open-source hiring platform that shows its reasoning and respects consent.`
+- **Default language:** English (`en-US`).
+- **Voice:** clear, direct, warm. Say what happened and what to do next. No hype words ("revolutionary", "magic", "next-gen").
 
-| Asset File | Background Use | Primary Ink | Accent Ink |
+## 2. Logo
+The mark is a **V** made of two ribbons. The left one, cobalt, is the person; the right one, ember, is the role; the triangle where they cross is the match.
+
+| Asset file | Use on | Person | Role | Match and name |
+| :--- | :--- | :--- | :--- | :--- |
+| `assets/brand/veytor-mark-dark.svg`, `veytor-wordmark-dark.svg` | Light surfaces | `#1B3BDC` | `#FF6B3D` | `#0C1230` |
+| `assets/brand/veytor-mark-light.svg`, `veytor-wordmark-light.svg` | Ink and dark surfaces | `#7F9CFF` | `#FF8458` | `#FFFFFF` |
+| `assets/brand/veytor-mark-mono-black.svg`, `veytor-mark-mono-white.svg` | One-colour print and badges | 55% | 55% | 100% |
+| `assets/brand/favicon.svg`, `favicon-32.png`, `apple-touch-icon-180.png`, `github-avatar-512.png` | Browser, home screen, GitHub | the light mark on ink | | |
+| `assets/brand/og-image-1200x630.png` | Link previews | the mark, the name, and the tagline on ink | | |
+
+- The name in the wordmark is drawn as paths (Bricolage Grotesque Bold), so it looks the same without the font.
+- In a Markdown file, show the wordmark with a `<picture>` element that has both versions, as `README.md` does.
+- Clear space around the mark: the width of one ribbon. Smallest size: 20 px for the mark, 24 px high for the wordmark.
+- Never recolour, reorder, outline, rotate, or stretch the ribbons, and never add shadows, glows, or gradients.
+
+## 3. Color
+Cobalt frames the app and says "act here". Paper and ink do the reading. Ember says "this waits for you". Jade is a fact that was verified.
+
+| Role | Token | Light | Dark |
 | :--- | :--- | :--- | :--- |
-| `assets/brand/veytor-mark-dark.svg` | Light surfaces (`#FFFFFF`, `#F8FAFC`) | `#09090B` | `#0D9488` |
-| `assets/brand/veytor-mark-light.svg` | Dark surfaces (`#09090B`, `#111317`) | `#FFFFFF` | `#14B8A6` |
-| `assets/brand/veytor-wordmark-dark.svg` | Light navbars, docs, PDFs | `#09090B` | `#0D9488` |
-| `assets/brand/veytor-wordmark-light.svg` | Dark navbars, landing page, dark app | `#FFFFFF` | `#14B8A6` |
-| `assets/brand/veytor-mark-mono-black.svg` | Monochrome print, legal docs | `#09090B` | `#09090B` |
-| `assets/brand/veytor-mark-mono-white.svg` | Monochrome dark badges | `#FFFFFF` | `#FFFFFF` |
-| `assets/brand/favicon.svg` | Browser tab icon | `#FFFFFF` on `#09090B` | `#14B8A6` |
-| `assets/brand/github-avatar-512.png` | `github.com/veytor-app` organization avatar | `#FFFFFF` on `#09090B` | `#14B8A6` |
-| `assets/brand/og-image-1200x630.png` | OpenGraph / X / LinkedIn social preview | `#FFFFFF` on `#09090B` | `#14B8A6` |
+| Paper, the canvas | `--background` | `#F4F6FB` | `#0B0E1D` |
+| Card | `--card` | `#FFFFFF` | `#131830` |
+| Frame: the menu and the edge around the page | `--sidebar` | `#1B3BDC` | `#18257F` |
+| Ink: brand panels in both themes | `--ink` | `#0C1230` | `#070A17` |
+| Text / secondary text | `--foreground` / `--muted-foreground` | `#0C1230` / `#515B7A` | `#EEF1FB` / `#A3ACC9` |
+| Cobalt: main action, link, focus | `--primary`, `--ring` | `#1B3BDC` | `#7F9CFF` |
+| Ember: waits for you | `--ember` (graphic), `--ember-foreground` (text) | `#FF6B3D`, `#A5330B` | `#FF8458`, `#FFB599` |
+| Jade: active consent, high match, hired | `--signal` (graphic), `--signal-foreground` (text) | `#0E8A5F`, `#0A5C40` | `#35C391`, `#7CE3BD` |
+| Amber: integrity review, overdue | `--warning` | `#A34F05` | `#F5B04C` |
+| Red: destructive, error | `--destructive` | `#C81E3E` | `#F0526B` |
 
-**Logo Don'ts:**
-- Never add drop shadows, outer glows, gradients, or 3D bevels to the mark.
-- Never stretch, rotate, or recolor the teal diagonal stroke to purple/blue/pink.
-- Minimum clearspace around the mark: `0.5x` the height of the `T` bar. Minimum digital size: `20px` height for mark, `24px` height for full wordmark.
-
-## 3. Color Palette (Obsidian + Gallery White + Signal Teal)
-We follow a **70 / 20 / 10** restraint ratio: 70% neutral canvas, 20% structural slate/surface contrast, 10% Signal Teal reserved strictly for high-signal states (active match scores, verified consent, primary focus rings, active nav indicators).
-
-- **Obsidian Black:** `#09090B` (Dark canvas / Light primary text & CTA)
-- **Elevated Dark Surface:** `#111317` (Dark cards, tables, modals)
-- **Dark Hairline Border:** `#27272A` (1px structural dividers in dark mode)
-- **Gallery White:** `#F8FAFC` (Light canvas / Dark primary text)
-- **Pure White:** `#FFFFFF` (Light cards, inputs, tables)
-- **Light Hairline Border:** `#E2E8F0` (1px structural dividers in light mode)
-- **Slate Muted:** `#475569` (light secondary text) / `#94A3B8` (dark secondary text)
-- **Signal Teal:** `#0D9488` (light graphic accent) / `#115E59` (light text accent, ≥7:1 AAA) / `#14B8A6` (dark accent) / `#5EEAD4` (dark text accent)
-- **Semantic Status Colors (used sparingly, only for status badges):**
-  - Verified / Active Consent / High Match: Signal Teal (`--signal`)
-  - Integrity Review / Pending Consent: Amber (`#D97706` / `#F59E0B`)
-  - Destructive / Critical Error: Red (`#DC2626` / `#EF4444`)
+- `--ember` and `--signal` are for graphics. Text uses their `-foreground` pair.
+- **Stage ramp:** `--stage-1` to `--stage-6`, then `--stage-hired` and `--stage-rejected`. An application's journey always runs through these colors in this order, as fills, next to a written stage name. Color is never the only sign.
+- An element on ink sets the `dark` class, so its content uses the dark tokens in both themes.
 
 ## 4. Typography
-- **Display & Headings:** `Space Grotesk` (weights 600, 700; tight tracking `-0.025em`)
-- **Body & Product UI:** `Inter` (weights 400, 500, 600; body `14px` in dense app views, `16px` in marketing/docs)
-- **Data, Match Scores, Audit Hashes, Code:** `JetBrains Mono` (weights 400, 500; always enable `tabular-nums` on numeric table columns)
+- **Display:** Bricolage Grotesque (variable), weight 600 to 700. Page titles, section titles, large numbers.
+- **Text and UI:** Hanken Grotesk (variable), weight 400 to 700. 15 px in dense views, 13 px for labels, 16 to 18 px for navigation and descriptions.
+- **Code only:** JetBrains Mono, for code, keys, hashes, and endpoints. Numbers in tables, scores, and dates use the text face with `tabular-nums`.
+- All fonts are self-hosted under the SIL Open Font License.
 
-## 5. Banned AI Clichés (Hard Reject in Code Review)
-Any PR or agent output containing the following MUST be rejected:
-1. Purple/violet/indigo "AI gradients" or neon glowing borders/auras.
-2. Glassmorphism (`backdrop-blur` translucent floating cards over busy backgrounds).
-3. Heavy blurred drop shadows (`shadow-xl` / `shadow-2xl` on normal cards — use `1px solid var(--border)` instead).
-4. Emojis used as UI icons inside navigation, buttons, or table headers (always use `lucide-react` 16px/18px `strokeWidth={1.75}`).
-5. Generic sparkle icons (`✨`) slapped next to every AI feature — express AI transparently through clear labels (`Explainable Match`, `Skill Relevance`, `Audit Log`).
+## 5. Shape, Depth, and Motion
+- Controls have a 14 px radius, cards 22 px, dialogs and panels 30 px, the page 32 px. Statuses and counts are pills. A person's avatar is a soft square.
+- Controls are large: a button or field is 44 px high, 40 px in a toolbar, never under 32 px.
+- The app is a sheet of paper on a cobalt frame, and **the open item of the menu is a piece of that sheet**: it has the page's colour and flows into the page through two inverted corners. This is the overlap again, and no other element uses the shape.
+- Cards have a 1 px border and the soft `shadow-card`; menus, dialogs, and drawers float on `shadow-overlay`. There are no other shadows.
+- Motion explains: the ribbons meet, the flow grows from its start. It runs once, takes at most a second and a half, and stops for people who ask for reduced motion.
+
+## 6. Writing in the Identity
+- Lead with what the reader gets, then how it works. A headline is a short sentence with a full stop, like the tagline.
+- Say "person", "candidate", or the name, never "resource" or "profile". Say "match", never "AI magic".
+- A score is always shown with its reason or a link to it. A rejection is always a person's decision, and the text says so.
+- Buttons are verbs ("Invite a teammate"). An error says what happened and what to do next.
+- Emails, documents, release notes, and pictures use the same name, tagline, logo files, and colors as the product.
+
+## 7. Hard Rejects in Review
+1. Purple "AI" gradients, neon borders, glows, and gradients on surfaces.
+2. Glassmorphism (`backdrop-blur`).
+3. Any shadow other than the three tokens in section 5.
+4. Emojis as icons. Use `lucide-react` at 16 or 18 px with `strokeWidth={1.75}`.
+5. Sparkle icons on AI features. Name what the feature does ("Match score", "Skill relevance").
+6. Pictures of the person a score belongs to: avatars show initials only.

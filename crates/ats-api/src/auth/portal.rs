@@ -1,6 +1,6 @@
 //! The privacy portal's principal (consent and privacy spec §7.3; ADR 0004 §6).
 //!
-//! [`PortalContext`] reads only the `__Host-talvoro_portal` cookie and refuses a request that
+//! [`PortalContext`] reads only the `__Host-veytor_portal` cookie and refuses a request that
 //! carries `Authorization`, as [`crate::auth::AuthContext`] reads only the staff cookie and the
 //! Bearer key. Every `/v1/portal/*` route that needs a signed-in candidate takes it, and no other
 //! route does, so a portal session never reaches a staff handler and a staff session never
@@ -13,7 +13,7 @@ use ats_core::auth::sessions::SessionToken;
 use ats_core::portal::{self, PortalAccess, PortalPrincipal};
 use ats_core::tenancy::TenantTx;
 use axum::extract::FromRequestParts;
-use axum::http::header::{AUTHORIZATION, COOKIE};
+use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue};
 use serde::{Deserialize, Deserializer};
@@ -23,65 +23,78 @@ use tokio::sync::OwnedSemaphorePermit;
 use crate::admission::wait_for_permit;
 use crate::app::AppState;
 use crate::error::{ApiError, FieldError};
+use crate::renamed;
 
 /// The portal session cookie. It has the staff cookie's attributes.
-pub const PORTAL_COOKIE: &str = "__Host-talvoro_portal";
+pub const PORTAL_COOKIE: &str = "__Host-veytor_portal";
+/// The name of the portal cookie in 1.0.0, read until 2.0 and cleared with the new one.
+pub const OLD_PORTAL_COOKIE: &str = "__Host-talvoro_portal";
 
-/// The `Set-Cookie` value that stores `token`: `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`,
+/// The `Set-Cookie` values that store `token` and clear the 1.0.0 name (ADR 0019), to be
+/// appended, never inserted. The cookie is: `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`,
 /// no `Domain`.
-pub fn portal_cookie(token: &SessionToken) -> HeaderValue {
-    HeaderValue::from_str(&format!(
+pub fn portal_cookie(token: &SessionToken) -> [HeaderValue; 2] {
+    let [_, cleared_old] = cleared_portal_cookies();
+    let set = HeaderValue::from_str(&format!(
         "{PORTAL_COOKIE}={}; HttpOnly; Secure; SameSite=Lax; Path=/",
         token.cookie_value()
     ))
-    .expect("a base64url token is a valid header value")
+    .expect("a base64url token is a valid header value");
+    [set, cleared_old]
 }
 
-/// The `Set-Cookie` value that clears the portal cookie.
-pub fn cleared_portal_cookie() -> HeaderValue {
-    HeaderValue::from_static(
-        "__Host-talvoro_portal=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0",
-    )
+/// The `Set-Cookie` values that clear the portal cookie, under its new and its old name.
+pub fn cleared_portal_cookies() -> [HeaderValue; 2] {
+    [
+        HeaderValue::from_static(
+            "__Host-veytor_portal=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0",
+        ),
+        HeaderValue::from_static(
+            "__Host-talvoro_portal=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0",
+        ),
+    ]
 }
 
 /// The cookie of a Fast Apply confirmation session (ADR 0014 A11).
-const CONFIRMATION_COOKIE: &str = "__Host-talvoro_confirmation";
+const CONFIRMATION_COOKIE: &str = "__Host-veytor_confirmation";
+const OLD_CONFIRMATION_COOKIE: &str = "__Host-talvoro_confirmation";
 
-/// The `Set-Cookie` value that gives the browser a confirmation session.
-pub fn confirmation_cookie(token: &SessionToken) -> HeaderValue {
-    HeaderValue::from_str(&format!(
+/// The `Set-Cookie` values that give the browser a confirmation session and clear the 1.0.0 name,
+/// to be appended.
+pub fn confirmation_cookie(token: &SessionToken) -> [HeaderValue; 2] {
+    let [_, cleared_old] = cleared_confirmation_cookies();
+    let set = HeaderValue::from_str(&format!(
         "{CONFIRMATION_COOKIE}={}; HttpOnly; Secure; SameSite=Lax; Path=/",
         token.cookie_value()
     ))
-    .expect("a base64url token is a valid header value")
+    .expect("a base64url token is a valid header value");
+    [set, cleared_old]
 }
 
-/// The `Set-Cookie` value that clears the confirmation cookie.
-pub fn cleared_confirmation_cookie() -> HeaderValue {
-    HeaderValue::from_static(
-        "__Host-talvoro_confirmation=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0",
-    )
+/// The `Set-Cookie` values that clear the confirmation cookie, under its new and its old name.
+pub fn cleared_confirmation_cookies() -> [HeaderValue; 2] {
+    [
+        HeaderValue::from_static(
+            "__Host-veytor_confirmation=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0",
+        ),
+        HeaderValue::from_static(
+            "__Host-talvoro_confirmation=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0",
+        ),
+    ]
 }
 
 /// The confirmation session token in the request's cookies.
 pub fn confirmation_token(headers: &HeaderMap) -> Option<SessionToken> {
-    session_cookie(headers, CONFIRMATION_COOKIE)
+    session_cookie(headers, CONFIRMATION_COOKIE, OLD_CONFIRMATION_COOKIE)
 }
 
 /// The portal token in the request's cookies, if one is present and well-formed.
 pub fn portal_token(headers: &HeaderMap) -> Option<SessionToken> {
-    session_cookie(headers, PORTAL_COOKIE)
+    session_cookie(headers, PORTAL_COOKIE, OLD_PORTAL_COOKIE)
 }
 
-fn session_cookie(headers: &HeaderMap, wanted: &str) -> Option<SessionToken> {
-    headers
-        .get_all(COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(';'))
-        .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(name, _)| *name == wanted)
-        .and_then(|(_, value)| SessionToken::from_cookie_value(value.trim()))
+fn session_cookie(headers: &HeaderMap, name: &str, old: &str) -> Option<SessionToken> {
+    renamed::cookie(headers, name, old).and_then(SessionToken::from_cookie_value)
 }
 
 /// The signed-in candidate of a portal request, admitted by [`PortalSession::admit`]. Every
@@ -248,22 +261,53 @@ pub(crate) async fn admit_portal_request(
 
 #[cfg(test)]
 mod tests {
+    use axum::http::header::COOKIE;
+
     use super::*;
+
+    #[test]
+    fn the_old_portal_cookie_names_count_alone_and_the_new_ones_win() {
+        type Read = fn(&HeaderMap) -> Option<SessionToken>;
+        for (read, new, old) in [
+            (
+                portal_token as Read,
+                "__Host-veytor_portal",
+                "__Host-talvoro_portal",
+            ),
+            (
+                confirmation_token as Read,
+                "__Host-veytor_confirmation",
+                "__Host-talvoro_confirmation",
+            ),
+        ] {
+            let (current, previous) = (SessionToken::generate(), SessionToken::generate());
+            let sent = |value: String| {
+                let mut headers = HeaderMap::new();
+                headers.append(COOKIE, HeaderValue::from_str(&value).unwrap());
+                read(&headers)
+            };
+            let previous_pair = format!("{old}={}", previous.cookie_value());
+            let current_pair = format!("{new}={}", current.cookie_value());
+            let both = format!("{previous_pair}; {current_pair}");
+            assert_eq!(sent(previous_pair), Some(previous), "{old}");
+            assert_eq!(sent(both), Some(current), "{new}");
+        }
+    }
 
     #[test]
     fn the_portal_cookie_is_separate_from_the_staff_cookie() {
         let token = SessionToken::generate();
         assert_eq!(
-            portal_cookie(&token).to_str().unwrap(),
+            portal_cookie(&token)[0].to_str().unwrap(),
             format!(
-                "__Host-talvoro_portal={}; HttpOnly; Secure; SameSite=Lax; Path=/",
+                "__Host-veytor_portal={}; HttpOnly; Secure; SameSite=Lax; Path=/",
                 token.cookie_value()
             )
         );
         let mut headers = HeaderMap::new();
         headers.append(
             COOKIE,
-            HeaderValue::from_str(&format!("__Host-talvoro_session={}", token.cookie_value()))
+            HeaderValue::from_str(&format!("__Host-veytor_session={}", token.cookie_value()))
                 .unwrap(),
         );
         assert!(portal_token(&headers).is_none());
@@ -275,6 +319,10 @@ mod tests {
         );
         assert_eq!(portal_token(&headers), Some(token));
         assert!(crate::auth::session_token(&headers).is_none());
-        assert!(!cleared_portal_cookie().to_str().unwrap().contains("Domain"));
+        assert!(
+            !cleared_portal_cookies()
+                .iter()
+                .any(|cookie| cookie.to_str().unwrap().contains("Domain"))
+        );
     }
 }

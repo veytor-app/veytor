@@ -254,14 +254,17 @@ async fn a_code_signs_in_once_and_the_cookie_opens_the_overview() {
     let accepted = f.request_code("acme", "+14155550100").await;
     let token = token_of(&accepted);
     let code = f.last_code();
-    let verified = f
-        .post(
-            "/v1/portal/codes/verify",
-            json!({ "challenge_token": token, "code": code }),
-        )
-        .await;
+    let request = portal_request(
+        "POST",
+        "/v1/portal/codes/verify",
+        None,
+        Some(&json!({ "challenge_token": token, "code": code })),
+        &next_peer(),
+    );
+    let verified = send(&f.router, common::with_old_cookie(request, "portal")).await;
     assert_eq!(verified.status, 200, "{}", verified.text);
-    assert!(verified.set_cookie().starts_with("__Host-talvoro_portal="));
+    verified.assert_sets_and_clears_old("portal");
+    assert!(verified.set_cookie().starts_with("__Host-veytor_portal="));
     // An unenrolled phone sees no name, email or phone (ADR 0010 section 5).
     assert!(verified.json()["candidate"].is_null());
     assert_eq!(verified.json()["signed_in_with"], "phone_code");
@@ -273,7 +276,7 @@ async fn a_code_signs_in_once_and_the_cookie_opens_the_overview() {
         .split(';')
         .next()
         .unwrap()
-        .trim_start_matches("__Host-talvoro_portal=")
+        .trim_start_matches("__Host-veytor_portal=")
         .to_owned();
     let me = send(
         &f.router,

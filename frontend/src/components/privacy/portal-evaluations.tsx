@@ -41,13 +41,13 @@ export function PortalEvaluations({
     >
       {evaluations.length === 0 ? (
         <p
-          className="bg-card text-muted-foreground rounded-md border p-5 text-sm"
+          className="bg-card text-muted-foreground shadow-card rounded-xl border p-5 text-sm"
           data-testid="privacy-evaluations-empty"
         >
           {t("privacy.evaluations.empty")}
         </p>
       ) : (
-        <ul className="bg-card text-card-foreground flex flex-col rounded-md border">
+        <ul className="bg-card text-card-foreground flex flex-col shadow-card rounded-xl border">
           {evaluations.map((evaluation) => (
             <li
               key={evaluation.id}

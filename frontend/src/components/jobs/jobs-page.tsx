@@ -96,7 +96,7 @@ function JobsList({ businessUnitId, status, onStatusChange }: JobsPageProps & { 
         )
       ) : null}
       {jobs.data && jobs.data.items.length > 0 ? (
-        <div className="bg-card rounded-md border">
+        <div className="bg-card shadow-card rounded-xl border">
           <Table data-testid="jobs-table">
             <TableHeader>
               <TableRow>
@@ -180,11 +180,7 @@ function JobRow({ job }: { job: Job }) {
       <TableCell>
         <JobStatusBadge status={job.status} testId="job-row-status" />
       </TableCell>
-      <TableCell
-        className="text-right font-mono text-sm tabular-nums"
-        data-testid="job-row-headcount"
-        {...USER_CONTENT}
-      >
+      <TableCell className="text-right text-sm tabular-nums" data-testid="job-row-headcount" {...USER_CONTENT}>
         {headcount}
       </TableCell>
       <TableCell>

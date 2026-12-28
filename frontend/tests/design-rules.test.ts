@@ -19,7 +19,7 @@ const HARDCODED_COLOR_PATTERNS: readonly [string, RegExp][] = [
   ["raw palette class", new RegExp(`\\b(?:${UTILITY})-(?:white|black|(?:${PALETTE})-\\d{2,3})\\b`)],
 ];
 
-/** BRAND_GUIDELINES.md section 5 and theming rule 6. */
+/** BRAND_GUIDELINES.md section 6 and theming rule 6. */
 const BANNED_STYLE_PATTERNS: readonly [string, RegExp][] = [
   ["glassmorphism", /\bbackdrop-blur/],
   ["heavy shadow", /\bshadow-(?:lg|xl|2xl)\b/],
@@ -40,21 +40,23 @@ function utilities(line: string): string[] {
     .map(baseUtility);
 }
 
-/** Spec section 7 rule 5: 1 px borders instead of shadows. */
+/** `BRAND_GUIDELINES.md` section 5: three shadow tokens, and no other shadow. */
+const SHADOW_TOKENS = new Set(["shadow-none", "shadow-control", "shadow-card", "shadow-overlay"]);
+
 function isShadowUtility(utility: string): boolean {
-  return /^shadow(?:-|$)/.test(utility) && utility !== "shadow-none";
+  return /^shadow(?:-|$)/.test(utility) && !SHADOW_TOKENS.has(utility);
 }
 
-/** Spec section 7 rule 7: `--accent` is Signal Teal-tinted, so it is off-limits for hover and focus states. */
+/** `--accent` is the cobalt tint of a status or a person, so it is off-limits for hover and focus states. */
 function isAccentColorUtility(utility: string): boolean {
   return /^(?:bg|text|border|ring|outline|fill|stroke|from|via|to)-accent(?:-foreground)?(?:\/\d+)?$/.test(utility);
 }
 
-/** Spec section 7 rule 7: Signal Teal only on the active nav indicator (focus rings use `--ring`). */
-const SIGNAL_ALLOWED_FILES = ["components/shell/app-sidebar.tsx"];
+/** The only files with the cobalt tint: the badge primitive's variant and a person's avatar. */
+const ACCENT_ALLOWED_FILES = ["components/ui/badge.tsx", "components/brand/person-avatar.tsx"];
 
 /**
- * Signal Teal utilities allowed in one file only, never a hover or focus state. An active consent
+ * Signal Jade utilities allowed in one file only, never a hover or focus state. An active consent
  * is a high-signal state (`BRAND_GUIDELINES.md` §3: "verified consent"; `FRONTEND_GUIDELINES.md`
  * §3.C): its status badge, shared by the privacy portal and the staff candidate pages, and nothing
  * else in that file.
@@ -141,16 +143,23 @@ describe("design rules", () => {
     expect(findIconViolations()).toEqual([]);
   });
 
-  it("use 1 px borders instead of shadows (spec section 7 rule 5)", () => {
+  it("use only the three shadow tokens (BRAND_GUIDELINES.md section 5)", () => {
     expect(findUtilityViolations("shadow", isShadowUtility)).toEqual([]);
   });
 
-  it("keep Signal Teal off hover and focus states (spec section 7 rule 7)", () => {
-    expect(findUtilityViolations("accent color", isAccentColorUtility)).toEqual([]);
-    const signalFiles = COMPONENT_FILES.filter(
-      (path) => !SIGNAL_ALLOWED_FILES.some((allowed) => path.endsWith(allowed)),
+  it("keep the accent and Signal Jade off hover and focus states (spec section 7 rule 7)", () => {
+    const accentFiles = COMPONENT_FILES.filter(
+      (path) => !ACCENT_ALLOWED_FILES.some((allowed) => path.endsWith(allowed)),
     );
-    const strictFiles = signalFiles.filter(
+    expect(findUtilityViolations("accent color", isAccentColorUtility, accentFiles)).toEqual([]);
+    for (const file of ACCENT_ALLOWED_FILES) {
+      const source = COMPONENT_FILES.filter((path) => path.endsWith(file))
+        .map(readSource)
+        .join("\n");
+      expect(source).toContain("bg-accent text-accent-foreground");
+      expect(source).not.toMatch(/(?:hover|focus|focus-visible|active):[^\s"]*accent/);
+    }
+    const strictFiles = COMPONENT_FILES.filter(
       (path) => !Object.keys(SIGNAL_ALLOWED_UTILITIES).some((allowed) => path.endsWith(allowed)),
     );
     expect(findUtilityViolations("signal color", isSignalUtility, strictFiles)).toEqual([]);
@@ -175,7 +184,9 @@ describe("design rules", () => {
     ]) {
       expect(isShadowUtility(baseUtility(sample)), sample).toBe(true);
     }
-    expect(isShadowUtility(baseUtility("shadow-none"))).toBe(false);
+    for (const sample of ["shadow-none", "shadow-card", "sm:shadow-overlay"]) {
+      expect(isShadowUtility(baseUtility(sample)), sample).toBe(false);
+    }
     expect(utilities('"transition-[color,box-shadow]"').some(isShadowUtility)).toBe(false);
     for (const sample of ["hover:text-accent-foreground", "focus:bg-accent", "dark:hover:bg-accent/50"]) {
       expect(isAccentColorUtility(baseUtility(sample)), sample).toBe(true);
@@ -247,6 +258,10 @@ const USER_CONTENT_FILES = [
   "src/components/offers/offer-editor.tsx",
   "src/components/offers/offer-section.tsx",
   "src/components/offers/offers-page.tsx",
+  "src/components/overview/attention.tsx",
+  "src/components/overview/flow-panel.tsx",
+  "src/components/overview/open-jobs.tsx",
+  "src/components/overview/overview-page.tsx",
   "src/components/pipeline/application-intake.tsx",
   "src/components/pipeline/application-scorecards.tsx",
   "src/components/pipeline/application-sheet.tsx",
@@ -288,6 +303,7 @@ const USER_CONTENT_FILES = [
   "src/components/scheduling/schedule-dialog.tsx",
   "src/components/screening-page/screening-document.tsx",
   "src/components/shell/business-unit-switcher.tsx",
+  "src/components/shell/command-palette.tsx",
   "src/components/shell/user-menu.tsx",
   "src/components/sso/sso-settings-page.tsx",
   "src/components/talent-pool/contact.tsx",

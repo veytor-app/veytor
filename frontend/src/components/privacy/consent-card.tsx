@@ -177,7 +177,7 @@ export function ConsentCard({
       data-testid={`consent-card-${purpose}`}
       data-status={unsettled ? "unconfirmed" : state.status}
       aria-labelledby={`consent-${purpose}-title`}
-      className="bg-card text-card-foreground flex flex-col gap-4 rounded-md border p-5"
+      className="bg-card text-card-foreground flex flex-col gap-4 shadow-card rounded-xl border p-5"
     >
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">

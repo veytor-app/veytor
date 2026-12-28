@@ -129,7 +129,7 @@ function ReceiptView({ organizationSlug, receipt }: { organizationSlug: string; 
       <ReceiptDetails receipt={receipt} />
 
       <section aria-labelledby="consent-receipt-notice-title" className="flex flex-col gap-3">
-        <h2 id="consent-receipt-notice-title" className="font-display text-lg font-semibold tracking-tight">
+        <h2 id="consent-receipt-notice-title" className="font-display text-xl font-bold tracking-tight">
           {t("privacy.receipt.noticeTitle")}
         </h2>
         {notice.text ? (
@@ -156,7 +156,7 @@ export function ReceiptDetails({ receipt }: { receipt: ConsentReceipt }) {
   const { notice } = receipt;
 
   return (
-    <dl className="bg-card text-card-foreground rounded-md border px-5 py-2">
+    <dl className="bg-card text-card-foreground shadow-card rounded-xl border px-5 py-2">
       <Row label={t("privacy.receipt.purpose")} testId="consent-receipt-purpose">
         {purpose}
       </Row>

@@ -77,7 +77,8 @@ exit 0
 >   "password": "parity owner long password"
 > }
 < 200 application/json
-< set-cookie: __Host-talvoro_session=<cookie>; HttpOnly; Secure; SameSite=Lax; Path=/
+< set-cookie: __Host-veytor_session=<cookie>; HttpOnly; Secure; SameSite=Lax; Path=/
+< set-cookie: __Host-talvoro_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
 < {
 <   "business_units": [
 <     {
@@ -994,7 +995,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 >   "token": "<invitation-token>"
 > }
 < 200 application/json
-< set-cookie: __Host-talvoro_session=<cookie>; HttpOnly; Secure; SameSite=Lax; Path=/
+< set-cookie: __Host-veytor_session=<cookie>; HttpOnly; Secure; SameSite=Lax; Path=/
+< set-cookie: __Host-talvoro_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
 < {
 <   "business_units": [
 <     {
@@ -1945,7 +1947,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 >   "password": "parity other long password"
 > }
 < 200 application/json
-< set-cookie: __Host-talvoro_session=<cookie>; HttpOnly; Secure; SameSite=Lax; Path=/
+< set-cookie: __Host-veytor_session=<cookie>; HttpOnly; Secure; SameSite=Lax; Path=/
+< set-cookie: __Host-talvoro_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
 < {
 <   "business_units": [
 <     {
@@ -2122,6 +2125,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 > DELETE /v1/auth/sessions/current
 > cookie: session
 < 204 -
+< set-cookie: __Host-veytor_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
 < set-cookie: __Host-talvoro_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
 
 ## 51. the ended session is refused
@@ -2402,7 +2406,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 >   "token": "<portal-token>"
 > }
 < 200 application/json
-< set-cookie: __Host-talvoro_portal=<cookie>; HttpOnly; Secure; SameSite=Lax; Path=/
+< set-cookie: __Host-veytor_portal=<cookie>; HttpOnly; Secure; SameSite=Lax; Path=/
+< set-cookie: __Host-talvoro_portal=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
 < {
 <   "ai_evaluations": [],
 <   "ai_evaluations_next_cursor": null,
@@ -2696,7 +2701,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 
 > GET /v1/portal/export
 > cookie: portal
-> talvoro-portal-session-reference: previous-session-reference
+> veytor-portal-session-reference: previous-session-reference
 < 409 application/problem+json
 < {
 <   "detail": "The portal session changed. Reload the overview and decide again.",
@@ -2711,7 +2716,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 
 > GET /v1/portal/export
 > cookie: portal
-> talvoro-portal-session-reference: <id-42>
+> veytor-portal-session-reference: <id-42>
 < 200 application/json
 < {
 <   "ai_evaluations": [],
@@ -3040,7 +3045,9 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 > DELETE /v1/portal/sessions/current
 > cookie: portal
 < 204 -
+< set-cookie: __Host-veytor_portal=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
 < set-cookie: __Host-talvoro_portal=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
+< set-cookie: __Host-veytor_confirmation=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
 < set-cookie: __Host-talvoro_confirmation=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
 
 ## 75. the owner erases the candidate
@@ -4423,7 +4430,8 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 >   "password": "parity recruiter long password"
 > }
 < 200 application/json
-< set-cookie: __Host-talvoro_session=<cookie>; HttpOnly; Secure; SameSite=Lax; Path=/
+< set-cookie: __Host-veytor_session=<cookie>; HttpOnly; Secure; SameSite=Lax; Path=/
+< set-cookie: __Host-talvoro_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
 < {
 <   "business_units": [
 <     {

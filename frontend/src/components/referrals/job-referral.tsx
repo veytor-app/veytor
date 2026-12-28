@@ -19,7 +19,7 @@ export function JobReferral({ businessUnitId, jobId }: { businessUnitId: string;
   return (
     <div className="mb-4 flex flex-col items-start gap-2" data-testid="job-referral">
       {link.data ? (
-        <div className="bg-card flex max-w-full flex-wrap items-center gap-3 rounded-md border px-3 py-2">
+        <div className="bg-card flex max-w-full flex-wrap items-center gap-3 shadow-card rounded-xl border px-3 py-2">
           <span className="min-w-0 font-mono text-xs break-all" data-testid="job-referral-url" {...USER_CONTENT}>
             {link.data.url}
           </span>
