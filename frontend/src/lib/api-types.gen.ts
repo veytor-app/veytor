@@ -16120,6 +16120,17 @@ export interface operations {
                     "application/json": components["schemas"]["ImportBatch"];
                 };
             };
+            /** @description Malformed Request. */
+            400: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Unauthenticated. */
             401: {
                 headers: {
@@ -16175,6 +16186,17 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Unsupported Media Type. */
+            415: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Unsupported File, with the file-level `code`; or Validation Failed. */
             422: {
                 headers: {
@@ -16208,7 +16230,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Storage is unavailable, or too many uploads run. */
+            /** @description Storage is unavailable, too many uploads run, or the body took longer than 5 minutes. */
             503: {
                 headers: {
                     /** @description private, no-store */
@@ -16582,6 +16604,17 @@ export interface operations {
                     "application/json": components["schemas"]["ImportBatch"];
                 };
             };
+            /** @description Malformed Request. */
+            400: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Unauthenticated. */
             401: {
                 headers: {
@@ -16628,6 +16661,28 @@ export interface operations {
             };
             /** @description `import-purged`. */
             410: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Payload Too Large. */
+            413: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unsupported Media Type. */
+            415: {
                 headers: {
                     /** @description private, no-store */
                     "Cache-Control"?: string;
@@ -16863,6 +16918,17 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Storage is unavailable, or too many files are being read. */
+            503: {
                 headers: {
                     /** @description private, no-store */
                     "Cache-Control"?: string;

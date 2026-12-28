@@ -4,11 +4,12 @@
 //! file, a header or a value of it.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use ats_core::auth::permissions::UnitPermission;
 use ats_core::candidates::identity::KeyKind;
 use ats_core::country_packs::NoticeLocale;
-use ats_core::fast_apply::upload::{UPLOAD_WAIT, UploadError};
+use ats_core::fast_apply::upload::{Limits, Permit, UPLOAD_WAIT, UploadError};
 use ats_core::ids::{ImportBatchId, UserId};
 use ats_core::imports::Target;
 use ats_core::imports::error_csv::ErrorCsv;
@@ -41,7 +42,7 @@ use crate::app::AppState;
 use crate::auth::BusinessUnitScope;
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::import_contract::{
-    ImportBatch, ImportBatchPage, ImportColumnValue, ImportColumnValues, ImportRow,
+    ImportBatch, ImportBatchPage, ImportColumnValue, ImportColumnValues, ImportMapping, ImportRow,
     ImportRowAction, ImportRowPage, ImportRowValues, ImportUpload, ImportValueMappings,
     PutImportMapping,
 };
@@ -52,8 +53,18 @@ use crate::routes::masking::PersonMasker;
 /// checked against [`MAX_FILE_BYTES`].
 pub(crate) const MAX_UPLOAD_BODY_BYTES: usize = MAX_FILE_BYTES + 64 * 1024;
 
+/// The time a client has to send an upload (ADR 0024 A4).
+const UPLOAD_READ_LIMIT: Duration = Duration::from_secs(300);
+
 /// The files one process parses at once (ADR 0024 A4).
 pub(crate) const PARSE_PERMITS: usize = 2;
+
+/// The uploads whose bytes one process holds at once, and how many of them one organization
+/// can hold (ADR 0024 A4).
+pub(crate) const UPLOAD_PLACES: Limits = Limits {
+    total: 4,
+    per_organization: 2,
+};
 
 const DEFAULT_LIMIT: u32 = 20;
 const MAX_LIMIT: u32 = 100;
@@ -183,6 +194,19 @@ async fn read_file(mut multipart: Multipart) -> Result<Vec<u8>, ApiError> {
     file.ok_or_else(parts)
 }
 
+/// [`read_file`] with a total limit, so a slow client cannot keep its upload place.
+async fn read_file_in_time(multipart: Multipart) -> Result<Vec<u8>, ApiError> {
+    tokio::time::timeout(UPLOAD_READ_LIMIT, read_file(multipart))
+        .await
+        .map_err(|_| ApiError::service_unavailable("an import upload took too long"))?
+}
+
+/// The bytes of an upload, with the place they hold until they are dropped.
+struct Upload {
+    bytes: Vec<u8>,
+    _place: Permit,
+}
+
 /// Upload a file to import.
 ///
 /// The whole file is checked before an import exists.
@@ -193,14 +217,16 @@ async fn read_file(mut multipart: Multipart) -> Result<Vec<u8>, ApiError> {
     request_body(content = ImportUpload, content_type = "multipart/form-data"),
     responses(
         (status = 201, headers(("Cache-Control" = String, description = "private, no-store")), description = "The batch, in `inspecting`.", body = ImportBatch),
+        (status = 400, headers(("Cache-Control" = String, description = "private, no-store")), description = "Malformed Request.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, headers(("Cache-Control" = String, description = "private, no-store")), description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, headers(("Cache-Control" = String, description = "private, no-store")), description = "Forbidden, or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, headers(("Cache-Control" = String, description = "private, no-store")), description = "Not Found.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, headers(("Cache-Control" = String, description = "private, no-store")), description = "`import-limit`: the unit has 10 batches that are not terminal.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 413, headers(("Cache-Control" = String, description = "private, no-store")), description = "Payload Too Large.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 415, headers(("Cache-Control" = String, description = "private, no-store")), description = "Unsupported Media Type.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, headers(("Cache-Control" = String, description = "private, no-store")), description = "Unsupported File, with the file-level `code`; or Validation Failed.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 429, headers(("Cache-Control" = String, description = "private, no-store")), description = "Rate Limited.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, headers(("Cache-Control" = String, description = "private, no-store")), description = "Storage is unavailable, or too many uploads run.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, headers(("Cache-Control" = String, description = "private, no-store")), description = "Storage is unavailable, too many uploads run, or the body took longer than 5 minutes.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 500, headers(("Cache-Control" = String, description = "private, no-store")), description = "Internal Error: the server could not complete the request.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -218,6 +244,12 @@ pub async fn create_import(
     if open >= MAX_OPEN_BATCHES {
         return Err(ApiError::ImportLimit);
     }
+    // Taken before the body is read. Whatever holds the bytes holds the place.
+    let place = state
+        .import_uploads
+        .acquire_staff(scope.ctx.organization_id, UPLOAD_WAIT)
+        .await
+        .ok_or_else(|| ApiError::service_unavailable("too many import uploads run"))?;
     let multipart =
         Multipart::from_request(request, &state)
             .await
@@ -228,23 +260,27 @@ pub async fn create_import(
                     ApiError::UnsupportedMediaType
                 }
             })?;
-    let bytes = read_file(multipart).await?;
+    let bytes = read_file_in_time(multipart).await?;
     if bytes.len() > MAX_FILE_BYTES {
         return Err(ApiError::PayloadTooLarge);
     }
     let objects = objects(&state)?;
     let permit = parse_permit(&state).await?;
-    let (bytes, format) = tokio::task::spawn_blocking(move || {
+    let upload = Upload {
+        bytes,
+        _place: place,
+    };
+    let (upload, format) = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        let format: Result<Format, _> = intake::check_file(&bytes);
-        (bytes, format)
+        let format: Result<Format, _> = intake::check_file(&upload.bytes);
+        (upload, format)
     })
     .await
     .map_err(|_| ApiError::internal("checking an import file failed"))?;
     let format = format.map_err(|error| ApiError::UnsupportedImportFile { code: error.code() })?;
 
     let organization = scope.ctx.organization_id;
-    let file_digest = state.digest_keys.import_file(organization, &bytes);
+    let file_digest = state.digest_keys.import_file(organization, &upload.bytes);
     let Some(permit) = state
         .upload_admission
         .acquire_staff(organization, UPLOAD_WAIT)
@@ -254,16 +290,18 @@ pub async fn create_import(
     };
     let pool = state.pool.clone();
     let clock = Arc::clone(&state.clock);
-    // The task owns the permit: a client that goes away does not free the place before the
-    // write ends (ADR 0014 A5).
+    // The task owns the permit and the upload: a client that goes away does not free either
+    // place before the write ends (ADR 0014 A5).
     let staged = tokio::spawn(async move {
         let _permit = permit;
+        // All of it: its bytes alone would leave the place with the request.
+        let upload = upload;
         intake::stage(
             &pool,
             objects.as_ref(),
             organization,
             unit,
-            &bytes,
+            &upload.bytes,
             format,
             clock.as_ref(),
         )
@@ -418,6 +456,7 @@ pub struct ColumnQuery {
         (status = 409, headers(("Cache-Control" = String, description = "private, no-store")), description = "`import-state-conflict`.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 410, headers(("Cache-Control" = String, description = "private, no-store")), description = "`import-purged`: the file content was deleted.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, headers(("Cache-Control" = String, description = "private, no-store")), description = "Validation Failed.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, headers(("Cache-Control" = String, description = "private, no-store")), description = "Storage is unavailable, or too many files are being read.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 500, headers(("Cache-Control" = String, description = "private, no-store")), description = "Internal Error: the server could not complete the request.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -546,8 +585,11 @@ fn changes_parser(mapping: &Mapping, batch: &Batch) -> bool {
 fn canonical(mapping: &Mapping, batch: &Batch, defaults: imports::Defaults) -> Vec<u8> {
     let mut canonical = mapping.clone();
     canonical.format = mapping.format.or(batch.format);
-    canonical.encoding = mapping.encoding.or(batch.encoding);
-    canonical.delimiter = mapping.delimiter.or(batch.delimiter);
+    // A batch that is switched to JSON still holds those of its last reading.
+    if canonical.format != Some(Format::Json) {
+        canonical.encoding = mapping.encoding.or(batch.encoding);
+        canonical.delimiter = mapping.delimiter.or(batch.delimiter);
+    }
     canonical.defaults.country_code = Some(defaults.country.as_str().to_owned());
     canonical.defaults.locale = Some(defaults.locale.as_str().to_owned());
     canonical.defaults.date_format = Some(defaults.date_format);
@@ -594,6 +636,37 @@ fn within_value_limits(values: &ImportValueMappings) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// PostgreSQL stores no NUL in a JSON document. No error names a value.
+fn without_nul(mapping: &ImportMapping) -> Result<(), ApiError> {
+    let nul = |value: &String| value.contains('\0');
+    let values = &mapping.values;
+    let defaults = &mapping.defaults;
+    let found = [
+        ("/mapping/values/job", values.job.keys().any(nul)),
+        (
+            "/mapping/values/stage",
+            values.stage.values().flat_map(|s| s.keys()).any(nul),
+        ),
+        (
+            "/mapping/defaults/country_code",
+            defaults.country_code.as_ref().is_some_and(nul),
+        ),
+        (
+            "/mapping/defaults/locale",
+            defaults.locale.as_ref().is_some_and(nul),
+        ),
+    ]
+    .into_iter()
+    .find(|(_, found)| *found);
+    match found {
+        Some((pointer, _)) => Err(ApiError::Validation(vec![FieldError::new(
+            pointer,
+            "This value holds a character that is not allowed.",
+        )])),
+        None => Ok(()),
+    }
+}
+
 /// A file value is compared after trimming, so a key with outer spaces would match no row. It is
 /// refused rather than trimmed, which could make two keys one. No error names a value.
 fn trimmed_value_keys(values: &ImportValueMappings) -> Result<(), ApiError> {
@@ -629,11 +702,14 @@ fn trimmed_value_keys(values: &ImportValueMappings) -> Result<(), ApiError> {
     request_body = PutImportMapping,
     responses(
         (status = 202, headers(("Cache-Control" = String, description = "private, no-store")), description = "The batch, in `validating`, or `inspecting` for a parser override.", body = ImportBatch),
+        (status = 400, headers(("Cache-Control" = String, description = "private, no-store")), description = "Malformed Request.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, headers(("Cache-Control" = String, description = "private, no-store")), description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, headers(("Cache-Control" = String, description = "private, no-store")), description = "Forbidden, or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, headers(("Cache-Control" = String, description = "private, no-store")), description = "Not Found.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, headers(("Cache-Control" = String, description = "private, no-store")), description = "`import-state-conflict`.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 410, headers(("Cache-Control" = String, description = "private, no-store")), description = "`import-purged`.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 413, headers(("Cache-Control" = String, description = "private, no-store")), description = "Payload Too Large.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 415, headers(("Cache-Control" = String, description = "private, no-store")), description = "Unsupported Media Type.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, headers(("Cache-Control" = String, description = "private, no-store")), description = "Validation Failed, one `errors` entry for each broken mapping rule.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 500, headers(("Cache-Control" = String, description = "private, no-store")), description = "Internal Error: the server could not complete the request.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
@@ -648,9 +724,10 @@ pub async fn put_import_mapping(
     importer(&scope)?;
     let id = batch_id(&raw)?;
     within_value_limits(&body.mapping.values)?;
+    without_nul(&body.mapping)?;
     trimmed_value_keys(&body.mapping.values)?;
     let unit = scope.business_unit.id;
-    let mapping: Mapping = serde_json::to_value(&body.mapping)
+    let mut mapping: Mapping = serde_json::to_value(&body.mapping)
         .and_then(serde_json::from_value)
         .map_err(|_| {
             ApiError::Validation(vec![FieldError::new(
@@ -674,6 +751,11 @@ pub async fn put_import_mapping(
     ) || batch.mapping_revision != expected
     {
         return Err(conflict);
+    }
+    // JSON has neither, and the pages send back what the stored mapping holds (§6.2).
+    if mapping.format.or(batch.format) == Some(Format::Json) {
+        mapping.encoding = None;
+        mapping.delimiter = None;
     }
     let organization = scope.ctx.organization_id;
     let code_channel = state.extensions.code_channel.is_configured(organization);
@@ -1019,4 +1101,28 @@ pub async fn download_import_errors(
         bytes,
     )
         .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::Body;
+
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_body_that_does_not_end_is_given_up_after_the_read_limit() {
+        let request = Request::builder()
+            .header(CONTENT_TYPE, "multipart/form-data; boundary=b")
+            .body(Body::from_stream(futures_util::stream::pending::<
+                Result<Vec<u8>, std::io::Error>,
+            >()))
+            .unwrap();
+        let multipart = Multipart::from_request(request, &()).await.unwrap();
+        let started = tokio::time::Instant::now();
+
+        let refused = read_file_in_time(multipart).await;
+
+        assert!(matches!(refused, Err(ApiError::ServiceUnavailable(_))));
+        assert_eq!(started.elapsed(), UPLOAD_READ_LIMIT);
+    }
 }
