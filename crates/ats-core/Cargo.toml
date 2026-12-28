@@ -79,5 +79,5 @@ quick-xml = "0.43.0"
 syn = { version = "2", features = ["full", "visit"] }
 # Temporary directories for the local object store tests. Already in the tree through proptest.
 tempfile = "3"
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["io-util", "test-util"] }
 tracing-subscriber = { workspace = true }

@@ -1,10 +1,14 @@
 //! The send of a queued confirmation email (career-site-and-fast-apply §7.6; ADR 0014 A1): one
 //! durable claim per outbox row, then the submission, the mail row, and its link locked in that
 //! order until the bounded provider call returns. Whatever the result, the payload is retired:
-//! an uncertain attempt is never retried. Only an attempt that a lock timeout or an unreachable
-//! database stopped before that call releases its claim for a later drain.
+//! an uncertain attempt is never retried. Only an attempt that failed before that call, for no
+//! single row's fault ([`DbError::is_no_single_rows_fault`]), releases its claim for a later
+//! drain. A release that fails, and a claim whose commit reports an error, are kept in memory
+//! and released by the next drain. A process
+//! that dies between the claim and the release leaves the row claimed, and its email is not sent:
+//! accepted, so that no durable mark is needed.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -30,6 +34,10 @@ pub const MAIL_ATTEMPTS: usize = 2;
 
 /// The attempts one [`ConfirmationMail::drain`] makes before it leaves the rest for the next.
 const DRAIN_LIMIT: usize = 100;
+
+/// The claims still to release that a replica remembers for its next drains. One past the
+/// limit stays claimed.
+const UNRELEASED_LIMIT: usize = 100;
 
 const CLAIM: &str = "UPDATE confirmation_email_outbox
 SET claimed_at = to_timestamp($1::float8 / 1000000)
@@ -74,6 +82,7 @@ WHERE /*tenant*/organization_id = $1 AND id = $2
 const RETIRE: &str = "DELETE FROM confirmation_email_outbox
 WHERE /*tenant*/organization_id = $1 AND id = $2";
 
+#[derive(Clone)]
 struct Claimed {
     id: Uuid,
     organization: OrganizationId,
@@ -81,6 +90,13 @@ struct Claimed {
     submission_id: ApplicationSubmissionId,
     link_id: Uuid,
     claimed_at: Timestamp,
+}
+
+impl Claimed {
+    /// Whether this is the same claim, not a later one of the same row.
+    fn is(&self, other: &Self) -> bool {
+        self.id == other.id && self.claimed_at == other.claimed_at
+    }
 }
 
 /// What sends the confirmation emails of a replica.
@@ -94,6 +110,7 @@ pub struct ConfirmationMail {
     lock_timeout: Duration,
     send_deadline: Duration,
     attempts: Arc<Semaphore>,
+    unreleased: Arc<Mutex<Vec<Claimed>>>,
 }
 
 impl ConfirmationMail {
@@ -115,6 +132,7 @@ impl ConfirmationMail {
             lock_timeout,
             send_deadline,
             attempts: Arc::new(Semaphore::new(MAIL_ATTEMPTS)),
+            unreleased: Arc::default(),
         }
     }
 
@@ -131,6 +149,7 @@ impl ConfirmationMail {
         let Ok(_permit) = self.attempts.try_acquire() else {
             return Ok(0);
         };
+        self.release_unreleased().await;
         let mut claimed = 0;
         while claimed < DRAIN_LIMIT {
             let Some(mail) = self.claim().await? else {
@@ -149,9 +168,8 @@ impl ConfirmationMail {
             .bind(micros(claimed_at))
             .fetch_optional(tx.conn())
             .await?;
-        tx.commit().await?;
-        row.map(|row| {
-            Ok(Claimed {
+        let claimed = row.map(|row| {
+            Ok::<_, DbError>(Claimed {
                 id: row.try_get("id")?,
                 organization: OrganizationId::from_uuid(row.try_get("organization_id")?),
                 business_unit_id: row.try_get("business_unit_id")?,
@@ -161,23 +179,64 @@ impl ConfirmationMail {
                 link_id: row.try_get("portal_link_id")?,
                 claimed_at,
             })
-        })
-        .transpose()
+        });
+        let claimed = claimed.transpose()?;
+        if let Err(error) = tx.commit().await {
+            // The commit can have taken effect with its answer lost. A release of a claim that
+            // was never committed changes nothing.
+            if let Some(mail) = &claimed {
+                self.release_later(mail);
+            }
+            return Err(error);
+        }
+        Ok(claimed)
     }
 
     async fn attempt(&self, mail: &Claimed) -> Result<(), DbError> {
         let mut dispatched = false;
         let result = self.dispatch(mail, &mut dispatched).await;
         if !dispatched
-            && matches!(result, Err(DbError::LockTimeout | DbError::Unavailable(_)))
+            && result.as_ref().is_err_and(DbError::is_no_single_rows_fault)
             && self.release(mail).await.is_err()
         {
             tracing::warn!(
                 submission_id = %mail.submission_id.as_uuid(),
                 "the claim on a confirmation email could not be released"
             );
+            self.release_later(mail);
         }
         result
+    }
+
+    fn release_later(&self, mail: &Claimed) {
+        let mut unreleased = self.unreleased();
+        if unreleased.len() < UNRELEASED_LIMIT {
+            unreleased.push(mail.clone());
+        }
+    }
+
+    /// Releases the claims kept for later, and stops at the first that fails once more. A
+    /// claim is forgotten only after its release, so a cancelled drain loses none.
+    async fn release_unreleased(&self) {
+        let pending = self.unreleased().clone();
+        for mail in pending {
+            if self.release(&mail).await.is_err() {
+                // To the back, so that one claim cannot keep the others waiting.
+                let mut unreleased = self.unreleased();
+                if let Some(at) = unreleased.iter().position(|kept| kept.is(&mail)) {
+                    let failed = unreleased.remove(at);
+                    unreleased.push(failed);
+                }
+                break;
+            }
+            self.unreleased().retain(|kept| !kept.is(&mail));
+        }
+    }
+
+    fn unreleased(&self) -> MutexGuard<'_, Vec<Claimed>> {
+        self.unreleased
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Gives back the claim of an attempt that never reached the provider.
