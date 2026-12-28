@@ -147,6 +147,46 @@ test("a generated career site becomes public only when published, and can be rol
       await expect(preview.getByTestId("career-block-hero")).toContainText("Edited, not saved");
       await expect(preview.getByTestId("career-block-cta_banner")).toHaveCount(0);
     });
+    await test.step("the talent pool section is added, edited and removed, and each save persists", async () => {
+      const preview = page.getByTestId("career-preview").getByTestId("career-block-talent_pool_cta");
+      const section = page.getByTestId("career-edit-talent_pool_cta");
+      const fill = async (texts: readonly string[]) => {
+        for (const [index, field] of (["headline", "description", "button"] as const).entries()) {
+          await section.getByLabel(app.t(`jobs.careerSite.fields.${field}`), { exact: true }).fill(texts[index] ?? "");
+        }
+      };
+      const saveAndReload = async () => {
+        await page.getByTestId("career-save").click();
+        await expect(page.getByTestId("career-unsaved")).toHaveCount(0);
+        await page.reload();
+        await expect(page.getByTestId("career-preview").getByTestId("career-block-hero")).toBeVisible();
+      };
+      const shows = async (texts: readonly string[]) => {
+        for (const text of texts) await expect(preview).toContainText(text);
+      };
+
+      // Start without the section, whether or not the model wrote one.
+      await page.getByTestId("career-edit-document").click();
+      const present = page.getByTestId("career-remove-talent_pool_cta");
+      if (await present.count()) await present.click();
+      await page.getByTestId("career-add-talent_pool_cta").click();
+      const added = ["Stay in touch", "Send us your resume.", "Send resume"];
+      await fill(added);
+      await saveAndReload();
+      await shows(added);
+
+      await page.getByTestId("career-edit-document").click();
+      await section.locator("summary").click();
+      const changed = ["Join our talent pool", "We will write when a role opens.", "Share my resume"];
+      await fill(changed);
+      await saveAndReload();
+      await shows(changed);
+
+      await page.getByTestId("career-edit-document").click();
+      await page.getByTestId("career-remove-talent_pool_cta").click();
+      await saveAndReload();
+      await expect(preview).toHaveCount(0);
+    });
     await test.step("leaving asks first, and only while manual edits are unsaved", async () => {
       // The browser asks on a reload or a close exactly when the page cancels this event.
       const asksOnClose = () =>
