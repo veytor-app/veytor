@@ -5,10 +5,10 @@
 import type { Browser, Page, TestInfo } from "@playwright/test";
 
 import { type AppDriver, expect, test } from "./support/app-test";
+import { eventsOf, INTERVIEWER_HOURS, INTERVIEWER_ZONE, prepareInterviewing } from "./support/booking-journey";
 import { maskedNumber, whatsappConsent } from "./support/booking-page";
 import { visitorOnPhone } from "./support/career-journey";
 import { emailedBookingLink, linkToken } from "./support/mailpit";
-import { eventsOf, INTERVIEWER_HOURS, INTERVIEWER_ZONE, prepareInterviewing } from "./support/scheduling";
 import { readFile } from "node:fs/promises";
 
 const CANDIDATE_ZONE = "America/Sao_Paulo";
