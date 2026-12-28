@@ -19,9 +19,20 @@ async function openPage(browser: Browser, app: AppDriver, testInfo: TestInfo, li
   return visitor;
 }
 
-/** Picks the candidate's zone and returns the instants of the day that is shown. */
+/**
+ * Shows the second day with slots. The server's minimum notice cuts the first one, so how much of it
+ * is left depends on the time of day. The second day always has all of the working hours.
+ */
+async function showFullDay(page: Page) {
+  const day = page.locator('[data-testid^="booking-day-"]').nth(1);
+  await day.click();
+  await expect(day).toHaveAttribute("aria-pressed", "true");
+}
+
+/** Picks the candidate's zone and returns the instants of a full day. */
 async function pickZone(page: Page): Promise<string[]> {
   await page.getByTestId("booking-time-zone").selectOption(CANDIDATE_ZONE);
+  await showFullDay(page);
   const slots = page.locator('[data-testid^="booking-slot-2"]');
   await expect(slots.first()).toBeVisible();
   const ids = await slots.evaluateAll((elements) => elements.map((element) => element.getAttribute("data-testid")));
@@ -209,6 +220,7 @@ test("a reschedule moves the interview, a resend ends the old link, and a cancel
   await page.getByTestId("booking-reschedule").click();
   await page.getByTestId("booking-reschedule-confirm").click();
   await expect(page.getByTestId("booking-notice-rescheduling")).toBeVisible();
+  await showFullDay(page);
   await book(page, later);
   await expect.poll(async () => Date.parse((await syncedEvent(email)).body.start.dateTime)).toBe(Date.parse(later));
 
