@@ -13,7 +13,9 @@ use crate::ids::{
 use crate::repo::{from_micros, micros, record_query, tenant_sql};
 use crate::scheduling::Interval;
 use crate::scheduling::availability::BookedInterview;
-use crate::scheduling::booking::{ReminderChannel, SchedulingLinkStatus};
+use crate::scheduling::booking::{
+    ReminderChannel, ScheduledEventCancelReason, SchedulingLinkStatus,
+};
 use crate::tenancy::TenantTx;
 
 const LINK_CANDIDATE: &str = "\
@@ -70,6 +72,23 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
 const MOVE_CURSOR: &str = "\
 UPDATE interviewer_pools SET round_robin_cursor = $4
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
+
+/// The delete of a create that was never attempted is done: the first generation of the create
+/// with no attempt and no provider event.
+const CANCEL_EVENT: &str = "\
+UPDATE scheduled_events
+SET status = 'cancelled', cancel_reason = $4,
+    cancelled_at = to_timestamp($5::float8 / 1000000),
+    sync_operation = 'delete',
+    calendar_sync = CASE
+        WHEN sync_operation = 'create' AND calendar_sync = 'pending' AND sync_attempts = 0
+            AND sync_generation = 1 AND provider_event_id IS NULL THEN 'synced'
+        ELSE 'pending'
+    END,
+    calendar_sync_reason = NULL, sync_generation = sync_generation + 1, sync_attempts = 0,
+    sync_claim_token = NULL
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+  AND status = 'confirmed'";
 
 /// The link as the booking reads it under its lock.
 pub(crate) struct LockedLink {
@@ -302,4 +321,24 @@ pub(crate) async fn move_cursor(
         .execute(tx.conn())
         .await?;
     Ok(())
+}
+
+/// Cancels the event when it is `confirmed`. Returns whether it did.
+pub(crate) async fn cancel_event(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    event: ScheduledEventId,
+    reason: ScheduledEventCancelReason,
+    at: Timestamp,
+) -> Result<bool, DbError> {
+    let organization_id = tx.organization_id();
+    let updated = sqlx::query(&tenant_sql(CANCEL_EVENT))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(event.as_uuid())
+        .bind(reason.as_str())
+        .bind(micros(at))
+        .execute(tx.conn())
+        .await?;
+    Ok(updated.rows_affected() == 1)
 }
