@@ -21,6 +21,14 @@ use crate::jobs::{JobLanguage, KnockoutQuestion, SalaryPeriod, WorkplaceType};
 use crate::repo::{from_micros, micros, tenant_sql};
 use crate::tenancy::PublicReadTx;
 
+/// What a job posting adds to the summary: read by the single read and the feed.
+macro_rules! posting_columns {
+    () => {
+        "j.location_postal_code, b.website_url,
+       (extract(epoch FROM j.valid_through) * 1000000)::bigint AS valid_through"
+    };
+}
+
 /// The public columns shared by the list and the single read.
 macro_rules! summary_columns {
     () => {
@@ -60,7 +68,9 @@ LIMIT $4"
 const FEED: &str = concat!(
     "SELECT ",
     summary_columns!(),
-    ", j.description, o.slug AS organization_slug
+    ", j.description, o.slug AS organization_slug, ",
+    posting_columns!(),
+    "
 FROM jobs j
 JOIN business_units b ON b.organization_id = j.organization_id AND b.id = j.business_unit_id
 JOIN organizations o ON o.id = j.organization_id
@@ -97,7 +107,9 @@ const GET_OPEN: &str = concat!(
        )
        FROM jsonb_array_elements(j.requirements_json -> 'criteria')
            WITH ORDINALITY AS requirements(criterion, position)
-       ORDER BY position) AS requirements
+       ORDER BY position) AS requirements, ",
+    posting_columns!(),
+    "
 FROM jobs j
 JOIN business_units b ON b.organization_id = j.organization_id AND b.id = j.business_unit_id
 JOIN organizations o ON o.id = j.organization_id
@@ -263,10 +275,30 @@ pub struct PublicRequirementRow {
     pub must_have: bool,
 }
 
+/// What only a job posting shows (career builder spec §5.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostingRow {
+    pub postal_code: Option<String>,
+    pub valid_through: Option<Timestamp>,
+    /// The unit's website.
+    pub website_url: Option<String>,
+}
+
+fn read_posting(row: &PgRow) -> Result<PostingRow, DbError> {
+    Ok(PostingRow {
+        postal_code: row.try_get("location_postal_code")?,
+        valid_through: row
+            .try_get::<Option<i64>, _>("valid_through")?
+            .map(from_micros),
+        website_url: row.try_get("website_url")?,
+    })
+}
+
 /// A job's public page: its summary, description, and requirements.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublicJobRow {
     pub summary: PublicSummaryRow,
+    pub posting: PostingRow,
     pub organization_slug: String,
     pub logo_url: Option<String>,
     pub description: String,
@@ -343,6 +375,7 @@ pub async fn list_open(
 /// A job of the XML feed.
 pub struct FeedRow {
     pub summary: PublicSummaryRow,
+    pub posting: PostingRow,
     pub organization_slug: String,
     pub description: String,
 }
@@ -365,6 +398,7 @@ pub async fn feed(
         .map(|row| {
             Ok(FeedRow {
                 summary: read_summary(row)?,
+                posting: read_posting(row)?,
                 organization_slug: row.try_get("organization_slug")?,
                 description: row.try_get("description")?,
             })
@@ -421,6 +455,7 @@ pub async fn get_open(tx: &mut PublicReadTx, id: JobId) -> Result<Option<PublicJ
         organization_slug: row.try_get("organization_slug")?,
         logo_url: row.try_get("logo_url")?,
         summary: read_summary(&row)?,
+        posting: read_posting(&row)?,
         description: row.try_get("description")?,
         requirements: requirements.into_iter().map(|item| item.0).collect(),
     }))

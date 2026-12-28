@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::document::{CareerSiteBlock, CareerSiteDocument};
+use super::document::{CareerSiteBlock, CareerSiteDocument, DOCUMENT_VERSION};
 use super::validate::{Violation, validate};
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CareerSiteRevisionId, UserId};
@@ -107,7 +107,11 @@ impl CareerSiteBlock {
             | Self::TeamTestimonials { id, .. }
             | Self::OpenRolesBoard { id, .. }
             | Self::FaqAccordion { id, .. }
-            | Self::CtaBanner { id, .. } => id,
+            | Self::CtaBanner { id, .. }
+            | Self::HiringProcess { id, .. }
+            | Self::ProblemSpaces { id, .. }
+            | Self::TalentPoolCta { id, .. }
+            | Self::WorkModelHighlight { id, .. } => id,
         }
     }
 }
@@ -141,6 +145,7 @@ pub enum InsertError {
 /// Stores a new draft in the caller's transaction, which the caller commits.
 pub async fn insert(tx: &mut TenantTx, mut new: NewDraft) -> Result<Revision, InsertError> {
     validate(&new.document).map_err(InsertError::Invalid)?;
+    new.document.version = DOCUMENT_VERSION;
     assign_block_ids(&mut new.document);
     let mut history = match new.parent_revision_id {
         Some(parent) => {

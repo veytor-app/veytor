@@ -615,6 +615,11 @@ pub async fn get_public_career_site(
         theme: PublicCareerSiteTheme {
             theme_mode: theme.theme_mode,
             font_pair: theme.font_pair,
+            archetype: theme.archetype,
+            surface_style: theme.surface_style,
+            corner_radius: theme.corner_radius,
+            density: theme.density,
+            hero_variant: theme.hero_variant,
             logo_url: theme.logo_url,
             palette,
             surfaces: surfaces(),

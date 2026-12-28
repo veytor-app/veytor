@@ -13,6 +13,8 @@
 mod common;
 
 use ats_core::auth::OrgRole;
+use ats_core::auth::permissions::BusinessUnitRole;
+use ats_core::business_units::IndustryVertical;
 use ats_core::ids::{BusinessUnitId, OrganizationId};
 use ats_core::testing;
 use serde_json::{Value, json};
@@ -546,5 +548,235 @@ async fn the_application_form_of_a_job_that_is_not_public_is_the_same_404() {
     ] {
         let response = public(&app, &uri).await;
         assert_eq!(shape(&response), shape(&unknown), "{uri}");
+    }
+}
+
+impl Org {
+    async fn valid_through(
+        &self,
+        app: &AuthApp,
+        token: &str,
+        job: &Value,
+        body: Value,
+    ) -> TestResponse {
+        let uri = format!("{}/{}/valid-through", self.jobs(), id(job));
+        call(&app.router, "PUT", &uri, token, Some(body)).await
+    }
+}
+
+/// The details of the `job.valid_through_changed` rows of one job.
+async fn changes_of_valid_through(app: &AuthApp, org: &Org, job: &Value) -> Vec<Value> {
+    let uri = format!("/v1/audit-logs?subject_kind=job&subject_id={}", id(job));
+    let trail = org.call(app, "GET", &uri, None).await;
+    trail["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["action"] == "job.valid_through_changed")
+        .map(|row| row["details"].clone())
+        .collect()
+}
+
+/// Career builder v2 §5.2: a draft saves the date like any field; an open job changes it alone.
+#[tokio::test]
+async fn an_open_job_extends_and_clears_valid_through_with_an_audit_row() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let mut body = content("Engineer");
+    body["valid_through"] = json!("2027-03-01T23:59:00Z");
+    body["location_postal_code"] = json!("78701");
+    let draft = acme.call(&app, "POST", &acme.jobs(), Some(body)).await;
+    assert_eq!(draft["valid_through"], "2027-03-01T23:59:00Z");
+
+    let on_draft = acme
+        .valid_through(&app, &acme.owner, &draft, json!({ "valid_through": null }))
+        .await;
+    assert_eq!(on_draft.status, 409, "{}", on_draft.text);
+
+    let pending = acme.transition(&app, &draft, "submit", None).await;
+    let approval = pending["pending_approval"]["id"].clone();
+    let open = acme
+        .transition(
+            &app,
+            &pending,
+            "approve",
+            Some(json!({ "approval_id": approval })),
+        )
+        .await;
+    assert_eq!(open["valid_through"], "2027-03-01T23:59:00Z");
+
+    for bad in [json!({}), json!({ "valid_through": "2027-03-01" })] {
+        let refused = acme.valid_through(&app, &acme.owner, &open, bad).await;
+        assert_eq!(refused.status, 422, "{}", refused.text);
+    }
+    let extend = json!({ "valid_through": "2027-06-01T12:00:00Z" });
+    for _ in 0..2 {
+        let extended = acme
+            .valid_through(&app, &acme.owner, &open, extend.clone())
+            .await;
+        assert_eq!(extended.status, 200, "{}", extended.text);
+        assert_eq!(extended.json()["status"], "open");
+    }
+    // The same value again records nothing.
+    assert_eq!(
+        changes_of_valid_through(&app, &acme, &open).await,
+        [json!({ "previous": "2027-03-01T23:59:00Z", "valid_through": "2027-06-01T12:00:00Z" })]
+    );
+
+    let page = public(
+        &app,
+        &format!("/v1/public/organizations/acme/jobs/{}", id(&open)),
+    )
+    .await
+    .json();
+    assert_eq!(page["valid_through"], "2027-06-01T12:00:00Z");
+    assert_eq!(page["postal_code"], "78701");
+
+    // A passed date is stored and closes nothing.
+    let passed = acme
+        .valid_through(
+            &app,
+            &acme.owner,
+            &open,
+            json!({ "valid_through": "2020-01-01T00:00:00Z" }),
+        )
+        .await;
+    assert_eq!(passed.json()["status"], "open", "{}", passed.text);
+    let cleared = acme
+        .valid_through(&app, &acme.owner, &open, json!({ "valid_through": null }))
+        .await;
+    assert_eq!(cleared.json()["valid_through"], Value::Null);
+
+    acme.transition(&app, &open, "close", None).await;
+    let closed = acme
+        .valid_through(&app, &acme.owner, &open, extend.clone())
+        .await;
+    assert_eq!(closed.status, 409, "{}", closed.text);
+}
+
+#[tokio::test]
+async fn valid_through_is_tenant_scoped_permissioned_and_atomic_with_its_audit_row() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let globex = org(&app, "globex").await;
+    let open = acme.open(&app, "Engineer").await;
+    let change = json!({ "valid_through": "2027-06-01T12:00:00Z" });
+
+    let foreign = acme
+        .valid_through(&app, &globex.owner, &open, change.clone())
+        .await;
+    assert_eq!(foreign.status, 404, "{}", foreign.text);
+
+    let user = testing::insert_user(
+        &app.pool,
+        acme.id,
+        "interviewer@acme.example.com",
+        OrgRole::Member,
+        None,
+    )
+    .await;
+    testing::insert_membership(
+        &app.pool,
+        acme.id,
+        user,
+        acme.unit,
+        BusinessUnitRole::Interviewer,
+    )
+    .await;
+    let interviewer = common::session_for(&app.pool, acme.id, user).await;
+    let refused = acme
+        .valid_through(&app, &interviewer, &open, change.clone())
+        .await;
+    assert_eq!(refused.status, 403, "{}", refused.text);
+
+    for statement in [
+        "CREATE FUNCTION refuse_audit() RETURNS trigger LANGUAGE plpgsql AS $$ \
+         BEGIN RAISE EXCEPTION 'test audit failure'; END $$",
+        "CREATE TRIGGER refuse_audit BEFORE INSERT ON audit_logs \
+         FOR EACH ROW EXECUTE FUNCTION refuse_audit()",
+    ] {
+        sqlx::query(statement).execute(&app.pool).await.unwrap();
+    }
+    let failed = acme
+        .valid_through(&app, &acme.owner, &open, change.clone())
+        .await;
+    assert_eq!(failed.status, 500, "{}", failed.text);
+    let uri = format!("{}/{}", acme.jobs(), id(&open));
+    let job = acme.call(&app, "GET", &uri, None).await;
+    assert_eq!(job["valid_through"], Value::Null);
+    assert!(
+        changes_of_valid_through(&app, &acme, &open)
+            .await
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_unit_saves_reads_and_clears_its_company_fields() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let uri = format!("/v1/business-units/{}", acme.unit);
+    let fields = json!({
+        "industry_vertical": "tech_startup",
+        "company_summary": "  We build hiring software.  ",
+        "website_url": "https://acme.example/careers",
+    });
+    let saved = acme.call(&app, "PATCH", &uri, Some(fields)).await;
+    assert_eq!(saved["industry_vertical"], "tech_startup");
+    assert_eq!(saved["company_summary"], "We build hiring software.");
+    assert_eq!(saved["website_url"], "https://acme.example/careers");
+    // A change of something else keeps them.
+    let renamed = acme
+        .call(&app, "PATCH", &uri, Some(json!({ "name": "Acme Two" })))
+        .await;
+    assert_eq!(renamed["website_url"], saved["website_url"]);
+
+    let refused = call(
+        &app.router,
+        "PATCH",
+        &uri,
+        &acme.owner,
+        Some(json!({ "website_url": "https://user@acme.example" })),
+    )
+    .await;
+    assert_eq!(refused.status, 422, "{}", refused.text);
+
+    let cleared = acme
+        .call(
+            &app,
+            "PATCH",
+            &uri,
+            Some(json!({
+                "industry_vertical": null, "company_summary": null, "website_url": null,
+            })),
+        )
+        .await;
+    for member in ["industry_vertical", "company_summary", "website_url"] {
+        assert_eq!(cleared[member], Value::Null, "{member}");
+    }
+
+    let created = acme
+        .call(
+            &app,
+            "POST",
+            "/v1/business-units",
+            Some(json!({
+                "name": "Client", "country_code": "US", "industry_vertical": "healthcare",
+            })),
+        )
+        .await;
+    assert_eq!(created["industry_vertical"], "healthcare");
+}
+
+/// Every value of the enum passes the column's `CHECK`.
+#[tokio::test]
+async fn every_industry_vertical_is_stored() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let uri = format!("/v1/business-units/{}", acme.unit);
+    for vertical in IndustryVertical::ALL {
+        let body = json!({ "industry_vertical": vertical.as_str() });
+        let saved = acme.call(&app, "PATCH", &uri, Some(body)).await;
+        assert_eq!(saved["industry_vertical"], vertical.as_str());
     }
 }
