@@ -4,18 +4,22 @@
 
 use ats_core::auth::permissions::UnitPermission;
 use ats_core::extensions::pii::PiiField;
-use ats_core::ids::{ApplicationId, BusinessUnitId, InterviewerPoolId, SchedulingLinkId, UserId};
+use ats_core::ids::{
+    ApplicationId, BusinessUnitId, InterviewerPoolId, ScheduledEventId, SchedulingLinkId, UserId,
+};
 use ats_core::privacy::audit::TraceId;
+use ats_core::scheduling::booking::change::{self, CancelError};
 use ats_core::scheduling::booking::delivery::booking_url;
 use ats_core::scheduling::booking::links::{
     self, EventRecord, LinkError, LinkInput, LinkRecord, Violation,
 };
 use ats_core::scheduling::pools::{Eligibility, Interviewer, Writer};
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::header::CACHE_CONTROL;
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
+use jiff::Timestamp;
 
 use crate::app::AppState;
 use crate::auth::{AuthContext, BusinessUnitScope};
@@ -27,7 +31,7 @@ use crate::routes::masking::PersonMasker;
 use crate::routes::scheduling::InterviewerEligibility;
 use crate::routes::team::path_id;
 use crate::scheduling_contract::{
-    CreateSchedulingLink, InterviewCandidate, InterviewJob, InterviewReminder,
+    CancelInterview, CreateSchedulingLink, InterviewCandidate, InterviewJob, InterviewReminder,
     ResendSchedulingLink, ScheduledInterview, ScheduledInterviewList, SchedulingInterviewer,
     SchedulingInterviewerEligibility, SchedulingLink, SchedulingLinkCreateConflict,
     SchedulingLinkCreateRefusal, SchedulingLinkList, SchedulingPoolName, SharedSchedulingLink,
@@ -486,7 +490,7 @@ pub async fn cancel_scheduling_link(
     let id = link_id(&raw_link)?;
     let writer = writer(&state, &scope.ctx, &request_id);
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
-    let link = links::cancel(&mut tx, unit, id, &writer)
+    let link = links::cancel(&mut tx, unit, id, &writer, state.scheduling_queues())
         .await
         .map_err(|error| link_error(error, ApiError::SchedulingChangeClosed, state.lock_timeout))?;
     let body = with_events(&state, &scope, &mut tx, link, Vec::new()).await?;
@@ -525,6 +529,118 @@ pub async fn list_application_interviews(
     let items = events
         .into_iter()
         .map(|event| interview(event, &masker))
+        .collect();
+    Ok(Json(ScheduledInterviewList { items }))
+}
+
+/// Cancel an interview.
+///
+/// Requires `scheduling.manage`. The candidate is told by email, or `candidate_notified` is
+/// false. With `reopen_link` the candidate may book again with the same link.
+#[utoipa::path(
+    post, path = "/v1/business-units/{business_unit_id}/interviews/{event_id}/cancel", tag = "scheduling",
+    operation_id = "cancelInterview",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("event_id" = String, Path, format = "uuid")),
+    request_body = CancelInterview,
+    responses(
+        (status = 200, description = "The interview.", body = ScheduledInterview),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden: the caller lacks `scheduling.manage`; or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "Not Found: not in this business unit of your organization.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Scheduling-change-closed: already cancelled or started.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "A database lock wait timed out. Retry the request.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds to wait before retrying."))),
+    ),
+)]
+pub async fn cancel_interview(
+    State(state): State<AppState>,
+    request_id: Option<Extension<RequestId>>,
+    scope: BusinessUnitScope,
+    Path((_, raw_event)): Path<(String, String)>,
+    ApiJson(request): ApiJson<CancelInterview>,
+) -> Result<Json<ScheduledInterview>, ApiError> {
+    let unit = scope.business_unit.id;
+    scope
+        .ctx
+        .require_in(unit, UnitPermission::SchedulingManage)?;
+    let id = ScheduledEventId::from_uuid(path_id(&raw_event)?);
+    let writer = writer(&state, &scope.ctx, &request_id);
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    change::cancel_interview(
+        &mut tx,
+        state.scheduling_queues(),
+        unit,
+        id,
+        request.reopen_link,
+        &writer,
+    )
+    .await
+    .map_err(|error| match error {
+        CancelError::NotFound => ApiError::NotFound,
+        CancelError::Closed => ApiError::SchedulingChangeClosed,
+        CancelError::Db(error) => crate::routes::team::database_error(error, state.lock_timeout),
+    })?;
+    let event = links::event(&mut tx, unit, id)
+        .await
+        .map_err(|error| link_error(error, closed(), state.lock_timeout))?;
+    tx.commit().await.map_err(ApiError::commit_failed)?;
+    let masker = masker(&state, &scope.ctx, unit);
+    Ok(Json(interview(event, &masker)))
+}
+
+/// Which of the caller's interviews to list, by their start.
+#[derive(serde::Deserialize)]
+pub struct InterviewWindow {
+    from: Option<String>,
+    to: Option<String>,
+}
+
+/// Your confirmed interviews, soonest first.
+///
+/// A user session only. Each interview is listed only while you have access to its business unit
+/// and hold `interviews.feedback.write` there.
+#[utoipa::path(
+    get, path = "/v1/me/interviews", tag = "scheduling",
+    operation_id = "listMyInterviews",
+    params(
+        ("from" = Option<String>, Query, format = DateTime, description = "Only interviews that start at or after this instant."),
+        ("to" = Option<String>, Query, format = DateTime, description = "Only interviews that start before this instant."),
+    ),
+    responses(
+        (status = 200, description = "The interviews.", body = ScheduledInterviewList),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden: the caller is an API key.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed: a bad instant.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn list_my_interviews(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Query(window): Query<InterviewWindow>,
+) -> Result<Json<ScheduledInterviewList>, ApiError> {
+    ctx.require_user_session()?;
+    let user = ctx.user_id().ok_or(ApiError::Forbidden)?;
+    let instant = |pointer: &str, value: Option<String>| {
+        value
+            .map(|value| value.parse::<Timestamp>())
+            .transpose()
+            .map_err(|_| {
+                invalid(
+                    pointer,
+                    "scheduling.instant_invalid",
+                    "Use an RFC 3339 instant.",
+                )
+            })
+    };
+    let (from, to) = (instant("/from", window.from)?, instant("/to", window.to)?);
+    let mut tx = ctx.tenant_tx().await?;
+    let events = links::of_interviewer(&mut tx, user, from, to)
+        .await
+        .map_err(|error| link_error(error, closed(), state.lock_timeout))?;
+    tx.commit().await?;
+    let items = events
+        .into_iter()
+        .map(|(unit, event)| interview(event, &masker(&state, &ctx, unit)))
         .collect();
     Ok(Json(ScheduledInterviewList { items }))
 }

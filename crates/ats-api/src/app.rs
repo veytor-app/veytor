@@ -6,6 +6,7 @@ use sqlx::postgres::PgConnectOptions;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -35,6 +36,10 @@ use ats_core::pipeline::automations::StageEntryDispatch;
 use ats_core::pipeline::events::{CursorKeys, LiveSettings};
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::DEFAULT_RETENTION_SWEEP_SCHEDULE;
+use ats_core::queue::{
+    CalendarSyncInput, CalendarSyncQueue, SchedulingMessageInput, SchedulingMessageQueue,
+};
+use ats_core::scheduling::booking::change::Queues;
 use ats_core::scheduling::booking::link::SchedulingLinkKey;
 use ats_core::scheduling::calendar::adapters::{google, microsoft};
 use ats_core::scheduling::calendar::{CalendarProvider, OAuthClient, ProviderSettings};
@@ -57,6 +62,7 @@ use axum::extract::{DefaultBodyLimit, MatchedPath, Request};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use ipnet::IpNet;
+use sqlx::PgConnection;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 use tokio::sync::{OnceCell, Semaphore};
@@ -548,6 +554,38 @@ fn portal_capacity(max_connections: u32) -> (usize, usize) {
     ((half - link_work).max(1), link_work)
 }
 
+/// Stands where the interview jobs' producers are not set: queuing fails, so the write that
+/// needs the job rolls back instead of losing it.
+struct NoSchedulingJobs;
+
+fn no_jobs() -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send>> {
+    Box::pin(async {
+        Err(DbError::Query(
+            "no producer of the interview jobs is set".into(),
+        ))
+    })
+}
+
+impl CalendarSyncQueue for NoSchedulingJobs {
+    fn enqueue<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        _input: &'a CalendarSyncInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        no_jobs()
+    }
+}
+
+impl SchedulingMessageQueue for NoSchedulingJobs {
+    fn enqueue<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        _input: &'a SchedulingMessageInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        no_jobs()
+    }
+}
+
 /// Shared handler state.
 #[derive(Clone)]
 pub struct AppState {
@@ -606,6 +644,10 @@ pub struct AppState {
     screening_queues: Arc<OnceCell<ScreeningQueues>>,
     offer_emails: Arc<OnceCell<OfferEmailProducer>>,
     invitation_emails: Arc<OnceCell<InvitationProducer>>,
+    /// Queues `scheduling.calendar_sync`, the provider write of an interview.
+    pub calendar_sync_queue: Arc<dyn CalendarSyncQueue>,
+    /// Queues the messages about an interview to the candidate.
+    pub scheduling_messages: Arc<dyn SchedulingMessageQueue>,
     /// `SCHEDULING_LINK_KEY`, which derives every booking link.
     pub scheduling_link_key: SchedulingLinkKey,
     /// `OFFER_LINK_KEY`, which derives every offer link (offers spec §7.6).
@@ -721,6 +763,8 @@ impl AppState {
             // As the cursor key above: the configuration replaces it.
             offer_link_key: OfferLinkKey::new([0x42; 32]),
             invitation_emails: Arc::default(),
+            calendar_sync_queue: Arc::new(NoSchedulingJobs),
+            scheduling_messages: Arc::new(NoSchedulingJobs),
             scheduling_link_key: SchedulingLinkKey::new([0x43; 32]),
             geocoder: Arc::new(TsvPostalGeocoder::default()),
             resume_queues: Arc::new(OnceCell::new()),
@@ -1006,6 +1050,23 @@ impl AppState {
     pub fn with_calendar_provider(mut self, provider: Arc<dyn CalendarProvider>) -> Self {
         self.calendars.insert(provider);
         self
+    }
+
+    pub fn with_scheduling_queues(
+        mut self,
+        calendar_sync: Arc<dyn CalendarSyncQueue>,
+        messages: Arc<dyn SchedulingMessageQueue>,
+    ) -> Self {
+        self.calendar_sync_queue = calendar_sync;
+        self.scheduling_messages = messages;
+        self
+    }
+
+    pub(crate) fn scheduling_queues(&self) -> Queues<'_> {
+        Queues {
+            sync: self.calendar_sync_queue.as_ref(),
+            messages: self.scheduling_messages.as_ref(),
+        }
     }
 
     pub fn with_secrets(mut self, secrets: Arc<SecretKeys>) -> Self {

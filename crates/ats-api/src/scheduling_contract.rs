@@ -1,5 +1,4 @@
-//! The bodies of the interview scheduling operations, and the contracts of the staff operations on
-//! interviews (spec §7.6) that are published for clients before their handlers ship.
+//! The bodies of the interview scheduling operations (spec §7.3, §7.4 and §7.6).
 
 use ats_core::scheduling::booking::{
     CalendarSync, CalendarSyncReason, ConfirmationChannel, ConfirmationDelivery, InvitationChannel,
@@ -7,7 +6,7 @@ use ats_core::scheduling::booking::{
     ReminderStatus, ScheduledEventCancelReason, ScheduledEventStatus, SchedulingLinkStatus,
 };
 use serde::{Deserialize, Serialize};
-use utoipa::{OpenApi, ToSchema};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::error::ProblemDetails;
@@ -277,68 +276,6 @@ pub struct ScheduledInterviewList {
 pub struct CancelInterview {
     /// Whether the candidate may book again with the same link.
     pub reopen_link: bool,
-}
-
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/interviews/{event_id}/cancel", tag = "scheduling",
-    operation_id = "cancelInterview",
-    description = "Scheduling contract preview. Needs `scheduling.manage`.",
-    params(
-        ("business_unit_id" = String, Path, format = "uuid", description = "The business unit's ID."),
-        ("event_id" = String, Path, format = "uuid", description = "The interview's ID."),
-    ),
-    request_body = CancelInterview,
-    responses(
-        (status = 200, description = "The interview.", body = ScheduledInterview),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden: the caller lacks `scheduling.manage`; or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not Found: not in this business unit of your organization.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Scheduling-change-closed: already cancelled or started.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation Failed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "A database lock wait timed out. Retry the request.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds to wait before retrying."))),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn cancel_interview() {}
-
-#[utoipa::path(
-    get, path = "/v1/me/interviews", tag = "scheduling",
-    operation_id = "listMyInterviews",
-    description = "Scheduling contract preview. Your own confirmed interviews, each only while you have access to its business unit and hold `interviews.feedback.write` there. A user session only.",
-    params(
-        ("from" = Option<String>, Query, format = DateTime, description = "Only interviews that start at or after this instant."),
-        ("to" = Option<String>, Query, format = DateTime, description = "Only interviews that start before this instant."),
-    ),
-    responses(
-        (status = 200, description = "The interviews.", body = ScheduledInterviewList),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden: the caller is an API key.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation Failed: a bad instant.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn list_my_interviews() {}
-
-#[derive(OpenApi)]
-#[openapi(paths(cancel_interview, list_my_interviews,))]
-struct SchedulingContract;
-
-/// Adds the unserved operations, marked `x-contract-only`, and their schemas.
-pub(crate) fn add_to(document: &mut utoipa::openapi::OpenApi) {
-    let mut preview = SchedulingContract::openapi();
-    for path in preview.paths.paths.values_mut() {
-        for operation in [&mut path.get, &mut path.post, &mut path.delete]
-            .into_iter()
-            .flatten()
-        {
-            operation.extensions = Some(
-                [("x-contract-only", serde_json::Value::Bool(true))]
-                    .into_iter()
-                    .collect(),
-            );
-        }
-    }
-    document.merge(preview);
 }
 
 /// The display name is personal data, so it never reaches a log.

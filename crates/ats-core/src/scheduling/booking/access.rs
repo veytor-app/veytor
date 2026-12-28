@@ -21,6 +21,8 @@ use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 /// Requests per IP address and minute, and per link and hour (spec §7.5).
 const IP_LIMIT: i32 = 120;
 const LINK_LIMIT: i32 = 300;
+/// Slot reads per link and minute: each one reads the providers.
+const SLOT_LIMIT: i32 = 30;
 
 const OWNER_OF_LINK: &str =
     "SELECT organization_id, business_unit_id FROM scheduling_links WHERE id = $1";
@@ -147,4 +149,16 @@ pub async fn take_link(
     value.extend_from_slice(&named.link_version.to_be_bytes());
     let key = counter_key(b"link", &value);
     crate::offers::access::take(pool, key, LINK_LIMIT, Duration::from_secs(3600), now).await
+}
+
+/// Counts one slot read of the link, in a window of its own.
+pub async fn take_slots(
+    pool: &PgPool,
+    named: LinkToken,
+    now: Timestamp,
+) -> Result<Result<(), Duration>, DbError> {
+    let mut value = named.link_id.as_uuid().as_bytes().to_vec();
+    value.extend_from_slice(&named.link_version.to_be_bytes());
+    let key = counter_key(b"slots", &value);
+    crate::offers::access::take(pool, key, SLOT_LIMIT, Duration::from_secs(60), now).await
 }
