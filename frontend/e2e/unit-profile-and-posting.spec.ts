@@ -163,6 +163,7 @@ test("unit profile and posting date are saved, read again, and cleared", async (
         headers: { Origin: app.monitor.appOrigin },
       });
       expect(closed.status(), "close the job").toBe(200);
+      app.monitor.expectErrorResponse({ url, status: 409 });
       expect(await send(app, "job-valid-through-save", "PUT", url)).toBe(409);
       await expect(page.getByTestId("job-valid-through-form")).toBeHidden();
       await expect(page.getByTestId("job-valid-through-error")).toHaveText(app.t("jobs.validThrough.conflict"));
