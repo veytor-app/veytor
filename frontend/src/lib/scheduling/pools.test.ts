@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { onlineManager, QueryClient, QueryObserver } from "@tanstack/react-query";
 
-import { ApiError } from "@/lib/api-client";
+import { describe, expect, it, vi } from "vitest";
 
-import { type InterviewerPool, moveMember, poolChanges, poolDraft, poolErrors } from "./pools";
+import { ApiError, apiClient } from "@/lib/api-client";
+
+import { type InterviewerPool, moveMember, poolChanges, poolDraft, poolErrors, poolsQuery } from "./pools";
 
 const POOL: InterviewerPool = {
   id: "p",
@@ -60,5 +62,29 @@ describe("interviewer pool drafts", () => {
       members: "pool.member_count",
       member: { b: "pool.member_without_access" },
     });
+  });
+});
+
+describe("interviewer pool reads", () => {
+  it("marks the read that a reconnect starts as automatic", async () => {
+    const get = vi.spyOn(apiClient, "GET").mockResolvedValue({ items: [] } as never);
+    const cache = new QueryClient();
+    cache.mount();
+    const leave = new QueryObserver(cache, poolsQuery("unit", false)).subscribe(() => {});
+    try {
+      await expect.poll(() => cache.isFetching()).toBe(0);
+      expect(get.mock.lastCall?.[1]).not.toHaveProperty("headers");
+
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+
+      await expect.poll(() => get.mock.calls.length).toBe(2);
+      expect(get.mock.lastCall?.[1]).toHaveProperty("headers", { "X-Veytor-Background": "1" });
+    } finally {
+      leave();
+      cache.unmount();
+      cache.clear();
+      get.mockRestore();
+    }
   });
 });

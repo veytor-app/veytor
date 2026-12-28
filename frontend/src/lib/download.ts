@@ -3,7 +3,11 @@
  * browser's own download, with no second request to the API.
  */
 export function saveJsonFile(data: unknown, fileName: string): void {
-  const blob = new Blob([`${JSON.stringify(data, null, 2)}\n`], { type: "application/json" });
+  saveFile(new Blob([`${JSON.stringify(data, null, 2)}\n`], { type: "application/json" }), fileName);
+}
+
+/** Saves a file the app already holds, such as one it read with a credential in a header. */
+export function saveFile(blob: Blob, fileName: string): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;

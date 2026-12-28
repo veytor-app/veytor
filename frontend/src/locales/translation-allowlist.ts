@@ -4,6 +4,8 @@
  * the official name of a national identifier.
  */
 export const IDENTICAL_TRANSLATION_ALLOWLIST: readonly string[] = [
+  // A product name.
+  "interviews.scheduling.calendar.provider.microsoft",
   "common.appName",
   "common.titleTemplate",
   "locale.en-US",
@@ -12,6 +14,8 @@ export const IDENTICAL_TRANSLATION_ALLOWLIST: readonly string[] = [
   "settings.webhooks.title",
   "settings.businessUnits.taxIdKinds.ein",
   "settings.businessUnits.taxIdKinds.cnpj",
+  // Messaging brand name.
+  "bookingPage.channels.whatsapp",
   // LLM provider brand names.
   "settings.ai.providers.anthropic",
   "settings.ai.providers.gemini",
