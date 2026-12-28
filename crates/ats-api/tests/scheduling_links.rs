@@ -2,6 +2,8 @@
 //! sweep, and the booking page's state (interview scheduling spec §7.4, §7.5).
 
 mod common;
+#[path = "../../ats-core/tests/email_support/mod.rs"]
+mod email_support;
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -26,6 +28,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use common::{AuthApp, TestResponse, call};
+use email_support::{Fixture, MockResend};
 
 /// The key of the test state (`AppState::new`).
 const LINK_KEY: [u8; 32] = [0x43; 32];
@@ -452,6 +455,46 @@ async fn two_attempts_of_one_issuance_share_a_key_and_a_resend_has_a_new_one() {
     assert_ne!(keys[1], keys[2]);
     let newest = token_of(sender.inner.sent()[1].email.text_body());
     assert_eq!(state_of(&world.app.router, &newest).await.status, 200);
+}
+
+/// Resend refuses a reused key with another payload, so a retry must post the bytes of the first
+/// attempt, or a delivered invitation can end `failed`.
+#[tokio::test]
+async fn a_retried_invitation_posts_the_same_request() {
+    let world = World::new().await;
+    let applied = world.applied(Some("ana@example.com")).await;
+    let link = world.link(&applied).await;
+    let attempt = async |status: u16| {
+        let mock = MockResend::start(Fixture {
+            status,
+            headers: Default::default(),
+            body: json!({}),
+        })
+        .await;
+        let outcome = world
+            .deliver_with(Arc::new(email_support::sender(&mock)), &link)
+            .await;
+        (outcome, mock.requests().remove(0))
+    };
+    let message_id = |body: &[u8]| {
+        let body: Value = serde_json::from_slice(body).unwrap();
+        body["headers"]["Message-ID"].clone()
+    };
+
+    let (outcome, lost) = attempt(500).await;
+    assert_eq!(outcome, Outcome::Retry);
+    let (outcome, retried) = attempt(200).await;
+    assert_eq!(outcome, Outcome::Sent);
+    assert_eq!(lost.body, retried.body);
+
+    // A resend is another message.
+    assert_eq!(world.resend(&link).await.status, 200);
+    let (_, resent) = attempt(200).await;
+    assert_ne!(
+        resent.header("idempotency-key"),
+        retried.header("idempotency-key")
+    );
+    assert_ne!(message_id(&resent.body), message_id(&retried.body));
 }
 
 #[tokio::test]

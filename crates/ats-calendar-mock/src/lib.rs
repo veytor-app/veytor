@@ -96,6 +96,7 @@ pub(crate) struct State {
     pub fail_revocation: Option<u16>,
     pub revocations: usize,
     pub hold: Option<Held>,
+    pub revocation_hold: Option<Held>,
     pub key_number: u32,
     pub key_fetches: u32,
     pub issued: u64,
@@ -182,6 +183,14 @@ impl CalendarMock {
         let (reached_tx, reached) = oneshot::channel();
         let (release, release_rx) = oneshot::channel();
         self.shared.state().hold = Some((reached_tx, release_rx));
+        Hold { reached, release }
+    }
+
+    /// Holds the next revocation before it answers.
+    pub fn hold_next_revocation(&self) -> Hold {
+        let (reached_tx, reached) = oneshot::channel();
+        let (release, release_rx) = oneshot::channel();
+        self.shared.state().revocation_hold = Some((reached_tx, release_rx));
         Hold { reached, release }
     }
 
