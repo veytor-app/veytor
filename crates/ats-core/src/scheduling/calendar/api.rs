@@ -33,7 +33,7 @@ pub(super) struct Api<'a> {
 
 pub(super) struct Answer {
     pub status: u16,
-    body: Option<Value>,
+    pub body: Option<Value>,
 }
 
 impl Answer {

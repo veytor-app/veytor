@@ -13,12 +13,13 @@ use ats_core::auth::bootstrap::{BootstrapInput, bootstrap};
 use ats_core::auth::password::Argon2Passwords;
 use ats_core::privacy::jobs as privacy;
 use ats_core::queue::{
-    EVALUATE_FIT_QUEUE, EXPLAIN_FIT_QUEUE, EvaluateFitInput, ExplainFitInput, MessageDeliveryInput,
-    OfferEmailInput, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE, ParseResumeInput,
-    PurgeAiDerivedInput, RECOVER_RESCORE_QUEUE, RECOVER_RESUMES_QUEUE, REEVALUATE_FIT_QUEUE,
-    RESCORE_APPLICATION_QUEUE, RESCORE_JOB_QUEUE, RESCORE_ORGANIZATION_QUEUE, RecoverResumesInput,
-    ReevaluateFitInput, RescoreJobInput, RescoreOrganizationInput, SchedulingInvitationInput,
-    ScreeningTurnInput, StageEntryInput,
+    CalendarSyncInput, EVALUATE_FIT_QUEUE, EXPLAIN_FIT_QUEUE, EvaluateFitInput, ExplainFitInput,
+    MessageDeliveryInput, OfferEmailInput, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE,
+    ParseResumeInput, PurgeAiDerivedInput, RECOVER_RESCORE_QUEUE, RECOVER_RESUMES_QUEUE,
+    REEVALUATE_FIT_QUEUE, RESCORE_APPLICATION_QUEUE, RESCORE_JOB_QUEUE, RESCORE_ORGANIZATION_QUEUE,
+    RecoverResumesInput, ReevaluateFitInput, RescoreJobInput, RescoreOrganizationInput,
+    SchedulingInvitationInput, SchedulingMessage, SchedulingMessageInput, ScreeningTurnInput,
+    StageEntryInput,
 };
 use ats_core::secret::Secret;
 use ats_core::talent::queue::{
@@ -96,6 +97,21 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
             value(serde_json::to_value(SchedulingInvitationInput {
                 organization_id: org,
                 link_id: id,
+            })),
+        ),
+        (
+            ats_core::scheduling::booking::jobs::CALENDAR_SYNC_JOB,
+            value(serde_json::to_value(CalendarSyncInput {
+                organization_id: org,
+                event_id: id,
+            })),
+        ),
+        (
+            ats_core::scheduling::booking::jobs::CONFIRMATION_JOB,
+            value(serde_json::to_value(SchedulingMessageInput {
+                organization_id: org,
+                event_id: id,
+                message: SchedulingMessage::Confirmation,
             })),
         ),
         (

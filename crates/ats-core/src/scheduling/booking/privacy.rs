@@ -93,7 +93,10 @@ SET status = CASE WHEN old.live THEN 'cancelled' ELSE e.status END,
     calendar_sync_reason = NULL,
     sync_generation = e.sync_generation + 1,
     sync_attempts = 0,
-    sync_claim_token = NULL
+    sync_claim_token = NULL,
+    confirmation_delivery = CASE
+        WHEN e.confirmation_delivery = 'pending' THEN 'skipped' ELSE e.confirmation_delivery
+    END
 FROM old
 WHERE e.organization_id = $1 AND e.id = old.id
 RETURNING e.id, old.live";
@@ -105,6 +108,26 @@ FROM scheduled_events e
 WHERE /*tenant*/r.organization_id = $1 AND e.organization_id = r.organization_id
   AND e.id = r.event_id AND e.business_unit_id = $2 AND e.candidate_id = $3
   AND r.status IN ('pending', 'sending')";
+
+const PENDING_PURGES: &str = "\
+SELECT id FROM scheduled_events
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+  AND calendar_sync = 'pending' AND purge_requested_at IS NOT NULL
+ORDER BY id";
+
+/// The events whose provider purge waits for its job.
+pub(crate) async fn pending_purges(
+    tx: &mut TenantTx,
+    candidate: &CandidateRef,
+) -> Result<Vec<Uuid>, DbError> {
+    let organization_id = tx.organization_id();
+    Ok(sqlx::query_scalar(&tenant_sql(PENDING_PURGES))
+        .bind(organization_id.as_uuid())
+        .bind(candidate.business_unit_id.as_uuid())
+        .bind(candidate.candidate_id.as_uuid())
+        .fetch_all(tx.conn())
+        .await?)
+}
 
 #[derive(sqlx::FromRow)]
 struct Link {

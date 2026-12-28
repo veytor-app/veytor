@@ -75,6 +75,7 @@ pub async fn assert_every_queue_is_supervised(pool: &PgPool, workers: &Workers) 
     for queue in [
         DISPATCH_QUEUE,
         ats_workers::scheduling::INVITATION_JOB,
+        ats_core::scheduling::booking::jobs::CONFIRMATION_JOB,
         PARSE_RESUME_QUEUE,
         PURGE_AI_DERIVED_QUEUE,
         EVALUATE_FIT_QUEUE,
