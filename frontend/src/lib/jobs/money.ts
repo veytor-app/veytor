@@ -20,8 +20,8 @@ const AMOUNT = /^(\d+)(?:[.,](\d*))?$/;
  * `"8000"` and `"8000.50"` with exponent 2 are `800000n` and `800050n`. Either `.` or `,` separates
  * the decimals, so `"8000,50"` reads the same in every locale. Grouping separators are not accepted:
  * the decimals are counted as typed, zeros included, so `"8.000"` and `"8,000"` (eight thousand,
- * written with a thousands separator) have more decimals than BRL or USD and are refused, never
- * read as eight. With exponent 0, `"1.0"` is refused the same way and `"500000."` is accepted.
+ * written with a thousands separator) have more decimals than BRL or USD and are refused as a
+ * `format` error, whose message asks for no thousands separators, never read as eight. With exponent 0, `"1.0"` is refused the same way and `"500000."` is accepted.
  */
 export function parseAmount(input: string, exponent: number): ParsedAmount {
   const match = AMOUNT.exec(input.trim());
@@ -30,7 +30,9 @@ export function parseAmount(input: string, exponent: number): ParsedAmount {
   }
   const [, whole = "", fraction = ""] = match;
   if (fraction.length > exponent) {
-    return { ok: false, error: "too_many_decimals" };
+    // `1,000` is one thousand to one reader and one to another: ask for it without the separator.
+    const grouped = fraction.length === 3 && /^[1-9]\d{0,2}$/.test(whole);
+    return { ok: false, error: grouped ? "format" : "too_many_decimals" };
   }
   return { ok: true, minorUnits: BigInt(whole + fraction.padEnd(exponent, "0")) };
 }

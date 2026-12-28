@@ -20,6 +20,7 @@ import {
   chipRefs,
   type FindingGroup,
   groupFindings,
+  isUnusedSkill,
   QUERY_MAX_LENGTH,
   type SearchState,
   type TalentFinding,
@@ -92,10 +93,14 @@ export function SearchChips({
   const others = groupFindings(
     findings.filter((finding) => !chips.some((chip) => chipHasPointer(chip, finding.pointer))),
   );
-  const note = ({ finding, words }: FindingGroup) => (
+  const note = ({ finding, words }: FindingGroup, unused = false) => (
     <FindingNote
       key={`${finding.pointer}:${finding.rule_id}:${finding.start}`}
-      text={findingText(finding)}
+      text={
+        unused && finding.rule_id === "talent_search.protected_term"
+          ? t("talentPool.chipNotUsed")
+          : findingText(finding)
+      }
       rule={finding.rule_id}
       words={words}
     />
@@ -144,6 +149,12 @@ export function SearchChips({
           {chips.map((chip, position) => {
             const key = chipKey(chip);
             const name = label(chip);
+            const unused =
+              chip.kind === "skill" &&
+              isUnusedSkill(
+                name,
+                findings.filter((f) => chipHasPointer(chip, f.pointer)),
+              );
             return (
               <li key={key} className="flex max-w-full flex-col gap-1" data-testid={`talent-chip-${key}`}>
                 <span className="bg-muted inline-flex max-w-full items-center gap-1 self-start rounded-md border py-0.5 pr-0.5 pl-2 text-sm">
@@ -166,13 +177,13 @@ export function SearchChips({
                     <X size={16} strokeWidth={1.75} aria-hidden="true" />
                   </Button>
                 </span>
-                {findingsOf(chip).map(note)}
+                {findingsOf(chip).map((group) => note(group, unused))}
               </li>
             );
           })}
         </ul>
       ) : null}
-      {others.map(note)}
+      {others.map((group) => note(group))}
       {unparsed.length > 0 ? (
         <p className="text-muted-foreground text-xs" data-testid="talent-unparsed">
           {t("talentPool.unparsed")} <span {...USER_CONTENT}>{unparsed.join(" · ")}</span>

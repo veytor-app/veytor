@@ -59,7 +59,10 @@ export function ResetPasswordPage() {
     },
   });
 
-  if (!token || (mutation.isError && isInvalidLink(mutation.error))) {
+  if (!token) {
+    return <InvalidLinkCard kind="reset" missing />;
+  }
+  if (mutation.isError && isInvalidLink(mutation.error)) {
     return <InvalidLinkCard kind="reset" unconfirmed={unconfirmed} />;
   }
 
