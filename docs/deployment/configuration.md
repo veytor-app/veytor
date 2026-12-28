@@ -96,6 +96,7 @@ missing or invalid value below stops the startup.
 ### Object storage
 
 `STORAGE_BACKEND` is `s3` (any S3-compatible service) or `local` (a directory).
+Candidate import needs object storage and has no setting of its own.
 
 | Variable | Required when | Value |
 | :--- | :--- | :--- |

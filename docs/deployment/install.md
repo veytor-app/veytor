@@ -294,6 +294,8 @@ Use your own origin.
   [Object storage](configuration.md#object-storage).
 - **LLM provider:** each organization adds its own in **Settings > AI provider**. See
   [LLM provider](configuration.md#llm-provider).
+- **Calendar connections:** register your own Google or Microsoft client, so that interviewers
+  can connect their calendars. See [Calendar providers](configuration.md#calendar-providers).
 
 For a later version, follow [Upgrading an installation](configuration.md#upgrading-an-installation)
 and the release notes.
