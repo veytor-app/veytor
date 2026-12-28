@@ -1924,8 +1924,8 @@
       "form": {
         "title": "Schedule interview",
         "description": "The candidate receives a link to choose a time.",
-        "interviewer": "Interviewer",
-        "choose": "Choose a person",
+        "interviewer": "Interviewer or pool",
+        "choose": "Choose a person or a pool",
         "interviewTitle": "Interview title",
         "titleHint": "The candidate sees this title.",
         "duration": "Duration",
@@ -1933,8 +1933,12 @@
         "horizon_days": "Days ahead to offer",
         "expires_in_days": "Link expires after (days)",
         "numberRequired": "Enter a number.",
-        "missing": "Choose an interviewer and write a title.",
-        "submit": "Create link"
+        "missing": "Choose an interviewer or a pool and write a title.",
+        "submit": "Create link",
+        "pools": "Interviewer pools",
+        "people": "Interviewers",
+        "poolHint_one": "{{allocation}} · {{eligible}} of {{count}} can be booked",
+        "poolHint_other": "{{allocation}} · {{eligible}} of {{count}} can be booked"
       },
       "eligibility": {
         "not_connected": "has no calendar connected",
@@ -3082,7 +3086,22 @@
         "not_connected": "No calendar connected",
         "needs_reconnect": "Calendar needs reconnecting",
         "no_preferences": "No working hours set",
-        "no_access": "No interviewer access"
+        "no_access": "No interviewer access",
+        "provider_unavailable": "Calendar provider did not answer"
+      },
+      "preview": {
+        "open": "Availability",
+        "close": "Close",
+        "description": "Times in your time zone, {{zone}}.",
+        "duration": "Interview length",
+        "previousWeek": "Previous week",
+        "nextWeek": "Next week",
+        "loading": "Reading the calendars…",
+        "loadError": "We could not read the availability.",
+        "emptyTitle": "No free time this week",
+        "emptyDescription": "Try a shorter interview or the next week.",
+        "slots_one": "{{count}} free time",
+        "slots_other": "{{count}} free times"
       }
     }
   },
@@ -3427,7 +3446,9 @@
         "time_zone_unknown": "Choose a time zone by its IANA name, such as America/Sao_Paulo.",
         "hours_invalid": "Set at least one interval in the week. Each day takes up to 3 intervals, in order, without overlap, on quarter hours.",
         "buffer_invalid": "Use 0 to 120 minutes, in steps of 5.",
-        "daily_cap_invalid": "Use 1 to 20 interviews a day."
+        "daily_cap_invalid": "Use 1 to 20 interviews a day.",
+        "pool_archived": "This pool is archived. Choose another one.",
+        "interviewer_without_access": "This person cannot interview in this business unit."
       },
       "pool": {
         "name_invalid": "Use 1 to 80 characters.",

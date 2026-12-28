@@ -269,6 +269,71 @@ scenario("explains refused schedules, then resends and cancels a link", async ({
   expect(fixture.writes.at(-1)).toEqual({ path: "cancel-link", body: null });
 });
 
+scenario("schedules with an interviewer pool", async ({ page, appLocale }, testInfo) => {
+  await signIn(page);
+  await installPipelineFixture(page, pipelineFixture(2));
+  const fixture = await installSchedulingFixture(page, {
+    unit: ids.businessUnit,
+    application: ids.application,
+    job: ids.job,
+  });
+  fixture.refusals.push({
+    status: 422,
+    type: "urn:talvoro:problem:validation-failed",
+    errors: [{ pointer: "/pool_id", message: "Archived", code: "scheduling.pool_archived" }],
+  });
+  await openDrawer(page, appLocale);
+  await page.getByTestId("scheduling-open").click();
+  await page.getByTestId("scheduling-interviewer").click();
+  await page.getByTestId(`scheduling-pool-${schedulingFixtureIds.pool}`).click();
+  await expect(page.getByTestId("scheduling-interviewer")).toHaveAccessibleDescription(
+    translate(appLocale, "interviews.scheduling.form.poolHint_other", {
+      allocation: translate(appLocale, "settings.interviewerPools.allocations.round_robin.label"),
+      eligible: "1",
+      count: "2",
+    }),
+  );
+  await page.getByTestId("scheduling-title").fill("Panel interview");
+  await captureWidths(page, "schedule-dialog-pool", (file) => testInfo.outputPath(file));
+  await page.getByTestId("scheduling-submit").click();
+  await expect(page.getByTestId("field-scheduling-interviewer-error")).toHaveText(
+    translate(appLocale, "errors.fields.scheduling.pool_archived"),
+  );
+  await page.getByTestId("scheduling-submit").click();
+  await expect(page.getByTestId("scheduling-dialog")).toBeHidden();
+  expect(fixture.writes.at(-1)?.body).toEqual({
+    pool_id: schedulingFixtureIds.pool,
+    title: "Panel interview",
+    duration_minutes: 60,
+    min_notice_minutes: 720,
+    horizon_days: 14,
+    expires_in_days: 7,
+  });
+});
+
+scenario("previews when a pool is free, a week at a time", async ({ page, appLocale }, testInfo) => {
+  await signIn(page);
+  await installSchedulingFixture(page, { unit: ids.businessUnit, application: ids.application, job: ids.job });
+  await page.goto("/settings/interviewer-pools");
+  await expect(page.getByTestId("pool-card")).toBeVisible();
+  await switchLocale(page, appLocale);
+  await page.getByTestId("pool-preview").click();
+  const sheet = page.getByTestId("availability-sheet");
+  await expect(sheet.getByTestId("availability-slot")).toHaveCount(2);
+  await expect(sheet.locator('[data-eligibility="provider_unavailable"]')).toContainText(
+    translate(appLocale, "settings.interviewerPools.eligibility.provider_unavailable"),
+  );
+  await expect(sheet.getByTestId("availability-previous")).toBeDisabled();
+  const week = await sheet.getByTestId("availability-week").textContent();
+  await sheet.getByTestId("availability-next").click();
+  await expect(sheet.getByTestId("availability-week")).not.toHaveText(week ?? "");
+  await expectLocalizedStrings(page, appLocale);
+  await captureWidths(page, "availability", (file) => testInfo.outputPath(file));
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+  await expect(page.getByTestId("pool-preview")).toBeFocused();
+});
+
 for (const [name, permissions] of [
   ["shows no interviews section without scheduling.read", []],
   ["shows no interview actions without scheduling.manage", ["scheduling.read"]],

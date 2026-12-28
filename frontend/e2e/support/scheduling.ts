@@ -10,7 +10,7 @@ function id(number: number): string {
   return `50000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
 }
 
-export const schedulingFixtureIds = { interviewer: id(1), link: id(2), event: id(3), connection: id(4) };
+export const schedulingFixtureIds = { interviewer: id(1), link: id(2), event: id(3), connection: id(4), pool: id(7) };
 
 const ids = schedulingFixtureIds;
 const at = "2026-03-02T15:00:00Z";
@@ -109,6 +109,45 @@ export async function installSchedulingFixture(
       } satisfies Schema["MemberList"],
     }),
   );
+  await page.route(`**${unitPath}/interviewer-pools?*`, (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            id: ids.pool,
+            name: "Design panel",
+            allocation: "round_robin",
+            members: [
+              { user: event.interviewer, position: 0, eligibility: "eligible" },
+              { user: { id: id(8), display_name: "Alex Panelist" }, position: 1, eligibility: "not_connected" },
+            ],
+            archived_at: null,
+            created_by: { id: ids.interviewer, kind: "user" },
+            created_at: at,
+            updated_at: at,
+          },
+        ],
+      } satisfies Schema["InterviewerPoolList"],
+    }),
+  );
+  await page.route(`**${unitPath}/interviewer-pools/${ids.pool}/availability?*`, (route) => {
+    const from = new URL(route.request().url()).searchParams.get("from") ?? "";
+    // Two slots on the second day of the week that was asked for.
+    const slot = (hour: number) => new Date(Date.parse(from) + (24 + hour) * 3_600_000).toISOString();
+    return route.fulfill({
+      json: {
+        members: [
+          { user: event.interviewer, eligibility: "eligible", slot_count: 2 },
+          {
+            user: { id: id(8), display_name: "Alex Panelist" },
+            eligibility: "provider_unavailable",
+            slot_count: 0,
+          },
+        ],
+        slots: [10, 11].map((hour) => ({ starts_at: slot(hour), user_ids: [ids.interviewer] })),
+      },
+    });
+  });
   await page.route(`**${unitPath}/applications/${application}/scheduling-links`, (route) => {
     if (route.request().method() === "POST") {
       fixture.writes.push({ path: "create", body: route.request().postDataJSON() });
