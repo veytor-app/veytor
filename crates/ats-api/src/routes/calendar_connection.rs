@@ -2,7 +2,6 @@
 //! only.
 
 use ats_core::auth::api_keys::Guard;
-use ats_core::auth::permissions::OrgPermission;
 use ats_core::ids::UserId;
 use ats_core::privacy::audit::{CalendarDisconnectedBy, TraceId};
 use ats_core::repo;
@@ -21,11 +20,12 @@ use axum::{Extension, Json};
 use serde::Deserialize;
 
 use crate::app::AppState;
-use crate::auth::{AuthContext, optional_session};
+use crate::auth::{AuthContext, DeferredSession, optional_session};
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
-use crate::routes::team::{database_error, path_id};
+use crate::routes::team::{credential_accepted, database_error, end_guarded, path_id};
+use crate::routes::users::{audit_actor, begin_user_write, permit_target, require_users_manage};
 use crate::scheduling_contract::{
     AuthorizeCalendarConnection, CalendarAuthorization, CalendarConnection,
     CalendarConnectionStatus, CalendarProviderName, CalendarReconnectReason, MyCalendarConnection,
@@ -118,7 +118,7 @@ fn provider_name(kind: ProviderKind) -> CalendarProviderName {
     }
 }
 
-fn context<'a>(
+pub(crate) fn context<'a>(
     state: &'a AppState,
     keys: Option<&'a SecretKeys>,
     trace: Option<&'a TraceId>,
@@ -317,15 +317,18 @@ pub async fn disconnect_my_calendar(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Remove another user's calendar connection. Needs `users.manage`.
+/// Remove another user's calendar connection. Needs `users.manage`, and `owners.manage` for an
+/// owner.
+///
+/// Only a user session removes the connection of an `owner` or an `admin`: an API key acts on `member` users only (spec §6.2).
 #[utoipa::path(
     delete, path = "/v1/users/{user_id}/calendar-connection", tag = "scheduling",
     operation_id = "disconnectUserCalendar",
     params(("user_id" = String, Path, format = "uuid", description = "The user's ID.")),
     responses(
         (status = 204, description = "Disconnected, now or before."),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden: the caller lacks `users.manage`; or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "Unauthenticated: no session or API key, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; an API key on an owner or an admin; or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no such user in your organization.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "A database lock wait timed out. Retry the request.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds to wait before retrying."))),
     ),
@@ -333,25 +336,47 @@ pub async fn disconnect_my_calendar(
 pub async fn disconnect_user_calendar(
     State(state): State<AppState>,
     request_id: Option<Extension<RequestId>>,
-    ctx: AuthContext,
+    caller: DeferredSession,
     Path(user_id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    ctx.require(OrgPermission::UsersManage)?;
-    let user = UserId::from_uuid(path_id(&user_id)?);
-    let mut tx = ctx.tenant_tx().await?;
-    let found = repo::users::get(&mut tx, user).await?;
-    tx.commit().await?;
-    found.ok_or(ApiError::NotFound)?;
-    let trace = TraceId::parse(trace_id(&request_id));
-    let actor = ctx.actor();
-    connections::disconnect(
-        context(&state, state.secrets.as_deref(), trace.as_ref()),
-        ctx.tenant_scope(),
-        user,
-        actor,
-        CalendarDisconnectedBy::Admin,
-    )
-    .await
-    .map_err(|error| connect_error(error, &state))?;
+    let result = remove_for(&state, &caller.0, &user_id, trace_id(&request_id)).await;
+    if credential_accepted(&result) {
+        caller.record_accepted(&state).await;
+    }
+    result
+}
+
+/// A user write (spec §7.5): the target's role is read under the organization lock, in the
+/// transaction that removes the connection.
+async fn remove_for(
+    state: &AppState,
+    ctx: &AuthContext,
+    raw_id: &str,
+    trace_id: &str,
+) -> Result<StatusCode, ApiError> {
+    let id = UserId::from_uuid(path_id(raw_id)?);
+    require_users_manage(ctx)?;
+    let trace = TraceId::parse(trace_id);
+    let context = context(state, state.secrets.as_deref(), trace.as_ref());
+    // The user keeps every role, so no authorization lock (ADR 0014 A1).
+    let (mut tx, standing) = begin_user_write(state, ctx, None).await?;
+    let outcome = async {
+        let user = repo::users::get(&mut tx, id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        permit_target(&standing, user.org_role)?;
+        connections::remove(
+            &mut tx,
+            context,
+            user.id,
+            audit_actor(standing.actor),
+            CalendarDisconnectedBy::Admin,
+        )
+        .await
+        .map_err(|error| database_error(error, state.lock_timeout))
+    }
+    .await;
+    let removal = end_guarded(tx, outcome, state.lock_timeout).await?;
+    connections::revoke(context, ctx.tenant_scope(), removal).await;
     Ok(StatusCode::NO_CONTENT)
 }

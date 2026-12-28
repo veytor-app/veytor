@@ -94,7 +94,7 @@ async fn every_operation_outside_the_allowlist_requires_credentials() {
         for method in METHODS {
             if item.get(method).is_none()
                 || PUBLIC.contains(&(method, path.as_str()))
-                || path == CALLBACK
+                || (method == "get" && path == CALLBACK)
             {
                 continue;
             }
