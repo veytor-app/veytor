@@ -1937,8 +1937,8 @@
         "submit": "Criar link",
         "pools": "Grupos de entrevistadores",
         "people": "Entrevistadores",
-        "poolHint_one": "{{allocation}} · {{eligible}} de {{count}} podem ser agendados",
-        "poolHint_other": "{{allocation}} · {{eligible}} de {{count}} podem ser agendados"
+        "poolHint_one": "{{allocation}} · Disponíveis para agendamento: {{eligible}} de {{count}}",
+        "poolHint_other": "{{allocation}} · Disponíveis para agendamento: {{eligible}} de {{count}}"
       },
       "eligibility": {
         "not_connected": "não tem calendário conectado",

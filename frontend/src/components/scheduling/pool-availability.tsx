@@ -73,7 +73,7 @@ function Preview({ unit, pool }: { unit: string; pool: string }) {
   const names = new Map(preview.data?.members.map(({ user }) => [user.id, user.display_name]));
 
   return (
-    <div className="space-y-4 px-4 pb-6">
+    <div className="space-y-4 px-6 pb-6">
       <FieldShell testId="availability-duration" label={t("settings.interviewerPools.preview.duration")}>
         {(control) => (
           <Select value={String(duration)} onValueChange={(value) => setDuration(Number(value))}>
@@ -101,7 +101,12 @@ function Preview({ unit, pool }: { unit: string; pool: string }) {
         >
           <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
         </Button>
-        <p aria-live="polite" className="text-sm font-medium tabular-nums" data-testid="availability-week">
+        <p
+          {...USER_CONTENT}
+          aria-live="polite"
+          className="text-sm font-medium tabular-nums"
+          data-testid="availability-week"
+        >
           {range.formatRange(from, lastDay)}
         </p>
         <Button
@@ -160,7 +165,9 @@ function Preview({ unit, pool }: { unit: string; pool: string }) {
           ) : (
             slotsByDay(preview.data.slots).map(({ day, slots }) => (
               <section key={day.getTime()} data-testid="availability-day">
-                <h3 className="font-display mb-2 font-semibold first-letter:uppercase">{dayName.format(day)}</h3>
+                <h3 {...USER_CONTENT} className="font-display mb-2 font-semibold first-letter:uppercase">
+                  {dayName.format(day)}
+                </h3>
                 <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                   {slots.map((slot) => (
                     <li
@@ -169,12 +176,12 @@ function Preview({ unit, pool }: { unit: string; pool: string }) {
                       data-testid="availability-slot"
                       data-start={slot.starts_at}
                     >
-                      <time dateTime={slot.starts_at} className="text-sm font-medium tabular-nums">
+                      <time {...USER_CONTENT} dateTime={slot.starts_at} className="text-sm font-medium tabular-nums">
                         {time.format(new Date(slot.starts_at))}
                       </time>
                       <span className="flex flex-wrap gap-1">
                         {slot.user_ids.map((id) => (
-                          <span key={id} title={names.get(id)}>
+                          <span key={id} {...USER_CONTENT} title={names.get(id)}>
                             <PersonAvatar id={id} name={names.get(id)} size="sm" />
                             <span className="sr-only">{names.get(id)}</span>
                           </span>
