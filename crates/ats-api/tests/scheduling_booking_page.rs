@@ -5,12 +5,14 @@ mod common;
 
 use std::sync::Arc;
 
+use ats_api::app::{ApiConfig, PreparedApi};
 use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::BusinessUnitRole;
 use ats_core::email::RecordingEmailSender;
 use ats_core::ids::{BusinessUnitId, CalendarConnectionId, OrganizationId, UserId};
 use ats_core::queue::SchedulingMessage;
 use ats_core::scheduling::Interval;
+use ats_core::scheduling::booking::jobs::{CALENDAR_SYNC_JOB, CONFIRMATION_JOB};
 use ats_core::scheduling::booking::sweep;
 use ats_core::scheduling::calendar::CalendarError;
 use ats_core::secrets::SecretContext;
@@ -1229,4 +1231,60 @@ async fn the_pool_preview_counts_booked_interviews() {
         ))
         .await;
     assert_eq!(offered().await, [false, false, true]);
+}
+
+/// A server on the real configuration queues both jobs: without the producers the cancel fails.
+#[tokio::test]
+async fn a_served_instance_queues_the_calendar_write_and_the_message() {
+    let world = World::new().await;
+    let link = world.link(Some("nia@booking.example")).await;
+    let booking = world.booked(&link, slot(2)).await;
+    let test_db = &world.app.test_db;
+    let mut config = ApiConfig::from_lookup(|name| match name {
+        "IDENTITY_DIGEST_KEY" => Some(testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
+        "PIPELINE_CURSOR_KEY" => Some(testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
+        "OFFER_LINK_KEY" => Some(testing::TEST_OFFER_LINK_KEY.to_owned()),
+        // The key that derived the candidate's link: `AuthApp` signs with 32 bytes of 0x43.
+        "SCHEDULING_LINK_KEY" => Some("Q0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0M".to_owned()),
+        "TALENT_SEARCH_CURSOR_KEY" => Some(testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned()),
+        "DATABASE_URL" => Some(test_db.url()),
+        // The key that sealed the interviewer's calendar credential.
+        ats_core::secrets::KEYS_VARIABLE => Some(ats_core::secrets::test_key_entry(1, 0x5a)),
+        "PUBLIC_ORIGIN" => Some(ORIGIN.to_owned()),
+        _ => None,
+    })
+    .expect("config");
+    config.database = test_db.settings();
+    let api = PreparedApi::prepare(&config).await.expect("prepare");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(api.serve(listener, async move {
+        let _ = stopped.await;
+    }));
+
+    let cancelled = reqwest::Client::new()
+        .post(format!("http://{addr}{STATE}/cancel"))
+        .header("authorization", format!("Scheduling {}", link.token))
+        .header("origin", ORIGIN)
+        .header("content-type", "application/json")
+        .body(json!({ "booking_id": booking }).to_string())
+        .send()
+        .await
+        .expect("an answer");
+    let status = cancelled.status().as_u16();
+    assert_eq!(status, 200, "{}", cancelled.text().await.expect("a body"));
+    for job in [CALENDAR_SYNC_JOB, CONFIRMATION_JOB] {
+        let queued: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM underway.task WHERE task_queue_name = $1")
+                .bind(job)
+                .fetch_one(&world.app.pool)
+                .await
+                .expect("the queue");
+        assert!(queued > 0, "{job} was not queued");
+    }
+    stop.send(()).expect("stop");
+    server.await.expect("join").expect("serve");
 }

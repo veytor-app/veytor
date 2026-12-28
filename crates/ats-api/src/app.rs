@@ -40,6 +40,7 @@ use ats_core::queue::{
     CalendarSyncInput, CalendarSyncQueue, SchedulingMessageInput, SchedulingMessageQueue,
 };
 use ats_core::scheduling::booking::change::Queues;
+use ats_core::scheduling::booking::jobs::{CalendarSyncProducer, MessageProducer};
 use ats_core::scheduling::booking::link::SchedulingLinkKey;
 use ats_core::scheduling::calendar::adapters::{google, microsoft};
 use ats_core::scheduling::calendar::{CalendarProvider, OAuthClient, ProviderSettings};
@@ -1650,6 +1651,11 @@ impl PreparedApi {
             workers.webhook_queue().clone(),
         )
             as Arc<dyn WebhookQueue>)));
+        // The workers have started, so the job queue exists.
+        self.state.calendar_sync_queue =
+            Arc::new(CalendarSyncProducer::build(self.state.pool.clone()).await?);
+        self.state.scheduling_messages =
+            Arc::new(MessageProducer::build(self.state.pool.clone()).await?);
         if let Some(queue) = workers.stage_entry() {
             self.state.stage_entry = Arc::new(OnceCell::new_with(Some(
                 Arc::new(queue.clone()) as Arc<dyn StageEntryDispatch>
