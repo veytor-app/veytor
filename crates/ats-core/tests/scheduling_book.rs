@@ -13,30 +13,32 @@ use ats_core::auth::permissions::BusinessUnitRole;
 use ats_core::db::{self, DbError};
 use ats_core::ids::{BusinessUnitId, CalendarConnectionId, OrganizationId, UserId};
 use ats_core::queue::{CalendarSyncInput, CalendarSyncQueue};
-use ats_core::scheduling::booking::ReminderChannel;
 use ats_core::scheduling::booking::access::{self, SchedulingContext};
 use ats_core::scheduling::booking::book::{
     Booked, Booking, BookingError, BookingRequest, BookingSeam, DatabaseSeam, EligibleInterviewer,
 };
+use ats_core::scheduling::booking::end::end_confirmed_event;
 use ats_core::scheduling::booking::link::{LinkToken, SchedulingLinkKey};
+use ats_core::scheduling::booking::{ReminderChannel, ScheduledEventCancelReason};
 use ats_core::scheduling::calendar::ProviderKind;
 use ats_core::testing::calendar_sync::RecordingCalendarSyncQueue;
 use ats_core::testing::pipeline::insert_application;
+use ats_core::testing::scheduling_reminders::RecordingSchedulingReminderQueue;
 use ats_core::testing::{self, TestDatabase};
 use jiff::Timestamp;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 /// The reading of the seam's clock, unless a test moves it.
-const NOW: &str = "2027-03-01T08:00:00Z";
+const NOW: &str = "2094-03-01T08:00:00Z";
 
 fn at(text: &str) -> Timestamp {
     text.parse().unwrap()
 }
 
-/// An instant of 2027-03-02, the day the tests book.
+/// An instant of 2094-03-02, the day the tests book.
 fn day(time: &str) -> Timestamp {
-    at(&format!("2027-03-02T{time}:00Z"))
+    at(&format!("2094-03-02T{time}:00Z"))
 }
 
 struct World {
@@ -46,6 +48,7 @@ struct World {
     unit: BusinessUnitId,
     owner: UserId,
     queue: RecordingCalendarSyncQueue,
+    reminders: RecordingSchedulingReminderQueue,
 }
 
 #[derive(Clone, Copy)]
@@ -76,7 +79,9 @@ impl World {
         let owner =
             testing::insert_user(&pool, org, "owner@example.test", OrgRole::Owner, None).await;
         let queue = RecordingCalendarSyncQueue::create(&pool).await;
+        let reminders = RecordingSchedulingReminderQueue::create(&pool).await;
         Arc::new(Self {
+            reminders,
             database: Arc::new(database),
             pool,
             org,
@@ -104,6 +109,7 @@ impl World {
             unit,
             owner,
             queue: self.queue,
+            reminders: self.reminders,
         }
     }
 
@@ -275,6 +281,7 @@ impl World {
         Booking {
             pool: &self.pool,
             queue,
+            reminders: &self.reminders,
             seam,
             lock_timeout: Duration::from_secs(60),
         }
@@ -605,9 +612,9 @@ async fn an_unknown_time_zone_and_a_start_off_the_rules_are_refused() {
     // Off the grid, within the 12 hours of notice, in the past, past the 14 days of horizon.
     for start in [
         day("10:05"),
-        at("2027-03-01T19:45:00Z"),
-        at("2027-02-28T10:00:00Z"),
-        at("2027-03-15T08:15:00Z"),
+        at("2094-03-01T19:45:00Z"),
+        at("2094-02-28T10:00:00Z"),
+        at("2094-03-15T08:15:00Z"),
     ] {
         assert!(
             matches!(
@@ -620,12 +627,12 @@ async fn an_unknown_time_zone_and_a_start_off_the_rules_are_refused() {
     world.assert_untouched(&link).await;
     // Both limits are inside.
     world
-        .book(&link, at("2027-03-01T20:00:00Z"), &[&ana])
+        .book(&link, at("2094-03-01T20:00:00Z"), &[&ana])
         .await
         .unwrap();
     let other = world.link(Who::One(ana.interviewer)).await;
     world
-        .book(&other, at("2027-03-15T08:00:00Z"), &[&ana])
+        .book(&other, at("2094-03-15T08:00:00Z"), &[&ana])
         .await
         .unwrap();
 }
@@ -638,9 +645,9 @@ async fn notice_horizon_and_start_that_pass_during_a_lock_wait_book_nothing() {
     let ana = world.interviewer("ana").await;
     // (reading when the booking starts, reading after the wait, start)
     for (before, after, start) in [
-        (NOW, "2027-03-01T22:30:00Z", day("10:00")),
-        (NOW, "2027-03-02T10:00:00Z", day("10:00")),
-        ("2027-03-01T08:00:00Z", "2027-02-01T08:00:00Z", day("10:00")),
+        (NOW, "2094-03-01T22:30:00Z", day("10:00")),
+        (NOW, "2094-03-02T10:00:00Z", day("10:00")),
+        ("2094-03-01T08:00:00Z", "2094-02-01T08:00:00Z", day("10:00")),
     ] {
         let link = world.link(Who::One(ana.interviewer)).await;
         let clock = Arc::new(Clock::at(before));
@@ -840,7 +847,7 @@ async fn round_robin_rotates_and_least_busy_takes_the_fewest_interviews() {
     let mut chosen = Vec::new();
     for time in ["08:00", "10:00", "12:00"] {
         let link = world.link(Who::Pool(rotation)).await;
-        let start = at(&format!("2027-03-09T{time}:00Z"));
+        let start = at(&format!("2094-03-09T{time}:00Z"));
         chosen.push(world.book(&link, start, &both).await.unwrap().interviewer);
     }
     assert_eq!(chosen, [ana.interviewer, bia.interviewer, ana.interviewer]);
@@ -855,7 +862,7 @@ async fn round_robin_rotates_and_least_busy_takes_the_fewest_interviews() {
         .await;
     let link = world.link(Who::Pool(least)).await;
     let booked = world
-        .book(&link, at("2027-03-10T10:00:00Z"), &both)
+        .book(&link, at("2094-03-10T10:00:00Z"), &both)
         .await
         .unwrap();
     assert_eq!(booked.interviewer, bia.interviewer);
@@ -1298,7 +1305,7 @@ mod allocation_properties {
     #[test]
     fn least_busy_counts_seven_local_days_around_the_slot() {
         let zone = tz::zone("Asia/Kathmandu").unwrap();
-        let slot = super::at("2027-03-10T12:00:00Z");
+        let slot = super::at("2094-03-10T12:00:00Z");
         let count = |start: &str| {
             interviews_around(
                 &Contender {
@@ -1312,9 +1319,93 @@ mod allocation_properties {
             )
         };
         // Local midnight is 18:15Z of the day before.
-        assert_eq!(count("2027-03-06T18:00:00Z"), 0);
-        assert_eq!(count("2027-03-06T18:15:00Z"), 1);
-        assert_eq!(count("2027-03-13T18:00:00Z"), 1);
-        assert_eq!(count("2027-03-13T18:15:00Z"), 0);
+        assert_eq!(count("2094-03-06T18:00:00Z"), 0);
+        assert_eq!(count("2094-03-06T18:15:00Z"), 1);
+        assert_eq!(count("2094-03-13T18:00:00Z"), 1);
+        assert_eq!(count("2094-03-13T18:15:00Z"), 0);
     }
 }
+
+/// The state of an event's provider write, as one line.
+async fn sync_state(world: &World, event: Uuid) -> String {
+    world
+        .value(&format!(
+            "SELECT concat_ws(' ', status, cancel_reason, sync_operation, calendar_sync,
+                 sync_generation, sync_attempts, sync_claim_token IS NULL,
+                 sync_claimed_until IS NOT NULL, cancelled_at IS NOT NULL)
+             FROM scheduled_events WHERE id = '{event}'"
+        ))
+        .await
+}
+
+async fn end(
+    world: &World,
+    queue: &dyn CalendarSyncQueue,
+    event: ats_core::ids::ScheduledEventId,
+) -> Result<bool, DbError> {
+    let mut tx = testing::tenant_tx(&world.pool, world.org).await;
+    let ended = end_confirmed_event(
+        &mut tx,
+        queue,
+        world.unit,
+        event,
+        ScheduledEventCancelReason::Staff,
+        at(NOW),
+    )
+    .await;
+    match ended {
+        Ok(_) => tx.commit().await.unwrap(),
+        Err(_) => tx.rollback().await.unwrap(),
+    }
+    ended
+}
+
+#[tokio::test]
+async fn ending_an_event_starts_the_provider_delete_with_a_new_budget() {
+    let world = World::new().await;
+    let ana = world.interviewer("ana").await;
+    let link = world.link(Who::One(ana.interviewer)).await;
+    let booked = world.book(&link, day("10:00"), &[&ana]).await.unwrap();
+    let id = booked.event_id.as_uuid();
+    world
+        .sql(&format!(
+            "UPDATE scheduled_events SET calendar_sync = 'sending', sync_attempts = 3,
+                 sync_claim_token = gen_random_uuid(), sync_claimed_until = now()
+             WHERE id = '{id}'"
+        ))
+        .await;
+    let jobs = world.queue.jobs(&world.pool).await.len();
+
+    let failing = world.queue.failing();
+    assert!(end(&world, &failing, booked.event_id).await.is_err());
+    assert_eq!(world.events().await, "1");
+
+    assert!(end(&world, &world.queue, booked.event_id).await.unwrap());
+    // The claim's deadline stays, so that a delete waits for a create that still runs.
+    assert_eq!(
+        sync_state(&world, id).await,
+        "cancelled staff delete pending 2 0 t t t"
+    );
+    assert_eq!(world.queue.jobs(&world.pool).await.len(), jobs + 1);
+
+    assert!(!end(&world, &world.queue, booked.event_id).await.unwrap());
+    assert_eq!(world.queue.jobs(&world.pool).await.len(), jobs + 1);
+}
+
+#[tokio::test]
+async fn ending_an_event_whose_create_never_ran_leaves_nothing_to_delete() {
+    let world = World::new().await;
+    let ana = world.interviewer("ana").await;
+    let link = world.link(Who::One(ana.interviewer)).await;
+    let booked = world.book(&link, day("10:00"), &[&ana]).await.unwrap();
+
+    assert!(end(&world, &world.queue, booked.event_id).await.unwrap());
+
+    assert_eq!(
+        sync_state(&world, booked.event_id.as_uuid()).await,
+        "cancelled staff delete synced 2 0 t f t"
+    );
+}
+
+#[path = "scheduling_book/reminders.rs"]
+mod reminders;

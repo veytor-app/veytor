@@ -73,6 +73,32 @@ pub trait StageEntryRecovery: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<bool, DbError>> + Send + 'a>>;
 }
 
+/// The producer of a write that runs no automation
+/// ([`crate::pipeline::applications::Dispatch::Skip`]): it is never called, and refuses if it is.
+pub struct NoStageEntry;
+
+impl StageEntryQueue for NoStageEntry {
+    fn enqueue<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        _input: &'a StageEntryInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        Box::pin(async { Err(DbError::Query("this write runs no automation".into())) })
+    }
+}
+
+impl StageEntryRecovery for NoStageEntry {
+    fn recovery_eligible<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        _input: &'a StageEntryInput,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, DbError>> + Send + 'a>> {
+        Box::pin(async { Ok(false) })
+    }
+}
+
+impl crate::pipeline::automations::StageEntryDispatch for NoStageEntry {}
+
 /// The identity of one outbound screening message to deliver (async screening spec §7.8). No
 /// recipient and no body are carried in the queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,6 +154,41 @@ pub trait CalendarSyncQueue: Send + Sync {
         &'a self,
         connection: &'a mut PgConnection,
         input: &'a CalendarSyncInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
+}
+
+/// Which of its texts an interview message to the candidate is (interview scheduling spec §7.9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SchedulingMessage {
+    Confirmation,
+    Rescheduled,
+    Cancelled,
+    CancelledByTeam,
+    /// A notice to the link's creator: an event could not be written to the calendar.
+    SyncFailed,
+    /// A notice to the interviewer: an event of an erased candidate is still in the calendar.
+    ManualCleanup,
+    /// A notice to the interviewer: an event may still be in the calendar.
+    Unverified,
+}
+
+/// One interview message to deliver to the candidate. The job reads the event, the recipient,
+/// and the channel itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SchedulingMessageInput {
+    pub organization_id: Uuid,
+    pub event_id: Uuid,
+    pub message: SchedulingMessage,
+}
+
+/// Transactional producer of the candidate's interview messages. The caller keeps its tenant
+/// transaction.
+pub trait SchedulingMessageQueue: Send + Sync {
+    fn enqueue<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a SchedulingMessageInput,
     ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
 }
 
@@ -236,3 +297,20 @@ impl StageEntryPolicy {
 
 pub use webhooks::ProtectedWebhookQueue;
 pub use worker::{DeterministicQueue, QueueBackend, QueueHandler, RunOutcome, run_one};
+
+/// The reminder a `scheduling.reminder` job sends (ADR 0023 A6). IDs only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SchedulingReminderInput {
+    pub organization_id: Uuid,
+    pub reminder_id: Uuid,
+}
+
+/// Enqueues a reminder on the caller's transaction, to run after `delay`.
+pub trait SchedulingReminderQueue: Send + Sync {
+    fn enqueue_after<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a SchedulingReminderInput,
+        delay: std::time::Duration,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
+}

@@ -1,15 +1,20 @@
 //! The booking tables and the verification of a booking link (interview scheduling spec §5.5 to
 //! §5.7 and §7.5, ADR 0023 A4 and A5) on a real PostgreSQL 17 database.
 
+use std::time::Duration;
+
 use ats_core::ai::ManualClock;
 use ats_core::auth::OrgRole;
+use ats_core::auth::api_keys::Guard;
 use ats_core::db;
 use ats_core::ids::{BusinessUnitId, OrganizationId, SchedulingLinkId, UserId};
 use ats_core::portal::sessions;
 use ats_core::privacy::ExportAudience;
+use ats_core::privacy::audit::{Actor, CalendarDisconnectedBy};
 use ats_core::privacy::registry::{CandidateRef, PROVIDERS};
 use ats_core::scheduling::booking::link::{LinkToken, SchedulingLinkKey};
-use ats_core::scheduling::booking::{self, access};
+use ats_core::scheduling::booking::{self, access, sweep};
+use ats_core::scheduling::connections::{self, CalendarProviders};
 use ats_core::testing::pipeline::{PipelineApplicationFixture, insert_application};
 use ats_core::testing::{self, TestDatabase};
 use jiff::Timestamp;
@@ -595,11 +600,12 @@ async fn erasure_purges_every_event_a_provider_may_hold() {
     .await
     .unwrap();
     // The event at 10:00 stays as booked: never attempted. The one at 12:00 is cancelled, and
-    // its delete is done.
+    // its delete ran and is done.
     run(
         &world,
         &format!(
-            "{CANCEL}, sync_operation = 'delete', calendar_sync = 'synced', sync_generation = 2 {}",
+            "{CANCEL}, sync_operation = 'delete', calendar_sync = 'synced', sync_generation = 2,
+             sync_attempts = 1 {}",
             at_hour(12)
         ),
     )
@@ -650,4 +656,148 @@ async fn erasure_purges_every_event_a_provider_may_hold() {
             "cancelled|candidate_erased|purge|pending|true",
         ]
     );
+}
+
+/// A transaction that holds the rows of `table` it locks, and its backend.
+async fn holding(world: &World, table: &str, id: Uuid) -> (Transaction<'static, Postgres>, i32) {
+    let mut tx = begin(world).await;
+    lock_row(&mut tx, table, id).await;
+    let pid = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    (tx, pid)
+}
+
+async fn lock_row(tx: &mut Transaction<'static, Postgres>, table: &str, id: Uuid) {
+    let sql = format!("SELECT id FROM {table} WHERE id = '{id}' FOR UPDATE");
+    sqlx::query(&sql).execute(&mut **tx).await.unwrap();
+}
+
+/// Two IDs, lower first. The tests store the higher one first, so an unordered statement
+/// locks it first.
+const LOW: Uuid = Uuid::from_u128(1);
+const HIGH: Uuid = Uuid::from_u128(2);
+
+/// Erasure locks a candidate's events by ascending ID (ADR 0023 A4), so a removal that clears
+/// `connection_id` in another order deadlocks with it.
+#[tokio::test]
+async fn a_removed_connection_locks_its_events_in_id_order() {
+    let world = world().await;
+    let interviewer = world.interviewers[0];
+    let connection = Uuid::new_v4();
+    run(
+        &world,
+        &format!(
+            "INSERT INTO calendar_connections (id, organization_id, user_id, provider,
+                 provider_account_id, refresh_token, granted_scopes, status, revision,
+                 token_version, created_at, updated_at)
+             VALUES ('{connection}', '{}', '{}', 'google', 'account-1', '\\x00', '{{}}',
+                 'active', 1, 1, now(), now())",
+            world.org.as_uuid(),
+            interviewer.as_uuid(),
+        ),
+    )
+    .await
+    .unwrap();
+    for (id, hour) in [(HIGH, 10), (LOW, 12)] {
+        let link = world.link(0).await;
+        let event = world
+            .event_sql(link, 0, 0, "account-1", hour)
+            .replace("gen_random_uuid()", &format!("'{id}'"));
+        run(&world, &event).await.unwrap();
+        run(&world, "UPDATE scheduling_links SET status = 'completed'")
+            .await
+            .unwrap();
+    }
+    run(
+        &world,
+        &format!("UPDATE scheduled_events SET connection_id = '{connection}'"),
+    )
+    .await
+    .unwrap();
+
+    let (mut holder, pid) = holding(&world, "scheduled_events", LOW).await;
+    let pool = world.pool.clone();
+    let org = world.org;
+    let mut removal = tokio::spawn(async move {
+        let providers = CalendarProviders::default();
+        let clock = ManualClock::new(Timestamp::now());
+        let context = connections::Context {
+            pool: &pool,
+            providers: &providers,
+            keys: None,
+            guard: Guard {
+                clock: &clock,
+                lock_timeout: Duration::from_secs(30),
+            },
+            trace_id: None,
+        };
+        let mut tx = testing::tenant_tx(&pool, org).await;
+        connections::remove(
+            &mut tx,
+            context,
+            interviewer,
+            Actor::User(interviewer),
+            CalendarDisconnectedBy::User,
+        )
+        .await
+        .map(drop)?;
+        tx.commit().await
+    });
+    testing::until_waiters_on_or_done(&world.pool, pid, 1, &mut removal).await;
+
+    lock_row(&mut holder, "scheduled_events", HIGH).await;
+    holder.commit().await.unwrap();
+
+    removal.await.unwrap().expect("removed");
+}
+
+/// The sweep never waits for a link another write holds, and takes it on its next run.
+#[tokio::test]
+async fn the_sweep_passes_over_a_held_link() {
+    for (ended, open_or_booked) in [("expired", "open"), ("completed", "booked")] {
+        let world = world().await;
+        for (id, application) in [(HIGH, 0), (LOW, 1)] {
+            run(&world, &world.link_sql(id, application)).await.unwrap();
+            if open_or_booked == "booked" {
+                let event = world.event_sql(
+                    id,
+                    application,
+                    application,
+                    "account",
+                    10 + 2 * application as u8,
+                );
+                run(&world, &event).await.unwrap();
+            }
+        }
+        run(
+            &world,
+            &format!(
+                "UPDATE scheduling_links
+                 SET status = '{open_or_booked}', expires_at = now() - interval '1 minute'"
+            ),
+        )
+        .await
+        .unwrap();
+        let status = async |id: Uuid| -> String {
+            let sql = format!("SELECT status FROM scheduling_links WHERE id = '{id}'");
+            testing::system_scalar(&world.pool, &sql)
+                .await
+                .expect("a status")
+        };
+
+        let (holder, _) = holding(&world, "scheduling_links", LOW).await;
+        sweep::sweep(&world.pool, None, Duration::from_secs(5))
+            .await
+            .expect("no wait");
+        assert_eq!(status(HIGH).await, ended);
+        assert_eq!(status(LOW).await, open_or_booked);
+        holder.commit().await.unwrap();
+
+        sweep::sweep(&world.pool, None, Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(status(LOW).await, ended);
+    }
 }

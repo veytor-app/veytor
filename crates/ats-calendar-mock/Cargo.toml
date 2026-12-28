@@ -22,7 +22,7 @@ required-features = ["bin"]
 axum = { workspace = true, features = ["form"] }
 base64 = "0.22"
 hex = "0.4"
-jiff = "0.1"
+jiff = { version = "0.1", features = ["serde"] }
 reqwest = { workspace = true }
 ring = "0.17"
 serde = { workspace = true }

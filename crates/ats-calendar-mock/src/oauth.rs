@@ -309,6 +309,11 @@ async fn revoke_token(
     Extracted(shared): Extracted<Arc<Shared>>,
     Form(form): Form<Parameters>,
 ) -> Response {
+    let held = shared.state().revocation_hold.take();
+    if let Some((reached, release)) = held {
+        let _ = reached.send(());
+        let _ = release.await;
+    }
     let mut state = shared.state();
     state.revocations += 1;
     if let Some(status) = state.fail_revocation.take() {

@@ -1,13 +1,12 @@
 //! Talent pool search contracts (talent-pool-search-and-rediscovery spec §§5.3, 6.3, 6.5,
-//! 7.2–7.5), published for clients before the handlers ship. The rediscovery operations are
-//! marked `x-contract-only` until their handlers ship.
+//! 7.2–7.5).
 
 use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
 use crate::error::ProblemDetails;
-use crate::pipeline_contract::{PipelineApplication, PipelineAutomationType};
+use crate::pipeline_contract::PipelineAutomationType;
 use crate::resume_matching_contract::DistanceUnit;
 use crate::routes::jobs::{RuleCategoryName, SalaryPeriodName, SeverityName};
 
@@ -369,14 +368,14 @@ pub struct JobRediscovery {
     pub items: Vec<RediscoverySuggestion>,
 }
 
-#[derive(Clone, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct AddPlanStage {
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
     pub name: String,
 }
 
-#[derive(Clone, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct AddPlanAutomation {
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
@@ -385,7 +384,7 @@ pub struct AddPlanAutomation {
 }
 
 /// What an add would do now. The add is bound to it by `plan_token`.
-#[derive(Clone, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct AddPlan {
     /// The first active stage.
     pub stage: AddPlanStage,
@@ -415,112 +414,23 @@ pub struct RediscoveryAddConflict<'a> {
     pub add_plan: Option<AddPlan>,
 }
 
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/rediscovery", tag = "talent-pool",
-    operation_id = "getJobRediscovery",
-    description = "Contract preview. The job's latest run and the suggestions of its current run that are still `suggested`, whose candidate has no application to the job, and whose two consents are the ones they were made under. Requires applications.read.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid")),
-    responses(
-        (status = 200, description = "The run and its listed suggestions.", body = JobRediscovery),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn get_job_rediscovery() {}
-
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add-plan", tag = "talent-pool",
-    operation_id = "getRediscoveryAddPlan",
-    description = "Contract preview. What adding the suggestion would do now. Requires applications.manage.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("suggestion_id" = String, Path, format = "uuid")),
-    responses(
-        (status = 200, description = "The plan.", body = AddPlan),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "not-found: also when a consent the suggestion was made under is no longer the active one.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "conflict (not `suggested`, or not of the job's current run), job-state-conflict, or pipeline-not-ready.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn get_rediscovery_add_plan() {}
-
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add", tag = "talent-pool",
-    operation_id = "addRediscoverySuggestion",
-    description = "Contract preview. Creates the application in the first active stage with source `talent_rediscovery`. Requires applications.manage.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("suggestion_id" = String, Path, format = "uuid")),
-    request_body = AddRediscoverySuggestion,
-    responses(
-        (status = 201, description = "Created.", body = PipelineApplication),
-        (status = 400, description = "Malformed request.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "add-plan-changed with the current add_plan, application-exists with the existing application_id, conflict, consent-required, job-state-conflict, or pipeline-not-ready.", body = RediscoveryAddConflict, content_type = "application/problem+json"),
-        (status = 410, description = "candidate-anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Invalid input.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn add_rediscovery_suggestion() {}
-
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/dismiss", tag = "talent-pool",
-    operation_id = "dismissRediscoverySuggestion",
-    description = "Contract preview. Dismisses a suggestion of the job's current run. Requires applications.manage.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("suggestion_id" = String, Path, format = "uuid")),
-    responses(
-        (status = 200, description = "The dismissed suggestion.", body = RediscoverySuggestion),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "not-found: also when a consent the suggestion was made under is no longer the active one.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "conflict: not `suggested`, or not of the job's current run.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn dismiss_rediscovery_suggestion() {}
-
 #[derive(OpenApi)]
-#[openapi(
-    paths(
-        get_job_rediscovery,
-        get_rediscovery_add_plan,
-        add_rediscovery_suggestion,
-        dismiss_rediscovery_suggestion,
-    ),
-    components(schemas(
-        StructuredSearchFilter,
-        TalentSearchResult,
-        MatchJustification,
-        NaturalSearchResult,
-        TalentRediscoveryRun,
-        RediscoverySuggestion,
-        JobPreferences,
-        CandidateContact,
-        TalentKeyLookupResult,
-    ))
-)]
+#[openapi(components(schemas(
+    StructuredSearchFilter,
+    TalentSearchResult,
+    MatchJustification,
+    NaturalSearchResult,
+    TalentRediscoveryRun,
+    RediscoverySuggestion,
+    JobPreferences,
+    CandidateContact,
+    TalentKeyLookupResult,
+)))]
 struct TalentPoolContract;
 
-/// Adds the unserved operations, marked `x-contract-only`, and the shared schemas.
+/// Adds the shared schemas, also those no operation returns by itself.
 pub(crate) fn add_to(document: &mut utoipa::openapi::OpenApi) {
-    let mut preview = TalentPoolContract::openapi();
-    for path in preview.paths.paths.values_mut() {
-        for operation in [&mut path.get, &mut path.post].into_iter().flatten() {
-            operation.extensions = Some(
-                [("x-contract-only", serde_json::Value::Bool(true))]
-                    .into_iter()
-                    .collect(),
-            );
-        }
-    }
-    document.merge(preview);
+    document.merge(TalentPoolContract::openapi());
 }
 
 impl From<ats_core::candidates::identity::KeyKind> for TalentKeyKind {

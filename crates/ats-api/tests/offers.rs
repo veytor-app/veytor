@@ -2,6 +2,8 @@
 //! §7.5 and §7.13 to §7.16). Races use two requests on two connections; no test waits on a clock.
 
 mod common;
+#[path = "../../ats-core/tests/email_support/mod.rs"]
+mod email_support;
 
 use std::future::Future;
 use std::pin::Pin;
@@ -40,6 +42,7 @@ use proptest::test_runner::{Config, TestRunner};
 use serde_json::{Value, json};
 
 use common::{AuthApp, TestResponse, call};
+use email_support::{Captured, Fixture, MockResend};
 
 struct Person {
     id: UserId,
@@ -2399,6 +2402,61 @@ async fn a_delivery_skips_what_must_not_go_and_retries_what_could() {
     assert_eq!(mail.deliver(&third).await, Outcome::Skipped);
     assert_eq!(world.email_state(&third).await, "skipped:offer_withdrawn");
     assert!(mail.sender.sent().is_empty());
+}
+
+/// Resend refuses a reused key with another payload (`409`), so a retry must post the bytes of
+/// the first attempt: otherwise a delivered offer can end `failed`.
+#[tokio::test]
+async fn a_retried_offer_email_posts_the_same_request() {
+    let world = World::new().await;
+    let applied = world.apply().await;
+    let approved = world.approved(&applied, 0).await;
+    let recruiter = &world.recruiter.token;
+    let sent = assert_status(&world.dispatch(recruiter, &approved, "send").await, 200);
+    let attempt = async |email: &str, status: u16| {
+        let mock = MockResend::start(Fixture {
+            status,
+            headers: Default::default(),
+            body: json!({}),
+        })
+        .await;
+        let outcome = world
+            .deliver_with(Arc::new(email_support::sender(&mock)), email)
+            .await;
+        (outcome, mock.requests().remove(0))
+    };
+
+    let first = world.email(&sent, "offer_sent").await;
+    let (outcome, lost) = attempt(&first, 500).await;
+    assert_eq!(outcome, Outcome::Retry);
+    let (outcome, retried) = attempt(&first, 200).await;
+    assert_eq!(outcome, Outcome::Sent);
+    assert_eq!(lost.body, retried.body);
+    assert_eq!(
+        lost.header("idempotency-key"),
+        retried.header("idempotency-key")
+    );
+    let header = |request: &Captured| {
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        text(&body["headers"]["Message-ID"])
+    };
+    let stored = world
+        .scalar(&format!(
+            "SELECT message_id FROM offer_emails WHERE id = '{first}'"
+        ))
+        .await
+        .expect("a message id");
+    assert_eq!(header(&retried), format!("<{stored}>"));
+
+    // A resend is another message.
+    assert_status(&world.dispatch(recruiter, &approved, "resend").await, 200);
+    let second = world.email(&sent, "offer_sent").await;
+    let (_, resent) = attempt(&second, 200).await;
+    assert_ne!(
+        resent.header("idempotency-key"),
+        retried.header("idempotency-key")
+    );
+    assert_ne!(header(&resent), header(&retried));
 }
 
 /// Spec §7.8: an approver is emailed only while they hold the unit's offer now.

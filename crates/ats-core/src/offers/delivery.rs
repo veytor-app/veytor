@@ -137,7 +137,6 @@ struct Claimed {
     kind: EmailKind,
     attempts: i32,
     message: OutboundEmail,
-    message_id: String,
     /// The monotonic time just before the claim statement, and what the claim had left then.
     claimed_at: Instant,
     budget: Duration,
@@ -195,7 +194,7 @@ pub async fn deliver(
         .bind(id.as_uuid())
         .bind(claimed.token)
         .bind(status)
-        .bind(sent.is_ok().then_some(claimed.message_id.as_str()))
+        .bind(sent.as_ref().ok().map(|sent| sent.message_id.as_str()))
         .execute(tx.conn())
         .await?;
     tx.commit().await?;
@@ -349,8 +348,6 @@ async fn claim(
         return fail(tx, id).await;
     }
 
-    let message_id =
-        crate::portal::new_message_id(&crate::portal::message_domain(&settings.public_origin));
     let about = About {
         unit,
         offer: &offer,
@@ -364,9 +361,8 @@ async fn claim(
         None => Mailbox::new(to.address.as_str()),
     };
     let key = IdempotencyKey::new(&format!("offer_email.{}", id.as_uuid()));
-    let message = mailbox.and_then(|mailbox| {
-        OutboundEmail::new(vec![mailbox], subject_line, body, key?)?.with_message_id(&message_id)
-    });
+    let message =
+        mailbox.and_then(|mailbox| OutboundEmail::new(vec![mailbox], subject_line, body, key?));
     // An address or header the sender would refuse never becomes sendable.
     let Ok(message) = message else {
         return fail(tx, id).await;
@@ -389,7 +385,6 @@ async fn claim(
         kind,
         attempts: row.attempts + 1,
         message,
-        message_id,
         claimed_at,
         budget: Duration::from_secs_f64(remaining.max(0.0)),
     })))

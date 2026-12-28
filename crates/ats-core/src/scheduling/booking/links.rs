@@ -15,6 +15,9 @@ use super::{
     InvitationDelivery, ReminderChannel, ReminderOffset, ReminderOutcome, ReminderRecipient,
     ReminderStatus, ScheduledEventCancelReason, ScheduledEventStatus, SchedulingLinkStatus,
 };
+use std::collections::BTreeMap;
+
+use super::change::{Queues, can_cancel, end_by_team};
 use crate::country_packs::{FieldKind, NoticeLocale, Severity};
 use crate::db::DbError;
 use crate::ids::{
@@ -293,14 +296,20 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
 /// Ends the links of one application whose lifetime is over, as the sweep would, so a write never
 /// acts on one the sweep has not reached.
 const SETTLE: &str = "\
+WITH due AS (
+    SELECT l.id FROM scheduling_links l
+    WHERE /*tenant*/l.organization_id = $1 AND l.business_unit_id = $2 AND l.application_id = $3
+      AND ((l.status = 'open' AND l.expires_at <= now())
+           OR (l.status = 'booked' AND EXISTS (
+                   SELECT 1 FROM scheduled_events e
+                   WHERE e.organization_id = l.organization_id AND e.link_id = l.id
+                     AND e.status = 'confirmed' AND e.ends_at + INTERVAL '24 hours' < now())))
+    ORDER BY l.id FOR UPDATE
+)
 UPDATE scheduling_links l
 SET status = CASE l.status WHEN 'open' THEN 'expired' ELSE 'completed' END, updated_at = now()
-WHERE /*tenant*/l.organization_id = $1 AND l.business_unit_id = $2 AND l.application_id = $3
-  AND ((l.status = 'open' AND l.expires_at <= now())
-       OR (l.status = 'booked' AND EXISTS (
-               SELECT 1 FROM scheduled_events e
-               WHERE e.organization_id = l.organization_id AND e.link_id = l.id
-                 AND e.status = 'confirmed' AND e.ends_at + INTERVAL '24 hours' < now())))";
+FROM due
+WHERE /*tenant*/l.organization_id = $1 AND l.id = due.id";
 
 const LOCK_LINK: &str = "\
 SELECT status FROM scheduling_links
@@ -366,8 +375,10 @@ SET link_version = link_version + 1,
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
   AND invitation_channel = ANY($4) AND status IN ('open', 'booked')";
 
-const EVENTS_OF_APPLICATION: &str = "\
-SELECT e.id, e.link_id, e.application_id, e.candidate_id, c.full_name AS candidate_name,
+macro_rules! select_events {
+    ($filter:literal) => {
+        concat!(
+            "SELECT e.business_unit_id, e.id, e.link_id, e.application_id, e.candidate_id, c.full_name AS candidate_name,
     e.job_id, j.title AS job_title, l.title,
     (extract(epoch FROM e.starts_at) * 1000000)::bigint AS starts_at,
     (extract(epoch FROM e.ends_at) * 1000000)::bigint AS ends_at,
@@ -383,13 +394,31 @@ JOIN candidates c ON c.organization_id = e.organization_id AND c.id = e.candidat
 JOIN jobs j ON j.organization_id = e.organization_id AND j.id = e.job_id
 JOIN users u ON u.organization_id = e.organization_id AND u.id = e.interviewer_user_id
 LEFT JOIN interviewer_pools p ON p.organization_id = e.organization_id AND p.id = e.pool_id
-WHERE /*tenant*/e.organization_id = $1 AND e.business_unit_id = $2 AND e.application_id = $3
-ORDER BY e.starts_at DESC, e.id DESC";
+WHERE /*tenant*/e.organization_id = $1 AND ",
+            $filter
+        )
+    };
+}
+
+const EVENTS_OF_APPLICATION: &str = select_events!(
+    "e.business_unit_id = $2 AND e.application_id = $3
+ORDER BY e.starts_at DESC, e.id DESC"
+);
+
+/// One user's confirmed interviews in every unit, soonest first.
+const EVENTS_OF_INTERVIEWER: &str = select_events!(
+    "e.interviewer_user_id = $2 AND e.status = 'confirmed'
+  AND ($3::bigint IS NULL OR e.starts_at >= to_timestamp($3::float8 / 1000000))
+  AND ($4::bigint IS NULL OR e.starts_at < to_timestamp($4::float8 / 1000000))
+ORDER BY e.starts_at, e.id"
+);
+
+const EVENT: &str = select_events!("e.business_unit_id = $2 AND e.id = $3");
 
 const REMINDERS: &str = "\
 SELECT event_id, recipient, offset_kind, channel, status, outcome_code
 FROM scheduled_event_reminders
-WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND event_id = ANY($3)
+WHERE /*tenant*/organization_id = $1 AND event_id = ANY($2)
 ORDER BY due_at, id";
 
 fn stored<T>(row: &PgRow, column: &str, parse: fn(&str) -> Option<T>) -> Result<T, DbError> {
@@ -517,10 +546,77 @@ pub async fn events(
         .iter()
         .map(event_record)
         .collect::<Result<Vec<_>, _>>()?;
+    add_reminders(tx, &mut events).await?;
+    Ok(events)
+}
+
+/// One interview of the unit.
+pub async fn event(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: ScheduledEventId,
+) -> Result<EventRecord, LinkError> {
+    let organization_id = tx.organization_id();
+    let row = sqlx::query(&tenant_sql(EVENT))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(id.as_uuid())
+        .fetch_optional(tx.conn())
+        .await?
+        .ok_or(LinkError::NotFound)?;
+    let mut events = [event_record(&row)?];
+    add_reminders(tx, &mut events).await?;
+    let [event] = events;
+    Ok(event)
+}
+
+/// The user's own confirmed interviews that start in `[from, to)`, soonest first, each only of
+/// a unit where the user can interview now: an interview outlives the access it was booked with.
+pub async fn of_interviewer(
+    tx: &mut TenantTx,
+    user: UserId,
+    from: Option<Timestamp>,
+    to: Option<Timestamp>,
+) -> Result<Vec<(BusinessUnitId, EventRecord)>, LinkError> {
+    let organization_id = tx.organization_id();
+    let rows = sqlx::query(&tenant_sql(EVENTS_OF_INTERVIEWER))
+        .bind(organization_id.as_uuid())
+        .bind(user.as_uuid())
+        .bind(from.map(micros))
+        .bind(to.map(micros))
+        .fetch_all(tx.conn())
+        .await?;
+    let mut access: BTreeMap<Uuid, bool> = BTreeMap::new();
+    let mut units = Vec::new();
+    let mut events = Vec::new();
+    for row in &rows {
+        let unit: Uuid = row.try_get("business_unit_id")?;
+        let allowed = match access.get(&unit) {
+            Some(allowed) => *allowed,
+            None => {
+                let id = BusinessUnitId::from_uuid(unit);
+                let allowed = repo::scheduling::interviewers(tx, id, &[user])
+                    .await?
+                    .iter()
+                    .any(|interviewer| interviewer.has_access);
+                access.insert(unit, allowed);
+                allowed
+            }
+        };
+        if allowed {
+            units.push(BusinessUnitId::from_uuid(unit));
+            events.push(event_record(row)?);
+        }
+    }
+    add_reminders(tx, &mut events).await?;
+    Ok(units.into_iter().zip(events).collect())
+}
+
+async fn add_reminders(tx: &mut TenantTx, events: &mut [EventRecord]) -> Result<(), LinkError> {
+    let organization_id = tx.organization_id();
     let ids: Vec<Uuid> = events.iter().map(|event| event.id.as_uuid()).collect();
     let reminders = sqlx::query(&tenant_sql(REMINDERS))
         .bind(organization_id.as_uuid())
-        .bind(unit.as_uuid())
         .bind(ids)
         .fetch_all(tx.conn())
         .await?;
@@ -537,7 +633,7 @@ pub async fn events(
             event.reminders.push(reminder);
         }
     }
-    Ok(events)
+    Ok(())
 }
 
 fn event_record(row: &PgRow) -> Result<EventRecord, DbError> {
@@ -900,17 +996,23 @@ pub async fn share(
     Ok(link)
 }
 
-/// Ends an `open` or `booked` link. No confirmed interview exists before booking is served;
-/// cancelling a link's interview with it arrives with booking.
+/// Ends an `open` or `booked` link and cancels its interview, which must not have started.
 pub async fn cancel(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     id: SchedulingLinkId,
     writer: &Writer,
+    queues: Queues<'_>,
 ) -> Result<LinkRecord, LinkError> {
     let (candidate, status) = lock(tx, unit, id).await?;
     if !is_live(status) {
         return Err(LinkError::Closed);
+    }
+    if let Some(event) = repo::booking::confirmed_event_of_link(tx, unit, id).await? {
+        if !can_cancel(&event, writer.now) {
+            return Err(LinkError::Closed);
+        }
+        end_by_team(tx, queues, unit, &candidate, event.id, writer).await?;
     }
     let organization_id = tx.organization_id();
     sqlx::query(&tenant_sql(CANCEL))

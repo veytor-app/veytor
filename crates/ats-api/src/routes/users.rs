@@ -665,9 +665,6 @@ async fn deactivate(
     .await;
     let (user, sessions_ended, updated, calendar) =
         end_guarded(tx, outcome, state.lock_timeout).await?;
-    // A provider error is logged and never undoes the deactivation.
-    let calendar_context = calendar_connection::context(state, state.secrets.as_deref(), None);
-    connections::revoke(calendar_context, ctx.tenant_scope(), calendar).await;
     let actor = actor_fields(standing.actor);
     tracing::info!(
         event = "team.user.deactivated",
@@ -680,6 +677,10 @@ async fn deactivate(
         trace_id,
         "security event"
     );
+    // After the event: a client may leave during the provider call. A provider error is logged
+    // and never undoes the deactivation.
+    let calendar_context = calendar_connection::context(state, state.secrets.as_deref(), None);
+    connections::revoke(calendar_context, ctx.tenant_scope(), calendar).await;
     Ok(Json(updated))
 }
 

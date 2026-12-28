@@ -10,6 +10,7 @@ use ats_core::auth::api_keys::Guard;
 use ats_core::auth::sessions::{self, SessionToken};
 use ats_core::auth::{OrgRole, SessionSettings};
 use ats_core::db::DbError;
+use ats_core::ids::BusinessUnitId;
 use ats_core::ids::{OrganizationId, UserId};
 use ats_core::privacy::audit::{Actor, CalendarDisconnectedBy};
 use ats_core::repo;
@@ -20,6 +21,8 @@ use ats_core::scheduling::connections::{self, CalendarProviders, ConnectError, C
 use ats_core::scheduling::lock::lock_interviewers;
 use ats_core::secrets::{SecretContext, SecretKeys};
 use ats_core::tenancy::{TenantScope, TenantTx};
+use ats_core::testing::insert_candidate;
+use ats_core::testing::pipeline::insert_application;
 use ats_core::testing::{backend_pid, insert_user, until_waiters_on};
 use axum::Router;
 use axum::body::Body;
@@ -665,6 +668,96 @@ async fn a_reconnect_keeps_the_row_only_for_the_same_account() {
     assert!(audit.contains(&"scheduling.calendar_disconnected reconnect".to_owned()));
 }
 
+#[tokio::test]
+async fn a_reconnect_queues_the_events_that_waited_for_the_account_again() {
+    let f = fixture().await;
+    assert_eq!(connect(&f.router, &f.session, "google").await, "connected");
+    let account = system_rows(
+        &f.app,
+        "SELECT provider_account_id FROM calendar_connections",
+    )
+    .await
+    .remove(0);
+    let unit = system_rows(&f.app, "SELECT id::text FROM business_units LIMIT 1")
+        .await
+        .remove(0);
+    let unit = BusinessUnitId::from_uuid(unit.parse().expect("unit"));
+    let now = jiff::Timestamp::now();
+    let candidate = insert_candidate(
+        &f.app.pool,
+        f.organization,
+        unit,
+        f.owner,
+        "Ada",
+        "ada@example.test",
+        now,
+    )
+    .await;
+    let application =
+        insert_application(&f.app.pool, f.organization, unit, candidate, f.owner, now).await;
+    let link = uuid::Uuid::new_v4();
+    system_execute(
+        &f.app,
+        &format!(
+            "INSERT INTO scheduling_links
+                (id, organization_id, business_unit_id, job_id, application_id, candidate_id,
+                 stage_id, interviewer_user_id, title, duration_minutes, status, expires_at,
+                 invitation_channel, invitation_delivery, created_by, created_at, updated_at)
+             VALUES ('{link}', '{org}', '{unit}', '{job}', '{application}', '{candidate}',
+                     '{stage}', '{owner}', 'Interview', 60, 'booked', '2100-01-01T00:00:00Z',
+                     'email', 'sent', '{{}}', now(), now())",
+            org = f.organization.as_uuid(),
+            unit = unit.as_uuid(),
+            job = application.job_id,
+            application = application.application_id,
+            stage = application.interview_stage_id,
+            candidate = candidate.as_uuid(),
+            owner = f.owner.as_uuid(),
+        ),
+    )
+    .await;
+    system_execute(
+        &f.app,
+        &format!(
+            "INSERT INTO scheduled_events
+                (id, organization_id, business_unit_id, job_id, application_id, link_id,
+                 candidate_id, interviewer_user_id, provider, provider_account_id, starts_at,
+                 ends_at, blocked_range, interviewer_time_zone, candidate_time_zone, status,
+                 calendar_sync, calendar_sync_reason, sync_operation, reminder_channel,
+                 confirmation_delivery, booked_at)
+             VALUES (gen_random_uuid(), '{org}', '{unit}', '{job}', '{application}', '{link}',
+                     '{candidate}', '{owner}', 'google', '{account}', '2027-03-02T10:00Z',
+                     '2027-03-02T11:00Z', '[2027-03-02T10:00Z,2027-03-02T11:00Z)', 'Etc/UTC',
+                     'Etc/UTC', 'confirmed', 'failed', 'no_credential', 'create', 'email',
+                     'pending', now())",
+            org = f.organization.as_uuid(),
+            unit = unit.as_uuid(),
+            job = application.job_id,
+            application = application.application_id,
+            candidate = candidate.as_uuid(),
+            owner = f.owner.as_uuid(),
+        ),
+    )
+    .await;
+
+    f.needs_reconnect().await;
+    assert_eq!(connect(&f.router, &f.session, "google").await, "connected");
+
+    let state = system_rows(
+        &f.app,
+        "SELECT concat_ws(' ', calendar_sync, sync_generation::text) FROM scheduled_events",
+    )
+    .await;
+    assert_eq!(state, ["pending 2"]);
+    let queued = system_rows(
+        &f.app,
+        "SELECT count(*)::text FROM underway.task
+         WHERE task_queue_name = 'scheduling.calendar_sync'",
+    )
+    .await;
+    assert_eq!(queued, ["1"]);
+}
+
 /// What a later slice does around a provider call: reads the credential, calls, records.
 struct Caller {
     scope: TenantScope,
@@ -1303,7 +1396,8 @@ async fn the_preview_needs_scheduling_read_in_the_pools_own_organization() {
     .await;
     let plain = session_for(&app.pool, panel.f.organization, plain).await;
     let refused = call(&panel.f.router, "GET", &url, &plain, None).await;
-    assert_ne!(refused.status, StatusCode::OK, "{}", refused.text);
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.text);
+    assert_eq!(refused.json()["type"], "urn:talvoro:problem:forbidden");
 
     let (other, _) = ats_core::testing::create_organization(&app.pool, "globex").await;
     let outsider = insert_user(&app.pool, other, "o@globex.test", OrgRole::Owner, None).await;
@@ -1518,6 +1612,27 @@ async fn a_deactivation_removes_the_connection_and_revokes_its_token() {
         assert_eq!(back.status, StatusCode::OK, "{}", back.text);
         assert_eq!(connections_stored(&f.app).await, 0);
     }
+}
+
+/// The revocation calls a provider, and a client may leave while it does.
+#[tokio::test]
+async fn a_deactivation_is_logged_even_when_the_client_leaves_during_the_revocation() {
+    let logs = common::CapturedLogs::default();
+    let _guard = logs.install();
+    let f = fixture().await;
+    let member = member_reconnecting(&f).await;
+    let mut hold = f.mock.hold_next_revocation();
+    let uri = deactivation_of(member);
+
+    tokio::select! {
+        done = call(&f.router, "POST", &uri, &f.session, None) => {
+            panic!("answered before the revocation: {}", done.text)
+        }
+        () = hold.reached() => {}
+    }
+
+    assert!(logs.contents().contains("team.user.deactivated"));
+    hold.release();
 }
 
 #[tokio::test]

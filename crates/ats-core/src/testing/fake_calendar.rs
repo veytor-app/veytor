@@ -88,6 +88,7 @@ struct State {
     calls: Vec<RecordedCall>,
     failures: VecDeque<CalendarError>,
     gates: Vec<Gate>,
+    lost_answers: Vec<Method>,
     rotate: bool,
     withhold_join_url: bool,
     next_token: u64,
@@ -186,6 +187,12 @@ impl FakeCalendarProvider {
             .extend(std::iter::repeat_n(error, count));
     }
 
+    /// The next call of `method` takes effect, and its answer is lost: the caller gets
+    /// [`CalendarError::Retryable`], as after a time out.
+    pub fn lose_next_answer(&self, method: Method) {
+        self.state().lost_answers.push(method);
+    }
+
     /// Holds the next call of `method`.
     pub fn hold_next(&self, method: Method) -> Hold {
         let (reached_sender, reached) = oneshot::channel();
@@ -269,7 +276,12 @@ impl FakeCalendarProvider {
             account.refresh_token = format!("fake-refresh-{id}-{next_token}");
             credential.rotate(Secret::new(account.refresh_token.clone()));
         }
-        Ok(answer(account, *withhold_join_url))
+        let answer = answer(account, *withhold_join_url);
+        if let Some(lost) = state.lost_answers.iter().position(|lost| *lost == method) {
+            state.lost_answers.remove(lost);
+            return Err(CalendarError::Retryable);
+        }
+        Ok(answer)
     }
 }
 

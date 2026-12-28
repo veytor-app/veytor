@@ -28,6 +28,7 @@ import { Route as AuthSignInRouteImport } from './routes/auth/sign-in'
 import { Route as CareersOrganizationSlugRouteImport } from './routes/careers/$organizationSlug'
 import { Route as OfferOpenRouteImport } from './routes/offer/open'
 import { Route as PrivacyOrganizationSlugRouteImport } from './routes/privacy/$organizationSlug'
+import { Route as ScheduleOpenRouteImport } from './routes/schedule/open'
 import { Route as ScreeningOpenRouteImport } from './routes/screening/open'
 import { Route as AppBusinessUnitsBusinessUnitIdRouteImport } from './routes/_app/business-units/$businessUnitId'
 import { Route as AppCandidatesIndexRouteImport } from './routes/_app/candidates/index'
@@ -54,6 +55,7 @@ import { Route as PrivacyOrganizationSlugConfirmRouteImport } from './routes/pri
 import { Route as PrivacyOrganizationSlugEraseRouteImport } from './routes/privacy/$organizationSlug/erase'
 import { Route as PrivacyOrganizationSlugOpenRouteImport } from './routes/privacy/$organizationSlug/open'
 import { Route as PrivacyOrganizationSlugRecoverRouteImport } from './routes/privacy/$organizationSlug/recover'
+import { Route as AppCandidatesImportIndexRouteImport } from './routes/_app/candidates/import/index'
 import { Route as AppCandidatesImportImportIdRouteImport } from './routes/_app/candidates/import/$importId'
 import { Route as AppCandidatesImportNewRouteImport } from './routes/_app/candidates/import/new'
 import { Route as AppJobsJobIdMatchesRouteImport } from './routes/_app/jobs/$jobId_.matches'
@@ -157,6 +159,11 @@ const OfferOpenRoute = OfferOpenRouteImport.update({
 const PrivacyOrganizationSlugRoute = PrivacyOrganizationSlugRouteImport.update({
   id: '/privacy/$organizationSlug',
   path: '/privacy/$organizationSlug',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ScheduleOpenRoute = ScheduleOpenRouteImport.update({
+  id: '/schedule/open',
+  path: '/schedule/open',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ScreeningOpenRoute = ScreeningOpenRouteImport.update({
@@ -301,6 +308,12 @@ const PrivacyOrganizationSlugRecoverRoute =
     path: '/recover',
     getParentRoute: () => PrivacyOrganizationSlugRoute,
   } as any)
+const AppCandidatesImportIndexRoute =
+  AppCandidatesImportIndexRouteImport.update({
+    id: '/candidates/import/',
+    path: '/candidates/import/',
+    getParentRoute: () => AppRoute,
+  } as any)
 const AppCandidatesImportImportIdRoute =
   AppCandidatesImportImportIdRouteImport.update({
     id: '/candidates/import/$importId',
@@ -377,6 +390,7 @@ export interface FileRoutesByFullPath {
   '/careers/$organizationSlug': typeof CareersOrganizationSlugRouteWithChildren
   '/offer/open': typeof OfferOpenRoute
   '/privacy/$organizationSlug': typeof PrivacyOrganizationSlugRouteWithChildren
+  '/schedule/open': typeof ScheduleOpenRoute
   '/screening/open': typeof ScreeningOpenRoute
   '/auth/': typeof AuthIndexRoute
   '/business-units/$businessUnitId': typeof AppBusinessUnitsBusinessUnitIdRoute
@@ -412,6 +426,7 @@ export interface FileRoutesByFullPath {
   '/privacy/$organizationSlug/receipts/$consentId': typeof PrivacyOrganizationSlugReceiptsConsentIdRoute
   '/privacy/$organizationSlug/requests/$requestId': typeof PrivacyOrganizationSlugRequestsRequestIdRoute
   '/privacy/$organizationSlug/requests/new': typeof PrivacyOrganizationSlugRequestsNewRoute
+  '/candidates/import/': typeof AppCandidatesImportIndexRoute
   '/jobs/$jobId/pipeline/settings': typeof AppJobsJobIdPipelineSettingsRoute
   '/careers/$organizationSlug/jobs/$jobId/apply': typeof CareersOrganizationSlugJobsJobIdApplyRoute
 }
@@ -428,6 +443,7 @@ export interface FileRoutesByTo {
   '/auth/reset-password': typeof AuthResetPasswordRoute
   '/auth/sign-in': typeof AuthSignInRoute
   '/offer/open': typeof OfferOpenRoute
+  '/schedule/open': typeof ScheduleOpenRoute
   '/screening/open': typeof ScreeningOpenRoute
   '/': typeof AppIndexRoute
   '/auth': typeof AuthIndexRoute
@@ -464,6 +480,7 @@ export interface FileRoutesByTo {
   '/privacy/$organizationSlug/receipts/$consentId': typeof PrivacyOrganizationSlugReceiptsConsentIdRoute
   '/privacy/$organizationSlug/requests/$requestId': typeof PrivacyOrganizationSlugRequestsRequestIdRoute
   '/privacy/$organizationSlug/requests/new': typeof PrivacyOrganizationSlugRequestsNewRoute
+  '/candidates/import': typeof AppCandidatesImportIndexRoute
   '/jobs/$jobId/pipeline/settings': typeof AppJobsJobIdPipelineSettingsRoute
   '/careers/$organizationSlug/jobs/$jobId/apply': typeof CareersOrganizationSlugJobsJobIdApplyRoute
 }
@@ -486,6 +503,7 @@ export interface FileRoutesById {
   '/careers/$organizationSlug': typeof CareersOrganizationSlugRouteWithChildren
   '/offer/open': typeof OfferOpenRoute
   '/privacy/$organizationSlug': typeof PrivacyOrganizationSlugRouteWithChildren
+  '/schedule/open': typeof ScheduleOpenRoute
   '/screening/open': typeof ScreeningOpenRoute
   '/_app/': typeof AppIndexRoute
   '/auth/': typeof AuthIndexRoute
@@ -522,6 +540,7 @@ export interface FileRoutesById {
   '/privacy/$organizationSlug/receipts/$consentId': typeof PrivacyOrganizationSlugReceiptsConsentIdRoute
   '/privacy/$organizationSlug/requests/$requestId': typeof PrivacyOrganizationSlugRequestsRequestIdRoute
   '/privacy/$organizationSlug/requests/new': typeof PrivacyOrganizationSlugRequestsNewRoute
+  '/_app/candidates/import/': typeof AppCandidatesImportIndexRoute
   '/_app/jobs/$jobId_/pipeline_/settings': typeof AppJobsJobIdPipelineSettingsRoute
   '/careers/$organizationSlug/jobs/$jobId_/apply': typeof CareersOrganizationSlugJobsJobIdApplyRoute
 }
@@ -545,6 +564,7 @@ export interface FileRouteTypes {
     | '/careers/$organizationSlug'
     | '/offer/open'
     | '/privacy/$organizationSlug'
+    | '/schedule/open'
     | '/screening/open'
     | '/auth/'
     | '/business-units/$businessUnitId'
@@ -580,6 +600,7 @@ export interface FileRouteTypes {
     | '/privacy/$organizationSlug/receipts/$consentId'
     | '/privacy/$organizationSlug/requests/$requestId'
     | '/privacy/$organizationSlug/requests/new'
+    | '/candidates/import/'
     | '/jobs/$jobId/pipeline/settings'
     | '/careers/$organizationSlug/jobs/$jobId/apply'
   fileRoutesByTo: FileRoutesByTo
@@ -596,6 +617,7 @@ export interface FileRouteTypes {
     | '/auth/reset-password'
     | '/auth/sign-in'
     | '/offer/open'
+    | '/schedule/open'
     | '/screening/open'
     | '/'
     | '/auth'
@@ -632,6 +654,7 @@ export interface FileRouteTypes {
     | '/privacy/$organizationSlug/receipts/$consentId'
     | '/privacy/$organizationSlug/requests/$requestId'
     | '/privacy/$organizationSlug/requests/new'
+    | '/candidates/import'
     | '/jobs/$jobId/pipeline/settings'
     | '/careers/$organizationSlug/jobs/$jobId/apply'
   id:
@@ -653,6 +676,7 @@ export interface FileRouteTypes {
     | '/careers/$organizationSlug'
     | '/offer/open'
     | '/privacy/$organizationSlug'
+    | '/schedule/open'
     | '/screening/open'
     | '/_app/'
     | '/auth/'
@@ -689,6 +713,7 @@ export interface FileRouteTypes {
     | '/privacy/$organizationSlug/receipts/$consentId'
     | '/privacy/$organizationSlug/requests/$requestId'
     | '/privacy/$organizationSlug/requests/new'
+    | '/_app/candidates/import/'
     | '/_app/jobs/$jobId_/pipeline_/settings'
     | '/careers/$organizationSlug/jobs/$jobId_/apply'
   fileRoutesById: FileRoutesById
@@ -699,6 +724,7 @@ export interface RootRouteChildren {
   CareersOrganizationSlugRoute: typeof CareersOrganizationSlugRouteWithChildren
   OfferOpenRoute: typeof OfferOpenRoute
   PrivacyOrganizationSlugRoute: typeof PrivacyOrganizationSlugRouteWithChildren
+  ScheduleOpenRoute: typeof ScheduleOpenRoute
   ScreeningOpenRoute: typeof ScreeningOpenRoute
 }
 
@@ -835,6 +861,13 @@ declare module '@tanstack/react-router' {
       path: '/privacy/$organizationSlug'
       fullPath: '/privacy/$organizationSlug'
       preLoaderRoute: typeof PrivacyOrganizationSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/schedule/open': {
+      id: '/schedule/open'
+      path: '/schedule/open'
+      fullPath: '/schedule/open'
+      preLoaderRoute: typeof ScheduleOpenRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/screening/open': {
@@ -1019,6 +1052,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PrivacyOrganizationSlugRecoverRouteImport
       parentRoute: typeof PrivacyOrganizationSlugRoute
     }
+    '/_app/candidates/import/': {
+      id: '/_app/candidates/import/'
+      path: '/candidates/import'
+      fullPath: '/candidates/import/'
+      preLoaderRoute: typeof AppCandidatesImportIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/candidates/import/$importId': {
       id: '/_app/candidates/import/$importId'
       path: '/candidates/import/$importId'
@@ -1146,6 +1186,7 @@ interface AppRouteChildren {
   AppCandidatesImportNewRoute: typeof AppCandidatesImportNewRoute
   AppJobsJobIdMatchesRoute: typeof AppJobsJobIdMatchesRoute
   AppJobsJobIdPipelineRoute: typeof AppJobsJobIdPipelineRoute
+  AppCandidatesImportIndexRoute: typeof AppCandidatesImportIndexRoute
   AppJobsJobIdPipelineSettingsRoute: typeof AppJobsJobIdPipelineSettingsRoute
 }
 
@@ -1168,6 +1209,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppCandidatesImportNewRoute: AppCandidatesImportNewRoute,
   AppJobsJobIdMatchesRoute: AppJobsJobIdMatchesRoute,
   AppJobsJobIdPipelineRoute: AppJobsJobIdPipelineRoute,
+  AppCandidatesImportIndexRoute: AppCandidatesImportIndexRoute,
   AppJobsJobIdPipelineSettingsRoute: AppJobsJobIdPipelineSettingsRoute,
 }
 
@@ -1251,6 +1293,7 @@ const rootRouteChildren: RootRouteChildren = {
   CareersOrganizationSlugRoute: CareersOrganizationSlugRouteWithChildren,
   OfferOpenRoute: OfferOpenRoute,
   PrivacyOrganizationSlugRoute: PrivacyOrganizationSlugRouteWithChildren,
+  ScheduleOpenRoute: ScheduleOpenRoute,
   ScreeningOpenRoute: ScreeningOpenRoute,
 }
 export const routeTree = rootRouteImport

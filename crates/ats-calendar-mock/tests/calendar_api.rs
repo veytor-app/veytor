@@ -137,7 +137,8 @@ async fn busy_blocks_added_through_the_inspector_are_read_back_through_each_adap
         &[],
         json!({ "schedules": [EMAIL],
                 "startTime": { "dateTime": "2026-03-02T00:00:00", "timeZone": "UTC" },
-                "endTime": { "dateTime": "2026-03-03T00:00:00", "timeZone": "UTC" } }),
+                "endTime": { "dateTime": "2026-03-03T00:00:00", "timeZone": "UTC" },
+                "availabilityViewInterval": 5 }),
     );
     schedule.prefer = Some("outlook.timezone=\"UTC\"".to_owned());
     assert_eq!(
@@ -362,9 +363,35 @@ async fn a_rotated_refresh_token_is_handed_back_and_the_next_call_uses_it() {
     let rotated = credential.take_rotated_token().expect("rotated");
     assert!(credential.take_rotated_token().is_none());
 
-    let next = Credential::new(credential.connection_id, 2, rotated);
+    // The rotated token is stored under a new version: the access token it came with still
+    // serves it, so nothing is refreshed again.
+    let next = Credential::new(credential.connection_id, 2, rotated.clone());
     assert_eq!(microsoft.free_busy(&next, day()).await, Ok(Vec::new()));
+    assert!(next.take_rotated_token().is_none());
+
+    // And it is the token the provider now takes.
+    let restarted = client(&mock, Provider::Microsoft);
+    let next = Credential::new(credential.connection_id, 2, rotated);
+    assert_eq!(restarted.free_busy(&next, day()).await, Ok(Vec::new()));
     assert!(next.take_rotated_token().is_some());
+}
+
+#[tokio::test]
+async fn a_duplicate_transaction_id_finds_the_event_of_the_earlier_create() {
+    let mock = CalendarMock::start().await.expect("mock");
+    let (microsoft, credential) = connected(&mock, Provider::Microsoft).await;
+    // The lookup before the create does not see the event yet; the create is refused.
+    mock.answer_next_calendar_request(EMAIL, 200, json!({ "value": [] }));
+    let duplicate = json!({ "error": { "code": "ErrorDuplicateTransactionId" } });
+    mock.answer_next_calendar_request(EMAIL, 400, duplicate);
+    mock.answer_next_calendar_request(EMAIL, 200, json!({ "value": [{ "id": "earlier" }] }));
+
+    let created = microsoft
+        .create_event(&credential, &event(0xd1))
+        .await
+        .expect("the earlier event");
+
+    assert_eq!(created.id, ProviderEventId("earlier".to_owned()));
 }
 
 #[tokio::test]

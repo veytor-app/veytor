@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 
 pub mod held;
+pub mod imports;
 pub mod mcp;
 pub mod portal;
 pub mod roles;
@@ -332,6 +333,24 @@ impl AuthApp {
         state.geocoder = Arc::new(ats_core::geo::FixturePostalGeocoder);
         state.screening_hash_key = Some(ats_core::testing::screening_hash_key());
         self.router = ats_api::app::router(state, LayerConfig::default());
+    }
+
+    /// Replaces the router with one that has the secret keys and whatever `configure` adds for
+    /// interview scheduling.
+    pub fn configure_scheduling(&mut self, configure: impl FnOnce(AppState) -> AppState) {
+        let mut state = AppState::new(self.pool.clone(), ats_core::testing::digest_keys())
+            .with_clock(self.clock.clone())
+            .with_passwords(self.passwords.clone())
+            .with_auth(AuthConfig {
+                public_origin: Some(ORIGIN.to_owned()),
+                sessions: SessionSettings::default(),
+                trusted_proxies: Vec::new(),
+            })
+            .with_llm_gateway(default_test_gateway(&self.pool, self.clock.clone()));
+        state.email = self.email.clone();
+        state.background = self.background.clone();
+        state.secrets = Some(test_secret_keys());
+        self.router = ats_api::app::router(configure(state), LayerConfig::default());
     }
 
     /// Replaces the router with one that also has screening messaging configured, with the

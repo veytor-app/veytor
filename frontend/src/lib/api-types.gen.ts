@@ -1393,7 +1393,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Scheduling contract preview. Needs `scheduling.manage`. */
+        /**
+         * Cancel an interview.
+         * @description Requires `scheduling.manage`. The candidate is told by email, or `candidate_notified` is
+         *     false. With `reopen_link` the candidate may book again with the same link.
+         */
         post: operations["cancelInterview"];
         delete?: never;
         options?: never;
@@ -1767,7 +1771,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Contract preview. The job's latest run and the suggestions of its current run that are still `suggested`, whose candidate has no application to the job, and whose two consents are the ones they were made under. Requires applications.read. */
+        /**
+         * The job's latest rediscovery run and the people it suggests.
+         * @description Lists the suggestions of the job's current run that are still `suggested`, whose candidate has
+         *     no application to the job, and whose two consents are the ones they were made under, ranked
+         *     `1…n`. Needs a user session, `applications.read`, and `candidates.pii.read` in the unit.
+         */
         get: operations["getJobRediscovery"];
         put?: never;
         post?: never;
@@ -2258,7 +2267,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Contract preview. Creates the application in the first active stage with source `talent_rediscovery`. Requires applications.manage. */
+        /**
+         * Adds a suggested person to the job's pipeline.
+         * @description Creates the application in the first active stage with source `talent_rediscovery`, only as
+         *     the confirmed plan said. Needs a user session, `applications.manage`, and
+         *     `candidates.pii.read` in the unit.
+         */
         post: operations["addRediscoverySuggestion"];
         delete?: never;
         options?: never;
@@ -2273,7 +2287,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Contract preview. What adding the suggestion would do now. Requires applications.manage. */
+        /**
+         * What adding a suggested person would do now.
+         * @description Needs a user session, `applications.manage`, and `candidates.pii.read` in the unit.
+         */
         get: operations["getRediscoveryAddPlan"];
         put?: never;
         post?: never;
@@ -2292,7 +2309,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Contract preview. Dismisses a suggestion of the job's current run. Requires applications.manage. */
+        /**
+         * Dismisses a suggestion, so that no later run suggests the person for this job again. The one
+         *     exception: a consent withdrawal deletes the dismissal, so after a new grant a later run can
+         *     suggest the person again.
+         * @description Needs a user session, `applications.manage`, and `candidates.pii.read` in the unit.
+         */
         post: operations["dismissRediscoverySuggestion"];
         delete?: never;
         options?: never;
@@ -3053,7 +3075,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Scheduling contract preview. Your own confirmed interviews, each only while you have access to its business unit and hold `interviews.feedback.write` there. A user session only. */
+        /**
+         * Your confirmed interviews, soonest first.
+         * @description A user session only. Each interview is listed only while you have access to its business unit
+         *     and hold `interviews.feedback.write` there.
+         */
         get: operations["listMyInterviews"];
         put?: never;
         post?: never;
@@ -4150,7 +4176,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Candidate booking page contract preview. Public. Requires Origin. */
+        /** @description Public. Requires Origin. */
         post: operations["bookSchedulingSlot"];
         delete?: never;
         options?: never;
@@ -4165,7 +4191,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Candidate booking page contract preview. Public. The interview as an RFC 5545 file, without the link or its token. */
+        /** @description Public. The interview as an RFC 5545 file, without the link or its token. */
         get: operations["getSchedulingCalendarFile"];
         put?: never;
         post?: never;
@@ -4184,7 +4210,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Candidate booking page contract preview. Public. Requires Origin. A cancel ends the link, so a retry answers 401. */
+        /** @description Public. Requires Origin. A cancel ends the link, so a retry answers 401. */
         post: operations["cancelSchedulingBooking"];
         delete?: never;
         options?: never;
@@ -4201,7 +4227,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Candidate booking page contract preview. Public. Requires Origin. A retry with the same booking_id answers the current state. */
+        /** @description Public. Requires Origin. A retry with the same booking_id answers the current state. */
         post: operations["rescheduleSchedulingBooking"];
         delete?: never;
         options?: never;
@@ -4216,7 +4242,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Candidate booking page contract preview. Public. A slot is in the window when from <= starts_at < to. The window is at most 336 elapsed hours (not 14 calendar days). The server cuts the window to the minimum notice and the horizon instead of refusing it, and a window with nothing left answers 200 with an empty list. At most 30 reads per link per minute. */
+        /** @description Public. A slot is in the window when from <= starts_at < to. The window is at most 336 elapsed hours (not 14 calendar days). The server cuts the window to the minimum notice and the horizon instead of refusing it, and a window with nothing left answers 200 with an empty list. At most 30 reads per link per minute. */
         get: operations["listSchedulingSlots"];
         put?: never;
         post?: never;
@@ -8630,8 +8656,6 @@ export interface components {
              *     eligible one. Null when the application has none.
              */
             resume_document_id: string | null;
-            /** @description Where the application came from, also without submissions. */
-            source: components["schemas"]["ApplicationSource"];
         };
         PipelineApplicationCard: {
             /** @description The resume document of the application has an authenticity warning. */
@@ -8652,6 +8676,8 @@ export interface components {
              */
             revision: number;
             scorecards: components["schemas"]["PipelineScorecardCounts"];
+            /** @description Where the application came from. */
+            source: components["schemas"]["ApplicationSource"];
             /** Format: date-time */
             stage_entered_at: string;
             /** Format: uuid */
@@ -16390,6 +16416,17 @@ export interface operations {
                     "application/json": components["schemas"]["ImportBatch"];
                 };
             };
+            /** @description Malformed Request. */
+            400: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Unauthenticated. */
             401: {
                 headers: {
@@ -16445,6 +16482,17 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Unsupported Media Type. */
+            415: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Unsupported File, with the file-level `code`; or Validation Failed. */
             422: {
                 headers: {
@@ -16478,7 +16526,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Storage is unavailable, or too many uploads run. */
+            /** @description Storage is unavailable, too many uploads run, or the body took longer than 5 minutes. */
             503: {
                 headers: {
                     /** @description private, no-store */
@@ -16852,6 +16900,17 @@ export interface operations {
                     "application/json": components["schemas"]["ImportBatch"];
                 };
             };
+            /** @description Malformed Request. */
+            400: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Unauthenticated. */
             401: {
                 headers: {
@@ -16898,6 +16957,28 @@ export interface operations {
             };
             /** @description `import-purged`. */
             410: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Payload Too Large. */
+            413: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unsupported Media Type. */
+            415: {
                 headers: {
                     /** @description private, no-store */
                     "Cache-Control"?: string;
@@ -17133,6 +17214,17 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Storage is unavailable, or too many files are being read. */
+            503: {
                 headers: {
                     /** @description private, no-store */
                     "Cache-Control"?: string;
@@ -17728,9 +17820,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The business unit's ID. */
                 business_unit_id: string;
-                /** @description The interview's ID. */
                 event_id: string;
             };
             cookie?: never;
@@ -19594,7 +19684,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden. */
+            /** @description Forbidden: an API key, or a missing permission. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -22261,7 +22351,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden. */
+            /** @description Forbidden: an API key, or a missing permission. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -22356,7 +22446,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden. */
+            /** @description Forbidden: an API key, or a missing permission. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -22433,7 +22523,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden. */
+            /** @description Forbidden: an API key, or a missing permission. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -29079,9 +29169,11 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Calendar-unavailable: retryable. */
+            /** @description Calendar-unavailable, or a database lock wait timed out: retryable. */
             503: {
                 headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -29209,6 +29301,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["SchedulingConflict"];
                 };
             };
+            /** @description Validation-failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Rate limited. */
             429: {
                 headers: {
@@ -29222,6 +29323,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out: retryable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -29285,6 +29395,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["SchedulingConflict"];
                 };
             };
+            /** @description Validation-failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Rate limited. */
             429: {
                 headers: {
@@ -29298,6 +29417,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out: retryable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -29385,6 +29513,8 @@ export interface operations {
             /** @description Calendar-unavailable: retryable. */
             503: {
                 headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {

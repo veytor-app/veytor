@@ -10,6 +10,7 @@
 
 pub mod extraction;
 pub mod fast_apply_jobs;
+mod import_commit_job;
 pub mod import_jobs;
 pub mod offers;
 pub mod queue_upkeep;
@@ -27,6 +28,7 @@ use std::sync::Arc;
 use ats_core::ai::{Clock, PgUsageStore, SystemClock};
 use ats_core::candidates::identity::{DigestKeys, KeyError};
 use ats_core::fast_apply::delivery::ConfirmationMail;
+use ats_core::imports::commit::CommitSettings;
 use ats_core::imports::jobs::DryRun;
 use ats_core::portal::email_intents::{self, Confirmations};
 use ats_core::privacy::erasure::Erasure;
@@ -171,6 +173,9 @@ pub enum WorkerError {
     /// Protected startup was refused: readiness did not hold or a queue could not be registered.
     #[error("the protected queue runtime is not ready")]
     ProtectedStartup(#[source] ats_core::db::DbError),
+    /// A producer of jobs could not be built.
+    #[error("a job producer could not be built")]
+    Producer(#[from] ats_core::db::DbError),
     /// A job schedule in this crate does not parse.
     #[error("a job schedule is invalid")]
     Schedule,
@@ -400,6 +405,13 @@ pub struct WorkerSettings {
     pub offer_mail: Option<ats_core::offers::delivery::Settings>,
     /// Sends scheduling invitations. `None` as `offer_mail`: their tasks stay queued.
     pub invitation_mail: Option<ats_core::scheduling::booking::delivery::Settings>,
+    /// Writes, deletes, and purges the provider events of interviews. `None`: its tasks stay
+    /// queued.
+    pub calendar_sync: Option<ats_core::scheduling::booking::sync::Settings>,
+    /// Sends the candidate's interview messages. `None` as `offer_mail`: their tasks stay queued.
+    pub message_mail: Option<ats_core::scheduling::booking::messages::Settings>,
+    /// Sends interview reminders. `None` as `offer_mail`: their tasks stay queued.
+    pub reminder_mail: Option<ats_core::scheduling::booking::reminders::Settings>,
     pub webhooks: Option<webhooks::WebhookWorkerSettings>,
     /// The resume parse and purge jobs. `None` without an LLM gateway: their tasks stay queued.
     pub resumes: Option<resume_jobs::ResumeSettings>,
@@ -435,6 +447,9 @@ impl WorkerSettings {
             confirmation_mail: None,
             offer_mail: None,
             invitation_mail: None,
+            calendar_sync: None,
+            message_mail: None,
+            reminder_mail: None,
             webhooks: None,
             resumes: None,
             talent: talent_jobs::TalentSettings::default(),
@@ -445,8 +460,11 @@ impl WorkerSettings {
     }
 }
 
+/// How long a row of an import waits for a lock before its run is retried.
+const IMPORT_LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
-pub const JOB_WORKERS: u32 = 49;
+pub const JOB_WORKERS: u32 = 53;
 
 /// The jobs that also have a schedule, and so a running scheduler.
 pub const SCHEDULERS: u32 = 21;
@@ -664,6 +682,27 @@ impl Workers {
             Some(dispatcher) => Some(privacy_jobs::deliver_notice_job(dispatcher).await?),
             None => None,
         };
+        let commit_settings = CommitSettings {
+            keys: settings.digest_keys.clone(),
+            clock: settings.clock.clone(),
+            lock_timeout: IMPORT_LOCK_TIMEOUT,
+            public_origin: dispatcher
+                .as_ref()
+                .map(|dispatcher| dispatcher.public_origin.clone())
+                .or_else(|| {
+                    settings
+                        .phone_notices
+                        .as_ref()
+                        .map(|lane| lane.origin.clone())
+                }),
+            email: dispatcher
+                .as_ref()
+                .map(|dispatcher| dispatcher.sender.clone()),
+            deliver_notice: deliver_notice.clone(),
+            phone: settings.phone_notices.clone(),
+            resumes: Arc::new(resume_jobs::ResumeQueues::build(pool.clone()).await?),
+        };
+        import_commit_job::add(&mut supervisor, pool.clone(), commit_settings).await?;
         let sweep_organization = privacy_jobs::sweep_organization_job(
             Erasure::new(pool.clone(), settings.digest_keys.clone()),
             settings.clock.clone(),
@@ -798,12 +837,23 @@ impl Workers {
             &mut supervisor,
             pool.clone(),
             settings.invitation_mail.is_some(),
+            settings.reminder_mail.is_some(),
             settings
                 .invitation_mail
                 .as_ref()
                 .map_or(scheduling::SWEEP_LOCK_TIMEOUT, |mail| mail.lock_timeout),
+            settings.clock.clone(),
         )
         .await?;
+        if let Some(sync) = settings.calendar_sync {
+            scheduling::add_calendar_sync(&mut supervisor, pool.clone(), sync).await?;
+        }
+        if let Some(mail) = settings.message_mail {
+            scheduling::add_messages(&mut supervisor, pool.clone(), mail).await?;
+        }
+        if let Some(mail) = settings.reminder_mail {
+            scheduling::add_reminders(&mut supervisor, pool.clone(), mail).await?;
+        }
         if let Some(mail) = settings.invitation_mail {
             scheduling::add_invitation(&mut supervisor, pool.clone(), mail).await?;
         }

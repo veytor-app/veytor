@@ -33,7 +33,6 @@ use super::super::queue::{self, REDISCOVERY_QUEUE, RediscoveryInput};
 use super::super::search::{
     self, Filters, PayCeiling, QueryVector, RRF_K, RankedCandidate, SearchQuery,
 };
-use super::super::settings::DEFAULT_STATEMENT_TIMEOUT_MS;
 use super::{JobQuery, REDISCOVERY_LIMIT, audit_completed, job_query, periods_per_year, radius_km};
 
 /// How long a claim lasts without a renewal.
@@ -75,13 +74,26 @@ struct Validated {
 
 fn append_error(error: AppendError) -> Retry {
     tracing::warn!(%error, "a rediscovery run could not write its audit rows");
-    Retry
+    Retry(None)
 }
 
 impl TalentJobs {
     /// Runs one rediscovery run (spec §6.6 steps 4 to 6). A run that is not pending does
     /// nothing.
     pub async fn rediscover(&self, input: RediscoveryInput) -> Result<(), Retry> {
+        let done = self.attempt(input).await;
+        // The queue keeps no database error, so this is the one line a failed attempt leaves.
+        if let Err(Retry(Some(sqlstate))) = &done {
+            tracing::warn!(
+                run_id = %input.run_id,
+                %sqlstate,
+                "a rediscovery run failed on the database"
+            );
+        }
+        done
+    }
+
+    async fn attempt(&self, input: RediscoveryInput) -> Result<(), Retry> {
         let Some(claim) = self.claim_run(input).await? else {
             return Ok(());
         };
@@ -279,7 +291,7 @@ impl TalentJobs {
         };
         let job = repo::jobs::get_for_share(&mut tx, claim.unit, claim.job)
             .await?
-            .ok_or(Retry)?;
+            .ok_or(Retry(None))?;
         let run = lock_run(&mut tx, claim).await?;
         if !run.pending {
             release(&mut tx, claim).await?;
@@ -328,7 +340,7 @@ impl TalentJobs {
             "SELECT set_config('statement_timeout', $1, true),
                     set_config('plan_cache_mode', 'force_custom_plan', true)",
         )
-        .bind(DEFAULT_STATEMENT_TIMEOUT_MS.to_string())
+        .bind(self.statement_timeout.as_millis().to_string())
         .execute(tx.conn())
         .await?;
         let filter = &validated.query.filter;
@@ -461,7 +473,7 @@ impl TalentJobs {
         let proofs = in_pool(&mut tx, claim.unit, &built, now).await?;
         let job = repo::jobs::get_for_share(&mut tx, claim.unit, claim.job)
             .await?
-            .ok_or(Retry)?;
+            .ok_or(Retry(None))?;
         let run = lock_run(&mut tx, claim).await?;
         if !run.pending {
             release(&mut tx, claim).await?;
@@ -499,7 +511,7 @@ impl TalentJobs {
             centre: validated.centre,
             fused: !validated.query.text_query.is_empty() || embedding.is_some(),
         };
-        let mut found = hits(&mut tx, &described, &kept).await?.ok_or(Retry)?;
+        let mut found = hits(&mut tx, &described, &kept).await?.ok_or(Retry(None))?;
         for (rank, hit) in (1..).zip(&mut found) {
             hit.rank = rank;
         }
@@ -533,7 +545,7 @@ impl TalentJobs {
         for ((hit, row), entry) in found.iter().zip(&kept).zip(entries) {
             insert_suggestion(&mut tx, claim, validated, hit, row, entry, now).await?;
         }
-        let filter = serde_json::to_string(&validated.query.filter).map_err(|_| Retry)?;
+        let filter = serde_json::to_string(&validated.query.filter).map_err(|_| Retry(None))?;
         let committed = sqlx::query(&tenant_sql(
             "UPDATE talent_rediscovery_runs
              SET status = 'succeeded', semantic = $3, filter = $4::jsonb,
@@ -551,7 +563,7 @@ impl TalentJobs {
         .await?
         .rows_affected();
         if committed == 0 {
-            return Err(Retry);
+            return Err(Retry(None));
         }
         release(&mut tx, claim).await?;
         tx.commit().await?;
@@ -719,7 +731,7 @@ async fn insert_suggestion(
 ) -> Result<(), Retry> {
     let justification =
         serde_json::to_string(&hit.justification.stored(validated.query.distance_unit))
-            .map_err(|_| Retry)?;
+            .map_err(|_| Retry(None))?;
     sqlx::query(
         "INSERT INTO rediscovery_suggestions (id, organization_id, business_unit_id, job_id,
              candidate_id, run_id, rank, justification, ai_scoring_grant_id,
@@ -732,7 +744,7 @@ async fn insert_suggestion(
     .bind(claim.job.as_uuid())
     .bind(hit.candidate_id.as_uuid())
     .bind(claim.run)
-    .bind(i32::try_from(hit.rank).map_err(|_| Retry)?)
+    .bind(i32::try_from(hit.rank).map_err(|_| Retry(None))?)
     .bind(justification)
     .bind(row.ai_scoring_grant_id)
     .bind(row.talent_pool_grant_id)

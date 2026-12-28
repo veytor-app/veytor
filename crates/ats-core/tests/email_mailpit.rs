@@ -138,18 +138,17 @@ async fn a_message_with_accents_and_an_emoji_round_trips() {
     assert_eq!(message.header("Mime-Version"), vec!["1.0"]);
 }
 
-/// A text-only message is a single `text/plain` part, and two sends get distinct IDs.
+/// A text-only message is a single `text/plain` part, and two messages get distinct IDs.
 #[tokio::test]
 async fn a_text_only_message_arrives_and_every_message_id_is_unique() {
     let mailpit = Mailpit::from_env();
     let sender = SmtpSender::new(&mailpit.smtp_settings(), from()).unwrap();
-    let key = IdempotencyKey::new(&format!("reset-{}", Uuid::new_v4().simple())).unwrap();
     let email = || {
         OutboundEmail::new(
             vec![Mailbox::new("ana@example.com").unwrap()],
             "Reset your password",
             "Use this link to reset your password.",
-            key.clone(),
+            IdempotencyKey::new(&format!("reset-{}", Uuid::new_v4().simple())).unwrap(),
         )
         .unwrap()
     };

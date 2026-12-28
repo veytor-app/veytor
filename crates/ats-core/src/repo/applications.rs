@@ -20,6 +20,7 @@ pub struct Card {
     pub job_id: Uuid,
     pub candidate_id: Uuid,
     pub current_stage_id: Uuid,
+    pub source: String,
     pub stage_entered_at: i64,
     pub created_at: i64,
     pub automations_held: bool,
@@ -94,7 +95,7 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
 
 macro_rules! card_columns {
     () => {
-        "a.id, a.job_id, a.candidate_id, a.current_stage_id, a.automations_held, a.revision,
+        "a.id, a.job_id, a.candidate_id, a.current_stage_id, a.source, a.automations_held, a.revision,
          (extract(epoch FROM a.stage_entered_at) * 1000000)::bigint AS stage_entered_at,
          (extract(epoch FROM a.created_at) * 1000000)::bigint AS created_at,
          a.scorecards_requested, a.scorecards_submitted, c.full_name, c.email,
@@ -311,24 +312,6 @@ pub async fn get_cards(
         .await?)
 }
 
-/// The source of each of `applications` that is of the unit.
-pub async fn sources(
-    tx: &mut TenantTx,
-    unit: BusinessUnitId,
-    applications: &[Uuid],
-) -> Result<HashMap<Uuid, String>, DbError> {
-    let rows: Vec<(Uuid, String)> = sqlx::query_as(&tenant_sql(
-        "SELECT id, source FROM applications
-         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = ANY($3)",
-    ))
-    .bind(tx.organization_id().as_uuid())
-    .bind(unit.as_uuid())
-    .bind(applications)
-    .fetch_all(tx.conn())
-    .await?;
-    Ok(rows.into_iter().collect())
-}
-
 /// [`history`] of each of `applications`, whose jobs are `jobs`.
 pub async fn histories(
     tx: &mut TenantTx,
@@ -430,7 +413,7 @@ const BOARD: &str = concat!(
              SELECT ", card_columns!(), "
              FROM (
                  SELECT id, organization_id, business_unit_id, job_id, candidate_id, current_stage_id,
-                        automations_held, revision, stage_entered_at, created_at, scorecards_requested, scorecards_submitted
+                        source, automations_held, revision, stage_entered_at, created_at, scorecards_requested, scorecards_submitted
                  FROM applications
                  WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3
                    AND current_stage_id = s.id
@@ -470,7 +453,7 @@ macro_rules! column_sql {
          SELECT ", card_columns!(), "
          FROM (
              SELECT id, organization_id, business_unit_id, job_id, candidate_id, current_stage_id,
-                    automations_held, revision, stage_entered_at, created_at, scorecards_requested, scorecards_submitted
+                    source, automations_held, revision, stage_entered_at, created_at, scorecards_requested, scorecards_submitted
              FROM applications
              WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3
                AND current_stage_id = $4

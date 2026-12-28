@@ -21,7 +21,8 @@ use crate::ids::{
     AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, CareerSiteRevisionId,
     ChannelAccountId, ConsentId, InterviewerPoolId, JobApprovalId, JobId, JobOfferId, JobOpeningId,
     LinkShareGrantId, McpGateProposalId, OfferEmailId, OrganizationId, PortalLinkId,
-    PortalSessionId, StageAutomationRunId, UserId, WebhookDeliveryId, WebhookEndpointId,
+    PortalSessionId, RediscoverySuggestionId, StageAutomationRunId, UserId, WebhookDeliveryId,
+    WebhookEndpointId,
 };
 use crate::jobs::JobStatus;
 use crate::privacy::ai_audit::TalentSearchKind;
@@ -86,6 +87,8 @@ pub enum AuditAction {
     TalentPoolSearched,
     TalentPoolKeyLookedUp,
     TalentRediscoveryCompleted,
+    RediscoverySuggestionAdded,
+    RediscoverySuggestionDismissed,
     BusinessUnitRetentionChanged,
     JobCreated,
     PipelineStageCreated,
@@ -209,11 +212,20 @@ pub enum AuditAction {
     SchedulingCalendarNeedsReconnect,
     /// `scheduling.booked` (interview scheduling spec §7.6): IDs only.
     SchedulingBooked,
+    SchedulingRescheduled,
     SchedulingLinkCreated,
     SchedulingLinkResent,
     SchedulingLinkShared,
     SchedulingLinkCancelled,
     SchedulingInvitationSent,
+    SchedulingCalendarSynced,
+    SchedulingCalendarConflict,
+    SchedulingCalendarSyncFailed,
+    SchedulingProviderEventUnverified,
+    SchedulingProviderEventPurged,
+    SchedulingProviderEventPurgeFailed,
+    SchedulingConfirmationSent,
+    SchedulingReminderSent,
     CandidateDossierRead,
     CareerSiteRevisionCreated,
     CareerSitePublished,
@@ -225,6 +237,7 @@ pub enum AuditAction {
     WebhookEndpointTestSent,
     WebhookDeliveryRedelivered,
     ImportFinished,
+    ImportConfirmed,
 }
 
 impl AuditAction {
@@ -268,6 +281,8 @@ impl AuditAction {
         Self::TalentPoolSearched,
         Self::TalentPoolKeyLookedUp,
         Self::TalentRediscoveryCompleted,
+        Self::RediscoverySuggestionAdded,
+        Self::RediscoverySuggestionDismissed,
         Self::BusinessUnitRetentionChanged,
         Self::JobCreated,
         Self::PipelineStageCreated,
@@ -342,11 +357,20 @@ impl AuditAction {
         Self::SchedulingCalendarDisconnected,
         Self::SchedulingCalendarNeedsReconnect,
         Self::SchedulingBooked,
+        Self::SchedulingRescheduled,
         Self::SchedulingLinkCreated,
         Self::SchedulingLinkResent,
         Self::SchedulingLinkShared,
         Self::SchedulingLinkCancelled,
         Self::SchedulingInvitationSent,
+        Self::SchedulingCalendarSynced,
+        Self::SchedulingCalendarConflict,
+        Self::SchedulingCalendarSyncFailed,
+        Self::SchedulingProviderEventUnverified,
+        Self::SchedulingProviderEventPurged,
+        Self::SchedulingProviderEventPurgeFailed,
+        Self::SchedulingConfirmationSent,
+        Self::SchedulingReminderSent,
         Self::CandidateDossierRead,
         Self::WebhookEndpointCreated,
         Self::WebhookEndpointUpdated,
@@ -355,6 +379,7 @@ impl AuditAction {
         Self::WebhookEndpointTestSent,
         Self::WebhookDeliveryRedelivered,
         Self::ImportFinished,
+        Self::ImportConfirmed,
     ];
 
     /// The stable name, such as `consent.granted`.
@@ -397,6 +422,8 @@ impl AuditAction {
             Self::TalentPoolSearched => "talent_pool.searched",
             Self::TalentPoolKeyLookedUp => "talent_pool.key_looked_up",
             Self::TalentRediscoveryCompleted => "talent_rediscovery.completed",
+            Self::RediscoverySuggestionAdded => "rediscovery_suggestion.added",
+            Self::RediscoverySuggestionDismissed => "rediscovery_suggestion.dismissed",
             Self::BusinessUnitRetentionChanged => "business_unit.retention_changed",
             Self::JobCreated => "job.created",
             Self::PipelineStageCreated => "pipeline.stage_created",
@@ -473,11 +500,20 @@ impl AuditAction {
             Self::SchedulingCalendarDisconnected => "scheduling.calendar_disconnected",
             Self::SchedulingCalendarNeedsReconnect => "scheduling.calendar_needs_reconnect",
             Self::SchedulingBooked => "scheduling.booked",
+            Self::SchedulingRescheduled => "scheduling.rescheduled",
             Self::SchedulingLinkCreated => "scheduling.link_created",
             Self::SchedulingLinkResent => "scheduling.link_resent",
             Self::SchedulingLinkShared => "scheduling.link_shared",
             Self::SchedulingLinkCancelled => "scheduling.link_cancelled",
             Self::SchedulingInvitationSent => "scheduling.invitation_sent",
+            Self::SchedulingCalendarSynced => "scheduling.calendar_synced",
+            Self::SchedulingCalendarConflict => "scheduling.calendar_conflict",
+            Self::SchedulingCalendarSyncFailed => "scheduling.calendar_sync_failed",
+            Self::SchedulingProviderEventUnverified => "scheduling.provider_event_unverified",
+            Self::SchedulingProviderEventPurged => "scheduling.provider_event_purged",
+            Self::SchedulingProviderEventPurgeFailed => "scheduling.provider_event_purge_failed",
+            Self::SchedulingConfirmationSent => "scheduling.confirmation_sent",
+            Self::SchedulingReminderSent => "scheduling.reminder_sent",
             Self::CandidateDossierRead => "candidate.dossier_read",
             Self::WebhookEndpointCreated => "webhook_endpoint.created",
             Self::WebhookEndpointUpdated => "webhook_endpoint.updated",
@@ -486,6 +522,7 @@ impl AuditAction {
             Self::WebhookEndpointTestSent => "webhook_endpoint.test_sent",
             Self::WebhookDeliveryRedelivered => "webhook_delivery.redelivered",
             Self::ImportFinished => "import.finished",
+            Self::ImportConfirmed => "import.confirmed",
         }
     }
 
@@ -1296,6 +1333,16 @@ pub enum AuditEvent {
         status: &'static str,
         semantic: Option<&'static str>,
     },
+    /// A person added a suggested candidate to the job's pipeline.
+    RediscoverySuggestionAdded {
+        suggestion_id: RediscoverySuggestionId,
+        application_id: Uuid,
+        candidate_id: CandidateId,
+    },
+    RediscoverySuggestionDismissed {
+        suggestion_id: RediscoverySuggestionId,
+        candidate_id: CandidateId,
+    },
     ExportGenerated {
         request_id: Uuid,
     },
@@ -1491,6 +1538,10 @@ pub enum AuditEvent {
         interviewer_user_id: UserId,
         pool_id: Option<InterviewerPoolId>,
     },
+    SchedulingRescheduled {
+        event_id: crate::ids::ScheduledEventId,
+        link_id: crate::ids::SchedulingLinkId,
+    },
     SchedulingLinkCreated {
         link_id: crate::ids::SchedulingLinkId,
         application_id: crate::ids::ApplicationId,
@@ -1511,6 +1562,36 @@ pub enum AuditEvent {
         link_version: i32,
         channel: &'static str,
     },
+    SchedulingCalendarSynced {
+        event_id: crate::ids::ScheduledEventId,
+    },
+    SchedulingCalendarConflict {
+        event_id: crate::ids::ScheduledEventId,
+    },
+    SchedulingCalendarSyncFailed {
+        event_id: crate::ids::ScheduledEventId,
+        reason: &'static str,
+    },
+    SchedulingProviderEventUnverified {
+        event_id: crate::ids::ScheduledEventId,
+    },
+    SchedulingProviderEventPurged {
+        event_id: crate::ids::ScheduledEventId,
+    },
+    SchedulingProviderEventPurgeFailed {
+        event_id: crate::ids::ScheduledEventId,
+    },
+    SchedulingReminderSent {
+        event_id: crate::ids::ScheduledEventId,
+        reminder_id: Uuid,
+        channel: &'static str,
+    },
+    SchedulingConfirmationSent {
+        event_id: crate::ids::ScheduledEventId,
+        channel: &'static str,
+        /// The pack text that was sent.
+        message: &'static str,
+    },
     WebhookEndpointCreated,
     /// The names of the changed fields, never a value.
     WebhookEndpointUpdated {
@@ -1529,6 +1610,10 @@ pub enum AuditEvent {
     ImportFinished {
         status: &'static str,
     },
+    /// A person confirmed an import: the version of the text they checked (importer spec §7.6).
+    ImportConfirmed {
+        version: i32,
+    },
 }
 
 impl AuditEvent {
@@ -1546,11 +1631,26 @@ impl AuditEvent {
                 AuditAction::SchedulingCalendarNeedsReconnect
             }
             Self::SchedulingBooked { .. } => AuditAction::SchedulingBooked,
+            Self::SchedulingRescheduled { .. } => AuditAction::SchedulingRescheduled,
             Self::SchedulingLinkCreated { .. } => AuditAction::SchedulingLinkCreated,
             Self::SchedulingLinkResent { .. } => AuditAction::SchedulingLinkResent,
             Self::SchedulingLinkShared { .. } => AuditAction::SchedulingLinkShared,
             Self::SchedulingLinkCancelled { .. } => AuditAction::SchedulingLinkCancelled,
             Self::SchedulingInvitationSent { .. } => AuditAction::SchedulingInvitationSent,
+            Self::SchedulingCalendarSynced { .. } => AuditAction::SchedulingCalendarSynced,
+            Self::SchedulingCalendarConflict { .. } => AuditAction::SchedulingCalendarConflict,
+            Self::SchedulingCalendarSyncFailed { .. } => AuditAction::SchedulingCalendarSyncFailed,
+            Self::SchedulingProviderEventUnverified { .. } => {
+                AuditAction::SchedulingProviderEventUnverified
+            }
+            Self::SchedulingProviderEventPurged { .. } => {
+                AuditAction::SchedulingProviderEventPurged
+            }
+            Self::SchedulingProviderEventPurgeFailed { .. } => {
+                AuditAction::SchedulingProviderEventPurgeFailed
+            }
+            Self::SchedulingConfirmationSent { .. } => AuditAction::SchedulingConfirmationSent,
+            Self::SchedulingReminderSent { .. } => AuditAction::SchedulingReminderSent,
             Self::WebhookEndpointCreated => AuditAction::WebhookEndpointCreated,
             Self::WebhookEndpointUpdated { .. } => AuditAction::WebhookEndpointUpdated,
             Self::WebhookEndpointDeleted => AuditAction::WebhookEndpointDeleted,
@@ -1558,6 +1658,7 @@ impl AuditEvent {
             Self::WebhookEndpointTestSent { .. } => AuditAction::WebhookEndpointTestSent,
             Self::WebhookDeliveryRedelivered { .. } => AuditAction::WebhookDeliveryRedelivered,
             Self::ImportFinished { .. } => AuditAction::ImportFinished,
+            Self::ImportConfirmed { .. } => AuditAction::ImportConfirmed,
             Self::CandidateCreated => AuditAction::CandidateCreated,
             Self::JobCreated => AuditAction::JobCreated,
             Self::MessagingAccountCreated { .. } => AuditAction::MessagingAccountCreated,
@@ -1647,6 +1748,10 @@ impl AuditEvent {
             Self::TalentPoolSearched { .. } => AuditAction::TalentPoolSearched,
             Self::TalentPoolKeyLookedUp { .. } => AuditAction::TalentPoolKeyLookedUp,
             Self::TalentRediscoveryCompleted { .. } => AuditAction::TalentRediscoveryCompleted,
+            Self::RediscoverySuggestionAdded { .. } => AuditAction::RediscoverySuggestionAdded,
+            Self::RediscoverySuggestionDismissed { .. } => {
+                AuditAction::RediscoverySuggestionDismissed
+            }
             Self::ExportGenerated { .. } => AuditAction::ExportGenerated,
             Self::ExportRedelivered { .. } => AuditAction::ExportRedelivered,
             Self::ComplianceExportGenerated { .. } => AuditAction::ComplianceExportGenerated,
@@ -1745,6 +1850,7 @@ impl AuditEvent {
             Self::WebhookEndpointUpdated { fields } => json!({ "fields": fields }),
             Self::WebhookEndpointTestSent { delivery_id } => json!({ "delivery_id": delivery_id }),
             Self::ImportFinished { status } => json!({ "status": status }),
+            Self::ImportConfirmed { version } => json!({ "confirmation_version": version }),
             Self::WebhookDeliveryRedelivered {
                 delivery_id,
                 redelivery_of,
@@ -2051,6 +2157,34 @@ impl AuditEvent {
                 "interviewer_user_id": interviewer_user_id,
                 "pool_id": pool_id,
             }),
+            Self::SchedulingCalendarSynced { event_id }
+            | Self::SchedulingCalendarConflict { event_id }
+            | Self::SchedulingProviderEventUnverified { event_id }
+            | Self::SchedulingProviderEventPurged { event_id }
+            | Self::SchedulingProviderEventPurgeFailed { event_id } => {
+                json!({ "event_id": event_id })
+            }
+            Self::SchedulingCalendarSyncFailed { event_id, reason } => {
+                json!({ "event_id": event_id, "reason": reason })
+            }
+            Self::SchedulingReminderSent {
+                event_id,
+                reminder_id,
+                channel,
+            } => json!({
+                "event_id": event_id,
+                "reminder_id": reminder_id,
+                "channel": channel,
+                "outcome": "sent",
+            }),
+            Self::SchedulingConfirmationSent {
+                event_id,
+                channel,
+                message,
+            } => json!({ "event_id": event_id, "channel": channel, "message": message }),
+            Self::SchedulingRescheduled { event_id, link_id } => {
+                json!({ "event_id": event_id, "link_id": link_id })
+            }
             Self::SchedulingCancelled { event_id, by } => {
                 json!({ "event_id": event_id, "by": by })
             }
@@ -2234,6 +2368,22 @@ impl AuditEvent {
             Self::ExportGenerated { request_id } | Self::ExportRedelivered { request_id } => {
                 json!({ "request_id": request_id })
             }
+            Self::RediscoverySuggestionAdded {
+                suggestion_id,
+                application_id,
+                candidate_id,
+            } => json!({
+                "suggestion_id": suggestion_id,
+                "application_id": application_id,
+                "candidate_id": candidate_id,
+            }),
+            Self::RediscoverySuggestionDismissed {
+                suggestion_id,
+                candidate_id,
+            } => json!({
+                "suggestion_id": suggestion_id,
+                "candidate_id": candidate_id,
+            }),
             Self::TalentPoolKeyLookedUp {
                 key_kinds,
                 candidate_ids,

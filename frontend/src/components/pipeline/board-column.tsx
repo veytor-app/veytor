@@ -23,6 +23,7 @@ import { type BoardFilters, type Card, type Column, columnQuery, type Stage } fr
 import { cn } from "@/lib/utils";
 
 import { cardName, stageName } from "./labels";
+import { RediscoveredBadge } from "./rediscovered-badge";
 
 export type CardPlacement = { card: Card; stage: string; enteredAt: string };
 export type ColumnSnapshot = { pages: Pick<Column, "items" | "next_cursor">[]; count: number };
@@ -313,6 +314,8 @@ function ApplicationCard({
       className={cn(
         "bg-card shadow-card hover:border-input flex h-full flex-col justify-between rounded-xl border px-4 py-3 transition-[border-color,box-shadow]",
         (chosen || isDragging) && "border-ring ring-ring/20 ring-2",
+        // The badge is a fourth line in the same fixed height.
+        card.source === "talent_rediscovery" && "py-2",
       )}
     >
       <div className="flex min-w-0 items-center gap-3">
@@ -368,6 +371,11 @@ function ApplicationCard({
         )}
       </div>
       <CardFit fit={card.fit} id={card.id} onReasonKeyDown={(event) => moveFocus(event, false)} />
+      {card.source === "talent_rediscovery" && (
+        <div>
+          <RediscoveredBadge testId={`pipeline-rediscovered-${card.id}`} />
+        </div>
+      )}
       <div className="flex items-center justify-between gap-1">
         <time dateTime={card.stage_entered_at} className="text-muted-foreground text-sm tabular-nums">
           {hours === 0
