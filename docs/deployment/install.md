@@ -57,7 +57,7 @@ layout.
   start, because it could change the records that are meant to be append-only.
 
 Both layouts need the pgvector extension, which only a superuser can create. PostgreSQL's usual
-limit of 100 connections is too low: one server process can open 191. **(superuser)** Raise the
+limit of 100 connections is too low: one server process can open 202. **(superuser)** Raise the
 limit, then restart PostgreSQL. [Connections](database.md#connections) shows how to size it.
 
 ```sql
