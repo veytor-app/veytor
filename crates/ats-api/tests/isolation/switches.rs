@@ -541,17 +541,17 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     (
         "post",
         "/v1/business-units/{business_unit_id}/imports",
-        "Takes a multipart file: the operations pass covers foreign IDs, the imports tests its write.",
+        "Takes a multipart file: the operations pass covers foreign units, the imports tests its write.",
     ),
     (
         "put",
         "/v1/business-units/{business_unit_id}/imports/{import_id}/mapping",
-        "Needs an inspected import: the operations pass covers foreign IDs, imports its write and another organization.",
+        "Needs an inspected import: the operations pass covers real foreign batches, the imports tests its write.",
     ),
     (
         "post",
         "/v1/business-units/{business_unit_id}/imports/{import_id}/cancel",
-        "Needs an uploaded file: the operations pass covers foreign IDs, imports its write and another organization.",
+        "Needs an uploaded file: the operations pass covers real foreign batches, the imports tests its write.",
     ),
 ];
 

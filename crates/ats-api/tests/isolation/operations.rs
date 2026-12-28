@@ -54,6 +54,10 @@
 //! as `403 forbidden` separately). Keys are primed with one use at the fixed test
 //! clock first, so recording a use in the same minute writes nothing further.
 //!
+//! Every unit of every generated organization also holds a previewed import with a row (in the
+//! first unit, one that names a candidate), so each import operation is called with a real batch of
+//! another organization, also under a unit of the caller, and of another own unit.
+//!
 //! Since ATS-002 S5 (AC 13) the test AI feature scores the first candidate of every generated
 //! organization that has one, so the digest compares rows of `ai_scoring_audit_logs`,
 //! `ai_audit_payloads`, and `ai_audit_chain_heads` too; the AI audit log is listed with the other
@@ -66,6 +70,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use ats_api::openapi;
+use ats_core::ids::ImportBatchId;
+use ats_core::imports::model::{Mapping, PreviewSummary, RowAction, RowPlan, RowValues};
+use ats_core::imports::reader::{Delimiter, Encoding, Format};
+use ats_core::repo::imports as store;
 use ats_core::testing::TenantDigest;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed, TestRunner};
@@ -535,54 +543,6 @@ fn pipeline_plans(
             None,
             UnitPermission::CandidatesManage,
         ),
-        ("post", "/v1/business-units/{business_unit_id}/imports") => (
-            "POST",
-            "/imports".to_owned(),
-            None,
-            UnitPermission::ImportsManage,
-        ),
-        ("get", "/v1/business-units/{business_unit_id}/imports") => (
-            "GET",
-            "/imports".to_owned(),
-            None,
-            UnitPermission::ImportsManage,
-        ),
-        ("get", "/v1/business-units/{business_unit_id}/imports/{import_id}") => (
-            "GET",
-            "/imports/00000000-0000-0000-0000-000000000000".to_owned(),
-            None,
-            UnitPermission::ImportsManage,
-        ),
-        ("get", "/v1/business-units/{business_unit_id}/imports/{import_id}/values") => (
-            "GET",
-            "/imports/00000000-0000-0000-0000-000000000000/values?column=0".to_owned(),
-            None,
-            UnitPermission::ImportsManage,
-        ),
-        ("put", "/v1/business-units/{business_unit_id}/imports/{import_id}/mapping") => (
-            "PUT",
-            "/imports/00000000-0000-0000-0000-000000000000/mapping".to_owned(),
-            Some(json!({ "expected_mapping_revision": 0, "mapping": { "fields": {} } })),
-            UnitPermission::ImportsManage,
-        ),
-        ("post", "/v1/business-units/{business_unit_id}/imports/{import_id}/cancel") => (
-            "POST",
-            "/imports/00000000-0000-0000-0000-000000000000/cancel".to_owned(),
-            None,
-            UnitPermission::ImportsManage,
-        ),
-        ("get", "/v1/business-units/{business_unit_id}/imports/{import_id}/rows") => (
-            "GET",
-            "/imports/00000000-0000-0000-0000-000000000000/rows".to_owned(),
-            None,
-            UnitPermission::ImportsManage,
-        ),
-        ("get", "/v1/business-units/{business_unit_id}/imports/{import_id}/errors.csv") => (
-            "GET",
-            "/imports/00000000-0000-0000-0000-000000000000/errors.csv".to_owned(),
-            None,
-            UnitPermission::ImportsManage,
-        ),
         (
             "put",
             "/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document",
@@ -1015,6 +975,158 @@ fn scheduling_plans(
     Some(plans)
 }
 
+/// The ID of the batch seeded in a unit, derived from the unit's so that a plan can name it.
+fn import_batch_id(unit: ats_core::ids::BusinessUnitId) -> ImportBatchId {
+    ImportBatchId::from_uuid(uuid::Uuid::from_u128(
+        unit.as_uuid().as_u128() ^ 0x0001_0000,
+    ))
+}
+
+/// One previewed batch with a row in every unit. The row of the first unit merges into the
+/// pipeline candidate, so the batch also holds its `import_batch_candidates` entry.
+async fn seed_imports(pool: &sqlx::PgPool, tenant: &Tenant) {
+    let now = jiff::Timestamp::now();
+    for (index, unit) in tenant.units.iter().enumerate() {
+        let id = import_batch_id(unit.id);
+        let candidate = (index == 0).then_some(tenant.pipeline.candidate_id);
+        let mut tx = ats_core::testing::tenant_tx(pool, tenant.id).await;
+        store::insert(
+            &mut tx,
+            &store::NewBatch {
+                id,
+                business_unit_id: unit.id,
+                object_key: &format!("orgs/{}/imports/{id}", tenant.id.as_uuid()),
+                size_bytes: 10,
+                file_digest: &[1; 32],
+                created_by: tenant.users[0].id,
+                created_at: now,
+                expires_at: now + jiff::SignedDuration::from_hours(14 * 24),
+            },
+        )
+        .await
+        .expect("seed an import");
+        let inspection = store::Inspection {
+            format: Format::Csv,
+            encoding: Some(Encoding::Utf8),
+            delimiter: Some(Delimiter::Semicolon),
+            row_count: 1,
+            columns: &[],
+            suggested_mapping: &Default::default(),
+        };
+        assert!(
+            store::save_inspection(&mut tx, unit.id, id, 0, &inspection, now)
+                .await
+                .expect("seed an inspection")
+        );
+        assert!(
+            store::save_mapping(
+                &mut tx,
+                unit.id,
+                id,
+                0,
+                &Mapping::default(),
+                &[2; 32],
+                false,
+                now
+            )
+            .await
+            .expect("seed a mapping")
+        );
+        let row = RowPlan {
+            line: 2,
+            values: RowValues::default(),
+            action: if candidate.is_some() {
+                RowAction::Merge
+            } else {
+                RowAction::Create
+            },
+            skip_reason: None,
+            errors: Vec::new(),
+            warnings: Vec::new(),
+            matched_on: Vec::new(),
+            target_candidate_id: candidate,
+            target_line: None,
+        };
+        assert!(
+            store::publish_preview(
+                &mut tx,
+                unit.id,
+                id,
+                1,
+                &[row],
+                &PreviewSummary::default(),
+                now
+            )
+            .await
+            .expect("seed a preview")
+        );
+        tx.commit().await.expect("commit the import");
+    }
+}
+
+/// The importer's operations. The batch named is a real one of the other organization, also
+/// under an own unit, and a real one of another own unit.
+fn import_plans(
+    method: &str,
+    path: &str,
+    own: &Tenant,
+    caller: &User,
+    target: &Tenant,
+) -> Option<Vec<Plan>> {
+    use ats_core::auth::permissions::{Permissions, UnitPermission};
+
+    let suffix = path.strip_prefix("/v1/business-units/{business_unit_id}/imports")?;
+    let (verb, body) = match (method, suffix) {
+        ("get", "" | "/{import_id}" | "/{import_id}/values") => ("GET", None),
+        ("get", "/{import_id}/rows" | "/{import_id}/errors.csv") => ("GET", None),
+        ("post", "" | "/{import_id}/cancel") => ("POST", None),
+        ("put", "/{import_id}/mapping") => (
+            "PUT",
+            Some(json!({ "expected_mapping_revision": 1, "mapping": { "fields": {} } })),
+        ),
+        _ => return None,
+    };
+    let query = if suffix.ends_with("/values") {
+        "?column=0"
+    } else {
+        ""
+    };
+    let uri = |unit: ats_core::ids::BusinessUnitId, batch: ImportBatchId| {
+        let suffix = suffix.replace("{import_id}", &batch.to_string());
+        format!("/v1/business-units/{unit}/imports{suffix}{query}")
+    };
+    let foreign_unit = target.units[0].id;
+    let foreign = import_batch_id(foreign_unit);
+    let mut plans = vec![Plan::foreign(
+        verb,
+        uri(foreign_unit, foreign),
+        body.clone(),
+    )];
+    let permissions = Permissions::for_user(caller.role, &caller.memberships);
+    let local = own
+        .units
+        .iter()
+        .find(|unit| !unit.archived && permissions.has_in(unit.id, UnitPermission::ImportsManage));
+    if let Some(local) = local {
+        if suffix.is_empty() {
+            if method == "get" {
+                plans.push(Plan::own(verb, uri(local.id, foreign), None));
+            }
+        } else {
+            plans.push(Plan::foreign(verb, uri(local.id, foreign), body.clone()));
+            plans.extend(
+                own.units
+                    .iter()
+                    .find(|unit| unit.id != local.id)
+                    .map(|unit| {
+                        Plan::foreign(verb, uri(local.id, import_batch_id(unit.id)), body.clone())
+                    }),
+            );
+        }
+    }
+    Some(plans)
+}
+
 /// The requests for one documented operation, or `None` when it has no builder. `own` is the
 /// caller's organization, for operations that take a foreign ID in the body or a deeper path
 /// segment next to an own ID in the path.
@@ -1030,6 +1142,9 @@ fn plans(
         return Some(plans);
     }
     if let Some(plans) = webhook_plans(method, path, own, target) {
+        return Some(plans);
+    }
+    if let Some(plans) = import_plans(method, path, own, caller, target) {
         return Some(plans);
     }
     if let Some(plans) = pipeline_plans(method, path, own, caller, target) {
@@ -2581,6 +2696,7 @@ async fn run_case(
         )
         .await;
         store_webhooks(&app.pool, tenant).await;
+        seed_imports(&app.pool, tenant).await;
     }
     let mut entries = Vec::new();
     for tenant in &tenants {
@@ -2603,6 +2719,12 @@ async fn run_case(
                 .ids()
                 .into_iter()
                 .chain(webhooks.map(|id| id.to_string()))
+                .chain(
+                    tenant
+                        .units
+                        .iter()
+                        .map(|unit| import_batch_id(unit.id).to_string()),
+                )
         })
         .chain(
             entries
