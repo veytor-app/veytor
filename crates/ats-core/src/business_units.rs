@@ -3,7 +3,9 @@
 //! [`CountryPackRegistry`].
 
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
+use crate::career_site::validate::https_url_is_safe;
 use crate::country_packs::{CountryCode, CountryPackRegistry, DistanceUnit, is_known_currency};
 
 /// The longest name, display name, and organization name, in characters.
@@ -19,6 +21,70 @@ pub struct BrandingConfig {
     /// `#RRGGBB`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accent_color: Option<String>,
+}
+
+/// The longest company summary, in characters.
+pub const MAX_SUMMARY_CHARS: usize = 1000;
+/// The longest website URL, in characters.
+pub const MAX_WEBSITE_URL_CHARS: usize = 512;
+
+/// The business vertical of a unit (career builder spec §5.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum IndustryVertical {
+    TechStartup,
+    LogisticsSupplyChain,
+    Healthcare,
+    RetailSupermarkets,
+    BankingFintech,
+    HrConsulting,
+    EnergyUtilities,
+    Education,
+    ManufacturingIndustry,
+    RealEstateConstruction,
+    HospitalityTravel,
+    CorporateServices,
+    Other,
+}
+
+impl IndustryVertical {
+    pub const ALL: [Self; 13] = [
+        Self::TechStartup,
+        Self::LogisticsSupplyChain,
+        Self::Healthcare,
+        Self::RetailSupermarkets,
+        Self::BankingFintech,
+        Self::HrConsulting,
+        Self::EnergyUtilities,
+        Self::Education,
+        Self::ManufacturingIndustry,
+        Self::RealEstateConstruction,
+        Self::HospitalityTravel,
+        Self::CorporateServices,
+        Self::Other,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::TechStartup => "tech_startup",
+            Self::LogisticsSupplyChain => "logistics_supply_chain",
+            Self::Healthcare => "healthcare",
+            Self::RetailSupermarkets => "retail_supermarkets",
+            Self::BankingFintech => "banking_fintech",
+            Self::HrConsulting => "hr_consulting",
+            Self::EnergyUtilities => "energy_utilities",
+            Self::Education => "education",
+            Self::ManufacturingIndustry => "manufacturing_industry",
+            Self::RealEstateConstruction => "real_estate_construction",
+            Self::HospitalityTravel => "hospitality_travel",
+            Self::CorporateServices => "corporate_services",
+            Self::Other => "other",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == value)
+    }
 }
 
 /// A unit's fields as a request gives them, before validation. Missing `currency_code` and
@@ -37,6 +103,10 @@ pub struct BusinessUnitDraft {
     /// The unit's retention after last activity, in days (consent and privacy spec §5.2). `None`
     /// is the Country Pack default.
     pub retention_days: Option<u32>,
+    pub industry_vertical: Option<IndustryVertical>,
+    /// What the company does, up to 1,000 characters.
+    pub company_summary: Option<String>,
+    pub website_url: Option<String>,
 }
 
 /// A validated unit, ready to store.
@@ -55,6 +125,10 @@ pub struct ValidBusinessUnit {
     pub privacy_contact_email: Option<String>,
     /// Inside the retention bounds of the unit's Country Pack.
     pub retention_days: Option<u32>,
+    pub industry_vertical: Option<IndustryVertical>,
+    /// What the company does, up to 1,000 characters.
+    pub company_summary: Option<String>,
+    pub website_url: Option<String>,
 }
 
 /// One invalid field: a JSON Pointer into the request body, a stable code for the frontend, and
@@ -162,6 +236,38 @@ pub fn validate(draft: BusinessUnitDraft) -> Result<ValidBusinessUnit, Vec<Field
             });
         }
     }
+    let company_summary = draft.company_summary.as_deref().map(str::trim);
+    if let Some(summary) = company_summary {
+        if !(1..=MAX_SUMMARY_CHARS).contains(&summary.chars().count()) {
+            issues.push(FieldIssue {
+                pointer: "/company_summary",
+                code: "company_summary.invalid_length",
+                message: "Enter 1 to 1,000 characters.",
+            });
+        }
+        if summary
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r'))
+        {
+            issues.push(FieldIssue {
+                pointer: "/company_summary",
+                code: "company_summary.control_characters",
+                message: "Remove control characters.",
+            });
+        }
+    }
+    if draft.website_url.as_deref().is_some_and(|url| {
+        !url.starts_with("https://")
+            || url.chars().any(|c| c.is_control() || c.is_whitespace())
+            || !https_url_is_safe(url, MAX_WEBSITE_URL_CHARS)
+    }) {
+        issues.push(FieldIssue {
+            pointer: "/website_url",
+            code: "website_url.invalid",
+            message: "Enter an https:// address of up to 512 characters, without a user name.",
+        });
+    }
+    let company_summary = company_summary.map(str::to_owned);
     let tax_id = match (country, &draft.tax_id) {
         (Some(country), Some(input)) => match validate_tax_id(country, input) {
             Ok(normalized) => Some(normalized),
@@ -188,6 +294,9 @@ pub fn validate(draft: BusinessUnitDraft) -> Result<ValidBusinessUnit, Vec<Field
         branding_config: draft.branding_config,
         privacy_contact_email,
         retention_days: draft.retention_days,
+        industry_vertical: draft.industry_vertical,
+        company_summary,
+        website_url: draft.website_url,
     })
 }
 
@@ -235,6 +344,9 @@ mod tests {
             branding_config: BrandingConfig::default(),
             privacy_contact_email: None,
             retention_days: None,
+            industry_vertical: None,
+            company_summary: None,
+            website_url: None,
         }
     }
 
@@ -243,6 +355,9 @@ mod tests {
         let with_days = |country: &str, days: u32| {
             validate(BusinessUnitDraft {
                 retention_days: Some(days),
+                industry_vertical: None,
+                company_summary: None,
+                website_url: None,
                 ..draft(country)
             })
         };
@@ -340,6 +455,9 @@ mod tests {
             },
             privacy_contact_email: Some("not an address".to_owned()),
             retention_days: None,
+            industry_vertical: None,
+            company_summary: None,
+            website_url: None,
         })
         .unwrap_err();
         let codes: Vec<_> = issues.iter().map(|issue| issue.code).collect();
@@ -387,5 +505,59 @@ mod tests {
         assert!(is_hex_color("#a0B1c2"));
         assert!(!is_hex_color("a0B1c2"));
         assert!(!is_hex_color("#abc"));
+    }
+
+    #[test]
+    fn the_company_fields_are_bounded_and_the_website_is_a_safe_https_url() {
+        let codes = |summary: Option<String>, url: Option<String>| -> Vec<&'static str> {
+            let mut input = draft("BR");
+            input.tax_id = None;
+            input.company_summary = summary;
+            input.website_url = url;
+            validate(input)
+                .err()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|issue| issue.code)
+                .collect()
+        };
+        assert!(
+            codes(
+                Some("é".repeat(1000)),
+                Some("https://acme.example".to_owned())
+            )
+            .is_empty()
+        );
+        for summary in ["", "   "] {
+            assert_eq!(
+                codes(Some(summary.to_owned()), None),
+                ["company_summary.invalid_length"]
+            );
+        }
+        assert_eq!(
+            codes(Some("é".repeat(1001)), None),
+            ["company_summary.invalid_length"]
+        );
+        assert_eq!(
+            codes(Some("a\0b".to_owned()), None),
+            ["company_summary.control_characters"]
+        );
+        let long = format!("https://acme.example/{}", "a".repeat(512));
+        for url in [
+            "http://acme.example",
+            "HTTPS://acme.example",
+            " https://acme.example",
+            "https://acme.example\n",
+            "https://user:secret@acme.example",
+            "https://acme.example/?next=javascript:alert(1)",
+            "https://",
+            long.as_str(),
+        ] {
+            assert_eq!(
+                codes(None, Some(url.to_owned())),
+                ["website_url.invalid"],
+                "{url}"
+            );
+        }
     }
 }

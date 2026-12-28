@@ -460,6 +460,10 @@
         "team_testimonials": "Team testimonials",
         "faq_accordion": "Frequently asked questions",
         "cta_banner": "Call to action",
+        "hiring_process": "Hiring process",
+        "problem_spaces": "Problem spaces",
+        "talent_pool_cta": "Talent pool",
+        "work_model_highlight": "Work model",
         "open_roles_board": "Open roles"
       },
       "unconfirmed": "We could not confirm that the change was saved. Check the version history before you try again.",

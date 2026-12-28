@@ -85,7 +85,9 @@ fn wire_document(headline: &str) -> Value {
         "version": 1,
         "theme": {
             "theme_mode": "light", "brand_primary_color": "#244A92",
-            "font_pair": "veytor", "logo_url": null
+            "font_pair": "veytor", "logo_url": null, "archetype": "ai_native",
+            "surface_style": "glass", "corner_radius": "pill", "density": "airy",
+            "hero_variant": "manifesto"
         },
         "blocks": [
             {"type": "hero", "headline": headline, "subheadline": "", "cta_label": "See roles"},
@@ -121,6 +123,10 @@ fn gateway_schema_projects_out_only_the_logo_and_keeps_strict_objects() {
         .as_array_mut()
         .unwrap()
         .retain(|field| field != "logo_url");
+    projection["properties"]["blocks"]["items"]["oneOf"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|variant| variant["properties"]["type"]["enum"][0] != "talent_pool_cta");
     assert_eq!(generated.value(), &projection);
 
     for (pointer, value) in [
