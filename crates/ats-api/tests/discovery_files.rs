@@ -152,7 +152,7 @@ async fn the_files_of_an_organization_list_its_open_jobs_only() {
     for line in [
         "## Open job",
         "Build the services.",
-        "- Rust (required): Production services.",
+        "- Rust: Production services.",
     ] {
         assert!(full.contains(line), "{line}: {full}");
     }
@@ -229,4 +229,65 @@ async fn a_published_site_without_jobs_is_listed() {
     assert!(sitemap.contains(&format!("<loc>{url}</loc>")), "{sitemap}");
     let llms = text(&app, "/careers/acme/llms.txt", MARKDOWN).await;
     assert!(llms.contains(&format!("]({url})")), "{llms}");
+}
+
+/// The status, content type and body of a job's address, asked with `accept`.
+async fn job_address(app: &AuthApp, uri: &str, accept: &str) -> TestResponse {
+    let request = axum::http::Request::get(uri)
+        .header("accept", accept)
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let response = common::send(&app.router, request).await;
+    let vary: Vec<_> = response.headers.get_all("vary").iter().collect();
+    assert!(
+        vary.iter().any(|value| *value == "accept"),
+        "{uri}: {vary:?}"
+    );
+    response
+}
+
+#[tokio::test]
+async fn a_job_has_a_markdown_page_under_both_addresses() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let open = acme.open(&app, "Open job").await;
+    let closed = acme.open(&app, "Closed job").await;
+    acme.transition(&app, &json!({ "id": closed }), "close", None)
+        .await;
+    let draft = acme.draft(&app, "Draft job").await;
+    let draft = draft["id"].as_str().unwrap();
+
+    let uri = format!("/careers/acme/jobs/{open}");
+    let by_name = job_address(&app, &format!("{uri}.md"), "*/*").await;
+    assert_eq!(by_name.status, 200, "{}", by_name.text);
+    assert_eq!(by_name.headers["content-type"], MARKDOWN);
+    assert_eq!(by_name.headers["cache-control"], "no-cache");
+    assert!(
+        by_name.text.starts_with("---\ntitle: \"Open job\"\n"),
+        "{}",
+        by_name.text
+    );
+    let asked = job_address(&app, &uri, "text/markdown, */*;q=0.1").await;
+    assert_eq!(asked.text, by_name.text);
+    let browser = job_address(&app, &uri, "text/html,*/*;q=0.8").await;
+    assert_eq!(browser.headers["content-type"], "text/html; charset=utf-8");
+    let preferred = job_address(&app, &uri, "text/html, text/markdown;q=0.5").await;
+    assert_eq!(preferred.text, browser.text);
+
+    let gone = job_address(&app, &format!("/careers/acme/jobs/{closed}.md"), "*/*").await;
+    assert_eq!(gone.status, 410, "{}", gone.text);
+    assert_eq!(gone.headers["content-type"], MARKDOWN);
+    assert!(!gone.text.contains("Closed job"), "{}", gone.text);
+    assert!(gone.text.contains("/careers/acme)"), "{}", gone.text);
+
+    let html = job_address(&app, &format!("/careers/acme/jobs/{draft}"), "*/*").await;
+    for hidden in [
+        format!("/careers/acme/jobs/{draft}.md"),
+        "/careers/acme/jobs/not-a-job.md".to_owned(),
+        format!("/careers/nobody/jobs/{open}.md"),
+    ] {
+        let response = job_address(&app, &hidden, "*/*").await;
+        assert_eq!(response.status, 404, "{hidden}");
+        assert_eq!(response.text, html.text, "{hidden}");
+    }
 }

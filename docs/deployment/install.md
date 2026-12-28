@@ -138,6 +138,10 @@ Then edit `$HOME/veytor/veytor.env`:
 - With `veytor-ee`, add the line `VEYTOR_LICENSE_KEY=...` with your
   [license key](enterprise-license.md#setting-the-key).
 - Set `PUBLIC_ORIGIN` to the address people type in the browser, without a path.
+- Add the line `WEB_APP_SHELL_PATH=` with the absolute path of `frontend/dist/client/index.html`,
+  so that the server can render the public careers pages. The account that runs the server must be
+  able to read the file, and it must come from the same release as the server. See
+  [Careers pages](configuration.md#careers-pages).
 
 Keep a backup of this file. The identity digest key cannot be replaced, and a database cannot
 start with another one. [Back up and restore](backup.md) says what else belongs to a backup. [Configuration](configuration.md) describes every setting.
@@ -209,7 +213,7 @@ Save this as `Caddyfile`, with your host name and the absolute path of `frontend
 
 ```caddy
 ats.example.com {
-	@api path /v1 /v1/* /healthz /readyz /openapi.json /mcp
+	@api path /v1 /v1/* /healthz /readyz /openapi.json /mcp /careers /careers/* /robots.txt /sitemap.xml /llms.txt /llms-full.txt
 	handle @api {
 		reverse_proxy 127.0.0.1:8080 {
 			flush_interval -1

@@ -11,11 +11,10 @@ use jiff::Timestamp;
 use serde::Deserialize;
 
 use super::escape::{markdown_block, markdown_text, yaml_string};
-use crate::country_packs::Currency;
-use crate::jobs::distribution::major_units;
+use super::pages::{place, salary, texts, workplace};
+use crate::jobs::public::PublicJobSummary;
 use crate::jobs::public::discovery::{JobText, Listing};
-use crate::jobs::public::{PublicJobSummary, PublicSalary};
-use crate::jobs::{JobLanguage, SalaryPeriod, WorkplaceType};
+use crate::jobs::{JobLanguage, WorkplaceType};
 use crate::organizations::PublicOrganization;
 
 /// The largest `llms-full.txt` of an organization, in bytes (ADR 0025 §9).
@@ -164,28 +163,14 @@ pub fn llms_full(origin: &str, organizations: &[PublicOrganization]) -> String {
     index(origin, organizations, "llms-full.txt")
 }
 
-/// The fixed texts about one job.
+/// The fixed texts about one job that the HTML pages have no use for. The others are theirs.
 #[derive(Debug, Deserialize)]
 struct Texts {
-    workplace_onsite: String,
-    workplace_hybrid: String,
-    workplace_remote: String,
-    period_year: String,
-    period_month: String,
-    period_week: String,
-    period_day: String,
-    period_hour: String,
     team: String,
-    workplace: String,
-    location: String,
-    salary: String,
-    apply: String,
     description: String,
-    requirements: String,
-    must_have: String,
 }
 
-fn texts(language: JobLanguage) -> &'static Texts {
+fn own_texts(language: JobLanguage) -> &'static Texts {
     fn parse(json: &str) -> Texts {
         serde_json::from_str(json).expect("the discovery texts hold every member")
     }
@@ -205,46 +190,16 @@ fn texts(language: JobLanguage) -> &'static Texts {
     }
 }
 
-fn workplace(job: &PublicJobSummary) -> &'static str {
-    let texts = texts(job.language);
-    match job.workplace_type {
-        WorkplaceType::Onsite => &texts.workplace_onsite,
-        WorkplaceType::Hybrid => &texts.workplace_hybrid,
-        WorkplaceType::Remote => &texts.workplace_remote,
-    }
+fn workplace_text(job: &PublicJobSummary) -> &'static str {
+    workplace(texts(job.language), job.workplace_type)
 }
 
 fn location(job: &PublicJobSummary) -> String {
-    let place = &job.location;
-    [
-        place.city.as_deref(),
-        place.subdivision_code.as_deref(),
-        Some(place.country_code.as_str()),
-    ]
-    .into_iter()
-    .flatten()
-    .map(markdown_text)
-    .collect::<Vec<_>>()
-    .join(", ")
+    markdown_text(&place(job))
 }
 
-/// `None` for a currency this build does not know, whose decimal places are unknown.
-fn salary(salary: &PublicSalary, language: JobLanguage) -> Option<String> {
-    let exponent = Currency::parse(&salary.currency)?.minor_unit_exponent();
-    let texts = texts(language);
-    let period = match salary.period {
-        SalaryPeriod::Year => &texts.period_year,
-        SalaryPeriod::Month => &texts.period_month,
-        SalaryPeriod::Week => &texts.period_week,
-        SalaryPeriod::Day => &texts.period_day,
-        SalaryPeriod::Hour => &texts.period_hour,
-    };
-    Some(format!(
-        "{} - {} {} {period}",
-        major_units(salary.min_minor_units, exponent),
-        major_units(salary.max_minor_units, exponent),
-        markdown_text(&salary.currency),
-    ))
+fn pay(job: &PublicJobSummary) -> Option<String> {
+    salary(texts(job.language), job)
 }
 
 /// `/careers/{org}/llms.txt`.
@@ -265,8 +220,8 @@ pub fn organization_llms(origin: &str, organization: &str, listing: &Listing) ->
     for job in &listing.jobs {
         let job = &job.summary;
         let url = job_url(origin, organization, job);
-        let mut facts = vec![workplace(job).to_owned(), location(job)];
-        facts.extend(job.salary.as_ref().and_then(|s| salary(s, job.language)));
+        let mut facts = vec![workplace_text(job).to_owned(), location(job)];
+        facts.extend(pay(job).map(|value| markdown_text(&value)));
         text.push_str(&format!(
             "- [{}]({url}): {}. [Markdown]({url}.md)\n",
             markdown_text(&job.title),
@@ -286,36 +241,33 @@ pub fn organization_llms(origin: &str, organization: &str, listing: &Listing) ->
 fn job_section(origin: &str, organization: &str, job: &JobText) -> String {
     let summary = &job.summary;
     let texts = texts(summary.language);
+    let own = own_texts(summary.language);
     let url = job_url(origin, organization, summary);
     let mut section = String::new();
     let mut fact = |name: &str, value: &str| {
         section.push_str(&format!("- {name}: {value}\n"));
     };
     fact(
-        &texts.team,
+        &own.team,
         &markdown_text(&summary.business_unit_display_name),
     );
-    fact(&texts.workplace, workplace(summary));
+    fact(&texts.workplace, workplace_text(summary));
     fact(&texts.location, &location(summary));
-    if let Some(value) = summary
-        .salary
-        .as_ref()
-        .and_then(|s| salary(s, summary.language))
-    {
-        fact(&texts.salary, &value);
+    if let Some(value) = pay(summary) {
+        fact(&texts.salary, &markdown_text(&value));
     }
-    fact(&texts.apply, &format!("<{url}/apply>"));
+    fact(&texts.apply, &format!("[{}]({url}/apply)", texts.apply));
     let description = markdown_block(&job.description);
     if !description.is_empty() {
-        section.push_str(&format!("\n### {}\n\n{description}\n", texts.description));
+        section.push_str(&format!("\n### {}\n\n{description}\n", own.description));
     }
     if !job.requirements.is_empty() {
         section.push_str(&format!("\n### {}\n\n", texts.requirements));
     }
     for requirement in &job.requirements {
         section.push_str(&format!("- {}", markdown_text(&requirement.name)));
-        if requirement.must_have {
-            section.push_str(&format!(" ({})", texts.must_have));
+        if !requirement.must_have {
+            section.push_str(&format!(" ({})", texts.optional_requirement));
         }
         let description = markdown_text(&requirement.description);
         if !description.is_empty() {
@@ -326,20 +278,23 @@ fn job_section(origin: &str, organization: &str, job: &JobText) -> String {
     section
 }
 
+/// The Markdown page of a job that was public and has closed. It shows nothing of the job.
+/// `organization` is given when it still has something public to link to.
+pub fn closed_markdown(origin: &str, language: JobLanguage, organization: Option<&str>) -> String {
+    let texts = texts(language);
+    let mut text = format!("# {}\n\n{}\n", texts.closed_title, texts.closed_body);
+    if let Some(organization) = organization {
+        let url = organization_url(origin, organization);
+        text.push_str(&format!("\n[{}]({url})\n", texts.see_open_jobs));
+    }
+    text
+}
+
 /// The Markdown page of one job, `/careers/{org}/jobs/{jobId}.md`: YAML front matter with the
 /// fields the job has, then its title and texts.
 pub fn job_markdown(origin: &str, organization: &str, job: &JobText) -> String {
     let summary = &job.summary;
     let url = job_url(origin, organization, summary);
-    let place = &summary.location;
-    let place: Vec<&str> = [
-        place.city.as_deref(),
-        place.subdivision_code.as_deref(),
-        Some(place.country_code.as_str()),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
     let workplace = match summary.workplace_type {
         WorkplaceType::Onsite => "onsite",
         WorkplaceType::Hybrid => "hybrid",
@@ -352,12 +307,8 @@ pub fn job_markdown(origin: &str, organization: &str, job: &JobText) -> String {
     field("title", &summary.title);
     field("company", &summary.business_unit_display_name);
     field("workplace_type", workplace);
-    field("location", &place.join(", "));
-    if let Some(value) = summary
-        .salary
-        .as_ref()
-        .and_then(crate::jobs::feed::salary_text)
-    {
+    field("location", &place(summary));
+    if let Some(value) = pay(summary) {
         field("salary", &value);
     }
     field("apply_url", &format!("{url}/apply"));

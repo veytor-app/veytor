@@ -831,3 +831,23 @@ async fn a_single_role_install_builds_its_indexes_in_process() {
     server.await.expect("server task").expect("shutdown");
     pool.close().await;
 }
+
+#[tokio::test]
+async fn startup_refuses_a_web_app_shell_it_cannot_use() {
+    let test_db = TestDatabase::create().await;
+    let directory = tempfile::tempdir().expect("directory");
+    let not_a_shell = directory.path().join("index.html");
+    std::fs::write(&not_a_shell, "<html></html>").expect("write");
+
+    for path in [directory.path().join("missing.html"), not_a_shell] {
+        let mut config = config_for(&test_db, false);
+        config.web_app_shell_path = Some(path);
+
+        let Err(error) = PreparedApi::prepare(&config).await else {
+            panic!("startup accepted the file");
+        };
+
+        assert!(matches!(error, StartupError::WebAppShell(_)), "{error}");
+        assert!(error.to_string().starts_with("WEB_APP_SHELL_PATH: "));
+    }
+}

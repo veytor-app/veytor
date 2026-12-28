@@ -10,8 +10,8 @@ use ats_core::jobs::public::discovery as reads;
 use ats_core::organizations::{self, PublicOrganization};
 use ats_core::public_pages::discovery::{self, FullText, MAX_FULL_TEXT};
 use axum::extract::State;
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
-use axum::http::{HeaderValue, StatusCode};
+use axum::http::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Extension, Router};
@@ -20,6 +20,7 @@ use tokio::time::Instant;
 
 use crate::app::AppState;
 use crate::error::{ApiError, PageResponse};
+use crate::routes::ssr_careers::{self, Found, Job};
 
 const TEXT: &str = "text/plain; charset=utf-8";
 const XML: &str = "application/xml; charset=utf-8";
@@ -131,6 +132,64 @@ pub(crate) async fn organization_file(
         Err(PublicError::NotFound) => None,
         Err(PublicError::Db(err)) => Some(ApiError::from(err).into_response()),
     }
+}
+
+/// Whether `Accept` names Markdown and does not rank HTML above it.
+pub(super) fn prefers_markdown(headers: &HeaderMap) -> bool {
+    let (mut markdown, mut html) = (0.0_f32, 0.0_f32);
+    let values = headers.get_all(ACCEPT).iter();
+    for range in values
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+    {
+        let mut parts = range.split(';').map(str::trim);
+        let kind = parts.next().unwrap_or_default();
+        let quality = parts
+            .find_map(|part| part.strip_prefix("q="))
+            .map_or(1.0, |q| q.parse().unwrap_or(0.0));
+        if kind.eq_ignore_ascii_case("text/markdown") {
+            markdown = markdown.max(quality);
+        } else if kind.eq_ignore_ascii_case("text/html") {
+            html = html.max(quality);
+        }
+    }
+    markdown > 0.0 && markdown >= html
+}
+
+/// The Markdown page of a job, with the status rules of its HTML page. Without a public origin
+/// its links are relative.
+pub(super) async fn job_markdown(
+    state: &AppState,
+    organization: &str,
+    job: &str,
+) -> Result<Found, ats_core::db::DbError> {
+    let origin = state.auth.public_origin.as_deref().unwrap_or_default();
+    Ok(match ssr_careers::job(state, organization, job).await? {
+        Job::Open(open) => {
+            let slug = open.organization_slug.clone();
+            let job = reads::JobText {
+                summary: open.summary,
+                description: open.description,
+                requirements: open.requirements,
+            };
+            Found::Markdown(StatusCode::OK, discovery::job_markdown(origin, &slug, &job))
+        }
+        Job::Closed { language, linked } => Found::Markdown(
+            StatusCode::GONE,
+            discovery::closed_markdown(origin, language, linked.then_some(organization)),
+        ),
+        Job::Nothing => Found::Nothing,
+    })
+}
+
+/// A job's Markdown page, which caches must ask about again (ADR 0025 §7).
+pub(super) fn markdown_page(status: StatusCode, body: String) -> Response {
+    let mut response = (status, file(MARKDOWN, body)).into_response();
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    response.extensions_mut().insert(PageResponse);
+    response
 }
 
 /// A file that caches may keep for five minutes (ADR 0025 §7).

@@ -311,3 +311,32 @@ pub async fn get_open(
         summary: summary(row.summary),
     })
 }
+
+/// The language of the job `id` of the organization with `slug`, when it was public and is now
+/// `closed` or `filled` in a unit that is not archived (ADR 0025 §4). Nothing else of a job that
+/// is not open is read. `None` for every other case.
+pub async fn closed_language(
+    pool: &PgPool,
+    slug: &str,
+    id: JobId,
+) -> Result<Option<JobLanguage>, DbError> {
+    let Some(organization_id) = crate::organizations::public_id_by_slug(pool, slug).await? else {
+        return Ok(None);
+    };
+    let mut tx = PublicReadTx::begin(pool, organization_id).await?;
+    let language = job_public::closed_language(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(language)
+}
+
+/// The public name of the organization with `slug`. A caller shows it only when the
+/// organization has something public.
+pub async fn organization_name(pool: &PgPool, slug: &str) -> Result<Option<String>, DbError> {
+    let Some(organization_id) = crate::organizations::public_id_by_slug(pool, slug).await? else {
+        return Ok(None);
+    };
+    let mut tx = PublicReadTx::begin(pool, organization_id).await?;
+    let name = job_public::organization_name(&mut tx).await?;
+    tx.commit().await?;
+    Ok(name)
+}

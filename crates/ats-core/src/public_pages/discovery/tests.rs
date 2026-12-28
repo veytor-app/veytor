@@ -112,7 +112,7 @@ fn the_llms_file_of_an_organization_lists_each_job_with_its_markdown_page() {
         text.contains(&format!(
             "- [Engineer]({url}): Hybrid; Austin, US\\-TX, US. [Markdown]({url}.md)\n"
         )) || text.contains(&format!(
-            "- [Engineer]({url}): Hybrid; Austin, US-TX, US. [Markdown]({url}.md)\n"
+            "- [Engineer]({url}): Hybrid; Austin, TX, US. [Markdown]({url}.md)\n"
         )),
         "{text}"
     );
@@ -132,7 +132,7 @@ fn the_full_text_uses_the_language_of_the_job() {
         "- Modelo de trabalho: Híbrido",
         "### Descrição",
         "### Requisitos",
-        "- Rust (obrigatório): Production services.",
+        "- Rust: Production services.",
     ] {
         assert!(text.contains(line), "{line}: {text}");
     }
@@ -167,7 +167,7 @@ fn a_job_page_has_the_front_matter_of_the_fields_the_job_has() {
     assert_eq!(front["title"].as_str(), Some("Engineer"));
     assert_eq!(front["company"].as_str(), Some("Acme Cloud"));
     assert_eq!(front["workplace_type"].as_str(), Some("hybrid"));
-    assert_eq!(front["location"].as_str(), Some("Austin, US-TX, US"));
+    assert_eq!(front["location"].as_str(), Some("Austin, TX, US"));
     assert!(front["salary"].is_badvalue());
     assert_eq!(front["posted_at"].as_str(), Some("1970-01-01T00:00:00Z"));
     assert!(front["apply_url"].as_str().unwrap().ends_with("/apply"));

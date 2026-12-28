@@ -1,18 +1,4 @@
 {
-  "workplace_onsite": "On-site",
-  "workplace_hybrid": "Hybrid",
-  "workplace_remote": "Remote",
-  "period_year": "per year",
-  "period_month": "per month",
-  "period_week": "per week",
-  "period_day": "per day",
-  "period_hour": "per hour",
   "team": "Team",
-  "workplace": "Workplace",
-  "location": "Location",
-  "salary": "Salary",
-  "apply": "Apply",
-  "description": "Description",
-  "requirements": "Requirements",
-  "must_have": "required"
+  "description": "Description"
 }

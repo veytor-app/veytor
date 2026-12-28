@@ -1,18 +1,4 @@
 {
-  "workplace_onsite": "Presencial",
-  "workplace_hybrid": "Híbrido",
-  "workplace_remote": "Remoto",
-  "period_year": "por ano",
-  "period_month": "por mês",
-  "period_week": "por semana",
-  "period_day": "por dia",
-  "period_hour": "por hora",
   "team": "Equipe",
-  "workplace": "Modelo de trabalho",
-  "location": "Local",
-  "salary": "Salário",
-  "apply": "Candidatar-se",
-  "description": "Descrição",
-  "requirements": "Requisitos",
-  "must_have": "obrigatório"
+  "description": "Descrição"
 }
