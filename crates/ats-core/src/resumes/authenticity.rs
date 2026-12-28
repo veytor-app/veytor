@@ -220,9 +220,16 @@ fn offset(units: usize) -> u32 {
     u32::try_from(units).unwrap_or(u32::MAX)
 }
 
-/// The phrases in `text`, in text order, each place once.
+/// The phrases in `text`, in text order, each place once. The matcher reads a default-ignorable
+/// character as part of the word around it; written in place of a space, it joins two. The text
+/// is therefore also read with every dropped character as a separator.
 fn injections(text: &str) -> Vec<Match> {
-    let mut matches: Vec<Match> = matcher::readings(text)
+    let mut readings = matcher::readings(text);
+    let spaced: String = text.chars().map(as_separator).collect();
+    if spaced != text {
+        readings.push(matcher::words(&spaced));
+    }
+    let mut matches: Vec<Match> = readings
         .iter()
         .flat_map(|words| phrases_in(words))
         .collect();
@@ -237,6 +244,18 @@ fn injections(text: &str) -> Vec<Match> {
         overlaps
     });
     matches
+}
+
+/// A character the matcher drops as one that separates words, as long in bytes and in UTF-16
+/// units, so that the places in the text stay.
+fn as_separator(c: char) -> char {
+    match (matcher::is_dropped(c), c.len_utf8()) {
+        (false, _) => c,
+        (true, 1) => ' ',
+        (true, 2) => '\u{A0}',
+        (true, 3) => '\u{2003}',
+        (true, _) => '\u{1F600}',
+    }
 }
 
 /// The phrases in one reading of a text.
