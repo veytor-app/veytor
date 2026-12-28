@@ -8650,6 +8650,14 @@
             },
             "type": "array"
           },
+          "job_id": {
+            "description": "The job of `application_id`. It stays after the file content is deleted.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "line": {
             "format": "int64",
             "minimum": 0,
@@ -8699,6 +8707,7 @@
           "values",
           "candidate_id",
           "application_id",
+          "job_id",
           "committed_action",
           "changed_since_preview"
         ],
@@ -27697,13 +27706,13 @@
             }
           }
         },
-        "summary": "The unit's imports, newest first.",
+        "summary": "List the imports of a business unit, newest first.",
         "tags": [
           "imports"
-        ],
-        "x-contract-only": true
+        ]
       },
       "post": {
+        "description": "The whole file is checked before an import exists.",
         "operationId": "createImport",
         "parameters": [
           {
@@ -27911,8 +27920,7 @@
         "summary": "Upload a file to import.",
         "tags": [
           "imports"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/imports/{import_id}": {
@@ -28030,15 +28038,15 @@
             }
           }
         },
-        "summary": "One import.",
+        "summary": "Read an import.",
         "tags": [
           "imports"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/imports/{import_id}/cancel": {
       "post": {
+        "description": "Cancelling deletes the file content.",
         "operationId": "cancelImport",
         "parameters": [
           {
@@ -28170,11 +28178,10 @@
             }
           }
         },
-        "summary": "Cancel an import, or stop it while it commits.",
+        "summary": "Cancel an import, or stop one that is committing.",
         "tags": [
           "imports"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/imports/{import_id}/commit": {
@@ -28478,15 +28485,15 @@
             }
           }
         },
-        "summary": "The errors as CSV, one record per error, in the caller's locale.",
+        "summary": "The errors of an import as a CSV file, one record for each error.",
         "tags": [
           "imports"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/imports/{import_id}/mapping": {
       "put": {
+        "description": "Changing the format, encoding or delimiter reads the file again. Any other mapping starts the\ndry run. `values.job` takes at most 500 entries, `values.stage` at most 500 stage entries in\nall (a job with an empty map counts as one), and a file value at most 10000 characters. A file\nvalue with a leading or trailing space is refused.",
         "operationId": "putImportMapping",
         "parameters": [
           {
@@ -28664,11 +28671,10 @@
             }
           }
         },
-        "summary": "Store the mapping and compute a preview.",
+        "summary": "Map the file's columns and values.",
         "tags": [
           "imports"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/imports/{import_id}/rows": {
@@ -28870,11 +28876,10 @@
             }
           }
         },
-        "summary": "The rows of the preview, by line, with what the commit did.",
+        "summary": "The rows of a preview, by line, with what the commit did.",
         "tags": [
           "imports"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/imports/{import_id}/values": {
@@ -29068,11 +29073,10 @@
             }
           }
         },
-        "summary": "The distinct values of a column, to map jobs and stages.",
+        "summary": "The distinct values of a column, most frequent first.",
         "tags": [
           "imports"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/inbound-email": {

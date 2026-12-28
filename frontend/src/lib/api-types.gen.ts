@@ -1131,10 +1131,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The unit's imports, newest first. */
+        /** List the imports of a business unit, newest first. */
         get: operations["listImports"];
         put?: never;
-        /** Upload a file to import. */
+        /**
+         * Upload a file to import.
+         * @description The whole file is checked before an import exists.
+         */
         post: operations["createImport"];
         delete?: never;
         options?: never;
@@ -1149,7 +1152,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One import. */
+        /** Read an import. */
         get: operations["getImport"];
         put?: never;
         post?: never;
@@ -1168,7 +1171,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Cancel an import, or stop it while it commits. */
+        /**
+         * Cancel an import, or stop one that is committing.
+         * @description Cancelling deletes the file content.
+         */
         post: operations["cancelImport"];
         delete?: never;
         options?: never;
@@ -1200,7 +1206,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The errors as CSV, one record per error, in the caller's locale. */
+        /** The errors of an import as a CSV file, one record for each error. */
         get: operations["downloadImportErrors"];
         put?: never;
         post?: never;
@@ -1218,7 +1224,13 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Store the mapping and compute a preview. */
+        /**
+         * Map the file's columns and values.
+         * @description Changing the format, encoding or delimiter reads the file again. Any other mapping starts the
+         *     dry run. `values.job` takes at most 500 entries, `values.stage` at most 500 stage entries in
+         *     all (a job with an empty map counts as one), and a file value at most 10000 characters. A file
+         *     value with a leading or trailing space is refused.
+         */
         put: operations["putImportMapping"];
         post?: never;
         delete?: never;
@@ -1234,7 +1246,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The rows of the preview, by line, with what the commit did. */
+        /** The rows of a preview, by line, with what the commit did. */
         get: operations["listImportRows"];
         put?: never;
         post?: never;
@@ -1251,7 +1263,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The distinct values of a column, to map jobs and stages. */
+        /** The distinct values of a column, most frequent first. */
         get: operations["getImportColumnValues"];
         put?: never;
         post?: never;
@@ -7311,6 +7323,11 @@ export interface components {
             changed_since_preview: boolean;
             committed_action: null | components["schemas"]["ImportCommittedAction"];
             errors: components["schemas"]["ImportRowError"][];
+            /**
+             * Format: uuid
+             * @description The job of `application_id`. It stays after the file content is deleted.
+             */
+            job_id: string | null;
             /** Format: int64 */
             line: number;
             matched_on: components["schemas"]["ImportKey"][];
