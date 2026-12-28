@@ -44,6 +44,7 @@ This ADR decides where the approval gate is enforced (A1), how public job reads 
   3. The query selects only the columns of `PublicJobSummary` or `PublicJob` (never `SELECT *`), with `status = 'open'` and `organization_id = $1` in its `WHERE` clause, joining the business unit only for its display name.
 - **`PublicReadTx` is not a `TenantTx`.** It is a distinct type with a `pub(crate)` constructor, and only the functions of `jobs::public` take it. No other repository function accepts it, so a public route cannot reach any other tenant data even by mistake, and it cannot write.
 - **One `404`.** An unknown slug, another organization's job ID, a job in any status but `open`, and an organization with no `open` job all return the same `NotFound` from `ats-core`, which the API maps to the one `404 not-found` body.
+  - **Amended by [ADR 0025](0025-server-html-for-public-careers-pages.md) (2026-12-28):** the HTML and Markdown job routes answer `410` for a closed or filled job that has been public. The JSON API keeps the one `404`.
 - **Why not the portal's pattern** (ADR 0004 §6, a `TenantScope` minted for a principal): a portal session is a principal with an identity and a session. A public visitor has neither, and a minted `TenantScope` would let a handler call any tenant repository function. A read-only, single-purpose transaction type is the narrowest grant that serves the page.
 
 ### 3. Auditing the AI Job Architect (A3)
