@@ -95,12 +95,13 @@ test("a generated career site becomes public only when published, and can be rol
       const order = () => shown.evaluateAll((all) => all.map((block) => block.getAttribute("data-testid")));
       const hero = page.getByTestId("career-edit-hero");
       await hero.locator("summary").click();
-      await hero.getByLabel(app.t("jobs.careerSite.fields.headline")).fill("Edited, not saved");
+      await hero.getByLabel(app.t("jobs.careerSite.fields.headline"), { exact: true }).fill("Edited, not saved");
       await expect(preview.getByTestId("career-block-hero")).toContainText("Edited, not saved");
       await expect(page.getByTestId("career-unsaved")).toBeVisible();
       await expect(page.getByTestId("career-publish")).toBeDisabled();
-      await page.getByTestId("career-brand-color").fill("#123456");
-      await expect(preview.getByTestId("career-site-renderer")).toHaveAttribute("style", /--career-primary: ?#/);
+      // The preview takes the new color at once. A later step needs #123456 to be a change, so not that one.
+      await page.getByTestId("career-brand-color").fill("#234567");
+      await expect(preview.getByTestId("career-site-renderer")).toHaveAttribute("style", /--career-primary: ?#234567/);
       // The hero and the roles board cannot be removed.
       await expect(page.getByTestId("career-remove-hero")).toHaveCount(0);
       await expect(page.getByTestId("career-remove-open_roles_board")).toHaveCount(0);
@@ -109,8 +110,8 @@ test("a generated career site becomes public only when published, and can be rol
       if (await banner.count()) await banner.click();
       await page.getByTestId("career-add-cta_banner").click();
       const added = page.getByTestId("career-edit-cta_banner");
-      await added.getByLabel(app.t("jobs.careerSite.fields.headline")).fill("Join the team");
-      await added.getByLabel(app.t("jobs.careerSite.fields.button")).fill("See open roles");
+      await added.getByLabel(app.t("jobs.careerSite.fields.headline"), { exact: true }).fill("Join the team");
+      await added.getByLabel(app.t("jobs.careerSite.fields.button"), { exact: true }).fill("See open roles");
       await page.getByTestId("career-up-cta_banner").click();
       const before = await order();
       expect(before.at(-2)).toBe("career-block-cta_banner");
