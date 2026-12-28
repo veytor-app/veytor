@@ -83,6 +83,8 @@ export class ApiError extends Error implements ProblemDetails {
   readonly errors?: FieldError[];
   readonly conflicts?: GeneratedProblemDetails["conflicts"];
   readonly code?: string;
+  /** The batch that is committing, on `import-in-progress`. */
+  readonly importId?: string;
   /** How long to wait before trying again, from the response's `Retry-After` header. */
   readonly retryAfterSeconds?: number;
 
@@ -105,6 +107,7 @@ export class ApiError extends Error implements ProblemDetails {
       interviewers?: IneligibleInterviewer[] | undefined;
       scheduling?: SchedulingState;
       addPlan?: AddPlan;
+      importId?: string;
     },
   ) {
     // The message carries the status and title only, never a body or a URL with query data.
@@ -131,6 +134,7 @@ export class ApiError extends Error implements ProblemDetails {
       this.code = problem.code;
     }
     if (options?.pipelineConflict) this.pipelineConflict = options.pipelineConflict;
+    if (options?.importId) this.importId = options.importId;
     if (options?.interviewers) this.interviewers = options.interviewers;
     if (options?.scheduling) this.scheduling = options.scheduling;
     if (options?.addPlan) this.addPlan = options.addPlan;
@@ -398,6 +402,8 @@ async function toApiError(response: Response): Promise<ApiError> {
   const errors = fieldErrors(problem.errors);
   const code = optionalString(problem.code);
   const pipelineConflict = readPipelineConflict(response.status, problem);
+  const importId =
+    problem.type === "urn:talvoro:problem:import-in-progress" ? conflictId(problem.import_id) : undefined;
   const conflicts = candidateConflicts(problem.conflicts);
   const interviewers = ineligibleInterviewers(problem.interviewers);
   const scheduling = readSchedulingState(response.status, problem);
@@ -421,6 +427,7 @@ async function toApiError(response: Response): Promise<ApiError> {
       ...(pipelineConflict ? { pipelineConflict } : {}),
       ...(scheduling ? { scheduling } : {}),
       ...(addPlan ? { addPlan } : {}),
+      ...(importId ? { importId } : {}),
     },
   );
 }

@@ -4645,7 +4645,7 @@
         "cell_too_long": "Um valor do arquivo tem mais de 10.000 caracteres. Encurte-o e envie de novo.",
         "nested_too_deep": "O JSON tem níveis demais. Simplifique a estrutura e envie de novo."
       },
-      "permission_revoked": "A importação parou porque a permissão de quem a iniciou foi removida. Peça acesso a um administrador e envie de novo.",
+      "permission_revoked": "A importação parou porque quem a iniciou perdeu a permissão de importar, ou a unidade de negócio foi arquivada. Peça a um administrador para verificar e envie de novo.",
       "job_failed": "A importação parou por um problema no servidor. Envie o arquivo de novo; linhas já importadas são ignoradas.",
       "mapping": {
         "identity_key_required": "Mapeie ao menos um entre e-mail, telefone, documento fiscal ou URL do LinkedIn.",
@@ -4719,6 +4719,116 @@
       "locale_differs": "O idioma difere do salvo. O salvo é mantido.",
       "stage_differs": "A candidatura está em outra etapa. Ela não é movida."
     },
+    "committedDescription": "Os candidatos são gravados uma linha por vez.",
+    "commit": {
+      "confirmation": "Confirmo que podemos usar estes dados e que removi todas as pessoas que pediram a exclusão desde que este arquivo foi exportado.",
+      "back": "Voltar à prévia",
+      "action": "Importar",
+      "starting": "Iniciando a importação",
+      "checking": "A resposta se perdeu, então a importação pode ter começado. Verificando o status.",
+      "notStarted": "A importação não aparece como iniciada. Você pode selecionar Importar de novo; ela não é executada duas vezes.",
+      "inProgress": "Outra importação desta unidade de negócio está em andamento. Espere terminar e tente de novo:",
+      "conflict": "Esta importação mudou nesse meio tempo. Confira a prévia de novo.",
+      "forbidden": "Para importar você também precisa gerenciar candidatos e candidaturas. Peça acesso a um administrador.",
+      "nothing": "Este arquivo não tem nada para criar ou mesclar.",
+      "textChanged": "O texto de confirmação mudou. Recarregue a página e confirme de novo.",
+      "failed": "Não foi possível iniciar a importação. Tente de novo."
+    },
+    "progress": {
+      "rows": "{{done}} de {{total}} linhas processadas",
+      "label": "Progresso da importação",
+      "note": "Você pode sair desta página; a importação continua. Parar não desfaz as linhas já gravadas.",
+      "stale": "Não foi possível atualizar o progresso. Tentando de novo; a importação continua.",
+      "stopping": "Parando a importação. Ela termina depois da linha atual."
+    },
+    "stop": {
+      "action": "Parar importação",
+      "title": "Parar esta importação?",
+      "description": "Ela para depois da linha atual. As linhas já gravadas permanecem, e o arquivo é excluído.",
+      "keep": "Continuar importando",
+      "confirm": "Parar importação",
+      "failed": "Não foi possível parar a importação. Confira o status e tente de novo.",
+      "unknown": "A resposta se perdeu, então o pedido para parar pode ter sido recebido. Confira o status antes de tentar de novo."
+    },
+    "result": {
+      "title": {
+        "completed": "Importação concluída",
+        "cancelled": "Importação interrompida",
+        "failed": "A importação terminou com uma falha"
+      },
+      "fileDeleted": "O arquivo e seus valores foram excluídos. Linhas, resultados e links continuam aqui.",
+      "tiles": {
+        "created": "Candidatos criados",
+        "merged": "Mesclados",
+        "applications": "Candidaturas criadas",
+        "keys": "Chaves de contato adicionadas",
+        "skipped": "Ignoradas",
+        "error": "Recusadas"
+      },
+      "tileHints": {
+        "created": "Novos candidatos",
+        "merged": "Linhas somadas a um candidato existente",
+        "applications": "Candidaturas adicionadas a vagas",
+        "keys": "Contatos e documentos adicionados a candidatos",
+        "skipped": "Linhas deixadas de fora, nada a corrigir",
+        "error": "Linhas que não foram importadas"
+      },
+      "changed": "Mudaram desde a prévia",
+      "openBoard": "Abrir quadro da vaga",
+      "openBoardLine": "Abrir quadro da vaga, linha {{line}}",
+      "table": "Linhas do resultado",
+      "columns": {
+        "line": "Linha",
+        "outcome": "Resultado",
+        "candidate": "Candidato",
+        "reasons": "Motivos e avisos"
+      },
+      "outcomes": {
+        "created": "Criada",
+        "merged": "Mesclada",
+        "skipped": "Ignorada",
+        "error": "Recusada",
+        "not_processed": "Não processada"
+      }
+    },
+    "history": {
+      "title": "Importações",
+      "link": "Todas as importações",
+      "description": "Todas as importações desta unidade de negócio, da mais recente para a mais antiga.",
+      "loading": "Carregando as importações",
+      "loadFailed": "Não foi possível carregar as importações. Tente de novo.",
+      "emptyTitle": "Nenhuma importação ainda",
+      "emptyDescription": "Cada arquivo enviado aparece aqui com o status e o resultado.",
+      "more": "Carregar mais",
+      "you": "Você",
+      "review": "Revisar e importar",
+      "continue": "Continuar",
+      "columns": {
+        "id": "ID do arquivo",
+        "status": "Situação",
+        "counts": "Linhas",
+        "creator": "Criada por",
+        "created": "Criada em",
+        "finished": "Concluída em",
+        "actions": "Ações"
+      },
+      "statuses": {
+        "inspecting": "Lendo",
+        "needs_mapping": "Falta mapear",
+        "validating": "Verificando",
+        "previewed": "Pronta para importar",
+        "committing": "Importando",
+        "completed": "Concluída",
+        "cancelled": "Cancelada",
+        "failed": "Falhou",
+        "expired": "Expirada",
+        "stopped": "Interrompida"
+      },
+      "committedCounts": "Criados {{created}} · Mesclados {{merged}} · Recusadas {{refused}}",
+      "previewCounts": "Novos {{created}} · Mesclar {{merged}} · Recusadas {{refused}}",
+      "rowCount": "{{rows}} no total",
+      "nothingToImport": "Nada a importar"
+    },
     "title": "Importar candidatos",
     "description": "Veja o que o arquivo faria antes de gravar qualquer coisa.",
     "loading": "Carregando a importação",
@@ -4745,7 +4855,7 @@
       "tooLarge": "O arquivo tem mais de 25 MiB. Divida-o em arquivos menores e envie um de cada vez.",
       "limit": "Esta unidade já tem 10 importações em andamento. Conclua ou cancele uma e envie de novo.",
       "tooMany": "Muitos envios em pouco tempo. Aguarde alguns minutos e envie de novo.",
-      "storageUnavailable": "O armazenamento de arquivos está indisponível. Nada foi salvo. Tente mais tarde.",
+      "storageUnavailable": "Não é possível enviar o arquivo agora. Tente de novo em alguns minutos.",
       "outcomeUnknown": "A conexão caiu, então o arquivo pode ter sido recebido. Envie de novo; uma importação sem uso expira em 14 dias.",
       "failed": "Não foi possível enviar o arquivo. Tente de novo."
     },
@@ -4762,7 +4872,8 @@
       "description": "O arquivo e a prévia são excluídos. Nenhum candidato foi alterado.",
       "keep": "Manter a importação",
       "confirm": "Cancelar e excluir",
-      "failed": "Não foi possível cancelar. Confira o status e tente de novo."
+      "failed": "Não foi possível cancelar. Confira o status e tente de novo.",
+      "unknown": "A resposta se perdeu, então a importação pode ter sido cancelada. Confira o status antes de tentar de novo."
     },
     "parser": {
       "title": "Como o arquivo é lido",
@@ -4787,7 +4898,13 @@
       "back": "Voltar às colunas",
       "conflict": "Esta importação mudou nesse meio-tempo. Confira o status e mapeie de novo.",
       "unknown": "A resposta se perdeu, então o mapeamento pode ter sido salvo. Confira o status antes de tentar de novo.",
-      "failed": "Não foi possível salvar o mapeamento. Tente de novo."
+      "failed": "Não foi possível salvar o mapeamento. Tente de novo.",
+      "leave": {
+        "title": "Sair sem salvar o mapeamento?",
+        "description": "Suas escolhas de colunas e valores não foram salvas.",
+        "stay": "Continuar mapeando",
+        "leave": "Sair sem salvar"
+      }
     },
     "defaults": {
       "title": "Valores para linhas sem valor próprio",
@@ -4823,6 +4940,7 @@
     "values": {
       "loading": "Carregando os valores do arquivo",
       "loadFailed": "Não foi possível carregar os valores. Tente de novo.",
+      "empty": "A coluna de vaga não tem valores. Você pode seguir para a prévia.",
       "truncated": "Só os 500 valores mais frequentes aparecem. Linhas com outros valores são recusadas; divida o arquivo se precisar delas.",
       "jobValue": "Vaga no arquivo",
       "rows": "Linhas",
@@ -4892,10 +5010,12 @@
         "reasons": "Motivos e avisos"
       },
       "openCandidate": "Abrir candidato",
-      "holderLine": "Linha {{line}} deste arquivo"
+      "holderLine": "Linha {{line}} deste arquivo",
+      "continue": "Continuar para importar",
+      "nothingToImport": "Nada a importar: este arquivo não criaria nem mesclaria nenhum candidato."
     },
     "skip": {
-      "already_imported": "Já importada. Nada a fazer.",
+      "already_imported": "Já está no Veytor ou em uma linha anterior deste arquivo. Nada a fazer.",
       "no_change": "O candidato já tem tudo desta linha. Nada a fazer."
     }
   }

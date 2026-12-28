@@ -626,6 +626,8 @@ pub struct AppState {
     pub(crate) upload_admission: Arc<Admission>,
     /// The import files read at once (ADR 0024 A4).
     pub(crate) import_parsing: Arc<tokio::sync::Semaphore>,
+    /// The import uploads whose bytes are in memory (ADR 0024 A4).
+    pub(crate) import_uploads: Arc<Admission>,
     pub(crate) inbound_email: Arc<InboundEmailSettings>,
     /// Staff erasures of submissions (ADR 0014 A5).
     pub(crate) erasure_admission: Arc<Admission>,
@@ -762,6 +764,7 @@ impl AppState {
             import_parsing: Arc::new(tokio::sync::Semaphore::new(
                 crate::routes::imports::PARSE_PERMITS,
             )),
+            import_uploads: Arc::new(Admission::new(crate::routes::imports::UPLOAD_PLACES)),
             inbound_email: Arc::default(),
             erasure_admission: Arc::new(Admission::new(DEFAULT_ADMISSION.erasure)),
             pool,
@@ -1058,6 +1061,11 @@ impl AppState {
     /// The admission of uploads.
     pub fn upload_admission(&self) -> Arc<Admission> {
         self.upload_admission.clone()
+    }
+
+    /// The admission of import uploads.
+    pub fn import_upload_admission(&self) -> Arc<Admission> {
+        self.import_uploads.clone()
     }
 
     pub fn with_erasure_limits(mut self, limits: Limits) -> Self {

@@ -4645,7 +4645,7 @@
         "cell_too_long": "A value in the file has more than 10,000 characters. Shorten it and upload again.",
         "nested_too_deep": "The JSON is nested too deeply. Flatten it and upload again."
       },
-      "permission_revoked": "The import stopped because the permission of the person who started it was removed. Ask an admin for access, then upload again.",
+      "permission_revoked": "The import stopped because the person who started it lost the permission to import, or the business unit was archived. Ask an admin to check, then upload again.",
       "job_failed": "The import stopped on a server problem. Upload the file again; rows already imported are skipped.",
       "mapping": {
         "identity_key_required": "Map at least one of email, phone, tax ID or LinkedIn URL.",
@@ -4719,6 +4719,116 @@
       "locale_differs": "The language differs from the stored one. The stored one is kept.",
       "stage_differs": "The application is in another stage. It is not moved."
     },
+    "committedDescription": "Candidates are written one row at a time.",
+    "commit": {
+      "confirmation": "I confirm that we may use this data, and that I removed every person who asked for erasure since this file was exported.",
+      "back": "Back to preview",
+      "action": "Import",
+      "starting": "Starting the import",
+      "checking": "The answer was lost, so the import may have started. Checking its status.",
+      "notStarted": "The import does not show as started. You can select Import again; it cannot run twice.",
+      "inProgress": "Another import of this business unit is running. Wait for it to finish, then try again:",
+      "conflict": "This import changed in the meantime. Check the preview again.",
+      "forbidden": "To import you also need to manage candidates and applications. Ask an admin for access.",
+      "nothing": "This file has nothing to create or merge.",
+      "textChanged": "The confirmation text changed. Reload the page and confirm it again.",
+      "failed": "The import could not be started. Try again."
+    },
+    "progress": {
+      "rows": "{{done}} of {{total}} rows processed",
+      "label": "Import progress",
+      "note": "You can leave this page; the import goes on. Stopping does not undo rows already written.",
+      "stale": "The progress could not be refreshed. Trying again; the import goes on.",
+      "stopping": "Stopping the import. It ends after the current row."
+    },
+    "stop": {
+      "action": "Stop import",
+      "title": "Stop this import?",
+      "description": "It stops after the current row. Rows already written stay, and the file is deleted.",
+      "keep": "Keep importing",
+      "confirm": "Stop import",
+      "failed": "The import could not be stopped. Check its status and try again.",
+      "unknown": "The answer was lost, so the stop may have been received. Check the status before trying again."
+    },
+    "result": {
+      "title": {
+        "completed": "Import finished",
+        "cancelled": "Import stopped",
+        "failed": "Import ended with a failure"
+      },
+      "fileDeleted": "The file and its values were deleted. Lines, outcomes and links stay here.",
+      "tiles": {
+        "created": "Candidates created",
+        "merged": "Merged",
+        "applications": "Applications created",
+        "keys": "Contact keys added",
+        "skipped": "Skipped",
+        "error": "Refused"
+      },
+      "tileHints": {
+        "created": "New candidates",
+        "merged": "Rows added to an existing candidate",
+        "applications": "Applications added to jobs",
+        "keys": "Contacts and IDs added to candidates",
+        "skipped": "Rows left out, nothing to fix",
+        "error": "Rows that were not imported"
+      },
+      "changed": "Changed since preview",
+      "openBoard": "Open job board",
+      "openBoardLine": "Open job board, line {{line}}",
+      "table": "Result rows",
+      "columns": {
+        "line": "Line",
+        "outcome": "Outcome",
+        "candidate": "Candidate",
+        "reasons": "Reasons and warnings"
+      },
+      "outcomes": {
+        "created": "Created",
+        "merged": "Merged",
+        "skipped": "Skipped",
+        "error": "Refused",
+        "not_processed": "Not processed"
+      }
+    },
+    "history": {
+      "title": "Imports",
+      "link": "All imports",
+      "description": "Every import of this business unit, newest first.",
+      "loading": "Loading the imports",
+      "loadFailed": "The imports could not be loaded. Try again.",
+      "emptyTitle": "No imports yet",
+      "emptyDescription": "Each file you upload appears here with its status and result.",
+      "more": "Load more",
+      "you": "You",
+      "review": "Review and import",
+      "continue": "Continue",
+      "columns": {
+        "id": "File ID",
+        "status": "Status",
+        "counts": "Rows",
+        "creator": "Created by",
+        "created": "Created",
+        "finished": "Finished",
+        "actions": "Actions"
+      },
+      "statuses": {
+        "inspecting": "Reading",
+        "needs_mapping": "Needs mapping",
+        "validating": "Checking",
+        "previewed": "Ready to import",
+        "committing": "Importing",
+        "completed": "Finished",
+        "cancelled": "Cancelled",
+        "failed": "Failed",
+        "expired": "Expired",
+        "stopped": "Stopped"
+      },
+      "committedCounts": "Created {{created}} · Merged {{merged}} · Refused {{refused}}",
+      "previewCounts": "New {{created}} · Merge {{merged}} · Refused {{refused}}",
+      "rowCount": "Total: {{rows}}",
+      "nothingToImport": "Nothing to import"
+    },
     "title": "Import candidates",
     "description": "Check what the file would do before anything is written.",
     "loading": "Loading the import",
@@ -4745,7 +4855,7 @@
       "tooLarge": "The file is larger than 25 MiB. Split it into smaller files and upload each one.",
       "limit": "This unit already has 10 imports in progress. Finish or cancel one, then upload again.",
       "tooMany": "Too many uploads in a short time. Wait a few minutes, then upload again.",
-      "storageUnavailable": "File storage is not available. Nothing was stored. Try again later.",
+      "storageUnavailable": "The file can't be uploaded right now. Try again in a few minutes.",
       "outcomeUnknown": "The connection was lost, so the file may have been received. Upload it again; an unused import expires after 14 days.",
       "failed": "The file could not be uploaded. Try again."
     },
@@ -4762,7 +4872,8 @@
       "description": "The file and its preview are deleted. No candidate was changed.",
       "keep": "Keep the import",
       "confirm": "Cancel and delete",
-      "failed": "The import could not be cancelled. Check its status and try again."
+      "failed": "The import could not be cancelled. Check its status and try again.",
+      "unknown": "The answer was lost, so the import may have been cancelled. Check the status before trying again."
     },
     "parser": {
       "title": "How the file is read",
@@ -4787,7 +4898,13 @@
       "back": "Back to columns",
       "conflict": "This import changed in the meantime. Check its status and map it again.",
       "unknown": "The answer was lost, so the mapping may have been saved. Check the status before trying again.",
-      "failed": "The mapping could not be saved. Try again."
+      "failed": "The mapping could not be saved. Try again.",
+      "leave": {
+        "title": "Leave without saving the mapping?",
+        "description": "Your column and value choices are not saved.",
+        "stay": "Keep mapping",
+        "leave": "Leave without saving"
+      }
     },
     "defaults": {
       "title": "Values for rows that do not have their own",
@@ -4823,6 +4940,7 @@
     "values": {
       "loading": "Loading the values of your file",
       "loadFailed": "The values could not be loaded. Try again.",
+      "empty": "The job column has no values. You can go on to the preview.",
       "truncated": "Only the 500 most frequent values are listed. Rows with other values are refused; split the file if you need them.",
       "jobValue": "Job in the file",
       "rows": "Rows",
@@ -4892,10 +5010,12 @@
         "reasons": "Reasons and warnings"
       },
       "openCandidate": "Open candidate",
-      "holderLine": "Line {{line}} of this file"
+      "holderLine": "Line {{line}} of this file",
+      "continue": "Continue to import",
+      "nothingToImport": "Nothing to import: this file would create no candidate and merge none."
     },
     "skip": {
-      "already_imported": "Already imported. Nothing to do.",
+      "already_imported": "Already in Veytor, or on an earlier line of this file. Nothing to do.",
       "no_change": "This candidate already has everything in this row. Nothing to do."
     }
   }
