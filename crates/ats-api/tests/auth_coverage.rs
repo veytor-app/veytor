@@ -12,7 +12,7 @@ use axum::http::{Method, Request};
 /// listed too: AC 7 requires `204` without a session. Routes of later slices join their
 /// entries here: the privacy portal's link request, link redemption, and sign-out (consent and
 /// privacy spec §7.3), the last also `204` without a session.
-const PUBLIC: [(&str, &str); 39] = [
+const PUBLIC: [(&str, &str); 40] = [
     // Authenticated by the account's secrets (async screening spec §7.6).
     ("get", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}"),
     ("post", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}"),
@@ -52,6 +52,8 @@ const PUBLIC: [(&str, &str); 39] = [
     ("get", "/v1/offers/current"),
     // The link token is the credential (screening spec §7.13).
     ("get", "/v1/screening/current"),
+    // The link token is the credential (interview scheduling spec §7.5).
+    ("get", "/v1/scheduling/current"),
     ("post", "/v1/offers/current/accept"),
     ("post", "/v1/offers/current/decline"),
     ("delete", "/v1/portal/sessions/current"),
@@ -94,7 +96,7 @@ async fn every_operation_outside_the_allowlist_requires_credentials() {
         for method in METHODS {
             if item.get(method).is_none()
                 || PUBLIC.contains(&(method, path.as_str()))
-                || path == CALLBACK
+                || (method == "get" && path == CALLBACK)
             {
                 continue;
             }

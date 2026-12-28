@@ -14,6 +14,7 @@ pub mod import_jobs;
 pub mod offers;
 pub mod queue_upkeep;
 pub mod resume_jobs;
+pub mod scheduling;
 pub mod screening;
 pub mod stage_entry;
 mod supervisor;
@@ -397,6 +398,8 @@ pub struct WorkerSettings {
     /// Sends the queued emails of offers. `None` without an email provider and a public origin:
     /// then they stay queued.
     pub offer_mail: Option<ats_core::offers::delivery::Settings>,
+    /// Sends scheduling invitations. `None` as `offer_mail`: their tasks stay queued.
+    pub invitation_mail: Option<ats_core::scheduling::booking::delivery::Settings>,
     pub webhooks: Option<webhooks::WebhookWorkerSettings>,
     /// The resume parse and purge jobs. `None` without an LLM gateway: their tasks stay queued.
     pub resumes: Option<resume_jobs::ResumeSettings>,
@@ -431,6 +434,7 @@ impl WorkerSettings {
             screening: None,
             confirmation_mail: None,
             offer_mail: None,
+            invitation_mail: None,
             webhooks: None,
             resumes: None,
             talent: talent_jobs::TalentSettings::default(),
@@ -442,10 +446,10 @@ impl WorkerSettings {
 }
 
 /// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
-pub const JOB_WORKERS: u32 = 47;
+pub const JOB_WORKERS: u32 = 49;
 
 /// The jobs that also have a schedule, and so a running scheduler.
-pub const SCHEDULERS: u32 = 20;
+pub const SCHEDULERS: u32 = 21;
 
 /// The connections the started jobs hold while idle: one notification listener per job's
 /// worker, and an advisory lock and a listener per scheduler.
@@ -789,6 +793,19 @@ impl Workers {
             )
             .await?;
             offers::add(&mut supervisor, pool.clone(), mail).await?;
+        }
+        scheduling::add_sweep(
+            &mut supervisor,
+            pool.clone(),
+            settings.invitation_mail.is_some(),
+            settings
+                .invitation_mail
+                .as_ref()
+                .map_or(scheduling::SWEEP_LOCK_TIMEOUT, |mail| mail.lock_timeout),
+        )
+        .await?;
+        if let Some(mail) = settings.invitation_mail {
+            scheduling::add_invitation(&mut supervisor, pool.clone(), mail).await?;
         }
         let webhook_queue = webhooks::DispatchQueue::build(pool.clone()).await?;
         if let Some(webhooks) = settings.webhooks {

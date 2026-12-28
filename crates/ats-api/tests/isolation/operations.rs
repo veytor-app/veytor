@@ -911,6 +911,9 @@ fn scheduling_plans(
             ),
         }]);
     }
+    if let Some(plans) = scheduling_link_plans(method, path, own, caller, target) {
+        return Some(plans);
+    }
     let suffix = path.strip_prefix("/v1/business-units/{business_unit_id}/interviewer-pools")?;
     let (verb, action, body) = match (method, suffix) {
         ("get", "") => ("GET", "", None),
@@ -1124,6 +1127,75 @@ fn import_plans(
             );
         }
     }
+    Some(plans)
+}
+
+/// Links are addressed by unit and link, their creation and both lists by application, and a
+/// create names a pool or an interviewer.
+fn scheduling_link_plans(
+    method: &str,
+    path: &str,
+    own: &Tenant,
+    caller: &User,
+    target: &Tenant,
+) -> Option<Vec<Plan>> {
+    let suffix = path.strip_prefix("/v1/business-units/{business_unit_id}/")?;
+    let (verb, by_link, action, body) = match (method, suffix) {
+        ("post", "applications/{application_id}/scheduling-links") => (
+            "POST",
+            false,
+            "scheduling-links",
+            Some(json!({
+                "pool_id": own.interviewer_pool,
+                "title": "Isolation",
+                "duration_minutes": 30,
+            })),
+        ),
+        ("get", "applications/{application_id}/scheduling-links") => {
+            ("GET", false, "scheduling-links", None)
+        }
+        ("get", "applications/{application_id}/interviews") => ("GET", false, "interviews", None),
+        ("post", "scheduling-links/{link_id}/resend") => ("POST", true, "resend", Some(json!({}))),
+        ("post", "scheduling-links/{link_id}/share") => ("POST", true, "share", None),
+        ("post", "scheduling-links/{link_id}/cancel") => ("POST", true, "cancel", None),
+        _ => return None,
+    };
+    let uri = |unit: &str, tenant: &Tenant| {
+        let (collection, id) = if by_link {
+            ("scheduling-links", tenant.scheduling_link)
+        } else {
+            ("applications", tenant.pipeline.application_id)
+        };
+        format!("/v1/business-units/{unit}/{collection}/{id}/{action}")
+    };
+    let unit_id = readable_unit(own, caller).unwrap_or(own.units[0].id);
+    let unit = unit_id.to_string();
+    let mut plans: Vec<Plan> = foreign_ids(target)
+        .into_iter()
+        .map(|foreign| Plan::foreign(verb, uri(&foreign, target), body.clone()))
+        .collect();
+    let permission = if verb == "GET" {
+        ats_core::auth::permissions::UnitPermission::SchedulingRead
+    } else {
+        ats_core::auth::permissions::UnitPermission::SchedulingManage
+    };
+    let held = ats_core::auth::permissions::Permissions::for_user(caller.role, &caller.memberships)
+        .has_in(unit_id, permission);
+    // As for the pools: a caller without the permission is refused with `403` before any lookup,
+    // so that request has to leak and change nothing, and cannot answer `404`.
+    let plan = if held { Plan::foreign } else { Plan::own };
+    plans.push(plan(verb, uri(&unit, target), body.clone()));
+    if verb == "POST" && !by_link {
+        for (member, id) in [
+            ("pool_id", target.interviewer_pool),
+            ("interviewer_user_id", target.users[0].id.as_uuid()),
+        ] {
+            let mut foreign = json!({ "title": "Isolation", "duration_minutes": 30 });
+            foreign[member] = json!(id);
+            plans.push(Plan::own(verb, uri(&unit, own), Some(foreign)));
+        }
+    }
+    plans.push(Plan::own(verb, uri(&unit, own), body));
     Some(plans)
 }
 
@@ -1965,6 +2037,10 @@ fn plans(
         )],
         ("delete", "/v1/portal/sessions/current") => {
             vec![Plan::own("DELETE", "/v1/portal/sessions/current", None)]
+        }
+        // A staff session is not a link token: `401`, whatever the link.
+        ("get", "/v1/scheduling/current") => {
+            vec![Plan::own("GET", "/v1/scheduling/current", None)]
         }
         // A staff session is not a link token: `400`, whatever the offer.
         ("get", "/v1/offers/current") => {
@@ -2919,6 +2995,8 @@ fn key_open(method: &str, path: &str) -> bool {
             // pair could be counted. The Enterprise tests cover keys and foreign IDs.
             | ("post", "/v1/compliance-exports")
             // Its link token names the only offer it reads: the offer tests cover a foreign one.
+            // `scheduling_links.rs` reads it with a token of each of two organizations.
+            | ("get", "/v1/scheduling/current")
             | ("get", "/v1/offers/current")
             | ("post", "/v1/offers/current/accept")
             | ("post", "/v1/offers/current/decline")
@@ -3696,6 +3774,7 @@ fn every_documented_operation_has_a_request_builder() {
         mcp_key: ats_core::ids::ApiKeyId::new(),
         gate_proposal: uuid::Uuid::new_v4(),
         interviewer_pool: uuid::Uuid::new_v4(),
+        scheduling_link: uuid::Uuid::new_v4(),
         account: ats_core::ids::ChannelAccountId::new(),
         question_sets: vec![ats_core::ids::ScreeningQuestionSetId::new()],
         screening_session: uuid::Uuid::new_v4(),

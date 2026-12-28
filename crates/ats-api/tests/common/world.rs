@@ -185,6 +185,8 @@ pub struct Tenant {
     /// An interviewer pool of the first unit, with the first user as its member, who also has
     /// scheduling preferences and a calendar connection.
     pub interviewer_pool: uuid::Uuid,
+    /// An open scheduling link of the pipeline application, with the pool above.
+    pub scheduling_link: uuid::Uuid,
     /// An SMS channel account, whose provider account ID is `AC` and the organization's ID.
     pub account: ats_core::ids::ChannelAccountId,
     pub question_sets: Vec<ats_core::ids::ScreeningQuestionSetId>,
@@ -205,6 +207,7 @@ impl Tenant {
             self.mcp_key.to_string(),
             self.gate_proposal.to_string(),
             self.interviewer_pool.to_string(),
+            self.scheduling_link.to_string(),
             self.account.to_string(),
         ]);
         ids.extend(self.question_sets.iter().map(|set| set.to_string()));
@@ -539,6 +542,15 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
     .expect("seed gate proposal");
     system.commit().await.expect("commit the proposal");
     let interviewer_pool = scheduling(pool, id, first_unit, users[0].id).await;
+    let scheduling_link = scheduling_link(
+        pool,
+        id,
+        first_unit,
+        &pipeline,
+        interviewer_pool,
+        users[0].id,
+    )
+    .await;
     let (screening_session, screening_message) =
         screening_session(pool, id, first_unit, &pipeline, users[0].id).await;
     let (career_site_slug, career_site_revision) =
@@ -567,6 +579,7 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
         mcp_key,
         gate_proposal,
         interviewer_pool,
+        scheduling_link,
         account,
         question_sets,
         screening_session,
@@ -683,6 +696,45 @@ async fn published_career_site(
     assert!(matches!(outcome, PublishOutcome::Published(_)));
     tx.commit().await.expect("commit the site");
     (slug, revision.id)
+}
+
+async fn scheduling_link(
+    pool: &sqlx::PgPool,
+    organization: OrganizationId,
+    unit: BusinessUnitId,
+    pipeline: &testing::pipeline::PipelineApplicationFixture,
+    interviewer_pool: uuid::Uuid,
+    user: UserId,
+) -> uuid::Uuid {
+    let link = uuid::Uuid::new_v4();
+    let mut tx = pool.begin().await.expect("begin");
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .expect("system access");
+    sqlx::query(
+        "INSERT INTO scheduling_links (id, organization_id, business_unit_id, job_id,
+             application_id, candidate_id, stage_id, pool_id, title, duration_minutes, status,
+             expires_at, invitation_channel, invitation_delivery, created_by, created_at,
+             updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'Interview', 30, 'open',
+             now() + interval '7 days', 'none', 'no_channel',
+             jsonb_build_object('kind', 'user', 'id', $9::uuid), now(), now())",
+    )
+    .bind(link)
+    .bind(organization.as_uuid())
+    .bind(unit.as_uuid())
+    .bind(pipeline.job_id)
+    .bind(pipeline.application_id)
+    .bind(pipeline.candidate_id.as_uuid())
+    .bind(pipeline.applied_stage_id)
+    .bind(interviewer_pool)
+    .bind(user.as_uuid())
+    .execute(&mut *tx)
+    .await
+    .expect("seed scheduling link");
+    tx.commit().await.expect("commit the link");
+    link
 }
 
 /// Preferences and a calendar connection of `user`, and a pool of `unit` with that member.

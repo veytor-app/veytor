@@ -424,7 +424,7 @@ async fn store(
     .await?;
     tx.commit().await?;
     if let Some(old) = replaced {
-        revoke(context, caller.scope(), old).await;
+        revoke_token(context, caller.scope(), old).await;
     }
     Ok(CallbackResult::Connected)
 }
@@ -480,8 +480,8 @@ pub async fn disconnect_own(
     .await
 }
 
-/// Removes a user's connection and ends their pending authorization requests, then revokes the
-/// token at the provider. Without a connection it only ends the requests.
+/// Removes a user's connection and ends their pending authorization requests in a transaction of
+/// its own, then revokes the token at the provider.
 pub async fn disconnect(
     context: Context<'_>,
     scope: &TenantScope,
@@ -490,27 +490,50 @@ pub async fn disconnect(
     by: CalendarDisconnectedBy,
 ) -> Result<(), ConnectError> {
     let mut tx = TenantTx::begin_guarded(context.pool, scope, context.guard.lock_timeout).await?;
-    lock_interviewers(&mut tx, &[user_id]).await?;
-    repo::calendar_connections::delete_requests(&mut tx, user_id).await?;
-    let removed = repo::calendar_connections::lock(&mut tx, user_id).await?;
+    let removal = remove(&mut tx, context, user_id, actor, by).await?;
+    tx.commit().await?;
+    revoke(context, scope, removal).await;
+    Ok(())
+}
+
+/// What [`remove`] took away. Its token is still valid at the provider until [`revoke`].
+#[must_use = "revoke it after the commit"]
+pub struct Removal(Option<StoredConnection>);
+
+/// Removes a user's connection and ends their pending authorization requests in the caller's
+/// transaction. Without a connection it only ends the requests. It takes the user's interviewer
+/// lock, so a write of the `users` row comes before it, as in the final store (ADR 0023 A2).
+pub async fn remove(
+    tx: &mut TenantTx,
+    context: Context<'_>,
+    user_id: UserId,
+    actor: Actor,
+    by: CalendarDisconnectedBy,
+) -> Result<Removal, DbError> {
+    lock_interviewers(tx, &[user_id]).await?;
+    repo::calendar_connections::delete_requests(tx, user_id).await?;
+    let removed = repo::calendar_connections::lock(tx, user_id).await?;
     if let Some(row) = &removed {
-        repo::calendar_connections::delete(&mut tx, row.id).await?;
+        repo::calendar_connections::delete(tx, row.id).await?;
         let event = AuditEvent::SchedulingCalendarDisconnected {
             connection_id: row.id,
             by,
         };
-        audit(&mut tx, &context, actor, user_id, event).await?;
+        audit(tx, &context, actor, user_id, event).await?;
     }
-    tx.commit().await?;
-    if let Some(row) = removed {
-        revoke(context, scope, row).await;
+    Ok(Removal(removed))
+}
+
+/// Revokes a removed connection's token at the provider. Call it after the commit.
+pub async fn revoke(context: Context<'_>, scope: &TenantScope, removal: Removal) {
+    if let Some(row) = removal.0 {
+        revoke_token(context, scope, row).await;
     }
-    Ok(())
 }
 
 /// Best effort, after the commit that removed the row: a failure is logged, never returned, since
 /// the removal stands.
-async fn revoke(context: Context<'_>, scope: &TenantScope, removed: StoredConnection) {
+async fn revoke_token(context: Context<'_>, scope: &TenantScope, removed: StoredConnection) {
     let Some(provider) = context.providers.get(removed.provider) else {
         return;
     };
