@@ -215,6 +215,41 @@ pub enum ApiError {
     BulkStageConflict {
         items: Vec<crate::pipeline_contract::StalePipelineApplication>,
     },
+    /// A scheduling link token that does not work, whatever the reason (interview scheduling
+    /// spec §7.5).
+    #[error("invalid scheduling link")]
+    SchedulingLinkInvalid,
+    #[error("application held")]
+    ApplicationHeld,
+    /// No interviewer a new scheduling link names can be booked.
+    #[error("calendar not connected")]
+    CalendarNotConnected {
+        interviewers: Vec<crate::scheduling_contract::SchedulingInterviewerEligibility>,
+    },
+    /// A second link for one application and stage: `validation-failed` with the link there is.
+    #[error("scheduling link exists")]
+    SchedulingLinkExists {
+        link_id: uuid::Uuid,
+        errors: Vec<FieldError>,
+    },
+    #[error("scheduling change closed")]
+    SchedulingChangeClosed,
+    /// No calendar of the link's interviewers answered.
+    #[error("calendar unavailable")]
+    CalendarUnavailable,
+    #[error("slot unavailable")]
+    SlotUnavailable,
+    #[error("link already booked")]
+    LinkAlreadyBooked,
+    /// The booking the candidate named is no longer the link's (interview scheduling spec §7.5).
+    #[error("booking changed")]
+    BookingChanged {
+        scheduling: Box<crate::booking_page_contract::SchedulingState>,
+    },
+    #[error("reminder destination changed")]
+    ReminderDestinationChanged {
+        scheduling: Box<crate::booking_page_contract::SchedulingState>,
+    },
     /// The offer's status, or its application's stage, does not allow the operation (offers
     /// spec §4).
     #[error("offer state conflict")]
@@ -369,6 +404,9 @@ pub enum ApiError {
     /// is not set. Nothing was stored (ADR 0003 §6).
     #[error("encryption not configured")]
     EncryptionNotConfigured,
+    /// The user has a calendar connected.
+    #[error("calendar already connected")]
+    CalendarAlreadyConnected,
     /// A webhook URL fails a rule of MCP and webhooks spec §6.6.
     #[error("webhook url rejected")]
     WebhookUrlRejected {
@@ -446,7 +484,7 @@ impl ApiError {
             Self::MalformedRequest => &MALFORMED_REQUEST,
             Self::UnsupportedMediaType => &UNSUPPORTED_MEDIA_TYPE,
             Self::PayloadTooLarge => &PAYLOAD_TOO_LARGE,
-            Self::Validation(_) => &VALIDATION_FAILED,
+            Self::Validation(_) | Self::SchedulingLinkExists { .. } => &VALIDATION_FAILED,
             Self::AnalyticsPeriodInvalid => &ANALYTICS_PERIOD_INVALID,
             Self::Unauthenticated => &UNAUTHENTICATED,
             Self::InvalidCredentials => &INVALID_CREDENTIALS,
@@ -496,6 +534,15 @@ impl ApiError {
             | Self::JobTransitionConflict { .. }
             | Self::OpeningStateConflict { .. } => &JOB_STATE_CONFLICT,
             Self::SelfApprovalNotAllowed | Self::OfferSelfApproval => &SELF_APPROVAL_NOT_ALLOWED,
+            Self::SchedulingLinkInvalid => &INVALID_SCHEDULING_LINK,
+            Self::ApplicationHeld => &APPLICATION_HELD,
+            Self::CalendarNotConnected { .. } => &CALENDAR_NOT_CONNECTED,
+            Self::SchedulingChangeClosed => &SCHEDULING_CHANGE_CLOSED,
+            Self::CalendarUnavailable => &CALENDAR_UNAVAILABLE,
+            Self::SlotUnavailable => &SLOT_UNAVAILABLE,
+            Self::LinkAlreadyBooked => &LINK_ALREADY_BOOKED,
+            Self::BookingChanged { .. } => &BOOKING_CHANGED,
+            Self::ReminderDestinationChanged { .. } => &REMINDER_DESTINATION_CHANGED,
             Self::OfferStateConflict { .. } => &OFFER_STATE_CONFLICT,
             Self::OfferExists { .. } => &OFFER_EXISTS,
             Self::OfferLive { .. } | Self::BulkOfferLive { .. } => &OFFER_LIVE,
@@ -513,6 +560,7 @@ impl ApiError {
             Self::AiNotConfigured => &AI_NOT_CONFIGURED,
             Self::NotReady { .. } => &NOT_READY,
             Self::EncryptionNotConfigured => &ENCRYPTION_NOT_CONFIGURED,
+            Self::CalendarAlreadyConnected => &CALENDAR_ALREADY_CONNECTED,
             Self::WebhookUrlRejected { .. } => &WEBHOOK_URL_REJECTED,
             Self::WebhookLimit | Self::WebhookEndpointDisabled => &CONFLICT,
             Self::ServiceUnavailable(_)
@@ -588,6 +636,7 @@ impl ApiError {
             | Self::BudgetExhausted { retry_after }
             | Self::TooManyStreams { retry_after }
             | Self::LockTimeout { retry_after } => Some(*retry_after),
+            Self::CalendarUnavailable => Some(CALENDAR_RETRY_AFTER),
             _ => None,
         }
     }
@@ -732,6 +781,9 @@ struct ProblemKind {
     detail: &'static str,
 }
 
+/// The `Retry-After` of `calendar-unavailable` (interview scheduling spec §4).
+const CALENDAR_RETRY_AFTER: Duration = Duration::from_secs(30);
+
 const GENERIC_5XX_DETAIL: &str = "The server could not complete the request. Try again later.";
 
 macro_rules! kinds {
@@ -782,6 +834,24 @@ kinds! {
         "This feature is available in the Enterprise Edition only.";
     INVALID_TOKEN: "invalid-token", BAD_REQUEST, "Invalid Token",
         "The link is not valid. It may have expired, been used, or been replaced by a newer one.";
+    INVALID_SCHEDULING_LINK: "invalid-token", UNAUTHORIZED, "Invalid Token",
+        "The link is not valid. It may have expired, been used, or been replaced by a newer one.";
+    APPLICATION_HELD: "application-held", CONFLICT, "Application Held",
+        "The application is not confirmed yet, so nothing is sent to it.";
+    CALENDAR_NOT_CONNECTED: "calendar-not-connected", CONFLICT, "Calendar Not Connected",
+        "No interviewer of this link can be booked. Each one needs a connected calendar and working hours.";
+    SCHEDULING_CHANGE_CLOSED: "scheduling-change-closed", CONFLICT, "Scheduling Change Closed",
+        "The link or its interview can no longer change.";
+    CALENDAR_UNAVAILABLE: "calendar-unavailable", SERVICE_UNAVAILABLE, "Calendar Unavailable",
+        "The interviewers' calendars did not answer. Try again in a moment.";
+    SLOT_UNAVAILABLE: "slot-unavailable", CONFLICT, "Slot Unavailable",
+        "This time is no longer free. Choose another one.";
+    LINK_ALREADY_BOOKED: "link-already-booked", CONFLICT, "Link Already Booked",
+        "This link already has a booking.";
+    BOOKING_CHANGED: "booking-changed", CONFLICT, "Booking Changed",
+        "The booking is not what you last saw.";
+    REMINDER_DESTINATION_CHANGED: "reminder-destination-changed", CONFLICT, "Reminder Destination Changed",
+        "Your contact details changed. Choose a reminder again.";
     CONFLICT: "conflict", CONFLICT, "Conflict",
         "The request conflicts with the current state of the resource.";
     USER_ACCESS_CHANGED: "user-access-changed", CONFLICT, "User Access Changed",
@@ -879,6 +949,8 @@ kinds! {
     NOT_READY: "not-ready", SERVICE_UNAVAILABLE, "Not Ready", GENERIC_5XX_DETAIL;
     ENCRYPTION_NOT_CONFIGURED: "encryption-not-configured", SERVICE_UNAVAILABLE, "Encryption Not Configured",
         "The server cannot store secrets until an operator configures secret encryption. Nothing was stored.";
+    CALENDAR_ALREADY_CONNECTED: "calendar-already-connected", CONFLICT, "Calendar Already Connected",
+        "A calendar is already connected. Disconnect it first.";
     WEBHOOK_URL_REJECTED: "webhook-url-rejected", UNPROCESSABLE_ENTITY, "Webhook URL Rejected",
         "The webhook URL is not allowed. The code names the rule.";
     SERVICE_UNAVAILABLE: "service-unavailable", SERVICE_UNAVAILABLE, "Service Unavailable", GENERIC_5XX_DETAIL;
@@ -930,6 +1002,10 @@ pub struct ProblemDetails<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     checks: Option<&'a [Check]>,
+    /// The batch of the unit that is committing. Only on `import-in-progress`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+    import_id: Option<uuid::Uuid>,
 }
 
 /// The `instance` a response asks the [`problem_details`] middleware to use instead of the
@@ -966,7 +1042,8 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
         errors: match error {
             ApiError::Validation(errors)
             | ApiError::JobNotReady(errors)
-            | ApiError::OfferNotReady(errors) => Some(errors),
+            | ApiError::OfferNotReady(errors)
+            | ApiError::SchedulingLinkExists { errors, .. } => Some(errors),
             _ => None,
         },
         conflicts: match error {
@@ -977,6 +1054,8 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
             ApiError::NotReady { checks } => Some(checks),
             _ => None,
         },
+        // No served operation answers `import-in-progress` yet.
+        import_id: None,
     };
     match error {
         ApiError::ApplicationExists { application_id } => {
@@ -1040,6 +1119,25 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
                 problem: body,
                 channels: None,
                 session_id: Some(*session_id),
+            })
+        }
+        ApiError::CalendarNotConnected { interviewers } => {
+            serde_json::to_vec(&crate::scheduling_contract::SchedulingLinkCreateConflict {
+                problem: body,
+                interviewers: Some(interviewers),
+            })
+        }
+        ApiError::BookingChanged { scheduling }
+        | ApiError::ReminderDestinationChanged { scheduling } => {
+            serde_json::to_vec(&crate::booking_page_contract::SchedulingConflict {
+                problem: body,
+                scheduling: Some((**scheduling).clone()),
+            })
+        }
+        ApiError::SchedulingLinkExists { link_id, .. } => {
+            serde_json::to_vec(&crate::scheduling_contract::SchedulingLinkCreateRefusal {
+                problem: body,
+                existing_link_id: Some(*link_id),
             })
         }
         _ => serde_json::to_vec(&body),

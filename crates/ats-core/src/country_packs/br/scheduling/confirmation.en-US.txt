@@ -1,0 +1,10 @@
+Your interview for {job_title} at {organization_name} is booked
+---
+Hello,
+
+Your interview with {organization_name} for {job_title} is booked.
+
+Interview: {interview_title}
+When: {start_local}
+Interviewer: {interviewer_name}
+Video link: {video_link}

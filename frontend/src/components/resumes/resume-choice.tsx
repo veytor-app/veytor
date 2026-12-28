@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -8,8 +8,9 @@ import { USER_CONTENT, useFormatDate } from "@/components/privacy/portal-format"
 import { QueryError } from "@/components/shell/query-status";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { isApiError } from "@/lib/api-client";
+import { isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
 import { candidateDocumentsQueryOptions } from "@/lib/fast-apply";
+import { onlineWrites } from "@/lib/not-sent";
 import { selectResumeDocumentMutation, selectResumeErrorKey } from "@/lib/resume-matching";
 
 /** Which accepted resume an application is read and scored from (spec §5.1a). */
@@ -31,8 +32,9 @@ export function ResumeChoice({
   const client = useQueryClient();
   const id = useId();
   const documents = useQuery(candidateDocumentsQueryOptions(unit, candidateId));
+  const [write] = useState(() => onlineWrites(isWriteOutcomeUnknown));
   const select = useMutation({
-    ...selectResumeDocumentMutation(unit, applicationId),
+    ...selectResumeDocumentMutation(unit, applicationId, write),
     onSuccess: onSelected,
     // The document stopped being eligible after the list was read.
     onError: (error) => {

@@ -46,7 +46,7 @@ use crate::error::ApiError;
 /// Unsafe operations whose route accepts an API key as its principal (§7.1): every route
 /// that authenticates a session or a key through `AuthContext`, `BusinessUnitScope`, or
 /// `DeferredSession`. `(method, matched path)` pairs, as served.
-const KEY_ROUTES: [(&str, &str); 108] = [
+const KEY_ROUTES: [(&str, &str); 116] = [
     (
         "POST",
         "/v1/business-units/{business_unit_id}/talent-pool/natural-search",
@@ -340,6 +340,10 @@ const KEY_ROUTES: [(&str, &str); 108] = [
     ("POST", "/v1/users/{user_id}/reactivate"),
     // A key gets `403` from the handler: preferences belong to a person.
     ("PUT", "/v1/me/scheduling-preferences"),
+    // A key gets `403` from the handler, as above.
+    ("POST", "/v1/me/calendar-connection/authorize"),
+    ("DELETE", "/v1/me/calendar-connection"),
+    ("DELETE", "/v1/users/{user_id}/calendar-connection"),
     (
         "POST",
         "/v1/business-units/{business_unit_id}/interviewer-pools",
@@ -352,6 +356,26 @@ const KEY_ROUTES: [(&str, &str); 108] = [
         "POST",
         "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/archive",
     ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/scheduling-links",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/resend",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/share",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/cancel",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/interviews/{event_id}/cancel",
+    ),
 ];
 
 /// Unsafe operations whose route accepts no key as its principal (§7.1): the other public
@@ -359,8 +383,11 @@ const KEY_ROUTES: [(&str, &str); 108] = [
 /// session cookie and invitation acceptance (they refuse one with `401` after this
 /// check), and every privacy portal route (a portal request is never authenticated by a
 /// key). Their unsafe methods always need the public `Origin`.
-const NON_KEY_ROUTES: [(&str, &str); 25] = [
+const NON_KEY_ROUTES: [(&str, &str); 28] = [
     ("POST", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}"),
+    ("POST", "/v1/scheduling/current/book"),
+    ("POST", "/v1/scheduling/current/reschedule"),
+    ("POST", "/v1/scheduling/current/cancel"),
     ("POST", "/v1/offers/current/accept"),
     ("POST", "/v1/offers/current/decline"),
     (

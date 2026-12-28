@@ -587,13 +587,15 @@ pub enum StoredKeyCheckError {
 }
 
 /// The tables that hold ciphertext of `SECRETS_ENCRYPTION_KEYS`, and their columns.
-const SECRET_COLUMNS: [(&str, &str); 6] = [
+const SECRET_COLUMNS: [(&str, &str); 8] = [
     ("llm_credentials", "api_key_ciphertext"),
     ("sso_oidc_configurations", "client_secret_ciphertext"),
     ("messaging_channel_accounts", "access_secret"),
     ("messaging_channel_accounts", "webhook_secret"),
     ("messaging_channel_accounts", "verify_token"),
     ("webhook_endpoints", "secret_ciphertext"),
+    ("calendar_connections", "refresh_token"),
+    ("calendar_oauth_requests", "code_verifier"),
 ];
 
 /// System scope (ADR 0003 §1): the key versions every stored secret names, across organizations

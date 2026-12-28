@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { CircleAlert } from "lucide-react";
@@ -13,7 +15,9 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { isWriteOutcomeUnknown } from "@/lib/api-client";
 import { type ApiKey, revokeApiKey } from "@/lib/api-keys";
+import { onlineWrites } from "@/lib/not-sent";
 
 import { apiKeyGeneralError } from "./api-key-errors";
 
@@ -32,8 +36,9 @@ export function RevokeApiKeyDialog({ apiKey, onClose }: { apiKey: ApiKey | null;
 function RevokeApiKeyDialogContent({ apiKey, onClose }: { apiKey: ApiKey; onClose: () => void }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const [write] = useState(() => onlineWrites(isWriteOutcomeUnknown));
   const mutation = useMutation({
-    mutationFn: () => revokeApiKey(queryClient, apiKey.id),
+    mutationFn: () => write(() => revokeApiKey(queryClient, apiKey.id)),
     onSuccess: onClose,
   });
   const { key, seconds } = apiKeyGeneralError(mutation.error, "revoke");

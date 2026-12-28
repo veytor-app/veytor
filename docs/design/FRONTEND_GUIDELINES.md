@@ -18,7 +18,7 @@
 - **Radius:** `rounded-md` for controls, `rounded-lg` for menus and board cards, `rounded-xl` for cards, `rounded-2xl` for dialogs and large panels. Pills (`rounded-full`) are for statuses and counts.
 - **On ink:** a brand panel is `bg-ink` with an inner element that has the `dark` class, so its content uses the dark tokens in both themes.
 - **App shell:**
-  - The menu (`264px` expanded, `88px` collapsed) is part of the cobalt frame: the mark, the business unit, then the pages in the sections of `NAV_SECTIONS` (the whole picture, hiring, people) and Settings. Items are 48 px high. The open one is a piece of the page (`nav-tab` in `tokens.css`).
+  - The menu (`264px` expanded, `88px` collapsed) is part of the cobalt frame: the mark, the business unit, then the pages in the sections of `NAV_SECTIONS` (the whole picture, hiring, people) and Settings. Items are 48 px high. In a window lower than 880 px, on desktop only, items are 40 px and the menu has less space around its parts, so that every page shows at 1280 x 720. Where the list is still longer than the window, a chevron under it says so. The open one is a piece of the page (`nav-tab` in `tokens.css`).
   - The page is a rounded sheet on that frame, with a sticky `80px` header: breadcrumb, `Cmd+K` palette (pages and open jobs), locale switcher, theme toggle, account.
   - Content is at most `1440px` wide.
 - **One main action per page**, in the page header, as the only filled button there. Everything else is `outline` or `ghost`.

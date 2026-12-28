@@ -31,6 +31,7 @@ utoipa-axum = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+ats-calendar-mock = { path = "../ats-calendar-mock", version = "1.0.0" }
 underway = { workspace = true }
 # The provider stand-in of the webhook and session tests (ADR 0018 A8).
 ats-channel-inspector = { path = "../ats-channel-inspector", version = "1.0.0" }

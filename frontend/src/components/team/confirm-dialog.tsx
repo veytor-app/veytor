@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { useMutation } from "@tanstack/react-query";
 
 import { CircleAlert } from "lucide-react";
@@ -13,6 +15,8 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { isWriteOutcomeUnknown } from "@/lib/api-client";
+import { onlineWrites } from "@/lib/not-sent";
 
 import { type ConflictKey, teamErrorKey } from "./team-errors";
 
@@ -43,7 +47,8 @@ export function ConfirmDialog({ request, onClose }: { request: ConfirmRequest | 
 
 function ConfirmDialogContent({ request, onClose }: { request: ConfirmRequest; onClose: () => void }) {
   const { t, i18n } = useTranslation();
-  const mutation = useMutation({ mutationFn: request.run, onSuccess: onClose });
+  const [write] = useState(() => onlineWrites(isWriteOutcomeUnknown));
+  const mutation = useMutation({ mutationFn: () => write(request.run), onSuccess: onClose });
   const error = mutation.isError ? t(teamErrorKey(i18n, mutation.error, request.conflict)) : null;
 
   return (

@@ -82,7 +82,7 @@ Each criterion is checked by Playwright unless it says otherwise. "Every route" 
 ### 5.2 App shell
 
 - **AC-S1.** The sidebar shows the Veytor mark (`veytor-mark-light.svg` in both themes, because the frame is cobalt) and links to every Workspace route plus Settings. The link for the current route is marked active (`aria-current="page"`).
-- **AC-S2.** Clicking `sidebar-toggle` collapses the sidebar to 88 px and expands it to 280 px. The state persists across reloads.
+- **AC-S2.** Clicking `sidebar-toggle` collapses the sidebar to 88 px and expands it to 264 px. The state persists across reloads.
 - **AC-S3.** The header is 80 px high and sticky, and shows a breadcrumb for the current route in the active locale.
 - **AC-S4.** `Cmd+K` (macOS) or `Ctrl+K` (others) opens `command-palette`. Typing part of a route name in the active locale filters the list; `Enter` navigates to it; `Esc` closes the palette and returns focus to the element that had it.
 - **AC-S5.** Every sidebar link, the theme toggle, the locale switcher, and the command palette work with the keyboard only (`Tab`, `Enter`, `Esc`, arrow keys), with a visible focus ring in `--ring` (white on the cobalt frame).
