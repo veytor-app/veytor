@@ -26,7 +26,7 @@ use proptest::prelude::*;
 use super::*;
 
 /// The start of the interview the tests book, 26 hours after [`NOW`].
-const START: &str = "2027-03-02T10:00:00Z";
+const START: &str = "2094-03-02T10:00:00Z";
 
 struct Reminders {
     world: Arc<World>,
@@ -327,7 +327,7 @@ async fn a_past_reminder_is_too_late_and_a_candidate_with_no_channel_gets_none()
     let link = world.link(Who::One(ana.interviewer)).await;
     // 14 hours ahead.
     let soon = world
-        .book(&link, at("2027-03-01T22:00:00Z"), &[&ana])
+        .book(&link, at("2094-03-01T22:00:00Z"), &[&ana])
         .await
         .unwrap();
     assert_eq!(
@@ -710,8 +710,8 @@ async fn the_sweep_enqueues_only_a_due_reminder_whose_task_is_lost() {
         .world
         .sql("DELETE FROM test_scheduling_reminder_jobs")
         .await;
-    // The interview is 26 hours ahead: the 24h rows are due at 2027-03-01T10:00:00Z.
-    for (now, expected) in [("2027-03-01T10:14:00Z", 0), ("2027-03-01T10:15:00Z", 2)] {
+    // The interview is 26 hours ahead: the 24h rows are due at 2094-03-01T10:00:00Z.
+    for (now, expected) in [("2094-03-01T10:14:00Z", 0), ("2094-03-01T10:15:00Z", 2)] {
         reminders::sweep(
             &fixture.world.pool,
             &fixture.world.reminders,
