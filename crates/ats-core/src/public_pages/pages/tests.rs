@@ -1,3 +1,5 @@
+use serde_json::json;
+
 use super::*;
 use crate::ids::JobId;
 use crate::jobs::public::{PublicLocation, PublicRequirement};
@@ -65,6 +67,9 @@ fn hostile_job() -> PublicJob {
         },
         organization_slug: "acme".to_owned(),
         logo_url: Some(format!("https://cdn.example.com/{HOSTILE}")),
+        postal_code: None,
+        valid_through: None,
+        website_url: None,
         description: HOSTILE.to_owned(),
         requirements: vec![PublicRequirement {
             name: HOSTILE.to_owned(),
@@ -106,4 +111,53 @@ fn a_closed_page_links_to_the_open_jobs_only_when_there_is_something() {
     );
     assert!(!alone.content.contains("<a "));
     assert!(!linked.content.contains("<script"));
+}
+
+#[test]
+fn the_server_page_holds_the_text_of_every_new_block() {
+    let feature = |title: &str| json!({ "title": title, "description": format!("{title} text"), "icon": "rocket" });
+    let step = |number: u8, title: &str| {
+        json!({ "step_number": number, "title": title,
+                "description": format!("{title} text"), "duration_hint": "30 minutes" })
+    };
+    let document = json!({
+        "version": 2,
+        "theme": { "theme_mode": "light", "brand_primary_color": "#1F6FEB",
+                   "font_pair": "veytor", "logo_url": null },
+        "blocks": [
+            { "type": "hiring_process", "title": "How we hire", "subtitle": "Two steps",
+              "steps": [step(1, "<Call>"), step(2, "Pairing")] },
+            { "type": "problem_spaces", "title": "Problems",
+              "items": [feature("Routing"), feature("Billing")] },
+            { "type": "talent_pool_cta", "headline": "Stay in touch",
+              "description": "We write when a role fits.", "button_label": "Join" },
+            { "type": "work_model_highlight", "title": "How we work",
+              "model_summary": "Mostly remote",
+              "highlights": [feature("Async"), feature("Offsites")] },
+        ],
+    });
+    let site = PublicSite {
+        career_site_slug: "cloud".to_owned(),
+        display_name: "Acme Cloud".to_owned(),
+        language: JobLanguage::EnUs,
+        document: serde_json::from_value(document).unwrap(),
+        published_at: jiff::Timestamp::UNIX_EPOCH,
+    };
+    let html = site_page("acme", &site, &[], None).content;
+    for text in [
+        "How we hire",
+        "Two steps",
+        "&lt;Call&gt;",
+        "Pairing text",
+        "30 minutes",
+        "Problems",
+        "Billing text",
+        "Stay in touch",
+        "We write when a role fits.",
+        "How we work",
+        "Mostly remote",
+        "Offsites text",
+    ] {
+        assert!(html.contains(text), "{text}: {html}");
+    }
 }
