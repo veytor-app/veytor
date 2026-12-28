@@ -1,0 +1,138 @@
+// Upload, mapping and dry-run preview against the served API (migration importer spec §9 S3,
+// criterion 6). The file is what a Brazilian spreadsheet exports: semicolons, Windows-1252 and
+// Portuguese headers.
+
+import type { components } from "../src/lib/api-types.gen";
+import { expect, test } from "./support/app-test";
+import { animationsFinished, expectLocalizedStrings, findContrastFailures } from "./support/audits";
+import { OwnerApi, signInAs } from "./support/team-api";
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+
+type Schema = components["schemas"];
+
+test("import a legacy spreadsheet up to its preview and download the errors", async ({
+  app,
+  page,
+  account,
+}, testInfo) => {
+  test.setTimeout(120_000);
+  const suffix = randomUUID().slice(0, 8);
+  const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+  const unitId = await owner.createUnit(`Import ${suffix}`);
+  const recruiter = await owner.createUser("import-recruiter", "member", [
+    { business_unit_id: unitId, role: "recruiter" },
+  ]);
+  await owner.dispose();
+  await signInAs(page, app.monitor.appOrigin, recruiter);
+  app.signedIn();
+
+  const candidates = new URL(`v1/business-units/${unitId}/candidates`, app.monitor.apiBase).toString();
+  const existing = [
+    { full_name: "João Conceição", email: "joao@example.test" },
+    { full_name: "Márcia Araújo", email: "marcia@example.test" },
+    { full_name: "Luís Simões", email: "luis@example.test" },
+    { full_name: "Inês Galvão", phone: "+5511912340002" },
+  ] satisfies Schema["CreateCandidate"][];
+  for (const data of existing) {
+    const created = await page.request.post(candidates, { headers: { Origin: app.monitor.appOrigin }, data });
+    expect(created.status(), `create ${data.full_name}`).toBe(201);
+  }
+
+  const file = [
+    "Nome completo;E-mail;Telefone;Data da última atividade",
+    // 2: a new candidate with a phone and no email.
+    "Antônia Brandão;;(11) 91234-0001;",
+    // 3: João gains a phone.
+    "João Conceição;joao@example.test;(11) 91234-0003;",
+    // 4: Márcia as she is.
+    "Márcia Araújo;marcia@example.test;;",
+    // 5: Luís's email with Inês's phone.
+    "Luís Simões;luis@example.test;(11) 91234-0002;",
+    // 6: only Inês's phone.
+    "Inês Galvão;;(11) 91234-0002;",
+    // 7: older than any retention period.
+    "Sérgio Leão;sergio@example.test;;15/03/2001",
+    "",
+  ].join("\r\n");
+
+  const capture = async (name: string) => {
+    const desktop = page.viewportSize();
+    await animationsFinished(page);
+    await expectLocalizedStrings(page, app.locale);
+    for (const width of [1440, 1280, 1024, 768, 390]) {
+      await page.setViewportSize({ width, height: 720 });
+      const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+      expect(fits, `${name} fits ${width}px`).toBe(true);
+      expect(await findContrastFailures(page), `${name} contrast at ${width}px`).toEqual([]);
+      await page.screenshot({ path: testInfo.outputPath(`${name}-${width}.png`), fullPage: true });
+    }
+    if (desktop) await page.setViewportSize(desktop);
+  };
+
+  await app.open("/candidates");
+  await page.getByTestId("candidates-import").click();
+  await expect(page.getByTestId("page-import-new")).toBeVisible();
+  await capture("upload");
+  await page.getByTestId("import-file").setInputFiles({
+    name: "talentos.csv",
+    mimeType: "text/csv",
+    // Every character of the file is in Latin-1, which Windows-1252 extends.
+    buffer: Buffer.from(file, "latin1"),
+  });
+
+  await expect(page).toHaveURL(/\/candidates\/import\/[0-9a-f-]{36}$/);
+  await expect(page.getByTestId("import-step-columns")).toHaveAttribute("data-state", "current");
+  await expect(page.getByTestId("import-encoding")).toContainText("Windows-1252");
+  await expect(page.getByTestId("import-delimiter")).toContainText(app.t("imports.parser.semicolon"));
+  const suggestions = async () => {
+    for (const [index, target] of ["full_name", "email", "phone", "last_activity_on"].entries()) {
+      await expect(page.getByTestId(`import-suggested-${index}`)).toBeVisible();
+      await expect(page.getByTestId(`import-target-${index}`)).toContainText(app.t(`imports.targets.${target}`));
+    }
+  };
+  await suggestions();
+  await capture("columns");
+
+  // A parser override alone is sent with no fields: the file is read again and nothing is refused.
+  const readWith = async (delimiter: "comma" | "semicolon") => {
+    await page.getByTestId("import-delimiter").click();
+    await page.getByRole("option", { name: app.t(`imports.parser.${delimiter}`), exact: true }).click();
+    await page.getByTestId("import-read-again").click();
+  };
+  await readWith("comma");
+  await expect(page.getByTestId("import-column-1")).toHaveCount(0);
+  await readWith("semicolon");
+  await expect(page.getByTestId("import-column-3")).toBeVisible();
+  await suggestions();
+
+  // No job column, so the columns lead straight to the preview.
+  await page.getByTestId("import-continue").click();
+  await expect(page.getByTestId("import-preview")).toBeVisible();
+  for (const [tile, count] of [
+    ["create", "1"],
+    ["merge", "1"],
+    ["skip", "1"],
+    ["error", "3"],
+  ] as const) {
+    await expect(page.getByTestId(`import-tile-${tile}`)).toHaveText(count);
+  }
+  const reason = (line: number, code: string) =>
+    expect(page.getByTestId(`import-row-${line}`)).toContainText(app.t(`imports.codes.${code}`));
+  await expect(page.getByTestId("import-row-2")).toContainText("Antônia Brandão");
+  await reason(5, "candidate.key_held");
+  await expect(page.getByTestId("import-row-5").getByTestId("import-row-candidate")).toHaveCount(2);
+  await reason(6, "candidate.phone_match_unconfirmed");
+  await reason(7, "last_activity_on.past_retention");
+  await capture("preview");
+
+  const download = page.waitForEvent("download");
+  await page.getByTestId("import-download-errors").click();
+  const downloaded = await download;
+  expect(downloaded.suggestedFilename()).toMatch(/^import-[0-9a-f-]{36}-errors\.csv$/);
+  const csv = await readFile(await downloaded.path(), "utf8");
+  for (const code of ["candidate.key_held", "candidate.phone_match_unconfirmed", "last_activity_on.past_retention"]) {
+    expect(csv).toContain(code);
+  }
+  expect(csv).toContain("Sérgio Leão");
+});
