@@ -539,6 +539,98 @@ async fn a_holder_is_named_only_by_a_key_the_viewer_sees() {
 }
 
 #[tokio::test]
+async fn a_value_map_beyond_the_limits_is_refused_without_its_values() {
+    let world = World::new().await;
+    let id = world.uploaded(b"name\nAda\n").await;
+    let put = async |values: Value| {
+        let body = json!({"expected_mapping_revision": 0,
+                          "mapping": {"fields": {}, "values": values}});
+        world
+            .call("PUT", &format!("/{id}/mapping"), Some(body))
+            .await
+    };
+    let jobs = |count: usize| {
+        (0..count)
+            .map(|n| (format!("CANARY{n}"), Value::Null))
+            .collect::<serde_json::Map<_, _>>()
+    };
+    let job = uuid::Uuid::new_v4().to_string();
+    let stages = |count: usize| {
+        (0..count)
+            .map(|n| (format!("CANARY{n}"), json!(uuid::Uuid::new_v4())))
+            .collect::<serde_json::Map<_, _>>()
+    };
+    let empty_jobs = (0..501)
+        .map(|_| (uuid::Uuid::new_v4().to_string(), json!({})))
+        .collect::<serde_json::Map<_, _>>();
+    let long = format!("CANARY{}", "x".repeat(9_995));
+    let cases = [
+        (json!({ "job": jobs(501) }), "/mapping/values/job"),
+        (
+            json!({ "stage": { job.clone(): stages(501) } }),
+            "/mapping/values/stage",
+        ),
+        (json!({ "stage": empty_jobs }), "/mapping/values/stage"),
+        (
+            json!({ "job": { long.clone(): null } }),
+            "/mapping/values/job",
+        ),
+        (
+            json!({ "stage": { job: { long: uuid::Uuid::new_v4() } } }),
+            "/mapping/values/stage",
+        ),
+    ];
+    for (values, pointer) in cases {
+        let response = put(values).await;
+        assert_eq!(response.status, 422, "{}", response.text);
+        assert_eq!(response.json()["errors"][0]["pointer"], pointer);
+        assert!(!response.text.contains("CANARY"), "{}", response.text);
+    }
+    // At the limits the request goes on to the batch, which is not inspected yet.
+    for values in [
+        json!({ "job": jobs(500) }),
+        json!({ "job": { "x".repeat(10_000): null } }),
+    ] {
+        let response = put(values).await;
+        assert_eq!(response.status, 409, "{}", response.text);
+    }
+}
+
+#[tokio::test]
+async fn an_api_key_is_refused_on_every_import_write() {
+    let world = World::new().await;
+    let id = world.uploaded(b"name\nAda\n").await;
+    let created = common::call(
+        &world.router,
+        "POST",
+        "/v1/api-keys",
+        &world.owner,
+        Some(json!({"name": "Sync", "grant": {"role": "admin"}})),
+    )
+    .await;
+    assert_eq!(created.status, 201);
+    let bearer = format!("Bearer {}", created.json()["key"].as_str().unwrap());
+    let mapping = json!({"expected_mapping_revision": 0, "mapping": {"fields": {}}});
+    for (method, path, body) in [
+        ("POST", String::new(), None),
+        ("PUT", format!("/{id}/mapping"), Some(mapping)),
+        ("POST", format!("/{id}/cancel"), None),
+    ] {
+        let mut request = common::session_request(
+            method,
+            &format!("{}{path}", world.base),
+            None,
+            body.as_ref(),
+        );
+        request
+            .headers_mut()
+            .insert("authorization", bearer.parse().unwrap());
+        let response = send(&world.router, request).await;
+        assert_eq!(response.status, 403, "{method} {path}: {}", response.text);
+    }
+}
+
+#[tokio::test]
 async fn another_organization_or_unit_finds_no_import() {
     let w = World::new().await;
     let id = w.uploaded(FILE.as_bytes()).await;

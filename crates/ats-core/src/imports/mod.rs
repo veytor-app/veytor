@@ -31,4 +31,4 @@ pub use plan::{
 pub use row::{CheckedRow, RowInput, validate_row};
 pub use rules::{UnitRules, load_unit_rules};
 pub use suggest::{Target, suggest};
-pub use values::{ColumnValue, ColumnValues, column_values};
+pub use values::{ColumnValue, ColumnValues, MAX_VALUES, column_values};

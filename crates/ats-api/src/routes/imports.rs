@@ -17,8 +17,10 @@ use ats_core::imports::jobs::{self, ImportJob};
 use ats_core::imports::model::{
     Batch, BatchStatus, KeyName, Mapping, MappingCode, Row, RowAction, RowError,
 };
-use ats_core::imports::reader::{Dialect, Format, ReadError};
-use ats_core::imports::{self, MappingContext, MappingIssue, check_mapping, load_unit_rules};
+use ats_core::imports::reader::{Dialect, Format, MAX_VALUE_CHARS, ReadError};
+use ats_core::imports::{
+    self, MAX_VALUES, MappingContext, MappingIssue, check_mapping, load_unit_rules,
+};
 use ats_core::repo::imports as store;
 use ats_core::storage::{ObjectKey, ObjectStore, StorageError};
 use axum::Json;
@@ -40,7 +42,8 @@ use crate::auth::BusinessUnitScope;
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::import_contract::{
     ImportBatch, ImportBatchPage, ImportColumnValue, ImportColumnValues, ImportRow,
-    ImportRowAction, ImportRowPage, ImportRowValues, ImportUpload, PutImportMapping,
+    ImportRowAction, ImportRowPage, ImportRowValues, ImportUpload, ImportValueMappings,
+    PutImportMapping,
 };
 use crate::routes::candidates::pii_field;
 use crate::routes::masking::PersonMasker;
@@ -567,10 +570,35 @@ fn without_file_values(mut error: ApiError) -> ApiError {
     error
 }
 
+/// The value maps hold at most what `GET …/values` can return, and no value longer than a
+/// file can hold. A stage job with an empty map counts as one entry. No error names a value.
+fn within_value_limits(values: &ImportValueMappings) -> Result<(), ApiError> {
+    let long = |value: &String| value.chars().count() > MAX_VALUE_CHARS;
+    let stages: usize = values
+        .stage
+        .values()
+        .map(|stages| stages.len().max(1))
+        .sum();
+    let refused = |pointer| {
+        ApiError::Validation(vec![FieldError::new(
+            pointer,
+            "Map at most 500 values, each of at most 10000 characters.",
+        )])
+    };
+    if values.job.len() > MAX_VALUES || values.job.keys().any(long) {
+        return Err(refused("/mapping/values/job"));
+    }
+    if stages > MAX_VALUES || values.stage.values().flat_map(|s| s.keys()).any(long) {
+        return Err(refused("/mapping/values/stage"));
+    }
+    Ok(())
+}
+
 /// Map the file's columns and values.
 ///
 /// Changing the format, encoding or delimiter reads the file again. Any other mapping starts the
-/// dry run.
+/// dry run. `values.job` takes at most 500 entries, `values.stage` at most 500 stage entries in
+/// all (a job with an empty map counts as one), and a file value at most 10000 characters.
 #[utoipa::path(
     put, path = "/v1/business-units/{business_unit_id}/imports/{import_id}/mapping", tag = "imports",
     operation_id = "putImportMapping",
@@ -599,6 +627,7 @@ pub async fn put_import_mapping(
     let ApiJson(body) = body.map_err(without_file_values)?;
     importer(&scope)?;
     let id = batch_id(&raw)?;
+    within_value_limits(&body.mapping.values)?;
     let unit = scope.business_unit.id;
     let mapping: Mapping = serde_json::to_value(&body.mapping)
         .and_then(serde_json::from_value)

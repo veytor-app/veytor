@@ -295,6 +295,11 @@ ALTER TABLE candidates ALTER COLUMN search_key
     SET EXPRESSION AS (public.talvoro_candidate_search_key(full_name, email));
 ```
 
+The importer migration adds the constraint `applications_unit_key`, whose index PostgreSQL
+builds under an exclusive lock on `applications`: nothing can read or write it until the
+migration transaction commits. Run it in the upgrade window, with the application stopped. The
+time grows with the number of applications.
+
 The analytics migration builds `stage_transitions_analytics_idx` with a plain `CREATE INDEX`,
 which blocks writes to `stage_transitions` (so every stage move) while it builds. For a large
 installation, create it by hand before deploying; the migration then finds it:
