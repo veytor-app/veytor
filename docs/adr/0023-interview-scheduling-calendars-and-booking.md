@@ -80,7 +80,8 @@ What this ADR says about Google and Microsoft comes from their public documentat
 | S1 | A1 (trait, hosts, authorization, ID token, revocation), A2, and the interviewer lock of A4 |
 | S2 | A1 (free/busy, events, purge), A3 |
 | S3 | A4, A5, A6 except reminders |
-| S4 | A6 (reminders), the reminder domains of A5 |
+| S4 | A6 (reminders by email) |
+| S7 | A6 (reminders by WhatsApp and SMS), the reminder domains of A5 |
 
 S1 to S3 may land in several pull requests. The solver of S2 needs only A3 and starts from `main`. The booking page contract (spec §7.5) is published first as `x-contract-only` operations, so the pages are built in parallel.
 
