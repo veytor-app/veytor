@@ -195,6 +195,11 @@ test("an offer needs the approver's decision on the revision they read", async (
       await page.getByTestId("field-offer-base_salary_cents").fill("12.000");
       await page.getByTestId("offer-editor-save").click();
       await expect(page.getByTestId("field-offer-base_salary_cents-error")).toHaveText(
+        app.t("offers.editor.amount.format"),
+      );
+      await page.getByTestId("field-offer-base_salary_cents").fill("12000.005");
+      await page.getByTestId("offer-editor-save").click();
+      await expect(page.getByTestId("field-offer-base_salary_cents-error")).toHaveText(
         app.t("offers.editor.amount.too_many_decimals"),
       );
       await page.getByTestId("field-offer-base_salary_cents").fill("12000,50");
@@ -559,6 +564,36 @@ test("staff send, resend and share an approved offer from the drawer", async ({ 
       app.monitor.expectErrorResponse({ url: resend, status: 403 });
       await confirmAction("resend");
       await expect(page.getByTestId("offer-action-error")).toHaveText(app.t("offers.errors.recipientChangeNeedsUser"));
+    });
+
+    await test.step("a sent offer shows its deadline, and reads as expired once it passes", async () => {
+      const read: { items: Schema["Offer"][] } = await (
+        await page.request.get(api(`/applications/${mailed.application}/offers`))
+      ).json();
+      const expiresAt = Date.parse(read.items[0]?.expires_at ?? "");
+      // The page's clock starts a minute before the deadline, so it passes while the page is open.
+      await page.clock.install({ time: expiresAt - 60_000 });
+      const deadline = page.getByTestId("offer-deadline");
+      const row = page.locator(`[data-testid="offers-row"][data-offer="${mailed.id}"]`);
+
+      await openDrawer(mailed.application);
+      await expect(deadline).toHaveAttribute("data-expired", "false");
+      await expect(deadline).toContainText(app.t("offers.deadline.answerBy"));
+      await page.clock.fastForward(120_000);
+      await expect(deadline).toHaveAttribute("data-expired", "true");
+      await expect(deadline).toContainText(app.t("offers.deadline.expired"));
+      await expect(status).toHaveAttribute("data-status", "sent_to_candidate");
+      await captureLayouts("expired");
+
+      await app.open("/offers");
+      await expect(row.getByTestId("offer-deadline")).toHaveAttribute("data-expired", "true");
+      await expect(row.getByTestId("offers-row-status")).toHaveAttribute("data-status", "sent_to_candidate");
+
+      const withdrawn = await page.request.post(api(`/offers/${mailed.id}/withdraw`), { headers });
+      expect(withdrawn.status(), "withdraw the offer").toBe(200);
+      await app.open("/offers");
+      await expect(row.getByTestId("offers-row-status")).toHaveAttribute("data-status", "withdrawn");
+      await expect(row.getByTestId("offer-deadline")).toHaveCount(0);
     });
   } finally {
     await owner.dispose();

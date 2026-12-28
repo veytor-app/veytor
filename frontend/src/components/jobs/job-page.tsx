@@ -7,12 +7,13 @@ import { ArrowLeft } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { JobReferral } from "@/components/referrals/job-referral";
+import type { UnitSwitch, UnsavedInUnit } from "@/components/shell/leave-guard";
 import { NotFoundContent } from "@/components/shell/not-found-page";
 import { PageHeader } from "@/components/shell/page-header";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
 import { hasUnitPermission, useMe } from "@/lib/access";
-import { type MeBusinessUnit, useActiveBusinessUnit } from "@/lib/active-business-unit";
+import type { MeBusinessUnit } from "@/lib/active-business-unit";
 import { isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
 import { jobQueryOptions } from "@/lib/jobs/api";
 import { type JobTransition, transitionJob } from "@/lib/jobs/workflow";
@@ -29,13 +30,19 @@ import { USER_CONTENT } from "./user-content";
  * editor while it is a `draft` and the user has `jobs.manage` in the unit, read-only otherwise. A
  * job of another unit or organization is not found (`404`).
  */
-export function JobPage({ jobId }: { jobId: string }) {
-  const { unit } = useActiveBusinessUnit();
+export function JobPage(props: UnitJobPageProps) {
   // One page per unit and job: switching units never shows the previous unit's job.
-  return unit ? <UnitJobPage key={`${unit.id}:${jobId}`} unit={unit} jobId={jobId} /> : null;
+  return <UnitJobPage key={`${props.unit.id}:${props.jobId}`} {...props} />;
 }
 
-function UnitJobPage({ unit, jobId }: { unit: MeBusinessUnit; jobId: string }) {
+type UnitJobPageProps = {
+  unit: MeBusinessUnit;
+  jobId: string;
+  onUnsavedChange: (unsaved: UnsavedInUnit | null) => void;
+  unitSwitch: UnitSwitch | null;
+};
+
+function UnitJobPage({ unit, jobId, onUnsavedChange, unitSwitch }: UnitJobPageProps) {
   const { t } = useTranslation();
   const me = useMe();
   const job = useQuery(jobQueryOptions(unit.id, jobId));
@@ -47,9 +54,15 @@ function UnitJobPage({ unit, jobId }: { unit: MeBusinessUnit; jobId: string }) {
     return state?.isInvalidated ? state.dataUpdatedAt : null;
   });
   const outdated = job.dataUpdatedAt === outdatedAt;
-  const [write] = useState(() => onlineWrites(isWriteOutcomeUnknown));
+  // One per action: the unknown outcome of one says nothing about another that was never sent.
+  const [writes] = useState(() => new Map<string, ReturnType<typeof onlineWrites>>());
   const mutation = useMutation({
-    mutationFn: (transition: JobTransition) => write(() => transitionJob(queryClient, unit.id, jobId, transition)),
+    mutationFn: (transition: JobTransition) => {
+      const action = "openingId" in transition ? `${transition.action}:${transition.openingId}` : transition.action;
+      const write = writes.get(action) ?? onlineWrites(isWriteOutcomeUnknown);
+      writes.set(action, write);
+      return write(() => transitionJob(queryClient, unit.id, jobId, transition));
+    },
   });
 
   const pendingWithoutId = job.data?.status === "pending_approval" && !job.data.pending_approval?.id;
@@ -158,6 +171,8 @@ function UnitJobPage({ unit, jobId }: { unit: MeBusinessUnit; jobId: string }) {
           unitCurrency={unit.currency_code}
           transitioning={actions.busy}
           workflow={workflow}
+          onUnsavedChange={onUnsavedChange}
+          unitSwitch={unitSwitch}
         />
       ) : (
         <div className="flex flex-col gap-6">

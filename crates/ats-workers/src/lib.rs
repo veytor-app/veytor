@@ -10,6 +10,7 @@
 
 pub mod extraction;
 pub mod fast_apply_jobs;
+pub mod import_jobs;
 pub mod offers;
 pub mod queue_upkeep;
 pub mod resume_jobs;
@@ -26,6 +27,7 @@ use std::sync::Arc;
 use ats_core::ai::{Clock, PgUsageStore, SystemClock};
 use ats_core::candidates::identity::{DigestKeys, KeyError};
 use ats_core::fast_apply::delivery::ConfirmationMail;
+use ats_core::imports::jobs::DryRun;
 use ats_core::portal::email_intents::{self, Confirmations};
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::{
@@ -454,10 +456,10 @@ impl WorkerSettings {
 }
 
 /// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
-pub const JOB_WORKERS: u32 = 48;
+pub const JOB_WORKERS: u32 = 51;
 
 /// The jobs that also have a schedule, and so a running scheduler.
-pub const SCHEDULERS: u32 = 20;
+pub const SCHEDULERS: u32 = 21;
 
 /// The connections the started jobs hold while idle: one notification listener per job's
 /// worker, and an advisory lock and a listener per scheduler.
@@ -641,6 +643,10 @@ impl Workers {
             .clone()
             .map(|store| (store, settings.clock.clone()));
         let resume_store = (settings.storage.clone(), settings.clock.clone());
+        let code_channel = settings
+            .phone_notices
+            .as_ref()
+            .map(|lane| Arc::clone(&lane.channel));
         let sweep_clock = settings.clock.clone();
         let delete_due_objects = privacy_jobs::delete_due_objects_job(
             pool.clone(),
@@ -773,7 +779,16 @@ impl Workers {
             )
             .await?;
         }
+        import_jobs::add_sweep(&mut supervisor, pool.clone(), settings.clock.clone()).await?;
         if let Some((store, clock)) = upload_sweep {
+            import_jobs::add_inspect(&mut supervisor, pool.clone(), store.clone(), clock.clone())
+                .await?;
+            let dry_run = DryRun {
+                objects: store.clone(),
+                keys: settings.digest_keys.clone(),
+                code_channel,
+            };
+            import_jobs::add_dry_run(&mut supervisor, pool.clone(), dry_run, clock.clone()).await?;
             fast_apply_jobs::add_upload_sweep(&mut supervisor, pool.clone(), store, clock).await?;
         }
         if let Some(mail) = settings.confirmation_mail {

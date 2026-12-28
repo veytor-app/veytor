@@ -576,11 +576,40 @@ async fn another_organization_neither_reads_nor_references() {
     assert_eq!(testing::try_execute(&mut tx, delete, org, org).await, Ok(0));
     drop(tx);
     // A row cannot name a candidate that is not of its unit.
-    let mut tx = testing::tenant_tx(&world.pool, world.org).await;
     let foreign = "UPDATE import_rows SET target_candidate_id = $1 WHERE id <> $2";
-    let stranger = uuid::Uuid::new_v4();
-    let error = testing::try_execute(&mut tx, foreign, stranger, stranger)
-        .await
-        .unwrap_err();
-    assert!(error.starts_with("23503"), "{error}");
+    let other_unit = testing::create_business_unit(&world.pool, world.org, "Other unit").await;
+    let (elsewhere, _) = testing::create_organization(&world.pool, "elsewhere-importer").await;
+    let elsewhere_unit = testing::create_business_unit(&world.pool, elsewhere, "Unit").await;
+    let elsewhere_user = testing::insert_user(
+        &world.pool,
+        elsewhere,
+        "owner@elsewhere.example",
+        OrgRole::Owner,
+        None,
+    )
+    .await;
+    let mut strangers = vec![uuid::Uuid::new_v4()];
+    for (org, unit, user) in [
+        (world.org, other_unit, world.user),
+        (elsewhere, elsewhere_unit, elsewhere_user),
+    ] {
+        let candidate = testing::insert_candidate(
+            &world.pool,
+            org,
+            unit,
+            user,
+            "Grace Example",
+            &format!("grace-{}@example.test", unit.as_uuid()),
+            world.now,
+        )
+        .await;
+        strangers.push(candidate.as_uuid());
+    }
+    for stranger in strangers {
+        let mut tx = testing::tenant_tx(&world.pool, world.org).await;
+        let error = testing::try_execute(&mut tx, foreign, stranger, stranger)
+            .await
+            .unwrap_err();
+        assert!(error.starts_with("23503"), "{error}");
+    }
 }

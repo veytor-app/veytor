@@ -607,6 +607,8 @@ pub struct AppState {
     pub(crate) analytics_gate: Arc<FairGate<OrganizationId>>,
     /// Public resume uploads (ADR 0014 A5).
     pub(crate) upload_admission: Arc<Admission>,
+    /// The import files read at once (ADR 0024 A4).
+    pub(crate) import_parsing: Arc<tokio::sync::Semaphore>,
     pub(crate) inbound_email: Arc<InboundEmailSettings>,
     /// Staff erasures of submissions (ADR 0014 A5).
     pub(crate) erasure_admission: Arc<Admission>,
@@ -736,6 +738,9 @@ impl AppState {
                 (pool.options().get_max_connections() as usize / 2).clamp(1, 2),
             )),
             upload_admission: Arc::new(Admission::new(DEFAULT_ADMISSION.upload)),
+            import_parsing: Arc::new(tokio::sync::Semaphore::new(
+                crate::routes::imports::PARSE_PERMITS,
+            )),
             inbound_email: Arc::default(),
             erasure_admission: Arc::new(Admission::new(DEFAULT_ADMISSION.erasure)),
             pool,

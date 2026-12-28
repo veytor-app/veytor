@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { useMutation } from "@tanstack/react-query";
 
@@ -26,6 +26,9 @@ export function ApplyReceipt({
 }) {
   const { t } = useTranslation();
   const token = receipt.confirmation_token;
+  // The form and its Send button are gone: focus goes to what says the application was sent.
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => title.current?.focus(), []);
   const [confirmed, setConfirmed] = useState<ApplicationConfirmation | null>(null);
   return (
     <div className="mx-auto grid max-w-xl gap-6" data-testid="apply-receipt">
@@ -33,7 +36,12 @@ export function ApplyReceipt({
         <ConfirmationOutcome confirmation={confirmed} organizationName={organizationName} />
       ) : (
         <div className="grid gap-3" role="status">
-          <h1 className="font-display text-2xl font-semibold tracking-tight" data-testid="apply-receipt-title">
+          <h1
+            ref={title}
+            tabIndex={-1}
+            className="font-display text-2xl font-semibold tracking-tight"
+            data-testid="apply-receipt-title"
+          >
             {token ? t("jobs.fastApply.receipt.phoneTitle") : t("jobs.fastApply.receipt.emailTitle")}
           </h1>
           <p data-testid="apply-receipt-text">

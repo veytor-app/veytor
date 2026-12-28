@@ -45,8 +45,16 @@ pub fn validate_row(input: RowInput<'_>, rules: &PlanRules<'_>) -> CheckedRow {
         defaults: effective_defaults(&rules.mapping.defaults, rules.unit_country),
         errors: Vec::new(),
     };
+    // The cells are shifted, so none is read: a value could land under another column, a raw
+    // tax ID under the name.
     if input.cell_count_mismatch {
-        row.refuse(RowErrorCode::CellCount, None);
+        return CheckedRow {
+            line: input.line,
+            values: RowValues::default(),
+            errors: vec![error(RowErrorCode::CellCount, None)],
+            destination_errors: Vec::new(),
+            locale_given: false,
+        };
     }
     for target in rules.mapping.fields.keys() {
         if matches!(row.cell(*target), Some(Cell::Array)) {

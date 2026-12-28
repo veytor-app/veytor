@@ -65,7 +65,9 @@ export function CandidatesPage(filter: ReviewFilter) {
         }
       />
       {/* One list per unit: switching units never shows the previous unit's candidates. */}
-      {unit ? <CandidatesList key={`list-${unit.id}`} businessUnitId={unit.id} {...filter} /> : null}
+      {unit ? (
+        <CandidatesList key={`list-${unit.id}`} businessUnitId={unit.id} canManage={canManage} {...filter} />
+      ) : null}
       {unit && canManage ? (
         <CandidateDialog key={`create-${unit.id}`} unit={unit} open={creating} onOpenChange={setCreating} />
       ) : null}
@@ -80,9 +82,10 @@ type ReviewFilter = {
 
 function CandidatesList({
   businessUnitId,
+  canManage,
   waitingOnly,
   onWaitingOnlyChange,
-}: ReviewFilter & { businessUnitId: string }) {
+}: ReviewFilter & { businessUnitId: string; canManage: boolean }) {
   const { t } = useTranslation();
   const candidates = useQuery(candidatesQueryOptions(businessUnitId));
 
@@ -103,7 +106,11 @@ function CandidatesList({
   const waiting = waitingForResumeReview(candidates.data.items);
   if (candidates.data.items.length === 0 && !waitingOnly) {
     return (
-      <EmptyState icon={Users} title={t("candidates.empty.title")} description={t("candidates.empty.description")} />
+      <EmptyState
+        icon={Users}
+        title={t("candidates.empty.title")}
+        description={t(canManage ? "candidates.empty.descriptionManage" : "candidates.empty.description")}
+      />
     );
   }
   const shown = waitingOnly ? waiting : candidates.data.items;

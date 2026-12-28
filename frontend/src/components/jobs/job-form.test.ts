@@ -164,7 +164,7 @@ describe("job form checks", () => {
       "salary_period jobs.editor.validation.salaryPeriodRequired",
     ]);
     expect(issues({ ...valid, salary_min: "10.001", salary_max: "9", salary_period: "year" })).toEqual([
-      "salary_min jobs.editor.validation.amountDecimals",
+      "salary_min jobs.editor.validation.amountFormat",
     ]);
     expect(issues({ ...valid, salary_min: "10", salary_max: "9", salary_period: "year" })).toEqual([
       "salary_max jobs.editor.validation.salaryMinAboveMax",
@@ -181,11 +181,11 @@ describe("job form checks", () => {
         salary_max: "12000",
         salary_period: "month" as const,
       };
-      expect(issues(values)).toEqual(["salary_min jobs.editor.validation.amountDecimals"]);
+      expect(issues(values)).toEqual(["salary_min jobs.editor.validation.amountFormat"]);
     }
     expect(
       issues({ ...valid, currency: "BRL", salary_min: "8000", salary_max: "12.000", salary_period: "month" }),
-    ).toEqual(["salary_max jobs.editor.validation.amountDecimals"]);
+    ).toEqual(["salary_max jobs.editor.validation.amountFormat"]);
     expect(issues({ ...valid, currency: "JPY", salary_min: "1.0", salary_max: "2", salary_period: "month" })).toEqual([
       "salary_min jobs.editor.validation.amountDecimals",
     ]);

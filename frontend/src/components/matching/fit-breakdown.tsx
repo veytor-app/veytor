@@ -57,10 +57,11 @@ export function FitBreakdown({
   const latest = refused ? undefined : fit.isError ? last : (fit.data ?? last);
   if (latest !== last) setLast(latest);
   const cited = refused ? undefined : (fit.data ?? last);
-  // The evaluation at the time of "Score again". The request only enqueues, so the drawer reads until it changes.
-  const [requestedFrom, setRequestedFrom] = useState<string | null>(null);
+  // The wait for "Score again": the request only enqueues, so the drawer reads until the evaluation
+  // at that time changes. `from` is null while no read has given it yet.
+  const [requested, setRequested] = useState<{ from: string | null } | null>(null);
   const evaluation = evaluationOf(fit.data);
-  const awaiting = requestedFrom !== null && evaluation === requestedFrom;
+  const awaiting = requested !== null && (requested.from === null || evaluation === requested.from);
   // Outside the effect: a board poll resets the fit, which restarts the effect but not the count.
   const requestedReads = useRef(0);
   // The attempt that was sent, with the evaluation shown when it started: the answer, or its loss, may
@@ -68,8 +69,9 @@ export function FitBreakdown({
   const sent = useRef<{ from: string | null } | null>(null);
   const awaitResult = () => {
     requestedReads.current = 0;
-    // Nothing was shown at the start when the first read was still open: then what is shown now counts.
-    setRequestedFrom(sent.current?.from ?? evaluationOf(cited) ?? null);
+    // Nothing was shown at the start when the first read was still open: then what is shown now counts,
+    // and with nothing shown yet, what the next read brings.
+    setRequested({ from: sent.current?.from ?? evaluationOf(cited) ?? null });
     return client.invalidateQueries({ queryKey: pipelineKey(unit) });
   };
   // A request whose answer was lost stays unconfirmed through a later offline attempt, until a result arrives.
@@ -99,11 +101,15 @@ export function FitBreakdown({
   const resetEvaluate = evaluate.reset;
   useEffect(() => {
     // Not while the attempt settles: its error, which this removes, is not there yet.
-    if (evaluating || requestedFrom === null || evaluation === undefined || evaluation === requestedFrom) return;
-    setRequestedFrom(null);
+    if (evaluating || requested === null || evaluation === undefined || evaluation === requested.from) return;
+    if (requested.from === null) {
+      setRequested({ from: evaluation });
+      return;
+    }
+    setRequested(null);
     lost.current = undefined;
     if (unconfirmed) resetEvaluate();
-  }, [evaluating, requestedFrom, evaluation, unconfirmed, resetEvaluate]);
+  }, [evaluating, requested, evaluation, unconfirmed, resetEvaluate]);
 
   // Automatic reads go through `refreshActive`, which marks them so they never extend the session.
   // The explanation is written after the score, so it can still be pending on a scored fit.
@@ -113,7 +119,7 @@ export function FitBreakdown({
     const timer = setInterval(() => {
       const key = fitKey(unit, applicationId);
       if (client.isFetching({ queryKey: key })) return;
-      if (awaiting && ++requestedReads.current >= REQUESTED_READS) setRequestedFrom(null);
+      if (awaiting && ++requestedReads.current >= REQUESTED_READS) setRequested(null);
       void refreshActive(client, key).catch(() => undefined);
     }, FIT_POLL_MS);
     return () => clearInterval(timer);

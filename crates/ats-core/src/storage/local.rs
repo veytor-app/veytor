@@ -155,7 +155,15 @@ fn io_error(err: &io::Error) -> StorageError {
 /// Reads a stored file and describes it.
 fn read_object(path: &Path, key: ObjectKey) -> Result<ObjectContent, StorageError> {
     let bytes = fs::read(path).map_err(|err| io_error(&err))?;
+    // Only the importer stores text, under its own namespace.
+    let text = || {
+        key.as_str()
+            .contains("/imports/")
+            .then(|| ContentKind::text(&bytes))
+            .flatten()
+    };
     let content_kind = ContentKind::detect(&bytes)
+        .or_else(text)
         .ok_or(StorageError::Backend(BackendFailure::InvalidResponse))?;
     Ok(ObjectContent {
         object: StoredObject {

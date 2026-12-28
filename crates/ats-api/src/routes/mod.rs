@@ -21,6 +21,7 @@ pub mod fast_apply;
 pub mod files;
 pub(crate) mod fit;
 pub mod gate_proposals;
+pub mod imports;
 pub mod inbound_email;
 pub mod invitations;
 pub mod job_workflow;
