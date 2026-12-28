@@ -11264,7 +11264,7 @@ export interface operations {
             /** @description Signed in. The session cookie is set. */
             200: {
                 headers: {
-                    /** @description The `__Host-veytor_session` cookie. */
+                    /** @description The `__Host-veytor_session` cookie. Also clears `__Host-talvoro_session` of 1.0.0. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -11386,7 +11386,7 @@ export interface operations {
                 headers: {
                     /** @description A same-origin redirect path. */
                     Location?: string;
-                    /** @description Clears the flow cookie and sets a session cookie on success. */
+                    /** @description Clears the flow cookie and, on success, sets a session cookie. Each also clears its 1.0.0 name. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -11428,7 +11428,7 @@ export interface operations {
             /** @description The browser must visit the authorization URL. */
             200: {
                 headers: {
-                    /** @description The short-lived OIDC flow cookie. */
+                    /** @description The short-lived OIDC flow cookie. Also clears `__Host-talvoro_sso` of 1.0.0. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -21799,7 +21799,7 @@ export interface operations {
             /** @description The new account, signed in. The session cookie is set. */
             200: {
                 headers: {
-                    /** @description The `__Host-veytor_session` cookie. */
+                    /** @description The `__Host-veytor_session` cookie. Also clears `__Host-talvoro_session` of 1.0.0. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -24381,7 +24381,7 @@ export interface operations {
             /** @description The confirmation session is open. Nothing is confirmed. */
             200: {
                 headers: {
-                    /** @description The `__Host-veytor_confirmation` session cookie. */
+                    /** @description The `__Host-veytor_confirmation` session cookie. Also clears `__Host-talvoro_confirmation` of 1.0.0. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -24738,7 +24738,7 @@ export interface operations {
             /** @description Signed in to the candidate's record, with the cookie. */
             200: {
                 headers: {
-                    /** @description The `__Host-veytor_portal` session cookie. */
+                    /** @description The `__Host-veytor_portal` session cookie. Also clears `__Host-talvoro_portal` of 1.0.0. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -24809,7 +24809,7 @@ export interface operations {
             /** @description Signed in to that unit's record. */
             200: {
                 headers: {
-                    /** @description The `__Host-veytor_portal` session cookie. */
+                    /** @description The `__Host-veytor_portal` session cookie. Also clears `__Host-talvoro_portal` of 1.0.0. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -24880,7 +24880,7 @@ export interface operations {
             /** @description Signed in (the overview, with the cookie), the units to choose from, or the confirmation of an application (no cookie). */
             200: {
                 headers: {
-                    /** @description The `__Host-veytor_portal` session cookie, when signed in. */
+                    /** @description The `__Host-veytor_portal` session cookie, when signed in, and the clear of `__Host-talvoro_portal` of 1.0.0. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -25667,7 +25667,7 @@ export interface operations {
             /** @description Signed in to the portal. */
             200: {
                 headers: {
-                    /** @description The `__Host-veytor_portal` session cookie. */
+                    /** @description The `__Host-veytor_portal` session cookie. Also clears `__Host-talvoro_portal` of 1.0.0. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };

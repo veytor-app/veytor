@@ -20367,7 +20367,7 @@
             "description": "Signed in. The session cookie is set.",
             "headers": {
               "Set-Cookie": {
-                "description": "The `__Host-veytor_session` cookie.",
+                "description": "The `__Host-veytor_session` cookie. Also clears `__Host-talvoro_session` of 1.0.0.",
                 "schema": {
                   "type": "string"
                 }
@@ -20534,7 +20534,7 @@
                 }
               },
               "Set-Cookie": {
-                "description": "Clears the flow cookie and sets a session cookie on success.",
+                "description": "Clears the flow cookie and, on success, sets a session cookie. Each also clears its 1.0.0 name.",
                 "schema": {
                   "type": "string"
                 }
@@ -20594,7 +20594,7 @@
             "description": "The browser must visit the authorization URL.",
             "headers": {
               "Set-Cookie": {
-                "description": "The short-lived OIDC flow cookie.",
+                "description": "The short-lived OIDC flow cookie. Also clears `__Host-talvoro_sso` of 1.0.0.",
                 "schema": {
                   "type": "string"
                 }
@@ -34640,7 +34640,7 @@
             "description": "The new account, signed in. The session cookie is set.",
             "headers": {
               "Set-Cookie": {
-                "description": "The `__Host-veytor_session` cookie.",
+                "description": "The `__Host-veytor_session` cookie. Also clears `__Host-talvoro_session` of 1.0.0.",
                 "schema": {
                   "type": "string"
                 }
@@ -37885,7 +37885,7 @@
             "description": "The confirmation session is open. Nothing is confirmed.",
             "headers": {
               "Set-Cookie": {
-                "description": "The `__Host-veytor_confirmation` session cookie.",
+                "description": "The `__Host-veytor_confirmation` session cookie. Also clears `__Host-talvoro_confirmation` of 1.0.0.",
                 "schema": {
                   "type": "string"
                 }
@@ -38316,7 +38316,7 @@
             "description": "Signed in to the candidate's record, with the cookie.",
             "headers": {
               "Set-Cookie": {
-                "description": "The `__Host-veytor_portal` session cookie.",
+                "description": "The `__Host-veytor_portal` session cookie. Also clears `__Host-talvoro_portal` of 1.0.0.",
                 "schema": {
                   "type": "string"
                 }
@@ -38405,7 +38405,7 @@
             "description": "Signed in to that unit's record.",
             "headers": {
               "Set-Cookie": {
-                "description": "The `__Host-veytor_portal` session cookie.",
+                "description": "The `__Host-veytor_portal` session cookie. Also clears `__Host-talvoro_portal` of 1.0.0.",
                 "schema": {
                   "type": "string"
                 }
@@ -38495,7 +38495,7 @@
             "description": "Signed in (the overview, with the cookie), the units to choose from, or the confirmation of an application (no cookie).",
             "headers": {
               "Set-Cookie": {
-                "description": "The `__Host-veytor_portal` session cookie, when signed in.",
+                "description": "The `__Host-veytor_portal` session cookie, when signed in, and the clear of `__Host-talvoro_portal` of 1.0.0.",
                 "schema": {
                   "type": "string"
                 }
@@ -39481,7 +39481,7 @@
             "description": "Signed in to the portal.",
             "headers": {
               "Set-Cookie": {
-                "description": "The `__Host-veytor_portal` session cookie.",
+                "description": "The `__Host-veytor_portal` session cookie. Also clears `__Host-talvoro_portal` of 1.0.0.",
                 "schema": {
                   "type": "string"
                 }
