@@ -143,6 +143,9 @@ type Slot = Arc<tokio::sync::Mutex<Option<CachedAccess>>>;
 
 struct CachedAccess {
     token_version: i64,
+    /// The refresh token that the refresh which made `access` returned: a provider that rotates
+    /// on every refresh (Microsoft) has it stored under a new version before the next call.
+    rotated: Option<Secret<String>>,
     expires_at: Timestamp,
     access: Arc<Access>,
 }
@@ -237,14 +240,18 @@ impl OAuthClient {
         let mut cached = slot.lock().await;
         let now = self.clock.now();
         if let Some(cached) = cached.as_ref()
-            && cached.token_version == credential.token_version
+            && (cached.token_version == credential.token_version
+                || cached
+                    .rotated
+                    .as_ref()
+                    .is_some_and(|rotated| rotated.expose() == credential.refresh_token.expose()))
             && now < cached.expires_at
         {
             return Ok(cached.access.clone());
         }
         let grant = self.refresh(&credential.refresh_token).await?;
-        if let Some(token) = grant.refresh_token {
-            credential.rotate(token);
+        if let Some(token) = &grant.refresh_token {
+            credential.rotate(token.clone());
         }
         let lifetime = i64::try_from(grant.expires_in.as_secs()).unwrap_or(0);
         let expires_at = Timestamp::from_second(
@@ -259,6 +266,7 @@ impl OAuthClient {
         });
         *cached = Some(CachedAccess {
             token_version: credential.token_version,
+            rotated: grant.refresh_token,
             expires_at,
             access: access.clone(),
         });

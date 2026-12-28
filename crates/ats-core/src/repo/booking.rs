@@ -86,7 +86,10 @@ SET status = 'cancelled', cancel_reason = $4,
         ELSE 'pending'
     END,
     calendar_sync_reason = NULL, sync_generation = sync_generation + 1, sync_attempts = 0,
-    sync_claim_token = NULL
+    sync_claim_token = NULL,
+    confirmation_delivery = CASE
+        WHEN confirmation_delivery = 'pending' THEN 'skipped' ELSE confirmation_delivery
+    END
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
   AND status = 'confirmed'";
 

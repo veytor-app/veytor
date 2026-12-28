@@ -27,6 +27,8 @@ use crate::privacy::audit::{
 };
 use crate::repo;
 use crate::repo::calendar_connections::{GrantRow, NewRequest, StoredConnection, StoredRequest};
+use crate::scheduling::booking::jobs::CalendarSyncProducer;
+use crate::scheduling::booking::sync;
 use crate::scheduling::calendar::{
     AuthorizationRequest, CalendarError, CalendarProvider, CodeExchange, Credential, Grant,
     ProviderKind, ReconnectReason, code_challenge,
@@ -338,6 +340,8 @@ async fn store(
 ) -> Result<CallbackResult, ConnectError> {
     let guard = context.guard;
     let user_id = caller.user_id();
+    // Built before the transaction: building takes a connection of the pool.
+    let syncs = CalendarSyncProducer::build(context.pool.clone()).await?;
     let mut tx = TenantTx::begin_guarded(context.pool, caller.scope(), guard.lock_timeout).await?;
     if live_caller(&mut tx, caller, guard).await?.is_none() {
         return Ok(CallbackResult::Expired);
@@ -420,6 +424,14 @@ async fn store(
         Actor::User(user_id),
         user_id,
         AuditEvent::SchedulingCalendarConnected { connection_id: id },
+    )
+    .await?;
+    sync::requeue_no_credential(
+        &mut tx,
+        &syncs,
+        user_id,
+        request.provider.as_str(),
+        &grant.provider_account_id,
     )
     .await?;
     tx.commit().await?;

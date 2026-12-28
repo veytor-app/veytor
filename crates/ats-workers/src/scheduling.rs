@@ -7,10 +7,17 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ats_core::ai::Clock;
 use ats_core::db::DbError;
-use ats_core::queue::{SchedulingInvitationInput, SchedulingInvitationQueue};
+use ats_core::queue::{
+    CalendarSyncInput, SchedulingInvitationInput, SchedulingInvitationQueue, SchedulingMessageInput,
+};
 use ats_core::scheduling::booking::delivery::{self, Outcome, Settings};
-use ats_core::scheduling::booking::sweep;
+use ats_core::scheduling::booking::jobs::{
+    CALENDAR_SYNC_JOB, CONFIRMATION_JOB, CalendarSyncProducer, MessageProducer,
+    calendar_sync_retry_policy, message_retry_policy,
+};
+use ats_core::scheduling::booking::{messages, sweep, sync};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
 use underway::task::RetryPolicy;
@@ -108,6 +115,74 @@ pub(crate) async fn add_invitation(
     Ok(())
 }
 
+/// Builds the calendar sync job and hands it to `supervisor`.
+pub(crate) async fn add_calendar_sync(
+    supervisor: &mut Supervisor,
+    pool: PgPool,
+    settings: sync::Settings,
+) -> Result<(), crate::WorkerError> {
+    let worker_pool = pool.clone();
+    let settings = Arc::new(settings);
+    let syncs = CalendarSyncProducer::build(pool.clone()).await?;
+    let notices = MessageProducer::build(pool.clone()).await?;
+    let job = Job::builder()
+        .step(move |_, input: CalendarSyncInput| {
+            let pool = worker_pool.clone();
+            let settings = settings.clone();
+            let syncs = syncs.clone();
+            let messages = notices.clone();
+            async move {
+                let queues = sync::Queues {
+                    sync: &syncs,
+                    messages: &messages,
+                };
+                match sync::sync(&pool, &settings, queues, input).await {
+                    Ok(sync::Outcome::Done) => To::done(),
+                    Ok(sync::Outcome::Retry) | Err(_) => Err(underway::task::Error::Retryable(
+                        "a calendar sync needs a retry".into(),
+                    )),
+                }
+            }
+        })
+        .retry_policy(calendar_sync_retry_policy())
+        .name(CALENDAR_SYNC_JOB)
+        .pool(pool)
+        .build()
+        .await?;
+    supervisor.add(CALENDAR_SYNC_JOB, &job);
+    Ok(())
+}
+
+/// Builds the job of the candidate's interview messages and hands it to `supervisor`.
+pub(crate) async fn add_messages(
+    supervisor: &mut Supervisor,
+    pool: PgPool,
+    settings: messages::Settings,
+) -> Result<(), crate::WorkerError> {
+    let worker_pool = pool.clone();
+    let settings = Arc::new(settings);
+    let job = Job::builder()
+        .step(move |_, input: SchedulingMessageInput| {
+            let pool = worker_pool.clone();
+            let settings = settings.clone();
+            async move {
+                match messages::deliver(&pool, &settings, input).await {
+                    Ok(messages::Outcome::Done) => To::done(),
+                    Ok(messages::Outcome::Retry) | Err(_) => Err(underway::task::Error::Retryable(
+                        "an interview message needs a retry".into(),
+                    )),
+                }
+            }
+        })
+        .retry_policy(message_retry_policy())
+        .name(CONFIRMATION_JOB)
+        .pool(pool)
+        .build()
+        .await?;
+    supervisor.add(CONFIRMATION_JOB, &job);
+    Ok(())
+}
+
 #[derive(Clone, Copy, Serialize, Deserialize)]
 struct Sweep {}
 
@@ -118,8 +193,11 @@ pub(crate) async fn add_sweep(
     pool: PgPool,
     invitations: bool,
     lock_timeout: Duration,
+    clock: Arc<dyn Clock>,
 ) -> Result<(), crate::WorkerError> {
     let worker_pool = pool.clone();
+    let syncs = CalendarSyncProducer::build(pool.clone()).await?;
+    let messages = MessageProducer::build(pool.clone()).await?;
     let producer = if invitations {
         Some(InvitationProducer::build(pool.clone()).await?)
     } else {
@@ -129,11 +207,21 @@ pub(crate) async fn add_sweep(
         .step(move |_, Sweep {}| {
             let pool = worker_pool.clone();
             let producer = producer.clone();
+            let syncs = syncs.clone();
+            let messages = messages.clone();
+            let now = clock.now();
             async move {
                 let queue = producer
                     .as_ref()
                     .map(|producer| producer as &dyn SchedulingInvitationQueue);
                 sweep::sweep(&pool, queue, lock_timeout)
+                    .await
+                    .map_err(|_| {
+                        underway::task::Error::Retryable(
+                            "the scheduling sweep needs a retry".into(),
+                        )
+                    })?;
+                sweep::sweep_events(&pool, &syncs, &messages, now, lock_timeout)
                     .await
                     .map_err(|_| {
                         underway::task::Error::Retryable(

@@ -6,11 +6,15 @@ pub mod allocation;
 pub mod book;
 pub mod delivery;
 pub mod end;
+pub mod jobs;
 pub mod link;
 pub mod links;
+pub mod messages;
+pub(crate) mod notices;
 pub(crate) mod privacy;
 pub mod state;
 pub mod sweep;
+pub mod sync;
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;

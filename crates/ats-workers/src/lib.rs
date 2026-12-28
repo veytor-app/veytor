@@ -169,6 +169,9 @@ pub enum WorkerError {
     /// Protected startup was refused: readiness did not hold or a queue could not be registered.
     #[error("the protected queue runtime is not ready")]
     ProtectedStartup(#[source] ats_core::db::DbError),
+    /// A producer of jobs could not be built.
+    #[error("a job producer could not be built")]
+    Producer(#[from] ats_core::db::DbError),
     /// A job schedule in this crate does not parse.
     #[error("a job schedule is invalid")]
     Schedule,
@@ -398,6 +401,11 @@ pub struct WorkerSettings {
     pub offer_mail: Option<ats_core::offers::delivery::Settings>,
     /// Sends scheduling invitations. `None` as `offer_mail`: their tasks stay queued.
     pub invitation_mail: Option<ats_core::scheduling::booking::delivery::Settings>,
+    /// Writes, deletes, and purges the provider events of interviews. `None`: its tasks stay
+    /// queued.
+    pub calendar_sync: Option<ats_core::scheduling::booking::sync::Settings>,
+    /// Sends the candidate's interview messages. `None` as `offer_mail`: their tasks stay queued.
+    pub message_mail: Option<ats_core::scheduling::booking::messages::Settings>,
     pub webhooks: Option<webhooks::WebhookWorkerSettings>,
     /// The resume parse and purge jobs. `None` without an LLM gateway: their tasks stay queued.
     pub resumes: Option<resume_jobs::ResumeSettings>,
@@ -433,6 +441,8 @@ impl WorkerSettings {
             confirmation_mail: None,
             offer_mail: None,
             invitation_mail: None,
+            calendar_sync: None,
+            message_mail: None,
             webhooks: None,
             resumes: None,
             talent: talent_jobs::TalentSettings::default(),
@@ -444,7 +454,7 @@ impl WorkerSettings {
 }
 
 /// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
-pub const JOB_WORKERS: u32 = 45;
+pub const JOB_WORKERS: u32 = 47;
 
 /// The jobs that also have a schedule, and so a running scheduler.
 pub const SCHEDULERS: u32 = 20;
@@ -787,8 +797,15 @@ impl Workers {
                 .invitation_mail
                 .as_ref()
                 .map_or(scheduling::SWEEP_LOCK_TIMEOUT, |mail| mail.lock_timeout),
+            settings.clock.clone(),
         )
         .await?;
+        if let Some(sync) = settings.calendar_sync {
+            scheduling::add_calendar_sync(&mut supervisor, pool.clone(), sync).await?;
+        }
+        if let Some(mail) = settings.message_mail {
+            scheduling::add_messages(&mut supervisor, pool.clone(), mail).await?;
+        }
         if let Some(mail) = settings.invitation_mail {
             scheduling::add_invitation(&mut supervisor, pool.clone(), mail).await?;
         }

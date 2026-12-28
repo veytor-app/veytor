@@ -1,0 +1,7 @@
+Your interview for {job_title} at {organization_name} is cancelled
+---
+Hello,
+
+You cancelled your interview for {job_title} on {start_local}.
+
+{organization_name}
