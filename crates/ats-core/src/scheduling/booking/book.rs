@@ -342,7 +342,11 @@ impl Booking<'_> {
 
 /// Spec §7.4 and §6.1 against the one clock reading: on the grid, in the future, after the
 /// notice, and within the horizon.
-fn check_start(start: Timestamp, now: Timestamp, link: &LockedLink) -> Result<(), BookingError> {
+pub(super) fn check_start(
+    start: Timestamp,
+    now: Timestamp,
+    link: &LockedLink,
+) -> Result<(), BookingError> {
     let ahead = start.duration_since(now);
     let notice = SignedDuration::from_mins(link.min_notice_minutes.into());
     let horizon = SignedDuration::from_hours(i64::from(link.horizon_days) * 24);

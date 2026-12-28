@@ -206,6 +206,7 @@ pub enum AuditAction {
     SchedulingPoolArchived,
     /// `scheduling.booked` (interview scheduling spec §7.6): IDs only.
     SchedulingBooked,
+    SchedulingRescheduled,
     SchedulingLinkCreated,
     SchedulingLinkResent,
     SchedulingLinkShared,
@@ -337,6 +338,7 @@ impl AuditAction {
         Self::SchedulingPoolUpdated,
         Self::SchedulingPoolArchived,
         Self::SchedulingBooked,
+        Self::SchedulingRescheduled,
         Self::SchedulingLinkCreated,
         Self::SchedulingLinkResent,
         Self::SchedulingLinkShared,
@@ -466,6 +468,7 @@ impl AuditAction {
             Self::SchedulingPoolUpdated => "scheduling.pool_updated",
             Self::SchedulingPoolArchived => "scheduling.pool_archived",
             Self::SchedulingBooked => "scheduling.booked",
+            Self::SchedulingRescheduled => "scheduling.rescheduled",
             Self::SchedulingLinkCreated => "scheduling.link_created",
             Self::SchedulingLinkResent => "scheduling.link_resent",
             Self::SchedulingLinkShared => "scheduling.link_shared",
@@ -1463,6 +1466,10 @@ pub enum AuditEvent {
         interviewer_user_id: UserId,
         pool_id: Option<InterviewerPoolId>,
     },
+    SchedulingRescheduled {
+        event_id: crate::ids::ScheduledEventId,
+        link_id: SchedulingLinkId,
+    },
     SchedulingLinkCreated {
         link_id: SchedulingLinkId,
         application_id: crate::ids::ApplicationId,
@@ -1519,6 +1526,7 @@ impl AuditEvent {
             Self::SchedulingPoolUpdated { .. } => AuditAction::SchedulingPoolUpdated,
             Self::SchedulingPoolArchived { .. } => AuditAction::SchedulingPoolArchived,
             Self::SchedulingBooked { .. } => AuditAction::SchedulingBooked,
+            Self::SchedulingRescheduled { .. } => AuditAction::SchedulingRescheduled,
             Self::SchedulingLinkCreated { .. } => AuditAction::SchedulingLinkCreated,
             Self::SchedulingLinkResent { .. } => AuditAction::SchedulingLinkResent,
             Self::SchedulingLinkShared { .. } => AuditAction::SchedulingLinkShared,
@@ -2028,6 +2036,9 @@ impl AuditEvent {
                 "interviewer_user_id": interviewer_user_id,
                 "pool_id": pool_id,
             }),
+            Self::SchedulingRescheduled { event_id, link_id } => {
+                json!({ "event_id": event_id, "link_id": link_id })
+            }
             Self::SchedulingCancelled { event_id, by } => {
                 json!({ "event_id": event_id, "by": by })
             }
