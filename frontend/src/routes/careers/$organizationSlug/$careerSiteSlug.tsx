@@ -100,7 +100,8 @@ function PublicRoles({
   useServerPageTakeover(Boolean(roles));
   // Both from one source, so the box never pairs a new history position with the previous search.
   const address = useLocation({
-    select: ({ search: { q }, state }) => ({ q: q ?? "", historyIndex: state.__TSR_index }),
+    // This search is not validated yet, so `?q=2024` arrives as a number: take text only.
+    select: ({ search: { q }, state }) => ({ q: typeof q === "string" ? q : "", historyIndex: state.__TSR_index }),
     structuralSharing: true,
   });
   return (
