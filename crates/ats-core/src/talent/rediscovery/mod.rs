@@ -3,6 +3,12 @@
 //! query and records the run in the transaction that opens the job; `run` executes it.
 
 mod run;
+mod staff;
+
+pub use staff::{
+    Add, AddPlan, ListedRun, ListedSuggestion, PlanAutomation, PlanOutcome, Rediscovery,
+    StaffError, add, add_plan, dismiss, list,
+};
 
 pub use run::renew_lease;
 

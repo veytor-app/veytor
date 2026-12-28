@@ -132,6 +132,7 @@ async fn world_limited(
         repair_batch: DEFAULT_REPAIR_BATCH,
         index_policy: IndexPolicy::default(),
         audit_entries_per_minute: ats_core::talent::audit_budget::DEFAULT_ENTRIES_PER_MINUTE,
+        statement_timeout: ats_core::talent::settings::DEFAULT_STATEMENT_TIMEOUT,
         lease_renewal: ats_core::talent::jobs::DEFAULT_LEASE_RENEWAL,
     };
     let w = World {
