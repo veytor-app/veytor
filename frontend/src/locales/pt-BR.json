@@ -427,6 +427,9 @@
       "allCountries": "Todos os países",
       "allDepartments": "Todos os departamentos",
       "noRoles": "Nenhuma vaga corresponde aos filtros.",
+      "search": "Buscar vagas",
+      "workplaceType": "Modelo de trabalho",
+      "allWorkplaceTypes": "Todos os modelos",
       "sites": "Sites de carreiras",
       "fields": {
         "title": "Título",

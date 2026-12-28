@@ -17,6 +17,8 @@ export const Route = createFileRoute("/careers/$organizationSlug/$careerSiteSlug
   validateSearch: z.object({
     country: z.string().optional().catch(undefined),
     department: z.string().optional().catch(undefined),
+    q: z.string().optional().catch(undefined),
+    workplace: z.enum(["remote", "hybrid", "onsite"]).optional().catch(undefined),
   }),
   head: ({ match }) => headEntries(pageHead(match.pathname)),
   component: PublicSite,
@@ -106,6 +108,24 @@ function PublicRoles({
       onCountry={(value) => void navigate({ search: (previous) => ({ ...previous, country: value || undefined }) })}
       onDepartment={(value) =>
         void navigate({ search: (previous) => ({ ...previous, department: value || undefined }) })
+      }
+      search={search.q ?? ""}
+      onSearch={(value) =>
+        void navigate({
+          search: (previous) => ({ ...previous, q: value || undefined }),
+          replace: true,
+          resetScroll: false,
+        })
+      }
+      workplaceType={search.workplace ?? ""}
+      onWorkplaceType={(value) =>
+        void navigate({
+          search: (previous) => ({
+            ...previous,
+            workplace: (value || undefined) as typeof search.workplace,
+          }),
+          resetScroll: false,
+        })
       }
       organizationSlug={organizationSlug}
       preview={false}

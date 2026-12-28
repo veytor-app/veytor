@@ -1,0 +1,162 @@
+// Every archetype and hero variant of a published career site: one h1, AA contrast, named controls
+// and no sideways scroll, in the site's light and dark modes, on a desktop and a phone.
+
+import { expect, type Page, test } from "@playwright/test";
+
+import type { HiringStep, SiteBlock, SiteTheme } from "../src/components/career-site/contract";
+import type { AppOptions } from "./support/app-test";
+import { findContrastFailures } from "./support/audits";
+import { careerSiteDocument, careerSiteFixtureIds as ids, useCareerSiteFixture } from "./support/career-site";
+import { translate } from "./support/locale-bundles";
+
+const scenario = test.extend<AppOptions>({
+  appLocale: ["en-US", { option: true }],
+  appTheme: ["light", { option: true }],
+});
+
+const publicPath = `/careers/${ids.organizationSlug}/${ids.careerSiteSlug}`;
+
+type Look = Required<Pick<SiteTheme, "archetype" | "surface_style" | "corner_radius" | "density" | "hero_variant">>;
+
+const look = (
+  archetype: Look["archetype"],
+  surface_style: Look["surface_style"],
+  corner_radius: Look["corner_radius"],
+  density: Look["density"],
+  hero_variant: Look["hero_variant"],
+): Look => ({ archetype, surface_style, corner_radius, density, hero_variant });
+
+// Each archetype once, then each hero variant, surface, radius and density appears at least once.
+const looks: Look[] = [
+  look("editorial_minimal", "flat", "medium", "balanced", "editorial_centered"),
+  look("ai_native", "bordered", "sharp", "airy", "manifesto"),
+  look("consumer_immersive", "elevated", "pill", "airy", "editorial_centered"),
+  look("b2b_transparent", "flat", "medium", "balanced", "split_asymmetric"),
+  look("fintech_modern", "glass", "rounded", "balanced", "split_asymmetric"),
+  look("lifestyle_retail", "flat", "sharp", "airy", "bold_banner"),
+  look("creative_studio", "bordered", "sharp", "balanced", "manifesto"),
+  look("mobility_frontline", "elevated", "rounded", "compact", "bold_banner"),
+  look("marketplace_scale", "bordered", "medium", "compact", "split_asymmetric"),
+  look("modern_enterprise", "elevated", "medium", "balanced", "editorial_centered"),
+];
+
+const colors = {
+  light: { primary: "#244A92", on_primary: "#FFFFFF" },
+  dark: { primary: "#9AB7FF", on_primary: "#151B24" },
+};
+
+function blocks(): SiteBlock[] {
+  const features = [
+    { icon: "rocket" as const, title: "Ship together", description: "Small teams own one problem from end to end." },
+    { icon: "shield" as const, title: "Safety first", description: "Anyone can stop the line." },
+    { icon: "users" as const, title: "Hire with care", description: "You meet the people you will work with." },
+  ];
+  const step = (step_number: number, title: string): HiringStep => ({
+    step_number,
+    title,
+    description: "A conversation about your work.",
+    duration_hint: "45 min",
+  });
+  const roles = careerSiteDocument.blocks.filter(({ type }) => type === "open_roles_board");
+  return [
+    ...careerSiteDocument.blocks.filter(({ type }) => type !== "open_roles_board"),
+    { type: "problem_spaces", title: "Problems we work on", items: features },
+    { type: "work_model_highlight", title: "Where we work", model_summary: "Remote first.", highlights: features },
+    {
+      type: "hiring_process",
+      title: "How we hire",
+      subtitle: "Three steps.",
+      steps: [step(1, "Intro"), step(2, "Craft"), step(3, "Team")],
+    },
+    { type: "talent_pool_cta", headline: "Stay in touch", description: "", button_label: "Join" },
+    ...roles,
+  ];
+}
+
+async function publish(page: Page, language: string, theme: Partial<Look>, mode: "light" | "dark") {
+  await page.route(`**/v1/public/organizations/${ids.organizationSlug}/career-sites/*`, (route) =>
+    route.fulfill({
+      json: {
+        career_site_slug: ids.careerSiteSlug,
+        display_name: "Northstar",
+        language,
+        theme: {
+          ...theme,
+          theme_mode: mode,
+          font_pair: "veytor",
+          logo_url: null,
+          palette: { ...colors[mode], adjusted: false },
+          surfaces: {
+            light: { surface: "#FFFFFF", body_text: "#151B24" },
+            dark: { surface: "#151B24", body_text: "#FFFFFF" },
+          },
+        },
+        blocks: blocks(),
+        published_at: "2026-01-01T00:00:00Z",
+      },
+    }),
+  );
+}
+
+for (const entry of looks) {
+  scenario(`${entry.archetype} with a ${entry.hero_variant} hero is accessible`, async ({ page, appLocale }, info) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await useCareerSiteFixture(page, { published: true });
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    for (const mode of ["light", "dark"] as const) {
+      await publish(page, appLocale, entry, mode);
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(publicPath);
+        const site = page.getByTestId("career-site-renderer");
+        await expect(site).toHaveAttribute("data-archetype", entry.archetype);
+        await expect(page.getByTestId(`career-hero-${entry.hero_variant}`)).toBeVisible();
+        await expect(page.getByTestId(`career-role-${"20000000-0000-4000-8000-000000000021"}`)).toBeVisible();
+        await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+        await expect(page.getByTestId("career-block-talent_pool_cta")).toHaveCount(0);
+        await page.screenshot({ path: info.outputPath(`${entry.archetype}-${mode}-${width}.png`), fullPage: true });
+        expect(await findContrastFailures(page, '[data-testid="career-site-renderer"]')).toEqual([]);
+        for (const control of await site.locator("input, select, a, summary").all()) {
+          await expect(control).toHaveAccessibleName(/\S/);
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(
+          0,
+        );
+      }
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
+scenario("a document without the new theme members looks as before", async ({ page, appLocale }) => {
+  await useCareerSiteFixture(page, { published: true });
+  await publish(page, appLocale, {}, "light");
+  await page.goto(publicPath);
+  await expect(page.getByTestId("career-site-renderer")).toHaveAttribute("data-archetype", "editorial_minimal");
+  await expect(page.getByTestId("career-hero-editorial_centered")).toHaveCSS("text-align", "start");
+  await expect(page.getByTestId("career-block-hero")).toHaveCSS("padding-top", "48px");
+});
+
+scenario("search and the workplace filter narrow the roles at once", async ({ page, appLocale }) => {
+  await useCareerSiteFixture(page, { published: true });
+  await publish(page, appLocale, {}, "light");
+  await page.goto(publicPath);
+  const roles = page.getByTestId(/^career-role-/);
+  await expect(roles).toHaveCount(2);
+
+  await page.getByTestId("career-search").fill("denver engineer");
+  await expect(roles).toHaveCount(1);
+  await expect(roles).toContainText("Software Engineer");
+  await expect(page).toHaveURL(/q=denver/);
+
+  await page.getByTestId("career-workplace-type").selectOption("remote");
+  await expect(page.getByTestId("career-no-roles")).toHaveText(translate(appLocale, "jobs.careerSite.noRoles"));
+
+  await page.getByTestId("career-search").fill("");
+  await expect(roles).toContainText("Product Designer");
+  await expect(page).toHaveURL(/workplace=remote/);
+  await page.reload();
+  await expect(page.getByTestId("career-workplace-type")).toHaveValue("remote");
+  await expect(roles).toHaveCount(1);
+});
