@@ -20,7 +20,7 @@ const WRITTEN_AT_START: [&str; 4] = [
     "underway.task_schedule",
 ];
 
-fn environment(url: &str, migrate_on_start: bool) -> [(&'static str, String); 6] {
+fn environment(url: &str, migrate_on_start: bool) -> [(&'static str, String); 7] {
     [
         ("DATABASE_URL", url.to_owned()),
         ("VEYTOR_MIGRATE_ON_START", migrate_on_start.to_string()),
@@ -33,6 +33,10 @@ fn environment(url: &str, migrate_on_start: bool) -> [(&'static str, String); 6]
             testing::TEST_PIPELINE_CURSOR_KEY.to_owned(),
         ),
         ("OFFER_LINK_KEY", testing::TEST_OFFER_LINK_KEY.to_owned()),
+        (
+            "SCHEDULING_LINK_KEY",
+            testing::TEST_SCHEDULING_LINK_KEY.to_owned(),
+        ),
         (
             "TALENT_SEARCH_CURSOR_KEY",
             testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned(),

@@ -310,6 +310,7 @@ async fn revoke_token(
     Form(form): Form<Parameters>,
 ) -> Response {
     let mut state = shared.state();
+    state.revocations += 1;
     if let Some(status) = state.fail_revocation.take() {
         let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
         return error(status, "temporarily_unavailable");

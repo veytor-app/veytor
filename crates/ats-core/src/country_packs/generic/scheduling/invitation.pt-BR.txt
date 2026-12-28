@@ -1,0 +1,13 @@
+Escolha o horário da sua entrevista para {job_title} em {organization_name}
+---
+Olá,
+
+{organization_name} convida você para uma entrevista para a vaga de {job_title}.
+
+Entrevista: {interview_title}
+Duração: {duration}
+
+Escolha um horário pelo seu link pessoal:
+{link}
+
+O link vale até {expires_at}. Não o compartilhe: quem tiver o link pode agendar, alterar ou cancelar a sua entrevista.
