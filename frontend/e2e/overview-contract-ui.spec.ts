@@ -130,7 +130,7 @@ scenario("keeps every page of the menu and every part of a drawer within reach",
   if (appLocale !== "en-US") await chooseLocale(page, appLocale);
 
   // A short window: the collapsed menu scrolls to its last page.
-  await page.setViewportSize({ width: 1366, height: 320 });
+  await page.setViewportSize({ width: 1366, height: 240 });
   await page.getByTestId("sidebar-toggle").click();
   await expect(page.getByTestId("app-sidebar")).toHaveCSS("width", "88px");
   await wheelReachesEnd(page, "sidebar-content");
