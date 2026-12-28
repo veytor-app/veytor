@@ -5,21 +5,37 @@ import { useQuery } from "@tanstack/react-query";
 import { CalendarClock } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { PersonAvatar } from "@/components/brand/person-avatar";
 import { USER_CONTENT } from "@/components/jobs/user-content";
 import { useFormatDateTime } from "@/components/privacy/portal-format";
+import { MyInterviews } from "@/components/scheduling/my-interviews";
 import { EmptyState } from "@/components/shell/empty-state";
 import { PageHeader } from "@/components/shell/page-header";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
+import { hasUnitPermission, useMe } from "@/lib/access";
 import { useActiveBusinessUnit } from "@/lib/active-business-unit";
 import { type ScorecardRequest, type ScorecardStatus, scorecardRequestsQuery } from "@/lib/pipeline/scorecards";
 
 import { scorecardError, stageName } from "./labels";
 import { ScorecardSheet } from "./scorecard-sheet";
 
-/** The interviewer's scorecard list (spec §7.7): requested first, then submitted. */
+/**
+ * The signed-in user's own interviews, and the scorecard list of an interviewer (spec §7.7):
+ * requested first, then submitted.
+ */
 export function InterviewsList() {
+  const { t } = useTranslation();
+  const me = useMe();
   const { unit } = useActiveBusinessUnit();
-  return unit ? <UnitInterviews key={unit.id} unit={unit.id} /> : null;
+  return (
+    <div data-testid="page-interviews">
+      <PageHeader title={t("nav.interviews")} description={t("interviews.description")} />
+      <MyInterviews />
+      {unit && hasUnitPermission(me, unit.id, "interviews.feedback.write") ? (
+        <UnitInterviews key={unit.id} unit={unit.id} />
+      ) : null}
+    </div>
+  );
 }
 
 function UnitInterviews({ unit }: { unit: string }) {
@@ -31,8 +47,7 @@ function UnitInterviews({ unit }: { unit: string }) {
   const loading = requested.isPending || submitted.isPending;
   const empty = requested.data?.items.length === 0 && submitted.data?.items.length === 0;
   return (
-    <div data-testid="page-interviews">
-      <PageHeader title={t("nav.interviews")} description={t("interviews.description")} />
+    <>
       {loading && !failed && <QueryLoading testId="interviews-loading" label={t("pipeline.loading")} />}
       {failed && (
         <QueryError
@@ -65,7 +80,7 @@ function UnitInterviews({ unit }: { unit: string }) {
           close={() => setOpen(undefined)}
         />
       )}
-    </div>
+    </>
   );
 }
 
@@ -94,7 +109,8 @@ function RequestGroup({
                 data-testid={`interviews-request-${request.id}`}
                 onClick={() => onOpen(request)}
               >
-                <span className="min-w-0">
+                <PersonAvatar id={request.candidate.id} name={request.candidate.full_name} />
+                <span className="min-w-0 flex-1">
                   <span className="block font-medium break-words">
                     <bdi {...USER_CONTENT}>{request.candidate.full_name ?? t("pipeline.maskedCandidate")}</bdi>
                   </span>

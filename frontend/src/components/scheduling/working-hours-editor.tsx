@@ -92,11 +92,11 @@ function Form({ user, stored }: { user: string; stored: SchedulingPreferences })
     <form
       noValidate
       onSubmit={submit}
-      className="bg-card max-w-xl space-y-5 rounded-md border p-4"
+      className="bg-card shadow-card max-w-xl space-y-5 rounded-xl border p-5"
       data-testid="hours-form"
     >
       <div>
-        <h2 className="font-display font-semibold">{t("settings.workingHours.title")}</h2>
+        <h2 className="font-display text-xl font-bold tracking-tight">{t("settings.workingHours.title")}</h2>
         <p className="text-muted-foreground text-sm">{t("settings.workingHours.description")}</p>
       </div>
       <FieldShell testId="time-zone" label={t("settings.workingHours.timeZone")} error={message(errors.time_zone)}>

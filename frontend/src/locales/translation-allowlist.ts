@@ -4,6 +4,8 @@
  * the official name of a national identifier.
  */
 export const IDENTICAL_TRANSLATION_ALLOWLIST: readonly string[] = [
+  // A product name.
+  "interviews.scheduling.calendar.provider.microsoft",
   "common.appName",
   "common.titleTemplate",
   "locale.en-US",

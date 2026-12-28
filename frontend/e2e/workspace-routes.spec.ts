@@ -53,18 +53,22 @@ const SETTINGS_PAGES = [
   { testId: "nav-settings-ai", labelKey: "nav.settingsAi" },
   { testId: "nav-settings-privacy", labelKey: "nav.settingsPrivacy" },
   { testId: "nav-settings-career-site", labelKey: "nav.settingsCareerSite" },
+  { testId: "nav-settings-calendar", labelKey: "nav.settingsCalendar" },
+  { testId: "nav-settings-interviewer-pools", labelKey: "nav.settingsInterviewerPools" },
   { testId: "nav-settings-license", labelKey: "nav.settingsLicense" },
 ] as const;
 
 /**
  * The list requests the workspace pages send: `/jobs` and `/candidates` list the active unit's jobs
  * and candidates (none for the owner's default unit), and the Overview reads its own, so every audit declares them.
+ * `/interviews` also lists the user's own interviews.
  */
 function listRequests(monitor: AppDriver["monitor"]): string[] {
   return [
     ...jobsListRequests(monitor),
     ...candidatesListRequests(monitor),
     ...interviewsListRequests(monitor),
+    new URL("v1/me/interviews", monitor.apiBase).toString(),
     ...overviewRequests(monitor),
   ];
 }
