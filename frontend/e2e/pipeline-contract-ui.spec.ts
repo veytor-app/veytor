@@ -746,6 +746,176 @@ scenario("an add for someone who already applied links to the application", asyn
   await expect(page.getByTestId("pipeline-application-sheet")).toBeVisible();
 });
 
+/** Answers the job's rediscovery and the add plan of its one suggestion. */
+async function openSuggestion(page: Page, locale: AppOptions["appLocale"] = "en-US") {
+  await answerRediscovery(page, { run: rediscoveryRun, items: [suggestion] });
+  await page.route("**/add-plan", (route) =>
+    route.fulfill({
+      json: { plan_token: "plan", stage: { id: ids.applied, name: "Applied" }, automations: [] },
+    }),
+  );
+  await openFixture(page, pipelineFixture(), reader("applications.manage"));
+  await switchLocale(page, locale);
+  await page.getByTestId(`rediscovery-open-${suggestionId}`).click();
+}
+
+const problem = (status: number, type: string) => ({
+  status,
+  contentType: "application/problem+json",
+  json: { type: `urn:talvoro:problem:${type}`, title: type, status },
+});
+
+for (const locale of ["en-US", "pt-BR"] as const) {
+  scenario.describe(`rediscovery texts in ${locale}`, () => {
+    scenario.use({ appLocale: locale });
+
+    scenario("the column says when the talent pool was searched and when it found nobody", async ({ page }) => {
+      await answerRediscovery(page, { run: { ...rediscoveryRun, semantic: null }, items: [] });
+      await openFixture(page, pipelineFixture(), reader());
+      await switchLocale(page, locale);
+      const formatted = (value: string) =>
+        page.evaluate(
+          ([time = "", language]) =>
+            new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "long" }).format(new Date(time)),
+          [value, locale],
+        );
+      await expect(page.getByTestId("rediscovery-run")).toHaveText(
+        translate(locale, "pipeline.rediscovery.completed", {
+          time: await formatted(rediscoveryRun.completed_at ?? ""),
+        }),
+      );
+      await expect(page.getByTestId("rediscovery-empty")).toHaveText(
+        translate(locale, "pipeline.rediscovery.empty", { time: await formatted(rediscoveryRun.created_at) }),
+      );
+    });
+
+    scenario("a failed add-plan read says that it did not load, and retries", async ({ page }, testInfo) => {
+      await openSuggestion(page, locale);
+      let reads = 0;
+      await page.route("**/add-plan", (route) =>
+        reads++ === 0 ? route.fulfill(problem(500, "internal")) : route.fallback(),
+      );
+      await page.getByTestId("rediscovery-add").click();
+      await expect(page.getByTestId("rediscovery-plan-error")).toContainText(
+        translate(locale, "pipeline.rediscovery.error.planLoadFailed"),
+      );
+      await expect(page.getByTestId("rediscovery-add-stage")).toHaveText("");
+      await page.screenshot({ path: testInfo.outputPath(`add-plan-error-${locale}.png`), animations: "disabled" });
+      await page.getByTestId("rediscovery-plan-error-retry").click();
+      await expect(page.getByTestId("rediscovery-no-automations")).toBeVisible();
+    });
+  });
+}
+
+scenario("an offline dismiss and an offline add say that nothing was sent", async ({ page }) => {
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().includes("/rediscovery-suggestions/")) writes.push(request.url());
+  });
+  await openSuggestion(page);
+  const nothingSent = translate("en-US", "errors.notSent");
+  await actOffline(
+    page,
+    () => page.getByTestId("rediscovery-dismiss").click(),
+    page.getByTestId("rediscovery-dismiss-error"),
+    nothingSent,
+  );
+  await page.getByTestId("rediscovery-add").click();
+  await expect(page.getByTestId("rediscovery-no-automations")).toBeVisible();
+  await actOffline(
+    page,
+    () => page.getByTestId("rediscovery-add-confirm").click(),
+    page.getByTestId("rediscovery-add-error"),
+    nothingSent,
+  );
+  await expect(page.getByTestId("rediscovery-add-confirm")).toBeEnabled();
+  expect(writes).toEqual([]);
+});
+
+for (const [status, type, message] of [
+  [409, "conflict", "pipeline.rediscovery.error.decided"],
+  [404, "not-found", "pipeline.rediscovery.error.gone"],
+] as const) {
+  scenario(`after a ${status} add the drawer closes and offers nothing`, async ({ page }) => {
+    await openSuggestion(page);
+    await page.route("**/rediscovery-suggestions/*/add", (route) => route.fulfill(problem(status, type)));
+    await page.getByTestId("rediscovery-add").click();
+    await page.getByTestId("rediscovery-add-confirm").click();
+    await expect(page.getByTestId("rediscovery-add-error")).toHaveText(translate("en-US", message));
+    await page.getByTestId("rediscovery-add-cancel").click();
+    await expect(page.getByTestId("rediscovery-sheet")).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: translate("en-US", "pipeline.rediscovery.title") })).toBeFocused();
+  });
+
+  scenario(`after a ${status} dismiss the drawer offers no add or dismiss`, async ({ page }) => {
+    await openSuggestion(page);
+    await page.route("**/rediscovery-suggestions/*/dismiss", (route) => route.fulfill(problem(status, type)));
+    await page.getByTestId("rediscovery-dismiss").click();
+    await expect(page.getByTestId("rediscovery-dismiss-error")).toHaveText(translate("en-US", message));
+    await expect(page.getByTestId("rediscovery-add")).toHaveCount(0);
+    await expect(page.getByTestId("rediscovery-dismiss")).toHaveCount(0);
+  });
+}
+
+for (const action of ["add", "dismiss"] as const) {
+  scenario(`focus stays off the body after ${action} while the list is read slowly`, async ({ page }) => {
+    const list = latch();
+    await openSuggestion(page);
+    await page.route("**/jobs/*/rediscovery", async (route) => {
+      await list.wait;
+      await route.fulfill({ json: { run: rediscoveryRun, items: [] } });
+    });
+    await page.route(`**/rediscovery-suggestions/*/${action}`, (route) => route.fulfill({ json: {} }));
+    const heading = page.getByRole("heading", { name: translate("en-US", "pipeline.rediscovery.title") });
+    try {
+      await page.getByTestId(`rediscovery-${action}`).click();
+      if (action === "add") await page.getByTestId("rediscovery-add-confirm").click();
+      await expect(page.getByTestId("rediscovery-sheet")).toHaveCount(0);
+      await expect(heading).toBeFocused();
+      list.release();
+      await expect(page.getByTestId(`rediscovery-card-${suggestionId}`)).toHaveCount(0);
+      await expect(heading).toBeFocused();
+    } finally {
+      list.release();
+    }
+  });
+}
+
+scenario("a card that leaves while it holds the focus passes it to the column heading", async ({ page }) => {
+  const list = latch();
+  await openSuggestion(page);
+  await page.route("**/jobs/*/rediscovery", async (route) => {
+    await list.wait;
+    await route.fulfill({ json: { run: rediscoveryRun, items: [] } });
+  });
+  await page.route("**/rediscovery-suggestions/*/add", (route) =>
+    route.fulfill({ ...problem(409, "application-exists") }),
+  );
+  try {
+    await page.getByTestId("rediscovery-add").click();
+    await page.getByTestId("rediscovery-add-confirm").click();
+    await page.getByTestId("rediscovery-add-cancel").click();
+    await page.getByTestId("rediscovery-sheet-close").click();
+    await expect(page.getByTestId(`rediscovery-open-${suggestionId}`)).toBeFocused();
+    list.release();
+    await expect(page.getByTestId(`rediscovery-card-${suggestionId}`)).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: translate("en-US", "pipeline.rediscovery.title") })).toBeFocused();
+  } finally {
+    list.release();
+  }
+});
+
+scenario("the drawer keeps its content while it closes", async ({ page }) => {
+  await openSuggestion(page);
+  // A long exit, so the closing drawer can be read before it leaves.
+  await page.addStyleTag({ content: '[data-testid="rediscovery-sheet"] { animation-duration: 3s !important; }' });
+  await page.getByTestId("rediscovery-sheet-close").click();
+  const sheet = page.getByTestId("rediscovery-sheet");
+  await expect(sheet).toHaveAttribute("data-state", "closed");
+  await expect(sheet.getByTestId("rediscovery-sheet-name")).toHaveText("Sam Sourced");
+  await expect(sheet).toHaveCount(0);
+});
+
 scenario("drops the create-and-add continuation after the initiating session ends", async ({ page }) => {
   const response = latch();
   const fetch = pipelineFixture();

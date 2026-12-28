@@ -1889,9 +1889,9 @@
       "rank": "Posição {{rank}}",
       "consent": "Consentiu com o banco de talentos e com a avaliação por IA.",
       "openCandidate": "Abrir candidato",
-      "add": "Adicionar ao processo",
+      "add": "Adicionar ao funil",
       "dismiss": "Descartar",
-      "confirmTitle": "Adicionar {{name}} ao processo?",
+      "confirmTitle": "Adicionar {{name}} ao funil?",
       "confirmStage": "A candidatura começa em {{stage}}.",
       "noAutomations": "Nenhuma automação será executada.",
       "outcome": {
@@ -1902,6 +1902,7 @@
       "confirm": "Adicionar",
       "openApplication": "Abrir candidatura",
       "error": {
+        "planLoadFailed": "Não foi possível carregar os detalhes desta inclusão.",
         "unconfirmed": "Não foi possível confirmar a alteração. Confira o quadro antes de tentar de novo.",
         "gone": "Esta sugestão não está mais disponível.",
         "decided": "Esta sugestão já foi decidida ou está desatualizada.",

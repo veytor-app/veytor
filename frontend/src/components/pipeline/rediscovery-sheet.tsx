@@ -21,8 +21,9 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { isApiError } from "@/lib/api-client";
+import { isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
 import { refreshActive } from "@/lib/background-reads";
+import { isNotSent, onlineWrites } from "@/lib/not-sent";
 import type { Stage } from "@/lib/pipeline/api";
 import {
   type AddPlan,
@@ -30,6 +31,7 @@ import {
   addSuggestion,
   dismissSuggestion,
   endsAdd,
+  isDecidedOrGone,
   rediscoveryKey,
   type Suggestion,
 } from "@/lib/pipeline/rediscovery";
@@ -56,6 +58,9 @@ type Props = {
 
 export function RediscoverySheet({ suggestion, close, restoreFocus, ...props }: Props) {
   const { t } = useTranslation();
+  // The drawer slides out with the suggestion it showed, not empty.
+  const [shown, setShown] = useState(suggestion);
+  if (suggestion && suggestion !== shown) setShown(suggestion);
   return (
     <Sheet
       open={Boolean(suggestion)}
@@ -79,7 +84,7 @@ export function RediscoverySheet({ suggestion, close, restoreFocus, ...props }: 
           </SheetTitle>
           <SheetDescription className="sr-only">{t("pipeline.rediscovery.sheetDescription")}</SheetDescription>
         </SheetHeader>
-        {suggestion && <Details key={suggestion.id} suggestion={suggestion} close={close} {...props} />}
+        {shown && <Details key={shown.id} suggestion={shown} closing={!suggestion} close={close} {...props} />}
       </SheetContent>
     </Sheet>
   );
@@ -95,7 +100,8 @@ function Details({
   added,
   decided,
   showApplication,
-}: Omit<Props, "suggestion" | "restoreFocus"> & { suggestion: Suggestion }) {
+  closing,
+}: Omit<Props, "suggestion" | "restoreFocus"> & { suggestion: Suggestion; closing: boolean }) {
   const { t, i18n } = useTranslation();
   const client = useQueryClient();
   const [confirming, setConfirming] = useState(false);
@@ -104,8 +110,11 @@ function Details({
   const line = contactLine(candidate);
   const reload = () => void refreshActive(client, rediscoveryKey(unit, job)).catch(() => undefined);
 
+  // Offline, neither write is sent; an attempt with an unknown outcome stays the thing to say.
+  const [write] = useState(() => onlineWrites(isWriteOutcomeUnknown));
+
   const dismiss = useMutation({
-    mutationFn: () => dismissSuggestion(unit, id),
+    mutationFn: () => write(() => dismissSuggestion(unit, id)),
     onMutate: () => bindToIdentity(),
     onSuccess: (_data, _variables, identity) =>
       identity(() => {
@@ -113,12 +122,16 @@ function Details({
         decided();
         close();
       }),
-    onError: (_error, _variables, identity) => identity?.(reload),
+    onError: (error, _variables, identity) => {
+      if (!isNotSent(error)) identity?.(reload);
+    },
   });
+  // Nothing is left to do with a suggestion that is gone or already decided: the message says which.
+  const over = isDecidedOrGone(dismiss.error);
 
   const distance = justification.distance;
   return (
-    <div className="flex flex-col gap-4 px-4 pb-6">
+    <div inert={closing} className="flex flex-col gap-4 px-4 pb-6">
       <div className="flex min-w-0 items-center gap-3">
         <PersonAvatar id={candidate.id} name={candidate.full_name} />
         <div className="min-w-0">
@@ -159,7 +172,7 @@ function Details({
           {rediscoveryProblem(t, dismiss.error)}
         </p>
       )}
-      {canManage && (
+      {canManage && !over && (
         <div className="flex flex-wrap gap-2">
           <Button data-testid="rediscovery-add" disabled={dismiss.isPending} onClick={() => setConfirming(true)}>
             {t("pipeline.rediscovery.add")}
@@ -180,15 +193,23 @@ function Details({
           stages={stages}
           suggestion={id}
           name={name}
-          cancel={() => setConfirming(false)}
+          write={write}
+          cancel={(ended) => {
+            setConfirming(false);
+            if (!ended) return;
+            decided();
+            close();
+          }}
           failed={reload}
           added={() => {
+            setConfirming(false);
             reload();
             added();
             decided();
             close();
           }}
           showApplication={(application) => {
+            setConfirming(false);
             close();
             showApplication(application);
           }}
@@ -204,6 +225,7 @@ function AddDialog({
   stages,
   suggestion,
   name,
+  write,
   cancel,
   failed,
   added,
@@ -213,7 +235,9 @@ function AddDialog({
   stages: Stage[];
   suggestion: string;
   name: string;
-  cancel: () => void;
+  write: ReturnType<typeof onlineWrites>;
+  /** `ended`: the suggestion is gone or already decided, so the drawer closes too. */
+  cancel: (ended: boolean) => void;
   failed: () => void;
   added: () => void;
   showApplication: (id: string) => void;
@@ -223,11 +247,12 @@ function AddDialog({
   const [changed, setChanged] = useState<AddPlan>();
   const plan = changed ?? read.data;
   const add = useMutation({
-    mutationFn: (token: string) => addSuggestion(unit, suggestion, token),
+    mutationFn: (token: string) => write(() => addSuggestion(unit, suggestion, token)),
     onMutate: () => bindToIdentity(),
     onSuccess: (_data, _token, identity) => identity(added),
     onError: (error, _token, identity) =>
       identity?.(() => {
+        if (isNotSent(error)) return;
         if (isApiError(error) && error.addPlan) setChanged(error.addPlan);
         else failed();
       }),
@@ -241,21 +266,23 @@ function AddDialog({
   }, [ended]);
   const planChanged = isApiError(add.error) && Boolean(add.error.addPlan);
   // Only a changed plan is confirmed again here: every other refusal ends this dialog.
-  const refused = ended || (add.isError && !planChanged);
+  // An add that never left keeps its confirm button.
+  const notSent = isNotSent(add.error);
+  const refused = ended || (add.isError && !planChanged && !notSent);
   const existing = isApiError(error) ? error.pipelineConflict?.application_id : undefined;
   const stage = plan && stageName(t, stages.find(({ id }) => id === plan.stage.id) ?? { name: plan.stage.name });
   return (
     <AlertDialog
       open
       onOpenChange={(open) => {
-        if (!open && !add.isPending) cancel();
+        if (!open && !add.isPending) cancel(ended || isDecidedOrGone(add.error));
       }}
     >
       <AlertDialogContent data-testid="rediscovery-add-dialog">
         <AlertDialogHeader>
           <AlertDialogTitle>{t("pipeline.rediscovery.confirmTitle", { name })}</AlertDialogTitle>
           <AlertDialogDescription data-testid="rediscovery-add-stage">
-            {stage ? t("pipeline.rediscovery.confirmStage", { stage }) : !ended && t("pipeline.loading")}
+            {stage ? t("pipeline.rediscovery.confirmStage", { stage }) : read.isPending && t("pipeline.loading")}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {read.isPending && <QueryLoading testId="rediscovery-plan-loading" label={t("pipeline.loading")} />}
@@ -263,7 +290,7 @@ function AddDialog({
           <QueryError
             error={read.error}
             testId="rediscovery-plan-error"
-            message={rediscoveryProblem(t, read.error)}
+            message={rediscoveryProblem(t, read.error, "read")}
             retryLabel={t("pipeline.retry")}
             onRetry={() => void read.refetch()}
           />
@@ -295,7 +322,7 @@ function AddDialog({
               ))}
             </ul>
           ))}
-        {refused && error && (
+        {(refused || notSent) && error && (
           <p role="alert" className="text-destructive text-sm" data-testid="rediscovery-add-error">
             {rediscoveryProblem(t, error)}
           </p>

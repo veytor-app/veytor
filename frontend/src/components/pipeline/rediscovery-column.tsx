@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -129,6 +129,7 @@ export function RediscoveryColumn({ unit, job, stages, applications, canManage, 
                 <li key={suggestion.id} className="py-1.5">
                   <SuggestionCard
                     suggestion={suggestion}
+                    heading={heading}
                     onOpen={(button) => {
                       trigger.current = button;
                       setOpen(suggestion);
@@ -166,17 +167,29 @@ export function RediscoveryColumn({ unit, job, stages, applications, canManage, 
 function SuggestionCard({
   suggestion,
   onOpen,
+  heading,
 }: {
   suggestion: Suggestion;
+  /** Takes the focus of a card that leaves the list while it holds it. */
+  heading: RefObject<HTMLHeadingElement | null>;
   onOpen: (button: HTMLButtonElement) => void;
 }) {
   const { t } = useTranslation();
+  const card = useRef<HTMLElement>(null);
+  // A layout cleanup runs while the card is still in the document, so its focus is not yet on the body.
+  useLayoutEffect(() => {
+    const element = card.current;
+    return () => {
+      if (element?.contains(document.activeElement)) heading.current?.focus();
+    };
+  }, [heading]);
   const { candidate, justification, rank, id } = suggestion;
   const name = candidate.anonymized ? t("pipeline.anonymizedCandidate") : candidate.full_name;
   const line = contactLine(candidate);
   const skills = justification.matched_skills?.slice(0, TOP_SKILLS) ?? [];
   return (
     <article
+      ref={card}
       className="bg-card shadow-card flex flex-col gap-2 rounded-xl border px-4 py-3"
       data-testid={`rediscovery-card-${id}`}
     >

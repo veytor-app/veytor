@@ -1902,6 +1902,7 @@
       "confirm": "Add",
       "openApplication": "Open application",
       "error": {
+        "planLoadFailed": "The details of this add could not be loaded.",
         "unconfirmed": "We could not confirm the change. Check the board before you try again.",
         "gone": "This suggestion is no longer available.",
         "decided": "This suggestion was already decided or is out of date.",

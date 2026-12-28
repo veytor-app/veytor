@@ -23,6 +23,10 @@ export const awaitsRun = (status: string | undefined, error: unknown) =>
 /** A plan read that no retry can pass: the suggestion is gone, or a colleague has decided it. */
 export const endsAdd = (error: unknown) => isApiError(error) && (error.status === 404 || error.status === 409);
 
+/** A refused write that leaves nothing to do with the suggestion: it is gone or already decided. */
+export const isDecidedOrGone = (error: unknown) =>
+  isApiError(error) && (error.status === 404 || error.type === "urn:talvoro:problem:conflict");
+
 export const rediscoveryKey = (unit: string, job: string) => [...pipelineKey(unit), "rediscovery", job] as const;
 
 const suggestionPath = (unit: string, suggestion: string) => ({
