@@ -227,7 +227,7 @@ function localConfig(): PlaywrightTestConfig<AppOptions> {
       },
       {
         // Stands in for the calendar provider: consent, free/busy, and events.
-        command: "exec cargo run --locked --quiet -p ats-calendar-mock",
+        command: "exec cargo run --locked --quiet -p ats-calendar-mock --features bin",
         cwd: "..",
         env: { CALENDAR_MOCK_PORT: String(ports.calendarMockPort) },
         port: ports.calendarMockPort,
