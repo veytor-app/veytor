@@ -27,12 +27,21 @@ const form: Schema["TalentPoolForm"] = {
   privacy: fastApplyForm.privacy,
 };
 
+const withNewNotice: Schema["TalentPoolForm"] = {
+  ...form,
+  privacy: {
+    ...form.privacy,
+    privacy_notice: { ...form.privacy.privacy_notice, version: 2, sha256: "b".repeat(64) },
+  },
+};
+
 type Problem = { status: number; type: string };
 
 /** Serves the form and takes submissions; `refusal` answers the first one. Returns the bodies sent. */
 async function serve(page: Page, { refusal, gone = false }: { refusal?: Problem; gone?: boolean } = {}) {
   const sent: string[] = [];
   let refuse = refusal;
+  let current = form;
   const problem = ({ status, type }: Problem) => ({
     status,
     contentType: "application/problem+json",
@@ -40,7 +49,7 @@ async function serve(page: Page, { refusal, gone = false }: { refusal?: Problem;
   });
   await page.route(
     ({ pathname }) => pathname === `${apiSite}/talent-pool-form`,
-    (route) => route.fulfill(gone ? problem({ status: 404, type: "not-found" }) : { json: form }),
+    (route) => route.fulfill(gone ? problem({ status: 404, type: "not-found" }) : { json: current }),
   );
   await page.route(
     ({ pathname }) => pathname === `${apiSite}/talent-pool-submissions`,
@@ -48,6 +57,7 @@ async function serve(page: Page, { refusal, gone = false }: { refusal?: Problem;
       sent.push(route.request().postData() ?? "");
       if (refuse) {
         const answer = problem(refuse);
+        if (refuse.type === "notice-changed") current = withNewNotice;
         refuse = undefined;
         return route.fulfill(answer);
       }
@@ -95,7 +105,10 @@ scenario("joins the talent pool only with its consent", async ({ page, appLocale
   );
   await expect(page.getByTestId("apply-consent-talent_pool")).toBeFocused();
   expect(sent).toHaveLength(0);
-  await expectLocalizedStrings(page, appLocale, { literals: /Northstar|Fixture|privacy@example\.test/ });
+  await expectLocalizedStrings(page, appLocale, {
+    // The shared field appends its "(optional)" after a space the audit trims.
+    literals: /Northstar|Fixture|privacy@example\.test|^\((optional|opcional)\)$/,
+  });
   expect(await findContrastFailures(page, '[data-testid="pool-form"]')).toEqual([]);
   await page.screenshot({ path: testInfo.outputPath("talent-pool-form.png"), fullPage: true });
   await page.getByTestId("apply-consent-talent_pool").check();
