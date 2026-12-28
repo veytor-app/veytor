@@ -79,6 +79,8 @@ export function JobValidThrough({
       setBadDate(true);
       return;
     }
+    // Emptying the rest of a half-typed day fires no `onChange`: its value was `""` already.
+    setBadDate(false);
     mutation.mutate(value);
   };
 
