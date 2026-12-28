@@ -643,7 +643,7 @@ fn a_record_names_the_line_it_starts_on() {
     let source = BufReader::with_capacity(1, &b"a,b\r\n1,\"x\r\ny\"\r\n\r\n2,z\r\n"[..]);
     let dialect = Dialect {
         format: Format::Csv,
-        delimiter: Some(b','),
+        delimiter: Some(Delimiter::Comma),
         encoding: Some(Encoding::Utf8),
     };
     let mut seen = Vec::new();
