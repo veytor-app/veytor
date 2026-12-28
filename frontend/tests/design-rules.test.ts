@@ -303,6 +303,7 @@ const USER_CONTENT_FILES = [
   "src/components/scheduling/interview-details.tsx",
   "src/components/scheduling/interviews-section.tsx",
   "src/components/scheduling/my-interviews.tsx",
+  "src/components/scheduling/pool-availability.tsx",
   "src/components/scheduling/pool-dialog.tsx",
   "src/components/scheduling/pools-page.tsx",
   "src/components/scheduling/schedule-dialog.tsx",

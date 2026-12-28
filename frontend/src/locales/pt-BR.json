@@ -1925,8 +1925,8 @@
       "form": {
         "title": "Agendar entrevista",
         "description": "A pessoa candidata recebe um link para escolher um horário.",
-        "interviewer": "Entrevistador",
-        "choose": "Escolha uma pessoa",
+        "interviewer": "Entrevistador ou grupo",
+        "choose": "Escolha uma pessoa ou um grupo",
         "interviewTitle": "Título da entrevista",
         "titleHint": "A pessoa candidata vê este título.",
         "duration": "Duração",
@@ -1934,8 +1934,12 @@
         "horizon_days": "Dias à frente oferecidos",
         "expires_in_days": "Link expira após (dias)",
         "numberRequired": "Digite um número.",
-        "missing": "Escolha um entrevistador e escreva um título.",
-        "submit": "Criar link"
+        "missing": "Escolha um entrevistador ou um grupo e escreva um título.",
+        "submit": "Criar link",
+        "pools": "Grupos de entrevistadores",
+        "people": "Entrevistadores",
+        "poolHint_one": "{{allocation}} · Disponíveis para agendamento: {{eligible}} de {{count}}",
+        "poolHint_other": "{{allocation}} · Disponíveis para agendamento: {{eligible}} de {{count}}"
       },
       "eligibility": {
         "not_connected": "não tem calendário conectado",
@@ -3086,7 +3090,22 @@
         "not_connected": "Nenhum calendário conectado",
         "needs_reconnect": "Calendário precisa ser reconectado",
         "no_preferences": "Sem horário de trabalho definido",
-        "no_access": "Sem acesso de entrevistador"
+        "no_access": "Sem acesso de entrevistador",
+        "provider_unavailable": "O provedor de calendário não respondeu"
+      },
+      "preview": {
+        "open": "Disponibilidade",
+        "close": "Fechar",
+        "description": "Horários no seu fuso, {{zone}}.",
+        "duration": "Duração da entrevista",
+        "previousWeek": "Semana anterior",
+        "nextWeek": "Próxima semana",
+        "loading": "Lendo os calendários…",
+        "loadError": "Não foi possível ler a disponibilidade.",
+        "emptyTitle": "Nenhum horário livre nesta semana",
+        "emptyDescription": "Tente uma entrevista mais curta ou a próxima semana.",
+        "slots_one": "{{count}} horário livre",
+        "slots_other": "{{count}} horários livres"
       }
     }
   },
@@ -3431,7 +3450,9 @@
         "time_zone_unknown": "Escolha um fuso horário pelo nome IANA, como America/Sao_Paulo.",
         "hours_invalid": "Defina ao menos um intervalo na semana. Cada dia aceita até 3 intervalos, em ordem, sem sobreposição, em quartos de hora.",
         "buffer_invalid": "Use de 0 a 120 minutos, em passos de 5.",
-        "daily_cap_invalid": "Use de 1 a 20 entrevistas por dia."
+        "daily_cap_invalid": "Use de 1 a 20 entrevistas por dia.",
+        "pool_archived": "Este grupo está arquivado. Escolha outro.",
+        "interviewer_without_access": "Esta pessoa não pode entrevistar nesta unidade."
       },
       "pool": {
         "name_invalid": "Use de 1 a 80 caracteres.",

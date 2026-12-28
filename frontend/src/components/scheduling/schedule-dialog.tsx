@@ -10,7 +10,15 @@ import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { isApiError } from "@/lib/api-client";
 import { isTranslationKey } from "@/lib/i18n";
 import {
@@ -20,6 +28,7 @@ import {
   type SchedulingLink,
   schedulingErrorKey,
 } from "@/lib/scheduling/api";
+import { poolsQuery } from "@/lib/scheduling/pools";
 import { fieldErrorKey, serverFieldErrors } from "@/lib/server-errors";
 
 const DURATIONS = Array.from({ length: 16 }, (_, index) => (index + 1) * 15);
@@ -32,6 +41,7 @@ const NUMBERS = [
 
 const SERVER_FIELDS = [
   "interviewer_user_id",
+  "pool_id",
   "title",
   "duration_minutes",
   "min_notice_minutes",
@@ -46,7 +56,7 @@ type Props = {
   created: (link: SchedulingLink) => void;
 };
 
-/** "Schedule interview" with one interviewer (spec S5 item 4). */
+/** "Schedule interview" with one interviewer or an interviewer pool (spec S5 item 4). */
 export function ScheduleDialog({
   open,
   returnFocus,
@@ -74,7 +84,12 @@ function ScheduleForm({ unit, applicationId, close, created }: Props) {
   const { t, i18n } = useTranslation();
   const client = useQueryClient();
   const members = useQuery(interviewersQuery(unit));
-  const [interviewer, setInterviewer] = useState("");
+  const pools = useQuery(poolsQuery(unit, false));
+  // `user:<id>` or `pool:<id>`: the link names one or the other.
+  const [choice, setChoice] = useState("");
+  const pool = pools.data?.find(({ id }) => choice === `pool:${id}`);
+  // A pool archived meanwhile leaves the list, so it is no longer chosen.
+  const chosen = choice.startsWith("pool:") && !pool ? "" : choice;
   const [title, setTitle] = useState("");
   const [duration, setDuration] = useState("60");
   const [numbers, setNumbers] = useState<Record<string, string>>(
@@ -84,7 +99,7 @@ function ScheduleForm({ unit, applicationId, close, created }: Props) {
   const create = useMutation({
     mutationFn: () =>
       createSchedulingLink(unit, applicationId, {
-        interviewer_user_id: interviewer,
+        ...(pool ? { pool_id: pool.id } : { interviewer_user_id: chosen.slice("user:".length) }),
         title: title.trim(),
         duration_minutes: Number(duration),
         min_notice_minutes: Number(numbers.min_notice_hours) * 60,
@@ -105,7 +120,7 @@ function ScheduleForm({ unit, applicationId, close, created }: Props) {
     const blank = NUMBERS.find(({ field }) => numbers[field]?.trim() === "");
     if (blank)
       (event.currentTarget as HTMLFormElement).querySelector<HTMLInputElement>(`[name="${blank.field}"]`)?.focus();
-    if (interviewer && title.trim() && !blank && !create.isPending) create.mutate();
+    if (chosen && title.trim() && !blank && !create.isPending) create.mutate();
   }
   const error = create.error;
   const fields = isApiError(error) ? serverFieldErrors(error, SERVER_FIELDS) : [];
@@ -120,38 +135,63 @@ function ScheduleForm({ unit, applicationId, close, created }: Props) {
     <form onSubmit={submit} className="space-y-3" noValidate>
       <DialogTitle>{t("interviews.scheduling.form.title")}</DialogTitle>
       <DialogDescription>{t("interviews.scheduling.form.description")}</DialogDescription>
-      {members.isPending ? (
+      {members.isPending || pools.isPending ? (
         <QueryLoading testId="scheduling-members-loading" label={t("interviews.scheduling.loading")} />
       ) : null}
-      {members.isError ? (
+      {members.isError || pools.isError ? (
         <QueryError
-          error={members.error}
+          error={members.error ?? pools.error}
           testId="scheduling-members-error"
           message={t("interviews.scheduling.errors.load")}
           retryLabel={t("interviews.scheduling.retry")}
-          onRetry={() => void members.refetch()}
+          onRetry={() => {
+            if (members.isError) void members.refetch();
+            if (pools.isError) void pools.refetch();
+          }}
         />
       ) : null}
       <FieldShell
         testId="scheduling-interviewer"
         label={t("interviews.scheduling.form.interviewer")}
-        error={fieldError("interviewer_user_id")}
+        hint={
+          pool
+            ? t("interviews.scheduling.form.poolHint", {
+                allocation: t(`settings.interviewerPools.allocations.${pool.allocation}.label`),
+                eligible: pool.members.filter(({ eligibility }) => eligibility === "eligible").length,
+                count: pool.members.length,
+              })
+            : undefined
+        }
+        error={fieldError("interviewer_user_id") ?? fieldError("pool_id")}
       >
         {(control) => (
-          <Select value={interviewer} onValueChange={setInterviewer}>
+          <Select value={chosen} onValueChange={setChoice}>
             <SelectTrigger {...control} className="w-full" data-testid="scheduling-interviewer">
               <SelectValue placeholder={t("interviews.scheduling.form.choose")} />
             </SelectTrigger>
             <SelectContent>
-              {members.data?.map((member) => (
-                <SelectItem
-                  key={member.user_id}
-                  value={member.user_id}
-                  data-testid={`scheduling-interviewer-${member.user_id}`}
-                >
-                  <bdi {...USER_CONTENT}>{member.display_name ?? member.email}</bdi>
-                </SelectItem>
-              ))}
+              {pools.data?.length ? (
+                <SelectGroup>
+                  <SelectLabel>{t("interviews.scheduling.form.pools")}</SelectLabel>
+                  {pools.data.map(({ id, name }) => (
+                    <SelectItem key={id} value={`pool:${id}`} data-testid={`scheduling-pool-${id}`}>
+                      <bdi {...USER_CONTENT}>{name}</bdi>
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              ) : null}
+              <SelectGroup>
+                <SelectLabel>{t("interviews.scheduling.form.people")}</SelectLabel>
+                {members.data?.map((member) => (
+                  <SelectItem
+                    key={member.user_id}
+                    value={`user:${member.user_id}`}
+                    data-testid={`scheduling-interviewer-${member.user_id}`}
+                  >
+                    <bdi {...USER_CONTENT}>{member.display_name ?? member.email}</bdi>
+                  </SelectItem>
+                ))}
+              </SelectGroup>
             </SelectContent>
           </Select>
         )}
@@ -223,7 +263,7 @@ function ScheduleForm({ unit, applicationId, close, created }: Props) {
           </FieldShell>
         ))}
       </div>
-      {submitted && (!interviewer || !title.trim()) ? (
+      {submitted && (!chosen || !title.trim()) ? (
         <p role="alert" className="text-destructive text-sm" data-testid="scheduling-missing">
           {t("interviews.scheduling.form.missing")}
         </p>
