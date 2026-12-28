@@ -481,7 +481,17 @@
       },
       "addSection": "Adicionar uma seção",
       "removeSection": "Remover seção: {{section}}",
-      "unsaved": "Alterações não salvas"
+      "unsaved": "Alterações não salvas",
+      "gallery": {
+        "title": "Comece por uma inspiração",
+        "description": "A base substitui o tema e as seções em uma nova revisão. Nada vai ao ar até você publicar.",
+        "explore": "Explorar inspirações",
+        "vertical": "Setor",
+        "inspiredBy": "Inspirado no estilo de {{brands}}.",
+        "use": "Usar como base",
+        "unsaved": "Salve ou descarte suas edições antes de usar uma base.",
+        "failed": "Não foi possível carregar as inspirações."
+      }
     },
     "workflow": {
       "reviewDescription": "Revise o número de posições, a remuneração e as constatações de conformidade.",

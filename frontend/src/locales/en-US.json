@@ -481,7 +481,17 @@
       },
       "addSection": "Add a section",
       "removeSection": "Remove section: {{section}}",
-      "unsaved": "Unsaved changes"
+      "unsaved": "Unsaved changes",
+      "gallery": {
+        "title": "Start from an inspiration",
+        "description": "A base replaces the theme and sections in a new revision. Nothing goes live until you publish.",
+        "explore": "Explore inspirations",
+        "vertical": "Industry",
+        "inspiredBy": "Inspired by the style of {{brands}}.",
+        "use": "Use as a base",
+        "unsaved": "Save or discard your edits before you use a base.",
+        "failed": "Could not load the inspirations."
+      }
     },
     "workflow": {
       "reviewDescription": "Review the submitted headcount, pay, and compliance findings.",

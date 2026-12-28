@@ -28,6 +28,7 @@ import {
   type CareerLanguage,
   type CareerRevision,
   type CareerSettings,
+  type CareerVertical,
   careerHistory,
   careerKey,
   careerRevision,
@@ -44,12 +45,13 @@ import { bindToIdentity, getIdentityEpoch } from "@/lib/session";
 
 import { DocumentEditor } from "./editor";
 import { GenerateError } from "./generate-error";
+import { InspirationGallery } from "./inspiration-gallery";
 import { RolesBoard, SiteRenderer } from "./site-renderer";
 
 type Target = { id: string; expected: string | null };
 type ActionInput =
   | { kind: "generate"; prompt: string; language: CareerLanguage; parent: string | null }
-  | { kind: "save"; document: CareerDocument; language: CareerLanguage; parent: string }
+  | { kind: "save"; document: CareerDocument; language: CareerLanguage; parent: string | null }
   | { kind: "publish"; target: Target; slug?: string };
 
 type Action = ActionInput & { epoch: number };
@@ -89,6 +91,7 @@ export function CareerSiteBuilder({ unitId, onUnsavedChange, unitSwitch }: Build
       unitId={unitId}
       onUnsavedChange={onUnsavedChange}
       unitSwitch={unitSwitch}
+      vertical={unit.data.industry_vertical ?? null}
       name={unit.data.branding_config.display_name ?? me?.organization.name ?? unit.data.name}
       organizationSlug={me?.organization.slug ?? ""}
       settings={settings.data}
@@ -99,12 +102,14 @@ export function CareerSiteBuilder({ unitId, onUnsavedChange, unitSwitch }: Build
 function Builder({
   unitId,
   name,
+  vertical,
   organizationSlug,
   settings,
   onUnsavedChange,
   unitSwitch,
 }: BuilderProps & {
   name: string;
+  vertical: CareerVertical | null;
   organizationSlug: string;
   settings: CareerSettings;
 }) {
@@ -117,6 +122,7 @@ function Builder({
   const [slug, setSlug] = useState(settings.career_site_slug ?? "");
   const [conflict, setConflict] = useState<"published" | "slugFixed" | "needsSlug" | null>(null);
   const [notice, setNotice] = useState(false);
+  const [exploring, setExploring] = useState(false);
   // The unsaved edits and the revision they started from, which outlives a newer revision made elsewhere.
   const [draft, setDraft] = useState<{ revision: CareerRevision; document: CareerDocument } | null>(null);
   const unsaved = draft !== null;
@@ -164,6 +170,7 @@ function Builder({
       if (action.epoch !== getIdentityEpoch()) return;
       if (action.kind === "generate") setPrompt("");
       setTarget(null);
+      setExploring(false);
       setNotice(true);
       await client.invalidateQueries({ queryKey: careerKey(unitId) });
       if (action.kind === "save") setDraft(null);
@@ -205,6 +212,18 @@ function Builder({
     const same = JSON.stringify(next) === JSON.stringify(from.document);
     setDraft(same ? null : { revision: from, document: next });
   }
+  const gallery = (
+    <InspirationGallery
+      unitVertical={vertical}
+      language={language}
+      surfaces={settings.surfaces}
+      name={name}
+      logoUrl={editing?.document.theme.logo_url ?? null}
+      busy={busy || (!!settings.latest_revision_id && !revision.data)}
+      unsaved={unsaved}
+      onUse={(document) => submit({ kind: "save", document, language, parent: settings.latest_revision_id })}
+    />
+  );
   const address = settings.public_url ?? `${window.location.origin}/careers/${organizationSlug}/${slug}`;
   return (
     <div className="grid gap-5" data-testid="career-site-builder">
@@ -216,6 +235,11 @@ function Builder({
         <a href="#career-preview" className="text-sm underline underline-offset-4 xl:hidden">
           {t("jobs.careerSite.preview")}
         </a>
+        {settings.latest_revision_id && (
+          <Button variant="outline" onClick={() => setExploring(true)} data-testid="career-explore">
+            {t("jobs.careerSite.gallery.explore")}
+          </Button>
+        )}
         <Button
           disabled={busy || unsaved || !revision.data || revision.data.id === settings.published_revision_id}
           onClick={() => revision.data && confirm(revision.data.id)}
@@ -259,6 +283,14 @@ function Builder({
         <p role="status" className="text-foreground text-sm">
           {t("jobs.careerSite.saved")}
         </p>
+      )}
+      {!settings.latest_revision_id && (
+        <section className="grid min-w-0 gap-3" aria-labelledby="career-gallery-title">
+          <h2 id="career-gallery-title" className="font-display text-lg font-semibold">
+            {t("jobs.careerSite.gallery.title")}
+          </h2>
+          {gallery}
+        </section>
       )}
       <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(260px,1fr)_minmax(0,2fr)]">
         <div className="bg-card grid content-start gap-4 shadow-card rounded-xl border p-5">
@@ -443,6 +475,20 @@ function Builder({
           </ul>
         )}
       </section>
+      <Dialog open={exploring} onOpenChange={(open) => !busy && setExploring(open)}>
+        {exploring && (
+          <DialogContent className="top-1/2 max-h-[90dvh] -translate-y-1/2 overflow-auto p-5 sm:max-w-5xl">
+            <DialogTitle>{t("jobs.careerSite.gallery.title")}</DialogTitle>
+            <DialogDescription>{t("jobs.careerSite.gallery.description")}</DialogDescription>
+            {mutation.isError && (
+              <p role="alert" className="text-destructive text-sm">
+                {writeError}
+              </p>
+            )}
+            {gallery}
+          </DialogContent>
+        )}
+      </Dialog>
       <LeaveDialog
         open={leaving.status === "blocked" || !!unitSwitch}
         onStay={stay}
