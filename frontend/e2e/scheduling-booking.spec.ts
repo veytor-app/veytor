@@ -69,6 +69,7 @@ test("a candidate books from the emailed link, in their own time zone", async ({
   }
   const [first = ""] = offered;
   await expect(page.getByTestId(`booking-slot-${first}`)).toHaveText(clock(appLocale, first, CANDIDATE_ZONE));
+  await page.getByTestId(`booking-slot-${first}`).click();
   await expect(page.getByTestId("booking-channel-email")).toBeVisible();
   await book(page, first);
   await page.screenshot({ path: testInfo.outputPath("booked.png"), fullPage: true });
@@ -120,7 +121,7 @@ test("two candidates confirm the same slot and one of them gets it", async ({ ap
       await expect(visitor.page.getByTestId("booking-booked")).toBeVisible();
       await syncedEvent(email);
     } else {
-      await expect(visitor.page.getByTestId("booking-notice-slot")).toBeVisible();
+      await expect(visitor.page.getByTestId("booking-notice-slotTaken")).toBeVisible();
       await expect(visitor.page.getByTestId(`booking-slot-${slot}`)).toHaveCount(0);
       expect(await eventsOf(email)).toEqual([]);
     }
