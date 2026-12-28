@@ -13,12 +13,13 @@ use ats_core::auth::permissions::BusinessUnitRole;
 use ats_core::db::{self, DbError};
 use ats_core::ids::{BusinessUnitId, CalendarConnectionId, OrganizationId, UserId};
 use ats_core::queue::{CalendarSyncInput, CalendarSyncQueue};
-use ats_core::scheduling::booking::ReminderChannel;
 use ats_core::scheduling::booking::access::{self, SchedulingContext};
 use ats_core::scheduling::booking::book::{
     Booked, Booking, BookingError, BookingRequest, BookingSeam, DatabaseSeam, EligibleInterviewer,
 };
+use ats_core::scheduling::booking::end::end_confirmed_event;
 use ats_core::scheduling::booking::link::{LinkToken, SchedulingLinkKey};
+use ats_core::scheduling::booking::{ReminderChannel, ScheduledEventCancelReason};
 use ats_core::scheduling::calendar::ProviderKind;
 use ats_core::testing::calendar_sync::RecordingCalendarSyncQueue;
 use ats_core::testing::pipeline::insert_application;
@@ -1317,4 +1318,85 @@ mod allocation_properties {
         assert_eq!(count("2027-03-13T18:00:00Z"), 1);
         assert_eq!(count("2027-03-13T18:15:00Z"), 0);
     }
+}
+
+/// The state of an event's provider write, as one line.
+async fn sync_state(world: &World, event: Uuid) -> String {
+    world
+        .value(&format!(
+            "SELECT concat_ws(' ', status, cancel_reason, sync_operation, calendar_sync,
+                 sync_generation, sync_attempts, sync_claim_token IS NULL,
+                 sync_claimed_until IS NOT NULL, cancelled_at IS NOT NULL)
+             FROM scheduled_events WHERE id = '{event}'"
+        ))
+        .await
+}
+
+async fn end(
+    world: &World,
+    queue: &dyn CalendarSyncQueue,
+    event: ats_core::ids::ScheduledEventId,
+) -> Result<bool, DbError> {
+    let mut tx = testing::tenant_tx(&world.pool, world.org).await;
+    let ended = end_confirmed_event(
+        &mut tx,
+        queue,
+        world.unit,
+        event,
+        ScheduledEventCancelReason::Staff,
+        at(NOW),
+    )
+    .await;
+    match ended {
+        Ok(_) => tx.commit().await.unwrap(),
+        Err(_) => tx.rollback().await.unwrap(),
+    }
+    ended
+}
+
+#[tokio::test]
+async fn ending_an_event_starts_the_provider_delete_with_a_new_budget() {
+    let world = World::new().await;
+    let ana = world.interviewer("ana").await;
+    let link = world.link(Who::One(ana.interviewer)).await;
+    let booked = world.book(&link, day("10:00"), &[&ana]).await.unwrap();
+    let id = booked.event_id.as_uuid();
+    world
+        .sql(&format!(
+            "UPDATE scheduled_events SET calendar_sync = 'sending', sync_attempts = 3,
+                 sync_claim_token = gen_random_uuid(), sync_claimed_until = now()
+             WHERE id = '{id}'"
+        ))
+        .await;
+    let jobs = world.queue.jobs(&world.pool).await.len();
+
+    let failing = world.queue.failing();
+    assert!(end(&world, &failing, booked.event_id).await.is_err());
+    assert_eq!(world.events().await, "1");
+
+    assert!(end(&world, &world.queue, booked.event_id).await.unwrap());
+    // The claim's deadline stays, so that a delete waits for a create that still runs.
+    assert_eq!(
+        sync_state(&world, id).await,
+        "cancelled staff delete pending 2 0 t t t"
+    );
+    assert_eq!(world.queue.jobs(&world.pool).await.len(), jobs + 1);
+
+    assert!(!end(&world, &world.queue, booked.event_id).await.unwrap());
+    assert_eq!(world.queue.jobs(&world.pool).await.len(), jobs + 1);
+}
+
+#[tokio::test]
+async fn ending_an_event_whose_create_never_ran_leaves_nothing_to_delete() {
+    let world = World::new().await;
+    let ana = world.interviewer("ana").await;
+    let link = world.link(Who::One(ana.interviewer)).await;
+    let booked = world.book(&link, day("10:00"), &[&ana]).await.unwrap();
+
+    assert!(end(&world, &world.queue, booked.event_id).await.unwrap());
+
+    assert_eq!(
+        sync_state(&world, booked.event_id.as_uuid()).await,
+        "cancelled staff delete synced 2 0 t f t"
+    );
 }
