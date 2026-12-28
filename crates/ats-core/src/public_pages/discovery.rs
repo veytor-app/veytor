@@ -10,7 +10,7 @@ use std::sync::LazyLock;
 use jiff::Timestamp;
 use serde::Deserialize;
 
-use super::escape::{markdown_block, markdown_text};
+use super::escape::{markdown_block, markdown_text, yaml_string};
 use crate::country_packs::Currency;
 use crate::jobs::distribution::major_units;
 use crate::jobs::public::discovery::{JobText, Listing};
@@ -324,6 +324,48 @@ fn job_section(origin: &str, organization: &str, job: &JobText) -> String {
         section.push('\n');
     }
     section
+}
+
+/// The Markdown page of one job, `/careers/{org}/jobs/{jobId}.md`: YAML front matter with the
+/// fields the job has, then its title and texts.
+pub fn job_markdown(origin: &str, organization: &str, job: &JobText) -> String {
+    let summary = &job.summary;
+    let url = job_url(origin, organization, summary);
+    let place = &summary.location;
+    let place: Vec<&str> = [
+        place.city.as_deref(),
+        place.subdivision_code.as_deref(),
+        Some(place.country_code.as_str()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let workplace = match summary.workplace_type {
+        WorkplaceType::Onsite => "onsite",
+        WorkplaceType::Hybrid => "hybrid",
+        WorkplaceType::Remote => "remote",
+    };
+    let mut text = String::from("---\n");
+    let mut field = |key: &str, value: &str| {
+        text.push_str(&format!("{key}: {}\n", yaml_string(value)));
+    };
+    field("title", &summary.title);
+    field("company", &summary.business_unit_display_name);
+    field("workplace_type", workplace);
+    field("location", &place.join(", "));
+    if let Some(value) = summary
+        .salary
+        .as_ref()
+        .and_then(crate::jobs::feed::salary_text)
+    {
+        field("salary", &value);
+    }
+    field("apply_url", &format!("{url}/apply"));
+    field("posted_at", &summary.opened_at.to_string());
+    let title = markdown_text(&summary.title);
+    let section = job_section(origin, organization, job);
+    text.push_str(&format!("---\n\n# {title}\n\n{section}"));
+    text
 }
 
 /// `/careers/{org}/llms-full.txt`, built one job at a time, newest first.

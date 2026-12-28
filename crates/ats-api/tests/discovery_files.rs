@@ -9,6 +9,7 @@ mod common;
 
 use ats_core::auth::OrgRole;
 use ats_core::ids::BusinessUnitId;
+use ats_core::repo::job_discovery;
 use ats_core::testing;
 use serde_json::{Value, json};
 
@@ -155,6 +156,11 @@ async fn the_files_of_an_organization_list_its_open_jobs_only() {
     ] {
         assert!(full.contains(line), "{line}: {full}");
     }
+    // Every tenant query of the files carries its organization filter (REL-01).
+    let ran = testing::recorded_queries();
+    for query in job_discovery::QUERIES {
+        assert!(ran.contains(query), "not exercised by this test:\n{query}");
+    }
     let draft = draft["id"].as_str().unwrap();
     for body in [&sitemap, &llms, &full] {
         for hidden in [
@@ -183,4 +189,44 @@ async fn an_organization_with_nothing_public_has_no_files() {
         assert_eq!(response.status, 404, "{file}");
         assert_eq!(response.text, unknown.text, "{file}");
     }
+}
+
+#[tokio::test]
+async fn a_published_site_without_jobs_is_listed() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let site = format!("/v1/business-units/{}/career-site", acme.unit);
+    let document = json!({
+        "version": 1,
+        "theme": { "theme_mode": "light", "brand_primary_color": "#1F6FEB",
+                   "font_pair": "veytor", "logo_url": null },
+        "blocks": [
+            { "type": "hero", "headline": "Join us", "subheadline": "", "cta_label": "Roles" },
+            { "type": "open_roles_board", "title": "Open roles",
+              "filters": { "country": true, "department": true } },
+        ],
+    });
+    let body = json!({ "language": "en-US", "document": document });
+    let revision = acme
+        .call(&app, "POST", &format!("{site}/revisions"), Some(body))
+        .await;
+    let slug = json!({ "career_site_slug": "cloud" });
+    acme.call(&app, "PATCH", &site, Some(slug)).await;
+    let id = revision["id"].as_str().unwrap();
+    let body = json!({ "expected_published_revision_id": null });
+    acme.call(
+        &app,
+        "POST",
+        &format!("{site}/revisions/{id}/publish"),
+        Some(body),
+    )
+    .await;
+
+    let url = format!("{ORIGIN}/careers/acme/cloud");
+    let index = text(&app, "/sitemap.xml", XML).await;
+    assert!(index.contains("/careers/acme/sitemap.xml"), "{index}");
+    let sitemap = text(&app, "/careers/acme/sitemap.xml", XML).await;
+    assert!(sitemap.contains(&format!("<loc>{url}</loc>")), "{sitemap}");
+    let llms = text(&app, "/careers/acme/llms.txt", MARKDOWN).await;
+    assert!(llms.contains(&format!("]({url})")), "{llms}");
 }

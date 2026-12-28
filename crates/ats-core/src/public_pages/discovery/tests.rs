@@ -151,7 +151,39 @@ fn the_full_text_stops_before_a_job_that_would_pass_the_limit() {
     ));
 }
 
+/// The front matter of a job's Markdown page.
+fn front_matter(page: &str) -> yaml_rust2::Yaml {
+    let front = page.strip_prefix("---\n").unwrap();
+    let front = &front[..front.find("\n---\n").unwrap() + 1];
+    yaml_rust2::YamlLoader::load_from_str(front)
+        .unwrap()
+        .remove(0)
+}
+
+#[test]
+fn a_job_page_has_the_front_matter_of_the_fields_the_job_has() {
+    let page = job_markdown(ORIGIN, "acme", &job("Engineer", "Build."));
+    let front = front_matter(&page);
+    assert_eq!(front["title"].as_str(), Some("Engineer"));
+    assert_eq!(front["company"].as_str(), Some("Acme Cloud"));
+    assert_eq!(front["workplace_type"].as_str(), Some("hybrid"));
+    assert_eq!(front["location"].as_str(), Some("Austin, US-TX, US"));
+    assert!(front["salary"].is_badvalue());
+    assert_eq!(front["posted_at"].as_str(), Some("1970-01-01T00:00:00Z"));
+    assert!(front["apply_url"].as_str().unwrap().ends_with("/apply"));
+    assert!(page.contains("\n# Engineer\n"));
+}
+
 proptest! {
+    #[test]
+    fn a_stored_value_adds_no_front_matter_key(value in any::<String>()) {
+        let mut hostile = job(&value, &value);
+        hostile.summary.business_unit_display_name = value.clone();
+        hostile.summary.location.city = Some(format!("{value}\n---\nkey: 1"));
+        let page = job_markdown(ORIGIN, "acme", &hostile);
+        let front = front_matter(&page);
+        prop_assert_eq!(front.as_hash().map(|map| map.len()), Some(6));
+    }
     #[test]
     fn a_stored_value_adds_no_heading_and_no_link(
         value in prop_oneof![any::<String>(), Just("x\n# h [a](http://b.c) <http://d.e>".to_owned())]
