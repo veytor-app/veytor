@@ -109,9 +109,9 @@ export function DocumentEditor({
       <h3 className="font-display font-semibold">{t("jobs.careerSite.blocks")}</h3>
       {document.blocks.map((block, index) => (
         <div key={block.id ?? block.type} className="rounded-md border p-3" data-testid={`career-edit-${block.type}`}>
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-sm font-medium">{t(`jobs.careerSite.blockTypes.${block.type}`)}</span>
-            <div className="flex">
+            <div className="ms-auto flex">
               <Button
                 type="button"
                 variant="ghost"
