@@ -929,12 +929,17 @@ fn scheduling_plans(
         ("get", "/{pool_id}") => ("GET", "", None),
         ("patch", "/{pool_id}") => ("PATCH", "", Some(json!({ "allocation": "least_busy" }))),
         ("post", "/{pool_id}/archive") => ("POST", "/archive", None),
+        ("get", "/{pool_id}/availability") => ("GET", "/availability", None),
         _ => return None,
     };
     let uri = |unit: &str, pool: uuid::Uuid| {
         let root = format!("/v1/business-units/{unit}/interviewer-pools");
         if suffix.is_empty() {
             root
+        } else if action == "/availability" {
+            format!(
+                "{root}/{pool}{action}?from=2026-03-02T00:00:00Z&to=2026-03-03T00:00:00Z&duration_minutes=60"
+            )
         } else {
             format!("{root}/{pool}{action}")
         }
@@ -1162,10 +1167,15 @@ fn scheduling_link_plans(
         ("post", "scheduling-links/{link_id}/resend") => ("POST", true, "resend", Some(json!({}))),
         ("post", "scheduling-links/{link_id}/share") => ("POST", true, "share", None),
         ("post", "scheduling-links/{link_id}/cancel") => ("POST", true, "cancel", None),
+        ("post", "interviews/{event_id}/cancel") => {
+            ("POST", true, "cancel", Some(json!({ "reopen_link": true })))
+        }
         _ => return None,
     };
     let uri = |unit: &str, tenant: &Tenant| {
-        let (collection, id) = if by_link {
+        let (collection, id) = if suffix.starts_with("interviews/") {
+            ("interviews", tenant.scheduled_event)
+        } else if by_link {
             ("scheduling-links", tenant.scheduling_link)
         } else {
             ("applications", tenant.pipeline.application_id)
@@ -1487,6 +1497,33 @@ fn plans(
             ));
             plans
         }
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/rediscovery") => {
+            per_job("GET", "/rediscovery", None)
+        }
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add-plan",
+        ) => per_foreign(
+            "GET",
+            "/rediscovery-suggestions/00000000-0000-0000-0000-000000000000/add-plan",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add",
+        ) => per_foreign(
+            "POST",
+            "/rediscovery-suggestions/00000000-0000-0000-0000-000000000000/add",
+            Some(json!({ "plan_token": "none" })),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/dismiss",
+        ) => per_foreign(
+            "POST",
+            "/rediscovery-suggestions/00000000-0000-0000-0000-000000000000/dismiss",
+            None,
+        ),
         ("post", "/v1/business-units/{business_unit_id}/talent-pool/lookup") => {
             per_foreign("POST", "/talent-pool/lookup", Some(json!({ "key": email })))
         }
@@ -2046,6 +2083,35 @@ fn plans(
         ("get", "/v1/scheduling/current") => {
             vec![Plan::own("GET", "/v1/scheduling/current", None)]
         }
+        ("get", "/v1/scheduling/current/slots") => vec![Plan::own(
+            "GET",
+            "/v1/scheduling/current/slots?from=2026-03-02T00:00:00Z&to=2026-03-03T00:00:00Z",
+            None,
+        )],
+        ("get", "/v1/scheduling/current/calendar.ics") => {
+            vec![Plan::own(
+                "GET",
+                "/v1/scheduling/current/calendar.ics",
+                None,
+            )]
+        }
+        ("post", "/v1/scheduling/current/book") => vec![Plan::own(
+            "POST",
+            "/v1/scheduling/current/book",
+            Some(
+                json!({ "starts_at": "2026-03-02T10:00:00Z", "time_zone": "Etc/UTC",
+                "reminder_channel": "email" }),
+            ),
+        )],
+        ("post", "/v1/scheduling/current/reschedule" | "/v1/scheduling/current/cancel") => {
+            vec![Plan::own(
+                "POST",
+                path,
+                Some(json!({ "booking_id": target.scheduled_event })),
+            )]
+        }
+        // A person's own interviews: the session is the only input.
+        ("get", "/v1/me/interviews") => vec![Plan::own("GET", "/v1/me/interviews", None)],
         // A staff session is not a link token: `400`, whatever the offer.
         ("get", "/v1/offers/current") => {
             vec![Plan::own("GET", "/v1/offers/current", None)]
@@ -2864,6 +2930,21 @@ async fn run_case(
                 || (path == "/v1/me/mcp-keys/{mcp_key_id}" && !holds_own_keys)
                 || (path == "/v1/mcp-keys/{mcp_key_id}"
                     && caller.role == ats_core::auth::OrgRole::Member);
+            // Rediscovery checks `candidates.pii.read` before any lookup, so the other
+            // organization's job under the caller's own unit answers `403` without it. A client
+            // reviewer has no access to an internal unit at all and gets the `404`.
+            let unmanaged = unmanaged
+                || path == "/v1/business-units/{business_unit_id}/jobs/{job_id}/rediscovery"
+                    && readable_unit(own, caller).is_some_and(|unit| {
+                        use ats_core::auth::permissions::{
+                            BusinessUnitRole, Permissions, UnitPermission,
+                        };
+                        plan.uri.starts_with(&format!("/v1/business-units/{unit}/"))
+                            && caller.memberships.get(&unit)
+                                != Some(&BusinessUnitRole::ClientReviewer)
+                            && !Permissions::for_user(caller.role, &caller.memberships)
+                                .has_in(unit, UnitPermission::CandidatesPiiRead)
+                    });
             if plan.foreign && unmanaged {
                 assert_eq!(response.status, 403, "{what}");
                 assert_eq!(
@@ -3000,7 +3081,17 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("post", "/v1/compliance-exports")
             // Its link token names the only offer it reads: the offer tests cover a foreign one.
             // `scheduling_links.rs` reads it with a token of each of two organizations.
-            | ("get", "/v1/scheduling/current")
+            // `scheduling_booking_page.rs` covers the link's token on all six operations.
+            | ("get", "/v1/scheduling/current" | "/v1/scheduling/current/slots")
+            | ("get", "/v1/scheduling/current/calendar.ics")
+            | (
+                "post",
+                "/v1/scheduling/current/book"
+                    | "/v1/scheduling/current/reschedule"
+                    | "/v1/scheduling/current/cancel"
+            )
+            // A person's own interviews: a session operation.
+            | ("get", "/v1/me/interviews")
             | ("get", "/v1/offers/current")
             | ("post", "/v1/offers/current/accept")
             | ("post", "/v1/offers/current/decline")
@@ -3779,6 +3870,7 @@ fn every_documented_operation_has_a_request_builder() {
         gate_proposal: uuid::Uuid::new_v4(),
         interviewer_pool: uuid::Uuid::new_v4(),
         scheduling_link: uuid::Uuid::new_v4(),
+        scheduled_event: uuid::Uuid::new_v4(),
         account: ats_core::ids::ChannelAccountId::new(),
         question_sets: vec![ats_core::ids::ScreeningQuestionSetId::new()],
         screening_session: uuid::Uuid::new_v4(),

@@ -455,9 +455,12 @@ export function onApiError(listener: ApiErrorListener): () => void {
 /** The app's client, pointed at `VITE_API_BASE_URL` or, when it is unset, the app's own origin. */
 export const apiClient = createApiClient({
   baseUrl: import.meta.env.VITE_API_BASE_URL,
-  onError: (error) => {
-    for (const listener of apiErrorListeners) {
-      listener(error);
-    }
-  },
+  onError: notifyApiError,
 });
+
+/** Tells the subscribers of `onApiError` about an error answer of a request made outside `apiClient`. */
+export function notifyApiError(error: ApiError): void {
+  for (const listener of apiErrorListeners) {
+    listener(error);
+  }
+}

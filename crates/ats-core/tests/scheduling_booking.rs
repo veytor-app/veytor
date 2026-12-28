@@ -595,11 +595,12 @@ async fn erasure_purges_every_event_a_provider_may_hold() {
     .await
     .unwrap();
     // The event at 10:00 stays as booked: never attempted. The one at 12:00 is cancelled, and
-    // its delete is done.
+    // its delete ran and is done.
     run(
         &world,
         &format!(
-            "{CANCEL}, sync_operation = 'delete', calendar_sync = 'synced', sync_generation = 2 {}",
+            "{CANCEL}, sync_operation = 'delete', calendar_sync = 'synced', sync_generation = 2,
+             sync_attempts = 1 {}",
             at_hour(12)
         ),
     )

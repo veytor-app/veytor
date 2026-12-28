@@ -1604,6 +1604,48 @@
         ],
         "type": "object"
       },
+      "AvailabilityMember": {
+        "properties": {
+          "eligibility": {
+            "$ref": "#/components/schemas/PreviewEligibility"
+          },
+          "slot_count": {
+            "description": "How many of the slot starts this member is free for.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "user": {
+            "$ref": "#/components/schemas/PoolMemberUser"
+          }
+        },
+        "required": [
+          "user",
+          "eligibility",
+          "slot_count"
+        ],
+        "type": "object"
+      },
+      "AvailabilitySlot": {
+        "properties": {
+          "starts_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "user_ids": {
+            "description": "The members who are free, in rotation order.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "starts_at",
+          "user_ids"
+        ],
+        "type": "object"
+      },
       "BookSchedulingSlot": {
         "additionalProperties": false,
         "properties": {
@@ -9283,6 +9325,28 @@
         ],
         "type": "object"
       },
+      "InterviewerPoolAvailability": {
+        "properties": {
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/AvailabilityMember"
+            },
+            "type": "array"
+          },
+          "slots": {
+            "description": "By start. Busy times and event titles are never part of the answer.",
+            "items": {
+              "$ref": "#/components/schemas/AvailabilitySlot"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "members",
+          "slots"
+        ],
+        "type": "object"
+      },
       "InterviewerPoolList": {
         "properties": {
           "items": {
@@ -12752,17 +12816,12 @@
                   "string",
                   "null"
                 ]
-              },
-              "source": {
-                "$ref": "#/components/schemas/ApplicationSource",
-                "description": "Where the application came from, also without submissions."
               }
             },
             "required": [
               "history",
               "automation_runs",
               "intake",
-              "source",
               "resume_document_id",
               "distance",
               "masked_fields"
@@ -12807,6 +12866,10 @@
           "scorecards": {
             "$ref": "#/components/schemas/PipelineScorecardCounts"
           },
+          "source": {
+            "$ref": "#/components/schemas/ApplicationSource",
+            "description": "Where the application came from."
+          },
           "stage_entered_at": {
             "format": "date-time",
             "type": "string"
@@ -12824,6 +12887,7 @@
           "job_id",
           "candidate",
           "stage_id",
+          "source",
           "revision",
           "stage_entered_at",
           "created_at",
@@ -14162,6 +14226,18 @@
         "enum": [
           "user",
           "api_key"
+        ],
+        "type": "string"
+      },
+      "PreviewEligibility": {
+        "description": "Whether a member can be booked now. `provider_unavailable` is a member whose calendar\nprovider did not answer.",
+        "enum": [
+          "eligible",
+          "not_connected",
+          "needs_reconnect",
+          "no_preferences",
+          "no_access",
+          "provider_unavailable"
         ],
         "type": "string"
       },
@@ -29855,13 +29931,12 @@
         ]
       }
     },
-    "/v1/business-units/{business_unit_id}/interviews/{event_id}/cancel": {
-      "post": {
-        "description": "Scheduling contract preview. Needs `scheduling.manage`.",
-        "operationId": "cancelInterview",
+    "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/availability": {
+      "get": {
+        "description": "Reads every eligible member's free/busy from their calendar provider. Requires\n`scheduling.read`.",
+        "operationId": "getInterviewerPoolAvailability",
         "parameters": [
           {
-            "description": "The business unit's ID.",
             "in": "path",
             "name": "business_unit_id",
             "required": true,
@@ -29871,7 +29946,149 @@
             }
           },
           {
-            "description": "The interview's ID.",
+            "in": "path",
+            "name": "pool_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The first instant a slot may start.",
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Slots start before this; at most 336 hours after `from`.",
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "15 to 240.",
+            "in": "query",
+            "name": "duration_minutes",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InterviewerPoolAvailability"
+                }
+              }
+            },
+            "description": "The free slots."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed. Codes: `scheduling.window_invalid`, `scheduling.duration_invalid`."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Encryption-not-configured."
+          }
+        },
+        "summary": "When the members of a pool are free.",
+        "tags": [
+          "scheduling"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/interviews/{event_id}/cancel": {
+      "post": {
+        "description": "Requires `scheduling.manage`. The candidate is told by email, or `candidate_notified` is\nfalse. With `reopen_link` the candidate may book again with the same link.",
+        "operationId": "cancelInterview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
             "in": "path",
             "name": "event_id",
             "required": true,
@@ -29983,10 +30200,10 @@
             }
           }
         },
+        "summary": "Cancel an interview.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/jobs": {
@@ -32470,7 +32687,7 @@
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/rediscovery": {
       "get": {
-        "description": "Contract preview. The job's latest run and the suggestions of its current run that are still `suggested`, whose candidate has no application to the job, and whose two consents are the ones they were made under. Requires applications.read.",
+        "description": "Lists the suggestions of the job's current run that are still `suggested`, whose candidate has\nno application to the job, and whose two consents are the ones they were made under, ranked\n`1…n`. Needs a user session, `applications.read`, and `candidates.pii.read` in the unit.",
         "operationId": "getJobRediscovery",
         "parameters": [
           {
@@ -32521,7 +32738,7 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "Forbidden: an API key, or a missing permission."
           },
           "404": {
             "content": {
@@ -32554,10 +32771,10 @@
             "description": "Retryable lock timeout."
           }
         },
+        "summary": "The job's latest rediscovery run and the people it suggests.",
         "tags": [
           "talent-pool"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links": {
@@ -36028,7 +36245,7 @@
     },
     "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add": {
       "post": {
-        "description": "Contract preview. Creates the application in the first active stage with source `talent_rediscovery`. Requires applications.manage.",
+        "description": "Creates the application in the first active stage with source `talent_rediscovery`, only as\nthe confirmed plan said. Needs a user session, `applications.manage`, and\n`candidates.pii.read` in the unit.",
         "operationId": "addRediscoverySuggestion",
         "parameters": [
           {
@@ -36099,7 +36316,7 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "Forbidden: an API key, or a missing permission."
           },
           "404": {
             "content": {
@@ -36162,15 +36379,15 @@
             "description": "Retryable lock timeout."
           }
         },
+        "summary": "Adds a suggested person to the job's pipeline.",
         "tags": [
           "talent-pool"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add-plan": {
       "get": {
-        "description": "Contract preview. What adding the suggestion would do now. Requires applications.manage.",
+        "description": "Needs a user session, `applications.manage`, and `candidates.pii.read` in the unit.",
         "operationId": "getRediscoveryAddPlan",
         "parameters": [
           {
@@ -36221,7 +36438,7 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "Forbidden: an API key, or a missing permission."
           },
           "404": {
             "content": {
@@ -36264,15 +36481,15 @@
             "description": "Retryable lock timeout."
           }
         },
+        "summary": "What adding a suggested person would do now.",
         "tags": [
           "talent-pool"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/dismiss": {
       "post": {
-        "description": "Contract preview. Dismisses a suggestion of the job's current run. Requires applications.manage.",
+        "description": "Needs a user session, `applications.manage`, and `candidates.pii.read` in the unit.",
         "operationId": "dismissRediscoverySuggestion",
         "parameters": [
           {
@@ -36323,7 +36540,7 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "Forbidden: an API key, or a missing permission."
           },
           "404": {
             "content": {
@@ -36366,10 +36583,10 @@
             "description": "Retryable lock timeout."
           }
         },
+        "summary": "Dismisses a suggestion, so that no later run suggests the person for this job again. The one\nexception: a consent withdrawal deletes the dismissal, so after a new grant a later run can\nsuggest the person again.",
         "tags": [
           "talent-pool"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/referral-links": {
@@ -39719,7 +39936,7 @@
     },
     "/v1/me/interviews": {
       "get": {
-        "description": "Scheduling contract preview. Your own confirmed interviews, each only while you have access to its business unit and hold `interviews.feedback.write` there. A user session only.",
+        "description": "A user session only. Each interview is listed only while you have access to its business unit\nand hold `interviews.feedback.write` there.",
         "operationId": "listMyInterviews",
         "parameters": [
           {
@@ -39795,10 +40012,10 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "Your confirmed interviews, soonest first.",
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/me/mcp-keys": {
@@ -44739,7 +44956,7 @@
     },
     "/v1/scheduling/current/book": {
       "post": {
-        "description": "Candidate booking page contract preview. Public. Requires Origin.",
+        "description": "Public. Requires Origin.",
         "operationId": "bookSchedulingSlot",
         "parameters": [
           {
@@ -44857,18 +45074,30 @@
                 }
               }
             },
-            "description": "Calendar-unavailable: retryable."
+            "description": "Calendar-unavailable, or a database lock wait timed out: retryable.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
+        "security": [
+          {}
+        ],
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/scheduling/current/calendar.ics": {
       "get": {
-        "description": "Candidate booking page contract preview. Public. The interview as an RFC 5545 file, without the link or its token.",
+        "description": "Public. The interview as an RFC 5545 file, without the link or its token.",
         "operationId": "getSchedulingCalendarFile",
         "parameters": [
           {
@@ -44955,15 +45184,17 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "security": [
+          {}
+        ],
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/scheduling/current/cancel": {
       "post": {
-        "description": "Candidate booking page contract preview. Public. Requires Origin. A cancel ends the link, so a retry answers 401.",
+        "description": "Public. Requires Origin. A cancel ends the link, so a retry answers 401.",
         "operationId": "cancelSchedulingBooking",
         "parameters": [
           {
@@ -45035,6 +45266,16 @@
             },
             "description": "Booking-changed (with the current state in `scheduling`) or scheduling-change-closed."
           },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation-failed."
+          },
           "429": {
             "content": {
               "application/problem+json": {
@@ -45062,17 +45303,29 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out: retryable."
           }
         },
+        "security": [
+          {}
+        ],
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/scheduling/current/reschedule": {
       "post": {
-        "description": "Candidate booking page contract preview. Public. Requires Origin. A retry with the same booking_id answers the current state.",
+        "description": "Public. Requires Origin. A retry with the same booking_id answers the current state.",
         "operationId": "rescheduleSchedulingBooking",
         "parameters": [
           {
@@ -45144,6 +45397,16 @@
             },
             "description": "Booking-changed (with the current state in `scheduling`) or scheduling-change-closed."
           },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation-failed."
+          },
           "429": {
             "content": {
               "application/problem+json": {
@@ -45171,17 +45434,29 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out: retryable."
           }
         },
+        "security": [
+          {}
+        ],
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/scheduling/current/slots": {
       "get": {
-        "description": "Candidate booking page contract preview. Public. A slot is in the window when from <= starts_at < to. The window is at most 336 elapsed hours (not 14 calendar days). The server cuts the window to the minimum notice and the horizon instead of refusing it, and a window with nothing left answers 200 with an empty list. At most 30 reads per link per minute.",
+        "description": "Public. A slot is in the window when from <= starts_at < to. The window is at most 336 elapsed hours (not 14 calendar days). The server cuts the window to the minimum notice and the horizon instead of refusing it, and a window with nothing left answers 200 with an empty list. At most 30 reads per link per minute.",
         "operationId": "listSchedulingSlots",
         "parameters": [
           {
@@ -45299,13 +45574,25 @@
                 }
               }
             },
-            "description": "Calendar-unavailable: retryable."
+            "description": "Calendar-unavailable: retryable.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
+        "security": [
+          {}
+        ],
         "tags": [
           "scheduling"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/screening/current": {

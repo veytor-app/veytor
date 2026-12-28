@@ -6,6 +6,7 @@ use sqlx::postgres::PgConnectOptions;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -35,6 +36,12 @@ use ats_core::pipeline::automations::StageEntryDispatch;
 use ats_core::pipeline::events::{CursorKeys, LiveSettings};
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::DEFAULT_RETENTION_SWEEP_SCHEDULE;
+use ats_core::queue::{
+    CalendarSyncInput, CalendarSyncQueue, SchedulingMessageInput, SchedulingMessageQueue,
+    SchedulingReminderInput, SchedulingReminderQueue,
+};
+use ats_core::scheduling::booking::change::Queues;
+use ats_core::scheduling::booking::jobs::{CalendarSyncProducer, MessageProducer};
 use ats_core::scheduling::booking::link::SchedulingLinkKey;
 use ats_core::scheduling::calendar::adapters::{google, microsoft};
 use ats_core::scheduling::calendar::{CalendarProvider, OAuthClient, ProviderSettings};
@@ -57,6 +64,7 @@ use axum::extract::{DefaultBodyLimit, MatchedPath, Request};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use ipnet::IpNet;
+use sqlx::PgConnection;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 use tokio::sync::{OnceCell, Semaphore};
@@ -548,6 +556,49 @@ fn portal_capacity(max_connections: u32) -> (usize, usize) {
     ((half - link_work).max(1), link_work)
 }
 
+/// Stands where the interview jobs' producers are not set: queuing fails, so the write that
+/// needs the job rolls back instead of losing it.
+struct NoSchedulingJobs;
+
+fn no_jobs() -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send>> {
+    Box::pin(async {
+        Err(DbError::Query(
+            "no producer of the interview jobs is set".into(),
+        ))
+    })
+}
+
+impl CalendarSyncQueue for NoSchedulingJobs {
+    fn enqueue<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        _input: &'a CalendarSyncInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        no_jobs()
+    }
+}
+
+impl SchedulingMessageQueue for NoSchedulingJobs {
+    fn enqueue<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        _input: &'a SchedulingMessageInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        no_jobs()
+    }
+}
+
+impl SchedulingReminderQueue for NoSchedulingJobs {
+    fn enqueue_after<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        _input: &'a SchedulingReminderInput,
+        _delay: std::time::Duration,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        no_jobs()
+    }
+}
+
 /// Shared handler state.
 #[derive(Clone)]
 pub struct AppState {
@@ -610,6 +661,12 @@ pub struct AppState {
     screening_queues: Arc<OnceCell<ScreeningQueues>>,
     offer_emails: Arc<OnceCell<OfferEmailProducer>>,
     invitation_emails: Arc<OnceCell<InvitationProducer>>,
+    /// Queues `scheduling.calendar_sync`, the provider write of an interview.
+    pub calendar_sync_queue: Arc<dyn CalendarSyncQueue>,
+    /// Queues the messages about an interview to the candidate.
+    pub scheduling_messages: Arc<dyn SchedulingMessageQueue>,
+    /// Queues `scheduling.reminder`, which a booking writes for later.
+    pub scheduling_reminders: Arc<dyn SchedulingReminderQueue>,
     /// `SCHEDULING_LINK_KEY`, which derives every booking link.
     pub scheduling_link_key: SchedulingLinkKey,
     /// `OFFER_LINK_KEY`, which derives every offer link (offers spec §7.6).
@@ -729,6 +786,9 @@ impl AppState {
             // As the cursor key above: the configuration replaces it.
             offer_link_key: OfferLinkKey::new([0x42; 32]),
             invitation_emails: Arc::default(),
+            calendar_sync_queue: Arc::new(NoSchedulingJobs),
+            scheduling_messages: Arc::new(NoSchedulingJobs),
+            scheduling_reminders: Arc::new(NoSchedulingJobs),
             scheduling_link_key: SchedulingLinkKey::new([0x43; 32]),
             geocoder: Arc::new(TsvPostalGeocoder::default()),
             resume_queues: Arc::new(OnceCell::new()),
@@ -892,6 +952,34 @@ impl AppState {
         })
     }
 
+    fn calendar_sync_settings(&self) -> ats_core::scheduling::booking::sync::Settings {
+        ats_core::scheduling::booking::sync::Settings {
+            providers: self.calendars.clone(),
+            keys: self.secrets.clone(),
+            clock: self.clock.clone(),
+            lock_timeout: self.lock_timeout,
+        }
+    }
+
+    fn reminder_mail_settings(&self) -> Option<ats_core::scheduling::booking::reminders::Settings> {
+        Some(ats_core::scheduling::booking::reminders::Settings {
+            sender: self.email.clone()?,
+            public_origin: self.auth.public_origin.clone()?,
+            link_key: self.scheduling_link_key.clone(),
+            seam: Arc::new(ats_core::scheduling::booking::book::DatabaseSeam),
+            lock_timeout: self.lock_timeout,
+        })
+    }
+
+    fn message_mail_settings(&self) -> Option<ats_core::scheduling::booking::messages::Settings> {
+        Some(ats_core::scheduling::booking::messages::Settings {
+            sender: self.email.clone()?,
+            public_origin: self.auth.public_origin.clone()?,
+            clock: self.clock.clone(),
+            lock_timeout: self.lock_timeout,
+        })
+    }
+
     /// The producer of `scheduling.invitation`, built on first use.
     pub(crate) async fn invitation_emails(&self) -> Result<&InvitationProducer, ApiError> {
         self.invitation_emails
@@ -1019,6 +1107,25 @@ impl AppState {
     pub fn with_calendar_provider(mut self, provider: Arc<dyn CalendarProvider>) -> Self {
         self.calendars.insert(provider);
         self
+    }
+
+    pub fn with_scheduling_queues(
+        mut self,
+        calendar_sync: Arc<dyn CalendarSyncQueue>,
+        messages: Arc<dyn SchedulingMessageQueue>,
+        reminders: Arc<dyn SchedulingReminderQueue>,
+    ) -> Self {
+        self.calendar_sync_queue = calendar_sync;
+        self.scheduling_messages = messages;
+        self.scheduling_reminders = reminders;
+        self
+    }
+
+    pub(crate) fn scheduling_queues(&self) -> Queues<'_> {
+        Queues {
+            sync: self.calendar_sync_queue.as_ref(),
+            messages: self.scheduling_messages.as_ref(),
+        }
     }
 
     pub fn with_secrets(mut self, secrets: Arc<SecretKeys>) -> Self {
@@ -1497,6 +1604,7 @@ impl PreparedApi {
             max_indexes_per_org: config.talent_max_indexes_per_org,
             inprocess_index_poll_seconds: config.talent_inprocess_index_poll_seconds,
             audit_entries_per_minute: config.talent_search.audit_entries_per_minute,
+            statement_timeout: config.talent_search.statement_timeout,
         };
         state.talent_search = config.talent_search.clone();
         state.talent_ai.clone_from(&talent.ai);
@@ -1560,6 +1668,9 @@ impl PreparedApi {
             confirmation_mail: self.state.confirmation_mail(),
             offer_mail: self.state.offer_mail_settings(),
             invitation_mail: self.state.invitation_mail_settings(),
+            calendar_sync: Some(self.state.calendar_sync_settings()),
+            message_mail: self.state.message_mail_settings(),
+            reminder_mail: self.state.reminder_mail_settings(),
             restart: ats_workers::RestartPolicy::default(),
             webhooks: Some(WebhookWorkerSettings {
                 keys: self.state.secrets.clone(),
@@ -1582,11 +1693,20 @@ impl PreparedApi {
             workers.webhook_queue().clone(),
         )
             as Arc<dyn WebhookQueue>)));
+        // The workers have started, so the job queue exists.
+        self.state.calendar_sync_queue =
+            Arc::new(CalendarSyncProducer::build(self.state.pool.clone()).await?);
+        self.state.scheduling_messages =
+            Arc::new(MessageProducer::build(self.state.pool.clone()).await?);
         if let Some(queue) = workers.stage_entry() {
             self.state.stage_entry = Arc::new(OnceCell::new_with(Some(
                 Arc::new(queue.clone()) as Arc<dyn StageEntryDispatch>
             )));
         }
+        self.state.scheduling_reminders = Arc::new(
+            ats_core::scheduling::booking::jobs::ReminderProducer::build(self.state.pool.clone())
+                .await?,
+        );
         if let Some(jobs) = workers.screening() {
             self.state.screening_queues = Arc::new(OnceCell::new_with(Some(jobs.queues().clone())));
         }

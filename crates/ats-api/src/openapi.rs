@@ -35,9 +35,10 @@ use crate::routes::{
     inbound_email, invitations, job_workflow, jobs, license, llm_credentials, match_settings,
     mcp_keys, messaging_accounts, offer_page, offers, organization, password_reset,
     phone_enrollment, pipeline, portal, portal_applications, portal_codes, privacy_requests,
-    public_jobs, recorded_requests, recovery_code, referral_links, resumes, roles, scheduling,
-    scheduling_links, scorecards, screening_page, screening_questions, screening_sessions,
-    screening_webhooks, sso, staff_intake, submission_erasure, talent_pool, users, webhooks,
+    public_jobs, recorded_requests, recovery_code, rediscovery, referral_links, resumes, roles,
+    scheduling, scheduling_links, scorecards, screening_page, screening_questions,
+    screening_sessions, screening_webhooks, sso, staff_intake, submission_erasure, talent_pool,
+    users, webhooks,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -92,6 +93,10 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(talent_pool::search_talent_pool))
         .routes(routes!(talent_pool::lookup_talent_by_key))
         .routes(routes!(talent_pool::search_talent_pool_in_plain_words))
+        .routes(routes!(rediscovery::get_job_rediscovery))
+        .routes(routes!(rediscovery::get_rediscovery_add_plan))
+        .routes(routes!(rediscovery::add_rediscovery_suggestion))
+        .routes(routes!(rediscovery::dismiss_rediscovery_suggestion))
         .routes(routes!(auth::create_session))
         .routes(routes!(auth::delete_current_session))
         .routes(routes!(auth::get_me))
@@ -209,6 +214,13 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(offers::resend_offer))
         .routes(routes!(offers::share_offer))
         .routes(routes!(booking_page::get_scheduling_state))
+        .routes(routes!(booking_page::list_scheduling_slots))
+        .routes(routes!(booking_page::book_scheduling_slot))
+        .routes(routes!(booking_page::reschedule_scheduling_booking))
+        .routes(routes!(booking_page::cancel_scheduling_booking))
+        .routes(routes!(booking_page::get_scheduling_calendar_file))
+        .routes(routes!(scheduling_links::cancel_interview))
+        .routes(routes!(scheduling_links::list_my_interviews))
         .routes(routes!(
             scheduling_links::create_scheduling_link,
             scheduling_links::list_scheduling_links
@@ -237,6 +249,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
             scheduling::update_interviewer_pool
         ))
         .routes(routes!(scheduling::archive_interviewer_pool))
+        .routes(routes!(scheduling::get_interviewer_pool_availability))
         .routes(routes!(fast_apply::get_application_form))
         .routes(
             routes!(fast_apply::submit_application).layer(DefaultBodyLimit::max(
@@ -435,9 +448,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     crate::offer_contract::add_to(&mut document);
     crate::resume_matching_contract::add_to(&mut document);
     crate::talent_pool_contract::add_to(&mut document);
-    crate::scheduling_contract::add_to(&mut document);
     crate::import_contract::add_to(&mut document);
-    crate::booking_page_contract::add_to(&mut document);
     for item in document.paths.paths.values_mut() {
         for operation in [
             &mut item.get,
