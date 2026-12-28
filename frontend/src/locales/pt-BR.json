@@ -1059,8 +1059,8 @@
         "portal_only": "Sua candidatura está confirmada. Não é possível consentir apenas com este telefone. Para consentir, peça a {{organization}} que verifique sua identidade, ou entre no portal de privacidade com um link enviado a um e-mail que a organização tenha de você."
       },
       "toConfirm": {
-        "title": "Candidaturas a confirmar",
-        "description": "Uma candidatura só chega ao empregador depois que você a confirma. Confirme apenas as que você fez: confira a referência.",
+        "title": "Candidaturas e pedidos a confirmar",
+        "description": "Uma candidatura ou um pedido de entrada no banco de talentos só chega ao empregador depois que você confirma. Confirme apenas o que você enviou: confira a referência.",
         "loading": "Carregando suas candidaturas",
         "loadFailed": "Não foi possível carregar suas candidaturas.",
         "retry": "Tentar novamente",
@@ -1085,6 +1085,7 @@
         "openFailed": "Não foi possível abrir o link. Tente novamente.",
         "theOrganization": "a organização",
         "unconfirmed": "Não foi possível confirmar sua candidatura. Ela pode já ter sido enviada. Tente novamente em alguns minutos.",
+        "unconfirmedTalentPool": "Não foi possível confirmar seu pedido. Ele pode já ter sido enviado. Tente novamente em alguns minutos.",
         "talentPool": "Banco de talentos",
         "confirmTalentPool": "Confirmar pedido"
       },
