@@ -9,22 +9,28 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { apiClient } from "@/lib/api-client";
 import {
   CANDIDATES_QUERY_KEY,
+  type Candidate,
   candidateWriteMutationKey,
   PRIVACY_REQUESTS_QUERY_KEY,
   type PrivacyRequest,
 } from "@/lib/candidates";
 import { saveJsonFile } from "@/lib/download";
+import { type ExportGap, exportGap } from "@/lib/export-completeness";
 import { erasureOutcome, matchesStaffExport } from "@/lib/recorded-request";
 import { bindToIdentity } from "@/lib/session";
+
+import { CandidateName } from "./candidate-name";
 
 export type Completion = "completed" | "scheduled" | "downloaded" | "uncertain" | "notSent";
 
 export function RequestCompletion({
+  candidate,
   request,
   onResult,
 }: {
+  candidate: Candidate;
   request: PrivacyRequest;
-  onResult: (result: Completion | null) => void;
+  onResult: (result: Completion | null, gap?: ExportGap | null) => void;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -54,7 +60,7 @@ export function RequestCompletion({
           if (!matchesStaffExport(file, params.path)) throw new Error("Unexpected export");
           same(() => {
             saveJsonFile(file, `candidate-${id}.json`);
-            onResult("downloaded");
+            onResult("downloaded", exportGap(file));
           });
         } else if (kind === "erasure") {
           const receipt = await apiClient.POST(
@@ -106,7 +112,16 @@ export function RequestCompletion({
           <DialogDescription>
             {t(erase ? "privacy.staffRecord.eraseWarning" : "privacy.staffRecord.downloadWarning")}
           </DialogDescription>
-          <p className="font-mono text-sm break-all">{id}</p>
+          <div className="flex min-w-0 flex-col gap-1">
+            {candidate.full_name != null && (
+              <p className="font-semibold break-words">
+                <CandidateName candidate={candidate} testId="request-complete-name" />
+              </p>
+            )}
+            <p className="font-mono text-sm break-all" data-testid="request-complete-reference">
+              {id}
+            </p>
+          </div>
           <div className="flex flex-wrap justify-end gap-2">
             <Button
               variant="outline"

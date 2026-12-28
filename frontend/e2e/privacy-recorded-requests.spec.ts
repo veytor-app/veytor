@@ -223,6 +223,7 @@ test("staff record a phone erasure for a LinkedIn-only candidate and see its dea
     await app.open(`/candidates/${id}`);
     await page.getByTestId("request-complete").click();
     await expect(page.getByRole("dialog")).toContainText(entry.id);
+    await expect(page.getByTestId("request-complete-name")).toHaveText("Ada Candidate");
     await page.getByTestId("request-complete-cancel").click();
     await expect(page.getByTestId("request-complete-confirm")).toHaveCount(0);
     await page.getByTestId("request-complete").click();
@@ -233,6 +234,18 @@ test("staff record a phone erasure for a LinkedIn-only candidate and see its dea
     const erase = () => page.getByTestId("request-complete-confirm").click();
     await actOffline(page, erase, page.getByTestId("request-completion-result"), app.t("errors.notSent"));
     await expect(page.getByRole("dialog")).toHaveCount(0);
+    const candidateUrl = apiUrl(app, `v1/business-units/${unit}/candidates/${id}`);
+    await page.route(candidateUrl, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), full_name: null } });
+    });
+    await app.open(`/candidates/${id}`);
+    await page.getByTestId("request-complete").click();
+    await expect(page.getByTestId("request-complete-reference")).toHaveText(entry.id);
+    await expect(page.getByTestId("request-complete-name")).toHaveCount(0);
+    await page.getByTestId("request-complete-cancel").click();
+    await page.unroute(candidateUrl);
+    await app.open(`/candidates/${id}`);
     await page.getByTestId("request-complete").click();
     const erased = page.waitForResponse(apiUrl(app, `v1/business-units/${unit}/candidates/${id}/erasure`));
     await page.getByTestId("request-complete-confirm").click();

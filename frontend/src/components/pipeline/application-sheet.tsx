@@ -104,21 +104,27 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
     if (!recovering) setConfirmed(valid);
   }, [recovering, valid]);
   const enabled = recovering ? confirmed : valid;
-  const scorecards = useQuery({ ...scorecardsQuery(unit, id), enabled });
+  // Panelists and holders of read-all may read scorecards; anyone else is refused (403 or 404).
+  const readsScorecards =
+    hasUnitPermission(me, unit, "scorecards.read_all") || hasUnitPermission(me, unit, "interviews.feedback.write");
+  const scorecards = useQuery({ ...scorecardsQuery(unit, id), enabled: enabled && readsScorecards });
+  // What an earlier read cached is not shown once the permission is gone.
+  const scorecardsData = readsScorecards && scorecards.isSuccess ? scorecards.data : undefined;
+  const scorecardsError = readsScorecards ? scorecards.error : null;
   const stages = useQuery({ ...stagesQuery(unit, job), enabled });
   const draft = useScorecardDraft();
   const { open, setOpen, setDrafts, setRecommendation, setNotes } = draft;
-  const denied = [application.error, scorecards.error, stages.error].some(
+  const denied = [application.error, scorecardsError, stages.error].some(
     (error) => isApiError(error) && [401, 403, 404].includes(error.status),
   );
   const erased = application.data?.candidate.anonymized;
   // A submitted member stays on the panel: what was typed is kept when another tab submitted first.
-  const onPanel = scorecards.data?.stages
+  const onPanel = scorecardsData?.stages
     .find((entry) => entry.stage_id === open)
     ?.panel.some((member) => member.user.id === me?.user?.id);
   useEffect(() => {
-    if (denied || (application.isSuccess && !valid)) setOpen(undefined);
-    if (!open || denied || erased || (scorecards.isSuccess && !onPanel)) {
+    if (denied || !readsScorecards || (application.isSuccess && !valid)) setOpen(undefined);
+    if (!open || denied || !readsScorecards || erased || (scorecardsData && !onPanel)) {
       setDrafts({});
       setRecommendation(undefined);
       setNotes("");
@@ -129,7 +135,8 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
     erased,
     application.isSuccess,
     valid,
-    scorecards.isSuccess,
+    readsScorecards,
+    scorecardsData,
     onPanel,
     setOpen,
     setDrafts,
@@ -299,7 +306,7 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
       {ready && (
         <DrawerDraft.Provider value={draft}>
           <ApplicationScorecardsSection
-            scorecards={scorecards.isSuccess ? scorecards.data : undefined}
+            scorecards={scorecardsData}
             unit={unit}
             applicationId={id}
             canManage={hasUnitPermission(me, unit, "applications.manage")}

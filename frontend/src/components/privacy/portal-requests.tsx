@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { Link } from "@tanstack/react-router";
 
 import { MessageSquare } from "lucide-react";
@@ -6,8 +8,10 @@ import { useTranslation } from "react-i18next";
 import { useRequestLabels } from "@/components/candidates/candidate-labels";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import type { ExportGap } from "@/lib/export-completeness";
 import type { PortalMe } from "@/lib/portal";
 
+import { IncompleteExport } from "./incomplete-export";
 import { PortalConfirmation } from "./portal-confirmation";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "./portal-format";
 import { PortalRequestStatus } from "./portal-request-status";
@@ -31,6 +35,7 @@ export function PortalRequests({
   const { requests } = me;
   const labels = useRequestLabels();
   const formatDate = useFormatDate();
+  const [gaps, setGaps] = useState<Record<string, ExportGap | null>>({});
 
   return (
     <PortalSection
@@ -94,6 +99,7 @@ export function PortalRequests({
                         id={request.id}
                         kind={request.kind}
                         erasure={erasure}
+                        onExported={(gap) => setGaps((known) => ({ ...known, [request.id]: gap }))}
                       />
                     ) : null}
                     {request.has_response ? (
@@ -107,6 +113,11 @@ export function PortalRequests({
                   </TableCell>
                   <TableCell>
                     <PortalRequestStatus status={request.status} testId={`privacy-request-status-${request.id}`} />
+                    {request.completeness === "partial" ? (
+                      <span className="mt-1 block max-w-64 text-xs whitespace-normal">
+                        <IncompleteExport audience="candidate" gap={gaps[request.id] ?? undefined} />
+                      </span>
+                    ) : null}
                   </TableCell>
                   <TableCell>
                     <span className={MONO_CLASSES} {...USER_CONTENT}>

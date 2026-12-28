@@ -3715,6 +3715,22 @@
         "missing": "Not shown in your resume",
         "unverified": "Not found in the resume"
       }
+    },
+    "incomplete": {
+      "staff": {
+        "counted_one": "The export is incomplete: {{count}} record from an earlier contact is not in it.",
+        "counted_other": "The export is incomplete: {{count}} records from an earlier contact are not in it.",
+        "uncounted": "The export is incomplete.",
+        "offers": "Some offers are not in it either.",
+        "rest": "Answer the rest by hand."
+      },
+      "candidate": {
+        "counted_one": "This export is incomplete: {{count}} record is not in it.",
+        "counted_other": "This export is incomplete: {{count}} records are not in it.",
+        "uncounted": "This export is incomplete.",
+        "offers": "Some offers are not in it either.",
+        "rest": "The team answers the rest by hand."
+      }
     }
   },
   "talentPool": {

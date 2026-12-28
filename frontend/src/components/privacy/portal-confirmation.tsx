@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { saveJsonFile } from "@/lib/download";
+import { type ExportGap, exportGap } from "@/lib/export-completeness";
 import { isNotSent, onlineWrites } from "@/lib/not-sent";
 import {
   confirmPortalRequest,
@@ -38,12 +39,15 @@ export function PortalConfirmation({
   me,
   organizationSlug,
   erasure,
+  onExported,
 }: {
   id: string;
   kind: "export" | "erasure";
   me: PortalMe;
   organizationSlug: string;
   erasure: ErasureConfirmation;
+  /** What the downloaded file left out. The row that asked for it is gone once it is completed. */
+  onExported: (gap: ExportGap | null) => void;
 }) {
   const { t } = useTranslation();
   const client = useQueryClient();
@@ -79,7 +83,10 @@ export function PortalConfirmation({
             leave("session-changed");
             return;
           }
-          if (outcome.kind === "export") saveJsonFile(outcome.file.data, outcome.file.fileName);
+          if (outcome.kind === "export") {
+            saveJsonFile(outcome.file.data, outcome.file.fileName);
+            onExported(exportGap(outcome.file.data));
+          }
           client.setQueryData(PORTAL_ME_QUERY_KEY, current);
         } catch (error) {
           if (signal.aborted) return;

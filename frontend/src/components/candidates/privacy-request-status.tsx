@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 
+import { IncompleteExport } from "@/components/privacy/incomplete-export";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "@/components/privacy/portal-format";
 import { Badge } from "@/components/ui/badge";
 import type { PrivacyRequest } from "@/lib/candidates";
@@ -42,6 +43,11 @@ export function PrivacyRequestStatus({ request, testIdPrefix }: { request: Priva
         <Badge variant="outline" className="text-destructive font-medium" data-testid={`${testIdPrefix}-overdue`}>
           {t("candidates.requests.overdue")}
         </Badge>
+      ) : null}
+      {request.completeness === "partial" ? (
+        <span className="basis-full text-xs">
+          <IncompleteExport audience="staff" />
+        </span>
       ) : null}
     </span>
   );

@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 import { PersonAvatar } from "@/components/brand/person-avatar";
 import { useCountryName } from "@/components/business-units/use-country-name";
 import { CandidateApplicationsSection } from "@/components/pipeline/intake";
+import { IncompleteExport } from "@/components/privacy/incomplete-export";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate, useFormatDateTime } from "@/components/privacy/portal-format";
 import { ResumeSection } from "@/components/resumes/resume-section";
 import { NotFoundContent } from "@/components/shell/not-found-page";
@@ -31,6 +32,7 @@ import {
   type PrivacyRequest,
   unitPrivacyRequestsQueryOptions,
 } from "@/lib/candidates";
+import type { ExportGap } from "@/lib/export-completeness";
 
 import { CandidateDocumentsSection } from "./candidate-documents";
 import { useRequestLabels } from "./candidate-labels";
@@ -412,18 +414,24 @@ function RequestsTable({
 }) {
   const { t } = useTranslation();
   const labels = useRequestLabels();
-  const [result, setResult] = useState<Completion | null>(null);
+  const [completion, setResult] = useState<{ result: Completion; gap?: ExportGap | null | undefined } | null>(null);
   const formatDate = useFormatDate();
 
   return (
     <div className="bg-card overflow-x-auto shadow-card rounded-xl border">
-      {result && (
+      {completion && (
         <p
-          role={result === "uncertain" || result === "notSent" ? "alert" : "status"}
+          role={completion.result === "uncertain" || completion.result === "notSent" ? "alert" : "status"}
           className="p-3 text-sm"
           data-testid="request-completion-result"
         >
-          {t(result === "notSent" ? "errors.notSent" : `privacy.staffRecord.${result}`)}
+          {t(completion.result === "notSent" ? "errors.notSent" : `privacy.staffRecord.${completion.result}`)}
+          {completion.gap ? (
+            <>
+              {" "}
+              <IncompleteExport audience="staff" gap={completion.gap} />
+            </>
+          ) : null}
         </p>
       )}
       <Table data-testid="candidate-requests-table">
@@ -484,7 +492,11 @@ function RequestsTable({
                 {checkCandidate &&
                   request.status === "open" &&
                   (request.kind === "export" || request.kind === "erasure") && (
-                    <RequestCompletion request={request} onResult={setResult} />
+                    <RequestCompletion
+                      candidate={checkCandidate}
+                      request={request}
+                      onResult={(result, gap) => setResult(result && { result, gap })}
+                    />
                   )}
                 {isResolvable(request) ? (
                   <Button

@@ -8,13 +8,18 @@ import { useTranslation } from "react-i18next";
 import { AuthNotice } from "@/components/auth/auth-card";
 import { Button } from "@/components/ui/button";
 import { saveJsonFile } from "@/lib/download";
+import { type ExportGap, exportGap } from "@/lib/export-completeness";
 import { assertOnline, isNotSent } from "@/lib/not-sent";
 import { fetchPortalExport, fetchPortalMe, isPortalSessionChanged, isSignedOutOfPortal } from "@/lib/portal";
 
+import { IncompleteExport } from "./incomplete-export";
 import { RightRow } from "./right-row";
 import { useLeavePortal } from "./use-leave-portal";
 
-type ExportOutcome = { kind: "saved"; fileName: string } | { kind: "cancelled" } | { kind: "session-changed" };
+type ExportOutcome =
+  | { kind: "saved"; fileName: string; gap: ExportGap | null }
+  | { kind: "cancelled" }
+  | { kind: "session-changed" };
 
 /**
  * "Download my data" (spec §7.5, §9 R1): the candidate's export, as a file.
@@ -59,7 +64,7 @@ export function PortalExport({
           return { kind: "session-changed" };
         }
         saveJsonFile(file.data, file.fileName);
-        return { kind: "saved", fileName: file.fileName };
+        return { kind: "saved", fileName: file.fileName, gap: exportGap(file.data) };
       } catch (error) {
         if (controller.signal.aborted) {
           return { kind: "cancelled" };
@@ -114,6 +119,11 @@ export function PortalExport({
         {saved ? (
           <AuthNotice testId="privacy-export-done">
             <p>{t("privacy.export.done", { file: saved.fileName })}</p>
+            {saved.gap ? (
+              <p>
+                <IncompleteExport audience="candidate" gap={saved.gap} />
+              </p>
+            ) : null}
           </AuthNotice>
         ) : null}
       </div>

@@ -9,6 +9,7 @@ import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { isApiError } from "@/lib/api-client";
 import { isSignedOutOfPortal, type PortalRequestDetail, portalRequestQuery } from "@/lib/portal";
 
+import { IncompleteExport } from "./incomplete-export";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate, useFormatDateTime } from "./portal-format";
 import { PortalRequestCard } from "./portal-request-card";
 import { PortalRequestStatus } from "./portal-request-status";
@@ -111,6 +112,11 @@ function RequestView({ organizationSlug, request }: { organizationSlug: string; 
       <dl className="bg-card text-card-foreground shadow-card rounded-xl border px-5 py-2">
         <PortalRow label={t("privacy.requestPage.status")} testId="privacy-request-detail-status">
           <PortalRequestStatus status={request.status} testId="privacy-request-detail-status-badge" />
+          {request.completeness === "partial" ? (
+            <span className="mt-1 block text-sm">
+              <IncompleteExport audience="candidate" />
+            </span>
+          ) : null}
         </PortalRow>
         <PortalRow label={t("privacy.requestPage.created")} testId="privacy-request-detail-created">
           <span className={MONO_CLASSES} {...USER_CONTENT}>

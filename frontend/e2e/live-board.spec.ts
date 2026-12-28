@@ -768,7 +768,7 @@ test("a composite snapshot catches a move and later Interview feedback updates O
 
 test.describe("Live client access", () => {
   test.use({ baseURL: enterpriseAppOrigin() });
-  test("a client reviewer keeps the open application and later moves despite denied scorecards", async ({
+  test("a client reviewer keeps the open application and later moves and reads no scorecards", async ({
     app,
     page,
     browser,
@@ -801,31 +801,35 @@ test.describe("Live client access", () => {
     try {
       await liveBoard(reader);
       const detail = `/v1/business-units/${unit}/applications/${card.id}`;
-      const denial = () =>
-        reader.waitForResponse(
-          (response) => response.url().endsWith(`${detail}/scorecards`) && response.status() === 403,
-        );
-      const initial = denial();
+      const scorecardReads: string[] = [];
+      reader.on("request", (request) => {
+        if (request.url().endsWith(`${detail}/scorecards`)) scorecardReads.push(request.url());
+      });
+      const reread = () => reader.waitForResponse((response) => response.url().endsWith(detail));
+      const initial = reread();
       await reader.getByTestId(`application-open-${card.id}`).click();
       await initial;
+      await expect(reader.getByTestId("pipeline-application-stage")).toBeVisible();
       let revision = card.revision;
       for (const [from, to] of [
         [job.stage("applied"), job.stage("screening")],
         [job.stage("screening"), job.stage("interview")],
       ] as const) {
-        const denied = denial();
+        const reloaded = reread();
         const moved = await page.request.post(`${detail}/move-stage`, {
           headers,
           data: { from_stage_id: from, to_stage_id: to, expected_revision: revision },
         });
         expect(moved.status()).toBe(200);
         revision += 1;
-        expect((await denied).request().headers()["x-veytor-background"]).toBe("1");
+        expect((await reloaded).request().headers()["x-veytor-background"]).toBe("1");
         await expect(reader.getByTestId(`pipeline-column-${to}`).getByTestId(`pipeline-card-${card.id}`)).toBeVisible();
         await expect(reader.getByTestId("pipeline-application-sheet")).toBeVisible();
         await expect(reader.getByTestId("application-scorecards")).toHaveCount(0);
+        await expect(reader.getByTestId("pipeline-application-error")).toHaveCount(0);
         await liveBoard(reader);
       }
+      expect(scorecardReads).toEqual([]);
     } finally {
       await context.close();
     }
