@@ -183,6 +183,12 @@ impl Catalogue<'_> {
                     })
                     .collect(),
             },
+            "talent_pool_cta" => CareerSiteBlock::TalentPoolCta {
+                id,
+                headline: self.text("shared.talent_pool.headline"),
+                description: self.text("shared.talent_pool.description"),
+                button_label: self.text("shared.talent_pool.button_label"),
+            },
             "cta_banner" => CareerSiteBlock::CtaBanner {
                 id,
                 headline: self.text("shared.cta.headline"),
