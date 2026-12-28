@@ -300,6 +300,16 @@ test("an inspiration of the unit's vertical becomes the first revision, and anot
     const other = (await presets("tech_startup")).items[1];
     if (!other) throw new Error("The technology presets are missing.");
     await expect(page.getByTestId(`career-inspiration-${other.id}`)).toBeVisible();
+    for (const width of [1440, 1024, 768, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.screenshot({ path: testInfo.outputPath(`gallery-dialog-${width}.png`) });
+    }
+    await page.getByTestId("career-explore-close").click();
+    await expect(page.getByTestId("career-inspirations")).toHaveCount(0);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.getByTestId("career-explore").click();
+    await vertical.selectOption("tech_startup");
     await page.screenshot({ path: testInfo.outputPath("gallery-dialog.png") });
     await page.getByTestId(`career-use-${other.id}`).click();
     await expect(page.getByTestId("career-inspirations")).toHaveCount(0);
