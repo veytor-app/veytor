@@ -12,7 +12,7 @@ use ats_core::email::RecordingEmailSender;
 use ats_core::ids::{BusinessUnitId, CalendarConnectionId, OrganizationId, UserId};
 use ats_core::queue::SchedulingMessage;
 use ats_core::scheduling::Interval;
-use ats_core::scheduling::booking::jobs::{CALENDAR_SYNC_JOB, CONFIRMATION_JOB};
+use ats_core::scheduling::booking::jobs::{CALENDAR_SYNC_JOB, CONFIRMATION_JOB, REMINDER_JOB};
 use ats_core::scheduling::booking::sweep;
 use ats_core::scheduling::calendar::CalendarError;
 use ats_core::secrets::SecretContext;
@@ -1235,12 +1235,14 @@ async fn the_pool_preview_counts_booked_interviews() {
     assert_eq!(offered().await, [false, false, true]);
 }
 
-/// A server on the real configuration queues both jobs: without the producers the cancel fails.
-#[tokio::test]
-async fn a_served_instance_queues_the_calendar_write_and_the_message() {
-    let world = World::new().await;
-    let link = world.link(Some("nia@booking.example")).await;
-    let booking = world.booked(&link, slot(2)).await;
+/// A server on the real configuration, its address, and how to stop it.
+async fn serve(
+    world: &World,
+) -> (
+    std::net::SocketAddr,
+    tokio::sync::oneshot::Sender<()>,
+    tokio::task::JoinHandle<impl std::fmt::Debug>,
+) {
     let test_db = &world.app.test_db;
     let mut config = ApiConfig::from_lookup(|name| match name {
         "IDENTITY_DIGEST_KEY" => Some(testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
@@ -1266,6 +1268,16 @@ async fn a_served_instance_queues_the_calendar_write_and_the_message() {
     let server = tokio::spawn(api.serve(listener, async move {
         let _ = stopped.await;
     }));
+    (addr, stop, server)
+}
+
+/// A server on the real configuration queues both jobs: without the producers the cancel fails.
+#[tokio::test]
+async fn a_served_instance_queues_the_calendar_write_and_the_message() {
+    let world = World::new().await;
+    let link = world.link(Some("nia@booking.example")).await;
+    let booking = world.booked(&link, slot(2)).await;
+    let (addr, stop, server) = serve(&world).await;
 
     let cancelled = reqwest::Client::new()
         .post(format!("http://{addr}{STATE}/cancel"))
@@ -1287,6 +1299,38 @@ async fn a_served_instance_queues_the_calendar_write_and_the_message() {
                 .expect("the queue");
         assert!(queued > 0, "{job} was not queued");
     }
+    stop.send(()).expect("stop");
+    server.await.expect("join").expect("serve");
+}
+
+/// Without the producer in `serve`, the booking on the served instance fails.
+#[tokio::test]
+async fn a_served_instance_queues_the_reminders_of_a_booking() {
+    let world = World::new().await;
+    let link = world.link(Some("nia@booking.example")).await;
+    let state = world.page("GET", STATE, &link.token, None).await.json();
+    let body = json!({ "starts_at": slot(3).to_string(), "time_zone": "Europe/Lisbon",
+        "reminder_channel": state["reminder_channels"][0]["channel"] });
+    let (addr, stop, server) = serve(&world).await;
+
+    let booked = reqwest::Client::new()
+        .post(format!("http://{addr}{STATE}/book"))
+        .header("authorization", format!("Scheduling {}", link.token))
+        .header("origin", ORIGIN)
+        .header("content-type", "application/json")
+        .body(body.to_string())
+        .send()
+        .await
+        .expect("an answer");
+    let status = booked.status().as_u16();
+    assert_eq!(status, 200, "{}", booked.text().await.expect("a body"));
+    let queued: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM underway.task WHERE task_queue_name = $1")
+            .bind(REMINDER_JOB)
+            .fetch_one(&world.app.pool)
+            .await
+            .expect("the queue");
+    assert!(queued > 0, "{REMINDER_JOB} was not queued");
     stop.send(()).expect("stop");
     server.await.expect("join").expect("serve");
 }
