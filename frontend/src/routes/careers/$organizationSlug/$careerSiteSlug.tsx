@@ -47,6 +47,7 @@ function PublicSite() {
       theme={page.theme}
       language={page.language}
       name={page.display_name}
+      talentPoolHref={`/careers/${encodeURIComponent(organizationSlug)}/${encodeURIComponent(careerSiteSlug)}/talent-pool`}
       roles={(filters) => (
         <PublicRoles
           key={careerSiteSlug}
