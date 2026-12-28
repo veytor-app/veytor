@@ -314,6 +314,23 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS candidates_anonymized_idx
     WHERE anonymized_at IS NOT NULL;
 ```
 
+The ranking lookup migration builds `applications_candidate_lookup_idx` and
+`audit_logs_failed_ai_call_idx` with plain `CREATE INDEX`, which blocks writes to `applications`
+and to `audit_logs` while it builds. Nearly every staff action writes an audit row, so for a
+large installation create both by hand before deploying; the migration then finds them:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS applications_candidate_lookup_idx
+    ON applications (organization_id, candidate_id);
+CREATE INDEX CONCURRENTLY IF NOT EXISTS audit_logs_failed_ai_call_idx
+    ON audit_logs (organization_id, business_unit_id)
+    WHERE action = 'ai.failed_after_call';
+```
+
+Run each statement on its own, outside a transaction. A concurrent build that fails leaves an
+invalid index behind, which `IF NOT EXISTS` takes for the finished one: drop it with
+`DROP INDEX CONCURRENTLY` before you try again or deploy.
+
 The dashboards read the live tables. `ANALYTICS_STATEMENT_TIMEOUT_MS` (default `5000`, accepted
 `1000` to `30000`) is the ceiling on each of their statements; a statement that passes it
 answers a retryable `503` with `Retry-After: 5`.

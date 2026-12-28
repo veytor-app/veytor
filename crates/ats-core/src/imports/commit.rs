@@ -18,9 +18,10 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::model::{
-    Batch, BatchFailure, BatchStatus, CommittedAction, Row, RowAction, RowError, RowErrorCode,
-    RowOutcome, RowPlan, RowValues, RowWarningCode,
+    Batch, BatchFailure, BatchStatus, CommittedAction, KeyConflict, Row, RowAction, RowError,
+    RowErrorCode, RowOutcome, RowPlan, RowValues, RowWarningCode,
 };
+use super::plan::held_keys;
 use super::row::destination_now;
 use super::{CheckedRow, Existing, UnitRules, finish, last_activity, load_unit_rules, plan};
 use crate::ai::Clock;
@@ -468,13 +469,15 @@ fn refusal(errors: Vec<RowError>, warnings: &Row) -> RowOutcome {
     }
 }
 
-fn changed() -> RowOutcome {
+/// The outcome of a row that would no longer do what its preview showed. `holders` names who
+/// holds its keys now, so that the erasure of one of them finds the batch.
+fn changed(holders: Vec<KeyConflict>) -> RowOutcome {
     RowOutcome {
         action: CommittedAction::Error,
         errors: vec![RowError {
             code: RowErrorCode::PreviewChanged,
             field: None,
-            conflicts: Vec::new(),
+            conflicts: holders,
             candidate_id: None,
             holder_line: None,
         }],
@@ -683,7 +686,8 @@ async fn apply(
     let Decision { action, plan } = locked.decision;
 
     if action == CommittedAction::Error {
-        return Ok(Some((changed(), AfterCommit::default())));
+        let holders = held_keys(values, &locked.existing);
+        return Ok(Some((changed(holders), AfterCommit::default())));
     }
     let mut outcome = RowOutcome {
         action,
