@@ -241,7 +241,7 @@ fn page(status: StatusCode, shell: &Shell, body: String) -> Response {
     let hashes = shell.script_hashes().join(" ");
     let policy = format!(
         "default-src 'self'; script-src 'self' {hashes}; style-src 'self' 'unsafe-inline'; \
-         img-src 'self' https: data: blob:; media-src 'self' blob:; font-src 'self'; \
+         img-src 'self' https: data: blob:; media-src 'self' blob:; font-src 'self' data:; \
          connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; \
          frame-ancestors 'self'"
     );
