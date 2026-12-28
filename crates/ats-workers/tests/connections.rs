@@ -1,5 +1,5 @@
-//! The connections the workers hold while idle, and the one notification listener of each job's
-//! worker, which carries both its channels.
+//! The connections the workers hold while idle: one notification listener for the process, and
+//! the lock of each scheduler.
 
 #[path = "../../ats-core/tests/screening_support/mod.rs"]
 mod screening_support;
@@ -157,15 +157,13 @@ fn every_job(fixture: &Fixture, files: &std::path::Path) -> WorkerSettings {
     settings
 }
 
-/// What the workers' idle connections are doing.
+/// What the workers' connections are doing.
 #[derive(Debug, Default, PartialEq, Eq, sqlx::FromRow)]
 struct Held {
-    /// Listeners of a job's worker: both channels on one connection.
-    workers: i64,
-    /// Listeners of the shutdown channel alone: the schedulers'.
-    schedulers: i64,
-    /// Listeners of task changes alone: a worker's second connection.
-    second_listeners: i64,
+    /// Sessions that listen, on any channel.
+    listeners: i64,
+    /// Sessions that listen on both channels.
+    both_channels: i64,
     /// Session advisory locks: one per scheduler.
     locks: i64,
 }
@@ -173,11 +171,9 @@ struct Held {
 async fn held(observer: &PgPool) -> Held {
     sqlx::query_as(
         "SELECT
-           count(*) FILTER (WHERE query LIKE 'LISTEN%underway_shutdown%task_change%') AS workers,
-           count(*) FILTER (WHERE query LIKE 'LISTEN%underway_shutdown%'
-                              AND query NOT LIKE '%task_change%') AS schedulers,
-           count(*) FILTER (WHERE query LIKE 'LISTEN%task_change%'
-                              AND query NOT LIKE '%underway_shutdown%') AS second_listeners,
+           count(*) FILTER (WHERE query LIKE 'LISTEN%') AS listeners,
+           count(*) FILTER (WHERE query LIKE 'LISTEN%underway_shutdown%task_change%')
+             AS both_channels,
            (SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a USING (pid)
              WHERE l.locktype = 'advisory' AND l.granted AND a.state = 'idle'
                AND a.datname = current_database() AND a.application_name = $1) AS locks
@@ -193,7 +189,7 @@ async fn held(observer: &PgPool) -> Held {
 /// The number `docs/deployment/database.md` states.
 #[test]
 fn the_workers_pool_has_the_documented_size() {
-    assert_eq!(POOL_CONNECTIONS, 182);
+    assert_eq!(POOL_CONNECTIONS, 122);
 }
 
 #[tokio::test]
@@ -210,10 +206,10 @@ async fn idle_workers_hold_the_connections_that_idle_connections_states() {
         .await
         .expect("start workers");
 
+    assert_eq!(JOB_WORKERS as usize, workers.jobs().len());
     let expected = Held {
-        workers: i64::from(JOB_WORKERS),
-        schedulers: i64::from(SCHEDULERS),
-        second_listeners: 0,
+        listeners: 1,
+        both_channels: 1,
         locks: i64::from(SCHEDULERS),
     };
     let mut last = Held::default();
@@ -228,10 +224,7 @@ async fn idle_workers_hold_the_connections_that_idle_connections_states() {
     })
     .await;
     assert!(settled.is_ok(), "held {last:?}, expected {expected:?}");
-    assert_eq!(
-        i64::from(IDLE_CONNECTIONS),
-        last.workers + last.schedulers + last.locks
-    );
+    assert_eq!(i64::from(IDLE_CONNECTIONS), last.listeners + last.locks);
 
     workers.shutdown().await.expect("shutdown");
 }

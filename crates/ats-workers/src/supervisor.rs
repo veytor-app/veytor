@@ -20,6 +20,7 @@ use tokio::task::{JoinError, JoinHandle};
 use tokio::time::Instant;
 use underway::Job;
 use underway::job::Error;
+use underway::listener::SharedListener;
 
 use crate::WorkerError;
 
@@ -84,7 +85,7 @@ struct Shared {
 }
 
 type Task = JoinHandle<Result<(), Error>>;
-type Launch = Box<dyn FnOnce(&Shared, bool) -> Vec<Task> + Send>;
+type Launch = Box<dyn FnOnce(&Shared, &SharedListener, bool) -> Vec<Task> + Send>;
 
 /// The jobs of one process.
 pub(crate) struct Supervisor {
@@ -154,14 +155,16 @@ impl Supervisor {
         S: Clone + Send + Sync + 'static,
     {
         let job = job.clone();
-        let launch = move |shared: &Shared, scheduled: bool| {
+        let launch = move |shared: &Shared, listener: &SharedListener, scheduled: bool| {
             let worker_job = job.clone();
+            let worker_listener = listener.clone();
             let mut tasks = vec![tokio::spawn(supervise(
                 name,
                 Part::Worker,
                 shared.clone(),
                 move || {
                     let mut worker = worker_job.worker();
+                    worker.set_shared_listener(worker_listener.clone());
                     if let Some(limit) = limit {
                         worker.set_concurrency_limit(limit);
                     }
@@ -186,12 +189,15 @@ impl Supervisor {
                 },
             ))];
             if scheduled {
+                let listener = listener.clone();
                 tasks.push(tokio::spawn(supervise(
                     name,
                     Part::Scheduler,
                     shared.clone(),
                     move || {
-                        let scheduler = Arc::new(job.scheduler());
+                        let mut scheduler = job.scheduler();
+                        scheduler.set_shared_listener(listener.clone());
+                        let scheduler = Arc::new(scheduler);
                         let running = scheduler.clone();
                         (
                             async move { running.run().await.map_err(Error::from) },
@@ -206,7 +212,8 @@ impl Supervisor {
     }
 
     /// Starts a worker for every registered job, and a scheduler for every one that has a
-    /// schedule recorded in the database.
+    /// schedule recorded in the database. All of them hear their notifications through one
+    /// listener on `pool`, which listens before the first of them starts.
     pub(crate) async fn start(&mut self, pool: &PgPool) -> Result<(), WorkerError> {
         let scheduled: HashSet<String> =
             sqlx::query_scalar("SELECT task_queue_name FROM underway.task_schedule")
@@ -220,10 +227,13 @@ impl Supervisor {
             ended: self.ended.clone(),
             policy: self.policy,
         };
+        let listener = SharedListener::start(pool)
+            .await
+            .map_err(|err| WorkerError::Queue(err.into()))?;
         for (name, launch) in self.waiting.drain(..) {
             let scheduled = scheduled.contains(name);
             self.jobs.push((name, scheduled));
-            self.running.extend(launch(&shared, scheduled));
+            self.running.extend(launch(&shared, &listener, scheduled));
         }
         Ok(())
     }

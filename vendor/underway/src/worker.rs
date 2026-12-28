@@ -129,7 +129,7 @@ use std::{sync::Arc, time::Duration};
 use jiff::{Span, ToSpan};
 use serde::Deserialize;
 use sqlx::{
-    postgres::{types::PgInterval, PgListener, PgNotification},
+    postgres::{types::PgInterval, PgListener},
     Acquire, PgConnection,
 };
 use tokio::{
@@ -140,6 +140,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::instrument;
 
 use crate::{
+    listener::{SharedListener, Signal, Subscription},
     queue::{shutdown_channel, Error as QueueError, InProgressTask, Queue},
     task::{Error as TaskError, RetryCount, RetryPolicy, Task, TaskId},
 };
@@ -191,6 +192,8 @@ pub struct Worker<T: Task> {
 
     // When this token is cancelled the queue has been shutdown.
     shutdown_token: CancellationToken,
+
+    shared_listener: Option<SharedListener>,
 }
 
 impl<T: Task> Clone for Worker<T> {
@@ -200,6 +203,7 @@ impl<T: Task> Clone for Worker<T> {
             task: Arc::clone(&self.task),
             concurrency_limit: self.concurrency_limit,
             shutdown_token: self.shutdown_token.clone(),
+            shared_listener: self.shared_listener.clone(),
         }
     }
 }
@@ -257,7 +261,14 @@ impl<T: Task + Sync> Worker<T> {
             task,
             concurrency_limit: num_cpus::get(),
             shutdown_token: CancellationToken::new(),
+            shared_listener: None,
         }
+    }
+
+    /// Makes the worker hear its notifications through `listener`, instead of opening a listener
+    /// of its own.
+    pub fn set_shared_listener(&mut self, listener: SharedListener) {
+        self.shared_listener = Some(listener);
     }
 
     /// Sets the concurrency limit for this worker.
@@ -521,9 +532,16 @@ impl<T: Task + Sync> Worker<T> {
 
         // One connection listens for both shutdown and task change notifications, and
         // they are told apart by channel.
-        let mut listener = PgListener::connect_with(&self.queue.pool).await?;
-        let shutdown_chan = shutdown_channel();
-        listener.listen_all([shutdown_chan, "task_change"]).await?;
+        let mut notifications = match &self.shared_listener {
+            Some(shared) => Notifications::Shared(shared.subscribe(&self.queue.name)),
+            None => {
+                let mut listener = PgListener::connect_with(&self.queue.pool).await?;
+                listener
+                    .listen_all([shutdown_channel(), "task_change"])
+                    .await?;
+                Notifications::Own(listener)
+            }
+        };
 
         let concurrency_limit = Arc::new(Semaphore::new(self.concurrency_limit));
         let mut processing_tasks = JoinSet::new();
@@ -532,14 +550,21 @@ impl<T: Task + Sync> Worker<T> {
         loop {
             tokio::select! {
                 // Listen for shutdown and new pending tasks.
-                notification = listener.recv() => {
-                    match notification {
-                        Ok(notification) => {
+                signal = notifications.next(&self.queue.name) => {
+                    match signal {
+                        Ok(signal) => {
                             listener_backoff.reset();
-                            if notification.channel() == shutdown_chan {
-                                self.shutdown_token.cancel();
-                            } else {
-                                self.handle_task_change(notification, concurrency_limit.clone(), &mut processing_tasks).await?
+                            match signal? {
+                                Signal::Shutdown => self.shutdown_token.cancel(),
+                                Signal::Closed => {
+                                    return self.stop_on_closed_pool(&mut processing_tasks).await;
+                                }
+                                Signal::Tasks(changes) => {
+                                    // One processing task for each change, as many as may run.
+                                    for _ in 0..changes.min(self.concurrency_limit as u64) {
+                                        self.trigger_task_processing(concurrency_limit.clone(), &mut processing_tasks).await;
+                                    }
+                                }
                             }
                         }
 
@@ -622,26 +647,6 @@ impl<T: Task + Sync> Worker<T> {
                 "A processing task failed"
             );
         }
-    }
-
-    async fn handle_task_change(
-        &self,
-        task_change: PgNotification,
-        concurrency_limit: Arc<Semaphore>,
-        processing_tasks: &mut JoinSet<()>,
-    ) -> Result {
-        let payload = task_change.payload();
-        let decoded: TaskChange = serde_json::from_str(payload).map_err(|err| {
-            tracing::error!(%err, "Invalid task change payload; ignoring");
-            err
-        })?;
-
-        if decoded.queue_name == self.queue.name {
-            self.trigger_task_processing(concurrency_limit, processing_tasks)
-                .await;
-        }
-
-        Ok(())
     }
 
     #[instrument(
@@ -974,6 +979,33 @@ impl Drop for AbortOnDrop {
 struct TaskChange {
     #[serde(rename = "task_queue_name")]
     queue_name: String,
+}
+
+/// Where a worker hears its notifications.
+enum Notifications {
+    Own(PgListener),
+    Shared(Subscription),
+}
+
+impl Notifications {
+    /// The next signal for the queue `queue_name`. The outer error is the listener's, and the
+    /// inner one that of a payload nobody can read, which ends the worker as before.
+    async fn next(
+        &mut self,
+        queue_name: &str,
+    ) -> std::result::Result<std::result::Result<Signal, serde_json::Error>, sqlx::Error> {
+        let listener = match self {
+            Self::Shared(subscription) => return Ok(Ok(subscription.next().await)),
+            Self::Own(listener) => listener,
+        };
+        let notification = listener.recv().await?;
+        if notification.channel() == shutdown_channel() {
+            return Ok(Ok(Signal::Shutdown));
+        }
+        Ok(serde_json::from_str::<TaskChange>(notification.payload())
+            .map(|change| Signal::Tasks(u64::from(change.queue_name == queue_name)))
+            .inspect_err(|err| tracing::error!(%err, "Invalid task change payload; ignoring")))
+    }
 }
 
 pub(crate) fn pg_interval_to_span(

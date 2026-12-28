@@ -170,27 +170,6 @@ async fn scored(
     }
 }
 
-/// Waits until `workers` job workers listen for new tasks, on what the database reports.
-async fn listening(pool: &PgPool, workers: usize) {
-    let expected = i64::try_from(workers).expect("a count");
-    tokio::time::timeout(WAIT, async {
-        while sqlx::query_scalar::<_, i64>(
-            "SELECT count(*) FROM pg_stat_activity
-             WHERE datname = current_database() AND state = 'idle'
-               AND query LIKE 'LISTEN%underway_shutdown%task_change%'",
-        )
-        .fetch_one(pool)
-        .await
-        .expect("pg_stat_activity")
-            < expected
-        {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("the workers listen");
-}
-
 /// Waits until `tasks` explanation tasks run, on what the database reports.
 async fn running(pool: &PgPool, tasks: i64) {
     tokio::time::timeout(WAIT, async {
@@ -266,19 +245,24 @@ async fn three_applications_are_explained_at_once_and_a_fourth_waits() {
     let workers = Workers::start_with(pool.clone(), settings)
         .await
         .expect("start workers");
-    // A task enqueued before its worker listens is left to the worker's poll.
-    listening(&pool, workers.jobs().len()).await;
     let queues = workers.resumes().expect("the resume workers").queues();
     let mut connection = pool.acquire().await.expect("a connection");
-    for input in &inputs {
+    // A worker hears new tasks before it first looks at its queue, so once the first call has
+    // started, every later task reaches it without waiting for the poll.
+    for (number, input) in inputs.iter().enumerate() {
         queues
             .explain_fit(&mut connection, input)
             .await
             .expect("enqueue");
+        if number == 0 {
+            tokio::time::timeout(WAIT, calls[0].0.notified())
+                .await
+                .expect("the first call starts");
+        }
     }
     drop(connection);
 
-    for (started, _) in &calls[..EXPLANATION_CONCURRENCY] {
+    for (started, _) in &calls[1..EXPLANATION_CONCURRENCY] {
         tokio::time::timeout(WAIT, started.notified())
             .await
             .expect("a call starts while the others are held");
@@ -362,7 +346,6 @@ async fn a_second_task_of_an_application_waits_for_the_call_of_the_first() {
     let workers = Workers::start_with(pool.clone(), settings)
         .await
         .expect("start workers");
-    listening(&pool, workers.jobs().len()).await;
     let queues = workers.resumes().expect("the resume workers").queues();
     let mut connection = pool.acquire().await.expect("a connection");
     queues

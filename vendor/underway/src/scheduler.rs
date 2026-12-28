@@ -12,6 +12,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::instrument;
 
 use crate::{
+    listener::{SharedListener, Subscription},
     queue::{shutdown_channel, try_acquire_advisory_lock, Error as QueueError},
     worker::ErrorBackoff,
     Queue, Task,
@@ -75,6 +76,8 @@ pub struct Scheduler<T: Task> {
 
     // When this token is cancelled the queue has been shutdown.
     shutdown_token: CancellationToken,
+
+    shared_listener: Option<SharedListener>,
 }
 
 impl<T: Task> Scheduler<T> {
@@ -131,7 +134,14 @@ impl<T: Task> Scheduler<T> {
             queue_lock,
             task,
             shutdown_token: CancellationToken::new(),
+            shared_listener: None,
         }
+    }
+
+    /// Makes the scheduler hear of a shutdown through `listener`, instead of opening a listener
+    /// of its own.
+    pub fn set_shared_listener(&mut self, listener: SharedListener) {
+        self.shared_listener = Some(listener);
     }
 
     /// Sets the shutdown token.
@@ -299,9 +309,14 @@ impl<T: Task> Scheduler<T> {
         };
 
         // Set up a listener for shutdown notifications
-        let mut shutdown_listener = PgListener::connect_with(&self.queue.pool).await?;
-        let chan = shutdown_channel();
-        shutdown_listener.listen(chan).await?;
+        let mut shutdown = match &self.shared_listener {
+            Some(shared) => Shutdown::Shared(shared.subscribe(&self.queue.name)),
+            None => {
+                let mut listener = PgListener::connect_with(&self.queue.pool).await?;
+                listener.listen(shutdown_channel()).await?;
+                Shutdown::Own(listener)
+            }
+        };
 
         // TODO: Handle updates to schedules?
 
@@ -324,10 +339,10 @@ impl<T: Task> Scheduler<T> {
                     // The pause is part of this branch, so it delays no tick and no shutdown.
                     notify_shutdown = async {
                         tokio::time::sleep_until(listen_at).await;
-                        shutdown_listener.recv().await
+                        shutdown.notified().await
                     } => {
                         match notify_shutdown {
-                            Ok(_) => {
+                            Ok(()) => {
                                 self.shutdown_token.cancel();
                             },
                             Err(err) => {
@@ -399,6 +414,24 @@ impl<T: Task> Scheduler<T> {
         tracing::Span::current().record("task.id", task_id.as_hyphenated().to_string());
 
         Ok(())
+    }
+}
+
+/// Where a scheduler hears of a shutdown.
+enum Shutdown {
+    Own(PgListener),
+    Shared(Subscription),
+}
+
+impl Shutdown {
+    async fn notified(&mut self) -> std::result::Result<(), sqlx::Error> {
+        match self {
+            Self::Own(listener) => listener.recv().await.map(drop),
+            Self::Shared(subscription) => {
+                subscription.shutdown().await;
+                Ok(())
+            }
+        }
     }
 }
 

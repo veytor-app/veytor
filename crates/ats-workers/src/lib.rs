@@ -469,9 +469,9 @@ pub const JOB_WORKERS: u32 = 53;
 /// The jobs that also have a schedule, and so a running scheduler.
 pub const SCHEDULERS: u32 = 21;
 
-/// The connections the started jobs hold while idle: one notification listener per job's
-/// worker, and an advisory lock and a listener per scheduler.
-pub const IDLE_CONNECTIONS: u32 = JOB_WORKERS + 2 * SCHEDULERS;
+/// The connections the started jobs hold while idle: one notification listener for all the workers
+/// and schedulers of the process, and the advisory lock of each scheduler.
+pub const IDLE_CONNECTIONS: u32 = 1 + SCHEDULERS;
 
 /// The connections the fit jobs hold while all their tasks run, two for each task: the evaluation
 /// and the re-score of one application run at the evaluation concurrency, the explanation at its
