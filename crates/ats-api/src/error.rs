@@ -215,6 +215,25 @@ pub enum ApiError {
     BulkStageConflict {
         items: Vec<crate::pipeline_contract::StalePipelineApplication>,
     },
+    /// A scheduling link token that does not work, whatever the reason (interview scheduling
+    /// spec §7.5).
+    #[error("invalid scheduling link")]
+    SchedulingLinkInvalid,
+    #[error("application held")]
+    ApplicationHeld,
+    /// No interviewer a new scheduling link names can be booked.
+    #[error("calendar not connected")]
+    CalendarNotConnected {
+        interviewers: Vec<crate::scheduling_contract::SchedulingInterviewerEligibility>,
+    },
+    /// A second link for one application and stage: `validation-failed` with the link there is.
+    #[error("scheduling link exists")]
+    SchedulingLinkExists {
+        link_id: uuid::Uuid,
+        errors: Vec<FieldError>,
+    },
+    #[error("scheduling change closed")]
+    SchedulingChangeClosed,
     /// The offer's status, or its application's stage, does not allow the operation (offers
     /// spec §4).
     #[error("offer state conflict")]
@@ -305,6 +324,9 @@ pub enum ApiError {
     ImportStateConflict {
         status: ats_core::imports::model::BatchStatus,
     },
+    /// Another import of the business unit is committing.
+    #[error("import in progress")]
+    ImportInProgress { import_id: uuid::Uuid },
     /// The file content of the batch was deleted (§7.8).
     #[error("import purged")]
     ImportPurged,
@@ -463,7 +485,7 @@ impl ApiError {
             Self::MalformedRequest => &MALFORMED_REQUEST,
             Self::UnsupportedMediaType => &UNSUPPORTED_MEDIA_TYPE,
             Self::PayloadTooLarge => &PAYLOAD_TOO_LARGE,
-            Self::Validation(_) => &VALIDATION_FAILED,
+            Self::Validation(_) | Self::SchedulingLinkExists { .. } => &VALIDATION_FAILED,
             Self::AnalyticsPeriodInvalid => &ANALYTICS_PERIOD_INVALID,
             Self::Unauthenticated => &UNAUTHENTICATED,
             Self::InvalidCredentials => &INVALID_CREDENTIALS,
@@ -503,6 +525,7 @@ impl ApiError {
             }
             Self::ImportLimit => &IMPORT_LIMIT,
             Self::ImportStateConflict { .. } => &IMPORT_STATE_CONFLICT,
+            Self::ImportInProgress { .. } => &IMPORT_IN_PROGRESS,
             Self::ImportPurged => &IMPORT_PURGED,
             Self::PortalSessionChanged => &PORTAL_SESSION_CHANGED,
             Self::ErasureScheduled => &ERASURE_SCHEDULED,
@@ -518,6 +541,10 @@ impl ApiError {
             | Self::JobTransitionConflict { .. }
             | Self::OpeningStateConflict { .. } => &JOB_STATE_CONFLICT,
             Self::SelfApprovalNotAllowed | Self::OfferSelfApproval => &SELF_APPROVAL_NOT_ALLOWED,
+            Self::SchedulingLinkInvalid => &INVALID_SCHEDULING_LINK,
+            Self::ApplicationHeld => &APPLICATION_HELD,
+            Self::CalendarNotConnected { .. } => &CALENDAR_NOT_CONNECTED,
+            Self::SchedulingChangeClosed => &SCHEDULING_CHANGE_CLOSED,
             Self::OfferStateConflict { .. } => &OFFER_STATE_CONFLICT,
             Self::OfferExists { .. } => &OFFER_EXISTS,
             Self::OfferLive { .. } | Self::BulkOfferLive { .. } => &OFFER_LIVE,
@@ -826,6 +853,14 @@ kinds! {
         "This feature is available in the Enterprise Edition only.";
     INVALID_TOKEN: "invalid-token", BAD_REQUEST, "Invalid Token",
         "The link is not valid. It may have expired, been used, or been replaced by a newer one.";
+    INVALID_SCHEDULING_LINK: "invalid-token", UNAUTHORIZED, "Invalid Token",
+        "The link is not valid. It may have expired, been used, or been replaced by a newer one.";
+    APPLICATION_HELD: "application-held", CONFLICT, "Application Held",
+        "The application is not confirmed yet, so nothing is sent to it.";
+    CALENDAR_NOT_CONNECTED: "calendar-not-connected", CONFLICT, "Calendar Not Connected",
+        "No interviewer of this link can be booked. Each one needs a connected calendar and working hours.";
+    SCHEDULING_CHANGE_CLOSED: "scheduling-change-closed", CONFLICT, "Scheduling Change Closed",
+        "The link or its interview can no longer change.";
     CONFLICT: "conflict", CONFLICT, "Conflict",
         "The request conflicts with the current state of the resource.";
     USER_ACCESS_CHANGED: "user-access-changed", CONFLICT, "User Access Changed",
@@ -852,6 +887,8 @@ kinds! {
         "This business unit already has 10 unfinished imports. Finish or cancel one of them.";
     IMPORT_STATE_CONFLICT: "import-state-conflict", CONFLICT, "Import State Conflict",
         "The import is in a status that does not allow this.";
+    IMPORT_IN_PROGRESS: "import-in-progress", CONFLICT, "Import In Progress",
+        "Another import of this business unit is running. Wait for it to end or stop it.";
     IMPORT_PURGED: "import-purged", GONE, "Import Purged",
         "The file content of this import was deleted.";
     CANDIDATE_ANONYMIZED: "candidate-anonymized", GONE, "Candidate Anonymized",
@@ -1022,7 +1059,8 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
         errors: match error {
             ApiError::Validation(errors)
             | ApiError::JobNotReady(errors)
-            | ApiError::OfferNotReady(errors) => Some(errors),
+            | ApiError::OfferNotReady(errors)
+            | ApiError::SchedulingLinkExists { errors, .. } => Some(errors),
             _ => None,
         },
         conflicts: match error {
@@ -1033,8 +1071,10 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
             ApiError::NotReady { checks } => Some(checks),
             _ => None,
         },
-        // No served operation answers `import-in-progress` yet.
-        import_id: None,
+        import_id: match error {
+            ApiError::ImportInProgress { import_id } => Some(*import_id),
+            _ => None,
+        },
     };
     match error {
         ApiError::ApplicationExists { application_id } => {
@@ -1098,6 +1138,18 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
                 problem: body,
                 channels: None,
                 session_id: Some(*session_id),
+            })
+        }
+        ApiError::CalendarNotConnected { interviewers } => {
+            serde_json::to_vec(&crate::scheduling_contract::SchedulingLinkCreateConflict {
+                problem: body,
+                interviewers: Some(interviewers),
+            })
+        }
+        ApiError::SchedulingLinkExists { link_id, .. } => {
+            serde_json::to_vec(&crate::scheduling_contract::SchedulingLinkCreateRefusal {
+                problem: body,
+                existing_link_id: Some(*link_id),
             })
         }
         _ => serde_json::to_vec(&body),

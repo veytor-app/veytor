@@ -382,6 +382,7 @@ fn requirement(
             Some(json!({})),
         ),
         ("get", "/v1/offers/current") => (Nothing, "GET", "/v1/offers/current", None),
+        ("get", "/v1/scheduling/current") => (Nothing, "GET", "/v1/scheduling/current", None),
         ("get", "/v1/screening/current") => (Nothing, "GET", "/v1/screening/current", None),
         ("post", "/v1/offers/current/accept") => (
             Nothing,
@@ -1239,6 +1240,12 @@ fn requirement(
             "/v1/business-units/{u}/imports/00000000-0000-0000-0000-000000000000/mapping",
             Some(json!({ "expected_mapping_revision": 0, "mapping": { "fields": {} } })),
         ),
+        ("post", "/v1/business-units/{business_unit_id}/imports/{import_id}/commit") => (
+            Unit(UnitPermission::ImportsManage),
+            "POST",
+            "/v1/business-units/{u}/imports/00000000-0000-0000-0000-000000000000/commit",
+            Some(json!({ "expected_preview_revision": 0, "confirmation_version": 1 })),
+        ),
         ("post", "/v1/business-units/{business_unit_id}/imports/{import_id}/cancel") => (
             Unit(UnitPermission::ImportsManage),
             "POST",
@@ -1460,6 +1467,53 @@ fn requirement(
             Unit(UnitPermission::SchedulingManage),
             "POST",
             "/v1/business-units/{u}/interviewer-pools/00000000-0000-4000-8000-000000000000/archive",
+            None,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/scheduling-links",
+        ) => (
+            Unit(UnitPermission::SchedulingRead),
+            "GET",
+            "/v1/business-units/{u}/applications/{pa}/scheduling-links",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/scheduling-links",
+        ) => (
+            Unit(UnitPermission::SchedulingManage),
+            "POST",
+            "/v1/business-units/{u}/applications/{pa}/scheduling-links",
+            Some(
+                json!({ "interviewer_user_id": "00000000-0000-4000-8000-000000000000", "title": "Talk", "duration_minutes": 30 }),
+            ),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/resend") => (
+            Unit(UnitPermission::SchedulingManage),
+            "POST",
+            "/v1/business-units/{u}/scheduling-links/00000000-0000-4000-8000-000000000000/resend",
+            Some(json!({})),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/share") => (
+            Unit(UnitPermission::SchedulingManage),
+            "POST",
+            "/v1/business-units/{u}/scheduling-links/00000000-0000-4000-8000-000000000000/share",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/cancel") => (
+            Unit(UnitPermission::SchedulingManage),
+            "POST",
+            "/v1/business-units/{u}/scheduling-links/00000000-0000-4000-8000-000000000000/cancel",
+            None,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/interviews",
+        ) => (
+            Unit(UnitPermission::SchedulingRead),
+            "GET",
+            "/v1/business-units/{u}/applications/{pa}/interviews",
             None,
         ),
         // Every signed-in user has their own proposals; a confirmation then checks the
@@ -2147,7 +2201,8 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                             )
                             | (
                                 "POST",
-                                "/v1/business-units/{business_unit_id}/imports/{import_id}/cancel",
+                                "/v1/business-units/{business_unit_id}/imports/{import_id}/commit"
+                                | "/v1/business-units/{business_unit_id}/imports/{import_id}/cancel",
                             ) => 404,
                             // The matrix sends no message.
                             ("POST", "/v1/business-units/{business_unit_id}/inbound-email") => 422,
@@ -2163,6 +2218,14 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                                 _,
                                 "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}"
                                 | "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/archive",
+                            ) => 404,
+                            // The matrix names no stored interviewer and no stored link.
+                            (
+                                "POST",
+                                "/v1/business-units/{business_unit_id}/applications/{application_id}/scheduling-links"
+                                | "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/resend"
+                                | "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/share"
+                                | "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/cancel",
                             ) => 404,
                             // A job of an archived unit takes no applications, so it gets no link.
                             (

@@ -58,7 +58,13 @@ export function JobsPage({ status, onStatusChange }: JobsPageProps) {
       />
       {/* One list per unit: switching units never shows the previous unit's jobs. */}
       {unit ? (
-        <JobsList key={unit.id} businessUnitId={unit.id} status={status} onStatusChange={onStatusChange} />
+        <JobsList
+          key={unit.id}
+          businessUnitId={unit.id}
+          canManage={canManage}
+          status={status}
+          onStatusChange={onStatusChange}
+        />
       ) : null}
       {unit && canManage ? (
         <CreateJobDialog businessUnitId={unit.id} open={creating} onOpenChange={setCreating} />
@@ -67,7 +73,12 @@ export function JobsPage({ status, onStatusChange }: JobsPageProps) {
   );
 }
 
-function JobsList({ businessUnitId, status, onStatusChange }: JobsPageProps & { businessUnitId: string }) {
+function JobsList({
+  businessUnitId,
+  canManage,
+  status,
+  onStatusChange,
+}: JobsPageProps & { businessUnitId: string; canManage: boolean }) {
   const { t } = useTranslation();
   const jobs = useQuery(jobsQueryOptions(businessUnitId, status));
 
@@ -92,7 +103,11 @@ function JobsList({ businessUnitId, status, onStatusChange }: JobsPageProps & { 
             description={t("jobs.emptyFiltered.description")}
           />
         ) : (
-          <EmptyState icon={Briefcase} title={t("jobs.empty.title")} description={t("jobs.empty.description")} />
+          <EmptyState
+            icon={Briefcase}
+            title={t("jobs.empty.title")}
+            description={t(canManage ? "jobs.empty.descriptionManage" : "jobs.empty.description")}
+          />
         )
       ) : null}
       {jobs.data && jobs.data.items.length > 0 ? (

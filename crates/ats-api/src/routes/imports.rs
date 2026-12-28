@@ -12,6 +12,7 @@ use ats_core::country_packs::NoticeLocale;
 use ats_core::fast_apply::upload::{Limits, Permit, UPLOAD_WAIT, UploadError};
 use ats_core::ids::{ImportBatchId, UserId};
 use ats_core::imports::Target;
+use ats_core::imports::commit::{self, Confirmation, Requested};
 use ats_core::imports::error_csv::ErrorCsv;
 use ats_core::imports::intake::{self, Created, MAX_FILE_BYTES, MAX_OPEN_BATCHES, NewImport};
 use ats_core::imports::jobs::{self, ImportJob};
@@ -22,8 +23,10 @@ use ats_core::imports::reader::{Dialect, Format, MAX_VALUE_CHARS, ReadError};
 use ats_core::imports::{
     self, MAX_VALUES, MappingContext, MappingIssue, check_mapping, load_unit_rules,
 };
+use ats_core::privacy::audit::TraceId;
 use ats_core::repo::imports as store;
 use ats_core::storage::{ObjectKey, ObjectStore, StorageError};
+use axum::Extension;
 use axum::Json;
 use axum::extract::multipart::{MultipartError, MultipartRejection};
 use axum::extract::rejection::QueryRejection;
@@ -42,10 +45,12 @@ use crate::app::AppState;
 use crate::auth::BusinessUnitScope;
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::import_contract::{
-    ImportBatch, ImportBatchPage, ImportColumnValue, ImportColumnValues, ImportMapping, ImportRow,
-    ImportRowAction, ImportRowPage, ImportRowValues, ImportUpload, ImportValueMappings,
-    PutImportMapping,
+    CommitImport, ImportBatch, ImportBatchPage, ImportColumnValue, ImportColumnValues,
+    ImportMapping, ImportRow, ImportRowAction, ImportRowPage, ImportRowValues, ImportUpload,
+    ImportValueMappings, PutImportMapping,
 };
+use crate::request_id::RequestId;
+use crate::routes::auth::trace_id;
 use crate::routes::candidates::pii_field;
 use crate::routes::masking::PersonMasker;
 
@@ -800,6 +805,94 @@ pub async fn put_import_mapping(
         jobs::enqueue_inspect(&mut tx, job).await?;
     } else {
         jobs::enqueue_dry_run(&mut tx, job).await?;
+    }
+    let batch = found(&mut tx, &scope, id).await?;
+    tx.commit().await.map_err(ApiError::commit_failed)?;
+    Ok((StatusCode::ACCEPTED, Json(answer(batch)?)))
+}
+
+/// Confirm the preview and import its rows.
+#[utoipa::path(
+    post, path = "/v1/business-units/{business_unit_id}/imports/{import_id}/commit", tag = "imports",
+    operation_id = "commitImport",
+    params(
+        ("business_unit_id" = String, Path, description = "The business unit."),
+        ("import_id" = String, Path, description = "The import."),
+    ),
+    request_body = CommitImport,
+    responses(
+        (status = 202, headers(("Cache-Control" = String, description = "private, no-store")), description = "The batch, in `committing`.", body = ImportBatch),
+        (status = 401, headers(("Cache-Control" = String, description = "private, no-store")), description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, headers(("Cache-Control" = String, description = "private, no-store")), description = "Forbidden: it also needs `candidates.manage` and `applications.manage`; or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, headers(("Cache-Control" = String, description = "private, no-store")), description = "Not Found.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, headers(("Cache-Control" = String, description = "private, no-store")), description = "`import-state-conflict`, or `import-in-progress` naming the batch of the unit that is committing.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, headers(("Cache-Control" = String, description = "private, no-store")), description = "Validation Failed: `import.confirmation_required` or `import.nothing_to_commit`.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 500, headers(("Cache-Control" = String, description = "private, no-store")), description = "Internal Error: the server could not complete the request.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn commit_import(
+    State(state): State<AppState>,
+    request_id: Option<Extension<RequestId>>,
+    scope: BusinessUnitScope,
+    Path((_, raw)): Path<(String, String)>,
+    ApiJson(request): ApiJson<CommitImport>,
+) -> Result<impl IntoResponse, ApiError> {
+    let by = importer(&scope)?;
+    let unit = scope.business_unit.id;
+    for permission in [
+        UnitPermission::CandidatesManage,
+        UnitPermission::ApplicationsManage,
+    ] {
+        scope.ctx.require_in(unit, permission)?;
+    }
+    let id = batch_id(&raw)?;
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    let confirmation = Confirmation {
+        batch: id,
+        expected_preview_revision: request.expected_preview_revision,
+        confirmation_version: request.confirmation_version,
+        by,
+        trace_id: TraceId::parse(trace_id(&request_id)),
+        at: state.clock.now(),
+    };
+    let refused = |code, message| {
+        ApiError::Validation(vec![FieldError::with_code(
+            "/confirmation_version",
+            code,
+            message,
+        )])
+    };
+    match commit::request(&mut tx, unit, confirmation).await? {
+        Requested::Started => {}
+        Requested::ConfirmationRequired => {
+            return Err(refused(
+                "import.confirmation_required",
+                "Confirm the current text before the import.",
+            ));
+        }
+        Requested::NothingToCommit => {
+            return Err(refused(
+                "import.nothing_to_commit",
+                "This preview creates and merges nothing.",
+            ));
+        }
+        Requested::NotFound => return Err(ApiError::NotFound),
+        Requested::Stale(status) => return Err(ApiError::ImportStateConflict { status }),
+        Requested::InProgress => {
+            drop(tx);
+            let mut tx = scope.ctx.tenant_tx().await?;
+            let running = store::committing(&mut tx, unit).await?;
+            tx.commit().await?;
+            return Err(match running {
+                Some(running) => ApiError::ImportInProgress {
+                    import_id: running.as_uuid(),
+                },
+                // It ended between the two reads: the caller may confirm again.
+                None => ApiError::ImportStateConflict {
+                    status: BatchStatus::Previewed,
+                },
+            });
+        }
     }
     let batch = found(&mut tx, &scope, id).await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;

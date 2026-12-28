@@ -213,6 +213,46 @@ WHERE /*tenant*/organization_id = $1 AND id = $2";
     Ok(unit.map(BusinessUnitId::from_uuid))
 }
 
+/// Locks a candidate that a row of a commit names, `FOR UPDATE` when the row writes it and
+/// `FOR KEY SHARE` when it only names it: an erasure waits for both. `false` for a candidate
+/// that is erased or gone (ADR 0024 A1).
+pub(crate) async fn lock_named_candidate(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    for_update: bool,
+) -> Result<bool, DbError> {
+    const UPDATE: &str = "SELECT anonymized_at IS NULL FROM candidates
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 FOR UPDATE";
+    const SHARE: &str = "SELECT anonymized_at IS NULL FROM candidates
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 FOR KEY SHARE";
+    let organization = tx.organization_id().as_uuid();
+    let live: Option<bool> =
+        sqlx::query_scalar(&tenant_sql(if for_update { UPDATE } else { SHARE }))
+            .bind(organization)
+            .bind(unit.as_uuid())
+            .bind(candidate.as_uuid())
+            .fetch_optional(tx.conn())
+            .await?;
+    Ok(live == Some(true))
+}
+
+/// The batch of the unit that is committing: at most one (§7.6).
+pub async fn committing(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+) -> Result<Option<ImportBatchId>, DbError> {
+    const COMMITTING: &str = "SELECT id FROM import_batches
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND status = 'committing'";
+    let organization = tx.organization_id().as_uuid();
+    let id: Option<Uuid> = sqlx::query_scalar(&tenant_sql(COMMITTING))
+        .bind(organization)
+        .bind(unit.as_uuid())
+        .fetch_optional(tx.conn())
+        .await?;
+    Ok(id.map(ImportBatchId::from_uuid))
+}
+
 /// Makes a second upload of the unit wait, so that two of them count the open batches one after
 /// the other. Held until the transaction ends.
 pub async fn lock_uploads(tx: &mut TenantTx, unit: BusinessUnitId) -> Result<(), DbError> {
@@ -808,13 +848,15 @@ pub async fn record_outcome(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     id: ImportBatchId,
-    row: ImportRowId,
+    row: &Row,
     outcome: &RowOutcome,
 ) -> Result<bool, DbError> {
+    // The claim names the whole unique key of the row. A batch without statistics is otherwise
+    // planned on the key's prefix, and every claim then reads every row of the batch.
     const CLAIM: &str = "UPDATE import_rows
 SET committed_action = $5, committed_errors = $6, committed_warnings = $7, candidate_id = $8,
     application_id = $9, applications_added = $10, keys_added = $11
-WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND batch_id = $3 AND id = $4
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND batch_id = $3 AND line = $4
     AND committed_action IS NULL";
     const COUNT: &str = "UPDATE import_batches SET processed_rows = processed_rows + 1
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
@@ -823,7 +865,7 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
         .bind(organization)
         .bind(unit.as_uuid())
         .bind(id.as_uuid())
-        .bind(row.as_uuid())
+        .bind(i64::try_from(row.line).unwrap_or(i64::MAX))
         .bind(outcome.action.as_str())
         .bind(Json(&outcome.errors))
         .bind(Json(&outcome.warnings))

@@ -390,6 +390,26 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "post",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/scheduling-links",
+        "Needs a connected calendar and working hours the pass's interviewer does not hold: the operations pass covers foreign IDs, scheduling_links.rs its writes.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/resend",
+        "Needs a connected calendar and working hours the pass's interviewer does not hold: the operations pass covers foreign IDs, scheduling_links.rs its writes.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/share",
+        "Needs a connected calendar and working hours the pass's interviewer does not hold: the operations pass covers foreign IDs, scheduling_links.rs its writes.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/cancel",
+        "Needs a connected calendar and working hours the pass's interviewer does not hold: the operations pass covers foreign IDs, scheduling_links.rs its writes.",
+    ),
+    (
+        "post",
         "/v1/offers/current/accept",
         "Public, scoped by the offer link alone: the offers tests cover its tenant rows.",
     ),
@@ -552,6 +572,11 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
         "post",
         "/v1/business-units/{business_unit_id}/imports/{import_id}/cancel",
         "Needs an uploaded file: the operations pass covers real foreign batches, the imports tests its write.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/imports/{import_id}/commit",
+        "Needs a previewed import: tests/import_commit.rs covers another organization and unit.",
     ),
 ];
 

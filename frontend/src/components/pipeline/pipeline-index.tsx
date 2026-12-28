@@ -1,13 +1,17 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
+import { KanbanSquare } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { JobStatusBadge } from "@/components/jobs/job-status-badge";
 import { USER_CONTENT } from "@/components/jobs/user-content";
+import { EmptyState } from "@/components/shell/empty-state";
 import { PageHeader } from "@/components/shell/page-header";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
+import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { hasUnitPermission, useMe } from "@/lib/access";
 import { useActiveBusinessUnit } from "@/lib/active-business-unit";
 import { jobsQueryOptions } from "@/lib/jobs/api";
 import { type Board, boardQuery } from "@/lib/pipeline/api";
@@ -21,6 +25,7 @@ export function PipelineIndex() {
 
 function UnitPipelineIndex({ unit }: { unit: string }) {
   const { t, i18n } = useTranslation();
+  const me = useMe();
   const jobs = useQuery(jobsQueryOptions(unit, undefined));
   const available =
     jobs.data?.items.filter(({ status }) => status === "open" || status === "closed" || status === "filled") ?? [];
@@ -45,9 +50,20 @@ function UnitPipelineIndex({ unit }: { unit: string }) {
       )}
       {jobs.isSuccess &&
         (available.length === 0 ? (
-          <p data-testid="pipeline-no-jobs" className="text-muted-foreground">
-            {t("pipeline.noJobs")}
-          </p>
+          <EmptyState
+            icon={KanbanSquare}
+            title={t("pipeline.noJobsTitle")}
+            description={<span data-testid="pipeline-no-jobs">{t("pipeline.noJobs")}</span>}
+            action={
+              hasUnitPermission(me, unit, "jobs.manage") && (
+                <Button variant="outline" asChild>
+                  <Link to="/jobs" data-testid="pipeline-no-jobs-action">
+                    {t("pipeline.noJobsAction")}
+                  </Link>
+                </Button>
+              )
+            }
+          />
         ) : (
           <div className="bg-card shadow-card rounded-xl border">
             <Table>

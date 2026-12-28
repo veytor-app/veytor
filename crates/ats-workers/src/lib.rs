@@ -10,10 +10,12 @@
 
 pub mod extraction;
 pub mod fast_apply_jobs;
+mod import_commit_job;
 pub mod import_jobs;
 pub mod offers;
 pub mod queue_upkeep;
 pub mod resume_jobs;
+pub mod scheduling;
 pub mod screening;
 pub mod stage_entry;
 mod supervisor;
@@ -26,6 +28,7 @@ use std::sync::Arc;
 use ats_core::ai::{Clock, PgUsageStore, SystemClock};
 use ats_core::candidates::identity::{DigestKeys, KeyError};
 use ats_core::fast_apply::delivery::ConfirmationMail;
+use ats_core::imports::commit::CommitSettings;
 use ats_core::imports::jobs::DryRun;
 use ats_core::portal::email_intents::{self, Confirmations};
 use ats_core::privacy::erasure::Erasure;
@@ -397,6 +400,8 @@ pub struct WorkerSettings {
     /// Sends the queued emails of offers. `None` without an email provider and a public origin:
     /// then they stay queued.
     pub offer_mail: Option<ats_core::offers::delivery::Settings>,
+    /// Sends scheduling invitations. `None` as `offer_mail`: their tasks stay queued.
+    pub invitation_mail: Option<ats_core::scheduling::booking::delivery::Settings>,
     pub webhooks: Option<webhooks::WebhookWorkerSettings>,
     /// The resume parse and purge jobs. `None` without an LLM gateway: their tasks stay queued.
     pub resumes: Option<resume_jobs::ResumeSettings>,
@@ -431,6 +436,7 @@ impl WorkerSettings {
             screening: None,
             confirmation_mail: None,
             offer_mail: None,
+            invitation_mail: None,
             webhooks: None,
             resumes: None,
             talent: talent_jobs::TalentSettings::default(),
@@ -441,11 +447,14 @@ impl WorkerSettings {
     }
 }
 
+/// How long a row of an import waits for a lock before its run is retried.
+const IMPORT_LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
-pub const JOB_WORKERS: u32 = 47;
+pub const JOB_WORKERS: u32 = 50;
 
 /// The jobs that also have a schedule, and so a running scheduler.
-pub const SCHEDULERS: u32 = 20;
+pub const SCHEDULERS: u32 = 21;
 
 /// The connections the started jobs hold while idle: one notification listener per job's
 /// worker, and an advisory lock and a listener per scheduler.
@@ -660,6 +669,27 @@ impl Workers {
             Some(dispatcher) => Some(privacy_jobs::deliver_notice_job(dispatcher).await?),
             None => None,
         };
+        let commit_settings = CommitSettings {
+            keys: settings.digest_keys.clone(),
+            clock: settings.clock.clone(),
+            lock_timeout: IMPORT_LOCK_TIMEOUT,
+            public_origin: dispatcher
+                .as_ref()
+                .map(|dispatcher| dispatcher.public_origin.clone())
+                .or_else(|| {
+                    settings
+                        .phone_notices
+                        .as_ref()
+                        .map(|lane| lane.origin.clone())
+                }),
+            email: dispatcher
+                .as_ref()
+                .map(|dispatcher| dispatcher.sender.clone()),
+            deliver_notice: deliver_notice.clone(),
+            phone: settings.phone_notices.clone(),
+            resumes: Arc::new(resume_jobs::ResumeQueues::build(pool.clone()).await?),
+        };
+        import_commit_job::add(&mut supervisor, pool.clone(), commit_settings).await?;
         let sweep_organization = privacy_jobs::sweep_organization_job(
             Erasure::new(pool.clone(), settings.digest_keys.clone()),
             settings.clock.clone(),
@@ -789,6 +819,19 @@ impl Workers {
             )
             .await?;
             offers::add(&mut supervisor, pool.clone(), mail).await?;
+        }
+        scheduling::add_sweep(
+            &mut supervisor,
+            pool.clone(),
+            settings.invitation_mail.is_some(),
+            settings
+                .invitation_mail
+                .as_ref()
+                .map_or(scheduling::SWEEP_LOCK_TIMEOUT, |mail| mail.lock_timeout),
+        )
+        .await?;
+        if let Some(mail) = settings.invitation_mail {
+            scheduling::add_invitation(&mut supervisor, pool.clone(), mail).await?;
         }
         let webhook_queue = webhooks::DispatchQueue::build(pool.clone()).await?;
         if let Some(webhooks) = settings.webhooks {

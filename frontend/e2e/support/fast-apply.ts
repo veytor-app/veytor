@@ -140,7 +140,7 @@ export function fastApplyFixture({
       : [
           {
             id: ids.submission,
-            reference: "0123-ABCD",
+            reference: "0123ABCD",
             job: { id: ids.job, title },
             created_at: at,
             document: { file_name: "resume.pdf", content_kind: "pdf" },

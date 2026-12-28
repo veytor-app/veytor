@@ -12,6 +12,7 @@ use ats_core::auth::{OrgRole, SessionSettings};
 use ats_core::db::DbError;
 use ats_core::ids::{OrganizationId, UserId};
 use ats_core::privacy::audit::{Actor, CalendarDisconnectedBy};
+use ats_core::repo;
 use ats_core::scheduling::calendar::OAuthClient;
 use ats_core::scheduling::calendar::adapters::{google, microsoft};
 use ats_core::scheduling::calendar::{CalendarError, Interval, ReconnectReason};
@@ -19,7 +20,7 @@ use ats_core::scheduling::connections::{self, CalendarProviders, ConnectError, C
 use ats_core::scheduling::lock::lock_interviewers;
 use ats_core::secrets::{SecretContext, SecretKeys};
 use ats_core::tenancy::{TenantScope, TenantTx};
-use ats_core::testing::insert_user;
+use ats_core::testing::{backend_pid, insert_user, until_waiters_on};
 use axum::Router;
 use axum::body::Body;
 use axum::http::Request;
@@ -41,6 +42,17 @@ fn router_with(
     secrets: Option<Arc<SecretKeys>>,
     providers: &[&str],
 ) -> Router {
+    let wait = std::time::Duration::from_millis(300);
+    router_waiting(app, mock, secrets, providers, wait)
+}
+
+fn router_waiting(
+    app: &AuthApp,
+    mock: &CalendarMock,
+    secrets: Option<Arc<SecretKeys>>,
+    providers: &[&str],
+    lock_timeout: std::time::Duration,
+) -> Router {
     mock.set_time(common::start_time());
     let lookup = lookup(mock);
     let mut state = AppState::new(app.pool.clone(), ats_core::testing::digest_keys())
@@ -61,7 +73,7 @@ fn router_with(
         state = state.with_calendar_provider(Arc::new(client));
     }
     state.secrets = secrets;
-    state.lock_timeout = std::time::Duration::from_millis(300);
+    state.lock_timeout = lock_timeout;
     ats_api::app::router(state, LayerConfig::default())
 }
 
@@ -1054,4 +1066,287 @@ async fn a_late_refusal_never_marks_the_token_that_another_call_rotated() {
         .expect("record");
 
     assert_eq!(connection(&f.router, &f.session).await["status"], "active");
+}
+
+// Removing another user's connection follows the rules of a user change (spec §6.2, §7.3), and a
+// deactivation removes the connection.
+
+#[derive(Debug, Clone, Copy)]
+enum As {
+    Owner,
+    Admin,
+    Key,
+}
+
+impl Fixture {
+    async fn user(&self, email: &str, role: OrgRole) -> (UserId, String) {
+        let user = insert_user(&self.app.pool, self.organization, email, role, None).await;
+        let session = session_for(&self.app.pool, self.organization, user).await;
+        (user, session)
+    }
+
+    async fn admin_key(&self) -> String {
+        let created = call(
+            &self.router,
+            "POST",
+            "/v1/api-keys",
+            &self.session,
+            Some(json!({ "name": "sync", "grant": { "role": "admin" } })),
+        )
+        .await;
+        assert_eq!(created.status, StatusCode::CREATED, "{}", created.text);
+        created.json()["key"].as_str().expect("a key").to_owned()
+    }
+
+    async fn stored_connection(&self, user: UserId) {
+        system_execute(
+            &self.app,
+            &format!(
+                "INSERT INTO calendar_connections (id, organization_id, user_id, provider,
+                     provider_account_id, refresh_token, granted_scopes, status, revision,
+                     token_version, created_at, updated_at)
+                 VALUES (gen_random_uuid(), '{}', '{user}', 'google', '{user}', '\\x01', '{{}}',
+                     'active', 1, 1, now(), now())",
+                self.organization
+            ),
+        )
+        .await;
+    }
+
+    async fn has_connection(&self, user: UserId) -> bool {
+        !system_rows(
+            &self.app,
+            &format!("SELECT id::text FROM calendar_connections WHERE user_id = '{user}'"),
+        )
+        .await
+        .is_empty()
+    }
+}
+
+async fn with_key(router: &Router, key: &str, method: &str, uri: &str) -> common::TestResponse {
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("authorization", format!("Bearer {key}"))
+        .body(Body::empty())
+        .expect("a request");
+    send(router, request).await
+}
+
+fn removal_of(user: UserId) -> String {
+    format!("/v1/users/{user}/calendar-connection")
+}
+
+fn deactivation_of(user: UserId) -> String {
+    format!("/v1/users/{user}/deactivate")
+}
+
+#[tokio::test]
+async fn removing_a_connection_needs_the_rights_over_the_target() {
+    let f = fixture().await;
+    let key = f.admin_key().await;
+    let (_, admin) = f.user("admin@acme.test", OrgRole::Admin).await;
+    let cases = [
+        (As::Admin, OrgRole::Owner, StatusCode::FORBIDDEN),
+        (As::Key, OrgRole::Owner, StatusCode::FORBIDDEN),
+        (As::Key, OrgRole::Admin, StatusCode::FORBIDDEN),
+        (As::Key, OrgRole::Member, StatusCode::NO_CONTENT),
+        (As::Owner, OrgRole::Owner, StatusCode::NO_CONTENT),
+        (As::Admin, OrgRole::Admin, StatusCode::NO_CONTENT),
+        (As::Admin, OrgRole::Member, StatusCode::NO_CONTENT),
+    ];
+    for (n, (caller, role, expected)) in cases.into_iter().enumerate() {
+        let (target, _) = f.user(&format!("target{n}@acme.test"), role).await;
+        f.stored_connection(target).await;
+        let uri = removal_of(target);
+        let response = match caller {
+            As::Owner => call(&f.router, "DELETE", &uri, &f.session, None).await,
+            As::Admin => call(&f.router, "DELETE", &uri, &admin, None).await,
+            As::Key => with_key(&f.router, &key, "DELETE", &uri).await,
+        };
+        let case = format!("{caller:?} on {role:?}: {}", response.text);
+        assert_eq!(response.status, expected, "{case}");
+        assert_eq!(
+            f.has_connection(target).await,
+            expected == StatusCode::FORBIDDEN,
+            "{case}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_member_promoted_to_owner_before_the_lock_keeps_the_connection() {
+    let f = fixture().await;
+    let (_, admin) = f.user("admin@acme.test", OrgRole::Admin).await;
+    let (target, _) = f.user("member@acme.test", OrgRole::Member).await;
+    f.stored_connection(target).await;
+    let caller = Caller::new(&f).await;
+    let mut holder = TenantTx::begin(&f.app.pool, &caller.scope)
+        .await
+        .expect("begin");
+    repo::organizations::lock(&mut holder).await.expect("lock");
+    let pid = backend_pid(&mut holder).await;
+
+    let router = patient_router(&f);
+    let uri = removal_of(target);
+    let meanwhile = async {
+        until_waiters_on(&f.app.pool, pid, 1).await;
+        system_execute(
+            &f.app,
+            &format!("UPDATE users SET org_role = 'owner' WHERE id = '{target}'"),
+        )
+        .await;
+        holder.commit().await.expect("commit");
+    };
+    let (response, ()) = tokio::join!(call(&router, "DELETE", &uri, &admin, None), meanwhile);
+
+    assert_eq!(response.status, StatusCode::FORBIDDEN, "{}", response.text);
+    assert!(f.has_connection(target).await);
+}
+
+/// The fixture's router with a lock wait long enough to be held on purpose.
+fn patient_router(f: &Fixture) -> Router {
+    router_waiting(
+        &f.app,
+        &f.mock,
+        Some(test_secret_keys()),
+        &["google"],
+        std::time::Duration::from_secs(60),
+    )
+}
+
+async fn pending_requests(f: &Fixture) -> usize {
+    stored_requests(&f.app).await.len()
+}
+
+/// A member with a connection that needs a reconnect, and a reconnect not yet completed.
+async fn member_reconnecting(f: &Fixture) -> UserId {
+    let (member, session) = f.user("member@acme.test", OrgRole::Member).await;
+    assert_eq!(connect(&f.router, &session, "google").await, "connected");
+    f.needs_reconnect().await;
+    begin(&f.router, &session, "google").await;
+    member
+}
+
+#[tokio::test]
+async fn a_deactivation_removes_the_connection_and_revokes_its_token() {
+    for provider_fails in [false, true] {
+        let logs = common::CapturedLogs::default();
+        let _guard = logs.install();
+        let f = fixture().await;
+        let member = member_reconnecting(&f).await;
+        assert_eq!(pending_requests(&f).await, 2);
+        if provider_fails {
+            f.mock.fail_next_revocation(503);
+        }
+
+        let done = call(
+            &f.router,
+            "POST",
+            &deactivation_of(member),
+            &f.session,
+            None,
+        )
+        .await;
+
+        assert_eq!(done.status, StatusCode::OK, "{}", done.text);
+        assert_eq!(done.json()["status"], "deactivated");
+        assert_eq!(connections_stored(&f.app).await, 0);
+        // The used request of the first connect goes too: no request of this user stays.
+        assert_eq!(pending_requests(&f).await, 0);
+        assert_eq!(
+            calendar_audit(&f.app)
+                .await
+                .iter()
+                .filter(|row| *row == "scheduling.calendar_disconnected admin")
+                .count(),
+            1
+        );
+        assert_eq!(f.mock.revocations(), 1);
+        assert_eq!(
+            logs.contents().contains("a calendar token was not revoked"),
+            provider_fails
+        );
+
+        let back = format!("/v1/users/{member}/reactivate");
+        let back = call(&f.router, "POST", &back, &f.session, None).await;
+        assert_eq!(back.status, StatusCode::OK, "{}", back.text);
+        assert_eq!(connections_stored(&f.app).await, 0);
+    }
+}
+
+#[tokio::test]
+async fn a_refused_deactivation_removes_nothing() {
+    let f = fixture().await;
+    let key = f.admin_key().await;
+    let (_, admin) = f.user("admin@acme.test", OrgRole::Admin).await;
+    f.stored_connection(f.owner).await;
+    let uri = deactivation_of(f.owner);
+
+    // The caller's own account, then an admin and a key on an owner, then the last active owner.
+    let own = call(&f.router, "POST", &uri, &f.session, None).await;
+    assert_eq!(own.status, StatusCode::CONFLICT, "{}", own.text);
+    let by_admin = call(&f.router, "POST", &uri, &admin, None).await;
+    assert_eq!(by_admin.status, StatusCode::FORBIDDEN, "{}", by_admin.text);
+    let by_key = with_key(&f.router, &key, "POST", &uri).await;
+    assert_eq!(by_key.status, StatusCode::FORBIDDEN, "{}", by_key.text);
+
+    assert!(f.has_connection(f.owner).await);
+    assert!(calendar_audit(&f.app).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_deactivation_that_commits_during_the_code_exchange_leaves_no_connection() {
+    let f = fixture().await;
+    let (member, session) = f.user("member@acme.test", OrgRole::Member).await;
+    let pending = begin(&f.router, &session, "google").await;
+    let mut hold = f.mock.hold_next_code_exchange();
+    let uri = deactivation_of(member);
+    let during = async {
+        hold.reached().await;
+        let done = call(&f.router, "POST", &uri, &f.session, None).await;
+        assert_eq!(done.status, StatusCode::OK, "{}", done.text);
+        hold.release();
+    };
+
+    let (result, ()) = tokio::join!(finish(&f.router, Some(&session), &pending), during);
+
+    assert_eq!(result, "expired");
+    assert_eq!(connections_stored(&f.app).await, 0);
+}
+
+#[tokio::test]
+async fn a_deactivation_that_waits_for_the_final_store_removes_what_it_stored() {
+    let f = fixture().await;
+    let (member, session) = f.user("member@acme.test", OrgRole::Member).await;
+    let router = patient_router(&f);
+    let pending = begin(&router, &session, "google").await;
+    let caller = Caller::new(&f).await;
+    let mut holder = TenantTx::begin(&f.app.pool, &caller.scope)
+        .await
+        .expect("begin");
+    lock_interviewers(&mut holder, &[member])
+        .await
+        .expect("lock");
+    let pid = backend_pid(&mut holder).await;
+
+    let uri = deactivation_of(member);
+    let (result, done, ()) = tokio::join!(
+        finish(&router, Some(&session), &pending),
+        async {
+            // The store holds the user's row and waits for the interviewer lock.
+            until_waiters_on(&f.app.pool, pid, 1).await;
+            call(&router, "POST", &uri, &f.session, None).await
+        },
+        async {
+            // The deactivation waits behind the store.
+            until_waiters_on(&f.app.pool, pid, 2).await;
+            holder.rollback().await.expect("rollback");
+        }
+    );
+
+    assert_eq!(result, "connected");
+    assert_eq!(done.status, StatusCode::OK, "{}", done.text);
+    assert_eq!(connections_stored(&f.app).await, 0);
+    assert_eq!(f.mock.revocations(), 1);
 }

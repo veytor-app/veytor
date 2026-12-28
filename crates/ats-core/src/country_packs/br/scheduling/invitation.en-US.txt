@@ -1,0 +1,13 @@
+Choose a time for your interview for {job_title} at {organization_name}
+---
+Hello,
+
+{organization_name} invites you to an interview for {job_title}.
+
+Interview: {interview_title}
+Length: {duration}
+
+Choose a time with your personal link:
+{link}
+
+The link works until {expires_at}. Do not share it: anyone who has it can book, change, or cancel your interview.
