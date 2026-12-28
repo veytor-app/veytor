@@ -252,6 +252,7 @@ export function SiteRenderer({
   language,
   name,
   roles,
+  talentPoolHref,
   standalone = false,
 }: {
   blocks: CareerBlock[];
@@ -259,6 +260,8 @@ export function SiteRenderer({
   language: CareerLanguage;
   name: string;
   roles: (filters: RoleFilters) => ReactNode;
+  /** The talent pool form of the published site. Without it, as in the preview, the button leads nowhere. */
+  talentPoolHref?: string;
   standalone?: boolean;
 }) {
   const rolesId = useId();
@@ -279,8 +282,6 @@ export function SiteRenderer({
   return (
     <SiteShell theme={theme} name={name} language={language} lang={language} standalone={standalone}>
       {blocks.map((block) => {
-        // Its intake does not exist yet, so it draws nothing: no button without a destination.
-        if (block.type === "talent_pool_cta") return null;
         const banner = block.type === "hero" && hero === "bold_banner";
         return (
           <section
@@ -467,6 +468,23 @@ export function SiteRenderer({
                       <a className={cn(cta, style.ctaPlace)} href={`#${rolesId}`}>
                         {block.button_label}
                       </a>
+                    </>
+                  );
+                case "talent_pool_cta":
+                  return (
+                    <>
+                      <h2 className={heading}>{block.headline}</h2>
+                      <p className="max-w-prose whitespace-pre-line">{block.description}</p>
+                      {talentPoolHref ? (
+                        // A full load: the server answers the form's address with `noindex`.
+                        <a className={cn(cta, style.ctaPlace)} href={talentPoolHref} data-testid="career-talent-pool">
+                          {block.button_label}
+                        </a>
+                      ) : (
+                        <span className={cn(cta, style.ctaPlace)} data-testid="career-talent-pool">
+                          {block.button_label}
+                        </span>
+                      )}
                     </>
                   );
                 case "open_roles_board":

@@ -123,7 +123,7 @@ for (const entry of looks) {
         await expect(page.getByTestId(`career-hero-${entry.hero_variant}`)).toBeVisible();
         await expect(page.getByTestId(`career-role-${"20000000-0000-4000-8000-000000000021"}`)).toBeVisible();
         await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
-        await expect(page.getByTestId("career-block-talent_pool_cta")).toHaveCount(0);
+        await expect(page.getByTestId("career-talent-pool")).toHaveAttribute("href", `${publicPath}/talent-pool`);
         await page.screenshot({ path: info.outputPath(`${entry.archetype}-${mode}-${width}.png`), fullPage: true });
         expect(await findContrastFailures(page, '[data-testid="career-site-renderer"]')).toEqual([]);
         for (const control of await site.locator("input, select, a, summary").all()) {

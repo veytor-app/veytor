@@ -183,7 +183,11 @@ export function resumeError(file: File | null, maxBytes: number): ApplyErrorKey 
   if (file.size > maxBytes) return "resumeSize";
 }
 
-export function validateApplication(fields: ApplyFields, resume: File | null, form: ApplicationForm): ApplyErrors {
+export function validateApplication(
+  fields: ApplyFields,
+  resume: File | null,
+  form: Pick<ApplicationForm, "files" | "knockout_questions">,
+): ApplyErrors {
   const errors: ApplyErrors = {};
   const name = fields.fullName.trim();
   if (!name) errors.full_name = "nameRequired";
@@ -247,7 +251,11 @@ export type ShownText = {
 };
 
 /** Adds a freshly loaded form to what was shown, and says what changed since. */
-export function readShownText(shown: ShownText | null, form: ApplicationForm, locale: FormLocale) {
+export function readShownText(
+  shown: ShownText | null,
+  form: Pick<ApplicationForm, "privacy" | "form_revision">,
+  locale: FormLocale,
+) {
   const { privacy_notice: privacy, purposes } = form.privacy;
   const notices = [
     { key: "privacy", version: `${privacy.pack}:${privacy.version}`, sha256: privacy.sha256 },
