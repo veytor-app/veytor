@@ -1872,7 +1872,42 @@
     },
     "underAnHour": "há menos de 1 hora",
     "authenticityWarning": "Alerta de autenticidade no currículo. Revise você mesmo.",
-    "noJobsAction": "Ir para vagas"
+    "noJobsAction": "Ir para vagas",
+    "rediscovery": {
+      "title": "Buscados / Redescobertos",
+      "badge": "Redescoberto",
+      "suggestion": "Sugestão",
+      "sheetDescription": "Por que o banco de talentos sugere esta pessoa.",
+      "pending": "Buscando no banco de talentos…",
+      "completed": "Busca feita em {{time}}",
+      "failed": "A busca falhou. Ela roda de novo na próxima abertura da vaga.",
+      "skipped": "A busca não rodou porque a vaga mudou ou fechou.",
+      "semanticUnavailable": "Busca semântica indisponível",
+      "empty": "Nenhuma sugestão. A vaga foi aberta pela última vez em {{time}}.",
+      "neverOpened": "As sugestões aparecem quando a vaga abrir.",
+      "loadFailed": "Não foi possível carregar as sugestões.",
+      "rank": "Posição {{rank}}",
+      "consent": "Consentiu com o banco de talentos e com a avaliação por IA.",
+      "openCandidate": "Abrir candidato",
+      "add": "Adicionar ao processo",
+      "dismiss": "Descartar",
+      "confirmTitle": "Adicionar {{name}} ao processo?",
+      "confirmStage": "A candidatura começa em {{stage}}.",
+      "noAutomations": "Nenhuma automação será executada.",
+      "outcome": {
+        "runs": "Será executada",
+        "unavailable_no_email": "Indisponível: sem e-mail"
+      },
+      "planChanged": "As automações mudaram desde que você abriu esta janela. Revise e confirme de novo.",
+      "confirm": "Adicionar",
+      "openApplication": "Abrir candidatura",
+      "error": {
+        "unconfirmed": "Não foi possível confirmar a alteração. Confira o quadro antes de tentar de novo.",
+        "gone": "Esta sugestão não está mais disponível.",
+        "decided": "Esta sugestão já foi decidida ou está desatualizada.",
+        "consent": "O consentimento do candidato mudou, então não é possível adicioná-lo."
+      }
+    }
   },
   "interviews": {
     "description": "As fichas que pedem para você preencher e as que você enviou.",
