@@ -157,7 +157,7 @@ async fn held(observer: &PgPool) -> Held {
 /// The number `docs/deployment/database.md` states.
 #[test]
 fn the_workers_pool_has_the_documented_size() {
-    assert_eq!(POOL_CONNECTIONS, 181);
+    assert_eq!(POOL_CONNECTIONS, 182);
 }
 
 #[tokio::test]
