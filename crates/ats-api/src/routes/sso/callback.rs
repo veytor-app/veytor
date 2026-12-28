@@ -71,7 +71,7 @@ const INTERNAL_FAILURE: Failure = Failure::Failed("internal_error");
     params(CallbackQuery),
     responses(
         (status = 303, description = "Redirects to the sign-in destination or a sign-in result. Always clears the OIDC flow cookie.",
-            headers(("Location" = String, description = "A same-origin redirect path."), ("Set-Cookie" = String, description = "Clears the flow cookie and sets a session cookie on success."))),
+            headers(("Location" = String, description = "A same-origin redirect path."), ("Set-Cookie" = String, description = "Clears the flow cookie and, on success, sets a session cookie. Each also clears its 1.0.0 name."))),
         (status = 403, description = "Enterprise Feature: OIDC single sign-on requires Enterprise.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -109,7 +109,9 @@ pub async fn finish_sign_in(
                 "security event"
             );
             headers.insert(LOCATION, location);
-            headers.append(SET_COOKIE, session_cookie(&token));
+            for cookie in session_cookie(&token) {
+                headers.append(SET_COOKIE, cookie);
+            }
         }
         Err(failure) => {
             let result = failure.result();

@@ -10,6 +10,11 @@ use ats_core::privacy::audit::{Actor, TraceId};
 use ats_core::privacy::export::{self, Caller, Export, ExportError, ExportFor};
 use ats_core::privacy::registry::{CandidateRef, ExportContext, PrivacyError};
 use ats_core::repo;
+use ats_core::scheduling::booking::{
+    ConfirmationChannel, InvitationChannel, ReminderChannel, ReminderOffset,
+    ScheduledEventCancelReason, ScheduledEventStatus, SchedulingLinkCancelReason,
+    SchedulingLinkStatus,
+};
 use ats_core::storage::{ConfiguredStore, ObjectStore};
 use ats_core::tenancy::TenantTx;
 use axum::Extension;
@@ -77,9 +82,60 @@ pub struct CandidateExport {
     pub fit_explanations: Vec<ExportFitExplanation>,
     pub talent_pool: ExportTalentPool,
     pub application_submissions: Vec<ExportSubmission>,
+    /// The scheduling links sent to the candidate, with their interviews.
+    pub interviews: Vec<ExportInterviewLink>,
     /// `complete`, or `partial` when `omitted` or `offers_status` says that something was left out.
     pub status: String,
     pub omitted: Vec<ExportOmission>,
+}
+
+/// One scheduling link and the interviews booked through it.
+#[derive(ToSchema)]
+pub struct ExportInterviewLink {
+    pub job_title: String,
+    /// Null after erasure.
+    #[schema(required = true)]
+    pub title: Option<String>,
+    pub duration_minutes: u16,
+    pub status: SchedulingLinkStatus,
+    #[schema(required = true)]
+    pub cancelled_by: Option<SchedulingLinkCancelReason>,
+    pub invitation_channel: InvitationChannel,
+    #[schema(format = "date-time")]
+    pub created_at: String,
+    pub events: Vec<ExportInterview>,
+}
+
+#[derive(ToSchema)]
+pub struct ExportInterview {
+    #[schema(format = "date-time")]
+    pub starts_at: String,
+    #[schema(format = "date-time")]
+    pub ends_at: String,
+    /// The zone the candidate chose.
+    #[schema(required = true)]
+    pub time_zone: Option<String>,
+    /// The interviewer's display name.
+    pub interviewer: String,
+    pub status: ScheduledEventStatus,
+    #[schema(required = true)]
+    pub cancelled_by: Option<ScheduledEventCancelReason>,
+    pub reminder_channel: ReminderChannel,
+    #[schema(required = true)]
+    pub confirmation_channel: Option<ConfirmationChannel>,
+    #[schema(format = "date-time")]
+    pub booked_at: String,
+    #[schema(required = true, format = "date-time")]
+    pub cancelled_at: Option<String>,
+    pub reminders_sent: Vec<ExportReminder>,
+}
+
+#[derive(ToSchema)]
+pub struct ExportReminder {
+    pub offset: ReminderOffset,
+    pub channel: ReminderChannel,
+    #[schema(required = true, format = "date-time")]
+    pub sent_at: Option<String>,
 }
 
 /// The candidate's job preferences, and whether they are in the talent pool.

@@ -36,7 +36,7 @@ export type Drill = (request: {
 /** KPIs that must stay at zero (spec §7.8). */
 const BACKLOGS = ["retention_backlog", "object_deletion_backlog"];
 
-const NUMBER = "font-mono tabular-nums";
+const NUMBER = "tabular-nums";
 const DRILL_BUTTON =
   "focus-visible:ring-ring/50 hover:text-muted-foreground cursor-pointer rounded-sm underline decoration-dotted underline-offset-4 outline-none focus-visible:ring-[3px]";
 
@@ -67,10 +67,10 @@ function Card({
     <section
       data-testid={`analytics-widget-${widgetKey}`}
       aria-labelledby={`analytics-title-${widgetKey}`}
-      className={cn("bg-card flex min-w-0 flex-col gap-3 rounded-md border p-4", className)}
+      className={cn("bg-card flex min-w-0 flex-col gap-3 shadow-card rounded-xl border p-5", className)}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id={`analytics-title-${widgetKey}`} className="font-display text-sm font-semibold">
+        <h2 id={`analytics-title-${widgetKey}`} className="font-display text-base font-semibold">
           {analyticsLabel(t, "widgets", widgetKey)}
         </h2>
         {actions}
@@ -112,7 +112,11 @@ export function KpiCard({ widget }: { widget: WidgetOf<"kpi"> }) {
   const warns = BACKLOGS.includes(widget.key) && typeof value === "number" && value > 0;
   return (
     <Card widgetKey={widget.key} className={warns ? "border-warning" : undefined}>
-      <p {...USER_CONTENT} data-testid={`analytics-value-${widget.key}`} className={cn(NUMBER, "text-2xl font-medium")}>
+      <p
+        {...USER_CONTENT}
+        data-testid={`analytics-value-${widget.key}`}
+        className={cn(NUMBER, "font-display text-4xl font-bold tracking-tight")}
+      >
         {typeof value === "number" ? (
           formatCount(i18n.language, value)
         ) : value === null ? (
@@ -152,7 +156,7 @@ export function DurationCard({ widget }: { widget: WidgetOf<"duration"> }) {
           <dd
             {...USER_CONTENT}
             data-testid={`analytics-median-${widget.key}`}
-            className={cn(NUMBER, "text-2xl font-medium")}
+            className={cn(NUMBER, "font-display text-4xl font-bold tracking-tight")}
           >
             {show(widget.median)}
           </dd>

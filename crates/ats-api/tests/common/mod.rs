@@ -718,8 +718,38 @@ impl TestResponse {
     pub fn set_cookie(&self) -> &str {
         let mut values = self.headers.get_all("set-cookie").iter();
         let value = values.next().expect("a Set-Cookie header");
-        assert!(values.next().is_none(), "one Set-Cookie header");
-        value.to_str().expect("ascii")
+        let value = value.to_str().expect("ascii");
+        let rest: Vec<&str> = values.map(|v| v.to_str().expect("ascii")).collect();
+        // An answer that sets a cookie also clears its 1.0.0 name, and nothing else.
+        match value.split_once('=') {
+            Some((name, token)) if !token.starts_with(';') => {
+                let old = name.replace("veytor", "talvoro");
+                let cleared = format!("{old}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0");
+                assert_eq!(rest, [cleared.as_str()], "the 1.0.0 cookie is cleared");
+            }
+            _ => assert!(rest.is_empty(), "one Set-Cookie header"),
+        }
+        value
+    }
+
+    /// Fails unless the response sets the cookie `__Host-veytor_{name}` and clears its 1.0.0
+    /// name, and sets nothing else (ADR 0019).
+    pub fn assert_sets_and_clears_old(&self, name: &str) {
+        let values: Vec<&str> = self
+            .headers
+            .get_all("set-cookie")
+            .iter()
+            .map(|value| value.to_str().expect("ascii"))
+            .collect();
+        assert_eq!(values.len(), 2, "{}: {values:?}", self.text);
+        let set = values[0]
+            .strip_prefix(&format!("__Host-veytor_{name}="))
+            .expect("the cookie");
+        assert!(!set.starts_with(';'), "{set}");
+        assert_eq!(
+            values[1],
+            format!("__Host-talvoro_{name}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0")
+        );
     }
 
     /// Fails unless the response sets exactly two cookies that clear `name`: under its new name
@@ -809,6 +839,15 @@ pub fn session_request(
         None => builder.body(Body::empty()).unwrap(),
     };
     from_peer(request, PEER)
+}
+
+/// `request` as a browser that still holds the 1.0.0 cookie `__Host-talvoro_{name}` sends it.
+pub fn with_old_cookie(mut request: Request<Body>, name: &str) -> Request<Body> {
+    let value = format!("__Host-talvoro_{name}=left-by-someone-else");
+    request
+        .headers_mut()
+        .append("cookie", value.parse().expect("ascii"));
+    request
 }
 
 /// Sends [`session_request`].

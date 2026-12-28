@@ -40,7 +40,7 @@ export function ApplicationIntakeSection({
   return (
     <section className="grid gap-3" data-testid="application-intake">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-display text-sm font-semibold">{t("jobs.fastApply.intake.title")}</h3>
+        <h3 className="font-display text-base font-semibold">{t("jobs.fastApply.intake.title")}</h3>
         {intake.knockout_flagged && <KnockoutFlag testId="intake-knockout-flag" />}
       </div>
       <dl className="grid gap-2 text-sm">
@@ -82,7 +82,10 @@ function SubmissionCard({ submission, unit, candidate }: { submission: Submissio
   const me = useMe();
   const contact = submission.submitted_contact;
   return (
-    <article className="bg-card grid gap-3 rounded-md border p-3 text-sm" data-testid={`intake-${submission.id}`}>
+    <article
+      className="bg-card grid gap-3 shadow-card rounded-xl border p-3 text-sm"
+      data-testid={`intake-${submission.id}`}
+    >
       <header className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="font-medium">{t(`jobs.fastApply.intake.kinds.${submission.kind}`)}</h4>
         {submission.knockout.flagged && <KnockoutFlag testId={`intake-flag-${submission.id}`} />}

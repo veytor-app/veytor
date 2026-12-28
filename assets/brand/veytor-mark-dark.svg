@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
-  <path d="M6.75 13H16.75L35.25 51H25.25L6.75 13Z" fill="#09090B"/>
-  <path d="M47.25 13H57.25L38.25 52L33.25 41.76L47.25 13Z" fill="#0D9488"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none" role="img" aria-label="Veytor">
+  <title>Veytor</title>
+  <path d="M5 11H23L41 53H23Z" fill="#1B3BDC"/><path d="M59 11H41L23 53H41Z" fill="#FF6B3D"/><path d="M32 32L41 53H23Z" fill="#0C1230"/>
 </svg>

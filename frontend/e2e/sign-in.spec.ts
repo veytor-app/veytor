@@ -22,6 +22,7 @@ import { type AppDriver, expect, test } from "./support/app-test";
 import { candidatesListRequests } from "./support/candidates";
 import { createActiveUnit } from "./support/career-journey";
 import { jobsListRequests } from "./support/jobs-list";
+import { overviewRequests } from "./support/overview";
 import { endSessionThroughApi } from "./support/session";
 import { REMOTE_TAG } from "./support/target";
 import { OwnerApi } from "./support/team-api";
@@ -161,7 +162,9 @@ test.describe("Sign-in and sign-out", () => {
       const cookies = (await context.cookies()).filter(({ name }) => name === SESSION_COOKIE);
       expect(cookies).toHaveLength(1);
       expect(cookies[0]).toMatchObject({ httpOnly: true, secure: true, sameSite: "Lax", path: "/" });
-      const setCookie = (await answer.headerValue("set-cookie")) ?? "";
+      // The session cookie, then the clear of its 1.0.0 name.
+      const [setCookie = "", cleared = ""] = await answer.headerValues("set-cookie");
+      expect(cleared).toMatch(/^__Host-talvoro_session=;.*Max-Age=0$/);
       expect(setCookie).toMatch(new RegExp(`^${SESSION_COOKIE}=[^;]+;`));
       expect(setCookie).toMatch(/;\s*HttpOnly\b/i);
       expect(setCookie).toMatch(/;\s*Secure\b/i);
@@ -173,7 +176,9 @@ test.describe("Sign-in and sign-out", () => {
       const { displayName, organizationName } = await app.ownerNames();
       const trigger = page.getByTestId("user-menu");
       await expect(trigger).toHaveAccessibleName(app.t("shell.userMenu.trigger", { name: displayName }));
-      await app.expectGlobalCriteria("nav.overview", { apiRequests: [monitor.signInUrl()] });
+      await app.expectGlobalCriteria("nav.overview", {
+        apiRequests: [monitor.signInUrl(), ...overviewRequests(monitor)],
+      });
       await trigger.click();
       const menu = page.getByTestId("user-menu-content");
       await expect(menu).toBeVisible();
@@ -182,7 +187,9 @@ test.describe("Sign-in and sign-out", () => {
       await expect(page.getByTestId("user-menu-organization")).toHaveText(organizationName);
       await expect(menu.getByText(app.t("shell.userMenu.organization"))).toBeVisible();
       await expect(page.getByTestId("sign-out")).toHaveText(app.t("shell.userMenu.signOut"));
-      await app.expectGlobalCriteria("nav.overview", { apiRequests: [monitor.signInUrl()] });
+      await app.expectGlobalCriteria("nav.overview", {
+        apiRequests: [monitor.signInUrl(), ...overviewRequests(monitor)],
+      });
       await page.screenshot({ path: testInfo.outputPath(`user-menu-${testInfo.project.name}.png`) });
       await page.keyboard.press("Escape");
       await expect(menu).toBeHidden();
@@ -211,6 +218,7 @@ test.describe("Sign-in and sign-out", () => {
         apiRequests: [
           monitor.signInUrl(),
           monitor.signOutUrl(),
+          ...overviewRequests(monitor),
           ...jobsListRequests(monitor),
           ...candidatesListRequests(monitor),
         ],
@@ -385,7 +393,7 @@ test.describe("Sign-in and sign-out", () => {
     await expect(field(page, "email")).toHaveValue("");
     await expect(field(page, "password")).toHaveValue("");
     await app.expectGlobalCriteria("auth.signIn.title", {
-      apiRequests: [app.monitor.signInUrl(), app.monitor.signOutUrl()],
+      apiRequests: [app.monitor.signInUrl(), app.monitor.signOutUrl(), ...overviewRequests(app.monitor)],
     });
   });
 
@@ -393,7 +401,7 @@ test.describe("Sign-in and sign-out", () => {
     // `open` signs in first and waits for the app shell, which only shows after the redirect.
     await app.open("/auth/sign-in");
     await expectOverview(app);
-    await app.expectGlobalCriteria("nav.overview");
+    await app.expectGlobalCriteria("nav.overview", { apiRequests: overviewRequests(app.monitor) });
   });
 
   for (const firstResponse of ["session", "candidates"] as const) {

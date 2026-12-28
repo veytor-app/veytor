@@ -21,8 +21,7 @@ use crate::ids::{
     AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, CareerSiteRevisionId,
     ChannelAccountId, ConsentId, InterviewerPoolId, JobApprovalId, JobId, JobOfferId, JobOpeningId,
     LinkShareGrantId, McpGateProposalId, OfferEmailId, OrganizationId, PortalLinkId,
-    PortalSessionId, StageAutomationRunId, TalentRediscoveryRunId, UserId, WebhookDeliveryId,
-    WebhookEndpointId,
+    PortalSessionId, StageAutomationRunId, UserId, WebhookDeliveryId, WebhookEndpointId,
 };
 use crate::jobs::JobStatus;
 use crate::privacy::ai_audit::TalentSearchKind;
@@ -162,6 +161,8 @@ pub enum AuditAction {
     OfferReopened,
     /// `offer.withdrawn` (offers spec §7.2): IDs, statuses and field names only.
     OfferWithdrawn,
+    /// `scheduling.cancelled` (interview scheduling spec §7.6): the interview and who ended it.
+    SchedulingCancelled,
     /// `offer.sent` (offers spec §7.6): IDs, the link version, and whether the contact changed
     /// since the approval. Never an address.
     OfferSent,
@@ -301,6 +302,7 @@ impl AuditAction {
         Self::OfferRecalled,
         Self::OfferReopened,
         Self::OfferWithdrawn,
+        Self::SchedulingCancelled,
         Self::OfferSent,
         Self::OfferResent,
         Self::OfferShared,
@@ -421,6 +423,7 @@ impl AuditAction {
             Self::OfferRecalled => "offer.recalled",
             Self::OfferReopened => "offer.reopened",
             Self::OfferWithdrawn => "offer.withdrawn",
+            Self::SchedulingCancelled => "scheduling.cancelled",
             Self::OfferSent => "offer.sent",
             Self::OfferResent => "offer.resent",
             Self::OfferShared => "offer.shared",
@@ -1051,6 +1054,11 @@ pub enum AuditEvent {
         offer_id: JobOfferId,
         reason: &'static str,
     },
+    SchedulingCancelled {
+        event_id: crate::ids::ScheduledEventId,
+        /// `candidate`, `staff`, or `erasure`.
+        by: &'static str,
+    },
     OfferSent {
         offer_id: JobOfferId,
         link_version: i32,
@@ -1239,7 +1247,7 @@ pub enum AuditEvent {
     /// A rediscovery run reached a final status (talent pool search spec §7.5): no count of
     /// suggestions, and no candidate.
     TalentRediscoveryCompleted {
-        run_id: TalentRediscoveryRunId,
+        run_id: crate::ids::TalentRediscoveryRunId,
         status: &'static str,
         semantic: Option<&'static str>,
     },
@@ -1494,6 +1502,7 @@ impl AuditEvent {
             Self::OfferRecalled { .. } => AuditAction::OfferRecalled,
             Self::OfferReopened { .. } => AuditAction::OfferReopened,
             Self::OfferWithdrawn { .. } => AuditAction::OfferWithdrawn,
+            Self::SchedulingCancelled { .. } => AuditAction::SchedulingCancelled,
             Self::OfferSent { .. } => AuditAction::OfferSent,
             Self::OfferResent { .. } => AuditAction::OfferResent,
             Self::OfferShared { .. } => AuditAction::OfferShared,
@@ -1895,6 +1904,9 @@ impl AuditEvent {
             }
             Self::OfferWithdrawn { offer_id, reason } => {
                 json!({ "offer_id": offer_id, "reason": reason })
+            }
+            Self::SchedulingCancelled { event_id, by } => {
+                json!({ "event_id": event_id, "by": by })
             }
             Self::OfferSent {
                 offer_id,

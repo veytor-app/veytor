@@ -771,3 +771,28 @@ async fn of_two_saves_with_the_same_version_one_is_refused() {
     statuses.sort_unstable();
     assert_eq!(statuses.map(|status| status.as_u16()), [200, 409]);
 }
+
+#[test]
+fn the_scheduling_link_key_is_optional_and_checked_when_set() {
+    let lookup = |value: Option<&'static str>| {
+        move |name: &str| match name {
+            "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
+            "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
+            "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
+            "TALENT_SEARCH_CURSOR_KEY" => {
+                Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
+            }
+            "DATABASE_URL" => Some("postgres://u:p@127.0.0.1:1/db".to_owned()),
+            "SCHEDULING_LINK_KEY" => value.map(str::to_owned),
+            _ => None,
+        }
+    };
+    let config = ApiConfig::from_lookup(lookup(None)).unwrap();
+    assert!(config.scheduling_link_key.is_none());
+    let key = "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI";
+    let config = ApiConfig::from_lookup(lookup(Some(key))).unwrap();
+    assert!(config.scheduling_link_key.is_some());
+    assert!(!format!("{config:?}").contains(key));
+    let err = ApiConfig::from_lookup(lookup(Some("c2hvcnQ"))).unwrap_err();
+    assert_eq!(err.to_string(), "SCHEDULING_LINK_KEY has an invalid value");
+}

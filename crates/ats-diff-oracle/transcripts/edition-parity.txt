@@ -78,6 +78,7 @@ exit 0
 > }
 < 200 application/json
 < set-cookie: __Host-veytor_session=<cookie>; HttpOnly; Secure; SameSite=Lax; Path=/
+< set-cookie: __Host-talvoro_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
 < {
 <   "business_units": [
 <     {
@@ -995,6 +996,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 > }
 < 200 application/json
 < set-cookie: __Host-veytor_session=<cookie>; HttpOnly; Secure; SameSite=Lax; Path=/
+< set-cookie: __Host-talvoro_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
 < {
 <   "business_units": [
 <     {
@@ -1946,6 +1948,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 > }
 < 200 application/json
 < set-cookie: __Host-veytor_session=<cookie>; HttpOnly; Secure; SameSite=Lax; Path=/
+< set-cookie: __Host-talvoro_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
 < {
 <   "business_units": [
 <     {
@@ -2404,6 +2407,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 > }
 < 200 application/json
 < set-cookie: __Host-veytor_portal=<cookie>; HttpOnly; Secure; SameSite=Lax; Path=/
+< set-cookie: __Host-talvoro_portal=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
 < {
 <   "ai_evaluations": [],
 <   "ai_evaluations_next_cursor": null,
@@ -2746,6 +2750,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "format": "talvoro.candidate-export",
 <   "generated_at": "<timestamp>",
 <   "inbound_email_receipts": [],
+<   "interviews": [],
 <   "offers": [],
 <   "offers_status": "complete",
 <   "omitted": [],
@@ -2818,6 +2823,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "format": "talvoro.candidate-export",
 <   "generated_at": "<timestamp>",
 <   "inbound_email_receipts": [],
+<   "interviews": [],
 <   "offers": [],
 <   "offers_status": "complete",
 <   "omitted": [],
@@ -4427,6 +4433,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 > }
 < 200 application/json
 < set-cookie: __Host-veytor_session=<cookie>; HttpOnly; Secure; SameSite=Lax; Path=/
+< set-cookie: __Host-talvoro_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
 < {
 <   "business_units": [
 <     {

@@ -465,6 +465,18 @@ async fn a_malformed_sign_in_body_is_a_validation_error() {
     assert_eq!(app.passwords.verifications(), 0);
 }
 
+#[tokio::test]
+async fn a_password_sign_in_clears_the_1_0_0_session_cookie() {
+    let app = AuthApp::new().await;
+    app.bootstrap("acme", "ana@example.com", PASSWORD).await;
+    let request = common::sign_in_request("acme", "ana@example.com", PASSWORD);
+
+    let response = send(&app.router, common::with_old_cookie(request, "session")).await;
+
+    assert_eq!(response.status, 200, "{}", response.text);
+    response.assert_sets_and_clears_old("session");
+}
+
 /// ADR 0019: a session of 1.0.0 stays signed in under its old cookie name, the new name alone
 /// counts when both are sent, and sign-out clears both.
 #[tokio::test]

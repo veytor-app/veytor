@@ -70,7 +70,7 @@ export function WebhooksSection() {
           <Button
             variant="ghost"
             size="icon"
-            className="-my-1 size-7 shrink-0"
+            className="-my-2 shrink-0"
             aria-label={t("settings.webhooks.delete.dismiss")}
             onClick={() => {
               // The button leaves with the notice: keep the keyboard in the section.
@@ -95,7 +95,7 @@ export function WebhooksSection() {
       ) : null}
       {endpoints.data ? (
         endpoints.data.length > 0 ? (
-          <ul className="bg-card flex flex-col divide-y rounded-md border">
+          <ul className="bg-card flex flex-col divide-y shadow-card rounded-xl border">
             {endpoints.data.map((endpoint) => (
               <EndpointRow
                 key={endpoint.id}

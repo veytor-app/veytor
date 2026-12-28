@@ -169,4 +169,14 @@ describe("portal session record of 1.0.0", () => {
     expect([...jar.keys()]).toEqual([]);
     expect(page.readPortalSessionRecord()).toBeNull();
   });
+
+  it("is cleared when a new sign-in is recorded", async () => {
+    const { jar } = stubBrowser();
+    jar.set("__Host-talvoro_portal_org", stored("old"));
+    const page = await loadPage();
+
+    page.recordPortalSession(RECORD);
+
+    expect([...jar.keys()]).toEqual(["__Host-veytor_portal_org"]);
+  });
 });

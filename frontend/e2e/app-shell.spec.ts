@@ -3,18 +3,19 @@ import type { Page } from "@playwright/test";
 import { type AppTheme, expect, test } from "./support/app-test";
 import { focusRingUsesRingToken } from "./support/audits";
 import { translate } from "./support/locale-bundles";
+import { overviewRequests } from "./support/overview";
 import { OwnerApi, signInAs } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const BRAND_DIR = join(import.meta.dirname, "..", "..", "assets", "brand");
-const SIDEBAR_EXPANDED_PX = 240;
-const SIDEBAR_COLLAPSED_PX = 56;
-const HEADER_HEIGHT_PX = 52;
+const SIDEBAR_EXPANDED_PX = 264;
+const SIDEBAR_COLLAPSED_PX = 88;
+const HEADER_HEIGHT_PX = 80;
 const WORKSPACE_NAV = ["overview", "jobs", "candidates", "pipeline", "interviews", "analytics", "referrals"] as const;
 
-const BACKGROUND: Record<AppTheme, string> = { light: "rgb(248, 250, 252)", dark: "rgb(9, 9, 11)" };
+const BACKGROUND: Record<AppTheme, string> = { light: "rgb(244, 246, 251)", dark: "rgb(11, 14, 29)" };
 
 function oppositeTheme(theme: AppTheme): AppTheme {
   return theme === "dark" ? "light" : "dark";
@@ -38,7 +39,7 @@ async function tabTo(page: Page, testId: string, { backwards = false, maxPresses
 }
 
 test.describe("App shell", () => {
-  test("Overview renders the branded shell", async ({ app, page, appTheme }, testInfo) => {
+  test("Overview renders the branded shell", async ({ app, page }, testInfo) => {
     await app.open("/");
 
     const overview = page.getByTestId("page-overview");
@@ -47,6 +48,10 @@ test.describe("App shell", () => {
     // One `main` landmark per page.
     await expect(page.getByRole("main")).toHaveCount(1);
     await expect(page.getByRole("main")).toContainText(app.t("nav.overview"));
+    // The greeting names the signed-in person, and nothing waits for a new organization's owner.
+    const { displayName } = await app.ownerNames();
+    await expect(overview.getByText(displayName)).toBeVisible();
+    await expect(overview.getByTestId("overview-attention-none")).toHaveText(app.t("overview.attention.none"));
     const emptyState = overview.getByTestId("empty-state");
     await expect(emptyState).toHaveCount(1);
     await expect(emptyState.locator("svg.lucide-layout-grid")).toBeVisible();
@@ -56,13 +61,11 @@ test.describe("App shell", () => {
     await expect(emptyState.getByTestId("overview-open-jobs")).toHaveText(app.t("overview.empty.openJobs"));
     await expect(emptyState.getByTestId("overview-open-jobs")).toHaveAttribute("href", "/jobs");
 
-    // AC-S1: the theme's mark, every Workspace link plus Settings, and the active link.
-    const mark = page.getByTestId(appTheme === "dark" ? "sidebar-mark-dark-theme" : "sidebar-mark-light-theme");
+    // AC-S1: the mark for the frame (cobalt in both themes), every Workspace link plus Settings,
+    // and the active link.
+    const mark = page.getByTestId("sidebar-mark");
     await expect(mark).toBeVisible();
-    await expect(mark).toHaveAttribute("src", appTheme === "dark" ? "/veytor-mark-light.svg" : "/veytor-mark-dark.svg");
-    await expect(
-      page.getByTestId(appTheme === "dark" ? "sidebar-mark-light-theme" : "sidebar-mark-dark-theme"),
-    ).toBeHidden();
+    await expect(mark).toHaveAttribute("src", "/veytor-mark-light.svg");
     expect(await mark.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
     for (const key of WORKSPACE_NAV) {
       await expect(page.getByTestId(`nav-${key}`)).toHaveText(app.t(`nav.${key}`));
@@ -81,7 +84,7 @@ test.describe("App shell", () => {
       new RegExp(`${app.t("nav.groups.workspace")}\\s*${app.t("nav.overview")}`),
     );
 
-    await app.expectGlobalCriteria("nav.overview");
+    await app.expectGlobalCriteria("nav.overview", { apiRequests: overviewRequests(app.monitor) });
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.screenshot({ path: testInfo.outputPath(`overview-${testInfo.project.name}.png`), fullPage: true });
   });
@@ -129,7 +132,7 @@ test.describe("App shell", () => {
       await expect(page.getByTestId("overview-open-jobs")).toHaveCount(0);
       await expect(page.getByTestId("nav-inbox")).toHaveCount(0);
       await expect(page.getByTestId("nav-documents")).toHaveCount(0);
-      await app.expectGlobalCriteria("nav.overview");
+      await app.expectGlobalCriteria("nav.overview", { apiRequests: overviewRequests(app.monitor) });
       await page.screenshot({ path: testInfo.outputPath(`overview-member-${testInfo.project.name}.png`) });
     } finally {
       await owner.archiveUnit(unit);
@@ -145,7 +148,7 @@ test.describe("App shell", () => {
     expect(app.monitor.consoleErrors).toEqual([]);
   });
 
-  test("the sidebar collapses to 56px, expands to 240px, and remembers its state", async ({ app, page }) => {
+  test("the sidebar collapses, expands, and remembers its state", async ({ app, page }) => {
     await app.open("/");
     const toggle = page.getByTestId("sidebar-toggle");
     await expect(toggle).toHaveAccessibleName(app.t("shell.toggleSidebar"));

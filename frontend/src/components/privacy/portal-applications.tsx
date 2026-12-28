@@ -55,13 +55,13 @@ export function PortalApplications({
       ) : (
         <>
           {list.data.status === "partial" && list.data.omitted.length > 0 ? (
-            <p className="bg-card rounded-md border p-4 text-sm" data-testid="privacy-applications-partial">
+            <p className="bg-card shadow-card rounded-xl border p-5 text-sm" data-testid="privacy-applications-partial">
               {t("privacy.applications.partial")}
             </p>
           ) : null}
           {list.data.items.length === 0 ? (
             <p
-              className="bg-card text-muted-foreground rounded-md border p-5 text-sm"
+              className="bg-card text-muted-foreground shadow-card rounded-xl border p-5 text-sm"
               data-testid={signInByEmail ? "privacy-applications-phone" : "privacy-applications-empty"}
             >
               {t(signInByEmail ? "privacy.applications.signInByEmail" : "privacy.applications.empty")}
@@ -96,7 +96,7 @@ function Application({
   const formatDate = useFormatDate();
   return (
     <li
-      className="bg-card text-card-foreground flex flex-col gap-4 rounded-md border p-5"
+      className="bg-card text-card-foreground flex flex-col gap-4 shadow-card rounded-xl border p-5"
       data-testid={`privacy-application-${application.id}`}
     >
       <div className="flex min-w-0 flex-col gap-1">

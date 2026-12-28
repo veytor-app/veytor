@@ -24,7 +24,7 @@ import { bindToIdentity } from "@/lib/session";
 
 type Action = "request" | "withdrawal";
 type Snapshot = { action: Action; seen: Candidate };
-const selectStyle = "bg-background border-input h-9 w-full min-w-0 rounded-md border px-3 text-sm";
+const selectStyle = "bg-card border-input shadow-control h-11 w-full min-w-0 rounded-md border px-4 text-sm";
 
 export function StaffRecord({ candidate, writing }: { candidate: Candidate; writing: boolean }) {
   const { t } = useTranslation();
@@ -172,7 +172,7 @@ export function StaffRecord({ candidate, writing }: { candidate: Candidate; writ
               </select>
               <Label htmlFor="record-date">{t("privacy.staffRecord.date")}</Label>
               <Input
-                className="font-mono tabular-nums"
+                className="tabular-nums"
                 type="date"
                 name="received_on"
                 required
