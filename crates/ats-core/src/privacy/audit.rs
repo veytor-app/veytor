@@ -1562,7 +1562,7 @@ pub enum AuditEvent {
         event_id: crate::ids::ScheduledEventId,
     },
     SchedulingReminderSent {
-        event_id: ScheduledEventId,
+        event_id: crate::ids::ScheduledEventId,
         reminder_id: Uuid,
         channel: &'static str,
     },
