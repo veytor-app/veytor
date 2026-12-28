@@ -178,6 +178,39 @@ fn requirement(
             "/v1/business-units",
             Some(json!({ "name": "{n}", "country_code": "US" })),
         ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/rediscovery") => (
+            Unit(UnitPermission::CandidatesPiiRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{pj}/rediscovery",
+            None,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add-plan",
+        ) => (
+            Unit(UnitPermission::ApplicationsManage),
+            "GET",
+            "/v1/business-units/{u}/rediscovery-suggestions/00000000-0000-0000-0000-000000000000/add-plan",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add",
+        ) => (
+            Unit(UnitPermission::ApplicationsManage),
+            "POST",
+            "/v1/business-units/{u}/rediscovery-suggestions/00000000-0000-0000-0000-000000000000/add",
+            Some(json!({ "plan_token": "none" })),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/dismiss",
+        ) => (
+            Unit(UnitPermission::ApplicationsManage),
+            "POST",
+            "/v1/business-units/{u}/rediscovery-suggestions/00000000-0000-0000-0000-000000000000/dismiss",
+            None,
+        ),
         ("post", "/v1/business-units/{business_unit_id}/talent-pool/lookup") => (
             Unit(UnitPermission::CandidatesPiiRead),
             "POST",
@@ -2171,6 +2204,8 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                                 "POST",
                                 "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
                             ) => 200,
+                            // The matrix names no stored suggestion.
+                            (_, path) if path.contains("/rediscovery-suggestions/") => 404,
                             // The matrix names no stored document.
                             (
                                 "POST",

@@ -37,7 +37,7 @@ fn the_talent_search_operations_are_served() {
 }
 
 #[test]
-fn the_rediscovery_operations_are_published_as_contract_only() {
+fn the_rediscovery_operations_are_served() {
     let doc: Value = serde_json::from_str(&openapi::to_json()).unwrap();
     let unit = "/v1/business-units/{business_unit_id}";
     let suggestion = format!("{unit}/rediscovery-suggestions/{{suggestion_id}}");
@@ -63,7 +63,7 @@ fn the_rediscovery_operations_are_published_as_contract_only() {
         ),
     ] {
         let operation = &doc["paths"][&path][method];
-        assert_eq!(operation["x-contract-only"], true, "{method} {path}");
+        assert!(operation["x-contract-only"].is_null(), "{method} {path}");
         assert_eq!(
             operation["responses"][success]["content"]["application/json"]["schema"]["$ref"],
             format!("#/components/schemas/{body}"),

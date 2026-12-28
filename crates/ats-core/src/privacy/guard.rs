@@ -223,6 +223,45 @@ fn decide(
     })
 }
 
+/// The grant of each of `purposes` that is active for each of `candidates` at `now`, read without
+/// locking anything. It is **not** a proof and admits no AI operation: it answers a caller that
+/// must not wait on a candidate's row, or that already holds it. A candidate under a legal hold
+/// has no active grant.
+pub async fn active_grants(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidates: &[CandidateId],
+    purposes: &[Purpose],
+    now: Timestamp,
+) -> Result<HashMap<CandidateId, Vec<Option<ConsentId>>>, DbError> {
+    let scheduled = repo::privacy_requests::erasures_scheduled(tx, unit, candidates).await?;
+    let min_versions = effective_min_notice_versions(tx, unit, purposes).await?;
+    let latest: HashMap<(CandidateId, Purpose), ConsentRecord> =
+        repo::privacy_consents::latest_per_purpose(tx, unit, candidates)
+            .await?
+            .into_iter()
+            .map(|record| ((record.candidate_id, record.purpose), record))
+            .collect();
+    Ok(candidates
+        .iter()
+        .map(|candidate| {
+            let grants = purposes
+                .iter()
+                .zip(&min_versions)
+                .map(|(purpose, min_version)| {
+                    if scheduled.contains(candidate) {
+                        return None;
+                    }
+                    let row = latest.get(&(*candidate, *purpose)).cloned();
+                    decide(tx, unit, *candidate, *purpose, row, now, *min_version)
+                        .map(|proof| proof.consent_id())
+                })
+                .collect();
+            (*candidate, grants)
+        })
+        .collect())
+}
+
 /// [`require_active_consent`] of every purpose of `purposes` for many candidates of `unit`, in a
 /// fixed number of statements (ADR 0012 section 5). It locks the candidates' rows `FOR SHARE` in
 /// ascending ID order, in one statement. A candidate is in the answer, with one proof per purpose
