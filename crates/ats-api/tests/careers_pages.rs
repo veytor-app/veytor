@@ -33,12 +33,11 @@ async fn app() -> AuthApp {
 }
 
 struct Org {
-    slug: &'static str,
     unit: BusinessUnitId,
     owner: String,
 }
 
-async fn org(app: &AuthApp, slug: &'static str) -> Org {
+async fn org(app: &AuthApp, slug: &str) -> Org {
     let (id, unit) = testing::create_organization(&app.pool, slug).await;
     let user = testing::insert_user(
         &app.pool,
@@ -49,7 +48,7 @@ async fn org(app: &AuthApp, slug: &'static str) -> Org {
     )
     .await;
     let owner = common::session_for(&app.pool, id, user).await;
-    Org { slug, unit, owner }
+    Org { unit, owner }
 }
 
 impl Org {
