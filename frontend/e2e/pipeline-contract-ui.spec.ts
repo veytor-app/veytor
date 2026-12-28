@@ -611,6 +611,141 @@ scenario("read-only board hides application writes and denies stage settings", a
   await expect(page.getByTestId("pipeline-settings")).toHaveCount(0);
 });
 
+type Rediscovery = components["schemas"]["JobRediscovery"];
+
+const suggestionId = "20000000-0000-4000-8000-000000000001";
+const rediscoveryRun: NonNullable<Rediscovery["run"]> = {
+  id: "20000000-0000-4000-8000-000000000002",
+  trigger: "job_opened",
+  status: "succeeded",
+  semantic: "unavailable",
+  failure_code: null,
+  created_at: "2026-01-01T00:00:00Z",
+  completed_at: "2026-01-01T00:01:00Z",
+};
+const suggestion: Rediscovery["items"][number] = {
+  id: suggestionId,
+  job_id: ids.job,
+  rank: 1,
+  status: "suggested",
+  source_channel: "talent_rediscovery",
+  created_at: "2026-01-01T00:01:00Z",
+  candidate: {
+    id: "20000000-0000-4000-8000-000000000003",
+    full_name: "Sam Sourced",
+    email: null,
+    phone: null,
+    linkedin_url: null,
+    country_code: "US",
+    anonymized: false,
+    masked_fields: [],
+  },
+  justification: {
+    experience_years: 4,
+    distance: null,
+    matched_skills: [{ chip: "Rust", skill: "Rust", last_used: "2026-01" }],
+    preferences: null,
+    semantic: null,
+    text: { rank: 1 },
+    masked_fields: [],
+  },
+};
+
+const reader = (...extra: Me["permissions"]["organization"]): Partial<Me> => ({
+  permissions: {
+    organization: ["organization.read"],
+    business_units: { [ids.businessUnit]: ["applications.read", "jobs.read", "candidates.pii.read", ...extra] },
+  },
+});
+
+/** Answers the job's rediscovery with `answers` in turn, the last one from then on. */
+async function answerRediscovery(page: Page, ...answers: Rediscovery[]) {
+  let reads = 0;
+  await page.route("**/jobs/*/rediscovery", (route) =>
+    route.fulfill({ json: answers[Math.min(reads++, answers.length - 1)] }),
+  );
+  return () => reads;
+}
+
+scenario("the rediscovery column reads a pending run again and is read-only without manage", async ({ page }) => {
+  await answerRediscovery(
+    page,
+    { run: { ...rediscoveryRun, status: "pending", semantic: null, completed_at: null }, items: [] },
+    { run: rediscoveryRun, items: [suggestion] },
+  );
+  await openFixture(page, pipelineFixture(), reader());
+  const column = page.getByTestId("rediscovery-column");
+  await expect(column.getByTestId("rediscovery-run")).toHaveText(translate("en-US", "pipeline.rediscovery.pending"));
+  await expect(column.getByTestId(`rediscovery-contact-${suggestionId}`)).toHaveText(
+    translate("en-US", "talentPool.noEmail"),
+  );
+  await expect(column.getByTestId("rediscovery-semantic-unavailable")).toBeVisible();
+  await column.getByTestId(`rediscovery-open-${suggestionId}`).click();
+  await expect(page.getByTestId("rediscovery-why-skills")).toContainText("Rust");
+  await expect(page.getByTestId("rediscovery-add")).toHaveCount(0);
+  await expect(page.getByTestId("rediscovery-dismiss")).toHaveCount(0);
+});
+
+scenario("an empty column says whether the job has opened", async ({ page }) => {
+  await answerRediscovery(page, { run: null, items: [] });
+  await openFixture(page, pipelineFixture(), reader());
+  await expect(page.getByTestId("rediscovery-empty")).toHaveText(
+    translate("en-US", "pipeline.rediscovery.neverOpened"),
+  );
+});
+
+scenario("a refused or unpermitted viewer keeps the board, without the column", async ({ page }) => {
+  let reads = 0;
+  await page.route("**/jobs/*/rediscovery", (route) => {
+    reads += 1;
+    return route.fulfill({
+      status: 403,
+      contentType: "application/problem+json",
+      json: { type: "urn:talvoro:problem:forbidden", title: "Forbidden", status: 403 },
+    });
+  });
+  await openFixture(page, pipelineFixture(), reader());
+  await expect.poll(() => reads).toBe(1);
+  await expect(page.getByTestId("rediscovery-column")).toHaveCount(0);
+  await expect(page.getByTestId(`application-open-${ids.application}`)).toBeVisible();
+
+  await page.unroute("**/v1/me");
+  await openFixture(page, pipelineFixture());
+  await expect(page.getByTestId(`application-open-${ids.application}`)).toBeVisible();
+  await expect(page.getByTestId("rediscovery-column")).toHaveCount(0);
+  expect(reads).toBe(1);
+});
+
+scenario("an add for someone who already applied links to the application", async ({ page }) => {
+  await answerRediscovery(page, { run: rediscoveryRun, items: [suggestion] });
+  await page.route("**/add-plan", (route) =>
+    route.fulfill({
+      json: { plan_token: "plan", stage: { id: ids.applied, name: "Applied" }, automations: [] },
+    }),
+  );
+  await page.route("**/rediscovery-suggestions/*/add", (route) =>
+    route.fulfill({
+      status: 409,
+      contentType: "application/problem+json",
+      json: {
+        type: "urn:talvoro:problem:application-exists",
+        title: "Application Exists",
+        status: 409,
+        application_id: ids.application,
+      },
+    }),
+  );
+  await openFixture(page, pipelineFixture(), reader("applications.manage"));
+  await page.getByTestId(`rediscovery-open-${suggestionId}`).click();
+  await page.getByTestId("rediscovery-add").click();
+  await expect(page.getByTestId("rediscovery-no-automations")).toBeVisible();
+  await page.getByTestId("rediscovery-add-confirm").click();
+  await expect(page.getByTestId("rediscovery-add-error")).toHaveText(translate("en-US", "pipeline.error.exists"));
+  await expect(page.getByTestId("rediscovery-add-confirm")).toHaveCount(0);
+  await page.getByTestId("rediscovery-open-application").click();
+  await expect(page.getByTestId("pipeline-application-sheet")).toBeVisible();
+});
+
 scenario("drops the create-and-add continuation after the initiating session ends", async ({ page }) => {
   const response = latch();
   const fetch = pipelineFixture();
