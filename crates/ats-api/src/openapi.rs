@@ -208,6 +208,13 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(offers::resend_offer))
         .routes(routes!(offers::share_offer))
         .routes(routes!(booking_page::get_scheduling_state))
+        .routes(routes!(booking_page::list_scheduling_slots))
+        .routes(routes!(booking_page::book_scheduling_slot))
+        .routes(routes!(booking_page::reschedule_scheduling_booking))
+        .routes(routes!(booking_page::cancel_scheduling_booking))
+        .routes(routes!(booking_page::get_scheduling_calendar_file))
+        .routes(routes!(scheduling_links::cancel_interview))
+        .routes(routes!(scheduling_links::list_my_interviews))
         .routes(routes!(
             scheduling_links::create_scheduling_link,
             scheduling_links::list_scheduling_links
@@ -417,9 +424,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     crate::offer_contract::add_to(&mut document);
     crate::resume_matching_contract::add_to(&mut document);
     crate::talent_pool_contract::add_to(&mut document);
-    crate::scheduling_contract::add_to(&mut document);
     crate::import_contract::add_to(&mut document);
-    crate::booking_page_contract::add_to(&mut document);
     for item in document.paths.paths.values_mut() {
         for operation in [
             &mut item.get,
