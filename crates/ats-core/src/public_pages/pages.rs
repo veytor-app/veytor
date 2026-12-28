@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
+use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -12,7 +13,7 @@ use super::shell::Head;
 use crate::career_site::document::{CareerSiteBlock, CareerSiteFeature};
 use crate::career_site::public::PublicSite;
 use crate::country_packs::Currency;
-use crate::jobs::distribution::{description_html, job_posting, major_units};
+use crate::jobs::distribution::{job_body_html, job_posting, major_units};
 use crate::jobs::public::{PublicJob, PublicJobSummary};
 use crate::jobs::{JobLanguage, SalaryPeriod, WorkplaceType};
 
@@ -20,8 +21,6 @@ use crate::jobs::{JobLanguage, SalaryPeriod, WorkplaceType};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Texts {
-    requirements: String,
-    optional_requirement: String,
     apply: String,
     location: String,
     workplace: String,
@@ -180,8 +179,9 @@ fn job_list(html: &mut String, organization: &str, jobs: &[PublicJobSummary]) {
     html.push_str("</ul>");
 }
 
-/// The page of an open job, with its `JobPosting` when the public origin is configured.
-pub fn job_page(job: &PublicJob, origin: Option<&str>) -> Page {
+/// The page of an open job, with its `JobPosting` when the public origin is configured and the
+/// job is still [offered](crate::jobs::distribution::is_offered) at `now`.
+pub fn job_page(job: &PublicJob, origin: Option<&str>, now: Timestamp) -> Page {
     let summary = &job.summary;
     let texts = texts(summary.language);
     let organization = &job.organization_slug;
@@ -211,25 +211,7 @@ pub fn job_page(job: &PublicJob, origin: Option<&str>) -> Page {
         term(&mut html, &texts.department, department);
     }
     html.push_str("</dl>");
-    html.push_str(&description_html(&job.description));
-    if !job.requirements.is_empty() {
-        element(&mut html, "h2", &texts.requirements);
-        html.push_str("<ul>");
-        for requirement in &job.requirements {
-            html.push_str("<li><strong>");
-            html.push_str(&html_text(&requirement.name));
-            html.push_str("</strong>");
-            if !requirement.must_have {
-                html.push_str(&html_text(&format!(" ({})", texts.optional_requirement)));
-            }
-            if !requirement.description.is_empty() {
-                html.push_str(": ");
-                html.push_str(&html_text(&requirement.description));
-            }
-            html.push_str("</li>");
-        }
-        html.push_str("</ul>");
-    }
+    html.push_str(&job_body_html(job));
     html.push_str("<p>");
     link(
         &mut html,
@@ -237,8 +219,8 @@ pub fn job_page(job: &PublicJob, origin: Option<&str>) -> Page {
         &texts.apply,
     );
     html.push_str("</p></main>");
-    if let Some(origin) = origin {
-        script(&mut html, &job_posting(job, origin));
+    if let Some(json_ld) = origin.and_then(|origin| job_posting(job, origin, now)) {
+        script(&mut html, &json_ld);
     }
     Page {
         head: Head {

@@ -116,7 +116,7 @@ async fn job_page(
     let origin = state.auth.public_origin.as_deref();
     let found = jobs_public::lookup(&state.pool, &state.digest_keys, organization, job).await?;
     Ok(match found {
-        JobLookup::Open(open) => Found::Page(pages::job_page(&open, origin)),
+        JobLookup::Open(open) => Found::Page(pages::job_page(&open, origin, state.clock.now())),
         JobLookup::Closed {
             language,
             has_open_pages,
