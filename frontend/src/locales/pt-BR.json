@@ -1304,6 +1304,8 @@
         "ai_scoring": "Avaliação do meu perfil com apoio de IA"
       },
       "consentHint": "O consentimento para o banco de talentos é obrigatório. A avaliação com apoio de IA é opcional.",
+      "loading": "Carregando o formulário do banco de talentos",
+      "loadFailed": "Não foi possível carregar o formulário do banco de talentos.",
       "submit": "Entrar no banco de talentos",
       "receipt": {
         "emailTitle": "Verifique seu e-mail",

@@ -4,6 +4,8 @@ import {
   type ApplyErrorKey,
   type ApplyErrors,
   type ApplyFields,
+  type FormLocale,
+  type TalentPoolInput,
   validateApplication,
 } from "./fast-apply";
 
@@ -16,6 +18,31 @@ export function validateTalentPool(
   const errors = validateApplication({ ...fields, usePhone: false }, resume, { ...form, knockout_questions: [] });
   if (!fields.consents.includes("talent_pool")) errors["consent-talent_pool"] = "consentRequired";
   return errors;
+}
+
+export function talentPoolInput(
+  fields: ApplyFields,
+  form: Pick<ApplicationForm, "form_revision" | "privacy">,
+  locale: FormLocale,
+): TalentPoolInput {
+  const phone = fields.phone.trim();
+  return {
+    full_name: fields.fullName.trim(),
+    email: fields.email.trim(),
+    phone: phone || undefined,
+    phone_country_code: phone && fields.phoneCountry ? fields.phoneCountry : undefined,
+    linkedin_url: fields.linkedinUrl.trim() || undefined,
+    locale,
+    form_revision: form.form_revision,
+    consents: form.privacy.purposes
+      .filter(({ purpose }) => fields.consents.includes(purpose))
+      .map(({ purpose, notice }) => ({ purpose, notice_version: notice.version, notice_sha256: notice.sha256 })),
+    privacy_notice: {
+      version: form.privacy.privacy_notice.version,
+      sha256: form.privacy.privacy_notice.sha256,
+    },
+    website: fields.website,
+  };
 }
 
 /** The failures whose application wording would speak of a job or an application. */

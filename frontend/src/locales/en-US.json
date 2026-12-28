@@ -1304,6 +1304,8 @@
         "ai_scoring": "AI-assisted evaluation of my profile"
       },
       "consentHint": "The talent pool consent is required. AI-assisted evaluation is optional.",
+      "loading": "Loading the talent pool form",
+      "loadFailed": "The talent pool form could not be loaded.",
       "submit": "Join the talent pool",
       "receipt": {
         "emailTitle": "Check your email",
