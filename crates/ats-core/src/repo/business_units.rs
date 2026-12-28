@@ -9,7 +9,7 @@ use sqlx::Row;
 use sqlx::postgres::PgRow;
 
 use crate::auth::permissions::BusinessUnitFilter;
-use crate::business_units::{BrandingConfig, ValidBusinessUnit};
+use crate::business_units::{BrandingConfig, IndustryVertical, ValidBusinessUnit};
 use crate::country_packs::DistanceUnit;
 use crate::db::DbError;
 use crate::ids::BusinessUnitId;
@@ -32,6 +32,9 @@ pub struct BusinessUnit {
     pub privacy_contact_email: Option<String>,
     /// The unit's retention after last activity, in days; `None` is the Country Pack default.
     pub retention_days: Option<u32>,
+    pub industry_vertical: Option<IndustryVertical>,
+    pub company_summary: Option<String>,
+    pub website_url: Option<String>,
     pub archived_at: Option<Timestamp>,
     pub created_at: Timestamp,
 }
@@ -76,6 +79,7 @@ macro_rules! columns {
     () => {
         "id, name, country_code, tax_id, currency_code, distance_unit, is_external_client,
        branding_config::text AS branding_config, privacy_contact_email, retention_days,
+       industry_vertical, company_summary, website_url,
        (extract(epoch FROM archived_at) * 1000000)::bigint AS archived_at,
        (extract(epoch FROM created_at) * 1000000)::bigint AS created_at"
     };
@@ -129,14 +133,16 @@ WHERE /*tenant*/organization_id = $1 AND id = ANY($2)"
 const INSERT: &str = "\
 INSERT INTO business_units (
     id, organization_id, name, country_code, tax_id, currency_code, distance_unit,
-    is_external_client, branding_config, privacy_contact_email, retention_days, created_at
-) VALUES ($2, $1, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $12, to_timestamp($11::float8 / 1000000))";
+    is_external_client, branding_config, privacy_contact_email, retention_days, created_at,
+    industry_vertical, company_summary, website_url
+) VALUES ($2, $1, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $12, to_timestamp($11::float8 / 1000000),
+    $13, $14, $15)";
 
 const UPDATE: &str = "\
 UPDATE business_units
 SET name = $3, country_code = $4, tax_id = $5, currency_code = $6, distance_unit = $7,
     is_external_client = $8, branding_config = $9::jsonb, privacy_contact_email = $10,
-    retention_days = $11
+    retention_days = $11, industry_vertical = $12, company_summary = $13, website_url = $14
 WHERE /*tenant*/organization_id = $1 AND id = $2";
 
 const ARCHIVE: &str = "\
@@ -207,6 +213,15 @@ fn read(row: PgRow) -> Result<BusinessUnit, DbError> {
             .map(|days| u32::try_from(days).map_err(|_| UnknownValue("retention_days")))
             .transpose()
             .map_err(|error| DbError::Query(Box::new(error)))?,
+        industry_vertical: row
+            .try_get::<Option<String>, _>("industry_vertical")?
+            .map(|value| {
+                IndustryVertical::parse(&value)
+                    .ok_or_else(|| DbError::Query(Box::new(UnknownValue("industry_vertical"))))
+            })
+            .transpose()?,
+        company_summary: row.try_get("company_summary")?,
+        website_url: row.try_get("website_url")?,
         archived_at: archived_at.map(from_micros),
         created_at: from_micros(row.try_get("created_at")?),
     })
@@ -409,6 +424,9 @@ pub async fn create(
         .bind(unit.privacy_contact_email.as_deref())
         .bind(micros(now))
         .bind(unit.retention_days.map(days_column))
+        .bind(unit.industry_vertical.map(IndustryVertical::as_str))
+        .bind(unit.company_summary.as_deref())
+        .bind(unit.website_url.as_deref())
         .execute(tx.conn())
         .await?;
     Ok(get(tx, id).await?.expect("the unit was just created"))
@@ -434,6 +452,9 @@ pub async fn update(
         .bind(branding_json(&unit.branding_config))
         .bind(unit.privacy_contact_email.as_deref())
         .bind(unit.retention_days.map(days_column))
+        .bind(unit.industry_vertical.map(IndustryVertical::as_str))
+        .bind(unit.company_summary.as_deref())
+        .bind(unit.website_url.as_deref())
         .execute(tx.conn())
         .await?;
     if result.rows_affected() == 0 {

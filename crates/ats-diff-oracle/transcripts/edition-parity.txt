@@ -838,16 +838,19 @@ exit 0
 <       "archived": false,
 <       "archived_at": null,
 <       "branding_config": {},
+<       "company_summary": null,
 <       "country_code": "DE",
 <       "created_at": "<timestamp>",
 <       "currency_code": "EUR",
 <       "distance_unit": "km",
 <       "id": "<id-6>",
+<       "industry_vertical": null,
 <       "is_external_client": false,
 <       "name": "Acme Recruiting",
 <       "privacy_contact_email": null,
 <       "retention_days": null,
-<       "tax_id": null
+<       "tax_id": null,
+<       "website_url": null
 <     }
 <   ]
 < }
@@ -866,16 +869,19 @@ exit 0
 <   "archived": false,
 <   "archived_at": null,
 <   "branding_config": {},
+<   "company_summary": null,
 <   "country_code": "BR",
 <   "created_at": "<timestamp>",
 <   "currency_code": "BRL",
 <   "distance_unit": "km",
 <   "id": "<id-8>",
+<   "industry_vertical": null,
 <   "is_external_client": true,
 <   "name": "Acme Client Agency",
 <   "privacy_contact_email": null,
 <   "retention_days": null,
-<   "tax_id": null
+<   "tax_id": null,
+<   "website_url": null
 < }
 
 ## 12. update the external-client business unit
@@ -891,16 +897,19 @@ exit 0
 <   "archived": false,
 <   "archived_at": null,
 <   "branding_config": {},
+<   "company_summary": null,
 <   "country_code": "BR",
 <   "created_at": "<timestamp>",
 <   "currency_code": "BRL",
 <   "distance_unit": "km",
 <   "id": "<id-8>",
+<   "industry_vertical": null,
 <   "is_external_client": true,
 <   "name": "Acme Client Agency Brazil",
 <   "privacy_contact_email": null,
 <   "retention_days": null,
-<   "tax_id": null
+<   "tax_id": null,
+<   "website_url": null
 < }
 
 ## 13. create an internal business unit
@@ -916,16 +925,19 @@ exit 0
 <   "archived": false,
 <   "archived_at": null,
 <   "branding_config": {},
+<   "company_summary": null,
 <   "country_code": "US",
 <   "created_at": "<timestamp>",
 <   "currency_code": "USD",
 <   "distance_unit": "mi",
 <   "id": "<id-9>",
+<   "industry_vertical": null,
 <   "is_external_client": false,
 <   "name": "Acme Engineering",
 <   "privacy_contact_email": null,
 <   "retention_days": null,
-<   "tax_id": null
+<   "tax_id": null,
+<   "website_url": null
 < }
 
 ## 14. invite a recruiter
@@ -2049,16 +2061,19 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "archived": false,
 <       "archived_at": null,
 <       "branding_config": {},
+<       "company_summary": null,
 <       "country_code": "BR",
 <       "created_at": "<timestamp>",
 <       "currency_code": "BRL",
 <       "distance_unit": "km",
 <       "id": "<id-27>",
+<       "industry_vertical": null,
 <       "is_external_client": false,
 <       "name": "Globex Staffing",
 <       "privacy_contact_email": null,
 <       "retention_days": null,
-<       "tax_id": null
+<       "tax_id": null,
+<       "website_url": null
 <     }
 <   ]
 < }
@@ -2229,6 +2244,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "status": "draft",
 <   "title": "Line cook",
 <   "updated_at": "<timestamp>",
+<   "valid_through": null,
 <   "workplace_type": "onsite"
 < }
 
@@ -3297,16 +3313,19 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "archived": false,
 <   "archived_at": null,
 <   "branding_config": {},
+<   "company_summary": null,
 <   "country_code": "DE",
 <   "created_at": "<timestamp>",
 <   "currency_code": "EUR",
 <   "distance_unit": "km",
 <   "id": "<id-55>",
+<   "industry_vertical": null,
 <   "is_external_client": false,
 <   "name": "Acme Integrations",
 <   "privacy_contact_email": null,
 <   "retention_days": null,
-<   "tax_id": null
+<   "tax_id": null,
+<   "website_url": null
 < }
 
 ## 81. GET /v1/edition without a session
@@ -3400,6 +3419,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "status": "draft",
 <   "title": "Platform Engineer",
 <   "updated_at": "<timestamp>",
+<   "valid_through": null,
 <   "workplace_type": "onsite"
 < }
 
@@ -3470,6 +3490,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "status": "draft",
 <   "title": "Platform Engineer",
 <   "updated_at": "<timestamp>",
+<   "valid_through": null,
 <   "workplace_type": "onsite"
 < }
 
@@ -3547,6 +3568,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "status": "pending_approval",
 <   "title": "Platform Engineer",
 <   "updated_at": "<timestamp>",
+<   "valid_through": null,
 <   "workplace_type": "onsite"
 < }
 
@@ -3620,6 +3642,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "status": "open",
 <   "title": "Platform Engineer",
 <   "updated_at": "<timestamp>",
+<   "valid_through": null,
 <   "workplace_type": "onsite"
 < }
 
@@ -5333,6 +5356,14 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <               "description": "1 to 200 characters after trimming.",
 <               "type": "string"
 <             },
+<             "valid_through": {
+<               "description": "RFC 3339. Until when the posting is offered to search engines; it never closes the job.",
+<               "format": "date-time",
+<               "type": [
+<                 "string",
+<                 "null"
+<               ]
+<             },
 <             "workplace_type": {
 <               "oneOf": [
 <                 {
@@ -6189,6 +6220,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "status": "draft",
 <   "title": "Support Analyst",
 <   "updated_at": "<timestamp>",
+<   "valid_through": null,
 <   "workplace_type": "onsite"
 < }
 
@@ -6275,6 +6307,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "status": "pending_approval",
 <   "title": "Support Analyst",
 <   "updated_at": "<timestamp>",
+<   "valid_through": null,
 <   "workplace_type": "onsite"
 < }
 
@@ -6357,6 +6390,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "status": "open",
 <   "title": "Support Analyst",
 <   "updated_at": "<timestamp>",
+<   "valid_through": null,
 <   "workplace_type": "onsite"
 < }
 

@@ -311,10 +311,15 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Career site**: a business unit's public site at `/careers/{organization_slug}/{career_site_slug}`, built from a block document.
 - **Career site revision**: one immutable version of a career site's block document, `draft`, `published`, or `archived`; publishing an earlier one is a rollback.
 - **Block document**: the typed JSON of a career site: theme tokens and an ordered list of blocks. It holds no HTML, script, or link.
-- **Block**: one section of a career site, of one of eight types (`hero`, `stats_strip`, `culture_values`, `benefits_grid`, `team_testimonials`, `open_roles_board`, `faq_accordion`, `cta_banner`).
-- **Theme tokens**: a career site's `theme_mode`, `brand_primary_color`, `font_pair`, and `logo_url`.
+- **Block**: one section of a career site, of one of twelve types (`hero`, `stats_strip`, `culture_values`, `benefits_grid`, `team_testimonials`, `open_roles_board`, `faq_accordion`, `cta_banner`, and, from Career Builder v2, `hiring_process`, `problem_spaces`, `talent_pool_cta`, `work_model_highlight`).
+- **Theme tokens**: a career site's `theme_mode`, `brand_primary_color`, `font_pair`, `logo_url`, and, from Career Builder v2, `archetype`, `surface_style`, `corner_radius`, `density`, and `hero_variant`.
 - **Contrast resolver**: the function that adjusts a brand color until it meets WCAG AA (4.5:1) against the site's surface.
 - **Open roles board**: the block that lists the unit's open jobs, with country and department filters.
+- **Archetype**: one of ten named visual styles of a career site, such as `editorial_minimal` or `mobility_frontline`; it selects the look, never the content.
+- **Inspiration preset**: a curated starting point for a career site in one industry vertical: an archetype, default theme tokens, skeleton blocks, and the reason it converts. Its reference brands are plain text only.
+- **Industry vertical**: the business sector of a business unit, one of a closed list; it selects the inspiration presets offered and informs generation.
+- **Server-rendered page**: a public `/careers/*` page whose first HTML, with its metadata, structured data, readable content, and status code, comes from the API server.
+- **Markdown mirror**: the plain Markdown version, with YAML front matter, of a public job page, for AI agents and other text readers.
 - **Fast Apply**: the public application form: name, contact, resume, knockout answers, and the consent bar, with no account.
 - **Consent bar**: the part of the form that shows the controller's privacy notice and offers each consent purpose, unticked.
 - **Contact key**: the one key a public submission must prove: the email when given, else the phone.
