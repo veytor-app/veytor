@@ -1318,6 +1318,7 @@
       "errors": {
         "rateLimited": "Muitos envios a partir desta conexão. Tente novamente mais tarde.",
         "closed": "Este banco de talentos não aceita mais envios.",
+        "formChanged": "O formulário mudou. Escolha seus consentimentos novamente e envie.",
         "csrf": "A página não conseguiu enviar seus dados. Recarregue-a e tente novamente.",
         "unavailable": "Seus dados não foram enviados. Tente novamente em alguns minutos.",
         "offline": "Você está sem conexão, por isso seus dados não foram enviados. Envie-os novamente quando a conexão voltar.",

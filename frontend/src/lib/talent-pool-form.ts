@@ -16,6 +16,9 @@ export function validateTalentPool(
   form: Pick<ApplicationForm, "files">,
 ): ApplyErrors {
   const errors = validateApplication({ ...fields, usePhone: false }, resume, { ...form, knockout_questions: [] });
+  // Nothing here names a default country, and the server would silently read a national number as the unit's.
+  const phone = fields.phone.trim();
+  if (phone && !fields.phoneCountry && !/^(\+|00)/.test(phone)) errors.phone = "phone";
   if (!fields.consents.includes("talent_pool")) errors["consent-talent_pool"] = "consentRequired";
   return errors;
 }
@@ -46,7 +49,15 @@ export function talentPoolInput(
 }
 
 /** The failures whose application wording would speak of a job or an application. */
-const OWN_MESSAGES = ["rateLimited", "closed", "csrf", "unavailable", "offline", "unknownOutcome"] as const;
+const OWN_MESSAGES = [
+  "rateLimited",
+  "closed",
+  "formChanged",
+  "csrf",
+  "unavailable",
+  "offline",
+  "unknownOutcome",
+] as const;
 
 export function talentPoolMessageKey(message: ApplyErrorKey) {
   const own = OWN_MESSAGES.find((key) => key === message);
