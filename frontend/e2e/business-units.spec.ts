@@ -441,6 +441,11 @@ test.describe("Permissions in navigation", () => {
     await expect(page.getByTestId("settings-subnav").getByRole("link")).toHaveText([app.t("nav.settingsCalendar")]);
     await page.goto("/settings/roles");
     await expect(page.getByTestId("forbidden-page")).toBeVisible();
-    await app.expectGlobalCriteria("nav.settingsRoles");
+    await app.expectGlobalCriteria("nav.settingsRoles", {
+      // What the calendar page reads.
+      apiRequests: ["v1/me/calendar-connection", "v1/me/scheduling-preferences"].map((path) =>
+        new URL(path, app.monitor.apiBase).toString(),
+      ),
+    });
   });
 });
