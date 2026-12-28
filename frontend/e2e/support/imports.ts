@@ -104,6 +104,7 @@ function row(
     line,
     action,
     application_id: null,
+    job_id: null,
     candidate_id: null,
     changed_since_preview: false,
     committed_action: null,
