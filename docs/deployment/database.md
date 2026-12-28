@@ -300,6 +300,8 @@ builds under an exclusive lock on `applications`: nothing can read or write it u
 migration transaction commits. Run it in the upgrade window, with the application stopped. The
 time grows with the number of applications.
 
+Before you go back to the previous build, stop the imports that are running.
+
 The analytics migration builds `stage_transitions_analytics_idx` with a plain `CREATE INDEX`,
 which blocks writes to `stage_transitions` (so every stage move) while it builds. For a large
 installation, create it by hand before deploying; the migration then finds it:
