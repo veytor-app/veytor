@@ -1,6 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 
-import { apiClient } from "@/lib/api-client";
+import { apiClient, isApiError } from "@/lib/api-client";
 import type { components } from "@/lib/api-types.gen";
 import { backgroundHeaders, liveReads } from "@/lib/background-reads";
 
@@ -12,6 +12,16 @@ export type AddPlan = Schema["AddPlan"];
 
 /** How often the column reads again while the job's run is `pending`. */
 export const PENDING_RUN_MS = 3000;
+
+/** A viewer the API refuses has a board without the column. */
+export const isRefusedViewer = (error: unknown) => isApiError(error) && [401, 403, 404].includes(error.status);
+
+/** Whether the column reads again: a refused viewer keeps the cached `pending`, which never ends. */
+export const awaitsRun = (status: string | undefined, error: unknown) =>
+  status === "pending" && !isRefusedViewer(error);
+
+/** A plan read that no retry can pass: the suggestion is gone, or a colleague has decided it. */
+export const endsAdd = (error: unknown) => isApiError(error) && (error.status === 404 || error.status === 409);
 
 export const rediscoveryKey = (unit: string, job: string) => [...pipelineKey(unit), "rediscovery", job] as const;
 

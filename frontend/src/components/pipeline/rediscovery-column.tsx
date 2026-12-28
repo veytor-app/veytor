@@ -8,10 +8,16 @@ import { PersonAvatar } from "@/components/brand/person-avatar";
 import { USER_CONTENT } from "@/components/jobs/user-content";
 import { useFormatDateTime } from "@/components/privacy/portal-format";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
-import { isApiError } from "@/lib/api-client";
 import { refreshActive } from "@/lib/background-reads";
 import type { Stage } from "@/lib/pipeline/api";
-import { PENDING_RUN_MS, rediscoveryKey, rediscoveryQuery, type Suggestion } from "@/lib/pipeline/rediscovery";
+import {
+  awaitsRun,
+  isRefusedViewer,
+  PENDING_RUN_MS,
+  rediscoveryKey,
+  rediscoveryQuery,
+  type Suggestion,
+} from "@/lib/pipeline/rediscovery";
 import { contactLine } from "@/lib/talent-pool";
 
 import { RediscoveredBadge } from "./rediscovered-badge";
@@ -42,7 +48,7 @@ export function RediscoveryColumn({ unit, job, stages, applications, canManage, 
   const trigger = useRef<HTMLElement | null>(null);
   const run = query.data?.run;
   const items = query.data?.items ?? [];
-  const pending = run?.status === "pending";
+  const pending = awaitsRun(run?.status, query.error);
 
   useEffect(() => {
     if (!pending) return;
@@ -61,7 +67,7 @@ export function RediscoveryColumn({ unit, job, stages, applications, canManage, 
   }, [client, unit, job, applications]);
 
   // A viewer the API refuses has a board without this column, never an error in its place.
-  if (isApiError(query.error) && [401, 403, 404].includes(query.error.status)) return null;
+  if (isRefusedViewer(query.error)) return null;
 
   return (
     <section
@@ -142,6 +148,10 @@ export function RediscoveryColumn({ unit, job, stages, applications, canManage, 
         canManage={canManage}
         close={() => setOpen(undefined)}
         added={added}
+        decided={() => {
+          // The card is about to leave: focus goes to the heading, not to a button that disappears.
+          trigger.current = null;
+        }}
         showApplication={showApplication}
         restoreFocus={() => {
           const target = trigger.current;
