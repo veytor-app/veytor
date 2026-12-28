@@ -206,6 +206,8 @@ pub enum AuditAction {
     SchedulingCalendarConnected,
     SchedulingCalendarDisconnected,
     SchedulingCalendarNeedsReconnect,
+    /// `scheduling.booked` (interview scheduling spec §7.6): IDs only.
+    SchedulingBooked,
     CandidateDossierRead,
     CareerSiteRevisionCreated,
     CareerSitePublished,
@@ -331,6 +333,7 @@ impl AuditAction {
         Self::SchedulingCalendarConnected,
         Self::SchedulingCalendarDisconnected,
         Self::SchedulingCalendarNeedsReconnect,
+        Self::SchedulingBooked,
         Self::CandidateDossierRead,
         Self::WebhookEndpointCreated,
         Self::WebhookEndpointUpdated,
@@ -454,6 +457,7 @@ impl AuditAction {
             Self::SchedulingCalendarConnected => "scheduling.calendar_connected",
             Self::SchedulingCalendarDisconnected => "scheduling.calendar_disconnected",
             Self::SchedulingCalendarNeedsReconnect => "scheduling.calendar_needs_reconnect",
+            Self::SchedulingBooked => "scheduling.booked",
             Self::CandidateDossierRead => "candidate.dossier_read",
             Self::WebhookEndpointCreated => "webhook_endpoint.created",
             Self::WebhookEndpointUpdated => "webhook_endpoint.updated",
@@ -1449,6 +1453,12 @@ pub enum AuditEvent {
         connection_id: crate::ids::CalendarConnectionId,
         reason: ReconnectReason,
     },
+    SchedulingBooked {
+        event_id: crate::ids::ScheduledEventId,
+        link_id: crate::ids::SchedulingLinkId,
+        interviewer_user_id: UserId,
+        pool_id: Option<InterviewerPoolId>,
+    },
     WebhookEndpointCreated,
     /// The names of the changed fields, never a value.
     WebhookEndpointUpdated {
@@ -1479,6 +1489,7 @@ impl AuditEvent {
             Self::SchedulingCalendarNeedsReconnect { .. } => {
                 AuditAction::SchedulingCalendarNeedsReconnect
             }
+            Self::SchedulingBooked { .. } => AuditAction::SchedulingBooked,
             Self::WebhookEndpointCreated => AuditAction::WebhookEndpointCreated,
             Self::WebhookEndpointUpdated { .. } => AuditAction::WebhookEndpointUpdated,
             Self::WebhookEndpointDeleted => AuditAction::WebhookEndpointDeleted,
@@ -1947,6 +1958,17 @@ impl AuditEvent {
             Self::OfferWithdrawn { offer_id, reason } => {
                 json!({ "offer_id": offer_id, "reason": reason })
             }
+            Self::SchedulingBooked {
+                event_id,
+                link_id,
+                interviewer_user_id,
+                pool_id,
+            } => json!({
+                "event_id": event_id,
+                "link_id": link_id,
+                "interviewer_user_id": interviewer_user_id,
+                "pool_id": pool_id,
+            }),
             Self::SchedulingCancelled { event_id, by } => {
                 json!({ "event_id": event_id, "by": by })
             }
