@@ -17,7 +17,7 @@ use crate::business_units::IndustryVertical;
 use crate::jobs::JobLanguage;
 
 pub const PURPOSE: &str = "career_site.generate";
-pub const PROMPT_VERSION: &str = "2026-12-29";
+pub const PROMPT_VERSION: &str = "2026-12-30";
 /// The longest prompt, in characters.
 pub const MAX_PROMPT_CHARS: usize = 2000;
 const MAX_OUTPUT_TOKENS: u32 = 8192;
@@ -89,8 +89,9 @@ fn instructions(brief: &Brief<'_>) -> Result<String, LlmError> {
          It has 2 to 12 blocks, each type at most once, with exactly one hero and exactly one \
          open_roles_board. Besides them there are stats_strip, culture_values, benefits_grid, \
          team_testimonials, faq_accordion, cta_banner, hiring_process (2 to 6 steps, numbered \
-         from 1 in order), problem_spaces (the problems the teams solve) and \
-         work_model_highlight (how and where people work). All texts are plain text in the \
+         from 1 in order), problem_spaces (the problems the teams solve), \
+         work_model_highlight (how and where people work) and talent_pool_cta (an invitation to \
+         leave a resume for future roles). All texts are plain text in the \
          output language. Do not invent numbers, names, or quotes you were not given, and name \
          no other company or brand. When a current document is given, keep every block and \
          text of it that the request does not ask to change, and write the whole next \
@@ -318,6 +319,28 @@ mod tests {
                 "{value}"
             );
         }
+    }
+
+    #[test]
+    fn the_model_is_told_what_the_talent_pool_block_is_for() {
+        let built = request(&Brief {
+            prompt: "Write it",
+            language: JobLanguage::EnUs,
+            unit_display_name: "Acme",
+            industry_vertical: None,
+            company_summary: None,
+            accent_color: None,
+            open_jobs: &OpenJobs::default(),
+            preset: None,
+            parent: None,
+        })
+        .unwrap();
+        assert!(built.instructions.contains("each type at most once"));
+        assert!(
+            built
+                .instructions
+                .contains("talent_pool_cta (an invitation to leave a resume for future roles)")
+        );
     }
 
     #[test]
