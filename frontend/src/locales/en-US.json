@@ -1328,6 +1328,7 @@
       "errors": {
         "rateLimited": "Too many submissions from this connection. Try again later.",
         "closed": "This talent pool no longer accepts submissions.",
+        "formChanged": "The form changed. Choose your consents again, then send.",
         "csrf": "The page could not send your details. Reload it and try again.",
         "unavailable": "Your details were not sent. Try again in a few minutes.",
         "offline": "You are offline, so your details were not sent. Send them again when you are back online.",
