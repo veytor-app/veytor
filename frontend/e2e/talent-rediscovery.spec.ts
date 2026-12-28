@@ -203,6 +203,23 @@ test("a job that opens rediscovers the talent pool, and a recruiter adds and dis
       await expect(stage.getByTestId(`pipeline-rediscovered-${application?.id}`)).toBeVisible();
       await expect(column.getByTestId(`rediscovery-card-${phoneOnly.id}`)).toHaveCount(0);
       await expect(column.getByTestId("rediscovery-count")).toHaveText("2");
+      // Every line of the card fits its fixed height, the badge included.
+      const card = stage.getByTestId(`pipeline-card-${application?.id}`);
+      const overlaps = await card.evaluate((element) => {
+        const lines = Array.from(element.children, (child) => {
+          const box = child.getBoundingClientRect();
+          // What a line draws, which a squeezed flex child can draw outside its own box.
+          const drawn = Array.from(child.querySelectorAll("*"), (node) => node.getBoundingClientRect());
+          return {
+            top: Math.min(box.top, ...drawn.filter((r) => r.height > 0).map((r) => r.top)),
+            bottom: Math.max(box.bottom, ...drawn.map((r) => r.bottom)),
+          };
+        });
+        const edge = element.getBoundingClientRect().bottom;
+        return lines.filter((line, index) => line.bottom > (lines[index + 1]?.top ?? edge) + 0.5).length;
+      });
+      expect(overlaps).toBe(0);
+      await shoot(page, (name) => testInfo.outputPath(name), "added");
     });
 
     await test.step("a dismissed suggestion leaves the column", async () => {
