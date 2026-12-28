@@ -6,6 +6,11 @@
 
 use std::sync::Arc;
 
+use ats_core::career_site::public as sites_public;
+use ats_core::ids::JobId;
+use ats_core::jobs::JobLanguage;
+use ats_core::jobs::public::{self as jobs_public, JobFilters, Page as JobsPage, PublicError};
+use ats_core::public_pages::pages::{self, Page};
 use ats_core::public_pages::shell::Shell;
 use axum::Router;
 use axum::extract::State;
@@ -15,9 +20,10 @@ use axum::http::header::{
 use axum::http::{HeaderName, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::error::PageResponse;
+use crate::error::{ApiError, FixedInstance, PageResponse};
 
 const ROBOTS_TAG: HeaderName = HeaderName::from_static("x-robots-tag");
 
@@ -57,10 +63,154 @@ async fn careers(State(state): State<AppState>, uri: Uri) -> Response {
         Some(file) => Some(file.current().await),
         None => None,
     };
-    match address(uri.path()) {
-        Address::Application => application(shell),
-        Address::Organization(_) | Address::Site(..) | Address::Job(..) => not_found(shell),
+    let found = match address(uri.path()) {
+        Address::Application => return application(shell),
+        Address::Organization(organization) => organization_page(&state, organization).await,
+        Address::Site(organization, site) => site_page(&state, organization, site).await,
+        Address::Job(organization, job) => match Uuid::parse_str(job) {
+            Ok(job) => job_page(&state, organization, JobId::from_uuid(job)).await,
+            Err(_) => Ok(Found::Nothing),
+        },
+    };
+    match found {
+        Ok(Found::Page(found)) => {
+            let shell = shell.unwrap_or_else(|| Arc::new(Shell::plain()));
+            let body = shell.render(&found.head, &found.content);
+            page(StatusCode::OK, &shell, body)
+        }
+        // A page without scripts, whatever the web app's shell is.
+        Ok(Found::Closed(closed)) => {
+            let plain = Shell::plain();
+            let body = plain.render(&closed.head, &closed.content);
+            page(StatusCode::GONE, &plain, body)
+        }
+        Ok(Found::Nothing) => not_found(shell),
+        Err(error) => {
+            let mut response = ApiError::from(error).into_response();
+            // The address is not repeated.
+            response.extensions_mut().insert(FixedInstance("/careers"));
+            set(&mut response, CACHE_CONTROL, "no-store");
+            response
+        }
     }
+}
+
+/// What a rendered address leads to.
+enum Found {
+    Page(Page),
+    Closed(Page),
+    Nothing,
+}
+
+/// `None` for the reads' one answer for nothing to show.
+fn shown<T>(read: Result<T, PublicError>) -> Result<Option<T>, ats_core::db::DbError> {
+    match read {
+        Ok(value) => Ok(Some(value)),
+        Err(PublicError::NotFound) => Ok(None),
+        Err(PublicError::Db(error)) => Err(error),
+    }
+}
+
+async fn job_page(
+    state: &AppState,
+    organization: &str,
+    job: JobId,
+) -> Result<Found, ats_core::db::DbError> {
+    let origin = state.auth.public_origin.as_deref();
+    let open =
+        shown(jobs_public::get_open(&state.pool, &state.digest_keys, organization, job).await)?;
+    if let Some(open) = open {
+        return Ok(Found::Page(pages::job_page(&open, origin)));
+    }
+    let Some(language) = jobs_public::closed_language(&state.pool, organization, job).await? else {
+        return Ok(Found::Nothing);
+    };
+    let linked = shown(sites_public::list_sites(&state.pool, organization).await)?.is_some()
+        || open_jobs(state, organization, JobFilters::default())
+            .await?
+            .is_some();
+    Ok(Found::Closed(pages::closed_page(
+        language,
+        linked.then_some(organization),
+    )))
+}
+
+async fn open_jobs(
+    state: &AppState,
+    organization: &str,
+    filters: JobFilters,
+) -> Result<Option<jobs_public::PublicJobList>, ats_core::db::DbError> {
+    let page = JobsPage {
+        after: None,
+        limit: jobs_public::MAX_PAGE,
+    };
+    shown(jobs_public::list_open(&state.pool, organization, page, &filters).await)
+}
+
+async fn site_page(
+    state: &AppState,
+    organization: &str,
+    site: &str,
+) -> Result<Found, ats_core::db::DbError> {
+    let Some(published) = shown(sites_public::get_site(&state.pool, organization, site).await)?
+    else {
+        return Ok(Found::Nothing);
+    };
+    let filters = JobFilters {
+        career_site: Some(published.career_site_slug.clone()),
+        ..JobFilters::default()
+    };
+    let jobs = open_jobs(state, organization, filters)
+        .await?
+        .map(|list| list.items)
+        .unwrap_or_default();
+    Ok(Found::Page(pages::site_page(
+        organization,
+        &published,
+        &jobs,
+        state.auth.public_origin.as_deref(),
+    )))
+}
+
+async fn organization_page(
+    state: &AppState,
+    organization: &str,
+) -> Result<Found, ats_core::db::DbError> {
+    let sites =
+        shown(sites_public::list_sites(&state.pool, organization).await)?.unwrap_or_default();
+    let jobs = open_jobs(state, organization, JobFilters::default()).await?;
+    let (name, jobs) = match jobs {
+        Some(list) => (Some(list.organization_name), list.items),
+        None if sites.is_empty() => return Ok(Found::Nothing),
+        None => (
+            jobs_public::organization_name(&state.pool, organization).await?,
+            Vec::new(),
+        ),
+    };
+    let Some(name) = name else {
+        return Ok(Found::Nothing);
+    };
+    // An organization has no language of its own: its newest job's, else its first site's.
+    let language = match (jobs.first(), sites.first()) {
+        (Some(job), _) => job.language,
+        (None, Some(site)) => {
+            shown(sites_public::get_site(&state.pool, organization, &site.career_site_slug).await)?
+                .map_or(JobLanguage::EnUs, |site| site.language)
+        }
+        (None, None) => JobLanguage::EnUs,
+    };
+    let sites: Vec<(String, String)> = sites
+        .into_iter()
+        .map(|site| (site.career_site_slug, site.display_name))
+        .collect();
+    Ok(Found::Page(pages::organization_page(
+        organization,
+        &name,
+        language,
+        &sites,
+        &jobs,
+        state.auth.public_origin.as_deref(),
+    )))
 }
 
 /// A page of the web app: the shell as it is, never indexed or stored.

@@ -1,0 +1,18 @@
+{
+  "requirements": "Requirements",
+  "optional_requirement": "Nice to have",
+  "apply": "Apply",
+  "location": "Location",
+  "workplace": "Workplace",
+  "contract": "Contract",
+  "salary": "Salary",
+  "department": "Department",
+  "open_positions": "Open positions",
+  "career_sites": "Career sites",
+  "closed_title": "Job closed",
+  "closed_body": "This job has closed and no longer accepts applications.",
+  "see_open_jobs": "See the open jobs",
+  "workplace_types": { "onsite": "On-site", "hybrid": "Hybrid", "remote": "Remote" },
+  "periods": { "year": "per year", "month": "per month", "week": "per week", "day": "per day", "hour": "per hour" },
+  "contract_types": {}
+}

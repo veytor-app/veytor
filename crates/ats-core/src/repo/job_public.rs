@@ -123,8 +123,21 @@ WHERE /*tenant*/b.organization_id = $1 AND b.career_site_slug = $2 AND b.archive
         AND r.status = 'published'
   )";
 
+const CLOSED_LANGUAGE: &str = "
+SELECT j.language
+FROM jobs j
+JOIN business_units b ON b.organization_id = j.organization_id AND b.id = j.business_unit_id
+WHERE /*tenant*/j.organization_id = $1 AND j.id = $2
+  AND j.status IN ('closed', 'filled') AND j.opened_at IS NOT NULL
+  AND b.archived_at IS NULL";
+
+const ORGANIZATION_NAME: &str = "
+SELECT o.name FROM organizations o WHERE /*tenant*/o.id = $1";
+
 /// The queries of this module, for the REL-01 test.
-pub const QUERIES: [&str; 6] = [
+pub const QUERIES: [&str; 8] = [
+    CLOSED_LANGUAGE,
+    ORGANIZATION_NAME,
     FEED,
     LIST_OPEN,
     GET_OPEN,
@@ -410,4 +423,29 @@ pub async fn get_open(tx: &mut PublicReadTx, id: JobId) -> Result<Option<PublicJ
         description: row.try_get("description")?,
         requirements: requirements.into_iter().map(|item| item.0).collect(),
     }))
+}
+
+/// The language of the job `id` when it is closed or filled after it was open.
+pub async fn closed_language(
+    tx: &mut PublicReadTx,
+    id: JobId,
+) -> Result<Option<JobLanguage>, DbError> {
+    let organization_id = tx.organization_id();
+    let language: Option<String> = sqlx::query_scalar(&tenant_sql(CLOSED_LANGUAGE))
+        .bind(organization_id.as_uuid())
+        .bind(id.as_uuid())
+        .fetch_optional(tx.conn())
+        .await?;
+    language
+        .map(|language| JobLanguage::parse(&language).ok_or_else(|| unknown("language")))
+        .transpose()
+}
+
+/// The name of the transaction's organization.
+pub async fn organization_name(tx: &mut PublicReadTx) -> Result<Option<String>, DbError> {
+    let organization_id = tx.organization_id();
+    Ok(sqlx::query_scalar(&tenant_sql(ORGANIZATION_NAME))
+        .bind(organization_id.as_uuid())
+        .fetch_optional(tx.conn())
+        .await?)
 }

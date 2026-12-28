@@ -139,7 +139,7 @@ pub(crate) fn major_units(minor: i64, exponent: u8) -> String {
 
 /// The description as the public job page shows it: blank lines end a paragraph or a list, a
 /// line that starts with `- ` is a list item, and every character is escaped.
-fn description_html(description: &str) -> String {
+pub(crate) fn description_html(description: &str) -> String {
     let text = xml_text(description)
         .replace("\r\n", "\n")
         .replace('\r', "\n");
