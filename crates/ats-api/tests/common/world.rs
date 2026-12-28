@@ -187,6 +187,8 @@ pub struct Tenant {
     pub interviewer_pool: uuid::Uuid,
     /// An open scheduling link of the pipeline application, with the pool above.
     pub scheduling_link: uuid::Uuid,
+    /// A cancelled interview of that link, with the first user as its interviewer.
+    pub scheduled_event: uuid::Uuid,
     /// An SMS channel account, whose provider account ID is `AC` and the organization's ID.
     pub account: ats_core::ids::ChannelAccountId,
     pub question_sets: Vec<ats_core::ids::ScreeningQuestionSetId>,
@@ -208,6 +210,7 @@ impl Tenant {
             self.gate_proposal.to_string(),
             self.interviewer_pool.to_string(),
             self.scheduling_link.to_string(),
+            self.scheduled_event.to_string(),
             self.account.to_string(),
         ]);
         ids.extend(self.question_sets.iter().map(|set| set.to_string()));
@@ -551,6 +554,7 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
         users[0].id,
     )
     .await;
+    let scheduled_event = scheduled_event(pool, scheduling_link, users[0].id).await;
     let (screening_session, screening_message) =
         screening_session(pool, id, first_unit, &pipeline, users[0].id).await;
     let (career_site_slug, career_site_revision) =
@@ -580,6 +584,7 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
         gate_proposal,
         interviewer_pool,
         scheduling_link,
+        scheduled_event,
         account,
         question_sets,
         screening_session,
@@ -735,6 +740,39 @@ async fn scheduling_link(
     .expect("seed scheduling link");
     tx.commit().await.expect("commit the link");
     link
+}
+
+/// Cancelled, so that a cancel of it is refused and queues nothing.
+async fn scheduled_event(pool: &sqlx::PgPool, link: uuid::Uuid, user: UserId) -> uuid::Uuid {
+    let event = uuid::Uuid::new_v4();
+    let mut tx = pool.begin().await.expect("begin");
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .expect("system access");
+    sqlx::query(
+        "INSERT INTO scheduled_events (id, organization_id, business_unit_id, job_id,
+             application_id, link_id, candidate_id, interviewer_user_id, provider,
+             provider_account_id, starts_at, ends_at, blocked_range, interviewer_time_zone,
+             candidate_time_zone, status, cancel_reason, cancelled_at, calendar_sync,
+             sync_operation, reminder_channel, confirmation_delivery, booked_at)
+         SELECT $1, organization_id, business_unit_id, job_id, application_id, id, candidate_id,
+             $2, 'google', 'account', t, t + interval '30 minutes',
+             tstzrange(t, t + interval '30 minutes'), 'Etc/UTC', 'Etc/UTC', 'cancelled', 'staff',
+             now(), 'synced', 'delete', 'none', 'skipped', now()
+         FROM scheduling_links,
+             LATERAL (SELECT date_bin('15 minutes', now() + interval '2 days',
+                 timestamptz '2000-01-01 00:00:00+00') AS t) AS slot
+         WHERE id = $3",
+    )
+    .bind(event)
+    .bind(user.as_uuid())
+    .bind(link)
+    .execute(&mut *tx)
+    .await
+    .expect("seed scheduled event");
+    tx.commit().await.expect("commit the event");
+    event
 }
 
 /// Preferences and a calendar connection of `user`, and a pool of `unit` with that member.

@@ -1,0 +1,15 @@
+Sua entrevista para {job_title} em {organization_name} está agendada
+---
+Olá,
+
+Sua entrevista está agendada.
+
+Vaga: {job_title}
+Organização: {organization_name}
+Entrevista: {interview_title}
+Duração: {duration}
+
+Veja, altere ou cancele pelo seu link pessoal:
+{link}
+
+Não o compartilhe: quem tiver o link pode alterar ou cancelar a sua entrevista.

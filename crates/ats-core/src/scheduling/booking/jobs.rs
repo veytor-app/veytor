@@ -12,12 +12,26 @@ use underway::{Job, To};
 use crate::db::DbError;
 use crate::queue::{
     CalendarSyncInput, CalendarSyncQueue, SchedulingMessageInput, SchedulingMessageQueue,
+    SchedulingReminderInput, SchedulingReminderQueue,
 };
 
 /// Queue name of the job that writes, deletes, and purges provider events.
 pub const CALENDAR_SYNC_JOB: &str = "scheduling.calendar_sync";
 /// Queue name of the job that sends the candidate's four interview messages.
 pub const CONFIRMATION_JOB: &str = "scheduling.confirmation";
+/// Queue name of the job that sends one reminder.
+pub const REMINDER_JOB: &str = "scheduling.reminder";
+
+/// The row's own budget of 5 attempts decides when a reminder ends; the spare task attempts
+/// cover a run that found the row claimed.
+pub fn reminder_retry_policy() -> RetryPolicy {
+    RetryPolicy::builder()
+        .max_attempts(8)
+        .initial_interval_ms(30_000)
+        .max_interval_ms(900_000)
+        .backoff_coefficient(2.0)
+        .build()
+}
 
 /// The row's own budget of 5 attempts decides when a sync ends; the spare task attempts cover a
 /// run that found the row claimed.
@@ -140,6 +154,48 @@ impl SchedulingMessageQueue for MessageProducer {
         Box::pin(async move {
             self.job
                 .enqueue_using(connection, input)
+                .await
+                .map_err(failed)?;
+            Ok(())
+        })
+    }
+}
+
+/// `scheduling.reminder` on the caller's transaction.
+#[derive(Clone)]
+pub struct ReminderProducer {
+    job: Job<SchedulingReminderInput, ()>,
+}
+
+impl ReminderProducer {
+    pub async fn build(pool: PgPool) -> Result<Self, DbError> {
+        let job = Job::builder()
+            .step(|_, _: SchedulingReminderInput| async move { To::done() })
+            .retry_policy(reminder_retry_policy())
+            .name(REMINDER_JOB)
+            .pool(pool)
+            .build()
+            .await
+            .map_err(failed)?;
+        Ok(Self { job })
+    }
+}
+
+impl SchedulingReminderQueue for ReminderProducer {
+    fn enqueue_after<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a SchedulingReminderInput,
+        delay: Duration,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        Box::pin(async move {
+            // Whole seconds, rounded up: a reminder never runs before it is due.
+            let seconds = delay.as_secs() + u64::from(delay.subsec_nanos() > 0);
+            let delay = jiff::Span::new()
+                .try_seconds(i64::try_from(seconds).unwrap_or(i64::MAX))
+                .map_err(failed)?;
+            self.job
+                .enqueue_after_using(connection, input, delay)
                 .await
                 .map_err(failed)?;
             Ok(())

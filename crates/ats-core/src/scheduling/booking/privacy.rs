@@ -102,9 +102,16 @@ FROM old
 WHERE e.organization_id = $1 AND e.id = old.id
 RETURNING e.id, old.live";
 
+const LOCK_REMINDERS: &str = "\
+SELECT r.id FROM scheduled_event_reminders r
+JOIN scheduled_events e ON e.organization_id = r.organization_id AND e.id = r.event_id
+WHERE /*tenant*/r.organization_id = $1 AND e.business_unit_id = $2 AND e.candidate_id = $3
+ORDER BY r.id FOR UPDATE OF r";
+
 const SKIP_REMINDERS: &str = "\
 UPDATE scheduled_event_reminders r
-SET status = 'skipped', outcome_code = 'candidate_erased', claim_token = NULL
+SET status = 'skipped', outcome_code = 'candidate_erased', claim_token = NULL,
+    claimed_until = NULL
 FROM scheduled_events e
 WHERE /*tenant*/r.organization_id = $1 AND e.organization_id = r.organization_id
   AND e.id = r.event_id AND e.business_unit_id = $2 AND e.candidate_id = $3
@@ -276,6 +283,13 @@ async fn erase(tx: &mut TenantTx, candidate: &CandidateRef) -> Result<(), Privac
         .bind(id)
         .bind(at.to_string())
         .fetch_all(tx.conn())
+        .await
+        .map_err(DbError::from)?;
+    sqlx::query(&tenant_sql(LOCK_REMINDERS))
+        .bind(organization)
+        .bind(unit)
+        .bind(id)
+        .execute(tx.conn())
         .await
         .map_err(DbError::from)?;
     sqlx::query(&tenant_sql(SKIP_REMINDERS))

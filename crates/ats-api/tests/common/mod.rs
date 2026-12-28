@@ -334,6 +334,24 @@ impl AuthApp {
         self.router = ats_api::app::router(state, LayerConfig::default());
     }
 
+    /// Replaces the router with one that has the secret keys and whatever `configure` adds for
+    /// interview scheduling.
+    pub fn configure_scheduling(&mut self, configure: impl FnOnce(AppState) -> AppState) {
+        let mut state = AppState::new(self.pool.clone(), ats_core::testing::digest_keys())
+            .with_clock(self.clock.clone())
+            .with_passwords(self.passwords.clone())
+            .with_auth(AuthConfig {
+                public_origin: Some(ORIGIN.to_owned()),
+                sessions: SessionSettings::default(),
+                trusted_proxies: Vec::new(),
+            })
+            .with_llm_gateway(default_test_gateway(&self.pool, self.clock.clone()));
+        state.email = self.email.clone();
+        state.background = self.background.clone();
+        state.secrets = Some(test_secret_keys());
+        self.router = ats_api::app::router(configure(state), LayerConfig::default());
+    }
+
     /// Replaces the router with one that also has screening messaging configured, with the
     /// fake email channel.
     pub fn configure_screening(&mut self) {
