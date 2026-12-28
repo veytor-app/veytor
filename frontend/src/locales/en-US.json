@@ -4401,7 +4401,8 @@
       "rows": "{{done}} of {{total}} rows processed",
       "label": "Import progress",
       "note": "You can leave this page; the import goes on. Stopping does not undo rows already written.",
-      "stale": "The progress could not be refreshed. Trying again; the import goes on."
+      "stale": "The progress could not be refreshed. Trying again; the import goes on.",
+      "stopping": "Stopping the import. It ends after the current row."
     },
     "stop": {
       "action": "Stop import",
@@ -4483,11 +4484,13 @@
         "completed": "Finished",
         "cancelled": "Cancelled",
         "failed": "Failed",
-        "expired": "Expired"
+        "expired": "Expired",
+        "stopped": "Stopped"
       },
       "committedCounts": "Created {{created}} · Merged {{merged}} · Refused {{refused}}",
       "previewCounts": "New {{created}} · Merge {{merged}} · Refused {{refused}}",
-      "rowCount": "Total: {{rows}}"
+      "rowCount": "Total: {{rows}}",
+      "nothingToImport": "Nothing to import"
     },
     "title": "Import candidates",
     "description": "Check what the file would do before anything is written.",
@@ -4671,7 +4674,8 @@
       },
       "openCandidate": "Open candidate",
       "holderLine": "Line {{line}} of this file",
-      "continue": "Continue to import"
+      "continue": "Continue to import",
+      "nothingToImport": "Nothing to import: this file would create no candidate and merge none."
     },
     "skip": {
       "already_imported": "Already in Veytor, or on an earlier line of this file. Nothing to do.",

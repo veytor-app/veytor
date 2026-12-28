@@ -18,6 +18,7 @@ export function ImportProgress({
   const { t, i18n } = useTranslation();
   const count = new Intl.NumberFormat(i18n.language);
   const total = batch.row_count ?? 0;
+  // A commit offers "stop" until one is accepted, so its absence says the import is stopping.
   const canStop = batch.available_actions.includes("stop");
   return (
     <div
@@ -45,7 +46,11 @@ export function ImportProgress({
         <div className="flex justify-end">
           <BatchActionDialog businessUnitId={businessUnitId} importId={batch.id} kind="stop" />
         </div>
-      ) : null}
+      ) : (
+        <p role="status" className="text-sm" data-testid="import-progress-stopping">
+          {t("imports.progress.stopping")}
+        </p>
+      )}
     </div>
   );
 }

@@ -46,6 +46,12 @@ const WORKING: readonly ImportStatus[] = ["inspecting", "validating", "committin
 export const IMPORTS_QUERY_KEY = ["imports"] as const;
 
 /** Whether the server is still working on a batch in this status. */
+/** A dry run that would write nobody: the API answers its commit with `import.nothing_to_commit`. */
+export function hasNothingToImport(batch: ImportBatch) {
+  const preview = batch.summary.preview;
+  return batch.status === "previewed" && !!preview && preview.create + preview.merge === 0;
+}
+
 export function isWorking(status: ImportStatus) {
   return WORKING.includes(status);
 }

@@ -4401,7 +4401,8 @@
       "rows": "{{done}} de {{total}} linhas processadas",
       "label": "Progresso da importação",
       "note": "Você pode sair desta página; a importação continua. Parar não desfaz as linhas já gravadas.",
-      "stale": "Não foi possível atualizar o progresso. Tentando de novo; a importação continua."
+      "stale": "Não foi possível atualizar o progresso. Tentando de novo; a importação continua.",
+      "stopping": "Parando a importação. Ela termina depois da linha atual."
     },
     "stop": {
       "action": "Parar importação",
@@ -4483,11 +4484,13 @@
         "completed": "Concluída",
         "cancelled": "Cancelada",
         "failed": "Falhou",
-        "expired": "Expirada"
+        "expired": "Expirada",
+        "stopped": "Interrompida"
       },
       "committedCounts": "Criados {{created}} · Mesclados {{merged}} · Recusadas {{refused}}",
       "previewCounts": "Novos {{created}} · Mesclar {{merged}} · Recusadas {{refused}}",
-      "rowCount": "{{rows}} no total"
+      "rowCount": "{{rows}} no total",
+      "nothingToImport": "Nada a importar"
     },
     "title": "Importar candidatos",
     "description": "Veja o que o arquivo faria antes de gravar qualquer coisa.",
@@ -4671,7 +4674,8 @@
       },
       "openCandidate": "Abrir candidato",
       "holderLine": "Linha {{line}} deste arquivo",
-      "continue": "Continuar para importar"
+      "continue": "Continuar para importar",
+      "nothingToImport": "Nada a importar: este arquivo não criaria nem mesclaria nenhum candidato."
     },
     "skip": {
       "already_imported": "Já está no Veytor ou em uma linha anterior deste arquivo. Nada a fazer.",

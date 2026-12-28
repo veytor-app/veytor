@@ -1,5 +1,5 @@
 // The confirmation, progress, result and history pages against the committed contract fixtures,
-// until the handlers are served and `import-commit.spec.ts` proves the journey against them.
+// for the answers the served journey in `import-commit.spec.ts` cannot produce on demand.
 import { expect, type Page, test } from "@playwright/test";
 
 import type { AppOptions } from "./support/app-test";
@@ -131,10 +131,35 @@ scenario("stop asks first, and the written rows stay in the result", async ({ pa
   await page.getByTestId("import-stop").click();
   await page.getByTestId("import-stop-confirm").click();
   await expect(page.getByTestId("import-stop")).toHaveCount(0);
-  await expect(page.getByTestId("import-progress")).toBeVisible();
+  await expect(page.getByTestId("import-progress-stopping")).toHaveText(
+    translate(appLocale, "imports.progress.stopping"),
+  );
   finishCommit(fixture, "cancelled");
   await expect(page.getByTestId("import-result")).toHaveAttribute("data-status", "cancelled");
   await expect(page.getByTestId("import-tile-created")).toHaveText("1");
+  await page.getByTestId("import-history-link").click();
+  await expect(page.getByTestId("import-history-status")).toHaveText(
+    translate(appLocale, "imports.history.statuses.stopped"),
+  );
+});
+
+scenario("a preview with nobody to write offers no import and says why", async ({ page, appLocale }, testInfo) => {
+  const preview = previewedBatch.summary?.preview;
+  if (!preview) throw new Error("the fixture has no preview");
+  await useImportFixture(page, { ...previewedBatch, summary: { preview: { ...preview, create: 0, merge: 0 } } });
+  await open(page, appLocale, batchPath);
+  await expect(page.getByTestId("import-nothing-to-commit")).toHaveText(
+    translate(appLocale, "imports.preview.nothingToImport"),
+  );
+  await expect(page.getByTestId("import-continue-commit")).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("nothing.png"), fullPage: true });
+
+  await page.getByTestId("import-history-link").click();
+  await expect(page.getByTestId("import-history-nothing")).toHaveText(
+    translate(appLocale, "imports.history.nothingToImport"),
+  );
+  await expect(page.getByTestId("import-continue")).toHaveText(translate(appLocale, "imports.history.continue"));
+  await expectNoSidewaysScroll(page);
 });
 
 scenario("the history fits every action of a batch at 1280 px", async ({ page, appLocale }) => {

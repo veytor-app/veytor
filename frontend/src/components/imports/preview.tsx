@@ -9,7 +9,13 @@ import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import { downloadImportErrors, type ImportBatch, type ImportRowAction, importRowsQueryOptions } from "@/lib/imports";
+import {
+  downloadImportErrors,
+  hasNothingToImport,
+  type ImportBatch,
+  type ImportRowAction,
+  importRowsQueryOptions,
+} from "@/lib/imports";
 
 import { PreviewTable } from "./preview-table";
 import { PreviewTiles } from "./tiles";
@@ -86,13 +92,18 @@ export function ImportPreview({
               {t("imports.preview.download")}
             </Button>
           ) : null}
-          {batch.available_actions.includes("commit") ? (
+          {batch.available_actions.includes("commit") && !hasNothingToImport(batch) ? (
             <Button size="sm" onClick={onContinue} data-testid="import-continue-commit">
               {t("imports.preview.continue")}
             </Button>
           ) : null}
         </div>
       </div>
+      {hasNothingToImport(batch) ? (
+        <p className="text-sm" data-testid="import-nothing-to-commit">
+          {t("imports.preview.nothingToImport")}
+        </p>
+      ) : null}
       {download.isError ? (
         <p role="alert" className="text-destructive text-sm" data-testid="import-download-failed">
           {t("imports.preview.downloadFailed")}

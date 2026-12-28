@@ -18,6 +18,7 @@ import { hasOrgPermission, useMe } from "@/lib/access";
 import { useActiveBusinessUnit } from "@/lib/active-business-unit";
 import {
   downloadImportErrors,
+  hasNothingToImport,
   type ImportBatch,
   importHistoryQueryOptions,
   isWorking,
@@ -155,6 +156,9 @@ function BatchRow({
   const actions = batch.available_actions;
   const done = batch.summary.commit;
   const preview = batch.summary.preview;
+  const nothing = hasNothingToImport(batch);
+  // A commit that was stopped is not a cancelled upload: rows stayed written.
+  const status = batch.status === "cancelled" && batch.committed_at !== null ? "stopped" : batch.status;
   return (
     <TableRow data-testid={`import-history-row-${batch.id}`}>
       <TableCell>
@@ -171,7 +175,7 @@ function BatchRow({
       </TableCell>
       <TableCell>
         <Badge variant={batch.status === "failed" ? "destructive" : "secondary"} data-testid="import-history-status">
-          {t(`imports.history.statuses.${batch.status}`)}
+          {t(`imports.history.statuses.${status}`)}
         </Badge>
       </TableCell>
       <TableCell className="whitespace-normal" data-testid="import-history-counts">
@@ -186,6 +190,11 @@ function BatchRow({
             : batch.row_count === null
               ? null
               : t("imports.history.rowCount", { rows: batch.row_count })}
+        {nothing ? (
+          <p className="text-muted-foreground" data-testid="import-history-nothing">
+            {t("imports.history.nothingToImport")}
+          </p>
+        ) : null}
       </TableCell>
       <TableCell className="whitespace-normal">{creator}</TableCell>
       <TableCell className={`${MONO_CLASSES} whitespace-normal`}>{date(batch.created_at)}</TableCell>
@@ -197,7 +206,7 @@ function BatchRow({
           {actions.includes("edit_mapping") || actions.includes("commit") ? (
             <Button size="xs" variant="outline" asChild>
               <Link to="/candidates/import/$importId" params={{ importId: batch.id }} data-testid="import-continue">
-                {t(actions.includes("commit") ? "imports.history.review" : "imports.history.continue")}
+                {t(actions.includes("commit") && !nothing ? "imports.history.review" : "imports.history.continue")}
               </Link>
             </Button>
           ) : null}
