@@ -147,6 +147,7 @@ impl World {
             trace_id: None,
             now: Clock::now(self.app.clock.as_ref()),
             confirmed: None,
+            indexing: Default::default(),
         }
     }
 

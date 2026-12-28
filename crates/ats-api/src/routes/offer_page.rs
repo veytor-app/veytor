@@ -177,6 +177,7 @@ async fn deps<'a>(
             digests: &state.digest_keys,
         },
         emails: state.offer_emails().await?,
+        indexing: state.indexing().await?,
         onboarding: state.extensions.onboarding.as_ref(),
         stage_entry: state.stage_entry_queue().await?,
         trace_id: TraceId::parse(trace_id(request_id)),

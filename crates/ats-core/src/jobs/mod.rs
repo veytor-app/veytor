@@ -15,6 +15,7 @@ pub mod distribution;
 pub mod drafts;
 pub mod feed;
 pub mod guardrail;
+pub mod indexing;
 pub mod public;
 #[cfg(feature = "test-support")]
 pub mod testing;
