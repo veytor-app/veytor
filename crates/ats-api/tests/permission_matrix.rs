@@ -2103,6 +2103,11 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                             ("POST", "/v1/business-units/{business_unit_id}/interviewer-pools") => {
                                 422
                             }
+                            // The matrix asks for an empty window.
+                            (
+                                "GET",
+                                "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/availability",
+                            ) => 422,
                             // The matrix names no stored pool.
                             (
                                 _,
