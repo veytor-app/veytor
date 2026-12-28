@@ -1,6 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 
-import { apiClient } from "./api-client";
+import { apiClient, isApiError, isWriteOutcomeUnknown } from "./api-client";
 import type { components } from "./api-types.gen";
 
 type Schema = components["schemas"];
@@ -61,3 +61,7 @@ export const publishCareer = (unit: string, revision: string, expected_published
     params: { path: { business_unit_id: unit, revision_id: revision } },
     body: { expected_published_revision_id },
   });
+
+/** A failed AI provider stored nothing, although its `502` alone would not say so. */
+export const isCareerWriteOutcomeUnknown = (error: unknown) =>
+  isWriteOutcomeUnknown(error) && !(isApiError(error) && error.type.endsWith(":upstream-failed"));
