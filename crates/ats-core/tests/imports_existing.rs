@@ -160,7 +160,7 @@ impl World {
         for (line, outcome) in outcomes {
             let row = rows.iter().find(|row| row.line == *line).unwrap();
             assert!(
-                imports::record_outcome(&mut tx, self.unit, id, row.id, outcome)
+                imports::record_outcome(&mut tx, self.unit, id, row, outcome)
                     .await
                     .unwrap()
             );
