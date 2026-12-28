@@ -102,22 +102,6 @@ export async function refreshJob(
   await sameIdentity(() => queryClient.invalidateQueries({ queryKey: [...JOBS_QUERY_KEY, businessUnitId, "list"] }));
 }
 
-/** `PUT …/jobs/{job_id}/valid-through`: extends or ends an open posting; `null` clears the date. */
-export async function setJobValidThrough(
-  queryClient: QueryClient,
-  businessUnitId: string,
-  jobId: string,
-  valid_through: string | null,
-): Promise<Job> {
-  const sameIdentity = bindToIdentity();
-  const job = await apiClient.PUT("/v1/business-units/{business_unit_id}/jobs/{job_id}/valid-through", {
-    params: { path: { business_unit_id: businessUnitId, job_id: jobId } },
-    body: { valid_through },
-  });
-  await refreshJob(queryClient, businessUnitId, job, sameIdentity);
-  return job;
-}
-
 /** `POST /v1/business-units/{bu}/jobs`: a draft with a title; everything else takes its defaults. */
 export async function createJob(
   queryClient: QueryClient,
@@ -218,7 +202,6 @@ const DIRECT_FIELDS = new Set([
   "location_subdivision_code",
   "location_city",
   "location_postal_code",
-  "valid_through",
   "currency",
   "salary_period",
   "description",
