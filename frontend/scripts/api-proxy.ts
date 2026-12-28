@@ -7,6 +7,10 @@
  * - `/v1` and everything under it. No frontend route lives there.
  * - `/healthz`, `/readyz`, `/openapi.json`, and `/mcp` (the MCP endpoint), exactly.
  *
+ * The servers of the built app (the static server and `vite preview`) also forward `/careers/*`,
+ * which the API renders (ADR 0025). The development server does not: the API answers with the
+ * built shell, and that shell's `/assets/*` files do not exist there.
+ *
  * Requests and answers pass through unchanged apart from `Host`: `Origin` reaches the API as the
  * browser sent it, so the API's `Origin` check sees the app's real origin, and `Cookie` and
  * `Set-Cookie` are never rewritten.
@@ -22,6 +26,14 @@ export function isApiPath(pathname: string): boolean {
 }
 
 /**
+ * Whether a server of the built app forwards a request path to the API: an API path, or one of the
+ * public careers pages the API renders.
+ */
+export function isBuiltAppApiPath(pathname: string): boolean {
+  return isApiPath(pathname) || pathname.startsWith("/careers/");
+}
+
+/**
  * Where the Vite server forwards API paths: `API_BASE_URL` if set, else the API on `API_PORT`
  * (default `8080`) on the loopback address.
  */
@@ -33,12 +45,15 @@ export function apiProxyTarget(env: Record<string, string | undefined> = process
 /**
  * Vite `server.proxy` and `preview.proxy` entries for the API paths. Vite tests a key that starts
  * with `^` as a regular expression against the request URL, query string included.
+ *
+ * `careersPages` adds `/careers/*`, for `vite preview` only (see the top of this file).
  */
-export function viteApiProxy(target: string): Record<string, ProxyOptions> {
+export function viteApiProxy(target: string, { careersPages = false } = {}): Record<string, ProxyOptions> {
   // `changeOrigin: false` keeps every request header as sent; no cookie domain or path rewrite.
   const options: ProxyOptions = { target, changeOrigin: false, xfwd: false, ws: false };
   return {
     "^/v1(?:[/?#]|$)": options,
     "^/(?:healthz|readyz|openapi\\.json|mcp)(?:[?#]|$)": options,
+    ...(careersPages ? { "^/careers/": options } : {}),
   };
 }
