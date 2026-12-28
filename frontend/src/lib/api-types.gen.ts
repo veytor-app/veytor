@@ -1969,6 +1969,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/valid-through": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change or clear an open job's `valid_through`.
+         * @description Needs `jobs.manage` in the unit. The date says until when the posting is offered to search
+         *     engines; it never closes the job. Only an `open` job changes here, so that a posting can be
+         *     extended; a draft takes the field in `updateJob`. A change records
+         *     `job.valid_through_changed` in the audit trail.
+         */
+        put: operations["setJobValidThrough"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/withdraw": {
         parameters: {
             query?: never;
@@ -2576,6 +2599,26 @@ export interface paths {
         };
         /** Where the provider sends the browser back. Every answer clears the state cookie. */
         get: operations["completeCalendarAuthorization"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/career-site/inspirations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The inspiration catalogue of one vertical.
+         * @description Requires a user session with career_site.manage in at least one business unit.
+         */
+        get: operations["listCareerSiteInspirations"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5170,6 +5213,8 @@ export interface components {
             /** Format: date-time */
             archived_at?: string | null;
             branding_config: components["schemas"]["BrandingConfigBody"];
+            /** @description What the company does, in its own words, or `null`. */
+            company_summary?: string | null;
             /** @description ISO 3166-1 alpha-2. Selects the Country Pack. */
             country_code: string;
             /** Format: date-time */
@@ -5179,6 +5224,7 @@ export interface components {
             distance_unit: components["schemas"]["DistanceUnitName"];
             /** Format: uuid */
             id: string;
+            industry_vertical?: null | components["schemas"]["IndustryVertical"];
             /** @description `true` when the unit is an RPO agency's external client. */
             is_external_client: boolean;
             name: string;
@@ -5198,6 +5244,8 @@ export interface components {
              *     `null`.
              */
             tax_id?: string | null;
+            /** @description The company's website, an `https://` address, or `null`. */
+            website_url?: string | null;
         };
         /** @description Business units the caller can read. */
         BusinessUnitList: {
@@ -5447,6 +5495,8 @@ export interface components {
             pending_review_count: number;
             status: null | components["schemas"]["ResumeParseStatus"];
         };
+        /** @enum {string} */
+        CareerSiteArchetype: "editorial_minimal" | "ai_native" | "consumer_immersive" | "b2b_transparent" | "fintech_modern" | "lifestyle_retail" | "creative_studio" | "mobility_frontline" | "marketplace_scale" | "modern_enterprise";
         CareerSiteBlock: {
             cta_label: string;
             headline: string;
@@ -5503,11 +5553,49 @@ export interface components {
             id?: string;
             /** @enum {string} */
             type: "cta_banner";
+        } | {
+            /** Format: uuid */
+            id?: string;
+            steps: components["schemas"]["CareerSiteHiringStep"][];
+            subtitle: string;
+            title: string;
+            /** @enum {string} */
+            type: "hiring_process";
+        } | {
+            /** Format: uuid */
+            id?: string;
+            items: components["schemas"]["CareerSiteFeature"][];
+            title: string;
+            /** @enum {string} */
+            type: "problem_spaces";
+        } | {
+            button_label: string;
+            description: string;
+            headline: string;
+            /** Format: uuid */
+            id?: string;
+            /** @enum {string} */
+            type: "talent_pool_cta";
+        } | {
+            highlights: components["schemas"]["CareerSiteFeature"][];
+            /** Format: uuid */
+            id?: string;
+            model_summary: string;
+            title: string;
+            /** @enum {string} */
+            type: "work_model_highlight";
         };
+        /** @enum {string} */
+        CareerSiteCornerRadius: "sharp" | "medium" | "rounded" | "pill";
+        /** @enum {string} */
+        CareerSiteDensity: "airy" | "balanced" | "compact";
         CareerSiteDocument: {
             blocks: components["schemas"]["CareerSiteBlock"][];
             theme: components["schemas"]["CareerSiteTheme"];
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description Version 1 documents are read unchanged; every new revision is stored as version 2.
+             */
             version: number;
         };
         CareerSiteFeature: {
@@ -5518,7 +5606,41 @@ export interface components {
         /** @enum {string} */
         CareerSiteFontPair: "veytor" | "system_sans" | "system_serif";
         /** @enum {string} */
+        CareerSiteHeroVariant: "editorial_centered" | "split_asymmetric" | "bold_banner" | "manifesto";
+        CareerSiteHiringStep: {
+            description: string;
+            /** @description Such as "30 minutes"; may be empty. */
+            duration_hint: string;
+            /**
+             * Format: int32
+             * @description The step's position, from 1.
+             */
+            step_number: number;
+            title: string;
+        };
+        /** @enum {string} */
         CareerSiteIcon: "award" | "book_open" | "briefcase" | "calendar" | "clock" | "coffee" | "compass" | "globe" | "graduation_cap" | "handshake" | "heart" | "heart_pulse" | "house" | "laptop" | "leaf" | "lightbulb" | "map_pin" | "rocket" | "shield" | "sparkles" | "star" | "target" | "users" | "wallet";
+        /** @description One preset in one language. */
+        CareerSiteInspiration: {
+            archetype: components["schemas"]["CareerSiteArchetype"];
+            default_theme: components["schemas"]["CareerSiteTheme"];
+            /** @description `<vertical>.<archetype>`. */
+            id: string;
+            name: string;
+            /** @description Brands whose style inspired the preset. Plain text: no partnership is claimed. */
+            reference_brands: string[];
+            /** @description Placeholders the user edits, in order, without IDs. */
+            skeleton_blocks: components["schemas"]["CareerSiteBlock"][];
+            why_it_converts: string;
+        };
+        /** @description One preset with the colors of its default theme. */
+        CareerSiteInspirationItem: components["schemas"]["CareerSiteInspiration"] & {
+            palette: components["schemas"]["CareerSitePalette"];
+        };
+        /** @description The presets of one vertical. */
+        CareerSiteInspirationList: {
+            items: components["schemas"]["CareerSiteInspirationItem"][];
+        };
         CareerSiteJobFacets: {
             countries: string[];
             departments: string[];
@@ -5600,6 +5722,8 @@ export interface components {
             body_text: string;
             surface: string;
         };
+        /** @enum {string} */
+        CareerSiteSurfaceStyle: "flat" | "elevated" | "glass" | "bordered";
         CareerSiteSurfaces: {
             dark: components["schemas"]["CareerSiteSurface"];
             light: components["schemas"]["CareerSiteSurface"];
@@ -5610,10 +5734,15 @@ export interface components {
             quote: string;
         };
         CareerSiteTheme: {
+            archetype: components["schemas"]["CareerSiteArchetype"];
             brand_primary_color: string;
+            corner_radius: components["schemas"]["CareerSiteCornerRadius"];
+            density: components["schemas"]["CareerSiteDensity"];
             font_pair: components["schemas"]["CareerSiteFontPair"];
+            hero_variant: components["schemas"]["CareerSiteHeroVariant"];
             /** Format: uri */
             logo_url: string | null;
+            surface_style: components["schemas"]["CareerSiteSurfaceStyle"];
             theme_mode: components["schemas"]["CareerSiteThemeMode"];
         };
         /** @enum {string} */
@@ -6010,11 +6139,14 @@ export interface components {
         /** @description A new business unit. */
         CreateBusinessUnit: {
             branding_config?: null | components["schemas"]["BrandingConfigBody"];
+            /** @description 1 to 1,000 characters after trimming. */
+            company_summary?: string | null;
             /** @description ISO 3166-1 alpha-2, uppercase. */
             country_code: string;
             /** @description ISO 4217. Defaults to the country's currency. */
             currency_code?: string | null;
             distance_unit?: null | components["schemas"]["DistanceUnitName"];
+            industry_vertical?: null | components["schemas"]["IndustryVertical"];
             /** @description Default `false`. */
             is_external_client?: boolean | null;
             /**
@@ -6024,6 +6156,11 @@ export interface components {
             name: string;
             /** @description The organization tax ID of the country, validated by its Country Pack. */
             tax_id?: string | null;
+            /**
+             * Format: uri
+             * @description An `https://` address without a user name.
+             */
+            website_url?: string | null;
         };
         /** @description A new candidate. */
         CreateCandidate: {
@@ -6114,6 +6251,11 @@ export interface components {
             scorecard_template?: null | components["schemas"]["ScorecardTemplateRequest"];
             /** @description 1 to 200 characters after trimming. */
             title: string;
+            /**
+             * Format: date-time
+             * @description RFC 3339. Until when the posting is offered to search engines; it never closes the job.
+             */
+            valid_through?: string | null;
             workplace_type?: null | components["schemas"]["WorkplaceTypeName"];
         };
         /** @description A new MCP key. */
@@ -7117,6 +7259,8 @@ export interface components {
             next_cursor?: string | null;
         };
         GenerateCareerSiteRevision: {
+            /** @description A preset of the inspiration catalogue, whose style the site takes. */
+            inspiration_preset_id?: string;
             language: components["schemas"]["JobLanguageName"];
             /** Format: uuid */
             parent_revision_id?: string | null;
@@ -7481,6 +7625,11 @@ export interface components {
             job_id: string | null;
             review_status: components["schemas"]["ResumeDocumentReviewStatus"];
         };
+        /**
+         * @description The business vertical of a unit (career builder spec §5.1).
+         * @enum {string}
+         */
+        IndustryVertical: "tech_startup" | "logistics_supply_chain" | "healthcare" | "retail_supermarkets" | "banking_fintech" | "hr_consulting" | "energy_utilities" | "education" | "manufacturing_industry" | "real_estate_construction" | "hospitality_travel" | "corporate_services" | "other";
         /** @enum {string} */
         IntakeDropKind: "limit" | "cap" | "expired";
         IntakeKnockout: {
@@ -7661,6 +7810,11 @@ export interface components {
             title: string;
             /** Format: date-time */
             updated_at: string;
+            /**
+             * Format: date-time
+             * @description Until when the posting is offered to search engines, or `null`.
+             */
+            valid_through: string | null;
             workplace_type: components["schemas"]["WorkplaceTypeName"];
         };
         JobIntakeDrop: {
@@ -9267,13 +9421,18 @@ export interface components {
             display_name: string;
         };
         PublicCareerSiteTheme: {
+            archetype: components["schemas"]["CareerSiteArchetype"];
+            corner_radius: components["schemas"]["CareerSiteCornerRadius"];
+            density: components["schemas"]["CareerSiteDensity"];
             font_pair: components["schemas"]["CareerSiteFontPair"];
+            hero_variant: components["schemas"]["CareerSiteHeroVariant"];
             /**
              * Format: uri
              * @description External image URL supplied by staff. Render only as an image with no-referrer.
              */
             logo_url: string | null;
             palette: components["schemas"]["CareerSitePalette"];
+            surface_style: components["schemas"]["CareerSiteSurfaceStyle"];
             surfaces: components["schemas"]["CareerSiteSurfaces"];
             theme_mode: components["schemas"]["CareerSiteThemeMode"];
         };
@@ -9295,6 +9454,8 @@ export interface components {
             description: string;
             /** @description The `form_revision` of the application form. */
             form_revision?: string;
+            /** @description The postal code of the job's location, or `null`. */
+            postal_code: string | null;
             /**
              * @description The schema.org `JobPosting` of the job. Escape `<`, `>`, `&`, U+2028, and U+2029 as
              *     `\u` sequences before writing it into a `script` element. `null` only when the server has
@@ -9304,6 +9465,11 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             requirements: components["schemas"]["PublicRequirementBody"][];
+            /**
+             * Format: date-time
+             * @description Until when the posting is offered to search engines, or `null`.
+             */
+            valid_through: string | null;
         };
         /** @description A page of an organization's open jobs. */
         PublicJobListBody: {
@@ -10479,6 +10645,14 @@ export interface components {
              */
             daily_ceiling: number;
         };
+        /** @description The new `valid_through` of an open job. */
+        SetJobValidThrough: {
+            /**
+             * Format: date-time
+             * @description RFC 3339, or `null` to clear it.
+             */
+            valid_through: string | null;
+        };
         /**
          * @description How serious a finding is: `block` stops submission and approval; `warn` is shown to the
          *     approver.
@@ -10912,6 +11086,8 @@ export interface components {
         UpdateBusinessUnit: {
             /** @description Replaces the whole branding object. */
             branding_config?: components["schemas"]["BrandingConfigBody"];
+            /** @description 1 to 1,000 characters after trimming; `null` removes it. */
+            company_summary?: string | null;
             /**
              * @description Changing the country re-validates the tax ID under the new country; it does not change
              *     the currency or the distance unit.
@@ -10919,6 +11095,7 @@ export interface components {
             country_code?: string;
             currency_code?: string;
             distance_unit?: components["schemas"]["DistanceUnitName"];
+            industry_vertical?: null | components["schemas"]["IndustryVertical"];
             /** @description Setting `false` while the unit has `client_reviewer` members is `409 conflict`. */
             is_external_client?: boolean;
             name?: string;
@@ -10934,6 +11111,11 @@ export interface components {
             retention_days?: number | null;
             /** @description `null` removes the tax ID. */
             tax_id?: string | null;
+            /**
+             * Format: uri
+             * @description An `https://` address without a user name; `null` removes it.
+             */
+            website_url?: string | null;
         };
         /**
          * @description Changes to a candidate. Every member is optional; a missing member keeps its value, and
@@ -11012,6 +11194,11 @@ export interface components {
             /** @description Replaces every attribute. */
             scorecard_template?: components["schemas"]["ScorecardTemplateRequest"];
             title?: string;
+            /**
+             * Format: date-time
+             * @description RFC 3339; `null` clears it. An open job's changes through `setJobValidThrough`.
+             */
+            valid_through?: string | null;
             workplace_type?: components["schemas"]["WorkplaceTypeName"];
         };
         /**
@@ -20702,6 +20889,89 @@ export interface operations {
             };
         };
     };
+    setJobValidThrough: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The job's ID. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetJobValidThrough"];
+            };
+        };
+        responses: {
+            /** @description The job after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobBody"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job State Conflict: the job is not open. `detail` names its status. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. Code: `valid_through.invalid`; or a field is missing, unknown, or of the wrong type. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     withdrawJob: {
         parameters: {
             query?: never;
@@ -23628,6 +23898,66 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listCareerSiteInspirations: {
+        parameters: {
+            query: {
+                vertical: components["schemas"]["IndustryVertical"];
+                /** @description Of the names and placeholder texts. Default `en-US`. */
+                language?: components["schemas"]["JobLanguageName"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CareerSiteInspirationList"];
+                };
+            };
+            /** @description Missing or unknown vertical or language. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {

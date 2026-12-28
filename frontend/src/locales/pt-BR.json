@@ -427,6 +427,9 @@
       "allCountries": "Todos os países",
       "allDepartments": "Todos os departamentos",
       "noRoles": "Nenhuma vaga corresponde aos filtros.",
+      "search": "Buscar vagas",
+      "workplaceType": "Modelo de trabalho",
+      "allWorkplaceTypes": "Todos os modelos",
       "sites": "Sites de carreiras",
       "fields": {
         "title": "Título",
@@ -460,6 +463,10 @@
         "team_testimonials": "Depoimentos da equipe",
         "faq_accordion": "Perguntas frequentes",
         "cta_banner": "Chamada para ação",
+        "hiring_process": "Processo seletivo",
+        "problem_spaces": "Desafios do time",
+        "talent_pool_cta": "Banco de talentos",
+        "work_model_highlight": "Modelo de trabalho",
         "open_roles_board": "Vagas abertas"
       },
       "unconfirmed": "Não foi possível confirmar se a alteração foi salva. Confira o histórico de versões antes de tentar novamente.",
@@ -826,7 +833,10 @@
         "periodNone": "Escolha um período",
         "description": "Descrição da vaga",
         "descriptionHint": "Texto simples. Deixe uma linha em branco entre parágrafos e comece uma linha com hífen e espaço para um item de lista.",
-        "postalCode": "CEP ou código postal"
+        "postalCode": "CEP ou código postal",
+        "validThrough": "Válida até",
+        "validThroughHint": "Último dia em que os buscadores podem listar a vaga. Não encerra a vaga.",
+        "postalCodeHint": "Público na página da vaga."
       },
       "openings": {
         "targetStartDate": "Posição {{number}}: data de início prevista",
@@ -862,6 +872,7 @@
         "empty": "Nenhum atributo no scorecard."
       },
       "validation": {
+        "dateInvalid": "Informe uma data válida.",
         "titleRequired": "Informe um título.",
         "departmentTooLong": "O departamento deve ter no máximo 80 caracteres.",
         "titleTooLong": "Use no máximo 200 caracteres.",
@@ -889,7 +900,8 @@
         "salaryMinAboveMax": "O máximo deve ser pelo menos igual ao mínimo.",
         "salaryPeriodRequired": "Escolha o período a que o salário se refere.",
         "salaryWithoutAmounts": "Informe os valores ou volte o período para nenhum."
-      }
+      },
+      "readOnlyOpen": "Esta vaga está aberta. Só o período de divulgação pode mudar."
     },
     "architect": {
       "open": "Redigir com IA",
@@ -1282,6 +1294,11 @@
         "failed": "Esta configuração não foi salva.",
         "unconfirmed": "Não foi possível confirmar se esta configuração foi salva. Recarregue a página para verificar."
       }
+    },
+    "validThrough": {
+      "title": "Período de divulgação",
+      "save": "Salvar data",
+      "conflict": "Esta vaga não está mais aberta e a data não pode ser alterada."
     }
   },
   "candidates": {
@@ -2414,7 +2431,13 @@
         "cancel": "Cancelar",
         "create": "Criar",
         "save": "Salvar",
-        "saving": "Salvando"
+        "saving": "Salvando",
+        "industry": "Setor",
+        "industryNone": "Não definido",
+        "companySummary": "Sobre a empresa",
+        "companySummaryHint": "Opcional. O que a empresa faz, em até 1.000 caracteres.",
+        "website": "Site",
+        "websiteHint": "Opcional. Um endereço https://."
       },
       "distanceUnits": {
         "km": "Quilômetros (km)",
@@ -2430,7 +2453,9 @@
         "nameRequired": "Informe um nome.",
         "nameTooLong": "Use até 120 caracteres.",
         "countryRequired": "Selecione um país.",
-        "currencyFormat": "Informe um código de moeda de três letras, como BRL."
+        "currencyFormat": "Informe um código de moeda de três letras, como BRL.",
+        "summaryTooLong": "Use até 1.000 caracteres.",
+        "websiteFormat": "Informe um endereço https:// de até 512 caracteres."
       },
       "serverErrors": {
         "invalid": "Verifique este campo.",
@@ -2448,6 +2473,13 @@
           "invalid_format": "Esta identificação fiscal não segue o formato do país.",
           "invalid_checksum": "Os dígitos verificadores desta identificação fiscal estão errados.",
           "invalid_value": "Esta identificação fiscal não é um número válido."
+        },
+        "company_summary": {
+          "invalid_length": "Use de 1 a 1.000 caracteres.",
+          "control_characters": "Remova os caracteres de controle."
+        },
+        "website_url": {
+          "invalid": "Informe um endereço https:// de até 512 caracteres, sem nome de usuário."
         }
       },
       "errors": {
@@ -2469,6 +2501,21 @@
         "description": "A unidade volta ao seletor de unidades de negócio e pode receber novos membros. As vagas abertas e a página de carreiras publicada dela voltam a ser públicas.",
         "confirm": "Desarquivar",
         "cancel": "Cancelar"
+      },
+      "verticals": {
+        "tech_startup": "Tecnologia e startups",
+        "logistics_supply_chain": "Logística e cadeia de suprimentos",
+        "healthcare": "Saúde",
+        "retail_supermarkets": "Varejo e supermercados",
+        "banking_fintech": "Bancos e fintech",
+        "hr_consulting": "RH e consultoria",
+        "energy_utilities": "Energia e serviços públicos",
+        "education": "Educação",
+        "manufacturing_industry": "Manufatura e indústria",
+        "real_estate_construction": "Imobiliário e construção",
+        "hospitality_travel": "Hotelaria e turismo",
+        "corporate_services": "Serviços corporativos",
+        "other": "Outro"
       }
     },
     "apiKeys": {
@@ -3519,6 +3566,9 @@
         "member_count": "Escolha de 1 a 20 entrevistadores.",
         "member_duplicate": "Cada entrevistador pode estar no grupo apenas uma vez.",
         "member_without_access": "Esta pessoa não pode entrevistar nesta unidade de negócio."
+      },
+      "valid_through": {
+        "invalid": "Informe uma data válida."
       }
     },
     "unconfirmed": "Não foi possível confirmar se a alteração foi salva. Recarregue a página e confira antes de tentar novamente."

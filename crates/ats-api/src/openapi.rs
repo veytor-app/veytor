@@ -182,6 +182,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(scorecards::submit_scorecard))
         .routes(routes!(scorecards::list_scorecard_requests))
         .routes(routes!(jobs::replace_job_openings))
+        .routes(routes!(jobs::set_job_valid_through))
         .routes(routes!(jobs::architect_job))
         .routes(routes!(
             career_site::get_career_site_settings,
@@ -194,6 +195,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(career_site::get_career_site_revision))
         .routes(routes!(career_site::generate_career_site_revision))
         .routes(routes!(career_site::publish_career_site_revision))
+        .routes(routes!(career_site::list_career_site_inspirations))
         .routes(routes!(career_site::list_public_career_sites))
         .routes(routes!(career_site::get_public_career_site))
         .routes(routes!(public_jobs::list_public_jobs))
@@ -425,7 +427,11 @@ fn documented_routes() -> OpenApiRouter<AppState> {
 
 /// The API's routes, before state and the cross-cutting layers.
 pub fn routes() -> Router<AppState> {
-    documented_routes().split_for_parts().0
+    // The careers pages are pages, not API operations: they are not in the document.
+    documented_routes()
+        .split_for_parts()
+        .0
+        .merge(crate::routes::ssr_careers::routes())
 }
 
 /// The OpenAPI metadata registered with [`routes`].

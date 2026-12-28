@@ -11,6 +11,7 @@
 //! organization's job ID, a job in any status but `open`, and an organization with no open job.
 
 use sqlx::PgPool;
+use uuid::Uuid;
 
 use crate::candidates::identity::DigestKeys;
 use crate::country_packs::CountryPackRegistry;
@@ -112,6 +113,11 @@ pub struct PublicJob {
     pub organization_slug: String,
     /// The logo of the unit's published career site.
     pub logo_url: Option<String>,
+    pub postal_code: Option<String>,
+    /// Until when the posting is offered to search engines.
+    pub valid_through: Option<jiff::Timestamp>,
+    /// The unit's website.
+    pub website_url: Option<String>,
     pub description: String,
     pub requirements: Vec<PublicRequirement>,
 }
@@ -267,6 +273,9 @@ pub async fn feed(pool: &PgPool, slug: &str, site: Option<&str>) -> Result<Feed,
                 summary: summary(row.summary),
                 description: row.description,
                 logo_url: None,
+                postal_code: row.posting.postal_code,
+                valid_through: row.posting.valid_through,
+                website_url: row.posting.website_url,
                 requirements: Vec::new(),
                 form_revision: String::new(),
             })
@@ -294,6 +303,9 @@ pub async fn get_open(
     Ok(PublicJob {
         organization_slug: row.organization_slug,
         logo_url: row.logo_url,
+        postal_code: row.posting.postal_code,
+        valid_through: row.posting.valid_through,
+        website_url: row.posting.website_url,
         form_revision: keys.form_revision(organization_id, &form.knockout_questions),
         description: row.description,
         requirements: row
@@ -307,4 +319,89 @@ pub async fn get_open(
             .collect(),
         summary: summary(row.summary),
     })
+}
+
+/// The language of the job `id` of the organization with `slug`, when it was public and is now
+/// `closed` or `filled` in a unit that is not archived (ADR 0025 §4). Nothing else of a job that
+/// is not open is read. `None` for every other case.
+pub async fn closed_language(
+    pool: &PgPool,
+    slug: &str,
+    id: JobId,
+) -> Result<Option<JobLanguage>, DbError> {
+    let Some(organization_id) = crate::organizations::public_id_by_slug(pool, slug).await? else {
+        return Ok(None);
+    };
+    let mut tx = PublicReadTx::begin(pool, organization_id).await?;
+    let language = job_public::closed_language(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(language)
+}
+
+/// What the public address of one job leads to, whatever format it is asked in.
+#[derive(Debug)]
+pub enum JobLookup {
+    /// Answered with 200.
+    Open(Box<PublicJob>),
+    /// Answered with 410: the job was public and is now closed or filled.
+    Closed {
+        language: JobLanguage,
+        /// The organization still has an open job or a published career site to link to.
+        has_open_pages: bool,
+    },
+    /// Answered with 404, the same for a malformed ID and every job that is not shown.
+    NotFound,
+}
+
+/// Looks up the job that the address segment `id` names for the organization with `slug`.
+pub async fn lookup(
+    pool: &PgPool,
+    keys: &DigestKeys,
+    slug: &str,
+    id: &str,
+) -> Result<JobLookup, DbError> {
+    let Ok(id) = Uuid::parse_str(id).map(JobId::from_uuid) else {
+        return Ok(JobLookup::NotFound);
+    };
+    match get_open(pool, keys, slug, id).await {
+        Ok(job) => return Ok(JobLookup::Open(Box::new(job))),
+        Err(PublicError::NotFound) => {}
+        Err(PublicError::Db(error)) => return Err(error),
+    }
+    let Some(language) = closed_language(pool, slug, id).await? else {
+        return Ok(JobLookup::NotFound);
+    };
+    // The list answers `NotFound` when the organization has no published site.
+    let has_sites = match crate::career_site::public::list_sites(pool, slug).await {
+        Ok(_) => true,
+        Err(PublicError::NotFound) => false,
+        Err(PublicError::Db(error)) => return Err(error),
+    };
+    let has_open_pages = has_sites || {
+        let first = Page {
+            after: None,
+            limit: 1,
+        };
+        match list_open(pool, slug, first, &JobFilters::default()).await {
+            Ok(_) => true,
+            Err(PublicError::NotFound) => false,
+            Err(PublicError::Db(error)) => return Err(error),
+        }
+    };
+    Ok(JobLookup::Closed {
+        language,
+        has_open_pages,
+    })
+}
+
+/// The public name of the organization with `slug`. A caller shows it only when the
+/// organization has something public.
+pub async fn organization_name(pool: &PgPool, slug: &str) -> Result<Option<String>, DbError> {
+    let Some(organization_id) = crate::organizations::public_id_by_slug(pool, slug).await? else {
+        return Ok(None);
+    };
+    let mut tx = PublicReadTx::begin(pool, organization_id).await?;
+    let name = job_public::organization_name(&mut tx).await?;
+    tx.commit().await?;
+    Ok(name)
 }

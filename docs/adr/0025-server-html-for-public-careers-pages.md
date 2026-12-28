@@ -71,13 +71,14 @@ The HTML that `ats-api` serves has this policy:
 
 ```
 default-src 'self'; script-src 'self' <hashes>; style-src 'self' 'unsafe-inline';
-img-src 'self' https: data: blob:; media-src 'self' blob:; font-src 'self';
+img-src 'self' https: data: blob:; media-src 'self' blob:; font-src 'self' data:;
 connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self';
 frame-ancestors 'self'
 ```
 
 - The hashes are the SHA-256 of each inline script of the loaded shell, computed when the shell is loaded. A script that a stored value could add has no hash and does not run.
 - `'unsafe-inline'` for styles stays, because the theme of a career site is set with style attributes. Theme values are closed enums and one checked color.
+- `font-src data:` is needed because the build writes small font files into its stylesheet.
 - `img-src https:` is needed for logos, which organizations host themselves.
 - `connect-src 'self'` holds because the web app and the API share one origin (ADR 0003 §3).
 - `frame-ancestors 'self'` means that another website cannot show the application form in a frame. The release notes say so.

@@ -166,6 +166,34 @@ export async function saveJob(
 }
 
 /**
+ * `PUT …/jobs/{job_id}/valid-through`: the one content member an `open` job still changes; `null`
+ * clears it. An unanswered change marks the job to be read again.
+ */
+export async function setJobValidThrough(
+  queryClient: QueryClient,
+  businessUnitId: string,
+  jobId: string,
+  validThrough: string | null,
+  client: ApiClient = apiClient,
+): Promise<Job> {
+  const sameIdentity = bindToIdentity();
+  let job: Job;
+  try {
+    job = await client.PUT("/v1/business-units/{business_unit_id}/jobs/{job_id}/valid-through", {
+      params: { path: { business_unit_id: businessUnitId, job_id: jobId } },
+      body: { valid_through: validThrough },
+    });
+  } catch (error) {
+    if (isWriteOutcomeUnknown(error) || (error as ApiError).type === JOB_STATE_CONFLICT_TYPE) {
+      sameIdentity(() => invalidateJob(queryClient, businessUnitId, jobId));
+    }
+    throw error;
+  }
+  await refreshJob(queryClient, businessUnitId, job, sameIdentity);
+  return job;
+}
+
+/**
  * Marks the job and the unit's lists to be read again. Not awaited: the save's error shows at once,
  * and the job page shows a marked job only after a new read of it.
  */
@@ -205,6 +233,7 @@ const DIRECT_FIELDS = new Set([
   "currency",
   "salary_period",
   "description",
+  "valid_through",
 ]);
 
 /** JSON Pointer prefixes of lists, with the editor's list name and its item fields. */

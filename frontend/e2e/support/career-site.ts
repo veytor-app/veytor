@@ -75,6 +75,11 @@ function localizedDocument(language: Language): Document {
       brand_primary_color: "#244A92",
       font_pair: "veytor",
       logo_url: null,
+      archetype: "editorial_minimal",
+      surface_style: "bordered",
+      corner_radius: "medium",
+      density: "balanced",
+      hero_variant: "editorial_centered",
     },
     blocks: [
       { type: "hero", id: id(10), ...copy.hero },
@@ -130,6 +135,8 @@ const jobs: Schema["PublicJobBody"][] = [
     description: "Design hiring software with the product team.",
     requirements: [],
     posting_json_ld: null,
+    postal_code: null,
+    valid_through: null,
   },
   {
     id: id(21),
@@ -142,6 +149,8 @@ const jobs: Schema["PublicJobBody"][] = [
     opened_at: "2025-12-31T00:00:00Z",
     description: "Build hiring software with the engineering team.",
     requirements: [],
+    postal_code: null,
+    valid_through: null,
     posting_json_ld: {
       "@context": "https://schema.org/",
       "@type": "JobPosting",
@@ -364,6 +373,11 @@ export function careerSiteFixture({ published = false, themeMode }: FixtureOptio
         theme: {
           theme_mode: theme.theme_mode,
           font_pair: theme.font_pair,
+          archetype: theme.archetype,
+          surface_style: theme.surface_style,
+          corner_radius: theme.corner_radius,
+          density: theme.density,
+          hero_variant: theme.hero_variant,
           logo_url: theme.logo_url,
           palette: publication.palette,
           surfaces,
@@ -405,8 +419,24 @@ export function careerSiteFixture({ published = false, themeMode }: FixtureOptio
   };
 }
 
+/**
+ * Answers every careers page document with the app's plain shell. A spec with a mocked organization
+ * needs it: the API renders `/careers/*` from its database and answers 404 for that organization.
+ */
+export async function serveAppShell(page: Page) {
+  await page.route(
+    ({ pathname }) => pathname.startsWith("/careers/"),
+    async (route) => {
+      const request = route.request();
+      if (request.resourceType() !== "document") return route.fallback();
+      await route.fulfill({ response: await route.fetch({ url: new URL("/", request.url()).href }) });
+    },
+  );
+}
+
 /** Intercept the fixture unit's career site and the fixture organization's public reads. */
 export async function useCareerSiteFixture(page: Page, options?: FixtureOptions) {
+  await serveAppShell(page);
   const fetchCareerSite = careerSiteFixture(options);
   await page.route(
     ({ pathname }) =>

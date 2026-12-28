@@ -139,12 +139,25 @@ test("a compliant Colorado job goes live only after approval and disappears when
       await submit.click();
     });
 
-    const expectUnavailable = async () => {
+    const expectUnlisted = async (role: string) => {
       await publicPage.goto(careers);
       await expect(
         publicPage.getByTestId("careers-list").or(publicPage.getByTestId("careers-not-found")),
       ).toBeVisible();
-      await expect(publicPage.getByRole("link", { name: title, exact: true })).toHaveCount(0);
+      await expect(publicPage.getByRole("link", { name: role, exact: true })).toHaveCount(0);
+    };
+
+    // A job that was public and has closed answers 410 with the server's page, in the job's language.
+    const expectClosed = async (role: string, path: string) => {
+      await expectUnlisted(role);
+      const response = await publicPage.goto(path);
+      expect(response?.status()).toBe(410);
+      await expect(publicPage.getByRole("heading", { name: "Job closed" })).toBeVisible();
+      await expect(publicPage.getByText(role)).toHaveCount(0);
+    };
+
+    const expectUnavailable = async () => {
+      await expectUnlisted(title);
       await publicPage.goto(publicJob);
       await expect(publicPage.getByTestId("careers-not-found")).toHaveText(app.t("jobs.careers.notFoundTitle"));
       await expect(publicPage.getByTestId("app-sidebar")).toHaveCount(0);
@@ -433,7 +446,7 @@ test("a compliant Colorado job goes live only after approval and disappears when
       await expect(page.getByTestId("job-public-link")).toHaveAttribute("href", publicJob);
       await page.getByTestId("job-opening-fill-0").click();
       await expect(page.getByTestId("job-status")).toHaveText(app.t("jobs.statuses.filled"));
-      await expectUnavailable();
+      await expectClosed(title, publicJob);
       await page.getByTestId("job-opening-reopen-0").click();
       await expect(page.getByTestId("job-status")).toHaveText(app.t("jobs.statuses.open"));
       await publicPage.reload();
@@ -441,7 +454,7 @@ test("a compliant Colorado job goes live only after approval and disappears when
       await page.getByTestId("job-opening-cancel-0").click();
       await expect(page.getByTestId("job-status")).toHaveText(app.t("jobs.statuses.closed"));
       await expect(page.getByTestId("job-opening-reopen-0")).toHaveCount(0);
-      await expectUnavailable();
+      await expectClosed(title, publicJob);
     });
 
     await test.step("unpublishing and closing hide roles and an owner can approve their own submission", async () => {
@@ -496,13 +509,13 @@ test("a compliant Colorado job goes live only after approval and disappears when
         await expect(page.getByTestId("job-status")).toHaveText(
           app.t(action === "close" ? "jobs.statuses.closed" : "jobs.statuses.draft"),
         );
-        await publicPage.goto(careers);
-        await expect(
-          publicPage.getByTestId("careers-list").or(publicPage.getByTestId("careers-not-found")),
-        ).toBeVisible();
-        await expect(publicPage.getByRole("link", { name: ownerTitle, exact: true })).toHaveCount(0);
-        await publicPage.goto(ownerPublicJob);
-        await expect(publicPage.getByTestId("careers-not-found")).toHaveText(app.t("jobs.careers.notFoundTitle"));
+        if (action === "close") {
+          await expectClosed(ownerTitle, ownerPublicJob);
+        } else {
+          await expectUnlisted(ownerTitle);
+          await publicPage.goto(ownerPublicJob);
+          await expect(publicPage.getByTestId("careers-not-found")).toHaveText(app.t("jobs.careers.notFoundTitle"));
+        }
       }
     });
   } finally {

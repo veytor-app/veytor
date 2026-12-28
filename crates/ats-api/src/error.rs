@@ -1068,6 +1068,11 @@ pub struct ProblemDetails<'a> {
     import_id: Option<uuid::Uuid>,
 }
 
+/// A response that is a page for people: [`problem_details`] leaves it as it is, whatever its
+/// status.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PageResponse;
+
 /// The `instance` a response asks the [`problem_details`] middleware to use instead of the
 /// request path, so one answer is byte-identical whatever was asked (the public job `404`).
 #[derive(Debug, Clone, Copy)]
@@ -1245,6 +1250,9 @@ pub async fn problem_details(request: Request, next: Next) -> Response {
         .get::<RequestId>()
         .map(|id| id.as_str().to_owned());
     let mut response = next.run(request).await;
+    if response.extensions_mut().remove::<PageResponse>().is_some() {
+        return response;
+    }
     if let Some(FixedInstance(fixed)) = response.extensions_mut().remove::<FixedInstance>() {
         fixed.clone_into(&mut instance);
     }

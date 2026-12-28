@@ -245,7 +245,8 @@ test("an admin receives signed webhook events and reads the delivery log", async
       const toggle = endpoint.getByTestId("webhook-enabled");
       await toggle.click();
       await expect(toggle).not.toBeChecked();
-      const approval = deliveries.filter({ hasText: "job.approval_requested" });
+      // Other tests of the organization submit jobs too, so more than one of these can be listed.
+      const approval = deliveries.filter({ hasText: "job.approval_requested" }).first();
       app.monitor.expectErrorResponse({ url: /\/deliveries\/[0-9a-f-]{36}\/redeliver$/, status: 409 });
       await approval.getByTestId("webhook-redeliver").click();
       await expect(approval.getByTestId("webhook-redeliver-error")).toHaveText(

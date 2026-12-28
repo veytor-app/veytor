@@ -103,9 +103,11 @@ describe("API path rule", () => {
 
 describe("Vite dev server proxy", () => {
   it("is the proxy of the dev server and the preview server in vite.config.ts, with CORS off", () => {
-    const expected = viteApiProxy(apiProxyTarget());
-    expect(viteConfig.server?.proxy).toEqual(expected);
-    expect(viteConfig.preview?.proxy).toEqual(expected);
+    expect(viteConfig.server?.proxy).toEqual(viteApiProxy(apiProxyTarget()));
+    // The preview server serves a build, so it also forwards the careers pages.
+    expect(viteConfig.preview?.proxy).toEqual(viteApiProxy(apiProxyTarget(), { careersPages: true }));
+    expect(Object.keys(viteConfig.server?.proxy ?? {})).not.toContain("^/careers/");
+    expect(Object.keys(viteConfig.preview?.proxy ?? {})).toContain("^/careers/");
     expect(viteConfig.server?.cors).toBe(false);
     expect(viteConfig.preview?.cors).toBe(false);
   });

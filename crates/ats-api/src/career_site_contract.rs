@@ -1,8 +1,12 @@
 //! Career site wire types.
 
+use ats_core::business_units::IndustryVertical;
 use ats_core::career_site::document::{
-    CareerSiteBlock, CareerSiteDocument, CareerSiteFontPair, CareerSiteThemeMode,
+    CareerSiteArchetype, CareerSiteBlock, CareerSiteCornerRadius, CareerSiteDensity,
+    CareerSiteDocument, CareerSiteFontPair, CareerSiteHeroVariant, CareerSiteSurfaceStyle,
+    CareerSiteThemeMode,
 };
+use ats_core::career_site::inspirations::CareerSiteInspiration;
 use ats_core::career_site::theme::{CareerSitePalette, CareerSiteSurfaces};
 use ats_core::ids::CareerSiteRevisionId;
 use serde::{Deserialize, Serialize};
@@ -133,6 +137,10 @@ pub struct GenerateCareerSiteRevision {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>, format = "uuid")]
     pub parent_revision_id: Option<CareerSiteRevisionId>,
+    /// A preset of the inspiration catalogue, whose style the site takes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub inspiration_preset_id: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, ToSchema)]
@@ -169,6 +177,11 @@ pub struct PublicCareerSites {
 pub struct PublicCareerSiteTheme {
     pub theme_mode: CareerSiteThemeMode,
     pub font_pair: CareerSiteFontPair,
+    pub archetype: CareerSiteArchetype,
+    pub surface_style: CareerSiteSurfaceStyle,
+    pub corner_radius: CareerSiteCornerRadius,
+    pub density: CareerSiteDensity,
+    pub hero_variant: CareerSiteHeroVariant,
     /// External image URL supplied by staff. Render only as an image with no-referrer.
     #[schema(
         required = true,
@@ -206,4 +219,28 @@ pub struct CareerSiteJobFilters {
 pub struct CareerSiteJobFacets {
     pub countries: Vec<String>,
     pub departments: Vec<String>,
+}
+
+/// The presets of one vertical.
+#[derive(Serialize, ToSchema)]
+pub struct CareerSiteInspirationList {
+    pub items: Vec<CareerSiteInspirationItem>,
+}
+
+/// One preset with the colors of its default theme.
+#[derive(Serialize, ToSchema)]
+pub struct CareerSiteInspirationItem {
+    #[serde(flatten)]
+    pub preset: CareerSiteInspiration,
+    pub palette: CareerSitePalette,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct ListCareerSiteInspirations {
+    pub vertical: IndustryVertical,
+    /// Of the names and placeholder texts. Default `en-US`.
+    #[serde(default)]
+    pub language: Option<JobLanguageName>,
 }
