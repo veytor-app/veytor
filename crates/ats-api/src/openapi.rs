@@ -182,6 +182,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(scorecards::submit_scorecard))
         .routes(routes!(scorecards::list_scorecard_requests))
         .routes(routes!(jobs::replace_job_openings))
+        .routes(routes!(jobs::set_job_valid_through))
         .routes(routes!(jobs::architect_job))
         .routes(routes!(
             career_site::get_career_site_settings,

@@ -14,7 +14,7 @@ use crate::ai::{
 use crate::jobs::JobLanguage;
 
 pub const PURPOSE: &str = "career_site.generate";
-pub const PROMPT_VERSION: &str = "2026-12-22";
+pub const PROMPT_VERSION: &str = "2026-12-28";
 /// The longest prompt, in characters.
 pub const MAX_PROMPT_CHARS: usize = 2000;
 const MAX_OUTPUT_TOKENS: u32 = 8192;
@@ -65,7 +65,7 @@ fn marker(mode: Mode, language: JobLanguage) -> String {
 fn instructions(mode: Mode, language: JobLanguage) -> String {
     format!(
         "You write the public career site of a company's business unit as a JSON block document. \
-         It has 2 to 8 blocks, each type at most once, with exactly one hero and exactly one \
+         It has 2 to 12 blocks, each type at most once, with exactly one hero and exactly one \
          open_roles_board. All texts are plain text in the output language. Do not invent \
          numbers, names, or quotes you were not given. When a current document is given, keep \
          every block and text of it that the request does not ask to change, and write the whole \

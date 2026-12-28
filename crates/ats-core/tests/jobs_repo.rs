@@ -304,6 +304,19 @@ async fn every_job_query_filters_on_the_organization_and_the_unit() {
             .await
             .unwrap()
     );
+    // `valid_through` is the one change of an open job, and only through its own unit.
+    let at = Some(later());
+    assert!(
+        repo::jobs::set_valid_through(&mut tx, w.a1, created.id, at, later())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let extended = repo::jobs::set_valid_through(&mut tx, w.a2, created.id, at, later())
+        .await
+        .unwrap()
+        .expect("the open job of the unit");
+    assert_eq!(extended.content.valid_through, at);
     tx.commit().await.unwrap();
 
     // Every query of the module ran above.
