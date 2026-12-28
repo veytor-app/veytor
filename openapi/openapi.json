@@ -3246,6 +3246,85 @@
         ],
         "type": "string"
       },
+      "CareerSiteInspiration": {
+        "description": "One preset in one language.",
+        "properties": {
+          "archetype": {
+            "$ref": "#/components/schemas/CareerSiteArchetype"
+          },
+          "default_theme": {
+            "$ref": "#/components/schemas/CareerSiteTheme"
+          },
+          "id": {
+            "description": "`<vertical>.<archetype>`.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reference_brands": {
+            "description": "Brands whose style inspired the preset. Plain text: no partnership is claimed.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "skeleton_blocks": {
+            "description": "Placeholders the user edits, in order, without IDs.",
+            "items": {
+              "$ref": "#/components/schemas/CareerSiteBlock"
+            },
+            "type": "array"
+          },
+          "why_it_converts": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "reference_brands",
+          "why_it_converts",
+          "archetype",
+          "default_theme",
+          "skeleton_blocks"
+        ],
+        "type": "object"
+      },
+      "CareerSiteInspirationItem": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CareerSiteInspiration"
+          },
+          {
+            "properties": {
+              "palette": {
+                "$ref": "#/components/schemas/CareerSitePalette"
+              }
+            },
+            "required": [
+              "palette"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "One preset with the colors of its default theme."
+      },
+      "CareerSiteInspirationList": {
+        "description": "The presets of one vertical.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CareerSiteInspirationItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "CareerSiteJobFacets": {
         "properties": {
           "countries": {
@@ -38501,6 +38580,87 @@
         "summary": "Where the provider sends the browser back. Every answer clears the state cookie.",
         "tags": [
           "scheduling"
+        ]
+      }
+    },
+    "/v1/career-site/inspirations": {
+      "get": {
+        "description": "Requires a user session with career_site.manage in at least one business unit.",
+        "operationId": "listCareerSiteInspirations",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "vertical",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/IndustryVertical"
+            }
+          },
+          {
+            "description": "Of the names and placeholder texts. Default `en-US`.",
+            "in": "query",
+            "name": "language",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/JobLanguageName"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CareerSiteInspirationList"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Missing or unknown vertical or language."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "The inspiration catalogue of one vertical.",
+        "tags": [
+          "career-site"
         ]
       }
     },

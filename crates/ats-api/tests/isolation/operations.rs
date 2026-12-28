@@ -1396,6 +1396,12 @@ fn plans(
         ("get", "/readyz") => vec![Plan::own("GET", "/readyz", None)],
         ("get", "/openapi.json") => vec![Plan::own("GET", "/openapi.json", None)],
         ("get", "/v1/countries") => vec![Plan::own("GET", "/v1/countries", None)],
+        // A catalogue of the build, with no tenant data.
+        ("get", "/v1/career-site/inspirations") => vec![Plan::own(
+            "GET",
+            "/v1/career-site/inspirations?vertical=other",
+            None,
+        )],
         ("get", "/v1/edition") => vec![Plan::own("GET", "/v1/edition", None)],
         ("get", "/v1/auth/sso/callback") => {
             vec![Plan::own("GET", "/v1/auth/sso/callback", None)]
