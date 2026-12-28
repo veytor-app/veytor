@@ -46,6 +46,7 @@ use ats_core::webhooks::WebhookQueue;
 use ats_core::webhooks::settings::WebhookSettings;
 use ats_workers::offers::OfferEmailProducer;
 use ats_workers::resume_jobs::{ResumeQueues, ResumeSettings, SandboxExtractor};
+use ats_workers::scheduling::InvitationProducer;
 use ats_workers::screening::{ScreeningQueues, ScreeningSettings};
 use ats_workers::stage_entry::{StageEntryJob, StageEntrySettings};
 use ats_workers::webhook_transport::HttpWebhookTransport;
@@ -171,8 +172,8 @@ pub struct ApiConfig {
     /// Required: the API refuses to start without it.
     pub offer_link_key: Secret<String>,
     /// `SCHEDULING_LINK_KEY`: 32 bytes, base64url, shared by every API instance (interview
-    /// scheduling spec §7.5). Optional while no served operation derives a booking link.
-    pub scheduling_link_key: Option<Secret<String>>,
+    /// scheduling spec §7.5). Required: the API refuses to start without it.
+    pub scheduling_link_key: Secret<String>,
 }
 
 /// Settings of inbound email (resume matching spec §7.4).
@@ -458,13 +459,9 @@ impl ApiConfig {
             },
             scheduling_link_key: {
                 let name = ats_core::scheduling::booking::link::KEY_VARIABLE;
-                lookup_var(&lookup, name)
-                    .map(|raw| {
-                        SchedulingLinkKey::parse(&raw)
-                            .map(|_| Secret::new(raw))
-                            .map_err(|_| ConfigError::Invalid { name })
-                    })
-                    .transpose()?
+                let raw = ats_core::config::require_var(&lookup, name)?;
+                SchedulingLinkKey::parse(&raw).map_err(|_| ConfigError::Invalid { name })?;
+                Secret::new(raw)
             },
         })
     }
@@ -608,6 +605,9 @@ pub struct AppState {
     pub screening: Option<ScreeningConfig>,
     screening_queues: Arc<OnceCell<ScreeningQueues>>,
     offer_emails: Arc<OnceCell<OfferEmailProducer>>,
+    invitation_emails: Arc<OnceCell<InvitationProducer>>,
+    /// `SCHEDULING_LINK_KEY`, which derives every booking link.
+    pub scheduling_link_key: SchedulingLinkKey,
     /// `OFFER_LINK_KEY`, which derives every offer link (offers spec §7.6).
     pub offer_link_key: OfferLinkKey,
     /// Where postal codes are (resume matching spec §6.5). Empty without `POSTAL_CODES_PATH`.
@@ -720,6 +720,8 @@ impl AppState {
             offer_emails: Arc::new(OnceCell::new()),
             // As the cursor key above: the configuration replaces it.
             offer_link_key: OfferLinkKey::new([0x42; 32]),
+            invitation_emails: Arc::default(),
+            scheduling_link_key: SchedulingLinkKey::new([0x43; 32]),
             geocoder: Arc::new(TsvPostalGeocoder::default()),
             resume_queues: Arc::new(OnceCell::new()),
             lock_timeout: DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
@@ -868,6 +870,29 @@ impl AppState {
             monotonic: Arc::new(std::time::Instant::now),
             clock: self.clock.clone(),
         })
+    }
+
+    fn invitation_mail_settings(
+        &self,
+    ) -> Option<ats_core::scheduling::booking::delivery::Settings> {
+        Some(ats_core::scheduling::booking::delivery::Settings {
+            sender: self.email.clone()?,
+            public_origin: self.auth.public_origin.clone()?,
+            link_key: self.scheduling_link_key.clone(),
+            lock_timeout: self.lock_timeout,
+            monotonic: Arc::new(std::time::Instant::now),
+        })
+    }
+
+    /// The producer of `scheduling.invitation`, built on first use.
+    pub(crate) async fn invitation_emails(&self) -> Result<&InvitationProducer, ApiError> {
+        self.invitation_emails
+            .get_or_try_init(|| async {
+                InvitationProducer::build(self.pool.clone())
+                    .await
+                    .map_err(ApiError::internal)
+            })
+            .await
     }
 
     /// The producer of `offers.email`, built on first use.
@@ -1394,6 +1419,10 @@ impl PreparedApi {
             ats_core::messaging::accounts::AccountValidators::default()
                 .with(ChannelKind::Whatsapp, Arc::new(config.whatsapp.clone())),
         );
+        state.scheduling_link_key = SchedulingLinkKey::parse(config.scheduling_link_key.expose())
+            .map_err(|_| ConfigError::Invalid {
+            name: ats_core::scheduling::booking::link::KEY_VARIABLE,
+        })?;
         state.offer_link_key =
             OfferLinkKey::parse(config.offer_link_key.expose()).map_err(|_| {
                 ConfigError::Invalid {
@@ -1518,6 +1547,7 @@ impl PreparedApi {
             screening: self.state.screening_settings(),
             confirmation_mail: self.state.confirmation_mail(),
             offer_mail: self.state.offer_mail_settings(),
+            invitation_mail: self.state.invitation_mail_settings(),
             restart: ats_workers::RestartPolicy::default(),
             webhooks: Some(WebhookWorkerSettings {
                 keys: self.state.secrets.clone(),

@@ -467,7 +467,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Scheduling contract preview. Needs `scheduling.read`. */
+        /**
+         * The interviews of an application, newest first.
+         * @description Requires `scheduling.read`.
+         */
         get: operations["listApplicationInterviews"];
         put?: never;
         post?: never;
@@ -539,10 +542,17 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Scheduling contract preview. Needs `scheduling.read`. */
+        /**
+         * The scheduling links of an application, newest first, with their interviews.
+         * @description Requires `scheduling.read`.
+         */
         get: operations["listSchedulingLinks"];
         put?: never;
-        /** @description Scheduling contract preview. Needs `scheduling.manage`. A candidate without an email or a phone is never a reason to refuse. */
+        /**
+         * Create a scheduling link and send its invitation.
+         * @description Requires `scheduling.manage`. A candidate without an email or a phone is never a reason to
+         *     refuse.
+         */
         post: operations["createSchedulingLink"];
         delete?: never;
         options?: never;
@@ -2304,7 +2314,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Scheduling contract preview. Needs `scheduling.manage`. Also cancels the confirmed interview of the link. */
+        /**
+         * Cancel a scheduling link.
+         * @description Requires `scheduling.manage`.
+         */
         post: operations["cancelSchedulingLink"];
         delete?: never;
         options?: never;
@@ -2321,7 +2334,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Scheduling contract preview. Needs `scheduling.manage`. Ends every older link and sends a new one. */
+        /**
+         * Send a scheduling link again.
+         * @description Requires `scheduling.manage`. Ends every older link.
+         */
         post: operations["resendSchedulingLink"];
         delete?: never;
         options?: never;
@@ -2338,7 +2354,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Scheduling contract preview. Needs `scheduling.manage`. Ends every older link and answers the new booking URL, once. */
+        /**
+         * Get a scheduling link to hand to the candidate.
+         * @description Requires `scheduling.manage`. Ends every older link and answers the new booking URL, once.
+         */
         post: operations["shareSchedulingLink"];
         delete?: never;
         options?: never;
@@ -4090,6 +4109,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/scheduling/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The state of the link's token. Public: the link token is the only credential. */
+        get: operations["getSchedulingState"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scheduling/current/book": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Candidate booking page contract preview. Public. Requires Origin. */
+        post: operations["bookSchedulingSlot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scheduling/current/calendar.ics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Candidate booking page contract preview. Public. The interview as an RFC 5545 file, without the link or its token. */
+        get: operations["getSchedulingCalendarFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scheduling/current/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Candidate booking page contract preview. Public. Requires Origin. A cancel ends the link, so a retry answers 401. */
+        post: operations["cancelSchedulingBooking"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scheduling/current/reschedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Candidate booking page contract preview. Public. Requires Origin. A retry with the same booking_id answers the current state. */
+        post: operations["rescheduleSchedulingBooking"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scheduling/current/slots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Candidate booking page contract preview. Public. A slot is in the window when from <= starts_at < to. The window is at most 336 elapsed hours (not 14 calendar days). The server cuts the window to the minimum notice and the horizon instead of refusing it, and a window with nothing left answers 200 with an empty list. At most 30 reads per link per minute. */
+        get: operations["listSchedulingSlots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/screening/current": {
         parameters: {
             query?: never;
@@ -4188,7 +4309,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Remove another user's calendar connection. Needs `users.manage`. */
+        /**
+         * Remove another user's calendar connection. Needs `users.manage`, and `owners.manage` for an
+         *     owner.
+         * @description Only a user session removes the connection of an `owner` or an `admin`: an API key acts on `member` users only (spec §6.2).
+         */
         delete: operations["disconnectUserCalendar"];
         options?: never;
         head?: never;
@@ -4208,7 +4333,8 @@ export interface paths {
          * Deactivate a user.
          * @description The user can no longer sign in, and every session of theirs ends before the response is
          *     sent. Needs `users.manage`, and `owners.manage` for an owner. Nobody deactivates themselves,
-         *     and the last active owner stays.
+         *     and the last active owner stays. Their calendar connection is removed and its token revoked at
+         *     the provider; reactivation restores no connection, so they connect again.
          *
          *     Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
          */
@@ -4256,7 +4382,7 @@ export interface paths {
         /**
          * Reactivate a user.
          * @description The user can sign in again with their password. Needs `users.manage`, and `owners.manage`
-         *     for an owner.
+         *     for an owner. No calendar connection is restored: the user connects again.
          *
          *     Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
          */
@@ -4929,6 +5055,19 @@ export interface components {
         AuthorizeCalendarConnection: {
             provider: components["schemas"]["CalendarProviderName"];
         };
+        BookSchedulingSlot: {
+            reminder_channel: components["schemas"]["SchedulingReminderChannel"];
+            /**
+             * @description As received with the channel. Required for `whatsapp` and `sms`: a missing one is `422`
+             *     and one that no longer matches is `409 reminder-destination-changed`. For `email` and
+             *     `none`, a value other than `null` is `422`.
+             */
+            reminder_offer?: string | null;
+            /** Format: date-time */
+            starts_at: string;
+            /** @description An IANA time zone name. */
+            time_zone: string;
+        };
         /** @description A business unit's branding. Every member is optional; unknown members are rejected. */
         BrandingConfigBody: {
             /** @description A color as `#RRGGBB`. */
@@ -5448,6 +5587,11 @@ export interface components {
             first_broken_entry_id: string | null;
             head: components["schemas"]["ChainHead"];
             verified: boolean;
+        };
+        /** @description The body of a reschedule and of a cancel. */
+        ChangeSchedulingBooking: {
+            /** Format: uuid */
+            booking_id: string;
         };
         /** @description One readiness check result. It never carries the failure's cause. */
         Check: {
@@ -9731,6 +9875,37 @@ export interface components {
         ScheduledInterviewList: {
             items: components["schemas"]["ScheduledInterview"][];
         };
+        SchedulingBooking: {
+            /** Format: date-time */
+            ends_at: string;
+            /**
+             * Format: uuid
+             * @description The revision of the booking: a reschedule or a cancel names it.
+             */
+            id: string;
+            interviewer_display_name: string;
+            reminder_channel: components["schemas"]["SchedulingReminderChannel"];
+            /** Format: date-time */
+            starts_at: string;
+            /** @description The IANA time zone the candidate chose. */
+            time_zone: string;
+            /** @description Null until the calendar event holds a meeting link. */
+            video_url: string | null;
+        };
+        /** @description The `409` of a booking, a reschedule and a cancel. */
+        SchedulingConflict: components["schemas"]["ProblemDetails"] & {
+            /**
+             * @description The current state. Always present on `booking-changed` and
+             *     `reminder-destination-changed`, and absent, not `null`, on every other `409`.
+             */
+            scheduling?: components["schemas"]["SchedulingState"];
+        };
+        SchedulingInterview: {
+            /** Format: int32 */
+            duration_minutes: number;
+            /** @description Null once the candidate's data is erased. */
+            title: string | null;
+        };
         SchedulingInterviewer: {
             display_name: string;
             /** Format: uuid */
@@ -9797,6 +9972,9 @@ export interface components {
         };
         /** @enum {string} */
         SchedulingLinkStatus: "open" | "booked" | "cancelled" | "expired" | "completed";
+        SchedulingNotice: {
+            privacy_portal_url: string;
+        };
         /** @description An interviewer pool or an interviewer, as a link or an interview names them. */
         SchedulingPoolName: {
             /** Format: uuid */
@@ -9817,6 +9995,57 @@ export interface components {
             updated_at: string | null;
             weekly_hours: null | components["schemas"]["WeeklyHours"];
         };
+        /** @enum {string} */
+        SchedulingReminderChannel: "email" | "whatsapp" | "sms" | "none";
+        /**
+         * @description A reminder channel the candidate may choose. The last three members are null for `email` and
+         *     `none`.
+         */
+        SchedulingReminderOption: {
+            channel: components["schemas"]["SchedulingReminderChannel"];
+            /** @description The consent sentence in the state's locale, shown as received. */
+            consent_text: string | null;
+            /** @description The candidate's number, masked to its last two digits. */
+            destination_hint: string | null;
+            /** @description Opaque. Sent back with the booking. */
+            reminder_offer: string | null;
+        };
+        SchedulingSlot: {
+            /** Format: date-time */
+            starts_at: string;
+        };
+        SchedulingSlots: {
+            /** Format: int32 */
+            duration_minutes: number;
+            /** Format: date-time */
+            server_now: string;
+            slots: components["schemas"]["SchedulingSlot"][];
+        };
+        /** @description What the candidate's booking page reads. */
+        SchedulingState: {
+            booking: null | components["schemas"]["SchedulingBooking"];
+            /**
+             * Format: date-time
+             * @description The server's time at the answer plus the link's horizon, so it moves with each answer.
+             */
+            horizon_end: string;
+            interview: components["schemas"]["SchedulingInterview"];
+            job_title: string;
+            /** @description The language of the page. */
+            locale: string;
+            notice: components["schemas"]["SchedulingNotice"];
+            organization_name: string;
+            reminder_channels: components["schemas"]["SchedulingReminderOption"][];
+            /** Format: int32 */
+            reschedules_left: number;
+            status: components["schemas"]["SchedulingStateStatus"];
+        };
+        /**
+         * @description The status of a link. `cancelled` appears only in the answer to the page's own cancel: every
+         *     later request on that link, and every other link state, answers `401`.
+         * @enum {string}
+         */
+        SchedulingStateStatus: "open" | "booked" | "cancelled";
         /** @description One attribute of a scorecard template. */
         ScorecardAttribute: {
             /**
@@ -12612,9 +12841,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The business unit's ID. */
                 business_unit_id: string;
-                /** @description The application's ID. */
                 application_id: string;
             };
             cookie?: never;
@@ -13047,9 +13274,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The business unit's ID. */
                 business_unit_id: string;
-                /** @description The application's ID. */
                 application_id: string;
             };
             cookie?: never;
@@ -13108,9 +13333,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The business unit's ID. */
                 business_unit_id: string;
-                /** @description The application's ID. */
                 application_id: string;
             };
             cookie?: never;
@@ -22195,9 +22418,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The business unit's ID. */
                 business_unit_id: string;
-                /** @description The scheduling link's ID. */
                 link_id: string;
             };
             cookie?: never;
@@ -22240,7 +22461,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Scheduling-change-closed: the link is not `open` or `booked`, or its interview has started. */
+            /** @description Scheduling-change-closed: the link is not `open` or `booked`. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -22276,9 +22497,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The business unit's ID. */
                 business_unit_id: string;
-                /** @description The scheduling link's ID. */
                 link_id: string;
             };
             cookie?: never;
@@ -22379,9 +22598,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The business unit's ID. */
                 business_unit_id: string;
-                /** @description The scheduling link's ID. */
                 link_id: string;
             };
             cookie?: never;
@@ -28577,6 +28794,466 @@ export interface operations {
             };
         };
     };
+    getSchedulingState: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description `Scheduling <token>`, the link token. */
+                Authorization: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link's state. */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulingState"];
+                };
+            };
+            /** @description Invalid-token: one body for every refused link. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate limited. */
+            429: {
+                headers: {
+                    /** @description When the client may retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable: service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    bookSchedulingSlot: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description `Scheduling <token>`, the link token. */
+                Authorization: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BookSchedulingSlot"];
+            };
+        };
+        responses: {
+            /** @description The state with the booking. */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulingState"];
+                };
+            };
+            /** @description Invalid-token: one body for every refused link. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Csrf-rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Slot-unavailable, link-already-booked, or reminder-destination-changed (with the current state in `scheduling`). After link-already-booked, read the state. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["SchedulingConflict"];
+                };
+            };
+            /** @description Validation-failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate limited. */
+            429: {
+                headers: {
+                    /** @description When the client may retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Calendar-unavailable: retryable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getSchedulingCalendarFile: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description `Scheduling <token>`, the link token. */
+                Authorization: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The calendar file. */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    /** @description attachment */
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/calendar": string;
+                };
+            };
+            /** @description Invalid-token: one body for every refused link. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not-found: no confirmed booking. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate limited. */
+            429: {
+                headers: {
+                    /** @description When the client may retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    cancelSchedulingBooking: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description `Scheduling <token>`, the link token. */
+                Authorization: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeSchedulingBooking"];
+            };
+        };
+        responses: {
+            /** @description The cancelled state. */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulingState"];
+                };
+            };
+            /** @description Invalid-token: one body for every refused link. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Csrf-rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Booking-changed (with the current state in `scheduling`) or scheduling-change-closed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["SchedulingConflict"];
+                };
+            };
+            /** @description Rate limited. */
+            429: {
+                headers: {
+                    /** @description When the client may retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    rescheduleSchedulingBooking: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description `Scheduling <token>`, the link token. */
+                Authorization: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeSchedulingBooking"];
+            };
+        };
+        responses: {
+            /** @description The state, open again. */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulingState"];
+                };
+            };
+            /** @description Invalid-token: one body for every refused link. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Csrf-rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Booking-changed (with the current state in `scheduling`) or scheduling-change-closed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["SchedulingConflict"];
+                };
+            };
+            /** @description Rate limited. */
+            429: {
+                headers: {
+                    /** @description When the client may retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listSchedulingSlots: {
+        parameters: {
+            query: {
+                /** @description The first instant of the range. */
+                from: string;
+                /** @description The end of the range, not included. */
+                to: string;
+            };
+            header: {
+                /** @description `Scheduling <token>`, the link token. */
+                Authorization: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The free slots. */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulingSlots"];
+                };
+            };
+            /** @description Invalid-token: one body for every refused link. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Link-already-booked. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation-failed: a missing or malformed from or to, to <= from, or more than 336 hours. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate limited. */
+            429: {
+                headers: {
+                    /** @description When the client may retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Calendar-unavailable: retryable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     getCurrentScreening: {
         parameters: {
             query?: never;
@@ -28987,7 +29664,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Unauthenticated. */
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -28996,7 +29673,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden: the caller lacks `users.manage`; or CSRF Rejected. */
+            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; an API key on an owner or an admin; or CSRF Rejected. */
             403: {
                 headers: {
                     [name: string]: unknown;
