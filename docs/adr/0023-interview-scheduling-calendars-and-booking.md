@@ -71,6 +71,11 @@ What this ADR says about Google and Microsoft comes from their public documentat
 - **Enqueue** happens in the transaction that writes the row, with `enqueue_using`, and with `enqueue_after_using` for a reminder. A task that was lost is found by the sweep, every 15 minutes, one organization at a time.
 - **The last check is just before the send.** After the claim and immediately before each call to a provider, the job reads again, in a short transaction, what the message rests on: the state of the event, erasure, the interviewer's access, the link version, the number and its suppression, and that the start is still ahead. It does not send when one has changed. What remains is the time of one provider call: a change that commits during it cannot recall the message. The result write is fenced, so the row then shows the change.
 - **Idempotency keys:** `scheduling-invitation.<link_id>.<link_version>`, `scheduling-confirmation.<event_id>` and `scheduling-reminder.<reminder_id>`.
+- **One queue for the four messages.** `scheduling.confirmation` sends the confirmation, `rescheduled`, `cancelled` and `cancelled_by_team`; its payload names the message. The claim columns of the event serve only the confirmation.
+- **The change messages have no columns.** The job makes at most 5 attempts with the idempotency key `scheduling-change.<event_id>`, because an event is cancelled only once. Just before the send it reads again that the event is cancelled for that reason, and that the candidate is not erased and has an email. A lost task is not swept.
+- **A confirmation that was not sent when its event was cancelled** ends `skipped`.
+- **The calendar notices** (failed sync, manual cleanup, unverified event) are sent once, after the result they report has committed. A send that fails is logged; the application's Interviews section keeps showing the event's state.
+- **What a sync remembers between attempts** is kept in `sync_claim_token` of a row that is not claimed: that the first lookup of an ambiguous create found nothing, or that the conflict check found the interviewer busy. Every new generation clears it.
 - **The audit row of a booking** holds the reminder channel and the name of the consent text. It holds no digit, digest or offer of the number.
 
 ## What each slice takes
