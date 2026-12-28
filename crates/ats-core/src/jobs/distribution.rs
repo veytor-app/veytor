@@ -1,11 +1,12 @@
 //! What a public job looks like to job boards and search engines (career site spec §7.7): the
 //! schema.org `JobPosting` of its page.
 
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::country_packs::{CountryCode, CountryPackRegistry, Currency};
 use crate::jobs::public::{PublicJob, PublicSalary};
-use crate::jobs::{SalaryPeriod, WorkplaceType};
+use crate::jobs::{JobLanguage, SalaryPeriod, WorkplaceType};
 
 /// The `JobPosting` JSON-LD of `job`. `public_origin` is the configured origin of the public
 /// pages, without a trailing slash.
@@ -29,7 +30,7 @@ pub fn job_posting(job: &PublicJob, public_origin: &str) -> Value {
         ("@context", json!("https://schema.org/")),
         ("@type", json!("JobPosting")),
         ("title", json!(xml_text(&summary.title))),
-        ("description", json!(description_html(&job.description))),
+        ("description", json!(job_body_html(job))),
         ("datePosted", json!(summary.opened_at.to_string())),
         ("hiringOrganization", Value::Object(organization)),
         (
@@ -51,7 +52,7 @@ pub fn job_posting(job: &PublicJob, public_origin: &str) -> Value {
         posting.insert("jobLocationType".to_owned(), json!("TELECOMMUTE"));
         posting.insert(
             "applicantLocationRequirements".to_owned(),
-            json!({ "@type": "Country", "name": location.country_code }),
+            json!({ "@type": "Country", "name": country_name(&location.country_code) }),
         );
     } else {
         let mut address = object([
@@ -84,6 +85,59 @@ pub fn job_posting(job: &PublicJob, public_origin: &str) -> Value {
         posting.insert("baseSalary".to_owned(), salary);
     }
     Value::Object(posting)
+}
+
+/// The body of a job as the public sees it: the description, then the requirements under a
+/// heading in the job's language. Every text is escaped for HTML. The job page, the
+/// `JobPosting`, and the XML feed show this one body.
+pub fn job_body_html(job: &PublicJob) -> String {
+    let mut html = description_html(&job.description);
+    if job.requirements.is_empty() {
+        return html;
+    }
+    let texts = texts(job.summary.language);
+    html.push_str("<h2>");
+    escape_into(&mut html, &texts.requirements_heading);
+    html.push_str("</h2><ul>");
+    for requirement in &job.requirements {
+        html.push_str("<li><strong>");
+        escape_into(&mut html, &xml_text(&requirement.name));
+        html.push_str("</strong>");
+        if requirement.must_have {
+            html.push_str(" (");
+            escape_into(&mut html, &texts.must_have);
+            html.push(')');
+        }
+        for line in xml_text(&requirement.description).lines() {
+            html.push_str("<br>");
+            escape_into(&mut html, line);
+        }
+        html.push_str("</li>");
+    }
+    html.push_str("</ul>");
+    html
+}
+
+/// The fixed texts of a job body, from `country_packs/generic/job_posting.<language>.json`.
+#[derive(Deserialize)]
+struct Texts {
+    requirements_heading: String,
+    must_have: String,
+}
+
+fn texts(language: JobLanguage) -> Texts {
+    let text = match language {
+        JobLanguage::EnUs => include_str!("../country_packs/generic/job_posting.en-US.json"),
+        JobLanguage::PtBr => include_str!("../country_packs/generic/job_posting.pt-BR.json"),
+    };
+    serde_json::from_str(text).expect("the committed job posting texts are valid JSON")
+}
+
+/// The English name of the country `code`, or the code for one this build does not know.
+fn country_name(code: &str) -> &str {
+    CountryCode::parse(code).map_or(code, |country| {
+        CountryPackRegistry::english_country_name(country)
+    })
 }
 
 /// `text` without the characters XML 1.0 does not allow.

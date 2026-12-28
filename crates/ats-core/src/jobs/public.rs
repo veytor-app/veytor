@@ -19,7 +19,7 @@ use crate::db::DbError;
 use crate::ids::JobId;
 use crate::jobs::drafts::ListCursor;
 use crate::jobs::{JobLanguage, SalaryPeriod, WorkplaceType};
-use crate::repo::job_public::{self, PublicJobRow, PublicSummaryRow};
+use crate::repo::job_public::{self, PublicJobRow, PublicRequirementRow, PublicSummaryRow};
 pub use crate::repo::job_public::{JobFacets, JobFilters};
 use crate::tenancy::PublicReadTx;
 
@@ -164,6 +164,14 @@ fn summary(row: PublicSummaryRow) -> PublicJobSummary {
     }
 }
 
+fn requirement(row: PublicRequirementRow) -> PublicRequirement {
+    PublicRequirement {
+        name: row.name,
+        description: row.description,
+        must_have: row.must_have,
+    }
+}
+
 /// The open jobs of the organization with `slug`, newest `opened_at` first, one page.
 /// `NotFound` for an unknown slug, for an organization with no open job, and for a career site
 /// filter that names no published site of it. A filter or a cursor that leaves nothing returns
@@ -236,7 +244,7 @@ pub const MAX_FEED_JOBS: u32 = 5_000;
 pub struct Feed {
     pub organization_name: String,
     pub organization_slug: String,
-    /// Newest `opened_at` first. The feed shows no requirements and no form.
+    /// Newest `opened_at` first. The feed shows no logo and no form.
     pub jobs: Vec<PublicJob>,
 }
 
@@ -276,7 +284,7 @@ pub async fn feed(pool: &PgPool, slug: &str, site: Option<&str>) -> Result<Feed,
                 postal_code: row.posting.postal_code,
                 valid_through: row.posting.valid_through,
                 website_url: row.posting.website_url,
-                requirements: Vec::new(),
+                requirements: row.requirements.into_iter().map(requirement).collect(),
                 form_revision: String::new(),
             })
             .collect(),
@@ -308,15 +316,7 @@ pub async fn get_open(
         website_url: row.posting.website_url,
         form_revision: keys.form_revision(organization_id, &form.knockout_questions),
         description: row.description,
-        requirements: row
-            .requirements
-            .into_iter()
-            .map(|r| PublicRequirement {
-                name: r.name,
-                description: r.description,
-                must_have: r.must_have,
-            })
-            .collect(),
+        requirements: row.requirements.into_iter().map(requirement).collect(),
         summary: summary(row.summary),
     })
 }

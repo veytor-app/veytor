@@ -8,7 +8,9 @@ use quick_xml::events::Event;
 use super::*;
 use crate::ids::JobId;
 use crate::jobs::JobLanguage;
-use crate::jobs::public::{PublicContractType, PublicJobSummary, PublicLocation};
+use crate::jobs::public::{
+    PublicContractType, PublicJobSummary, PublicLocation, PublicRequirement,
+};
 
 const ORIGIN: &str = "https://jobs.example.test";
 
@@ -97,9 +99,21 @@ fn job() -> impl Strategy<Value = PublicJob> {
         option::of(salary),
         option::of(any_text()),
         any::<bool>(),
+        prop::collection::vec((any_text(), any_text(), any::<bool>()), 0..3),
     )
         .prop_map(
-            |(id, title, company, description, location, contract, salary, department, remote)| {
+            |(
+                id,
+                title,
+                company,
+                description,
+                location,
+                contract,
+                salary,
+                department,
+                remote,
+                requirements,
+            )| {
                 PublicJob {
                     form_revision: String::new(),
                     summary: PublicJobSummary {
@@ -138,7 +152,14 @@ fn job() -> impl Strategy<Value = PublicJob> {
                     valid_through: None,
                     website_url: None,
                     description,
-                    requirements: Vec::new(),
+                    requirements: requirements
+                        .into_iter()
+                        .map(|(name, description, must_have)| PublicRequirement {
+                            name,
+                            description,
+                            must_have,
+                        })
+                        .collect(),
                 }
             },
         )
@@ -189,7 +210,7 @@ proptest! {
             );
             prop_assert_eq!(&fields["country"], &xml_text(&summary.location.country_code));
             prop_assert_eq!(&fields["postalcode"], "");
-            prop_assert_eq!(&fields["description"], &xml_text(&job.description));
+            prop_assert_eq!(&fields["description"], &job_body_html(job));
             prop_assert_eq!(
                 &fields["salary"],
                 &summary.salary.as_ref().and_then(salary_text).unwrap_or_default()

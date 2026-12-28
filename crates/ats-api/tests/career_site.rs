@@ -787,5 +787,20 @@ async fn a_job_posting_names_the_logo_of_the_published_site_and_the_public_page(
     assert!(posting["hiringOrganization"].get("logo").is_none());
 
     assert_eq!(org.publish(&app, &revision, &Value::Null).await.status, 200);
-    assert_eq!(read().await["hiringOrganization"]["logo"], logo);
+    let posting = read().await;
+    assert_eq!(posting["hiringOrganization"]["logo"], logo);
+
+    // The posting and the feed end with the job's requirements; the feed escapes that HTML.
+    let body = "<p>Build the product.</p><h2>Requirements</h2><ul>\
+                <li><strong>Craft</strong> (Must have)<br>Shipped work.</li></ul>";
+    assert_eq!(posting["description"], body);
+    let feed = common::get(&app.router, "/v1/public/organizations/acme/feeds/jobs.xml").await;
+    assert_eq!(feed.status, 200, "{}", feed.text);
+    let escaped = body.replace('<', "&lt;").replace('>', "&gt;");
+    assert!(
+        feed.text
+            .contains(&format!("<description>{escaped}</description>")),
+        "{}",
+        feed.text
+    );
 }
