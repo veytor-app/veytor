@@ -211,7 +211,7 @@ async fn begin(
 
 /// Queues again the `no_credential` events of an account that `interviewer` connected. The caller
 /// holds the exclusive interviewer lock (ADR 0023 A4).
-pub(crate) async fn requeue_no_credential(
+pub async fn requeue_no_credential(
     tx: &mut TenantTx,
     queue: &dyn CalendarSyncQueue,
     interviewer: UserId,
