@@ -1517,7 +1517,7 @@ pub enum AuditEvent {
     },
     SchedulingRescheduled {
         event_id: crate::ids::ScheduledEventId,
-        link_id: SchedulingLinkId,
+        link_id: crate::ids::SchedulingLinkId,
     },
     SchedulingLinkCreated {
         link_id: crate::ids::SchedulingLinkId,
