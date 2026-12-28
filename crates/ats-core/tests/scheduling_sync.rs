@@ -658,6 +658,13 @@ async fn a_cancel_deletes_the_event_and_each_change_message_names_its_reason() {
             ats_core::email::IdempotencyKey::new(&format!("scheduling-change.{event}")).unwrap()
         )
     );
+
+    // A redelivered task sends the same message, so the provider takes it for the first one.
+    world
+        .deliver(event, SchedulingMessage::CancelledByTeam)
+        .await;
+    let sent = world.sent();
+    assert_eq!(sent[1].message_id, sent[0].message_id);
 }
 
 /// A cancelled event whose create was claimed, with nothing at the provider.

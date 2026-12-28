@@ -272,7 +272,7 @@ async fn confirmation(
         None
     } else {
         let key = format!("scheduling-confirmation.{}", input.event_id);
-        compose(&mut tx, settings, &event, input.message, &key).await?
+        compose(&mut tx, &event, input.message, &key).await?
     };
     let end_now = if skipped {
         Some(ConfirmationDelivery::Skipped)
@@ -376,7 +376,7 @@ async fn change(
         return Ok(Outcome::Done);
     }
     let key = format!("scheduling-change.{}", input.event_id);
-    let message = compose(&mut tx, settings, &event, input.message, &key).await?;
+    let message = compose(&mut tx, &event, input.message, &key).await?;
     tx.commit().await?;
     let Some(message) = message else {
         return Ok(Outcome::Done);
@@ -624,7 +624,6 @@ fn render(
 
 async fn compose(
     tx: &mut TenantTx,
-    settings: &Settings,
     event: &Event,
     message: SchedulingMessage,
     key: &str,
@@ -656,13 +655,9 @@ async fn compose(
     ) else {
         return Ok(None);
     };
-    let message_id =
-        crate::portal::new_message_id(&crate::portal::message_domain(&settings.public_origin));
     let key = IdempotencyKey::new(key);
     Ok(Mailbox::new(address)
-        .and_then(|mailbox| {
-            OutboundEmail::new(vec![mailbox], subject, body, key?)?.with_message_id(&message_id)
-        })
+        .and_then(|mailbox| OutboundEmail::new(vec![mailbox], subject, body, key?))
         .ok())
 }
 
