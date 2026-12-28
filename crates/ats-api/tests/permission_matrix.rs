@@ -323,6 +323,13 @@ fn requirement(
             "/v1/business-units/{u}/jobs/{j}/openings",
             Some(json!([{ "target_start_date": "2027-03-01" }, {}])),
         ),
+        // The matrix job is a draft, which only `updateJob` changes.
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/valid-through") => (
+            UnitTransition(UnitPermission::JobsManage),
+            "PUT",
+            "/v1/business-units/{u}/jobs/{j}/valid-through",
+            Some(json!({ "valid_through": "2027-03-01T00:00:00Z" })),
+        ),
         // Job requisitions spec §7.7, on the same draft job.
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect") => (
             Unit(UnitPermission::JobsManage),

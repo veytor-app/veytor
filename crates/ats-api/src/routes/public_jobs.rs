@@ -138,6 +138,12 @@ pub struct PublicJobBody {
     /// Plain text: blank lines separate paragraphs, and lines starting with `- ` are list items.
     /// Never HTML.
     pub description: String,
+    /// The postal code of the job's location, or `null`.
+    #[schema(required = true)]
+    pub postal_code: Option<String>,
+    /// Until when the posting is offered to search engines, or `null`.
+    #[schema(required = true, format = "date-time")]
+    pub valid_through: Option<String>,
     pub requirements: Vec<PublicRequirementBody>,
     /// The schema.org `JobPosting` of the job. Escape `<`, `>`, `&`, U+2028, and U+2029 as
     /// `\u` sequences before writing it into a `script` element. `null` only when the server has
@@ -226,6 +232,8 @@ fn job_body(job: PublicJob, public_origin: Option<&str>) -> PublicJobBody {
         posting_json_ld,
         summary: summary_body(job.summary),
         description: job.description,
+        postal_code: job.postal_code,
+        valid_through: job.valid_through.map(|at| at.to_string()),
         form_revision: job.form_revision,
         requirements: job
             .requirements

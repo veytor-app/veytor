@@ -134,6 +134,9 @@ fn job() -> impl Strategy<Value = PublicJob> {
                     },
                     organization_slug: "northstar".to_owned(),
                     logo_url: None,
+                    postal_code: None,
+                    valid_through: None,
+                    website_url: None,
                     description,
                     requirements: Vec::new(),
                 }

@@ -1,6 +1,6 @@
 # ADR 0001: The frontend is a static SPA built with TanStack Start
 
-- **Status:** Accepted
+- **Status:** Accepted. Replaced for `/careers/*` by [ADR 0025](0025-server-html-for-public-careers-pages.md).
 - **Date:** 2026-11-29
 - **Spec:** `docs/specs/frontend-bootstrap.md` (sections 2.3 and 12)
 

@@ -1,7 +1,9 @@
 //! Career site wire types.
 
 use ats_core::career_site::document::{
-    CareerSiteBlock, CareerSiteDocument, CareerSiteFontPair, CareerSiteThemeMode,
+    CareerSiteArchetype, CareerSiteBlock, CareerSiteCornerRadius, CareerSiteDensity,
+    CareerSiteDocument, CareerSiteFontPair, CareerSiteHeroVariant, CareerSiteSurfaceStyle,
+    CareerSiteThemeMode,
 };
 use ats_core::career_site::theme::{CareerSitePalette, CareerSiteSurfaces};
 use ats_core::ids::CareerSiteRevisionId;
@@ -169,6 +171,11 @@ pub struct PublicCareerSites {
 pub struct PublicCareerSiteTheme {
     pub theme_mode: CareerSiteThemeMode,
     pub font_pair: CareerSiteFontPair,
+    pub archetype: CareerSiteArchetype,
+    pub surface_style: CareerSiteSurfaceStyle,
+    pub corner_radius: CareerSiteCornerRadius,
+    pub density: CareerSiteDensity,
+    pub hero_variant: CareerSiteHeroVariant,
     /// External image URL supplied by staff. Render only as an image with no-referrer.
     #[schema(
         required = true,
