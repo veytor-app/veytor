@@ -6,6 +6,8 @@ import { findContrastFailures } from "./support/audits";
 import { OwnerApi } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 
+const v2Sections = ["hiring_process", "problem_spaces", "work_model_highlight"] as const;
+
 test("a generated career site becomes public only when published, and can be rolled back", async ({
   app,
   page,
@@ -106,6 +108,17 @@ test("a generated career site becomes public only when published, and can be rol
       // The hero and the roles board cannot be removed.
       await expect(page.getByTestId("career-remove-hero")).toHaveCount(0);
       await expect(page.getByTestId("career-remove-open_roles_board")).toHaveCount(0);
+      // The required texts of each v2 section are all filled, so that the server accepts the save.
+      for (const type of v2Sections) {
+        const present = page.getByTestId(`career-remove-${type}`);
+        if (await present.count()) await present.click();
+        await page.getByTestId(`career-add-${type}`).click();
+        const fields = page.getByTestId(`career-edit-${type}`).locator("input[required], textarea[required]");
+        const texts = (await fields.all()).map((input, index) => ({ input, text: `${type} ${index + 1}` }));
+        expect(texts.length).toBeGreaterThan(1);
+        for (const { input, text } of texts) await input.fill(text);
+        for (const { text } of texts) await expect(preview.getByTestId(`career-block-${type}`)).toContainText(text);
+      }
       // Start without a call to action, whether or not the model wrote one.
       const banner = page.getByTestId("career-remove-cta_banner");
       if (await banner.count()) await banner.click();
@@ -121,6 +134,9 @@ test("a generated career site becomes public only when published, and can be rol
       await expect(page.getByTestId("career-unsaved")).toHaveCount(0);
       await page.reload();
       await expect(preview.getByTestId("career-block-cta_banner")).toContainText("Join the team");
+      for (const type of v2Sections) {
+        await expect(preview.getByTestId(`career-block-${type}`)).toContainText(`${type} 1`);
+      }
       expect(await order()).toEqual(before);
       await page.getByTestId("career-edit-document").click();
       await page.getByTestId("career-remove-cta_banner").click();
