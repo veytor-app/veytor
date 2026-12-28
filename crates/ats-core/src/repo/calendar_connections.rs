@@ -43,6 +43,12 @@ const DELETE_REQUESTS: &str = "\
 DELETE FROM calendar_oauth_requests
 WHERE /*tenant*/organization_id = $1 AND user_id = $2";
 
+/// By ascending ID, the order of every writer of several events (ADR 0023 A4).
+const LOCK_EVENTS: &str = "\
+SELECT id FROM scheduled_events
+WHERE /*tenant*/organization_id = $1 AND connection_id = $2
+ORDER BY id FOR UPDATE";
+
 macro_rules! select_connection {
     ($rest:literal) => {
         concat!(
@@ -392,6 +398,12 @@ fn unless_account_taken(
 
 pub async fn delete(tx: &mut TenantTx, id: CalendarConnectionId) -> Result<(), DbError> {
     let organization_id = tx.organization_id();
+    // The delete sets their `connection_id` to null in no fixed order.
+    sqlx::query(&tenant_sql(LOCK_EVENTS))
+        .bind(organization_id.as_uuid())
+        .bind(id.as_uuid())
+        .execute(tx.conn())
+        .await?;
     sqlx::query(&tenant_sql(DELETE))
         .bind(organization_id.as_uuid())
         .bind(id.as_uuid())

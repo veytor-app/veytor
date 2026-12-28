@@ -360,11 +360,8 @@ async fn claim(
         "scheduling-invitation.{}.{link_version}{suffix}",
         id.as_uuid()
     ));
-    let message_id =
-        crate::portal::new_message_id(&crate::portal::message_domain(&settings.public_origin));
-    let message = Mailbox::new(email).and_then(|mailbox| {
-        OutboundEmail::new(vec![mailbox], subject_line, body, key?)?.with_message_id(&message_id)
-    });
+    let message = Mailbox::new(email)
+        .and_then(|mailbox| OutboundEmail::new(vec![mailbox], subject_line, body, key?));
     // An address the sender would refuse never becomes sendable.
     let Ok(message) = message else {
         end(tx, id, "failed").await?;
