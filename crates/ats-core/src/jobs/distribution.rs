@@ -1,6 +1,8 @@
 //! What a public job looks like to job boards and search engines (career site spec §7.7): the
 //! schema.org `JobPosting` of its page.
 
+use std::sync::LazyLock;
+
 use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -146,11 +148,25 @@ struct Texts {
     must_have: String,
 }
 
-fn texts(language: JobLanguage) -> Texts {
-    let text = match language {
-        JobLanguage::EnUs => include_str!("../country_packs/generic/job_posting.en-US.json"),
-        JobLanguage::PtBr => include_str!("../country_packs/generic/job_posting.pt-BR.json"),
-    };
+/// Each file is parsed once: a feed request renders thousands of job bodies.
+fn texts(language: JobLanguage) -> &'static Texts {
+    static EN_US: LazyLock<Texts> = LazyLock::new(|| {
+        parse_texts(include_str!(
+            "../country_packs/generic/job_posting.en-US.json"
+        ))
+    });
+    static PT_BR: LazyLock<Texts> = LazyLock::new(|| {
+        parse_texts(include_str!(
+            "../country_packs/generic/job_posting.pt-BR.json"
+        ))
+    });
+    match language {
+        JobLanguage::EnUs => &EN_US,
+        JobLanguage::PtBr => &PT_BR,
+    }
+}
+
+fn parse_texts(text: &str) -> Texts {
     serde_json::from_str(text).expect("the committed job posting texts are valid JSON")
 }
 

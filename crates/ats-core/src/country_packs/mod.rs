@@ -353,7 +353,6 @@ impl CountryPackRegistry {
         Self::for_country(country).privacy_profile(country)
     }
 
-    /// The contract types of `country`, from its pack.
     /// The country's English name, as a public job posting writes it.
     pub fn english_country_name(country: CountryCode) -> &'static str {
         ENGLISH_NAMES
