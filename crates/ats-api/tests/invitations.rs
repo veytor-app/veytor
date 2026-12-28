@@ -123,8 +123,19 @@ async fn an_invitation_email_arrives_and_accepting_it_signs_the_new_member_in() 
     );
     assert_eq!(preview.headers["cache-control"], "no-store");
 
-    let accepted = accept(&app, &token, "  Rita Recruiter ", PASSWORD).await;
+    let request = common::session_request(
+        "POST",
+        "/v1/invitations/accept",
+        None,
+        Some(&json!({
+            "token": token,
+            "display_name": "  Rita Recruiter ",
+            "password": PASSWORD,
+        })),
+    );
+    let accepted = common::send(&app.router, common::with_old_cookie(request, "session")).await;
     assert_eq!(accepted.status, 200, "{}", accepted.text);
+    accepted.assert_sets_and_clears_old("session");
     let me = accepted.json();
     assert_eq!(me["user"]["email"], "rita.recruiter@example.com");
     assert_eq!(me["user"]["display_name"], "Rita Recruiter");

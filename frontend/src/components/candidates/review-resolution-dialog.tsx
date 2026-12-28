@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -13,9 +15,10 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { isApiError } from "@/lib/api-client";
+import { isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
 import { CONFLICT_TYPE } from "@/lib/business-units";
 import { type PrivacyRequest, RESPONSE_MAX_LENGTH, REVIEW_RESOLUTIONS, resolveReview } from "@/lib/candidates";
+import { onlineWrites, writeFailureKey } from "@/lib/not-sent";
 import { fieldErrorKey, serverFieldErrors } from "@/lib/server-errors";
 
 import { useRequestLabels } from "./candidate-labels";
@@ -62,9 +65,10 @@ function ResolutionForm({ request, onDone }: { request: PrivacyRequest; onDone: 
     resolver: zodResolver(resolutionSchema),
     defaultValues: { response: "" },
   });
+  const [write] = useState(() => onlineWrites(isWriteOutcomeUnknown));
   const mutation = useMutation({
     mutationFn: (values: ResolutionValues) =>
-      resolveReview(queryClient, request, { resolution: values.resolution, response: values.response }),
+      write(() => resolveReview(queryClient, request, { resolution: values.resolution, response: values.response })),
     onSuccess: onDone,
     onError: (error) => {
       const [responseError] = isApiError(error) ? serverFieldErrors(error, ["response"] as const) : [];
@@ -81,7 +85,7 @@ function ResolutionForm({ request, onDone }: { request: PrivacyRequest; onDone: 
     }
     return isApiError(mutation.error) && mutation.error.type === CONFLICT_TYPE
       ? t("candidates.review.conflict")
-      : t("candidates.review.failed");
+      : t(writeFailureKey(mutation.error, "candidates.review.failed" as const));
   })();
 
   return (

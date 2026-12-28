@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { CircleAlert } from "lucide-react";
@@ -13,8 +15,9 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { isApiError } from "@/lib/api-client";
+import { isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
 import { removeLlmCredentials } from "@/lib/llm-credentials";
+import { onlineWrites, writeFailureKey } from "@/lib/not-sent";
 import { removeSsoConfiguration } from "@/lib/sso";
 
 type Section = "ai" | "sso";
@@ -45,14 +48,15 @@ function RemoveConfigurationContent({ section, onRemoved }: { section: Section; 
   const queryClient = useQueryClient();
   const prefix = section === "ai" ? "ai-settings" : "sso";
   const remove = section === "ai" ? removeLlmCredentials : removeSsoConfiguration;
-  const mutation = useMutation({ mutationFn: () => remove(queryClient), onSuccess: onRemoved });
+  const [write] = useState(() => onlineWrites(isWriteOutcomeUnknown));
+  const mutation = useMutation({ mutationFn: () => write(() => remove(queryClient)), onSuccess: onRemoved });
   const error = (() => {
     if (!mutation.isError) {
       return null;
     }
     return isApiError(mutation.error) && mutation.error.status === 403
       ? t(`settings.${section}.errors.forbidden`)
-      : t(`settings.${section}.errors.failed`);
+      : t(writeFailureKey(mutation.error, `settings.${section}.errors.failed` as const));
   })();
 
   return (

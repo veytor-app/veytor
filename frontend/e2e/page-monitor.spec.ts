@@ -2,13 +2,19 @@
  * Proves the page monitor every scenario relies on: it fails a test on any undeclared same-origin
  * or API response with status >= 400, and it watches the base the API client actually uses.
  */
+
 import { expect, type Page, test } from "@playwright/test";
 
+import type { components } from "../src/lib/api-types.gen";
 import { accountFor } from "./support/accounts";
 import { apiBaseUrl } from "./support/api-base";
 import { PageMonitor } from "./support/audits";
+import { candidatesListRequests } from "./support/candidates";
+import { interviewsListRequests } from "./support/interviews-list";
+import { jobsListRequests } from "./support/jobs-list";
 import { overviewRequests } from "./support/overview";
 import { signInThroughApi } from "./support/session";
+import { randomUUID } from "node:crypto";
 
 const MISSING = "/__monitor-probe/missing";
 const BROKEN = "/__monitor-probe/broken";
@@ -142,6 +148,55 @@ test.describe("Page monitor", () => {
 
     expect(besidesOverview()).toEqual([`${origin}${HEALTH}`, `${origin}/readyz`, `${origin}/v1/me`]);
     expect(previousFallback.apiRequests()).toEqual([]);
+  });
+
+  for (const [helper, declared, read] of [
+    ["overviewRequests", overviewRequests, "jobs?status=open&limit=100"],
+    ["jobsListRequests", jobsListRequests, "jobs?limit=100"],
+    ["candidatesListRequests", candidatesListRequests, "candidates?limit=100"],
+    ["interviewsListRequests", interviewsListRequests, "scorecard-requests?status=submitted&limit=100"],
+  ] as const) {
+    test(`${helper} declares a read of the user's own unit and not of a foreign one`, async ({ page, baseURL }) => {
+      const origin = appOrigin(baseURL);
+      const monitor = new PageMonitor(page, origin);
+      await page.route("**/v1/business-units/**", (route) => route.fulfill({ json: { items: [] } }));
+      const me = page.waitForResponse((response) => response.url() === monitor.sessionUrl());
+      await openApp(page, origin);
+      const [unit] = ((await (await me).json()) as components["schemas"]["Me"]).business_units;
+      if (!unit) {
+        throw new Error("The signed-in user has no business unit.");
+      }
+      const own = `${origin}/v1/business-units/${unit.id}/${read}`;
+      const foreign = `${origin}/v1/business-units/${randomUUID()}/${read}`;
+
+      await fetchFromPage(page, monitor, [own, foreign]);
+
+      expect(declared(monitor)).toContain(own);
+      expect(declared(monitor)).not.toContain(foreign);
+    });
+  }
+
+  test("starts a new list of units when another user signs in", async ({ page, baseURL }) => {
+    const origin = appOrigin(baseURL);
+    const monitor = new PageMonitor(page, origin);
+    const [first, second] = [randomUUID(), randomUUID()];
+    let user = { id: randomUUID(), unit: first };
+    await page.route(`${origin}/v1/me`, (route) =>
+      route.fulfill({ json: { user: { id: user.id }, business_units: [{ id: user.unit }] } }),
+    );
+    await page.route("**/v1/business-units/**", (route) => route.fulfill({ json: { items: [] } }));
+    // A static file: the app's own reads would not understand the stubbed `GET /v1/me`.
+    await page.goto("/favicon.svg");
+    const read = (unit: string) => `${origin}/v1/business-units/${unit}/jobs?limit=100`;
+
+    await fetchFromPage(page, monitor, [`${origin}/v1/me`, read(first)]);
+    user = { id: randomUUID(), unit: second };
+    // The last read is the second user's, of the first user's unit.
+    await fetchFromPage(page, monitor, [`${origin}/v1/me`]);
+    await fetchFromPage(page, monitor, [read(second), `${read(first)}&cursor=next`]);
+
+    // What the first user read stays theirs.
+    expect(jobsListRequests(monitor)).toEqual([read(first), read(second)]);
   });
 
   test("counts the browser's console line for an error response unless that response is declared", async ({

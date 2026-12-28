@@ -912,7 +912,7 @@ pub async fn look_up_invitation(
             status = 200,
             description = "The new account, signed in. The session cookie is set.",
             body = crate::routes::auth::Me,
-            headers(("Set-Cookie" = String, description = "The `__Host-veytor_session` cookie.")),
+            headers(("Set-Cookie" = String, description = "The `__Host-veytor_session` cookie. Also clears `__Host-talvoro_session` of 1.0.0.")),
         ),
         (status = 400, description = "Invalid Token: the link is unknown, expired, accepted, revoked, or replaced by a newer one.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, description = "Unauthenticated: the request carries an `Authorization` header, so it signs nothing in. Nothing changes and the invitation still works.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -1002,7 +1002,9 @@ pub async fn accept_invitation(
     let me = load_me(&ctx).await?;
     let mut response = Json(me).into_response();
     let headers = response.headers_mut();
-    headers.insert(SET_COOKIE, session_cookie(&accepted.token));
+    for cookie in session_cookie(&accepted.token) {
+        headers.append(SET_COOKIE, cookie);
+    }
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(response)
 }
