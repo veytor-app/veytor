@@ -4,6 +4,7 @@ use jiff::Timestamp;
 use sqlx::PgPool;
 
 use super::{PublicError, PublicJobSummary, PublicRequirement, summary};
+use crate::business_units::IndustryVertical;
 use crate::jobs::drafts::ListCursor;
 use crate::repo::job_discovery;
 use crate::tenancy::PublicReadTx;
@@ -27,6 +28,16 @@ pub struct ListedSite {
 pub struct ListedJob {
     pub summary: PublicJobSummary,
     pub updated_at: Timestamp,
+    /// Until when the posting is offered to search engines.
+    pub valid_through: Option<Timestamp>,
+}
+
+/// What a unit with something public says about its company.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedUnit {
+    pub display_name: String,
+    pub industry_vertical: Option<IndustryVertical>,
+    pub company_summary: Option<String>,
 }
 
 /// What one organization has in public. It has a site or a job.
@@ -36,6 +47,8 @@ pub struct Listing {
     pub sites: Vec<ListedSite>,
     /// Newest `opened_at` first. With the sites, at most [`MAX_LISTED`].
     pub jobs: Vec<ListedJob>,
+    /// By display name.
+    pub units: Vec<ListedUnit>,
 }
 
 /// An open job with its texts.
@@ -56,11 +69,15 @@ pub async fn listing(pool: &PgPool, slug: &str) -> Result<Listing, PublicError> 
     let sites = job_discovery::sites(&mut tx).await?;
     let room = MAX_LISTED.saturating_sub(u32::try_from(sites.len()).unwrap_or(u32::MAX));
     let jobs = job_discovery::open_jobs(&mut tx, room).await?;
+    let units = job_discovery::units(&mut tx).await?;
     tx.commit().await?;
     let organization_name = sites
         .first()
         .map(|site| site.organization_name.clone())
-        .or_else(|| jobs.first().map(|(job, _)| job.organization_name.clone()))
+        .or_else(|| {
+            jobs.first()
+                .map(|job| job.summary.organization_name.clone())
+        })
         .ok_or(PublicError::NotFound)?;
     Ok(Listing {
         organization_name,
@@ -74,9 +91,21 @@ pub async fn listing(pool: &PgPool, slug: &str) -> Result<Listing, PublicError> 
             .collect(),
         jobs: jobs
             .into_iter()
-            .map(|(row, updated_at)| ListedJob {
-                summary: summary(row),
-                updated_at,
+            .map(|job| ListedJob {
+                summary: summary(job.summary),
+                updated_at: job.updated_at,
+                valid_through: job.valid_through,
+            })
+            .collect(),
+        units: units
+            .into_iter()
+            .map(|unit| ListedUnit {
+                display_name: unit.display_name,
+                industry_vertical: unit
+                    .industry_vertical
+                    .as_deref()
+                    .and_then(IndustryVertical::parse),
+                company_summary: unit.company_summary,
             })
             .collect(),
     })

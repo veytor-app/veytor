@@ -111,9 +111,13 @@ pub(crate) async fn organization_file(
 ) -> Option<Response> {
     let origin = state.auth.public_origin.as_deref()?;
     let built = match which {
-        OrganizationFile::Sitemap => reads::listing(&state.pool, slug)
-            .await
-            .map(|listing| file(XML, discovery::organization_sitemap(origin, slug, &listing))),
+        OrganizationFile::Sitemap => reads::listing(&state.pool, slug).await.map(|listing| {
+            let now = jiff::Timestamp::now();
+            file(
+                XML,
+                discovery::organization_sitemap(origin, slug, &listing, now),
+            )
+        }),
         OrganizationFile::Llms => reads::listing(&state.pool, slug).await.map(|listing| {
             file(
                 MARKDOWN,

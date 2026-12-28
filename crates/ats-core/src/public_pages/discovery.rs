@@ -12,6 +12,7 @@ use serde::Deserialize;
 
 use super::escape::{markdown_block, markdown_text, yaml_string};
 use super::pages::{place, salary, texts, workplace};
+use crate::business_units::IndustryVertical;
 use crate::jobs::public::PublicJobSummary;
 use crate::jobs::public::discovery::{JobText, Listing};
 use crate::jobs::{JobLanguage, WorkplaceType};
@@ -126,8 +127,14 @@ pub fn sitemap_index(origin: &str, organizations: &[PublicOrganization]) -> Stri
     )
 }
 
-/// `/careers/{org}/sitemap.xml`: its published sites and open jobs.
-pub fn organization_sitemap(origin: &str, organization: &str, listing: &Listing) -> String {
+/// `/careers/{org}/sitemap.xml`: its published sites, and its open jobs whose `valid_through`
+/// has not passed at `now`.
+pub fn organization_sitemap(
+    origin: &str,
+    organization: &str,
+    listing: &Listing,
+    now: Timestamp,
+) -> String {
     let base = organization_url(origin, organization);
     let sites = listing
         .sites
@@ -136,6 +143,7 @@ pub fn organization_sitemap(origin: &str, organization: &str, listing: &Listing)
     let jobs = listing
         .jobs
         .iter()
+        .filter(|job| job.valid_through.is_none_or(|until| now < until))
         .map(|job| (job_url(origin, organization, &job.summary), job.updated_at));
     sitemap("urlset", "url", sites.chain(jobs))
 }
@@ -202,11 +210,46 @@ fn pay(job: &PublicJobSummary) -> Option<String> {
     salary(texts(job.language), job)
 }
 
+/// The name of a vertical, in the language of the file's headings.
+fn vertical_name(vertical: IndustryVertical) -> &'static str {
+    match vertical {
+        IndustryVertical::TechStartup => "Technology",
+        IndustryVertical::LogisticsSupplyChain => "Logistics and supply chain",
+        IndustryVertical::Healthcare => "Healthcare",
+        IndustryVertical::RetailSupermarkets => "Retail and supermarkets",
+        IndustryVertical::BankingFintech => "Banking and fintech",
+        IndustryVertical::HrConsulting => "HR and consulting",
+        IndustryVertical::EnergyUtilities => "Energy and utilities",
+        IndustryVertical::Education => "Education",
+        IndustryVertical::ManufacturingIndustry => "Manufacturing",
+        IndustryVertical::RealEstateConstruction => "Real estate and construction",
+        IndustryVertical::HospitalityTravel => "Hospitality and travel",
+        IndustryVertical::CorporateServices => "Corporate services",
+        IndustryVertical::Other => "Other",
+    }
+}
+
 /// `/careers/{org}/llms.txt`.
 pub fn organization_llms(origin: &str, organization: &str, listing: &Listing) -> String {
     let base = organization_url(origin, organization);
     let name = markdown_text(&listing.organization_name);
     let mut text = format!("# {name}\n\n> Open jobs and career sites of {name}.\n");
+    if !listing.units.is_empty() {
+        text.push_str("\n## Companies\n\n");
+    }
+    for unit in &listing.units {
+        let facts = [
+            unit.industry_vertical
+                .map(|vertical| vertical_name(vertical).to_owned()),
+            unit.company_summary.as_deref().map(markdown_text),
+        ];
+        let facts: Vec<String> = facts.into_iter().flatten().collect();
+        text.push_str(&format!(
+            "- {}: {}\n",
+            markdown_text(&unit.display_name),
+            facts.join(". "),
+        ));
+    }
     if !listing.sites.is_empty() {
         text.push_str("\n## Career sites\n\n");
     }

@@ -2,8 +2,9 @@ use proptest::prelude::*;
 use pulldown_cmark::{Event, Parser, Tag};
 
 use super::*;
+use crate::business_units::IndustryVertical;
 use crate::ids::JobId;
-use crate::jobs::public::discovery::{ListedJob, ListedSite};
+use crate::jobs::public::discovery::{ListedJob, ListedSite, ListedUnit};
 use crate::jobs::public::{PublicLocation, PublicRequirement};
 
 const ORIGIN: &str = "https://jobs.example.com";
@@ -39,6 +40,12 @@ fn listing(title: &str) -> Listing {
         jobs: vec![ListedJob {
             summary: summary(title),
             updated_at: Timestamp::UNIX_EPOCH,
+            valid_through: None,
+        }],
+        units: vec![ListedUnit {
+            display_name: title.to_owned(),
+            industry_vertical: Some(IndustryVertical::TechStartup),
+            company_summary: Some(title.to_owned()),
         }],
     }
 }
@@ -94,7 +101,7 @@ fn robots_allows_the_public_pages_and_refuses_the_private_ones() {
 
 #[test]
 fn an_organization_sitemap_lists_its_sites_and_jobs_with_their_last_change() {
-    let xml = organization_sitemap(ORIGIN, "acme", &listing("Engineer"));
+    let xml = organization_sitemap(ORIGIN, "acme", &listing("Engineer"), Timestamp::UNIX_EPOCH);
     assert!(xml.contains(
         "<url><loc>https://jobs.example.com/careers/acme/cloud</loc>\
          <lastmod>1970-01-01T00:00:00Z</lastmod></url>"
@@ -214,4 +221,17 @@ proptest! {
         };
         prop_assert_eq!(outlines(&value), outlines("plain"));
     }
+}
+
+#[test]
+fn the_sitemap_lists_a_job_while_its_date_has_not_passed() {
+    let mut listing = listing("Engineer");
+    let until = Timestamp::from_second(100).unwrap();
+    listing.jobs[0].valid_through = Some(until);
+    let at = |second| {
+        let now = Timestamp::from_second(second).unwrap();
+        organization_sitemap(ORIGIN, "acme", &listing, now).contains("/jobs/")
+    };
+    assert!(at(99));
+    assert!(!at(100));
 }

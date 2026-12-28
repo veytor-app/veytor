@@ -291,3 +291,59 @@ async fn a_job_has_a_markdown_page_under_both_addresses() {
         assert_eq!(response.text, html.text, "{hidden}");
     }
 }
+
+#[tokio::test]
+async fn a_job_past_valid_through_leaves_the_sitemap_only() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let current = acme.open(&app, "Current job").await;
+    let passed = acme.open(&app, "Passed job").await;
+    for (id, until) in [
+        (&current, "2999-01-01T00:00:00Z"),
+        (&passed, "2020-01-01T00:00:00Z"),
+    ] {
+        let uri = format!("/v1/business-units/{}/jobs/{id}/valid-through", acme.unit);
+        let body = Some(json!({ "valid_through": until }));
+        acme.call(&app, "PUT", &uri, body).await;
+    }
+
+    let sitemap = text(&app, "/careers/acme/sitemap.xml", XML).await;
+    assert!(sitemap.contains(&current), "{sitemap}");
+    assert!(!sitemap.contains(&passed), "{sitemap}");
+    for file in ["llms.txt", "llms-full.txt"] {
+        let body = text(&app, &format!("/careers/acme/{file}"), MARKDOWN).await;
+        assert!(body.contains("Passed job"), "{file}: {body}");
+    }
+    let page = job_address(&app, &format!("/careers/acme/jobs/{passed}.md"), "*/*").await;
+    assert_eq!(page.status, 200, "{}", page.text);
+}
+
+#[tokio::test]
+async fn the_llms_file_describes_the_units_that_have_something_public() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let quiet = org(&app, "quiet").await;
+    for (organization, summary) in [(&acme, "We move parcels."), (&quiet, "Nobody reads this.")] {
+        sqlx::query(
+            "UPDATE business_units SET industry_vertical = 'logistics_supply_chain', \
+             company_summary = $2 WHERE id = $1",
+        )
+        .bind(organization.unit.as_uuid())
+        .bind(summary)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    }
+    acme.open(&app, "Engineer").await;
+    quiet.open(&app, "Closed later").await;
+
+    let llms = text(&app, "/careers/acme/llms.txt", MARKDOWN).await;
+    for line in [
+        "## Companies",
+        "Logistics and supply chain",
+        "We move parcels.",
+    ] {
+        assert!(llms.contains(line), "{line}: {llms}");
+    }
+    assert!(!llms.contains("Nobody reads this."), "{llms}");
+}
