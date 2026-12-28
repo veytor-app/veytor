@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -29,6 +29,7 @@ import {
   addPlanQuery,
   addSuggestion,
   dismissSuggestion,
+  endsAdd,
   rediscoveryKey,
   type Suggestion,
 } from "@/lib/pipeline/rediscovery";
@@ -47,6 +48,8 @@ type Props = {
   canManage: boolean;
   close: () => void;
   added: () => void;
+  /** The suggestion was added or dismissed here. */
+  decided: () => void;
   showApplication: (id: string) => void;
   restoreFocus: () => void;
 };
@@ -90,6 +93,7 @@ function Details({
   canManage,
   close,
   added,
+  decided,
   showApplication,
 }: Omit<Props, "suggestion" | "restoreFocus"> & { suggestion: Suggestion }) {
   const { t, i18n } = useTranslation();
@@ -106,6 +110,7 @@ function Details({
     onSuccess: (_data, _variables, identity) =>
       identity(() => {
         reload();
+        decided();
         close();
       }),
     onError: (_error, _variables, identity) => identity?.(reload),
@@ -180,6 +185,7 @@ function Details({
           added={() => {
             reload();
             added();
+            decided();
             close();
           }}
           showApplication={(application) => {
@@ -227,10 +233,16 @@ function AddDialog({
       }),
   });
   const error = add.error ?? read.error;
+  const ended = !plan && endsAdd(read.error);
+  // As after a refused add, the column reads again: its card is stale.
+  const refresh = useEffectEvent(failed);
+  useEffect(() => {
+    if (ended) refresh();
+  }, [ended]);
   const planChanged = isApiError(add.error) && Boolean(add.error.addPlan);
   // Only a changed plan is confirmed again here: every other refusal ends this dialog.
-  const refused = add.isError && !planChanged;
-  const existing = isApiError(add.error) ? add.error.pipelineConflict?.application_id : undefined;
+  const refused = ended || (add.isError && !planChanged);
+  const existing = isApiError(error) ? error.pipelineConflict?.application_id : undefined;
   const stage = plan && stageName(t, stages.find(({ id }) => id === plan.stage.id) ?? { name: plan.stage.name });
   return (
     <AlertDialog
@@ -243,11 +255,11 @@ function AddDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>{t("pipeline.rediscovery.confirmTitle", { name })}</AlertDialogTitle>
           <AlertDialogDescription data-testid="rediscovery-add-stage">
-            {stage ? t("pipeline.rediscovery.confirmStage", { stage }) : t("pipeline.loading")}
+            {stage ? t("pipeline.rediscovery.confirmStage", { stage }) : !ended && t("pipeline.loading")}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {read.isPending && <QueryLoading testId="rediscovery-plan-loading" label={t("pipeline.loading")} />}
-        {read.isError && !plan && (
+        {read.isError && !plan && !ended && (
           <QueryError
             error={read.error}
             testId="rediscovery-plan-error"

@@ -203,6 +203,7 @@ test("a job that opens rediscovers the talent pool, and a recruiter adds and dis
       await expect(stage.getByTestId(`pipeline-rediscovered-${application?.id}`)).toBeVisible();
       await expect(column.getByTestId(`rediscovery-card-${phoneOnly.id}`)).toHaveCount(0);
       await expect(column.getByTestId("rediscovery-count")).toHaveText("2");
+      await expect(column.getByRole("heading", { level: 2 })).toBeFocused();
       // Every line of the card fits its fixed height, the badge included.
       const card = stage.getByTestId(`pipeline-card-${application?.id}`);
       const overlaps = await card.evaluate((element) => {
@@ -229,10 +230,24 @@ test("a job that opens rediscovers the talent pool, and a recruiter adds and dis
       await expect(page.getByTestId("rediscovery-sheet")).toHaveCount(0);
       await expect(column.getByTestId(`rediscovery-card-${dismissed.id}`)).toHaveCount(0);
       await expect(column.getByTestId("rediscovery-count")).toHaveText("1");
+      await expect(column.getByRole("heading", { level: 2 })).toBeFocused();
       await page.reload();
       await expect(column.getByTestId("rediscovery-count")).toHaveText("1");
       await expect(column).toContainText(ana.name);
       await page.screenshot({ path: testInfo.outputPath("rediscovery-board.png"), fullPage: true });
+    });
+
+    await test.step("an add of a suggestion a colleague decided says so and offers no retry", async () => {
+      const decided = suggestionOf(ana);
+      await page.getByTestId(`rediscovery-open-${decided.id}`).click();
+      await owner.write("post", `/v1/business-units/${unit}/rediscovery-suggestions/${decided.id}/dismiss`);
+      app.monitor.expectErrorResponse({ url: /\/rediscovery-suggestions\/[^/]+\/add-plan$/, status: 409 });
+      await page.getByTestId("rediscovery-add").click();
+      await expect(dialog.getByTestId("rediscovery-add-error")).toHaveText(app.t("pipeline.rediscovery.error.decided"));
+      await expect(dialog.getByTestId("rediscovery-plan-error")).toHaveCount(0);
+      await expect(dialog.getByTestId("rediscovery-add-confirm")).toHaveCount(0);
+      await expect(column.getByTestId(`rediscovery-card-${decided.id}`)).toHaveCount(0);
+      await dialog.getByTestId("rediscovery-add-cancel").click();
     });
   } finally {
     await owner.dispose();
