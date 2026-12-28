@@ -114,6 +114,23 @@ pub trait OfferEmailQueue: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
 }
 
+/// The identity of one booked interview whose provider event to write (interview scheduling spec
+/// §7.6 step 3). No name, title, or address is carried in the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarSyncInput {
+    pub organization_id: Uuid,
+    pub event_id: Uuid,
+}
+
+/// Transactional producer of `scheduling.calendar_sync`. The caller keeps its tenant transaction.
+pub trait CalendarSyncQueue: Send + Sync {
+    fn enqueue<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a CalendarSyncInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
+}
+
 /// The identity of one scheduling invitation to deliver (interview scheduling spec §7.4). The
 /// job reads the link, the recipient, and the version itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

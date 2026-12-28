@@ -23,7 +23,7 @@ use ats_core::queue::{
 use ats_core::secret::Secret;
 use ats_core::talent::queue::{
     BACKFILL_QUEUE, BackfillInput, MAINTAIN_QUEUE, MaintainInput, PURGE_QUEUE, PurgeTalentInput,
-    REFRESH_QUEUE, RefreshInput,
+    REDISCOVERY_QUEUE, REFRESH_QUEUE, RediscoveryInput, RefreshInput,
 };
 use ats_core::testing::{self, TestDatabase};
 use ats_core::webhooks::DispatchInput;
@@ -234,6 +234,13 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
                 organization_id: org,
                 business_unit_id: id,
                 candidate_id: id,
+            })),
+        ),
+        (
+            REDISCOVERY_QUEUE,
+            value(serde_json::to_value(RediscoveryInput {
+                organization_id: org,
+                run_id: id,
             })),
         ),
         (

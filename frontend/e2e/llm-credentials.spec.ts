@@ -12,6 +12,7 @@ import { type APIRequestContext, type Page, request } from "@playwright/test";
 
 import { llmCredentialsAccountFor, otherAccountFor } from "./support/accounts";
 import { type AppDriver, test as appTest, expect } from "./support/app-test";
+import { loseAnswer } from "./support/lost-answer";
 import { signInThroughApi } from "./support/session";
 import { randomUUID } from "node:crypto";
 
@@ -327,6 +328,14 @@ test.describe("AI provider settings", () => {
       const dialog = page.getByTestId("ai-settings-remove-dialog");
       await expect(dialog).toBeVisible();
       await expect(dialog.getByRole("heading")).toHaveText(app.t("settings.ai.remove.title"));
+      app.monitor.expectFailedRequest(url);
+      await loseAnswer(page, {
+        url: url,
+        method: "DELETE",
+        act: () => page.getByTestId("ai-settings-remove-confirm").click(),
+        message: page.getByTestId("ai-settings-remove-error"),
+        text: app.t("errors.unconfirmed"),
+      });
       await page.getByTestId("ai-settings-remove-confirm").click();
       expect((await removal).status()).toBe(204);
       await expect(dialog).toBeHidden();

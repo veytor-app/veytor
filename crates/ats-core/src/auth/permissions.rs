@@ -99,6 +99,9 @@ pub enum UnitPermission {
     SchedulingRead,
     /// Manages the unit's interviewer pools and scheduling links, and cancels interviews.
     SchedulingManage,
+    /// Upload, map, preview, commit and stop imports (migration importer spec §7.2). Users
+    /// only, never an API key or an MCP key.
+    ImportsManage,
 }
 
 impl OrgPermission {
@@ -162,7 +165,7 @@ impl OrgPermission {
 }
 
 impl UnitPermission {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::BusinessUnitRead,
         Self::JobsRead,
         Self::JobsManage,
@@ -184,6 +187,7 @@ impl UnitPermission {
         Self::ReferralsCreate,
         Self::SchedulingRead,
         Self::SchedulingManage,
+        Self::ImportsManage,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -209,6 +213,7 @@ impl UnitPermission {
             Self::ReferralsCreate => "referrals.create",
             Self::SchedulingRead => "scheduling.read",
             Self::SchedulingManage => "scheduling.manage",
+            Self::ImportsManage => "imports.manage",
         }
     }
 
@@ -225,6 +230,7 @@ impl UnitPermission {
                 | Self::ScreeningManage
                 | Self::CareerSiteManage
                 | Self::ReferralsCreate
+                | Self::ImportsManage
         )
     }
 }
@@ -370,7 +376,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 37] = [
+pub const MATRIX: [MatrixRow; 38] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -456,6 +462,7 @@ pub const MATRIX: [MatrixRow; 37] = [
         UnitPermission::SchedulingManage,
         &[Recruiter, HiringManager],
     ),
+    unit(UnitPermission::ImportsManage, &[Recruiter]),
 ];
 
 fn row(permission: Permission) -> &'static MatrixRow {

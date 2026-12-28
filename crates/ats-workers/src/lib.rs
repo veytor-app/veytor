@@ -444,7 +444,7 @@ impl WorkerSettings {
 }
 
 /// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
-pub const JOB_WORKERS: u32 = 45;
+pub const JOB_WORKERS: u32 = 46;
 
 /// The jobs that also have a schedule, and so a running scheduler.
 pub const SCHEDULERS: u32 = 20;

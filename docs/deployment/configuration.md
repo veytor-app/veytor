@@ -192,6 +192,33 @@ the version is a number and the key is 32 bytes in standard base64. It is option
 is stored. From then on, every version that a stored secret uses must stay in the list, or the API
 does not start.
 
+## Calendar providers
+
+Interviewers connect their own Google or Microsoft 365 calendar. The deployment registers one
+OAuth client with each provider it offers. A provider is offered only when both its client ID and
+its client secret are set, and connecting a calendar also needs
+[`SECRETS_ENCRYPTION_KEYS`](#stored-secrets) and `PUBLIC_ORIGIN`.
+
+| Variable | Value |
+| :--- | :--- |
+| `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | The Google OAuth client |
+| `MICROSOFT_OAUTH_CLIENT_ID`, `MICROSOFT_OAUTH_CLIENT_SECRET` | The Microsoft Entra app registration, for work or school accounts |
+
+Register `<PUBLIC_ORIGIN>/v1/calendar/oauth/callback` as the redirect URI of each client.
+
+| Provider | Scopes the client asks for |
+| :--- | :--- |
+| Google | `openid`, `email`, `https://www.googleapis.com/auth/calendar.events`, `https://www.googleapis.com/auth/calendar.freebusy` |
+| Microsoft | `openid`, `email`, `profile`, `offline_access`, `Calendars.ReadWrite` |
+
+Google treats the calendar scopes as sensitive, so a public client may need Google's
+verification. Disconnecting a Google calendar revokes the grant at Google. Microsoft has no
+matching endpoint: a user removes the app's access in their Microsoft account.
+
+`GOOGLE_OAUTH_BASE_URL` and `MICROSOFT_LOGIN_BASE_URL` replace the provider hosts, for tests.
+Leave them unset. A value must be `https`, or `http` on a loopback address, else the API does not
+start.
+
 ## Identity digest key
 
 `IDENTITY_DIGEST_KEY` is described by ADR 0010 section 2.

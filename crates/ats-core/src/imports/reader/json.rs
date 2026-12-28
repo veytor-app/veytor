@@ -13,8 +13,8 @@ use super::{
 
 /// What to do with the text of a string or number.
 enum Keep<'a> {
-    /// Check the syntax only.
-    Nothing,
+    /// Count the characters of a value no column holds, without keeping them.
+    Skipped(usize),
     Name(&'a mut String),
     Value(&'a mut String, usize),
 }
@@ -22,7 +22,12 @@ enum Keep<'a> {
 impl Keep<'_> {
     fn push(&mut self, c: char) -> Result<(), FileError> {
         match self {
-            Self::Nothing => {}
+            Self::Skipped(chars) => {
+                *chars += 1;
+                if *chars > MAX_VALUE_CHARS {
+                    return Err(FileError::CellTooLong);
+                }
+            }
             Self::Name(name) => {
                 if name.len() + c.len_utf8() > MAX_NAME_BYTES {
                     return Err(FileError::JsonMemberLimit);
@@ -290,7 +295,7 @@ impl<R: BufRead> Parser<R> {
         let into = if keep {
             Keep::Value(&mut text, 0)
         } else {
-            Keep::Nothing
+            Keep::Skipped(0)
         };
         match self.peek_token()? {
             Some(b'"') => {

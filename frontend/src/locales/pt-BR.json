@@ -459,7 +459,8 @@
         "faq_accordion": "Perguntas frequentes",
         "cta_banner": "Chamada para ação",
         "open_roles_board": "Vagas abertas"
-      }
+      },
+      "unconfirmed": "Não foi possível confirmar se a alteração foi salva. Confira o histórico de versões antes de tentar novamente."
     },
     "workflow": {
       "reviewDescription": "Revise o número de posições, a remuneração e as constatações de conformidade.",
@@ -2101,6 +2102,9 @@
           "manage": "Gerenciar propostas",
           "approve": "Aprovar propostas"
         },
+        "imports": {
+          "manage": "Importar candidatos"
+        },
         "webhooks": {
           "manage": "Gerenciar webhooks"
         },
@@ -3239,7 +3243,8 @@
         "member_duplicate": "Cada entrevistador pode estar no grupo apenas uma vez.",
         "member_without_access": "Esta pessoa não pode entrevistar nesta unidade de negócio."
       }
-    }
+    },
+    "unconfirmed": "Não foi possível confirmar se a alteração foi salva. Recarregue a página e confira antes de tentar novamente."
   },
   "theme": {
     "switchToDark": "Mudar para o tema escuro",
@@ -3805,7 +3810,8 @@
     "empty": {
       "title": "Nenhum link de indicação ainda",
       "description": "Abra uma vaga publicada e escolha Obter link de indicação."
-    }
+    },
+    "unconfirmed": "Não foi possível confirmar seu link de indicação. Tente novamente: o link é sempre o mesmo."
   },
   "analytics": {
     "description": "Como a contratação está no período e as candidaturas por trás de cada número.",

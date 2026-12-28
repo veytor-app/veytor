@@ -388,6 +388,9 @@ pub enum ApiError {
     /// is not set. Nothing was stored (ADR 0003 §6).
     #[error("encryption not configured")]
     EncryptionNotConfigured,
+    /// The user has a calendar connected.
+    #[error("calendar already connected")]
+    CalendarAlreadyConnected,
     /// A webhook URL fails a rule of MCP and webhooks spec §6.6.
     #[error("webhook url rejected")]
     WebhookUrlRejected {
@@ -536,6 +539,7 @@ impl ApiError {
             Self::AiNotConfigured => &AI_NOT_CONFIGURED,
             Self::NotReady { .. } => &NOT_READY,
             Self::EncryptionNotConfigured => &ENCRYPTION_NOT_CONFIGURED,
+            Self::CalendarAlreadyConnected => &CALENDAR_ALREADY_CONNECTED,
             Self::WebhookUrlRejected { .. } => &WEBHOOK_URL_REJECTED,
             Self::WebhookLimit | Self::WebhookEndpointDisabled => &CONFLICT,
             Self::ServiceUnavailable(_)
@@ -910,6 +914,8 @@ kinds! {
     NOT_READY: "not-ready", SERVICE_UNAVAILABLE, "Not Ready", GENERIC_5XX_DETAIL;
     ENCRYPTION_NOT_CONFIGURED: "encryption-not-configured", SERVICE_UNAVAILABLE, "Encryption Not Configured",
         "The server cannot store secrets until an operator configures secret encryption. Nothing was stored.";
+    CALENDAR_ALREADY_CONNECTED: "calendar-already-connected", CONFLICT, "Calendar Already Connected",
+        "A calendar is already connected. Disconnect it first.";
     WEBHOOK_URL_REJECTED: "webhook-url-rejected", UNPROCESSABLE_ENTITY, "Webhook URL Rejected",
         "The webhook URL is not allowed. The code names the rule.";
     SERVICE_UNAVAILABLE: "service-unavailable", SERVICE_UNAVAILABLE, "Service Unavailable", GENERIC_5XX_DETAIL;
@@ -961,6 +967,10 @@ pub struct ProblemDetails<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     checks: Option<&'a [Check]>,
+    /// The batch of the unit that is committing. Only on `import-in-progress`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+    import_id: Option<uuid::Uuid>,
 }
 
 /// The `instance` a response asks the [`problem_details`] middleware to use instead of the
@@ -1009,6 +1019,8 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
             ApiError::NotReady { checks } => Some(checks),
             _ => None,
         },
+        // No served operation answers `import-in-progress` yet.
+        import_id: None,
     };
     match error {
         ApiError::ApplicationExists { application_id } => {

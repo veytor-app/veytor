@@ -109,6 +109,8 @@ fn only_reviewed_operations_can_return_evaluation_content() {
         "get /v1/public/organizations/{organization_slug}/feeds/jobs.xml".to_owned(),
         // Meta's handshake echoes the caller's own challenge as plain text.
         "get /v1/webhooks/messaging/whatsapp_cloud/{account_id}".to_owned(),
+        // An import's error report holds its row errors and the file's own values.
+        "get /v1/business-units/{business_unit_id}/imports/{import_id}/errors.csv".to_owned(),
     ]);
     let unreviewed: Vec<_> = other_media
         .difference(&reviewed_non_json)

@@ -8,6 +8,7 @@ pub mod audit_logs;
 pub mod auth;
 pub mod booking_page;
 pub mod business_units;
+pub mod calendar_connection;
 pub mod candidate_exports;
 pub mod candidates;
 pub mod career_site;

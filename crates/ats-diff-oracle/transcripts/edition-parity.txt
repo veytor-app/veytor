@@ -122,7 +122,8 @@ exit 0
 <         "analytics.read",
 <         "referrals.create",
 <         "scheduling.read",
-<         "scheduling.manage"
+<         "scheduling.manage",
+<         "imports.manage"
 <       ]
 <     },
 <     "organization": [
@@ -200,7 +201,8 @@ exit 0
 <         "analytics.read",
 <         "referrals.create",
 <         "scheduling.read",
-<         "scheduling.manage"
+<         "scheduling.manage",
+<         "imports.manage"
 <       ]
 <     },
 <     "organization": [
@@ -793,6 +795,18 @@ exit 0
 <         "admin"
 <       ],
 <       "scope": "business_unit"
+<     },
+<     {
+<       "api_key_grants": [],
+<       "business_unit_roles": [
+<         "recruiter"
+<       ],
+<       "id": "imports.manage",
+<       "organization_roles": [
+<         "owner",
+<         "admin"
+<       ],
+<       "scope": "business_unit"
 <     }
 <   ]
 < }
@@ -1037,7 +1051,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "analytics.read",
 <         "referrals.create",
 <         "scheduling.read",
-<         "scheduling.manage"
+<         "scheduling.manage",
+<         "imports.manage"
 <       ]
 <     },
 <     "organization": [
@@ -1992,7 +2007,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "analytics.read",
 <         "referrals.create",
 <         "scheduling.read",
-<         "scheduling.manage"
+<         "scheduling.manage",
+<         "imports.manage"
 <       ]
 <     },
 <     "organization": [
@@ -2749,6 +2765,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "fit_explanations": [],
 <   "format": "talvoro.candidate-export",
 <   "generated_at": "<timestamp>",
+<   "import_rows": [],
 <   "inbound_email_receipts": [],
 <   "interviews": [],
 <   "offers": [],
@@ -2780,7 +2797,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "talent_pool": {
 <     "desired_contract_types": [],
 <     "desired_pay": null,
-<     "in_talent_pool": false
+<     "in_talent_pool": false,
+<     "rediscovery_suggestions": []
 <   },
 <   "version": 1
 < }
@@ -2821,6 +2839,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "fit_explanations": [],
 <   "format": "talvoro.candidate-export",
 <   "generated_at": "<timestamp>",
+<   "import_rows": [],
 <   "inbound_email_receipts": [],
 <   "interviews": [],
 <   "offers": [],
@@ -2880,7 +2899,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "talent_pool": {
 <     "desired_contract_types": [],
 <     "desired_pay": null,
-<     "in_talent_pool": false
+<     "in_talent_pool": false,
+<     "rediscovery_suggestions": []
 <   },
 <   "version": 1
 < }

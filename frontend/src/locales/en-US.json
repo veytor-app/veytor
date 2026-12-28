@@ -459,7 +459,8 @@
         "faq_accordion": "Frequently asked questions",
         "cta_banner": "Call to action",
         "open_roles_board": "Open roles"
-      }
+      },
+      "unconfirmed": "We could not confirm that the change was saved. Check the version history before you try again."
     },
     "workflow": {
       "reviewDescription": "Review the submitted headcount, pay, and compliance findings.",
@@ -2101,6 +2102,9 @@
           "manage": "Manage offers",
           "approve": "Approve offers"
         },
+        "imports": {
+          "manage": "Import candidates"
+        },
         "webhooks": {
           "manage": "Manage webhooks"
         },
@@ -3239,7 +3243,8 @@
         "member_duplicate": "Each interviewer can be in the pool only once.",
         "member_without_access": "This person cannot interview in this business unit."
       }
-    }
+    },
+    "unconfirmed": "We could not confirm that the change was saved. Reload the page and check before you try again."
   },
   "theme": {
     "switchToDark": "Switch to dark theme",
@@ -3805,7 +3810,8 @@
     "empty": {
       "title": "No referral links yet",
       "description": "Open a published job and choose Get referral link."
-    }
+    },
+    "unconfirmed": "We could not confirm your referral link. Try again: you always get the same link."
   },
   "analytics": {
     "description": "How hiring is going in the period, and the applications behind each number.",

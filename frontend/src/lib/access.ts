@@ -33,6 +33,7 @@ export type UnitPermission =
   | "jobs.read"
   | "career_site.manage"
   | "referrals.create"
+  | "imports.manage"
   | "scheduling.read"
   | "scheduling.manage"
   | "jobs.manage"
