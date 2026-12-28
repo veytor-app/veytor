@@ -189,3 +189,12 @@ describe("locale bundles", () => {
     expect(violations).toEqual([]);
   });
 });
+
+describe("portal request page", () => {
+  it("states before submit that an application must be confirmed", () => {
+    const { description } = enUS.privacy.request;
+    expect(description).toContain("An application you have not confirmed yet does not count.");
+    // Portuguese text stays in the bundle: the translation has to carry every sentence.
+    expect(ptBR.privacy.request.description.split(". ")).toHaveLength(description.split(". ").length);
+  });
+});
