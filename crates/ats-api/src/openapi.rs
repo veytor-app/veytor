@@ -426,7 +426,11 @@ fn documented_routes() -> OpenApiRouter<AppState> {
 
 /// The API's routes, before state and the cross-cutting layers.
 pub fn routes() -> Router<AppState> {
-    documented_routes().split_for_parts().0
+    // The careers pages are pages, not API operations: they are not in the document.
+    documented_routes()
+        .split_for_parts()
+        .0
+        .merge(crate::routes::ssr_careers::routes())
 }
 
 /// The OpenAPI metadata registered with [`routes`].

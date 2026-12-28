@@ -419,8 +419,24 @@ export function careerSiteFixture({ published = false, themeMode }: FixtureOptio
   };
 }
 
+/**
+ * Answers every careers page document with the app's plain shell. A spec with a mocked organization
+ * needs it: the API renders `/careers/*` from its database and answers 404 for that organization.
+ */
+export async function serveAppShell(page: Page) {
+  await page.route(
+    ({ pathname }) => pathname.startsWith("/careers/"),
+    async (route) => {
+      const request = route.request();
+      if (request.resourceType() !== "document") return route.fallback();
+      await route.fulfill({ response: await route.fetch({ url: new URL("/", request.url()).href }) });
+    },
+  );
+}
+
 /** Intercept the fixture unit's career site and the fixture organization's public reads. */
 export async function useCareerSiteFixture(page: Page, options?: FixtureOptions) {
+  await serveAppShell(page);
   const fetchCareerSite = careerSiteFixture(options);
   await page.route(
     ({ pathname }) =>

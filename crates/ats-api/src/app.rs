@@ -1,6 +1,7 @@
 //! Configuration, router, and startup.
 
 use ats_core::geo::{PostalGeocoder, TsvPostalGeocoder};
+use ats_core::public_pages::shell::{ShellError, ShellFile};
 use ats_core::talent::settings::SearchSettings;
 use sqlx::postgres::PgConnectOptions;
 use std::future::Future;
@@ -133,6 +134,9 @@ pub struct ApiConfig {
     /// `storage` check. Parsed at startup so an unknown backend or a missing value stops the
     /// process before it serves.
     pub storage: Option<StorageSettings>,
+    /// `WEB_APP_SHELL_PATH`: the `index.html` of the built web app, which the careers pages are
+    /// inserted into (ADR 0025 §2).
+    pub web_app_shell_path: Option<PathBuf>,
     /// The upload and erasure admission limits of this replica (ADR 0014 A5). Checked against
     /// the pool size at startup when storage is configured.
     pub admission: AdmissionSettings,
@@ -360,6 +364,7 @@ impl ApiConfig {
             screening_hash_key: HashKey::from_lookup(&lookup)?,
             screening: ScreeningConfig::from_lookup(&lookup)?,
             whatsapp: crate::screening::whatsapp(&lookup)?,
+            web_app_shell_path: lookup_var(&lookup, "WEB_APP_SHELL_PATH").map(PathBuf::from),
             postal_codes_path: lookup_var(&lookup, "POSTAL_CODES_PATH").map(PathBuf::from),
             talent_repair_batch: {
                 let batch: u32 = parse_var(
@@ -634,6 +639,8 @@ pub struct AppState {
     pub readiness: ReadinessConfig,
     /// The object store, when storage is configured.
     pub storage: Option<ConfiguredStore>,
+    /// The web app's shell; `None` serves the careers pages without scripts.
+    pub careers_shell: Option<Arc<ShellFile>>,
     /// The build's edition-specific parts.
     pub extensions: Extensions,
     /// Every session expiry and throttling window reads time from here.
@@ -771,6 +778,7 @@ impl AppState {
             pool,
             readiness: ReadinessConfig::default(),
             storage: None,
+            careers_shell: None,
             extensions: Extensions::community(),
             clock: Arc::new(SystemClock),
             passwords: Arc::new(Argon2Passwords::new()),
@@ -1166,6 +1174,11 @@ impl AppState {
         self
     }
 
+    pub fn with_careers_shell(mut self, shell: Arc<ShellFile>) -> Self {
+        self.careers_shell = Some(shell);
+        self
+    }
+
     pub fn with_storage(mut self, storage: ConfiguredStore) -> Self {
         self.storage = Some(storage);
         self
@@ -1270,6 +1283,8 @@ async fn log_request(request: Request, next: Next) -> Response {
 /// Startup failures. The API never starts serving after one of these.
 #[derive(Debug, thiserror::Error)]
 pub enum StartupError {
+    #[error("WEB_APP_SHELL_PATH: {0}")]
+    WebAppShell(#[source] ShellError),
     #[error("cannot set up the calendar provider client")]
     CalendarClient,
     #[error("cannot set up the Google Indexing client")]
@@ -1483,6 +1498,18 @@ impl PreparedApi {
             .map(EmailSettings::sender)
             .transpose()
             .map_err(StartupError::Email)?;
+        let careers_shell = config
+            .web_app_shell_path
+            .clone()
+            .map(ShellFile::load)
+            .transpose()
+            .map_err(StartupError::WebAppShell)?;
+        if careers_shell.is_none() {
+            tracing::warn!(
+                setting = "WEB_APP_SHELL_PATH",
+                "not set: the careers pages are served without the web app, and its pages under /careers/ are unavailable"
+            );
+        }
         let pool = db::connect(&config.database).await?;
         if let Err(err) = check_database_role(&pool, config.allow_rls_bypass).await {
             pool.close().await;
@@ -1637,6 +1664,7 @@ impl PreparedApi {
             audit_entries_per_minute: config.talent_search.audit_entries_per_minute,
             statement_timeout: config.talent_search.statement_timeout,
         };
+        state.careers_shell = careers_shell.map(Arc::new);
         state.talent_search = config.talent_search.clone();
         state.talent_ai.clone_from(&talent.ai);
         Ok(Self {

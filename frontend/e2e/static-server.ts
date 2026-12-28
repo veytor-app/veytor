@@ -17,12 +17,12 @@
  *   deployment does when `VITE_API_BASE_URL` is unset. The app and the API then share one origin,
  *   so the browser needs no CORS. `Origin`, `Cookie`, and `Set-Cookie` pass through unchanged, so
  *   the API's `Origin` check runs against the app's real origin. Without `--api-origin`, those
- *   paths follow the rules above.
+ *   paths follow the rules above. `/careers/*` is forwarded too: the API renders those pages.
  *
  * Usage: node e2e/static-server.ts [--port <port>] [--host <host>] [--api-origin <url>]
  */
 
-import { isApiPath } from "../scripts/api-proxy.ts";
+import { isBuiltAppApiPath } from "../scripts/api-proxy.ts";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer, request as forward, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join, normalize, posix, sep } from "node:path";
@@ -119,7 +119,7 @@ function sendError(response: ServerResponse, status: 400 | 404): void {
 
 const server = createServer((request, response) => {
   const { pathname } = new URL(request.url ?? "/", "http://localhost");
-  if (apiOrigin && isApiPath(pathname)) {
+  if (apiOrigin && isBuiltAppApiPath(pathname)) {
     proxyToApi(apiOrigin, request, response);
     return;
   }

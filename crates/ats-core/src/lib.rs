@@ -30,6 +30,7 @@ pub mod organizations;
 pub mod pipeline;
 pub mod portal;
 pub mod privacy;
+pub mod public_pages;
 pub mod queue;
 pub mod referrals;
 pub mod repo;

@@ -58,6 +58,8 @@ function apiEnvironment(
     // the API's `PUBLIC_ORIGIN` is the app's origin, its `Origin` check runs for real, and the
     // emailed links open the app under test.
     PUBLIC_ORIGIN: publicOrigin,
+    // The API renders `/careers/*` into the built app's shell (ADR 0025).
+    WEB_APP_SHELL_PATH: join(import.meta.dirname, "dist/client/index.html"),
     VEYTOR_E2E_PHONE_DIR: phoneDirectory(edition),
     // Plain SMTP to the local Mailpit (loopback only, so no TLS).
     EMAIL_BACKEND: "smtp",

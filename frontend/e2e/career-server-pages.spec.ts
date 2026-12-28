@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 
 import { expect, test } from "./support/app-test";
-import { careerSiteFixtureIds, useCareerSiteFixture } from "./support/career-site";
+import { careerSiteFixtureIds, serveAppShell, useCareerSiteFixture } from "./support/career-site";
 import { fastApplyForm } from "./support/fast-apply";
 import { type AppLocale, translate } from "./support/locale-bundles";
 
@@ -36,7 +36,8 @@ type ServerPage = { title: string; description?: string; heading: string; lang: 
 async function serveServerPage(page: Page, path: string, server: ServerPage) {
   await page.route(`**${path}`, async (route) => {
     const canonical = new URL(path, route.request().url()).href;
-    let body = (await (await route.fetch()).text())
+    const shell = await route.fetch({ url: new URL("/", route.request().url()).href });
+    let body = (await shell.text())
       .replace("<title>Veytor</title>", `<title>${server.title}</title>`)
       .replace(/(<meta property="og:title" content=")[^"]*/, `$1${server.title}`)
       .replace("</head>", `<link rel="canonical" href="${canonical}"/></head>`)
@@ -138,6 +139,7 @@ async function expectApplyHead(page: Page) {
 }
 
 test("gives the next page its own head after a job page the server did not render", async ({ page }) => {
+  await serveAppShell(page);
   await page.route("**/v1/countries", (route) => route.fulfill({ json: { countries: [] } }));
   await page.route("**/v1/public/**", (route) => route.fulfill({ json: job }));
   await page.goto(jobPath);
