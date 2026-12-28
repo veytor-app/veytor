@@ -1,0 +1,9 @@
+{
+  "scenario": "imports",
+  "p95_ms": {
+    "dry_run": 120000,
+    "commit": 1800000,
+    "write_transaction": 3000,
+    "dry_run_again": 120000
+  }
+}

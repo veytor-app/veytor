@@ -11,6 +11,7 @@ use std::time::Duration;
 use ats_api::app::{ApiConfig, PreparedApi};
 use ats_core::auth::bootstrap::{BootstrapInput, bootstrap};
 use ats_core::auth::password::Argon2Passwords;
+use ats_core::imports::commit::CommitJob;
 use ats_core::privacy::jobs as privacy;
 use ats_core::queue::{
     EVALUATE_FIT_QUEUE, EXPLAIN_FIT_QUEUE, EvaluateFitInput, ExplainFitInput, MessageDeliveryInput,
@@ -54,6 +55,14 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
     let empty = || json!({});
     let value = |input: serde_json::Result<Value>| input.expect("serialize a queue input");
     let mut inputs = BTreeMap::from([
+        (
+            ats_core::imports::commit::COMMIT_QUEUE,
+            value(serde_json::to_value(CommitJob {
+                organization_id: org,
+                batch_id: id,
+                revision: 1,
+            })),
+        ),
         (
             ats_core::webhooks::DISPATCH_QUEUE,
             value(serde_json::to_value(DispatchInput {

@@ -324,6 +324,9 @@ pub enum ApiError {
     ImportStateConflict {
         status: ats_core::imports::model::BatchStatus,
     },
+    /// Another import of the business unit is committing.
+    #[error("import in progress")]
+    ImportInProgress { import_id: uuid::Uuid },
     /// The file content of the batch was deleted (§7.8).
     #[error("import purged")]
     ImportPurged,
@@ -522,6 +525,7 @@ impl ApiError {
             }
             Self::ImportLimit => &IMPORT_LIMIT,
             Self::ImportStateConflict { .. } => &IMPORT_STATE_CONFLICT,
+            Self::ImportInProgress { .. } => &IMPORT_IN_PROGRESS,
             Self::ImportPurged => &IMPORT_PURGED,
             Self::PortalSessionChanged => &PORTAL_SESSION_CHANGED,
             Self::ErasureScheduled => &ERASURE_SCHEDULED,
@@ -883,6 +887,8 @@ kinds! {
         "This business unit already has 10 unfinished imports. Finish or cancel one of them.";
     IMPORT_STATE_CONFLICT: "import-state-conflict", CONFLICT, "Import State Conflict",
         "The import is in a status that does not allow this.";
+    IMPORT_IN_PROGRESS: "import-in-progress", CONFLICT, "Import In Progress",
+        "Another import of this business unit is running. Wait for it to end or stop it.";
     IMPORT_PURGED: "import-purged", GONE, "Import Purged",
         "The file content of this import was deleted.";
     CANDIDATE_ANONYMIZED: "candidate-anonymized", GONE, "Candidate Anonymized",
@@ -1065,8 +1071,10 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
             ApiError::NotReady { checks } => Some(checks),
             _ => None,
         },
-        // No served operation answers `import-in-progress` yet.
-        import_id: None,
+        import_id: match error {
+            ApiError::ImportInProgress { import_id } => Some(*import_id),
+            _ => None,
+        },
     };
     match error {
         ApiError::ApplicationExists { application_id } => {

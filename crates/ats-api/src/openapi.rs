@@ -351,6 +351,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
                 .layer(map_response(imports::private_no_store)),
         )
         .routes(routes!(imports::put_import_mapping).layer(map_response(imports::private_no_store)))
+        .routes(routes!(imports::commit_import).layer(map_response(imports::private_no_store)))
         .routes(routes!(imports::cancel_import).layer(map_response(imports::private_no_store)))
         .routes(routes!(imports::list_import_rows).layer(map_response(imports::private_no_store)))
         .routes(

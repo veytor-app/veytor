@@ -573,6 +573,11 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
         "/v1/business-units/{business_unit_id}/imports/{import_id}/cancel",
         "Needs an uploaded file: the operations pass covers real foreign batches, the imports tests its write.",
     ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/imports/{import_id}/commit",
+        "Needs a previewed import: tests/import_commit.rs covers another organization and unit.",
+    ),
 ];
 
 /// The owner's passwords: at sign-up, after the change, and after the reset.
