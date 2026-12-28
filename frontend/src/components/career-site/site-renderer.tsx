@@ -31,14 +31,13 @@ import {
 import { useTranslation } from "react-i18next";
 
 import { useCountryName } from "@/components/business-units/use-country-name";
-import type { SiteBlock, SiteTheme } from "@/components/career-site/contract";
 import { searchRoles } from "@/components/career-site/role-search";
 import { SITE_HEADING, SiteShell } from "@/components/career-site/site-shell";
 import { ARCHETYPES, type ArchetypeStyle, CARD, CONTROL, DENSITIES, PANEL } from "@/components/career-site/site-style";
 import { useJobLabels } from "@/components/jobs/job-labels";
 import { JobLocation } from "@/components/jobs/job-location";
 import type { components } from "@/lib/api-types.gen";
-import type { CareerLanguage } from "@/lib/career-site";
+import type { CareerBlock, CareerLanguage, CareerTheme } from "@/lib/career-site";
 import { cn } from "@/lib/utils";
 
 export const careerIcons = {
@@ -250,17 +249,16 @@ export function SiteRenderer({
   roles,
   standalone = false,
 }: {
-  blocks: SiteBlock[];
-  theme: SiteTheme;
+  blocks: CareerBlock[];
+  theme: CareerTheme;
   language: CareerLanguage;
   name: string;
   roles: (filters: RoleFilters) => ReactNode;
   standalone?: boolean;
 }) {
   const rolesId = useId();
-  const archetype = theme.archetype ?? "editorial_minimal";
+  const { archetype, hero_variant: hero } = theme;
   const style = ARCHETYPES[archetype];
-  const hero = theme.hero_variant ?? "editorial_centered";
   // The default pair is the v1 site, whose hero reads from the start edge and does not move.
   const centered = hero === "editorial_centered" && archetype !== "editorial_minimal";
   const moves = archetype !== "editorial_minimal";
@@ -283,7 +281,7 @@ export function SiteRenderer({
             id={block.type === "open_roles_board" ? rolesId : undefined}
             className={cn(
               "grid px-5 @lg:px-10",
-              DENSITIES[theme.density ?? "balanced"],
+              DENSITIES[theme.density],
               style.section,
               banner && "bg-[var(--career-primary)] text-[var(--career-on-primary)]",
             )}

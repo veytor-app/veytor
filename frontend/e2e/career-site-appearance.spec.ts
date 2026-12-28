@@ -3,7 +3,7 @@
 
 import { expect, type Page, test } from "@playwright/test";
 
-import type { HiringStep, SiteBlock, SiteTheme } from "../src/components/career-site/contract";
+import type { components } from "../src/lib/api-types.gen";
 import type { AppOptions } from "./support/app-test";
 import { findContrastFailures } from "./support/audits";
 import { careerSiteDocument, careerSiteFixtureIds as ids, useCareerSiteFixture } from "./support/career-site";
@@ -16,7 +16,11 @@ const scenario = test.extend<AppOptions>({
 
 const publicPath = `/careers/${ids.organizationSlug}/${ids.careerSiteSlug}`;
 
-type Look = Required<Pick<SiteTheme, "archetype" | "surface_style" | "corner_radius" | "density" | "hero_variant">>;
+type Schema = components["schemas"];
+type Look = Pick<
+  Schema["PublicCareerSiteTheme"],
+  "archetype" | "surface_style" | "corner_radius" | "density" | "hero_variant"
+>;
 
 const look = (
   archetype: Look["archetype"],
@@ -30,9 +34,9 @@ const look = (
 const looks: Look[] = [
   look("editorial_minimal", "flat", "medium", "balanced", "editorial_centered"),
   look("ai_native", "bordered", "sharp", "airy", "manifesto"),
-  look("consumer_immersive", "elevated", "pill", "airy", "editorial_centered"),
+  look("consumer_immersive", "glass", "pill", "airy", "editorial_centered"),
   look("b2b_transparent", "flat", "medium", "balanced", "split_asymmetric"),
-  look("fintech_modern", "glass", "rounded", "balanced", "split_asymmetric"),
+  look("fintech_modern", "flat", "rounded", "balanced", "split_asymmetric"),
   look("lifestyle_retail", "flat", "sharp", "airy", "bold_banner"),
   look("creative_studio", "bordered", "sharp", "balanced", "manifesto"),
   look("mobility_frontline", "elevated", "rounded", "compact", "bold_banner"),
@@ -45,13 +49,13 @@ const colors = {
   dark: { primary: "#9AB7FF", on_primary: "#151B24" },
 };
 
-function blocks(): SiteBlock[] {
+function blocks(): Schema["CareerSiteBlock"][] {
   const features = [
     { icon: "rocket" as const, title: "Ship together", description: "Small teams own one problem from end to end." },
     { icon: "shield" as const, title: "Safety first", description: "Anyone can stop the line." },
     { icon: "users" as const, title: "Hire with care", description: "You meet the people you will work with." },
   ];
-  const step = (step_number: number, title: string): HiringStep => ({
+  const step = (step_number: number, title: string): Schema["CareerSiteHiringStep"] => ({
     step_number,
     title,
     description: "A conversation about your work.",
@@ -73,7 +77,10 @@ function blocks(): SiteBlock[] {
   ];
 }
 
-async function publish(page: Page, language: string, theme: Partial<Look>, mode: "light" | "dark") {
+// What the API answers for a version 1 document, which stores none of these members.
+const version1 = look("editorial_minimal", "bordered", "medium", "balanced", "editorial_centered");
+
+async function publish(page: Page, language: string, theme: Look, mode: "light" | "dark") {
   await page.route(`**/v1/public/organizations/${ids.organizationSlug}/career-sites/*`, (route) =>
     route.fulfill({
       json: {
@@ -129,18 +136,39 @@ for (const entry of looks) {
   });
 }
 
-scenario("a document without the new theme members looks as before", async ({ page, appLocale }) => {
+scenario("a version 1 site looks as before", async ({ page, appLocale }) => {
   await useCareerSiteFixture(page, { published: true });
-  await publish(page, appLocale, {}, "light");
+  await publish(page, appLocale, version1, "light");
   await page.goto(publicPath);
-  await expect(page.getByTestId("career-site-renderer")).toHaveAttribute("data-archetype", "editorial_minimal");
   await expect(page.getByTestId("career-hero-editorial_centered")).toHaveCSS("text-align", "start");
   await expect(page.getByTestId("career-block-hero")).toHaveCSS("padding-top", "48px");
+  // Cards, the roles list and controls keep the thin rounded frame they had.
+  const card = page.getByTestId("career-block-culture_values").locator("li").first();
+  const list = page.getByTestId("career-block-open_roles_board").locator("ul");
+  for (const framed of [card, list]) {
+    await expect(framed).toHaveCSS("border-top-width", "1px");
+    await expect(framed).toHaveCSS("border-left-width", "1px");
+    await expect(framed).toHaveCSS("border-top-left-radius", "6px");
+    await expect(framed).toHaveCSS("box-shadow", "none");
+  }
+  await expect(card).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(page.getByTestId("career-country")).toHaveCSS("border-top-left-radius", "6px");
+});
+
+scenario("a flat fintech card has no frame but keeps its brand edge", async ({ page, appLocale }) => {
+  await useCareerSiteFixture(page, { published: true });
+  await publish(page, appLocale, { ...version1, archetype: "fintech_modern", surface_style: "flat" }, "light");
+  await page.goto(publicPath);
+  const card = page.getByTestId("career-block-culture_values").locator("li").first();
+  await expect(card).toHaveCSS("border-top-width", "4px");
+  await expect(card).toHaveCSS("border-top-color", "rgb(36, 74, 146)");
+  await expect(card).toHaveCSS("border-left-width", "0px");
+  await expect(card).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
 });
 
 scenario("search and the workplace filter narrow the roles at once", async ({ page, appLocale }) => {
   await useCareerSiteFixture(page, { published: true });
-  await publish(page, appLocale, {}, "light");
+  await publish(page, appLocale, version1, "light");
   await page.goto(publicPath);
   const roles = page.getByTestId(/^career-role-/);
   await expect(roles).toHaveCount(2);

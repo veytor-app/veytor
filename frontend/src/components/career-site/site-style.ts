@@ -1,8 +1,15 @@
 /**
  * What a published site's theme looks like. Surface, corners and density are CSS variables and
- * spacing; each archetype is one set of classes. The defaults are the look of a v1 document.
+ * spacing; each archetype is one set of classes. The API fills the members a v1 document lacks, and
+ * `bordered` with `editorial_minimal` is the look such a site always had.
  */
-import type { CareerArchetype, CornerRadius, Density, SurfaceStyle } from "./contract";
+import type { components } from "@/lib/api-types.gen";
+
+type Schema = components["schemas"];
+type CareerArchetype = Schema["CareerSiteArchetype"];
+type CornerRadius = Schema["CareerSiteCornerRadius"];
+type Density = Schema["CareerSiteDensity"];
+type SurfaceStyle = Schema["CareerSiteSurfaceStyle"];
 
 export const CARD =
   "rounded-[var(--career-radius)] border-[length:var(--career-card-border-width)] border-[var(--career-card-border)] bg-[var(--career-card-fill)] shadow-[var(--career-card-shadow)] backdrop-blur-[var(--career-card-blur)]";
@@ -24,7 +31,14 @@ export const RADII: Record<CornerRadius, { card: string; control: string }> = {
 };
 
 export const SURFACES: Record<SurfaceStyle, Record<"width" | "border" | "fill" | "shadow" | "blur", string>> = {
-  flat: { width: "1px", border: mix(25), fill: "transparent", shadow: "none", blur: "0px" },
+  // No border: a light tint sets a card apart. The framed list stays on the bare surface.
+  flat: {
+    width: "0px",
+    border: "transparent",
+    fill: "color-mix(in srgb, var(--career-ink) 6%, transparent)",
+    shadow: "none",
+    blur: "0px",
+  },
   elevated: { width: "1px", border: mix(12), fill: "var(--career-surface)", shadow: "var(--shadow-card)", blur: "0px" },
   glass: {
     width: "1px",
@@ -33,7 +47,7 @@ export const SURFACES: Record<SurfaceStyle, Record<"width" | "border" | "fill" |
     shadow: "none",
     blur: "8px",
   },
-  bordered: { width: "2px", border: mix(60), fill: "transparent", shadow: "none", blur: "0px" },
+  bordered: { width: "1px", border: mix(25), fill: "transparent", shadow: "none", blur: "0px" },
 };
 
 export const DENSITIES: Record<Density, string> = {
@@ -140,8 +154,8 @@ export const ARCHETYPES: Record<CareerArchetype, ArchetypeStyle> = {
     heading: "text-3xl @lg:text-5xl",
     heroTitle: "text-5xl leading-none @lg:text-8xl",
     heroText: "max-w-md text-xl",
-    features: "gap-0",
-    feature: "grid gap-2 border-x-0 py-5 @lg:grid-cols-[2rem_1fr_2fr] @lg:items-baseline",
+    features: "gap-px",
+    feature: "grid gap-2 border-x-0 px-3 py-5 @lg:grid-cols-[2rem_1fr_2fr] @lg:items-baseline",
     stats: "grid-cols-1 gap-4 @lg:grid-cols-2",
     statValue: "font-[family-name:var(--career-heading)] text-5xl",
   },
