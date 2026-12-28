@@ -149,6 +149,8 @@ Each row is validated with the same rules that the REST API applies, and normali
 | `job` | the value is mapped | `job.unmapped_value`, `job.not_open` |
 | `stage` | the value is mapped for the row's job; empty means the job's first active stage; the resolved stage has category `active` and is unarchived | `stage.unmapped_value`, `stage.archived`, `stage.not_active` |
 
+A record with another number of fields than the header has shifted cells, so none of them is read: `row.cell_count` is its only error, and it stores no values.
+
 A row with an error from its applicable validation steps is an `error` row and is never written. The retention rule of §6.4 applies before the destination is checked. `values` stores the normalized values (the tax ID as its kind and digest, never the value itself).
 
 ### 6.4 The planner: deduplication, retention and actions (S1)

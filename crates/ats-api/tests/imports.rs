@@ -597,6 +597,37 @@ async fn a_value_map_beyond_the_limits_is_refused_without_its_values() {
 }
 
 #[tokio::test]
+async fn a_row_with_a_wrong_cell_count_stores_no_values() {
+    let w = World::new().await;
+    let id = w
+        .uploaded(b"email,full_name,tax_id\na@example.com,529.982.247-25\n")
+        .await;
+    w.inspect().await;
+    let body = mapping(
+        0,
+        json!({ "fields": { "email": 0, "full_name": 1, "tax_id": 2 },
+                "defaults": { "country_code": "BR" } }),
+    );
+    let response = w.call("PUT", &format!("/{id}/mapping"), Some(body)).await;
+    assert_eq!(response.status, 202, "{}", response.text);
+    w.dry_run().await;
+
+    let rows = w.call("GET", &format!("/{id}/rows"), None).await.json();
+    let row = &rows["items"][0];
+    assert_eq!(row["action"], "error", "{rows}");
+    assert_eq!(row["errors"].as_array().unwrap().len(), 1, "{rows}");
+    assert_eq!(row["errors"][0]["code"], "row.cell_count", "{rows}");
+    for (name, value) in row["values"].as_object().unwrap() {
+        assert!(value.is_null() || value == false, "{name}: {rows}");
+    }
+    let stored = format!("{:?}", snapshot(&w.app.pool, "import_rows").await);
+    assert!(stored.contains("row.cell_count"), "the row is stored");
+    assert!(!stored.contains("529.982"), "the tax ID is stored");
+    assert!(!stored.contains("52998224725"), "the tax ID is stored");
+    assert!(!stored.contains("a@example.com"), "the email is stored");
+}
+
+#[tokio::test]
 async fn an_api_key_is_refused_on_every_import_write() {
     let world = World::new().await;
     let id = world.uploaded(b"name\nAda\n").await;
