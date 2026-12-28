@@ -44732,6 +44732,7 @@
     },
     "/v1/users/{user_id}/calendar-connection": {
       "delete": {
+        "description": "Only a user session removes the connection of an `owner` or an `admin`: an API key acts on `member` users only (spec §6.2).",
         "operationId": "disconnectUserCalendar",
         "parameters": [
           {
@@ -44757,7 +44758,7 @@
                 }
               }
             },
-            "description": "Unauthenticated."
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
           },
           "403": {
             "content": {
@@ -44767,7 +44768,7 @@
                 }
               }
             },
-            "description": "Forbidden: the caller lacks `users.manage`; or CSRF Rejected."
+            "description": "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; an API key on an owner or an admin; or CSRF Rejected."
           },
           "404": {
             "content": {
@@ -44810,7 +44811,7 @@
             }
           }
         },
-        "summary": "Remove another user's calendar connection. Needs `users.manage`.",
+        "summary": "Remove another user's calendar connection. Needs `users.manage`, and `owners.manage` for an\nowner.",
         "tags": [
           "scheduling"
         ]
@@ -44818,7 +44819,7 @@
     },
     "/v1/users/{user_id}/deactivate": {
       "post": {
-        "description": "The user can no longer sign in, and every session of theirs ends before the response is\nsent. Needs `users.manage`, and `owners.manage` for an owner. Nobody deactivates themselves,\nand the last active owner stays.\n\nOnly a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).",
+        "description": "The user can no longer sign in, and every session of theirs ends before the response is\nsent. Needs `users.manage`, and `owners.manage` for an owner. Nobody deactivates themselves,\nand the last active owner stays. Their calendar connection is removed and its token revoked at\nthe provider; reactivation restores no connection, so they connect again.\n\nOnly a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).",
         "operationId": "deactivateUser",
         "parameters": [
           {
@@ -45049,7 +45050,7 @@
     },
     "/v1/users/{user_id}/reactivate": {
       "post": {
-        "description": "The user can sign in again with their password. Needs `users.manage`, and `owners.manage`\nfor an owner.\n\nOnly a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).",
+        "description": "The user can sign in again with their password. Needs `users.manage`, and `owners.manage`\nfor an owner. No calendar connection is restored: the user connects again.\n\nOnly a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).",
         "operationId": "reactivateUser",
         "parameters": [
           {

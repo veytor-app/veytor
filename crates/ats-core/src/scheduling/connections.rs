@@ -480,7 +480,9 @@ pub async fn disconnect_own(
     .await
 }
 
-async fn disconnect(
+/// Removes a user's connection and ends their pending authorization requests in a transaction of
+/// its own, then revokes the token at the provider.
+pub async fn disconnect(
     context: Context<'_>,
     scope: &TenantScope,
     user_id: UserId,

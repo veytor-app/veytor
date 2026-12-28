@@ -642,14 +642,7 @@ async fn deactivate(
         let actor = audit_actor(standing.actor);
         let trace = TraceId::parse(trace_id);
         // Before the `users` write (the lock order of ADR 0020 B1). Reactivation restores no key.
-        mcp_keys::revoke_all_for_user(
-            &mut tx,
-            user.id,
-            actor,
-            trace.clone(),
-            standing.now,
-        )
-        .await?;
+        mcp_keys::revoke_all_for_user(&mut tx, user.id, actor, trace.clone(), standing.now).await?;
         repo::users::set_status(&mut tx, user.id, UserStatus::Deactivated).await?;
         let sessions_ended =
             repo::sessions::revoke_for_user(&mut tx, user.id, None, standing.now).await?;

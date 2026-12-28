@@ -4170,7 +4170,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Remove another user's calendar connection. Needs `users.manage`. */
+        /**
+         * Remove another user's calendar connection. Needs `users.manage`, and `owners.manage` for an
+         *     owner.
+         * @description Only a user session removes the connection of an `owner` or an `admin`: an API key acts on `member` users only (spec §6.2).
+         */
         delete: operations["disconnectUserCalendar"];
         options?: never;
         head?: never;
@@ -4190,7 +4194,8 @@ export interface paths {
          * Deactivate a user.
          * @description The user can no longer sign in, and every session of theirs ends before the response is
          *     sent. Needs `users.manage`, and `owners.manage` for an owner. Nobody deactivates themselves,
-         *     and the last active owner stays.
+         *     and the last active owner stays. Their calendar connection is removed and its token revoked at
+         *     the provider; reactivation restores no connection, so they connect again.
          *
          *     Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
          */
@@ -4238,7 +4243,7 @@ export interface paths {
         /**
          * Reactivate a user.
          * @description The user can sign in again with their password. Needs `users.manage`, and `owners.manage`
-         *     for an owner.
+         *     for an owner. No calendar connection is restored: the user connects again.
          *
          *     Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
          */
@@ -28969,7 +28974,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Unauthenticated. */
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -28978,7 +28983,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden: the caller lacks `users.manage`; or CSRF Rejected. */
+            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; an API key on an owner or an admin; or CSRF Rejected. */
             403: {
                 headers: {
                     [name: string]: unknown;
