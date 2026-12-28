@@ -175,6 +175,9 @@ impl Cell {
 pub struct Record {
     /// 1 for the first record after the header.
     pub number: u64,
+    /// The line the preview names the record by (spec §5.2): for CSV the physical line where it
+    /// starts, the header being line 1; for JSON its position in the array.
+    pub line: u64,
     /// By column index. A JSON record ends at the last column known when it was read.
     pub cells: Vec<Cell>,
     /// The row finding `row.cell_count` of a CSV record.

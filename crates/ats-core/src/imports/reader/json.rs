@@ -401,6 +401,7 @@ pub(super) fn read<R: BufRead>(
         parser.object(&mut Vec::new(), &mut table, &mut cells)?;
         record(Record {
             number,
+            line: number,
             cells,
             cell_count_mismatch: false,
         });
