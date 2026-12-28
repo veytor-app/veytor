@@ -1064,8 +1064,8 @@
         "portal_only": "Your application is confirmed. Consent cannot be given with this phone number alone. To give consent, ask {{organization}} to check your identity, or sign in to its privacy portal with a link sent to an email address the organization has for you."
       },
       "toConfirm": {
-        "title": "Applications to confirm",
-        "description": "An application is sent to the employer only after you confirm it. Confirm only the ones you made: check the reference.",
+        "title": "Applications and requests to confirm",
+        "description": "An application or a talent pool request is sent to the employer only after you confirm it. Confirm only what you sent: check the reference.",
         "loading": "Loading your applications",
         "loadFailed": "Your applications could not be loaded.",
         "retry": "Try again",
@@ -1090,6 +1090,7 @@
         "openFailed": "The link could not be opened. Try again.",
         "theOrganization": "the organization",
         "unconfirmed": "We could not confirm your application. It may already be sent. Try again in a few minutes.",
+        "unconfirmedTalentPool": "We could not confirm your request. It may already be sent. Try again in a few minutes.",
         "talentPool": "Talent pool",
         "confirmTalentPool": "Confirm request"
       },
