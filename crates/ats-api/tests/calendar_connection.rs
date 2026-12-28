@@ -23,7 +23,7 @@ use ats_core::scheduling::lock::lock_interviewers;
 use ats_core::secrets::{SecretContext, SecretKeys};
 use ats_core::tenancy::{TenantScope, TenantTx};
 use ats_core::testing::insert_candidate;
-use ats_core::testing::pipeline::insert_application;
+use ats_core::testing::pipeline::{PipelineApplicationFixture, insert_application};
 use ats_core::testing::{backend_pid, insert_user, until_waiters_on};
 use axum::Router;
 use axum::body::Body;
@@ -669,6 +669,182 @@ async fn a_reconnect_keeps_the_row_only_for_the_same_account() {
     assert!(audit.contains(&"scheduling.calendar_disconnected reconnect".to_owned()));
 }
 
+/// A candidate with an application that interviews can be booked for.
+struct Booked {
+    unit: BusinessUnitId,
+    candidate: uuid::Uuid,
+    application: PipelineApplicationFixture,
+}
+
+impl Fixture {
+    async fn booked_candidate(&self) -> Booked {
+        let unit = system_rows(&self.app, "SELECT id::text FROM business_units LIMIT 1")
+            .await
+            .remove(0);
+        let unit = BusinessUnitId::from_uuid(unit.parse().expect("unit"));
+        let now = jiff::Timestamp::now();
+        let candidate = insert_candidate(
+            &self.app.pool,
+            self.organization,
+            unit,
+            self.owner,
+            "Ada",
+            "ada@example.test",
+            now,
+        )
+        .await;
+        let application = insert_application(
+            &self.app.pool,
+            self.organization,
+            unit,
+            candidate,
+            self.owner,
+            now,
+        )
+        .await;
+        Booked {
+            unit,
+            candidate: candidate.as_uuid(),
+            application,
+        }
+    }
+
+    /// An interview of the owner on `account` that waits for a credential, at `hour` on a day
+    /// far ahead, with a link of its own.
+    async fn event(
+        &self,
+        booked: &Booked,
+        id: uuid::Uuid,
+        account: &str,
+        hour: u8,
+        connection: Option<&str>,
+    ) {
+        let link = uuid::Uuid::new_v4();
+        let org = self.organization.as_uuid();
+        let unit = booked.unit.as_uuid();
+        let job = booked.application.job_id;
+        let application = booked.application.application_id;
+        let candidate = booked.candidate;
+        let owner = self.owner.as_uuid();
+        let end = hour + 1;
+        let connection = connection.map_or("NULL".to_owned(), |id| format!("'{id}'"));
+        system_execute(
+            &self.app,
+            &format!(
+                "INSERT INTO scheduling_links
+                    (id, organization_id, business_unit_id, job_id, application_id, candidate_id,
+                     stage_id, interviewer_user_id, title, duration_minutes, status, expires_at,
+                     invitation_channel, invitation_delivery, created_by, created_at, updated_at)
+                 VALUES ('{link}', '{org}', '{unit}', '{job}', '{application}', '{candidate}',
+                         '{stage}', '{owner}', 'Interview', 60, 'completed',
+                         '2100-01-01T00:00:00Z', 'email', 'sent', '{{}}', now(), now())",
+                stage = booked.application.interview_stage_id,
+            ),
+        )
+        .await;
+        system_execute(
+            &self.app,
+            &format!(
+                "INSERT INTO scheduled_events
+                    (id, organization_id, business_unit_id, job_id, application_id, link_id,
+                     candidate_id, interviewer_user_id, provider, provider_account_id,
+                     connection_id, starts_at, ends_at, blocked_range, interviewer_time_zone,
+                     candidate_time_zone, status, calendar_sync, calendar_sync_reason,
+                     sync_operation, reminder_channel, confirmation_delivery, booked_at)
+                 VALUES ('{id}', '{org}', '{unit}', '{job}', '{application}', '{link}',
+                         '{candidate}', '{owner}', 'google', '{account}', {connection},
+                         '2027-03-02T{hour:02}:00Z', '2027-03-02T{end:02}:00Z',
+                         '[2027-03-02T{hour:02}:00Z,2027-03-02T{end:02}:00Z)', 'Etc/UTC',
+                         'Etc/UTC', 'confirmed', 'failed', 'no_credential', 'create', 'email',
+                         'pending', now())"
+            ),
+        )
+        .await;
+    }
+}
+
+/// Replacing an account locks the old connection's events and those that wait for the new one as
+/// one set by ascending ID, the order of an erasure (ADR 0023 A4), so the two never deadlock.
+#[tokio::test]
+async fn replacing_an_account_and_an_erasure_do_not_deadlock() {
+    const LOW: uuid::Uuid = uuid::Uuid::from_u128(1);
+    const HIGH: uuid::Uuid = uuid::Uuid::from_u128(2);
+    let f = fixture().await;
+    assert_eq!(connect(&f.router, &f.session, "google").await, "connected");
+    let old = connection(&f.router, &f.session).await["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    let account = system_rows(
+        &f.app,
+        "SELECT provider_account_id FROM calendar_connections",
+    )
+    .await
+    .remove(0);
+    // The new account's ID, learnt by connecting it once.
+    f.needs_reconnect().await;
+    f.mock.sign_in_as(Account::new("second@mock.test"));
+    assert_eq!(connect(&f.router, &f.session, "google").await, "connected");
+    let second = system_rows(
+        &f.app,
+        "SELECT provider_account_id FROM calendar_connections",
+    )
+    .await
+    .remove(0);
+    system_execute(
+        &f.app,
+        &format!("UPDATE calendar_connections SET id = '{old}', provider_account_id = '{account}'"),
+    )
+    .await;
+
+    let booked = f.booked_candidate().await;
+    f.event(&booked, HIGH, &account, 10, Some(&old)).await;
+    f.event(&booked, LOW, &second, 12, None).await;
+    f.needs_reconnect().await;
+    let pending = begin(&f.router, &f.session, "google").await;
+
+    let mut holder = f.app.pool.begin().await.expect("begin");
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *holder)
+        .await
+        .expect("system access");
+    sqlx::query("SELECT id FROM scheduled_events WHERE id = $1 FOR UPDATE")
+        .bind(LOW)
+        .execute(&mut *holder)
+        .await
+        .expect("lock");
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *holder)
+        .await
+        .expect("pid");
+
+    // The erasure arrives first, so it gets the lowest event before the replacement does.
+    let uri = format!(
+        "/v1/business-units/{}/candidates/{}/erasure",
+        booked.unit.as_uuid(),
+        booked.candidate
+    );
+    let erasure = call(
+        &f.router,
+        "POST",
+        &uri,
+        &f.session,
+        Some(json!({ "confirm": true })),
+    );
+    let replacement = async {
+        until_waiters_on(&f.app.pool, pid, 1).await;
+        let release = async {
+            until_waiters_on(&f.app.pool, pid, 2).await;
+            holder.commit().await.expect("commit");
+        };
+        tokio::join!(finish(&f.router, Some(&f.session), &pending), release).0
+    };
+    let (erased, result) = tokio::join!(erasure, replacement);
+
+    assert_eq!(erased.status, StatusCode::OK, "{}", erased.text);
+    assert_eq!(result, "connected");
+}
+
 #[tokio::test]
 async fn a_reconnect_queues_the_events_that_waited_for_the_account_again() {
     let f = fixture().await;
@@ -679,67 +855,9 @@ async fn a_reconnect_queues_the_events_that_waited_for_the_account_again() {
     )
     .await
     .remove(0);
-    let unit = system_rows(&f.app, "SELECT id::text FROM business_units LIMIT 1")
-        .await
-        .remove(0);
-    let unit = BusinessUnitId::from_uuid(unit.parse().expect("unit"));
-    let now = jiff::Timestamp::now();
-    let candidate = insert_candidate(
-        &f.app.pool,
-        f.organization,
-        unit,
-        f.owner,
-        "Ada",
-        "ada@example.test",
-        now,
-    )
-    .await;
-    let application =
-        insert_application(&f.app.pool, f.organization, unit, candidate, f.owner, now).await;
-    let link = uuid::Uuid::new_v4();
-    system_execute(
-        &f.app,
-        &format!(
-            "INSERT INTO scheduling_links
-                (id, organization_id, business_unit_id, job_id, application_id, candidate_id,
-                 stage_id, interviewer_user_id, title, duration_minutes, status, expires_at,
-                 invitation_channel, invitation_delivery, created_by, created_at, updated_at)
-             VALUES ('{link}', '{org}', '{unit}', '{job}', '{application}', '{candidate}',
-                     '{stage}', '{owner}', 'Interview', 60, 'booked', '2100-01-01T00:00:00Z',
-                     'email', 'sent', '{{}}', now(), now())",
-            org = f.organization.as_uuid(),
-            unit = unit.as_uuid(),
-            job = application.job_id,
-            application = application.application_id,
-            stage = application.interview_stage_id,
-            candidate = candidate.as_uuid(),
-            owner = f.owner.as_uuid(),
-        ),
-    )
-    .await;
-    system_execute(
-        &f.app,
-        &format!(
-            "INSERT INTO scheduled_events
-                (id, organization_id, business_unit_id, job_id, application_id, link_id,
-                 candidate_id, interviewer_user_id, provider, provider_account_id, starts_at,
-                 ends_at, blocked_range, interviewer_time_zone, candidate_time_zone, status,
-                 calendar_sync, calendar_sync_reason, sync_operation, reminder_channel,
-                 confirmation_delivery, booked_at)
-             VALUES (gen_random_uuid(), '{org}', '{unit}', '{job}', '{application}', '{link}',
-                     '{candidate}', '{owner}', 'google', '{account}', '2027-03-02T10:00Z',
-                     '2027-03-02T11:00Z', '[2027-03-02T10:00Z,2027-03-02T11:00Z)', 'Etc/UTC',
-                     'Etc/UTC', 'confirmed', 'failed', 'no_credential', 'create', 'email',
-                     'pending', now())",
-            org = f.organization.as_uuid(),
-            unit = unit.as_uuid(),
-            job = application.job_id,
-            application = application.application_id,
-            candidate = candidate.as_uuid(),
-            owner = f.owner.as_uuid(),
-        ),
-    )
-    .await;
+    let interview = f.booked_candidate().await;
+    f.event(&interview, uuid::Uuid::new_v4(), &account, 10, None)
+        .await;
 
     f.needs_reconnect().await;
     assert_eq!(connect(&f.router, &f.session, "google").await, "connected");

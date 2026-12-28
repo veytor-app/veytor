@@ -49,6 +49,16 @@ SELECT id FROM scheduled_events
 WHERE /*tenant*/organization_id = $1 AND connection_id = $2
 ORDER BY id FOR UPDATE";
 
+/// Every event that a grant writes: those of the connection it replaces and those that wait for
+/// its account, as one set by ascending ID (ADR 0023 A4).
+const LOCK_GRANT_EVENTS: &str = "\
+SELECT id FROM scheduled_events
+WHERE /*tenant*/organization_id = $1
+  AND (connection_id = $2
+       OR (interviewer_user_id = $3 AND provider = $4 AND provider_account_id = $5
+           AND calendar_sync = 'failed' AND calendar_sync_reason = 'no_credential'))
+ORDER BY id FOR UPDATE";
+
 macro_rules! select_connection {
     ($rest:literal) => {
         concat!(
@@ -102,7 +112,7 @@ SET refresh_token = $5, token_version = token_version + 1,
 WHERE /*tenant*/organization_id = $1 AND id = $2 AND revision = $3 AND token_version = $4";
 
 /// The queries of this module, for the REL-01 test.
-pub const QUERIES: [&str; 13] = [
+pub const QUERIES: [&str; 15] = [
     STANDING,
     INSERT_REQUEST,
     LOCK_REQUEST,
@@ -116,6 +126,8 @@ pub const QUERIES: [&str; 13] = [
     DELETE,
     NEEDS_RECONNECT,
     ROTATE_TOKEN,
+    LOCK_EVENTS,
+    LOCK_GRANT_EVENTS,
 ];
 
 /// What the connect flow needs to know about a user's connection.
@@ -407,6 +419,28 @@ pub async fn delete(tx: &mut TenantTx, id: CalendarConnectionId) -> Result<(), D
     sqlx::query(&tenant_sql(DELETE))
         .bind(organization_id.as_uuid())
         .bind(id.as_uuid())
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+/// Locks the events that storing a grant of an account writes. Call it before the first write:
+/// `replaced` is the connection that the grant removes. The caller holds the user's exclusive
+/// interviewer lock, so no other event starts to wait for the account meanwhile.
+pub async fn lock_grant_events(
+    tx: &mut TenantTx,
+    replaced: Option<CalendarConnectionId>,
+    user_id: UserId,
+    provider: ProviderKind,
+    provider_account_id: &str,
+) -> Result<(), DbError> {
+    let organization_id = tx.organization_id();
+    sqlx::query(&tenant_sql(LOCK_GRANT_EVENTS))
+        .bind(organization_id.as_uuid())
+        .bind(replaced.map(CalendarConnectionId::as_uuid))
+        .bind(user_id.as_uuid())
+        .bind(provider.as_str())
+        .bind(provider_account_id)
         .execute(tx.conn())
         .await?;
     Ok(())

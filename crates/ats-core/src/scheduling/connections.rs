@@ -377,6 +377,14 @@ async fn store(
         }
         other => (None, other),
     };
+    repo::calendar_connections::lock_grant_events(
+        &mut tx,
+        replaced.as_ref().map(|old| old.id),
+        user_id,
+        request.provider,
+        &grant.provider_account_id,
+    )
+    .await?;
     let id = same_account.unwrap_or_else(CalendarConnectionId::new);
     let refresh_token = keys.encrypt(
         grant.refresh_token.expose().as_bytes(),

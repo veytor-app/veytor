@@ -140,6 +140,15 @@ async fn every_calendar_connection_query_filters_on_the_organization() {
     )
     .await;
     assert!(!marked.unwrap());
+    repo::calendar_connections::lock_grant_events(
+        &mut tx,
+        Some(connection),
+        ours.user,
+        GOOGLE,
+        "account",
+    )
+    .await
+    .unwrap();
     repo::calendar_connections::delete(&mut tx, connection)
         .await
         .unwrap();
