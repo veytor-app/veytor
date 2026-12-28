@@ -83,6 +83,7 @@ export function RolesBoard({
   onCountry,
   onDepartment,
   search: initialSearch = "",
+  historyIndex,
   onSearch,
   workplaceType: givenWorkplaceType,
   onWorkplaceType,
@@ -98,8 +99,10 @@ export function RolesBoard({
   department: string;
   onCountry: (value: string) => void;
   onDepartment: (value: string) => void;
-  /** The search typed on arrival. The box keeps its own text, so typing never waits for the address. */
+  /** The search in the address. The box keeps its own text, so typing never waits for the address. */
   search?: string;
+  /** Position in the browser history. When it moves, as on Back, the box takes the address's text again. */
+  historyIndex?: number;
   onSearch?: (value: string) => void;
   /** Without these two the board keeps the choice itself, as in the builder's preview. */
   workplaceType?: string;
@@ -112,7 +115,9 @@ export function RolesBoard({
   const { t } = useTranslation(undefined, { lng: language });
   const labels = useJobLabels(language);
   const countryName = useCountryName(language);
-  const [search, setSearch] = useState(initialSearch);
+  const [box, setBox] = useState({ historyIndex, text: initialSearch });
+  if (box.historyIndex !== historyIndex) setBox({ historyIndex, text: initialSearch });
+  const search = box.text;
   const [ownWorkplaceType, setOwnWorkplaceType] = useState("");
   const workplaceType = givenWorkplaceType ?? ownWorkplaceType;
   const shown = searchRoles(jobs, search, workplaceType);
@@ -125,7 +130,7 @@ export function RolesBoard({
             type="search"
             value={search}
             onChange={(event) => {
-              setSearch(event.target.value);
+              setBox({ historyIndex, text: event.target.value });
               onSearch?.(event.target.value);
             }}
             className={cn(CONTROL, "bg-transparent")}
@@ -260,7 +265,10 @@ export function SiteRenderer({
   const { archetype, hero_variant: hero } = theme;
   const style = ARCHETYPES[archetype];
   // The default pair is the v1 site, whose hero reads from the start edge and does not move.
-  const centered = hero === "editorial_centered" && archetype !== "editorial_minimal";
+  // A centered archetype also centers its banner, or the button would leave the headline's axis.
+  const centered =
+    (hero === "editorial_centered" && archetype !== "editorial_minimal") ||
+    (hero === "bold_banner" && archetype === "consumer_immersive");
   const moves = archetype !== "editorial_minimal";
   const cta = cn(
     "inline-flex w-fit rounded-[var(--career-control-radius)] bg-[var(--career-primary)] px-4 py-2 font-medium text-[var(--career-on-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--career-primary)]",

@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useLocation } from "@tanstack/react-router";
 
 import { z } from "zod";
 
@@ -98,6 +98,11 @@ function PublicRoles({
   });
   const roles = usePublishedData(query);
   useServerPageTakeover(Boolean(roles));
+  // Both from one source, so the box never pairs a new history position with the previous search.
+  const address = useLocation({
+    select: ({ search: { q }, state }) => ({ q: q ?? "", historyIndex: state.__TSR_index }),
+    structuralSharing: true,
+  });
   return (
     <RolesBoard
       jobs={query.data?.items ?? []}
@@ -109,7 +114,8 @@ function PublicRoles({
       onDepartment={(value) =>
         void navigate({ search: (previous) => ({ ...previous, department: value || undefined }) })
       }
-      search={search.q ?? ""}
+      search={address.q}
+      historyIndex={address.historyIndex}
       onSearch={(value) =>
         void navigate({
           search: (previous) => ({ ...previous, q: value || undefined }),
