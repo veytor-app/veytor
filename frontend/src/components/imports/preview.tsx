@@ -57,11 +57,15 @@ export function ImportPreview({
     <div className="flex flex-col gap-4" data-testid="import-preview">
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         {tiles.map(([key, value]) => (
-          <div key={key} className="bg-card flex flex-col gap-1 rounded-xl border p-4">
+          <div key={key} className="bg-card shadow-card flex flex-col gap-1 rounded-xl border p-5">
             <dt className="text-muted-foreground text-sm">{t(`imports.tiles.${key}`)}</dt>
-            <dd className="font-display text-3xl font-semibold tabular-nums" data-testid={`import-tile-${key}`}>
+            <dd
+              className="font-display text-4xl font-bold tracking-tight tabular-nums"
+              data-testid={`import-tile-${key}`}
+            >
               {count.format(value)}
             </dd>
+            <dd className="text-muted-foreground text-xs">{t(`imports.tileHints.${key}`)}</dd>
           </div>
         ))}
       </dl>

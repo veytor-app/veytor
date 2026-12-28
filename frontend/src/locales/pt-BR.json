@@ -4511,6 +4511,18 @@
       "noticeNone": "Avisos de privacidade sem canal",
       "keyChange": "Avisos de mudança de contato"
     },
+    "tileHints": {
+      "create": "Pessoas que o arquivo adiciona",
+      "merge": "Linhas unidas a um candidato existente",
+      "applications": "Candidaturas incluídas em vagas",
+      "keys": "Contatos e documentos incluídos",
+      "skip": "Linhas ignoradas, nada a corrigir",
+      "error": "Linhas a corrigir no arquivo",
+      "noticeEmail": "Candidatos avisados por e-mail",
+      "noticePhone": "Candidatos avisados por telefone",
+      "noticeNone": "Sem e-mail ou telefone para avisar",
+      "keyChange": "Linhas unidas que incluem e-mail ou telefone"
+    },
     "preview": {
       "filter": "Linhas por ação",
       "tabs": {
