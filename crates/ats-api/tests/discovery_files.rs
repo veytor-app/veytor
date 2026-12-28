@@ -104,7 +104,9 @@ const MARKDOWN: &str = "text/markdown; charset=utf-8";
 async fn robots_txt_names_the_sitemap() {
     let app = AuthApp::new().await;
     let robots = text(&app, "/robots.txt", "text/plain; charset=utf-8").await;
-    assert!(robots.contains("Disallow: /careers/*/apply\n"));
+    for rule in ["/careers/*/jobs/*/apply", "/careers/*/*/talent-pool"] {
+        assert!(robots.contains(&format!("Disallow: {rule}\n")), "{robots}");
+    }
     assert!(robots.contains(&format!("Sitemap: {ORIGIN}/sitemap.xml\n")));
 }
 
@@ -334,6 +336,20 @@ async fn the_llms_file_describes_the_units_that_have_something_public() {
     acme.open(&app, "Engineer").await;
     quiet.open(&app, "Closed later").await;
 
+    // A unit of the same organization with only a draft job.
+    let unit = json!({ "name": "Drafts", "country_code": "US" });
+    let unit = acme
+        .call(&app, "POST", "/v1/business-units", Some(unit))
+        .await;
+    let drafts = Org {
+        unit: BusinessUnitId::from_uuid(unit["id"].as_str().unwrap().parse().unwrap()),
+        owner: acme.owner.clone(),
+    };
+    let body = json!({ "company_summary": "Not open yet." });
+    let uri = format!("/v1/business-units/{}", drafts.unit);
+    drafts.call(&app, "PATCH", &uri, Some(body)).await;
+    drafts.draft(&app, "Draft job").await;
+
     let llms = text(&app, "/careers/acme/llms.txt", MARKDOWN).await;
     for line in [
         "## Companies",
@@ -342,5 +358,7 @@ async fn the_llms_file_describes_the_units_that_have_something_public() {
     ] {
         assert!(llms.contains(line), "{line}: {llms}");
     }
-    assert!(!llms.contains("Nobody reads this."), "{llms}");
+    for hidden in ["Nobody reads this.", "Not open yet."] {
+        assert!(!llms.contains(hidden), "{hidden}: {llms}");
+    }
 }
