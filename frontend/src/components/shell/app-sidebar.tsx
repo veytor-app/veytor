@@ -129,7 +129,7 @@ export function AppSidebar() {
         {more ? <ChevronDown size={18} strokeWidth={1.75} data-testid="sidebar-more" /> : null}
       </div>
       {showSettings ? (
-        <SidebarFooter className="pt-5 pr-0 pb-16 pl-5 max-md:pr-5 max-md:pb-6 [@media(min-width:768px)_and_(max-height:879px)]:pt-2 [@media(min-width:768px)_and_(max-height:879px)]:pb-4">
+        <SidebarFooter className="pt-5 pr-0 pb-16 pl-5 max-md:pr-5 max-md:pb-6 [@media(min-width:768px)_and_(400px<=height<=879px)]:pt-2 [@media(min-width:768px)_and_(400px<=height<=879px)]:pb-4 [@media(min-width:768px)_and_(height<400px)]:pt-2 [@media(min-width:768px)_and_(height<400px)]:pb-2">
           <SidebarMenu>
             <NavLink item={SETTINGS_NAV} />
           </SidebarMenu>

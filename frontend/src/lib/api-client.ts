@@ -56,6 +56,19 @@ type PipelineConflict = Pick<
 
 type AddPlan = components["schemas"]["AddPlan"];
 
+/** One entry of the `interviewers` member of a `calendar-not-connected` problem. */
+export type IneligibleInterviewer = { user: { id: string; display_name: string }; eligibility: string };
+
+function ineligibleInterviewers(value: unknown): IneligibleInterviewer[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.flatMap((entry) => {
+    const { user, eligibility } = (entry ?? {}) as { user?: Record<string, unknown>; eligibility?: unknown };
+    return typeof user?.id === "string" && typeof user.display_name === "string" && typeof eligibility === "string"
+      ? [{ user: { id: user.id, display_name: user.display_name }, eligibility }]
+      : [];
+  });
+}
+
 export class ApiError extends Error implements ProblemDetails {
   override readonly name = "ApiError";
   readonly type: string;
@@ -76,9 +89,18 @@ export class ApiError extends Error implements ProblemDetails {
   /** The current plan of a `409 add-plan-changed`, to confirm again. */
   readonly addPlan?: AddPlan;
 
+  /** Why nobody can be booked, on a `calendar-not-connected` refusal. */
+  readonly interviewers?: IneligibleInterviewer[];
+
   constructor(
     problem: ProblemDetails,
-    options?: { cause?: unknown; retryAfterSeconds?: number; pipelineConflict?: PipelineConflict; addPlan?: AddPlan },
+    options?: {
+      cause?: unknown;
+      retryAfterSeconds?: number;
+      pipelineConflict?: PipelineConflict;
+      addPlan?: AddPlan;
+      interviewers?: IneligibleInterviewer[] | undefined;
+    },
   ) {
     // The message carries the status and title only, never a body or a URL with query data.
     super(problem.status > 0 ? `${problem.status} ${problem.title}` : problem.title, options);
@@ -105,6 +127,7 @@ export class ApiError extends Error implements ProblemDetails {
     }
     if (options?.pipelineConflict) this.pipelineConflict = options.pipelineConflict;
     if (options?.addPlan) this.addPlan = options.addPlan;
+    if (options?.interviewers) this.interviewers = options.interviewers;
     if (options?.retryAfterSeconds !== undefined) {
       this.retryAfterSeconds = options.retryAfterSeconds;
     }
@@ -357,6 +380,7 @@ async function toApiError(response: Response): Promise<ApiError> {
   const pipelineConflict = readPipelineConflict(response.status, problem);
   const conflicts = candidateConflicts(problem.conflicts);
   const addPlan = readAddPlan(response.status, problem);
+  const interviewers = ineligibleInterviewers(problem.interviewers);
   return new ApiError(
     {
       type: optionalString(problem.type) || HTTP_ERROR_TYPE,
@@ -370,7 +394,7 @@ async function toApiError(response: Response): Promise<ApiError> {
       ...(conflicts === undefined ? {} : { conflicts }),
       ...(code === undefined ? {} : { code }),
     },
-    { ...options, ...(pipelineConflict ? { pipelineConflict } : {}), ...(addPlan ? { addPlan } : {}) },
+    { ...options, interviewers, ...(pipelineConflict ? { pipelineConflict } : {}), ...(addPlan ? { addPlan } : {}) },
   );
 }
 
