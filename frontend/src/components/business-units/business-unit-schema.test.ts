@@ -13,7 +13,18 @@ describe("businessUnitSchema", () => {
       currency_code: "BRL",
       distance_unit: "km",
       is_external_client: false,
+      industry_vertical: "",
+      company_summary: "",
+      website_url: "",
     });
+  });
+
+  it("limits the summary to 1,000 characters and takes only an https website", () => {
+    expect(businessUnitSchema.safeParse({ ...VALID, company_summary: "😀".repeat(1000) }).success).toBe(true);
+    expect(businessUnitSchema.safeParse({ ...VALID, company_summary: "x".repeat(1001) }).success).toBe(false);
+    expect(businessUnitSchema.safeParse({ ...VALID, website_url: " https://example.com " }).success).toBe(true);
+    expect(businessUnitSchema.safeParse({ ...VALID, website_url: "http://example.com" }).success).toBe(false);
+    expect(businessUnitSchema.safeParse({ ...VALID, website_url: `https://${"a".repeat(505)}` }).success).toBe(false);
   });
 
   it("answers with translation keys", () => {
@@ -55,6 +66,9 @@ describe("businessUnitSchema", () => {
       currency_code: "USD",
       distance_unit: "mi",
       is_external_client: true,
+      industry_vertical: "",
+      company_summary: "",
+      website_url: "",
     });
   });
 });
