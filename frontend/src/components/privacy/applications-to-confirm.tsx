@@ -22,9 +22,9 @@ import { PORTAL_ME_QUERY_KEY } from "@/lib/portal";
 import { MONO_CLASSES, useFormatDateTime } from "./portal-format";
 import { PortalRow } from "./portal-section";
 
-type Result = { id: string; jobTitle: string } & (
+type Result = { id: string; title: string } & (
   | { confirmation: ApplicationConfirmation }
-  | { failure: "jobClosed" | "cap" | "gone" }
+  | { failure: "jobClosed" | "cap" | "gone" | "noticeChanged" | "talentPoolCap" }
 );
 
 /**
@@ -81,7 +81,7 @@ export function ApplicationsToConfirm({
           data-testid="to-confirm-result"
         >
           <p className="text-muted-foreground text-sm" {...USER_CONTENT}>
-            {result.jobTitle}
+            {result.title}
           </p>
           {"confirmation" in result ? (
             <ConfirmationOutcome
@@ -133,19 +133,26 @@ function Submission({
   const { t } = useTranslation();
   const formatDateTime = useFormatDateTime();
   const { id, job, document } = submission;
+  // A submission without a job is a request to join the talent pool.
+  const title = job?.title ?? t("jobs.fastApply.toConfirm.talentPool");
   // A confirmation whose answer was lost stays unknown, whatever a later offline attempt does.
   const [write] = useState(() => onlineWrites(isCandidateWriteOutcomeUnknown));
   const confirm = useMutation({
     gcTime: 0,
     mutationFn: () => write(() => confirmSubmission(id)),
-    onSuccess: (confirmation) => onSettled({ id, jobTitle: job.title, confirmation }),
+    onSuccess: (confirmation) => onSettled({ id, title, confirmation }),
     onError: (error) => {
       if (isNotSent(error)) return;
       // A 404: the submission waited more than 48 hours and is gone.
       const failure = isApiError(error) && error.status === 404 ? "gone" : confirmationFailure(error);
+      // A talent pool request is deleted when its consent notice changed, and has its own cap.
+      if (!job && isApiError(error) && error.type === "urn:talvoro:problem:notice-changed") {
+        onSettled({ id, title, failure: "noticeChanged" });
+        return;
+      }
       // A closed job deleted the submission; a full application never takes it.
       const final = failure === "jobClosed" || failure === "cap" || failure === "gone";
-      onSettled(final ? { id, jobTitle: job.title, failure } : undefined);
+      onSettled(final ? { id, title, failure: failure === "cap" && !job ? "talentPoolCap" : failure } : undefined);
     },
   });
 
@@ -161,7 +168,7 @@ function Submission({
           </p>
         ) : null}
         <h3 className="font-display text-base font-semibold tracking-tight break-words" {...USER_CONTENT}>
-          {job.title}
+          {title}
         </h3>
       </div>
       <dl>
@@ -225,7 +232,9 @@ function Submission({
         data-testid={`submission-confirm-${id}`}
         onClick={() => confirm.mutate()}
       >
-        {confirm.isPending ? t("jobs.fastApply.toConfirm.confirming") : t("jobs.fastApply.toConfirm.confirm")}
+        {confirm.isPending
+          ? t("jobs.fastApply.toConfirm.confirming")
+          : t(job ? "jobs.fastApply.toConfirm.confirm" : "jobs.fastApply.toConfirm.confirmTalentPool")}
       </Button>
     </li>
   );

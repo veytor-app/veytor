@@ -314,7 +314,9 @@ pub struct UnconfirmedSubmission {
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
     pub reference: String,
-    pub job: UnconfirmedSubmissionJob,
+    /// Null for a talent pool submission.
+    #[schema(required = true)]
+    pub job: Option<UnconfirmedSubmissionJob>,
     #[schema(format = DateTime)]
     pub created_at: String,
     pub document: UnconfirmedSubmissionDocument,

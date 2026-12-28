@@ -1,0 +1,12 @@
+Confirme sua entrada no banco de talentos de {unit_name}
+---
+Olá,
+
+Recebemos um pedido para entrar no banco de talentos de {unit_name}. A referência é {reference}.
+
+{purposes}
+
+Abra este link para ver o pedido e confirmá-lo:
+{link}
+
+Nada é enviado e nenhum consentimento é registrado até você confirmar. Este link funciona uma única vez e expira em {expires} (UTC). Se você não enviou este pedido, ignore este e-mail.

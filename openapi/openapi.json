@@ -7391,7 +7391,11 @@
             "type": "string"
           },
           "job_title": {
-            "type": "string"
+            "description": "Null for a talent pool submission.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "privacy_notice": {
             "$ref": "#/components/schemas/ExportNoticeIdentity"
@@ -20056,7 +20060,15 @@
             "type": "string"
           },
           "job": {
-            "$ref": "#/components/schemas/UnconfirmedSubmissionJob"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UnconfirmedSubmissionJob",
+                "description": "Null for a talent pool submission."
+              }
+            ]
           },
           "knockout_answers": {
             "items": {
@@ -42606,7 +42618,7 @@
                 }
               }
             },
-            "description": "submission-cap or job-state-conflict. The submission is deleted."
+            "description": "submission-cap, job-state-conflict or notice-changed. The submission is deleted."
           },
           "500": {
             "content": {

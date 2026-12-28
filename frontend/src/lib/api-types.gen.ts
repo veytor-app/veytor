@@ -6990,7 +6990,8 @@ export interface components {
             confirmed_via: string;
             /** Format: date-time */
             created_at: string;
-            job_title: string;
+            /** @description Null for a talent pool submission. */
+            job_title: string | null;
             privacy_notice: components["schemas"]["ExportNoticeIdentity"];
             /** @description Purposes the person ticked on the form and the confirmation granted. */
             purposes: string[];
@@ -11011,7 +11012,7 @@ export interface components {
             document: components["schemas"]["UnconfirmedSubmissionDocument"];
             /** Format: uuid */
             id: string;
-            job: components["schemas"]["UnconfirmedSubmissionJob"];
+            job: null | components["schemas"]["UnconfirmedSubmissionJob"];
             knockout_answers: components["schemas"]["SubmittedKnockoutAnswer"][];
             pending_purposes: components["schemas"]["ApplicationConsentPurpose"][];
             reference: string;
@@ -27049,7 +27050,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description submission-cap or job-state-conflict. The submission is deleted. */
+            /** @description submission-cap, job-state-conflict or notice-changed. The submission is deleted. */
             409: {
                 headers: {
                     [name: string]: unknown;
