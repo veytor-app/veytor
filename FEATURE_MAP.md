@@ -141,7 +141,7 @@
 | ATS-023 S2 | Import commit: confirmation text with its audit row, one transaction per row through the staff write functions, restart safe, stop, no stage automations or consents, ordinary privacy notices, deletion of the file and rows; an import adds to Veytor what a staff user typing the rows would add | `cargo test -p ats-core -p ats-api -p ats-workers` (differential proptest against individual REST API submissions; re-import of the same CSV creates and merges nothing; restart, stop and race tests) | Active |
 | ATS-023 S3 | Import pages: upload, column mapping with suggestions, value mapping to jobs and stages, dry-run preview with counts, line-level errors and the error CSV | `frontend/e2e/import-preview.spec.ts` | Planned |
 | ATS-023 S4 | Import pages: confirmation, progress and stop, result, history, and the re-import of the same file | `frontend/e2e/import-commit.spec.ts` | Planned |
-| ATS-024 S1 | Career Builder v2 contract: unit vertical, summary and website, `valid_through`, and the version 2 block document | `cargo test -p ats-core -p ats-api` | Planned |
+| ATS-024 S1 | Career Builder v2 contract: unit vertical, summary and website, `valid_through`, and the version 2 block document | `cargo test -p ats-core -p ats-api` | Active |
 | ATS-024 S2 | Complete `JobPosting` JSON-LD and XML feed fields | `cargo test -p ats-core -p ats-api` | Planned |
 | ATS-024 S3 | Inspiration catalogue by vertical and vertical-aware generation | `cargo test -p ats-core -p ats-api` | Planned |
 | ATS-024 S4 | Server-rendered career and job pages with real `404` and `410` answers | `frontend/e2e/career-server-pages.spec.ts`; `cargo test -p ats-api` | Planned |
