@@ -2160,7 +2160,7 @@
       },
       "deactivateDialog": {
         "title": "Deactivate {{name}}?",
-        "description": "They are signed out at once and can no longer sign in. You can reactivate them later.",
+        "description": "They are signed out at once and can no longer sign in. If they connected a calendar, it is disconnected. You can reactivate them later, but they must connect their calendar again.",
         "confirm": "Deactivate"
       },
       "reactivateDialog": {
