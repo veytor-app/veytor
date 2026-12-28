@@ -8,15 +8,20 @@ import { AuthLink } from "./auth-link";
  * One message for every cause (unknown, expired, used, revoked, replaced), as the API gives one
  * answer for all of them, with the way forward: sign in, or ask for a new reset link.
  *
+ * `missing`: the page has no token, as after a reload (`link-token.ts`). The link itself may well
+ * work, so the card says to open it again.
+ *
  * `unconfirmed`: this page sent the link before and lost the answer, so that attempt may be what
  * used the link. The card says so, and offers sign-in first.
  */
 export function InvalidLinkCard({
   kind,
   unconfirmed = false,
+  missing = false,
 }: {
   kind: "invitation" | "reset";
   unconfirmed?: boolean;
+  missing?: boolean;
 }) {
   const { t } = useTranslation();
   const linkCopy =
@@ -33,10 +38,14 @@ export function InvalidLinkCard({
           title: t("auth.resetPassword.unconfirmedTitle"),
           description: t("auth.resetPassword.unconfirmedDescription"),
         };
-  const copy = unconfirmed ? unconfirmedCopy : linkCopy;
+  const missingCopy = {
+    title: t(kind === "invitation" ? "auth.missingLink.invitationTitle" : "auth.missingLink.resetTitle"),
+    description: t("auth.missingLink.description"),
+  };
+  const copy = unconfirmed ? unconfirmedCopy : missing ? missingCopy : linkCopy;
   const message = unconfirmed
     ? t(kind === "invitation" ? "auth.acceptInvitation.unconfirmed" : "auth.resetPassword.unconfirmed")
-    : t("auth.invalidLink.message");
+    : t(missing ? "auth.missingLink.message" : "auth.invalidLink.message");
 
   return (
     <AuthCard
@@ -52,7 +61,7 @@ export function InvalidLinkCard({
       }
     >
       <div role="alert" aria-live="assertive">
-        <AuthNotice testId="invalid-link" tone="error">
+        <AuthNotice testId="invalid-link" {...(missing ? {} : { tone: "error" as const })}>
           <p>{message}</p>
         </AuthNotice>
       </div>

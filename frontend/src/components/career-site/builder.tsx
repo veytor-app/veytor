@@ -5,6 +5,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Monitor, Smartphone } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import {
+  LeaveDialog,
+  type UnitSwitch,
+  type UnsavedInUnit,
+  useLeaveGuard,
+  useReportUnsaved,
+} from "@/components/shell/leave-guard";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -45,7 +52,14 @@ type ActionInput =
 
 type Action = ActionInput & { epoch: number };
 
-export function CareerSiteBuilder({ unitId }: { unitId: string }) {
+type BuilderProps = {
+  unitId: string;
+  onUnsavedChange: (unsaved: UnsavedInUnit | null) => void;
+  /** Set while the edits of this unit hold back a switch to another one. */
+  unitSwitch: UnitSwitch | null;
+};
+
+export function CareerSiteBuilder({ unitId, onUnsavedChange, unitSwitch }: BuilderProps) {
   const { t } = useTranslation();
   const me = useMe();
   const settings = useQuery(careerSettings(unitId));
@@ -71,6 +85,8 @@ export function CareerSiteBuilder({ unitId }: { unitId: string }) {
   return (
     <Builder
       unitId={unitId}
+      onUnsavedChange={onUnsavedChange}
+      unitSwitch={unitSwitch}
       name={unit.data.branding_config.display_name ?? me?.organization.name ?? unit.data.name}
       organizationSlug={me?.organization.slug ?? ""}
       settings={settings.data}
@@ -83,8 +99,9 @@ function Builder({
   name,
   organizationSlug,
   settings,
-}: {
-  unitId: string;
+  onUnsavedChange,
+  unitSwitch,
+}: BuilderProps & {
   name: string;
   organizationSlug: string;
   settings: CareerSettings;
@@ -101,6 +118,14 @@ function Builder({
   // The revision that unsaved edits started from. It outlives a newer revision made elsewhere.
   const [editedRevision, setEditedRevision] = useState<CareerRevision | null>(null);
   const unsaved = editedRevision !== null;
+  // Leaving would drop them.
+  const { blocker: leaving, openedBy } = useLeaveGuard(unsaved);
+  useReportUnsaved(unsaved, unitId, openedBy, onUnsavedChange);
+  // Both questions share one dialog: leaving the page, and switching the business unit.
+  const stay = () => {
+    leaving.reset?.();
+    unitSwitch?.stay();
+  };
   const revision = useQuery({
     ...careerRevision(unitId, settings.latest_revision_id ?? ""),
     enabled: !!settings.latest_revision_id,
@@ -411,6 +436,16 @@ function Builder({
           </ul>
         )}
       </section>
+      <LeaveDialog
+        open={leaving.status === "blocked" || !!unitSwitch}
+        onStay={stay}
+        onLeave={() => (leaving.status === "blocked" ? leaving.proceed?.() : unitSwitch?.leave())}
+        title={t("jobs.careerSite.leave.title")}
+        description={t("jobs.careerSite.leave.description")}
+        stayLabel={t("jobs.careerSite.leave.stay")}
+        leaveLabel={t("jobs.careerSite.leave.confirm")}
+        testId="career-leave"
+      />
       <Dialog
         open={!!target}
         onOpenChange={(open) => {

@@ -5,7 +5,7 @@ import type { LucideIcon } from "lucide-react";
 type EmptyStateProps = {
   icon: LucideIcon;
   title: string;
-  description: string;
+  description: ReactNode;
   /** Where to go next, below the description. */
   action?: ReactNode;
 };

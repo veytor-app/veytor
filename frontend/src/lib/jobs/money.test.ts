@@ -26,12 +26,17 @@ describe("parseAmount", () => {
 
   it("counts the decimals as typed, so a thousands separator is never read as a decimal one", () => {
     // Eight thousand written with a thousands separator, as pt-BR (`8.000`) or en-US (`8,000`) writes it.
-    for (const input of ["8.000", "8,000", "8.100", "7.500", "12.000", "8000.000"]) {
+    // The message for `format` asks to type the amount without thousands separators.
+    for (const input of ["1,000", "8.000", "8,000", "8.100", "7.500", "12.000"]) {
+      expect(parseAmount(input, 2)).toEqual({ ok: false, error: "format" });
+    }
+    for (const input of ["8000.000", "0.125"]) {
       expect(parseAmount(input, 2)).toEqual({ ok: false, error: "too_many_decimals" });
     }
     // With exponent 0, every typed decimal is one too many, zero or not; a bare separator has none.
-    for (const input of ["1.0", "8.000", "8,000"]) {
-      expect(parseAmount(input, 0)).toEqual({ ok: false, error: "too_many_decimals" });
+    expect(parseAmount("1.0", 0)).toEqual({ ok: false, error: "too_many_decimals" });
+    for (const input of ["8.000", "8,000"]) {
+      expect(parseAmount(input, 0)).toEqual({ ok: false, error: "format" });
     }
     expect(parseAmount("8.", 0)).toEqual({ ok: true, minorUnits: 8n });
     // Exponent 3: three decimals are the currency's own; four are one too many.

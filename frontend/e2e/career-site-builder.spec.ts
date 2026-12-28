@@ -87,6 +87,63 @@ test("a generated career site becomes public only when published, and can be rol
     await page.getByTestId("career-publish").click();
     await page.getByTestId("career-confirm-publish").click();
     await expect(page.getByTestId("career-publish")).toBeDisabled();
+    await test.step("leaving asks first, and only while manual edits are unsaved", async () => {
+      // The browser asks on a reload or a close exactly when the page cancels this event.
+      const asksOnClose = () =>
+        page.evaluate(() => {
+          const event = new Event("beforeunload", { cancelable: true });
+          window.dispatchEvent(event);
+          return event.defaultPrevented;
+        });
+      const dialog = page.getByTestId("career-leave");
+      const color = page.getByTestId("career-brand-color");
+      const edit = async () => {
+        await page.getByTestId("career-edit-document").click();
+        await color.fill("#123456");
+      };
+      const leave = () => page.getByTestId("nav-jobs").click();
+      // After the save above there is nothing to lose.
+      expect(await asksOnClose()).toBe(false);
+      await edit();
+      expect(await asksOnClose()).toBe(true);
+      await leave();
+      await expect(dialog).toContainText(app.t("jobs.careerSite.leave.description"));
+      await page.screenshot({ path: testInfo.outputPath("leave-unsaved.png") });
+      await page.getByTestId("career-leave-stay").click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page).toHaveURL("/settings/career-site");
+      await expect(color).toHaveValue("#123456");
+      await page.getByTestId("career-discard").click();
+      expect(await asksOnClose()).toBe(false);
+      await leave();
+      await expect(page).toHaveURL("/jobs");
+      await app.open("/settings/career-site");
+      await edit();
+      await leave();
+      await page.getByTestId("career-leave-confirm").click();
+      await expect(page).toHaveURL("/jobs");
+      // Another unit keeps the path, so the switch asks on its own.
+      const otherId = await owner.createUnit(`Design ${randomUUID().slice(0, 8)}`, { countryCode: "US" });
+      await app.open("/settings/career-site");
+      const switchUnit = async () => {
+        await page.getByTestId("business-unit-switcher-trigger").click();
+        await page.getByTestId(`business-unit-option-${otherId}`).click();
+      };
+      await edit();
+      await switchUnit();
+      await expect(dialog).toContainText(app.t("jobs.careerSite.leave.description"));
+      await page.getByTestId("career-leave-stay").click();
+      await expect(dialog).toHaveCount(0);
+      await expect(color).toHaveValue("#123456");
+      await switchUnit();
+      await page.getByTestId("career-leave-confirm").click();
+      await expect(dialog).toHaveCount(0);
+      await expect(color).toHaveCount(0);
+      expect(await asksOnClose()).toBe(false);
+      await page.getByTestId("business-unit-switcher-trigger").click();
+      await page.getByTestId(`business-unit-option-${unitId}`).click();
+      await expect(page.getByTestId("career-public-link")).toBeVisible();
+    });
     await visitor.addInitScript(
       ({ locale, theme }) => {
         localStorage.setItem("veytor.locale", locale);
@@ -117,6 +174,17 @@ test("a generated career site becomes public only when published, and can be rol
     await publicPage.reload();
     await expect(publicBlocks.last()).toHaveAttribute("data-testid", "career-block-open_roles_board");
     expect(errors).toEqual([]);
+    await test.step("an archived unit lets go of its unsaved edits", async () => {
+      await page.getByTestId("career-edit-document").click();
+      await page.getByTestId("career-brand-color").fill("#123456");
+      await owner.archiveUnit(unitId);
+      // The session is read again when the tab comes back into view.
+      await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+      await expect(page.getByTestId("career-brand-color")).toHaveCount(0);
+      await expect(page.getByTestId("career-leave")).toHaveCount(0);
+      await page.getByTestId("nav-jobs").click();
+      await expect(page).toHaveURL("/jobs");
+    });
   } finally {
     await visitor.close();
     await owner.dispose();

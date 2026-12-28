@@ -184,7 +184,7 @@ fn each_date_format_reads_its_own_order() {
 }
 
 #[test]
-fn a_record_with_a_wrong_cell_count_or_an_array_is_refused() {
+fn a_record_with_an_array_is_refused() {
     let setup = Setup::new();
     let mut cells = vec![Cell::Empty; COLUMNS.len()];
     cells[0] = Cell::Text("Ana".into());
@@ -193,13 +193,28 @@ fn a_record_with_a_wrong_cell_count_or_an_array_is_refused() {
     let input = RowInput {
         line: 2,
         cells: &cells,
+        cell_count_mismatch: false,
+    };
+    let row = validate_row(input, &setup.rules());
+    assert_eq!(codes(&row.errors), ["value.array_not_supported"]);
+}
+
+#[test]
+fn a_record_with_a_wrong_cell_count_is_not_read() {
+    let setup = Setup::new();
+    // The cells are shifted, so any of them can hold the value of another column.
+    let mut cells = vec![Cell::Text("529.982.247-25".into()); COLUMNS.len()];
+    cells[2] = Cell::Array;
+    let input = RowInput {
+        line: 2,
+        cells: &cells,
         cell_count_mismatch: true,
     };
     let row = validate_row(input, &setup.rules());
-    assert_eq!(
-        codes(&row.errors),
-        ["row.cell_count", "value.array_not_supported"]
-    );
+    assert_eq!(codes(&row.errors), ["row.cell_count"]);
+    assert_eq!(row.values, RowValues::default());
+    assert!(row.destination_errors.is_empty());
+    assert!(!row.locale_given);
 }
 
 fn destination(setup: &Setup, job: &str, stage: &str) -> CheckedRow {

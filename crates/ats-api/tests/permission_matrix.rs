@@ -1243,6 +1243,54 @@ fn requirement(
             "/v1/business-units/{u}/candidates/{c}/resume-parses",
             Some(json!({"document_id": "00000000-0000-0000-0000-000000000000"})),
         ),
+        ("post", "/v1/business-units/{business_unit_id}/imports") => (
+            Unit(UnitPermission::ImportsManage),
+            "POST",
+            "/v1/business-units/{u}/imports",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/imports") => (
+            Unit(UnitPermission::ImportsManage),
+            "GET",
+            "/v1/business-units/{u}/imports",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/imports/{import_id}") => (
+            Unit(UnitPermission::ImportsManage),
+            "GET",
+            "/v1/business-units/{u}/imports/00000000-0000-0000-0000-000000000000",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/imports/{import_id}/values") => (
+            Unit(UnitPermission::ImportsManage),
+            "GET",
+            "/v1/business-units/{u}/imports/00000000-0000-0000-0000-000000000000/values?column=0",
+            None,
+        ),
+        ("put", "/v1/business-units/{business_unit_id}/imports/{import_id}/mapping") => (
+            Unit(UnitPermission::ImportsManage),
+            "PUT",
+            "/v1/business-units/{u}/imports/00000000-0000-0000-0000-000000000000/mapping",
+            Some(json!({ "expected_mapping_revision": 0, "mapping": { "fields": {} } })),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/imports/{import_id}/cancel") => (
+            Unit(UnitPermission::ImportsManage),
+            "POST",
+            "/v1/business-units/{u}/imports/00000000-0000-0000-0000-000000000000/cancel",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/imports/{import_id}/rows") => (
+            Unit(UnitPermission::ImportsManage),
+            "GET",
+            "/v1/business-units/{u}/imports/00000000-0000-0000-0000-000000000000/rows",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/imports/{import_id}/errors.csv") => (
+            Unit(UnitPermission::ImportsManage),
+            "GET",
+            "/v1/business-units/{u}/imports/00000000-0000-0000-0000-000000000000/errors.csv",
+            None,
+        ),
         ("post", "/v1/business-units/{business_unit_id}/inbound-email") => (
             Unit(UnitPermission::CandidatesManage),
             "POST",
@@ -2167,6 +2215,23 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                                 "PUT",
                                 "/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document",
                             ) => 422,
+                            // The matrix sends no file, and names no stored import.
+                            ("POST", "/v1/business-units/{business_unit_id}/imports") => 415,
+                            (
+                                "GET",
+                                "/v1/business-units/{business_unit_id}/imports/{import_id}"
+                                | "/v1/business-units/{business_unit_id}/imports/{import_id}/values"
+                                | "/v1/business-units/{business_unit_id}/imports/{import_id}/rows"
+                                | "/v1/business-units/{business_unit_id}/imports/{import_id}/errors.csv",
+                            )
+                            | (
+                                "PUT",
+                                "/v1/business-units/{business_unit_id}/imports/{import_id}/mapping",
+                            )
+                            | (
+                                "POST",
+                                "/v1/business-units/{business_unit_id}/imports/{import_id}/cancel",
+                            ) => 404,
                             // The matrix sends no message.
                             ("POST", "/v1/business-units/{business_unit_id}/inbound-email") => 422,
                             (

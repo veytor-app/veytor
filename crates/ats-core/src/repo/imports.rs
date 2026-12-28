@@ -17,7 +17,9 @@ use sqlx::types::Json;
 use uuid::Uuid;
 
 use crate::db::DbError;
-use crate::ids::{ApplicationId, BusinessUnitId, CandidateId, ImportBatchId, ImportRowId, UserId};
+use crate::ids::{
+    ApplicationId, BusinessUnitId, CandidateId, ImportBatchId, ImportRowId, JobId, UserId,
+};
 use crate::imports::Target;
 use crate::imports::model::{
     Batch, BatchColumn, BatchStatus, CommitSummary, CommittedAction, KeyName, Mapping,
@@ -25,7 +27,7 @@ use crate::imports::model::{
 };
 use crate::imports::reader::{Delimiter, Encoding, Format};
 use crate::repo::{from_micros, micros, tenant_sql};
-use crate::tenancy::TenantTx;
+use crate::tenancy::{SystemTx, TenantTx};
 
 /// Rows written by one statement.
 const ROWS_PER_STATEMENT: usize = 1_000;
@@ -192,6 +194,66 @@ pub async fn get(
     id: ImportBatchId,
 ) -> Result<Option<Batch>, DbError> {
     one(tx, batch_select!("AND id = $3"), unit, id).await
+}
+
+/// The business unit of a batch of the transaction's organization, for a job whose payload
+/// names only the batch.
+pub async fn unit_of(
+    tx: &mut TenantTx,
+    id: ImportBatchId,
+) -> Result<Option<BusinessUnitId>, DbError> {
+    const UNIT: &str = "SELECT business_unit_id FROM import_batches
+WHERE /*tenant*/organization_id = $1 AND id = $2";
+    let organization = tx.organization_id().as_uuid();
+    let unit: Option<Uuid> = sqlx::query_scalar(&tenant_sql(UNIT))
+        .bind(organization)
+        .bind(id.as_uuid())
+        .fetch_optional(tx.conn())
+        .await?;
+    Ok(unit.map(BusinessUnitId::from_uuid))
+}
+
+/// Makes a second upload of the unit wait, so that two of them count the open batches one after
+/// the other. Held until the transaction ends.
+pub async fn lock_uploads(tx: &mut TenantTx, unit: BusinessUnitId) -> Result<(), DbError> {
+    const LOCK: &str =
+        "SELECT pg_advisory_xact_lock(hashtextextended('import_upload:' || $1::text, 0))";
+    sqlx::query(LOCK)
+        .bind(unit.as_uuid())
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+/// A batch the sweep has to end.
+#[derive(Debug, Clone, Copy, sqlx::FromRow)]
+pub(crate) struct Due {
+    pub organization_id: Uuid,
+    pub id: Uuid,
+}
+
+/// The batches of every organization that are past `expires_at`, and those that wait for a job
+/// which no longer exists and have not changed since `stale` (ADR 0024 A1).
+pub(crate) async fn due(
+    tx: &mut SystemTx,
+    now: Timestamp,
+    stale: Timestamp,
+) -> Result<Vec<Due>, DbError> {
+    const DUE: &str = "SELECT b.organization_id, b.id FROM import_batches b
+WHERE b.status IN ('inspecting', 'needs_mapping', 'validating', 'previewed', 'committing')
+    AND (b.expires_at <= to_timestamp($1::float8 / 1000000)
+        OR (b.status IN ('inspecting', 'validating', 'committing')
+            AND b.updated_at <= to_timestamp($2::float8 / 1000000)
+            AND NOT EXISTS (SELECT 1 FROM underway.task t
+                WHERE t.task_queue_name IN ('imports.inspect', 'imports.dry_run', 'imports.commit')
+                    AND t.state IN ('pending', 'in_progress')
+                    AND t.input -> 'step_input' ->> 'batch_id' = b.id::text)))
+ORDER BY b.id";
+    Ok(sqlx::query_as(DUE)
+        .bind(micros(now))
+        .bind(micros(stale))
+        .fetch_all(tx.conn())
+        .await?)
 }
 
 /// [`get`] under the batch lock, which a transaction takes after any candidate lock.
@@ -650,6 +712,7 @@ struct RowRecord {
     committed_warnings: Json<Vec<RowWarning>>,
     candidate_id: Option<Uuid>,
     application_id: Option<Uuid>,
+    job_id: Option<Uuid>,
 }
 
 impl TryFrom<RowRecord> for Row {
@@ -683,6 +746,7 @@ impl TryFrom<RowRecord> for Row {
             committed_warnings: r.committed_warnings.0,
             candidate_id: r.candidate_id.map(CandidateId::from_uuid),
             application_id: r.application_id.map(ApplicationId::from_uuid),
+            job_id: r.job_id.map(JobId::from_uuid),
         })
     }
 }
@@ -708,7 +772,10 @@ pub async fn rows(
 ) -> Result<Vec<Row>, DbError> {
     const ROWS: &str = "SELECT id, line, \"values\", preview_action, preview_errors,
     preview_warnings, matched_on, skip_reason, target_candidate_id, target_line,
-    committed_action, committed_errors, committed_warnings, candidate_id, application_id
+    committed_action, committed_errors, committed_warnings, candidate_id, application_id,
+    (SELECT a.job_id FROM applications a
+        WHERE a.organization_id = $1 AND a.business_unit_id = $2
+            AND a.id = import_rows.application_id) AS job_id
 FROM import_rows
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND batch_id = $3 AND line > $4
     AND ($5::text IS NULL OR preview_action = $5)
