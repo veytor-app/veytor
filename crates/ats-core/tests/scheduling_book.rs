@@ -30,15 +30,15 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 /// The reading of the seam's clock, unless a test moves it.
-const NOW: &str = "2027-03-01T08:00:00Z";
+const NOW: &str = "2094-03-01T08:00:00Z";
 
 fn at(text: &str) -> Timestamp {
     text.parse().unwrap()
 }
 
-/// An instant of 2027-03-02, the day the tests book.
+/// An instant of 2094-03-02, the day the tests book.
 fn day(time: &str) -> Timestamp {
-    at(&format!("2027-03-02T{time}:00Z"))
+    at(&format!("2094-03-02T{time}:00Z"))
 }
 
 struct World {
@@ -612,9 +612,9 @@ async fn an_unknown_time_zone_and_a_start_off_the_rules_are_refused() {
     // Off the grid, within the 12 hours of notice, in the past, past the 14 days of horizon.
     for start in [
         day("10:05"),
-        at("2027-03-01T19:45:00Z"),
-        at("2027-02-28T10:00:00Z"),
-        at("2027-03-15T08:15:00Z"),
+        at("2094-03-01T19:45:00Z"),
+        at("2094-02-28T10:00:00Z"),
+        at("2094-03-15T08:15:00Z"),
     ] {
         assert!(
             matches!(
@@ -627,12 +627,12 @@ async fn an_unknown_time_zone_and_a_start_off_the_rules_are_refused() {
     world.assert_untouched(&link).await;
     // Both limits are inside.
     world
-        .book(&link, at("2027-03-01T20:00:00Z"), &[&ana])
+        .book(&link, at("2094-03-01T20:00:00Z"), &[&ana])
         .await
         .unwrap();
     let other = world.link(Who::One(ana.interviewer)).await;
     world
-        .book(&other, at("2027-03-15T08:00:00Z"), &[&ana])
+        .book(&other, at("2094-03-15T08:00:00Z"), &[&ana])
         .await
         .unwrap();
 }
@@ -645,9 +645,9 @@ async fn notice_horizon_and_start_that_pass_during_a_lock_wait_book_nothing() {
     let ana = world.interviewer("ana").await;
     // (reading when the booking starts, reading after the wait, start)
     for (before, after, start) in [
-        (NOW, "2027-03-01T22:30:00Z", day("10:00")),
-        (NOW, "2027-03-02T10:00:00Z", day("10:00")),
-        ("2027-03-01T08:00:00Z", "2027-02-01T08:00:00Z", day("10:00")),
+        (NOW, "2094-03-01T22:30:00Z", day("10:00")),
+        (NOW, "2094-03-02T10:00:00Z", day("10:00")),
+        ("2094-03-01T08:00:00Z", "2094-02-01T08:00:00Z", day("10:00")),
     ] {
         let link = world.link(Who::One(ana.interviewer)).await;
         let clock = Arc::new(Clock::at(before));
@@ -847,7 +847,7 @@ async fn round_robin_rotates_and_least_busy_takes_the_fewest_interviews() {
     let mut chosen = Vec::new();
     for time in ["08:00", "10:00", "12:00"] {
         let link = world.link(Who::Pool(rotation)).await;
-        let start = at(&format!("2027-03-09T{time}:00Z"));
+        let start = at(&format!("2094-03-09T{time}:00Z"));
         chosen.push(world.book(&link, start, &both).await.unwrap().interviewer);
     }
     assert_eq!(chosen, [ana.interviewer, bia.interviewer, ana.interviewer]);
@@ -862,7 +862,7 @@ async fn round_robin_rotates_and_least_busy_takes_the_fewest_interviews() {
         .await;
     let link = world.link(Who::Pool(least)).await;
     let booked = world
-        .book(&link, at("2027-03-10T10:00:00Z"), &both)
+        .book(&link, at("2094-03-10T10:00:00Z"), &both)
         .await
         .unwrap();
     assert_eq!(booked.interviewer, bia.interviewer);
@@ -1305,7 +1305,7 @@ mod allocation_properties {
     #[test]
     fn least_busy_counts_seven_local_days_around_the_slot() {
         let zone = tz::zone("Asia/Kathmandu").unwrap();
-        let slot = super::at("2027-03-10T12:00:00Z");
+        let slot = super::at("2094-03-10T12:00:00Z");
         let count = |start: &str| {
             interviews_around(
                 &Contender {
@@ -1319,10 +1319,10 @@ mod allocation_properties {
             )
         };
         // Local midnight is 18:15Z of the day before.
-        assert_eq!(count("2027-03-06T18:00:00Z"), 0);
-        assert_eq!(count("2027-03-06T18:15:00Z"), 1);
-        assert_eq!(count("2027-03-13T18:00:00Z"), 1);
-        assert_eq!(count("2027-03-13T18:15:00Z"), 0);
+        assert_eq!(count("2094-03-06T18:00:00Z"), 0);
+        assert_eq!(count("2094-03-06T18:15:00Z"), 1);
+        assert_eq!(count("2094-03-13T18:00:00Z"), 1);
+        assert_eq!(count("2094-03-13T18:15:00Z"), 0);
     }
 }
 
