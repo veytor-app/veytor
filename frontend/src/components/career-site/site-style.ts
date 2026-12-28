@@ -121,7 +121,7 @@ export const ARCHETYPES: Record<CareerArchetype, ArchetypeStyle> = {
     section: "border-b @3xl:grid-cols-[14rem_minmax(0,1fr)] @3xl:items-start @3xl:[&>.career-hero]:col-span-2",
     heading: "text-xl",
     features: "gap-3 @lg:grid-cols-2",
-    stats: "grid-cols-2 border-t",
+    stats: "grid-cols-2 border-t @3xl:col-span-2",
     stat: "grid gap-1 border-b py-3 pe-3",
     statValue: "font-mono text-xl",
   },

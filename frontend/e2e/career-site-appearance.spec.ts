@@ -1,7 +1,7 @@
 // Every archetype and hero variant of a published career site: one h1, AA contrast, named controls
 // and no sideways scroll, in the site's light and dark modes, on a desktop and a phone.
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
 import type { AppOptions } from "./support/app-test";
@@ -42,6 +42,8 @@ const looks: Look[] = [
   look("mobility_frontline", "elevated", "rounded", "compact", "bold_banner"),
   look("marketplace_scale", "bordered", "medium", "compact", "split_asymmetric"),
   look("modern_enterprise", "elevated", "medium", "balanced", "editorial_centered"),
+  // A centered archetype under the banner: a pair whose alignment once split.
+  look("consumer_immersive", "flat", "rounded", "balanced", "bold_banner"),
 ];
 
 const colors = {
@@ -155,6 +157,38 @@ scenario("a version 1 site looks as before", async ({ page, appLocale }) => {
   await expect(page.getByTestId("career-country")).toHaveCSS("border-top-left-radius", "14px");
 });
 
+// The horizontal middle of an element, in pixels.
+const middle = async (locator: Locator) => {
+  const box = await locator.boundingBox();
+  return box ? box.x + box.width / 2 : Number.NaN;
+};
+
+scenario("a consumer banner keeps its headline and button on one axis", async ({ page, appLocale }) => {
+  await useCareerSiteFixture(page, { published: true });
+  await publish(
+    page,
+    appLocale,
+    { ...version1, archetype: "consumer_immersive", hero_variant: "bold_banner" },
+    "light",
+  );
+  await page.goto(publicPath);
+  const hero = page.getByTestId("career-hero-bold_banner");
+  const axis = await middle(page.getByTestId("career-block-hero"));
+  for (const part of [hero.locator("h1"), hero.locator("p"), hero.locator("a")]) {
+    expect(Math.abs((await middle(part)) - axis)).toBeLessThanOrEqual(1);
+  }
+});
+
+scenario("transparent B2B figures span the whole row", async ({ page, appLocale }) => {
+  await useCareerSiteFixture(page, { published: true });
+  await publish(page, appLocale, { ...version1, archetype: "b2b_transparent" }, "light");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(publicPath);
+  const section = page.getByTestId("career-block-stats_strip");
+  const [sectionBox, listBox] = [await section.boundingBox(), await section.locator("ul").boundingBox()];
+  expect(listBox?.width).toBeGreaterThan((sectionBox?.width ?? 0) * 0.8);
+});
+
 scenario("a flat fintech card has no frame but keeps its brand edge", async ({ page, appLocale }) => {
   await useCareerSiteFixture(page, { published: true });
   await publish(page, appLocale, { ...version1, archetype: "fintech_modern", surface_style: "flat" }, "light");
@@ -184,6 +218,15 @@ scenario("search and the workplace filter narrow the roles at once", async ({ pa
   await page.getByTestId("career-search").fill("");
   await expect(roles).toContainText("Product Designer");
   await expect(page).toHaveURL(/workplace=remote/);
+
+  // Back and forward bring the box and the list in line with the address.
+  await page.goBack();
+  await expect(page).toHaveURL(/q=denver/);
+  await expect(page.getByTestId("career-search")).toHaveValue("denver engineer");
+  await expect(roles).toContainText("Software Engineer");
+  await page.goForward();
+  await expect(page.getByTestId("career-search")).toHaveValue("");
+  await expect(roles).toContainText("Product Designer");
   await page.reload();
   await expect(page.getByTestId("career-workplace-type")).toHaveValue("remote");
   await expect(roles).toHaveCount(1);
