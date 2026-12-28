@@ -15,6 +15,7 @@ use ats_core::talent::queue::{
     BACKFILL_QUEUE, BackfillInput, MAINTAIN_QUEUE, MaintainInput, PURGE_QUEUE, PurgeTalentInput,
     REDISCOVERY_QUEUE, REFRESH_QUEUE, RediscoveryInput, RefreshInput,
 };
+use ats_core::talent::settings::DEFAULT_STATEMENT_TIMEOUT;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use underway::task::RetryPolicy;
@@ -59,6 +60,8 @@ pub struct TalentSettings {
     pub inprocess_index_poll_seconds: Option<u32>,
     /// `TALENT_AI_AUDIT_ENTRIES_PER_MINUTE_PER_ORG`.
     pub audit_entries_per_minute: u32,
+    /// `TALENT_SEARCH_STATEMENT_TIMEOUT_MS`.
+    pub statement_timeout: Duration,
 }
 
 impl std::fmt::Debug for TalentSettings {
@@ -85,6 +88,7 @@ impl Default for TalentSettings {
             max_indexes_per_org: DEFAULT_MAX_PER_ORG,
             inprocess_index_poll_seconds: None,
             audit_entries_per_minute: DEFAULT_ENTRIES_PER_MINUTE,
+            statement_timeout: DEFAULT_STATEMENT_TIMEOUT,
         }
     }
 }
@@ -163,6 +167,7 @@ impl TalentWorkers {
             },
             audit_entries_per_minute: settings.audit_entries_per_minute,
             lease_renewal: DEFAULT_LEASE_RENEWAL,
+            statement_timeout: settings.statement_timeout,
         });
         let refresh = talent_job!(pool, jobs, REFRESH_QUEUE, RefreshInput, refresh);
         let purge = talent_job!(pool, jobs, PURGE_QUEUE, PurgeTalentInput, purge);

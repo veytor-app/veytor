@@ -447,7 +447,7 @@ fn render(invitation: &Invitation<'_>) -> (String, String) {
 }
 
 /// Fills every placeholder in one pass, so no value can bring in another.
-fn fill(template: &str, values: &[(&str, &str)]) -> String {
+pub(crate) fn fill(template: &str, values: &[(&str, &str)]) -> String {
     let mut out = String::new();
     let mut rest = template;
     while let Some(start) = rest.find('{') {

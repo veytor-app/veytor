@@ -1488,6 +1488,33 @@ fn plans(
             ));
             plans
         }
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/rediscovery") => {
+            per_job("GET", "/rediscovery", None)
+        }
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add-plan",
+        ) => per_foreign(
+            "GET",
+            "/rediscovery-suggestions/00000000-0000-0000-0000-000000000000/add-plan",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add",
+        ) => per_foreign(
+            "POST",
+            "/rediscovery-suggestions/00000000-0000-0000-0000-000000000000/add",
+            Some(json!({ "plan_token": "none" })),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/dismiss",
+        ) => per_foreign(
+            "POST",
+            "/rediscovery-suggestions/00000000-0000-0000-0000-000000000000/dismiss",
+            None,
+        ),
         ("post", "/v1/business-units/{business_unit_id}/talent-pool/lookup") => {
             per_foreign("POST", "/talent-pool/lookup", Some(json!({ "key": email })))
         }
@@ -2865,6 +2892,21 @@ async fn run_case(
                 || (path == "/v1/me/mcp-keys/{mcp_key_id}" && !holds_own_keys)
                 || (path == "/v1/mcp-keys/{mcp_key_id}"
                     && caller.role == ats_core::auth::OrgRole::Member);
+            // Rediscovery checks `candidates.pii.read` before any lookup, so the other
+            // organization's job under the caller's own unit answers `403` without it. A client
+            // reviewer has no access to an internal unit at all and gets the `404`.
+            let unmanaged = unmanaged
+                || path == "/v1/business-units/{business_unit_id}/jobs/{job_id}/rediscovery"
+                    && readable_unit(own, caller).is_some_and(|unit| {
+                        use ats_core::auth::permissions::{
+                            BusinessUnitRole, Permissions, UnitPermission,
+                        };
+                        plan.uri.starts_with(&format!("/v1/business-units/{unit}/"))
+                            && caller.memberships.get(&unit)
+                                != Some(&BusinessUnitRole::ClientReviewer)
+                            && !Permissions::for_user(caller.role, &caller.memberships)
+                                .has_in(unit, UnitPermission::CandidatesPiiRead)
+                    });
             if plan.foreign && unmanaged {
                 assert_eq!(response.status, 403, "{what}");
                 assert_eq!(

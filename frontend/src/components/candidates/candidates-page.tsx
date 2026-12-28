@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
-import { FileClock, Plus, Users } from "lucide-react";
+import { FileClock, Plus, Upload, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { PersonAvatar } from "@/components/brand/person-avatar";
@@ -52,6 +52,14 @@ export function CandidatesPage(filter: ReviewFilter) {
               <Button size="sm" variant="outline" asChild>
                 <Link to="/talent-pool" data-testid="candidates-talent-pool-link">
                   {t("talentPool.searchLink")}
+                </Link>
+              </Button>
+            ) : null}
+            {hasUnitPermission(me, unit?.id, "imports.manage") ? (
+              <Button size="sm" variant="outline" asChild>
+                <Link to="/candidates/import/new" data-testid="candidates-import">
+                  <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
+                  {t("imports.title")}
                 </Link>
               </Button>
             ) : null}

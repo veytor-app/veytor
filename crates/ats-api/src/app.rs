@@ -889,6 +889,24 @@ impl AppState {
         })
     }
 
+    fn calendar_sync_settings(&self) -> ats_core::scheduling::booking::sync::Settings {
+        ats_core::scheduling::booking::sync::Settings {
+            providers: self.calendars.clone(),
+            keys: self.secrets.clone(),
+            clock: self.clock.clone(),
+            lock_timeout: self.lock_timeout,
+        }
+    }
+
+    fn message_mail_settings(&self) -> Option<ats_core::scheduling::booking::messages::Settings> {
+        Some(ats_core::scheduling::booking::messages::Settings {
+            sender: self.email.clone()?,
+            public_origin: self.auth.public_origin.clone()?,
+            clock: self.clock.clone(),
+            lock_timeout: self.lock_timeout,
+        })
+    }
+
     /// The producer of `scheduling.invitation`, built on first use.
     pub(crate) async fn invitation_emails(&self) -> Result<&InvitationProducer, ApiError> {
         self.invitation_emails
@@ -1489,6 +1507,7 @@ impl PreparedApi {
             max_indexes_per_org: config.talent_max_indexes_per_org,
             inprocess_index_poll_seconds: config.talent_inprocess_index_poll_seconds,
             audit_entries_per_minute: config.talent_search.audit_entries_per_minute,
+            statement_timeout: config.talent_search.statement_timeout,
         };
         state.talent_search = config.talent_search.clone();
         state.talent_ai.clone_from(&talent.ai);
@@ -1552,6 +1571,8 @@ impl PreparedApi {
             confirmation_mail: self.state.confirmation_mail(),
             offer_mail: self.state.offer_mail_settings(),
             invitation_mail: self.state.invitation_mail_settings(),
+            calendar_sync: Some(self.state.calendar_sync_settings()),
+            message_mail: self.state.message_mail_settings(),
             restart: ats_workers::RestartPolicy::default(),
             webhooks: Some(WebhookWorkerSettings {
                 keys: self.state.secrets.clone(),
