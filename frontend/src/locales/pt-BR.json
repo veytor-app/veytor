@@ -896,7 +896,8 @@
         "salaryMinAboveMax": "O máximo deve ser pelo menos igual ao mínimo.",
         "salaryPeriodRequired": "Escolha o período a que o salário se refere.",
         "salaryWithoutAmounts": "Informe os valores ou volte o período para nenhum."
-      }
+      },
+      "readOnlyOpen": "Esta vaga está aberta. Só o período de divulgação pode mudar."
     },
     "architect": {
       "open": "Redigir com IA",

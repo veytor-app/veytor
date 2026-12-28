@@ -5,6 +5,7 @@
  * job. Runs in every project: `en-US` and `pt-BR`, Light and Dark.
  */
 import { type AppDriver, expect, test } from "./support/app-test";
+import { animationsFinished, findContrastFailures } from "./support/audits";
 import { createActiveUnit, createOpenJob } from "./support/career-journey";
 import { OwnerApi } from "./support/team-api";
 import { randomUUID } from "node:crypto";
@@ -104,6 +105,7 @@ test("unit profile and posting date are saved, read again, and cleared", async (
       const url = api(`v1/business-units/${unit}/jobs/${job.id}/valid-through`);
       await page.goto(`/jobs/${job.id}`);
       await expect(page.getByTestId("page-job")).toHaveAttribute("data-editable", "false");
+      await expect(page.getByTestId("page-job")).toContainText(app.t("jobs.editor.readOnlyOpen"));
       // The keyboard reaches the save button and sends the date.
       await validThrough.fill("2030-04-01");
       const saved = page.waitForResponse((r) => r.url() === url && r.request().method() === "PUT");
@@ -112,8 +114,13 @@ test("unit profile and posting date are saved, read again, and cleared", async (
       await expect(page.getByTestId("job-valid-through-status")).toHaveText(app.t("jobs.editor.saved"));
       await page.reload();
       await expect(validThrough).toHaveValue("2030-04-01");
-      await audit(app, "jobs.editor.pageTitle", testInfo.outputPath("open-valid-through.png"));
+      // With an edit pending, so that the button is enabled. Not the whole audit: the approval
+      // history splits its translated sentences around the names.
       await validThrough.fill("");
+      await expect(page.getByTestId("job-valid-through-save")).toBeEnabled();
+      await animationsFinished(page);
+      expect(await findContrastFailures(page), `contrast in ${app.theme} mode`).toEqual([]);
+      await page.screenshot({ path: testInfo.outputPath("open-valid-through.png"), fullPage: true });
       expect(await send(app, "job-valid-through-save", "PUT", url)).toBe(200);
       await page.reload();
       await expect(validThrough).toHaveValue("");

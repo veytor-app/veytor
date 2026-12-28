@@ -896,7 +896,8 @@
         "salaryMinAboveMax": "The maximum must be at least the minimum.",
         "salaryPeriodRequired": "Choose the period the salary is for.",
         "salaryWithoutAmounts": "Enter the amounts, or set the period back to none."
-      }
+      },
+      "readOnlyOpen": "This job is open. Only its posting period can change."
     },
     "architect": {
       "open": "Draft with AI",
