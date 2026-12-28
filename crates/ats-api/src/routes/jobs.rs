@@ -25,6 +25,7 @@ use ats_core::jobs::drafts::{
     ListCursor, OpeningInput,
 };
 use ats_core::jobs::guardrail::{ComplianceReport, Finding, JobGuardrail};
+use ats_core::jobs::indexing::IndexingAction;
 use ats_core::jobs::{
     ApprovalDecision, DisqualifyingAnswer, JobContent, JobLanguage, JobStatus, OpeningStatus,
     SalaryPeriod, WorkplaceType,
@@ -1521,6 +1522,11 @@ pub async fn set_job_valid_through(
     let job = repo::jobs::set_valid_through(&mut tx, unit, id, valid_through, now)
         .await?
         .ok_or(ApiError::NotFound)?;
+    state
+        .indexing()
+        .await?
+        .job(&mut tx, id, IndexingAction::Updated)
+        .await?;
     repo::audit_logs::append(
         &mut tx,
         &NewAuditEntry {

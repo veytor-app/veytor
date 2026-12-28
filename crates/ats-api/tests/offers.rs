@@ -1381,6 +1381,7 @@ impl Race {
             trace_id: None,
             now: common::start_time(),
             confirmed: None,
+            indexing: Default::default(),
         };
         let result = match transition {
             Transition::Fill => workflow::openings::fill(tx, &ctx, job, opening).await,

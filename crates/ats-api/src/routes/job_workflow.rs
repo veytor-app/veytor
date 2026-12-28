@@ -223,18 +223,19 @@ fn opening_id(raw: &str) -> Result<JobOpeningId, ApiError> {
         .map_err(|_| ApiError::NotFound)
 }
 
-pub(crate) fn context(
+pub(crate) async fn context(
     state: &AppState,
     request_id: &Option<Extension<RequestId>>,
     scope: &BusinessUnitScope,
-) -> Context {
-    Context {
+) -> Result<Context, ApiError> {
+    Ok(Context {
+        indexing: state.indexing().await?.clone(),
         unit: scope.business_unit.id,
         by: scope.ctx.created_by(),
         trace_id: TraceId::parse(trace_id(request_id)),
         now: state.clock.now(),
         confirmed: None,
-    }
+    })
 }
 
 /// Before an approval or a rejection: the job is in the unit (`404`), and the caller holds
@@ -353,7 +354,7 @@ pub async fn submit_job(
     let webhooks = state.webhook_queue().await?;
     let mut tx = scope.ctx.tenant_write_committed().await?;
     require_manage(&mut tx, &scope, id).await?;
-    let ctx = context(&state, &request_id, &scope);
+    let ctx = context(&state, &request_id, &scope).await?;
     let done = workflow::submit(&mut tx, &ctx, id, webhooks)
         .await
         .map_err(conflict)?;
@@ -401,7 +402,7 @@ pub async fn withdraw_job(
     let id = job_id(&raw_id)?;
     let mut tx = scope.ctx.tenant_write_committed().await?;
     require_manage(&mut tx, &scope, id).await?;
-    let ctx = context(&state, &request_id, &scope);
+    let ctx = context(&state, &request_id, &scope).await?;
     let expected = request.map(|ApiJson(body)| JobApprovalId::from_uuid(body.approval_id));
     let done = workflow::withdraw(&mut tx, &ctx, id, expected)
         .await
@@ -440,7 +441,7 @@ pub async fn unpublish_job(
     let id = job_id(&raw_id)?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     require_manage(&mut tx, &scope, id).await?;
-    let ctx = context(&state, &request_id, &scope);
+    let ctx = context(&state, &request_id, &scope).await?;
     let done = workflow::unpublish(&mut tx, &ctx, id)
         .await
         .map_err(|error| guarded_conflict(error, state.lock_timeout))?;
@@ -478,7 +479,7 @@ pub async fn close_job(
     let id = job_id(&raw_id)?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     require_manage(&mut tx, &scope, id).await?;
-    let ctx = context(&state, &request_id, &scope);
+    let ctx = context(&state, &request_id, &scope).await?;
     let done = workflow::close(&mut tx, &ctx, id)
         .await
         .map_err(|error| guarded_conflict(error, state.lock_timeout))?;
@@ -522,7 +523,7 @@ pub async fn approve_job(
     let mut tx = scope.ctx.tenant_write_committed().await?;
     require_approve(&mut tx, &scope, id).await?;
     let approver = approver(&scope)?;
-    let ctx = context(&state, &request_id, &scope);
+    let ctx = context(&state, &request_id, &scope).await?;
     let done = workflow::approve(
         &mut tx,
         &ctx,
@@ -573,7 +574,7 @@ pub async fn reject_job(
     let mut tx = scope.ctx.tenant_write_committed().await?;
     require_approve(&mut tx, &scope, id).await?;
     let approver = approver(&scope)?;
-    let ctx = context(&state, &request_id, &scope);
+    let ctx = context(&state, &request_id, &scope).await?;
     let done = workflow::reject(
         &mut tx,
         &ctx,
@@ -683,7 +684,7 @@ pub async fn fill_job_opening(
     let opening = opening_id(&raw_opening)?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     require_manage(&mut tx, &scope, id).await?;
-    let ctx = context(&state, &request_id, &scope);
+    let ctx = context(&state, &request_id, &scope).await?;
     let done = openings::fill(&mut tx, &ctx, id, opening)
         .await
         .map_err(|error| guarded_conflict(error, state.lock_timeout))?;
@@ -724,7 +725,7 @@ pub async fn cancel_job_opening(
     let opening = opening_id(&raw_opening)?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     require_manage(&mut tx, &scope, id).await?;
-    let ctx = context(&state, &request_id, &scope);
+    let ctx = context(&state, &request_id, &scope).await?;
     let done = openings::cancel(&mut tx, &ctx, id, opening)
         .await
         .map_err(|error| guarded_conflict(error, state.lock_timeout))?;
@@ -765,7 +766,7 @@ pub async fn reopen_job_opening(
     let queue = fit::reevaluation_queue(&state, &scope, id).await?;
     let mut tx = scope.ctx.tenant_write_committed().await?;
     require_manage(&mut tx, &scope, id).await?;
-    let ctx = context(&state, &request_id, &scope);
+    let ctx = context(&state, &request_id, &scope).await?;
     let done = openings::reopen(&mut tx, &ctx, id, opening)
         .await
         .map_err(conflict)?;
