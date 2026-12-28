@@ -4308,7 +4308,7 @@
         "cell_too_long": "Um valor do arquivo tem mais de 10.000 caracteres. Encurte-o e envie de novo.",
         "nested_too_deep": "O JSON tem níveis demais. Simplifique a estrutura e envie de novo."
       },
-      "permission_revoked": "A importação parou porque a permissão de quem a iniciou foi removida. Peça acesso a um administrador e envie de novo.",
+      "permission_revoked": "A importação parou porque quem a iniciou perdeu a permissão de importar, ou a unidade de negócio foi arquivada. Peça a um administrador para verificar e envie de novo.",
       "job_failed": "A importação parou por um problema no servidor. Envie o arquivo de novo; linhas já importadas são ignoradas.",
       "mapping": {
         "identity_key_required": "Mapeie ao menos um entre e-mail, telefone, documento fiscal ou URL do LinkedIn.",
@@ -4515,7 +4515,7 @@
       "tooLarge": "O arquivo tem mais de 25 MiB. Divida-o em arquivos menores e envie um de cada vez.",
       "limit": "Esta unidade já tem 10 importações em andamento. Conclua ou cancele uma e envie de novo.",
       "tooMany": "Muitos envios em pouco tempo. Aguarde alguns minutos e envie de novo.",
-      "storageUnavailable": "O armazenamento de arquivos está indisponível. Nada foi salvo. Tente mais tarde.",
+      "storageUnavailable": "Não é possível enviar o arquivo agora. Tente de novo em alguns minutos.",
       "outcomeUnknown": "A conexão caiu, então o arquivo pode ter sido recebido. Envie de novo; uma importação sem uso expira em 14 dias.",
       "failed": "Não foi possível enviar o arquivo. Tente de novo."
     },
@@ -4558,7 +4558,13 @@
       "back": "Voltar às colunas",
       "conflict": "Esta importação mudou nesse meio-tempo. Confira o status e mapeie de novo.",
       "unknown": "A resposta se perdeu, então o mapeamento pode ter sido salvo. Confira o status antes de tentar de novo.",
-      "failed": "Não foi possível salvar o mapeamento. Tente de novo."
+      "failed": "Não foi possível salvar o mapeamento. Tente de novo.",
+      "leave": {
+        "title": "Sair sem salvar o mapeamento?",
+        "description": "Suas escolhas de colunas e valores não foram salvas.",
+        "stay": "Continuar mapeando",
+        "leave": "Sair sem salvar"
+      }
     },
     "defaults": {
       "title": "Valores para linhas sem valor próprio",

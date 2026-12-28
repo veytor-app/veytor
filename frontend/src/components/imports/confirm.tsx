@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
-import { commitImport, type ImportBatch, importKey, importQueryOptions, WORKING_POLL_MS } from "@/lib/imports";
+import { commitImport, type ImportBatch, importKey, importQueryOptions, pollImports } from "@/lib/imports";
 
 import { PreviewTiles } from "./tiles";
 
@@ -30,10 +30,11 @@ export function ImportConfirm({
   const [lostAt, setLostAt] = useState<number>();
   const key = importKey(businessUnitId, batch.id);
   // A committing batch leaves this view. Until then, keep asking after a lost answer.
-  const watch = useQuery({
-    ...importQueryOptions(businessUnitId, batch.id),
-    refetchInterval: lostAt === undefined ? false : WORKING_POLL_MS,
-  });
+  const watch = useQuery(importQueryOptions(businessUnitId, batch.id));
+  useEffect(() => {
+    if (lostAt === undefined) return;
+    return pollImports(queryClient, importQueryOptions(businessUnitId, batch.id).queryKey);
+  }, [queryClient, businessUnitId, batch.id, lostAt]);
   const commit = useMutation({
     mutationFn: () => commitImport(businessUnitId, batch.id, batch.preview_revision ?? 0),
     onMutate: () => setLostAt(undefined),

@@ -49,10 +49,7 @@ function UploadForm({ businessUnitId }: { businessUnitId: string }) {
 
   const upload = useMutation({
     mutationFn: (file: File) => uploadImport(businessUnitId, file, setProgress),
-    onSuccess: async (batch) => {
-      queryClient.setQueryData([...importKey(businessUnitId, batch.id), "batch"], batch);
-      await navigate({ to: "/candidates/import/$importId", params: { importId: batch.id } });
-    },
+    onSuccess: (batch) => queryClient.setQueryData([...importKey(businessUnitId, batch.id), "batch"], batch),
     onError: (error) => setProblem(uploadProblem(error)),
   });
 
@@ -77,7 +74,10 @@ function UploadForm({ businessUnitId }: { businessUnitId: string }) {
     } else if (file.size > MAX_UPLOAD_BYTES) {
       setProblem(uploadProblem(new ApiError({ type: "about:blank", title: "Payload Too Large", status: 413 })));
     } else {
-      upload.mutate(file);
+      upload.mutate(file, {
+        // Not run once the form is gone: a late answer must not pull the user back.
+        onSuccess: (batch) => void navigate({ to: "/candidates/import/$importId", params: { importId: batch.id } }),
+      });
     }
   }
 

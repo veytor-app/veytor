@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
 import { FileX2 } from "lucide-react";
@@ -8,34 +8,117 @@ import { useTranslation } from "react-i18next";
 
 import { MONO_CLASSES, USER_CONTENT } from "@/components/privacy/portal-format";
 import { EmptyState } from "@/components/shell/empty-state";
+import {
+  LeaveDialog,
+  type UnitSwitch,
+  useLeaveGuard,
+  useReportUnsaved,
+  type useUnitHold,
+} from "@/components/shell/leave-guard";
 import { PageHeader } from "@/components/shell/page-header";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
-import { useActiveBusinessUnit } from "@/lib/active-business-unit";
-import { type ImportBatch, importQueryOptions } from "@/lib/imports";
+import { draftChanged, initialDraft, type MappingDraft } from "@/lib/import-mapping";
+import { type ImportBatch, importQueryOptions, isWorking, pollImports } from "@/lib/imports";
 
 import { BatchActionDialog } from "./batch-actions";
 import { isFileCode } from "./codes";
 import { ImportConfirm } from "./confirm";
-import { MappingEditor, type MappingStep } from "./mapping-editor";
+import { MappingEditor, type MappingFailure, type MappingStep } from "./mapping-editor";
 import { ImportPreview } from "./preview";
 import { ImportProgress } from "./progress";
 import { ImportResult } from "./result";
 import { type ImportStep, ImportStepper } from "./stepper";
 
+type Held = ReturnType<typeof useUnitHold>;
+
 /** `/candidates/import/$importId` (migration importer spec §9 S3, criterion 2). */
-export function ImportPage({ importId }: { importId: string }) {
-  const { unit } = useActiveBusinessUnit();
-  return unit ? <ImportBatchPage key={`${unit.id}-${importId}`} businessUnitId={unit.id} importId={importId} /> : null;
+export function ImportPage({
+  importId,
+  unit,
+  unitSwitch,
+  onUnsavedChange,
+}: { importId: string } & Pick<Held, "unit" | "unitSwitch" | "onUnsavedChange">) {
+  return unit ? (
+    <ImportBatchPage
+      key={`${unit.id}-${importId}`}
+      businessUnitId={unit.id}
+      importId={importId}
+      unitSwitch={unitSwitch}
+      onUnsavedChange={onUnsavedChange}
+    />
+  ) : null;
 }
 
-function ImportBatchPage({ businessUnitId, importId }: { businessUnitId: string; importId: string }) {
+/** The statuses in which mapping choices can still be saved. */
+const MAPPABLE: readonly ImportBatch["status"][] = ["inspecting", "needs_mapping", "validating", "previewed"];
+
+/** What makes two reads of a file the same one for the mapping: its columns. */
+function columnsOf(batch: ImportBatch | undefined) {
+  return JSON.stringify(batch?.columns?.map((column) => column.label) ?? null);
+}
+
+function ImportBatchPage({
+  businessUnitId,
+  importId,
+  unitSwitch,
+  onUnsavedChange,
+}: {
+  businessUnitId: string;
+  importId: string;
+  unitSwitch: UnitSwitch | null;
+  onUnsavedChange: Held["onUnsavedChange"];
+}) {
   const { t } = useTranslation();
+  const client = useQueryClient();
   const batch = useQuery(importQueryOptions(businessUnitId, importId));
   /** The mapping step on screen, or nothing when the preview is. */
   const [editing, setEditing] = useState<MappingStep>();
   /** The preview revision whose confirmation is on screen: a new preview goes back to its rows. */
   const [confirming, setConfirming] = useState<number>();
+  /** The user's mapping choices, for the columns they were made on. */
+  const [edits, setEdits] = useState<{ columns: string; draft: MappingDraft }>();
+  const [failure, setFailure] = useState<MappingFailure>();
+
+  const working = batch.data ? isWorking(batch.data.status) : false;
+  useEffect(() => {
+    if (working) return pollImports(client, importQueryOptions(businessUnitId, importId).queryKey);
+  }, [client, businessUnitId, importId, working]);
+
+  const columns = columnsOf(batch.data);
+  const held = edits?.columns === columns ? edits.draft : undefined;
+  const unsaved = !!batch.data && !!held && MAPPABLE.includes(batch.data.status) && draftChanged(batch.data, held);
+  const { blocker: leaving, openedBy } = useLeaveGuard(unsaved);
+  useReportUnsaved(unsaved, businessUnitId, openedBy, onUnsavedChange);
+
+  const draft = batch.data ? (held ?? initialDraft(batch.data)) : undefined;
+  // Without a job column there are no values to map.
+  const mapping = editing === "values" && draft?.fields.job === undefined ? "columns" : editing;
+  const confirm =
+    batch.data?.status === "previewed" &&
+    !mapping &&
+    confirming === batch.data.preview_revision &&
+    batch.data.available_actions.includes("commit");
+  // A save that failed keeps the editor on screen while another one's mapping is checked.
+  const kept = batch.data?.status === "validating" && failure ? (mapping ?? "columns") : undefined;
+  const step = batch.data ? (confirm ? "import" : (kept ?? stepOf(batch.data, mapping))) : undefined;
+
+  // The button that leads to another step goes away with its step: focus moves to the new one.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const moved = useRef(false);
+  useEffect(() => {
+    if (!step || !moved.current) return;
+    moved.current = false;
+    heading.current?.focus();
+  }, [step]);
+  const goTo = (next: MappingStep | undefined) => {
+    moved.current = true;
+    setEditing(next);
+  };
+  const confirmStep = (revision: number | undefined) => {
+    moved.current = true;
+    setConfirming(revision);
+  };
 
   if (batch.isPending) {
     return <QueryLoading testId="import-loading" label={t("imports.loading")} />;
@@ -52,12 +135,10 @@ function ImportBatchPage({ businessUnitId, importId }: { businessUnitId: string;
     );
   }
   const data = batch.data;
-  const confirm =
-    data.status === "previewed" &&
-    !editing &&
-    confirming === data.preview_revision &&
-    data.available_actions.includes("commit");
-  const step = confirm ? "import" : stepOf(data, editing);
+  const stay = () => {
+    leaving.reset?.();
+    unitSwitch?.stay();
+  };
   const committed = data.committed_at !== null;
   return (
     <div data-testid="page-import" className="flex flex-col">
@@ -83,28 +164,47 @@ function ImportBatchPage({ businessUnitId, importId }: { businessUnitId: string;
           {data.id}
         </span>
       </p>
-      <ImportStepper current={step} />
+      <ImportStepper current={step ?? "upload"} />
+      <h2 ref={heading} tabIndex={-1} className="sr-only" data-testid="import-step-heading">
+        {t(`imports.stepper.${step ?? "upload"}`)}
+      </h2>
       {data.status === "inspecting" ? (
         <QueryLoading testId="import-inspecting" label={t("imports.inspecting")} />
-      ) : data.status === "validating" ? (
+      ) : data.status === "validating" && !failure ? (
         <QueryLoading testId="import-validating" label={t("imports.validating")} />
-      ) : data.status === "needs_mapping" || (data.status === "previewed" && editing) ? (
+      ) : data.status === "needs_mapping" ||
+        (data.status === "previewed" && mapping) ||
+        data.status === "validating" ? (
         <MappingEditor
           key={data.mapping_revision}
           businessUnitId={businessUnitId}
           batch={data}
-          step={editing ?? "columns"}
-          onStep={setEditing}
+          step={mapping ?? "columns"}
+          onStep={goTo}
+          draft={draft ?? initialDraft(data)}
+          onDraft={(update) =>
+            setEdits((current) => ({
+              columns,
+              draft: update(current?.columns === columns ? current.draft : initialDraft(data)),
+            }))
+          }
+          onSaved={() => setEdits(undefined)}
+          failure={failure}
+          onFailure={(next) => {
+            setFailure(next);
+            // A new status must not take the editor, and the choices in it, off the screen.
+            if (next) setEditing(mapping ?? "columns");
+          }}
         />
       ) : data.status === "previewed" ? (
         confirm ? (
-          <ImportConfirm businessUnitId={businessUnitId} batch={data} onBack={() => setConfirming(undefined)} />
+          <ImportConfirm businessUnitId={businessUnitId} batch={data} onBack={() => confirmStep(undefined)} />
         ) : (
           <ImportPreview
             businessUnitId={businessUnitId}
             batch={data}
-            onEdit={() => setEditing("columns")}
-            onContinue={() => setConfirming(data.preview_revision ?? undefined)}
+            onEdit={() => goTo("columns")}
+            onContinue={() => confirmStep(data.preview_revision ?? undefined)}
           />
         )
       ) : data.status === "committing" ? (
@@ -114,6 +214,16 @@ function ImportBatchPage({ businessUnitId, importId }: { businessUnitId: string;
       ) : data.status === "failed" || data.status === "cancelled" || data.status === "expired" ? (
         <Ended batch={data} />
       ) : null}
+      <LeaveDialog
+        open={leaving.status === "blocked" || !!unitSwitch}
+        onStay={stay}
+        onLeave={() => (leaving.status === "blocked" ? leaving.proceed?.() : unitSwitch?.leave())}
+        title={t("imports.mapping.leave.title")}
+        description={t("imports.mapping.leave.description")}
+        stayLabel={t("imports.mapping.leave.stay")}
+        leaveLabel={t("imports.mapping.leave.leave")}
+        testId="import-leave"
+      />
     </div>
   );
 }

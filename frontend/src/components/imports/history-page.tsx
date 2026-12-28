@@ -1,4 +1,6 @@
-import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
+
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
 import { Download, FileClock, Upload } from "lucide-react";
@@ -13,7 +15,13 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { hasOrgPermission, useMe } from "@/lib/access";
 import { useActiveBusinessUnit } from "@/lib/active-business-unit";
-import { downloadImportErrors, type ImportBatch, importHistoryQueryOptions } from "@/lib/imports";
+import {
+  downloadImportErrors,
+  type ImportBatch,
+  importHistoryQueryOptions,
+  isWorking,
+  pollImports,
+} from "@/lib/imports";
 import { usersQueryOptions } from "@/lib/team";
 
 import { BatchActionDialog } from "./batch-actions";
@@ -47,6 +55,11 @@ function History({ businessUnitId }: { businessUnitId: string }) {
   const { t } = useTranslation();
   const history = useInfiniteQuery(importHistoryQueryOptions(businessUnitId));
   const me = useMe();
+  const client = useQueryClient();
+  const working = history.data?.pages.some((page) => page.items.some((batch) => isWorking(batch.status))) ?? false;
+  useEffect(() => {
+    if (working) return pollImports(client, importHistoryQueryOptions(businessUnitId).queryKey);
+  }, [client, businessUnitId, working]);
   // Names need `users.read`; without it a colleague shows as their user ID.
   const users = useQuery({ ...usersQueryOptions(), enabled: hasOrgPermission(me, "users.read") });
 

@@ -19,6 +19,7 @@ export const importIds = {
   otherCandidate: id(6),
   user: id(7),
   otherBatch: id(9),
+  otherBusinessUnit: id(10),
 };
 const ids = importIds;
 
@@ -206,8 +207,28 @@ export type ImportFixture = {
   requests: Request[];
 };
 
+/** The same user with a second unit that may import too. */
+const meInTwoUnits: Schema["Me"] = {
+  ...me,
+  business_units: [
+    ...me.business_units,
+    ...me.business_units.map((unit) => ({ ...unit, id: ids.otherBusinessUnit, name: "Sales" })),
+  ],
+  permissions: {
+    ...me.permissions,
+    business_units: {
+      ...me.permissions.business_units,
+      [ids.otherBusinessUnit]: me.permissions.business_units[ids.businessUnit] ?? [],
+    },
+  },
+};
+
 /** Serves the import operations of one batch, which moves as the page's writes move it. */
-export async function useImportFixture(page: Page, start: Partial<Schema["ImportBatch"]> = {}) {
+export async function useImportFixture(
+  page: Page,
+  start: Partial<Schema["ImportBatch"]> = {},
+  { secondUnit = false } = {},
+) {
   const fixture: ImportFixture = {
     batch: { ...base, ...start },
     commitAnswers: [],
@@ -218,7 +239,7 @@ export async function useImportFixture(page: Page, start: Partial<Schema["Import
   const unit = `**/v1/business-units/${ids.businessUnit}`;
   const one = `${unit}/imports/${ids.batch}`;
   page.on("request", (request) => fixture.requests.push(request));
-  await page.route("**/v1/me", (route) => route.fulfill({ json: me }));
+  await page.route("**/v1/me", (route) => route.fulfill({ json: secondUnit ? meInTwoUnits : me }));
   await page.route("**/readyz", (route) => route.fulfill({ json: { status: "ready", checks: [] } }));
   await page.route("**/v1/countries", (route) =>
     route.fulfill({ json: { countries: [{ code: "BR", pack_id: "br", currency_code: "BRL", distance_unit: "km" }] } }),
