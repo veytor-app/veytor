@@ -254,6 +254,10 @@ psql -h localhost -U postgres -d veytor -v ON_ERROR_STOP=1 --single-transaction 
 The last command prints `UPDATE 1`. These tables hold only notices for boards that were open, no
 moves and no candidate data. Run this only while Veytor is stopped.
 
+Version 1.0.0 needs this step. A later version does it itself: when the server starts, and every
+minute after, it drops the stored numbers that are ahead of this server's and logs one warning with
+their counts.
+
 Put the settings file of that backup back, readable only by the account that runs the server:
 
 ```bash

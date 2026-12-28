@@ -7,6 +7,7 @@
 //!   hour (decision B4). The 6th run answers `429` with `Retry-After` and records nothing.
 //! - `input_digest` is labelled "comparison only" everywhere (decision B3).
 
+use crate::error::Query;
 use ats_core::auth::permissions::OrgPermission;
 use ats_core::ids::{BusinessUnitId, CandidateId};
 use ats_core::privacy::ai_audit::{
@@ -15,7 +16,7 @@ use ats_core::privacy::ai_audit::{
 use ats_core::privacy::ai_audit::{TalentSearchKind, TalentSearchWeights};
 use ats_core::privacy::audit::TraceId;
 use ats_core::talent::rediscovery::RunFilter;
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -298,12 +299,12 @@ pub async fn list_ai_audit_logs(
     ctx.require(OrgPermission::PrivacyRead)?;
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
     if !(1..=MAX_LIMIT).contains(&limit) {
-        return Err(ApiError::MalformedRequest);
+        return Err(ApiError::MalformedQuery);
     }
     let after = query
         .cursor
         .as_deref()
-        .map(|text| AiAuditCursor::decode(text).ok_or(ApiError::MalformedRequest))
+        .map(|text| AiAuditCursor::decode(text).ok_or(ApiError::MalformedQuery))
         .transpose()?;
     let filter = AiAuditFilter {
         business_unit_id: query.business_unit_id.map(BusinessUnitId::from_uuid),

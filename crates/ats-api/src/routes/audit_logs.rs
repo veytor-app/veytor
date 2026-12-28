@@ -1,11 +1,12 @@
 //! The compliance audit trail (consent and privacy spec §7.7): every privacy-relevant action by
 //! staff, candidates, and the system, newest first. Rows hold IDs and closed-set values only.
 
+use crate::error::Query;
 use ats_core::auth::permissions::OrgPermission;
 use ats_core::privacy::audit::{AuditAction, AuditCursor, AuditEntry, AuditFilter};
 use ats_core::repo;
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::State;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -146,17 +147,17 @@ pub async fn list_audit_logs(
     ctx.require(OrgPermission::PrivacyRead)?;
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
     if !(1..=MAX_LIMIT).contains(&limit) {
-        return Err(ApiError::MalformedRequest);
+        return Err(ApiError::MalformedQuery);
     }
     let action = query
         .action
         .as_deref()
-        .map(|name| AuditAction::parse(name).ok_or(ApiError::MalformedRequest))
+        .map(|name| AuditAction::parse(name).ok_or(ApiError::MalformedQuery))
         .transpose()?;
     let after = query
         .cursor
         .as_deref()
-        .map(|text| AuditCursor::decode(text).ok_or(ApiError::MalformedRequest))
+        .map(|text| AuditCursor::decode(text).ok_or(ApiError::MalformedQuery))
         .transpose()?;
     let filter = AuditFilter {
         subject_kind: query.subject_kind,

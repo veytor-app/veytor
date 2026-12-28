@@ -4,6 +4,7 @@
 //! decision to every rule of the REST route and records it without deciding. The person then
 //! confirms or cancels it here, with their own session.
 
+use crate::error::Query;
 use ats_core::auth::OrgRole;
 use ats_core::gate_proposals::{self, Decision, NewProposal, Proposal, Status};
 use ats_core::ids::{BusinessUnitId, JobApprovalId, JobId, McpGateProposalId};
@@ -12,7 +13,7 @@ use ats_core::jobs::workflow::{self, WorkflowError};
 use ats_core::privacy::audit::{ProposalConfirmation, TraceId};
 use ats_core::repo;
 use ats_core::tenancy::TenantTx;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
 use jiff::Timestamp;
@@ -255,12 +256,12 @@ pub async fn list_my_gate_proposals(
     let user_id = ctx.user_id().ok_or(ApiError::Forbidden)?;
     let status = match query.status.as_deref() {
         None => Status::Pending,
-        Some(text) => Status::parse(text).ok_or(ApiError::MalformedRequest)?,
+        Some(text) => Status::parse(text).ok_or(ApiError::MalformedQuery)?,
     };
     let after = query
         .cursor
         .as_deref()
-        .map(|text| decode_cursor(text).ok_or(ApiError::MalformedRequest))
+        .map(|text| decode_cursor(text).ok_or(ApiError::MalformedQuery))
         .transpose()?;
     let mut tx = ctx.tenant_tx().await?;
     let mut found =

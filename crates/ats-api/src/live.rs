@@ -564,6 +564,15 @@ impl LiveHub {
         Ok(poll)
     }
 
+    /// Drops the positions of another PostgreSQL server, then starts the poller. A failed reset
+    /// only warns: every sweep tries it again.
+    pub async fn start(self: &Arc<Self>) {
+        if let Err(error) = events::reset_foreign_positions(&self.poll_pool).await {
+            tracing::warn!(%error, "could not check the stored live board positions");
+        }
+        self.spawn();
+    }
+
     /// The poller of this instance and its watchdog, until shutdown.
     pub fn spawn(self: &Arc<Self>) {
         let hub = Arc::clone(self);
@@ -665,6 +674,7 @@ pub async fn open_stream(
                     {
                         Ok(replay)
                             if after.tx_id < replay.frontier
+                                || replay.foreign_position
                                 || replay.events.len() > events::POLL_LIMIT =>
                         {
                             first.push(Arc::new(Frame::resync()));

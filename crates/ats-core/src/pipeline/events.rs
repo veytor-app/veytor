@@ -436,6 +436,8 @@ fn decode_rows(rows: Vec<PollRow>) -> Result<Poll, DbError> {
 pub struct Replay {
     pub events: Vec<PolledEvent>,
     pub frontier: i64,
+    /// The requested position is above every transaction of this server: another one issued it.
+    pub foreign_position: bool,
 }
 
 // A quiet job may have lost every row to the sweep. Keep the singleton
@@ -443,7 +445,7 @@ pub struct Replay {
 const REPLAY: &str = "
 SELECT e.tx_id, e.id, e.organization_id, e.job_id, e.kind, e.stage_ids, e.application_ids,
        (extract(epoch FROM e.created_at) * 1000000)::bigint AS created_at,
-       f.frontier, $5::bigint AS horizon, NULL::float8 AS oldest_pending_secs
+       f.frontier, pg_snapshot_xmax(pg_current_snapshot())::text::bigint AS horizon, NULL::float8 AS oldest_pending_secs
 FROM pipeline_event_frontier f
 LEFT JOIN LATERAL (
     SELECT tx_id, id, organization_id, job_id, kind, stage_ids, application_ids, created_at
@@ -481,6 +483,9 @@ pub async fn replay(
     let poll = decode_rows(rows)?;
     Ok(Replay {
         frontier: poll.frontier,
+        // A replay reads the snapshot's `xmax` in the place of the horizon. A board read's
+        // position can equal it on an idle server, so only a higher one is foreign.
+        foreign_position: after.tx_id > poll.horizon,
         events: poll.events,
     })
 }
@@ -505,6 +510,45 @@ pub async fn read_frontier(pool: &PgPool) -> Result<i64, DbError> {
     Ok(frontier)
 }
 
+/// Drops the positions that another PostgreSQL server wrote: after a restore into a new server,
+/// the stored transaction numbers can be ahead of its own. A row that a snapshot sees was written
+/// by a transaction below the snapshot's `xmax`, so an event or sample at or above it is foreign,
+/// and so is a frontier there, which goes back to 0 (ADR 0009 §2).
+pub async fn reset_foreign_positions(pool: &PgPool) -> Result<(), DbError> {
+    let mut tx = SystemTx::begin_read_committed(pool).await?;
+    let events = sqlx::query(
+        "DELETE FROM pipeline_events
+         WHERE tx_id >= pg_snapshot_xmax(pg_current_snapshot())::text::bigint",
+    )
+    .execute(tx.conn())
+    .await?
+    .rows_affected();
+    let samples = sqlx::query(
+        "DELETE FROM pipeline_event_horizons
+         WHERE horizon >= pg_snapshot_xmax(pg_current_snapshot())::text::bigint",
+    )
+    .execute(tx.conn())
+    .await?
+    .rows_affected();
+    let frontiers = sqlx::query(
+        "UPDATE pipeline_event_frontier SET frontier = 0
+         WHERE frontier >= pg_snapshot_xmax(pg_current_snapshot())::text::bigint",
+    )
+    .execute(tx.conn())
+    .await?
+    .rows_affected();
+    tx.commit().await?;
+    if events + samples + frontiers > 0 {
+        tracing::warn!(
+            events,
+            samples,
+            frontiers,
+            "dropped live board positions written by another PostgreSQL server"
+        );
+    }
+    Ok(())
+}
+
 /// How long a row must have been readable before the sweep may delete it.
 pub const RETENTION: Duration = Duration::from_secs(15 * 60);
 /// How long horizon samples are kept.
@@ -515,6 +559,7 @@ const SWEEP_BATCH: i64 = 1000;
 /// advances the stored frontier (committed before any delete), then deletes
 /// rows below it in batches. Returns how many rows were deleted.
 pub async fn sweep(pool: &PgPool) -> Result<u64, DbError> {
+    reset_foreign_positions(pool).await?;
     let mut tx = SystemTx::begin(pool).await?;
     sqlx::query(
         "INSERT INTO pipeline_event_horizons (sampled_at, horizon)

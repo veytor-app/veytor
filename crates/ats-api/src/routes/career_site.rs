@@ -241,7 +241,7 @@ pub async fn list_career_site_revisions(
     query: Result<Query<ListCareerSiteRevisions>, QueryRejection>,
 ) -> Result<Json<CareerSiteRevisionPage>, ApiError> {
     let unit = require_manage(&scope)?;
-    let Query(query) = query.map_err(|_| ApiError::MalformedRequest)?;
+    let Query(query) = query.map_err(|_| ApiError::MalformedQuery)?;
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
     if !(1..=MAX_LIMIT).contains(&limit) {
         return Err(invalid("/limit", "Use 1 to 100.", "career_site.limit"));
@@ -249,7 +249,7 @@ pub async fn list_career_site_revisions(
     let after = query
         .cursor
         .as_deref()
-        .map(|text| ListCursor::decode(text).ok_or(ApiError::MalformedRequest))
+        .map(|text| ListCursor::decode(text).ok_or(ApiError::MalformedQuery))
         .transpose()?
         .map(|cursor| {
             let id = CareerSiteRevisionId::from_uuid(cursor.id.as_uuid());
