@@ -41586,7 +41586,17 @@
                 }
               }
             },
-            "description": "Calendar-unavailable, or a database lock wait timed out: retryable."
+            "description": "Calendar-unavailable, or a database lock wait timed out: retryable.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -42076,7 +42086,17 @@
                 }
               }
             },
-            "description": "Calendar-unavailable: retryable."
+            "description": "Calendar-unavailable: retryable.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [

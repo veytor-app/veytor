@@ -636,6 +636,7 @@ impl ApiError {
             | Self::BudgetExhausted { retry_after }
             | Self::TooManyStreams { retry_after }
             | Self::LockTimeout { retry_after } => Some(*retry_after),
+            Self::CalendarUnavailable => Some(CALENDAR_RETRY_AFTER),
             _ => None,
         }
     }
@@ -779,6 +780,9 @@ struct ProblemKind {
     status: StatusCode,
     detail: &'static str,
 }
+
+/// The `Retry-After` of `calendar-unavailable` (interview scheduling spec §4).
+const CALENDAR_RETRY_AFTER: Duration = Duration::from_secs(30);
 
 const GENERIC_5XX_DETAIL: &str = "The server could not complete the request. Try again later.";
 

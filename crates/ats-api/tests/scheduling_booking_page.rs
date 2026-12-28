@@ -29,7 +29,7 @@ use common::{AuthApp, ORIGIN, TestResponse, call};
 const STATE: &str = "/v1/scheduling/current";
 
 struct World {
-    app: AuthApp,
+    app: Arc<AuthApp>,
     org: OrganizationId,
     unit: BusinessUnitId,
     owner: UserId,
@@ -86,7 +86,7 @@ impl World {
                 .with_scheduling_queues(Arc::new(sync), Arc::new(messages))
         });
         let world = Self {
-            app,
+            app: Arc::new(app),
             org,
             unit,
             owner,
@@ -97,6 +97,44 @@ impl World {
         };
         world.connect(owner, &world.token, "owner").await;
         world
+    }
+
+    /// The same application seen from another unit, with `owner` of `org` acting.
+    fn at(&self, org: OrganizationId, unit: BusinessUnitId, owner: UserId, token: String) -> Self {
+        Self {
+            app: self.app.clone(),
+            org,
+            unit,
+            owner,
+            token,
+            provider: self.provider.clone(),
+            sync: self.sync,
+            messages: self.messages,
+        }
+    }
+
+    /// A second organization, with its own owner and calendar.
+    async fn another_organization(&self) -> Self {
+        let pool = &self.app.pool;
+        let (org, unit) = testing::create_organization(pool, "other").await;
+        let email = "owner@other.example";
+        let owner = testing::insert_user(pool, org, email, OrgRole::Owner, None).await;
+        let token = session(&self.app, org, owner).await;
+        let world = self.at(org, unit, owner, token);
+        world.connect(owner, &world.token, "other").await;
+        world
+    }
+
+    /// An interviewer of the unit, with a connected calendar and working hours.
+    async fn interviewer(&self, account: &str) -> (UserId, String) {
+        let pool = &self.app.pool;
+        let email = format!("{account}@booking.example");
+        let user = testing::insert_user(pool, self.org, &email, OrgRole::Member, None).await;
+        let role = BusinessUnitRole::Interviewer;
+        testing::insert_membership(pool, self.org, user, self.unit, role).await;
+        let session = session(&self.app, self.org, user).await;
+        self.connect(user, &session, account).await;
+        (user, session)
     }
 
     /// Connects `user`'s calendar as `account` and saves working hours around the clock.
@@ -154,6 +192,12 @@ impl World {
 
     /// A one-hour link with the owner, shared, for a new candidate.
     async fn link(&self, email: Option<&str>) -> Link {
+        let with = json!({ "interviewer_user_id": self.owner.as_uuid() });
+        self.link_with(email, with).await
+    }
+
+    /// The same for the interviewer or the pool that `with` names.
+    async fn link_with(&self, email: Option<&str>, mut with: Value) -> Link {
         let candidate = testing::insert_candidate(
             &self.app.pool,
             self.org,
@@ -182,12 +226,13 @@ impl World {
         )
         .await
         .application_id;
+        with["title"] = json!("Technical interview");
+        with["duration_minutes"] = json!(60);
         let created = self
             .staff(
                 "POST",
                 &format!("applications/{application}/scheduling-links"),
-                Some(json!({ "interviewer_user_id": self.owner.as_uuid(),
-                    "title": "Technical interview", "duration_minutes": 60 })),
+                Some(with),
             )
             .await;
         assert_eq!(created.status, 201, "{}", created.text);
@@ -312,6 +357,16 @@ impl World {
         .await
     }
 
+    /// Past every legal hold, so an erasure runs now and is not only scheduled.
+    async fn out_of_hold(&self, link: &Link) {
+        self.sql(&format!(
+            "UPDATE candidates SET last_activity_at = now() - interval '3 years'
+             WHERE id = '{}'",
+            link.candidate
+        ))
+        .await;
+    }
+
     async fn activity(&self, link: &Link) -> String {
         self.value(&format!(
             "SELECT concat_ws(' ', last_activity_at, retention_until) FROM candidates
@@ -386,6 +441,7 @@ async fn slots_leave_out_busy_times_and_cut_the_window() {
     let down = world.slots(&link, start - hour * 2, start + hour * 2).await;
     assert_eq!(down.status, 503, "{}", down.text);
     assert!(down.text.contains("calendar-unavailable"));
+    assert_eq!(down.headers["retry-after"], "30");
 }
 
 #[tokio::test]
@@ -501,6 +557,13 @@ async fn a_reschedule_opens_the_link_again_and_its_retry_changes_nothing() {
     assert_eq!(stale.status, 409, "{}", stale.text);
     assert_eq!(stale.json()["type"], "urn:talvoro:problem:booking-changed");
     assert_eq!(stale.json()["scheduling"]["status"], "booked");
+    // A second tab that still shows the first booking moves nothing either.
+    let footprint = world.footprint(&link).await;
+    let stale = world.change(&link, "reschedule", &booking).await;
+    assert_eq!(stale.status, 409, "{}", stale.text);
+    assert_eq!(stale.json()["type"], "urn:talvoro:problem:booking-changed");
+    assert_eq!(stale.json()["scheduling"]["status"], "booked");
+    assert_eq!(world.footprint(&link).await, footprint);
 
     // The third reschedule was the last one.
     world
@@ -815,13 +878,32 @@ async fn an_interviewer_sees_their_interviews_only_while_they_have_access_to_the
     assert_eq!(later.json()["items"], json!([]));
     assert_eq!(feed("?to=soon").await.status, 422);
 
+    let pool = &world.app.pool;
+    let unit = testing::create_business_unit(pool, world.org, "second").await;
+    let role = BusinessUnitRole::Interviewer;
+    testing::insert_membership(pool, world.org, ivy, unit, role).await;
+    let second = world.at(world.org, unit, world.owner, world.token.clone());
+    let link = second.link(Some("b@booking.example")).await;
+    let kept = second.booked(&link, slot(4)).await;
     world
         .sql(&format!(
-            "DELETE FROM business_unit_memberships WHERE user_id = '{}'",
+            "UPDATE scheduled_events SET interviewer_user_id = '{}'",
             ivy.as_uuid()
         ))
         .await;
-    assert_eq!(feed("").await.json()["items"], json!([]));
+    assert_eq!(feed("").await.json()["items"].as_array().unwrap().len(), 2);
+
+    world
+        .sql(&format!(
+            "DELETE FROM business_unit_memberships
+             WHERE user_id = '{}' AND business_unit_id = '{}'",
+            ivy.as_uuid(),
+            world.unit.as_uuid()
+        ))
+        .await;
+    let left = feed("").await.json();
+    assert_eq!(left["items"].as_array().unwrap().len(), 1, "{left}");
+    assert_eq!(left["items"][0]["id"], kept);
 }
 
 #[tokio::test]
@@ -853,6 +935,7 @@ async fn erasure_purges_nothing_for_a_cancel_whose_create_never_ran() {
     let booking = world.booked(&link, slot(2)).await;
     let cancelled = world.change(&link, "cancel", &booking).await;
     assert_eq!(cancelled.status, 200, "{}", cancelled.text);
+    world.out_of_hold(&link).await;
 
     let erased = world
         .staff(
@@ -863,6 +946,7 @@ async fn erasure_purges_nothing_for_a_cancel_whose_create_never_ran() {
         .await;
 
     assert_eq!(erased.status, 200, "{}", erased.text);
+    assert_eq!(erased.json()["status"], "completed");
     assert_eq!(
         world
             .value(
@@ -939,5 +1023,162 @@ async fn a_link_that_opens_again_can_be_booked_after_its_first_expiry() {
             .expect("the sweep");
 
         world.booked(&link, slot(day + 1)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_pool_offers_every_members_free_time_while_one_calendar_answers() {
+    let world = World::new().await;
+    let (ana, _) = world.interviewer("ana").await;
+    let (ben, _) = world.interviewer("ben").await;
+    let pool = world
+        .staff(
+            "POST",
+            "interviewer-pools",
+            Some(json!({ "name": "Engineering", "allocation": "round_robin",
+                "member_user_ids": [ana.as_uuid(), ben.as_uuid()] })),
+        )
+        .await;
+    assert_eq!(pool.status, 201, "{}", pool.text);
+    let with = json!({ "pool_id": pool.json()["id"] });
+    let link = world.link_with(Some("a@booking.example"), with).await;
+    let hour = SignedDuration::from_hours(1);
+    let (first, second) = (slot(2), slot(2) + hour * 4);
+    for (account, start) in [("ana", first), ("ben", second)] {
+        let busy = Interval {
+            start,
+            end: start + hour,
+        };
+        world.provider.set_busy(account, vec![busy]);
+    }
+    let offered = async || {
+        let found = world.slots(&link, first - hour, second + hour).await;
+        let starts = found.json()["slots"].as_array().map(|slots| {
+            [first, second].map(|at| slots.iter().any(|slot| slot["starts_at"] == at.to_string()))
+        });
+        (found, starts)
+    };
+
+    let (both, starts) = offered().await;
+    assert_eq!(both.status, 200, "{}", both.text);
+    assert_eq!(starts, Some([true, true]), "{}", both.text);
+
+    // Either call may be the one that fails: only the other member's free time is left.
+    world.provider.fail_next(1, CalendarError::Retryable);
+    let (one, starts) = offered().await;
+    assert_eq!(one.status, 200, "{}", one.text);
+    let starts = starts.expect("slots");
+    assert_ne!(starts[0], starts[1], "{}", one.text);
+
+    world.provider.fail_next(2, CalendarError::Retryable);
+    let (none, _) = offered().await;
+    assert_eq!(none.status, 503, "{}", none.text);
+    assert!(none.text.contains("calendar-unavailable"));
+}
+
+#[tokio::test]
+async fn a_link_cannot_change_the_booking_of_another_link_or_organization() {
+    let world = World::new().await;
+    let other = world.another_organization().await;
+    let theirs = other.link(Some("b@other.example")).await;
+    let their_booking = other.booked(&theirs, slot(2)).await;
+    let link = world.link(Some("a@booking.example")).await;
+    world.booked(&link, slot(3)).await;
+    let neighbour = world.link(Some("c@booking.example")).await;
+    let neighbour_booking = world.booked(&neighbour, slot(4)).await;
+
+    for (owner, target, booking) in [
+        (&other, &theirs, &their_booking),
+        (&world, &neighbour, &neighbour_booking),
+    ] {
+        for what in ["reschedule", "cancel"] {
+            let before = (owner.footprint(target).await, world.footprint(&link).await);
+            let refused = world.change(&link, what, booking).await;
+            assert_eq!(refused.status, 409, "{what}: {}", refused.text);
+            assert_eq!(
+                refused.json()["type"],
+                "urn:talvoro:problem:booking-changed"
+            );
+            let after = (owner.footprint(target).await, world.footprint(&link).await);
+            assert_eq!(after, before, "{what}");
+        }
+    }
+}
+
+/// An erasure and a booking that wait for the same candidate run in the order they arrived.
+#[tokio::test]
+async fn an_erasure_and_a_booking_that_race_leave_no_confirmed_interview() {
+    let world = World::new().await;
+    for (n, erasure_first) in [true, false].into_iter().enumerate() {
+        let email = format!("c{n}@booking.example");
+        let link = world.link(Some(&email)).await;
+        let day = 2 + i64::try_from(n).expect("small");
+        world.out_of_hold(&link).await;
+        let mut holder = world.tx().await;
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *holder)
+            .await
+            .expect("the holder");
+        sqlx::query("SELECT 1 FROM candidates WHERE id = $1 FOR UPDATE")
+            .bind(link.candidate)
+            .execute(&mut *holder)
+            .await
+            .expect("the candidate lock");
+        let erasure = async || {
+            let uri = format!("candidates/{}/erasure", link.candidate);
+            world
+                .staff("POST", &uri, Some(json!({ "confirm": true })))
+                .await
+        };
+        let booking = async || world.book(&link, slot(day)).await;
+        let release = async |waiters| {
+            testing::until_waiters_on(&world.app.pool, pid, waiters).await;
+        };
+
+        let (erased, booked) = if erasure_first {
+            let later = async {
+                release(1).await;
+                let booking = booking();
+                let commit = async {
+                    release(2).await;
+                    holder.commit().await.expect("commit");
+                };
+                tokio::join!(booking, commit).0
+            };
+            tokio::join!(erasure(), later)
+        } else {
+            let later = async {
+                release(1).await;
+                let erasure = erasure();
+                let commit = async {
+                    release(2).await;
+                    holder.commit().await.expect("commit");
+                };
+                tokio::join!(erasure, commit).0
+            };
+            let (booked, erased) = tokio::join!(booking(), later);
+            (erased, booked)
+        };
+
+        assert_eq!(erased.status, 200, "{}", erased.text);
+        let events = world
+            .value(&format!(
+                "SELECT coalesce(string_agg(concat_ws('/', status, cancel_reason), ','), '')
+                 FROM scheduled_events WHERE link_id = '{}'",
+                link.id
+            ))
+            .await;
+        if erasure_first {
+            assert_eq!(booked.status, 401, "{}", booked.text);
+            assert_eq!(events, "");
+        } else {
+            // The answer reads the state after the commit, which the erasure may have reached.
+            assert!(
+                [200, 401].contains(&booked.status.as_u16()),
+                "{}",
+                booked.text
+            );
+            assert_eq!(events, "cancelled/candidate_erased");
+        }
     }
 }

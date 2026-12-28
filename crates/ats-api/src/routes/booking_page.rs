@@ -151,7 +151,7 @@ pub struct SlotWindow {
         (status = 409, description = "Link-already-booked.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation-failed: a missing or malformed from or to, to <= from, or more than 336 hours.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 429, description = "Rate limited.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "When the client may retry."))),
-        (status = 503, description = "Calendar-unavailable: retryable.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Calendar-unavailable: retryable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds to wait before retrying."))),
     ),
     security(()),
 )]
@@ -204,7 +204,7 @@ pub async fn list_scheduling_slots(
         (status = 409, description = "Slot-unavailable, link-already-booked, or reminder-destination-changed (with the current state in `scheduling`). After link-already-booked, read the state.", body = SchedulingConflict, content_type = "application/problem+json"),
         (status = 422, description = "Validation-failed.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 429, description = "Rate limited.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "When the client may retry."))),
-        (status = 503, description = "Calendar-unavailable, or a database lock wait timed out: retryable.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Calendar-unavailable, or a database lock wait timed out: retryable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds to wait before retrying."))),
     ),
     security(()),
 )]
