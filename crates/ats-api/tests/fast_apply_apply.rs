@@ -259,11 +259,12 @@ async fn an_email_application_is_confirmed_through_its_link_and_signed_out() {
         .portal(
             "POST",
             "/v1/portal/application-confirmations",
-            None,
+            Some("__Host-talvoro_confirmation=left-by-someone-else"),
             Some(json!({ "token": f.queued_token().await })),
         )
         .await;
     assert_eq!(opened.status, 200, "{}", opened.text);
+    opened.assert_sets_and_clears_old("confirmation");
     let set = opened.headers["set-cookie"].to_str().unwrap();
     assert!(set.starts_with("__Host-veytor_confirmation="), "{set}");
     let cookie = set.split(';').next().unwrap().to_owned();

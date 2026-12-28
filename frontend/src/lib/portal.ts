@@ -590,6 +590,7 @@ const exportMembers = {
   screenings: rows,
   application_submissions: rows,
   import_rows: rows,
+  interviews: rows,
   resume_parses: rows,
   inbound_email_receipts: rows,
   application_fit_evaluations: rows,

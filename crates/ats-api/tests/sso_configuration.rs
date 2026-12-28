@@ -347,6 +347,7 @@ async fn start_checks_the_domain_without_looking_up_a_user_and_returns_the_brows
     ] {
         assert!(authorization_url.contains(parameter), "{authorization_url}");
     }
+    response.assert_sets_and_clears_old("sso");
     let cookie = response.set_cookie();
     assert!(cookie.starts_with("__Host-veytor_sso="));
     for attribute in [
@@ -654,6 +655,10 @@ async fn assert_session_rotation(previous_tenant_differs: bool) {
         .unwrap();
     let (session, attributes) = session.split_once(';').unwrap();
     assert_eq!(attributes, " HttpOnly; Secure; SameSite=Lax; Path=/");
+    assert_eq!(
+        cookies.next().unwrap(),
+        "__Host-talvoro_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0"
+    );
     assert!(cookies.next().is_none());
     assert_ne!(session, old_session);
     assert_eq!(
@@ -760,7 +765,9 @@ fn callback_request(
     axum::http::Request::get(format!("/v1/auth/sso/callback?{query}"))
         .header(
             "cookie",
-            format!("{flow_cookie}; __Host-veytor_session={session}"),
+            format!(
+                "{flow_cookie}; __Host-veytor_session={session}; __Host-talvoro_session={session}"
+            ),
         )
         .body(axum::body::Body::empty())
         .unwrap()
