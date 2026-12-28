@@ -2,9 +2,10 @@
  * The migration importer through the generated client (migration importer spec §§6.2, 7.3, 7.4).
  * Every operation needs `imports.manage` in the unit.
  *
- * A batch is asked again while the server works on it (`inspecting`, `validating`).
+ * A batch is asked again while the server works on it (`inspecting`, `validating`, `committing`), by
+ * `pollImports`.
  */
-import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
+import { infiniteQueryOptions, type QueryClient, type QueryKey, queryOptions } from "@tanstack/react-query";
 
 import {
   ApiError,
@@ -15,7 +16,7 @@ import {
   notifyApiError,
 } from "./api-client";
 import type { components } from "./api-types.gen";
-import { backgroundHeaders, liveReads } from "./background-reads";
+import { backgroundHeaders, liveReads, pollActive } from "./background-reads";
 import { xhrFetch } from "./xhr-fetch";
 
 type Schema = components["schemas"];
@@ -41,6 +42,16 @@ const WORKING: readonly ImportStatus[] = ["inspecting", "validating", "committin
 
 export const IMPORTS_QUERY_KEY = ["imports"] as const;
 
+/** Whether the server is still working on a batch in this status. */
+export function isWorking(status: ImportStatus) {
+  return WORKING.includes(status);
+}
+
+/** Asks for a batch or the history again, as background reads; returns the stop. */
+export function pollImports(client: QueryClient, queryKey: QueryKey) {
+  return pollActive(client, queryKey, WORKING_POLL_MS);
+}
+
 function batchPath(unit: string, id: string) {
   return { business_unit_id: unit, import_id: id };
 }
@@ -60,10 +71,6 @@ export function importQueryOptions(unit: string, id: string) {
         signal: context.signal,
         ...backgroundHeaders(context),
       }),
-    refetchInterval: (query) => {
-      const status = query.state.data?.status;
-      return status && WORKING.includes(status) ? WORKING_POLL_MS : false;
-    },
   });
 }
 
@@ -88,20 +95,17 @@ export function importHistoryQueryOptions(unit: string) {
     ...liveReads,
     staleTime: 0,
     queryKey: [...IMPORTS_QUERY_KEY, unit, "history"],
-    queryFn: ({ pageParam, signal }) =>
+    queryFn: (context) =>
       apiClient.GET("/v1/business-units/{business_unit_id}/imports", {
         params: {
           path: { business_unit_id: unit },
-          query: { limit: HISTORY_PAGE_SIZE, ...(pageParam ? { cursor: pageParam } : {}) },
+          query: { limit: HISTORY_PAGE_SIZE, ...(context.pageParam ? { cursor: context.pageParam } : {}) },
         },
-        signal,
+        signal: context.signal,
+        ...backgroundHeaders(context),
       }),
     initialPageParam: "",
     getNextPageParam: (page) => page.next_cursor ?? undefined,
-    refetchInterval: (query) =>
-      query.state.data?.pages.some((page) => page.items.some((batch) => WORKING.includes(batch.status)))
-        ? WORKING_POLL_MS
-        : false,
   });
 }
 

@@ -4308,7 +4308,7 @@
         "cell_too_long": "A value in the file has more than 10,000 characters. Shorten it and upload again.",
         "nested_too_deep": "The JSON is nested too deeply. Flatten it and upload again."
       },
-      "permission_revoked": "The import stopped because the permission of the person who started it was removed. Ask an admin for access, then upload again.",
+      "permission_revoked": "The import stopped because the person who started it lost the permission to import, or the business unit was archived. Ask an admin to check, then upload again.",
       "job_failed": "The import stopped on a server problem. Upload the file again; rows already imported are skipped.",
       "mapping": {
         "identity_key_required": "Map at least one of email, phone, tax ID or LinkedIn URL.",
@@ -4515,7 +4515,7 @@
       "tooLarge": "The file is larger than 25 MiB. Split it into smaller files and upload each one.",
       "limit": "This unit already has 10 imports in progress. Finish or cancel one, then upload again.",
       "tooMany": "Too many uploads in a short time. Wait a few minutes, then upload again.",
-      "storageUnavailable": "File storage is not available. Nothing was stored. Try again later.",
+      "storageUnavailable": "The file can't be uploaded right now. Try again in a few minutes.",
       "outcomeUnknown": "The connection was lost, so the file may have been received. Upload it again; an unused import expires after 14 days.",
       "failed": "The file could not be uploaded. Try again."
     },
@@ -4558,7 +4558,13 @@
       "back": "Back to columns",
       "conflict": "This import changed in the meantime. Check its status and map it again.",
       "unknown": "The answer was lost, so the mapping may have been saved. Check the status before trying again.",
-      "failed": "The mapping could not be saved. Try again."
+      "failed": "The mapping could not be saved. Try again.",
+      "leave": {
+        "title": "Leave without saving the mapping?",
+        "description": "Your column and value choices are not saved.",
+        "stay": "Keep mapping",
+        "leave": "Leave without saving"
+      }
     },
     "defaults": {
       "title": "Values for rows that do not have their own",
