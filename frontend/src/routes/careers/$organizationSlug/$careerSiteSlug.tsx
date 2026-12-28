@@ -8,6 +8,9 @@ import { z } from "zod";
 import { RolesBoard, SiteRenderer } from "@/components/career-site/site-renderer";
 import { CareersStatus } from "@/components/jobs/careers-pages";
 import type { components } from "@/lib/api-types.gen";
+import { headEntries, namedPageHead } from "@/lib/careers/page-head";
+import { pageHead } from "@/lib/careers/server-page";
+import { usePageHead, useServerPageTakeover } from "@/lib/careers/use-careers-page";
 import { careersQueryOptions, publicCareerSite, usePublishedData } from "@/lib/jobs/careers";
 
 export const Route = createFileRoute("/careers/$organizationSlug/$careerSiteSlug")({
@@ -15,6 +18,7 @@ export const Route = createFileRoute("/careers/$organizationSlug/$careerSiteSlug
     country: z.string().optional().catch(undefined),
     department: z.string().optional().catch(undefined),
   }),
+  head: ({ match }) => headEntries(pageHead(match.pathname)),
   component: PublicSite,
 });
 
@@ -31,6 +35,19 @@ function PublicSite() {
       document.documentElement.lang = previous;
     };
   }, [language]);
+  const hero = page?.blocks.find((block) => block.type === "hero");
+  const logo = page?.theme.logo_url;
+  usePageHead(
+    page
+      ? {
+          ...namedPageHead(page.display_name, hero?.subheadline),
+          image: logo ?? undefined,
+          canonical: `${window.location.origin}/careers/${organizationSlug}/${careerSiteSlug}`,
+        }
+      : "keep",
+  );
+  // A page with a list of roles takes over from the server's page when that list is there.
+  useServerPageTakeover(Boolean(page && !page.blocks.some((block) => block.type === "open_roles_board")));
   // A background refetch keeps the page, with its scroll position and open questions.
   if (!page)
     return (
@@ -78,6 +95,7 @@ function PublicRoles({
     placeholderData: keepPreviousData,
   });
   const roles = usePublishedData(query);
+  useServerPageTakeover(Boolean(roles));
   return (
     <RolesBoard
       jobs={query.data?.items ?? []}
