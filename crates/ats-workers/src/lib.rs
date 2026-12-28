@@ -408,6 +408,8 @@ pub struct WorkerSettings {
     pub calendar_sync: Option<ats_core::scheduling::booking::sync::Settings>,
     /// Sends the candidate's interview messages. `None` as `offer_mail`: their tasks stay queued.
     pub message_mail: Option<ats_core::scheduling::booking::messages::Settings>,
+    /// Sends interview reminders. `None` as `offer_mail`: their tasks stay queued.
+    pub reminder_mail: Option<ats_core::scheduling::booking::reminders::Settings>,
     pub webhooks: Option<webhooks::WebhookWorkerSettings>,
     /// The resume parse and purge jobs. `None` without an LLM gateway: their tasks stay queued.
     pub resumes: Option<resume_jobs::ResumeSettings>,
@@ -445,6 +447,7 @@ impl WorkerSettings {
             invitation_mail: None,
             calendar_sync: None,
             message_mail: None,
+            reminder_mail: None,
             webhooks: None,
             resumes: None,
             talent: talent_jobs::TalentSettings::default(),
@@ -456,7 +459,7 @@ impl WorkerSettings {
 }
 
 /// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
-pub const JOB_WORKERS: u32 = 51;
+pub const JOB_WORKERS: u32 = 52;
 
 /// The jobs that also have a schedule, and so a running scheduler.
 pub const SCHEDULERS: u32 = 21;
@@ -808,6 +811,7 @@ impl Workers {
             &mut supervisor,
             pool.clone(),
             settings.invitation_mail.is_some(),
+            settings.reminder_mail.is_some(),
             settings
                 .invitation_mail
                 .as_ref()
@@ -820,6 +824,9 @@ impl Workers {
         }
         if let Some(mail) = settings.message_mail {
             scheduling::add_messages(&mut supervisor, pool.clone(), mail).await?;
+        }
+        if let Some(mail) = settings.reminder_mail {
+            scheduling::add_reminders(&mut supervisor, pool.clone(), mail).await?;
         }
         if let Some(mail) = settings.invitation_mail {
             scheduling::add_invitation(&mut supervisor, pool.clone(), mail).await?;

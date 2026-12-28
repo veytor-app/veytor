@@ -250,6 +250,7 @@ pub async fn book_scheduling_slot(
     let booking = Booking {
         pool: &state.pool,
         queue: state.calendar_sync_queue.as_ref(),
+        reminders: state.scheduling_reminders.as_ref(),
         seam: &DatabaseSeam,
         lock_timeout: state.lock_timeout,
     };

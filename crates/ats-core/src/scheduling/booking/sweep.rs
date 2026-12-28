@@ -13,9 +13,10 @@ use crate::db::DbError;
 use crate::ids::OrganizationId;
 use crate::queue::{
     CalendarSyncInput, CalendarSyncQueue, SchedulingInvitationInput, SchedulingInvitationQueue,
-    SchedulingMessage, SchedulingMessageInput, SchedulingMessageQueue,
+    SchedulingMessage, SchedulingMessageInput, SchedulingMessageQueue, SchedulingReminderQueue,
 };
 use crate::repo::{record_query, tenant_sql};
+use crate::scheduling::booking::reminders;
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
 /// Organization IDs only; each organization is then swept in its own scope.
@@ -101,6 +102,32 @@ WHERE /*tenant*/e.organization_id = $1
   AND ",
     no_live_task!("scheduling.confirmation")
 );
+
+/// Where the sweeps enqueue again. Without `invitations` or `reminders`, mail cannot be sent
+/// and that work stays where it is.
+pub struct SweepQueues<'a> {
+    pub invitations: Option<&'a dyn SchedulingInvitationQueue>,
+    pub syncs: &'a dyn CalendarSyncQueue,
+    pub messages: &'a dyn SchedulingMessageQueue,
+    pub reminders: Option<&'a dyn SchedulingReminderQueue>,
+}
+
+/// One run of the scheduled sweep: links, events, then reminders. A sweep that fails does not
+/// hold the ones after it; the run then reports the failure.
+pub async fn run_all(
+    pool: &PgPool,
+    queues: SweepQueues<'_>,
+    now: Timestamp,
+    lock_timeout: Duration,
+) -> Result<(), DbError> {
+    let links = sweep(pool, queues.invitations, lock_timeout).await;
+    let events = sweep_events(pool, queues.syncs, queues.messages, now, lock_timeout).await;
+    let reminders = match queues.reminders {
+        Some(queue) => reminders::sweep(pool, queue, now, lock_timeout).await,
+        None => Ok(()),
+    };
+    links.and(events).and(reminders)
+}
 
 /// Enqueues again the calendar sync and the confirmation of an event whose task is lost, one
 /// organization at a time. `now` is the reading of the clock that wrote the claims.

@@ -1,0 +1,12 @@
+Your interview for {job_title} at {organization_name} starts soon
+---
+Hello,
+
+Your interview with {organization_name} for {job_title} starts soon.
+
+Interview: {interview_title}
+When: {start_local}
+Interviewer: {interviewer_name}
+Video link: {video_link}
+
+To reschedule or cancel: {link}
