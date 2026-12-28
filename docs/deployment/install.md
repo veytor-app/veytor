@@ -262,6 +262,11 @@ Cookie and header names changed from `talvoro` to `veytor` (ADR 0019). The updat
 
 Replace every instance of 1.0.0 at the same time. A 1.0.0 instance does not read a cookie that a newer instance set, so with both behind one address, a user who signs in during the update can be asked to sign in again.
 
+If you return to 1.0.0, people who signed in since the update sign in again, and the theme, the
+language, and the active unit go back to their defaults. Returning is more than a change of build:
+restore the backup that you took before the update and run it with the old build, as
+[Back to an earlier version](backup.md#back-to-an-earlier-version) describes.
+
 ## 7. Check it
 
 Use your own origin.

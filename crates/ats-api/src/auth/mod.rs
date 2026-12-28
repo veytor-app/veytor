@@ -48,14 +48,17 @@ pub const SESSION_COOKIE: &str = "__Host-veytor_session";
 /// The name of the session cookie in 1.0.0, read until 2.0 and cleared with the new one.
 pub const OLD_SESSION_COOKIE: &str = "__Host-talvoro_session";
 
-/// The `Set-Cookie` value that stores `token`: `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`,
+/// The `Set-Cookie` values that store `token` and clear the 1.0.0 name (ADR 0019), to be
+/// appended, never inserted. The cookie is: `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`,
 /// no `Domain`, always, including on `localhost`.
-pub fn session_cookie(token: &SessionToken) -> HeaderValue {
-    HeaderValue::from_str(&format!(
+pub fn session_cookie(token: &SessionToken) -> [HeaderValue; 2] {
+    let [_, cleared_old] = cleared_session_cookies();
+    let set = HeaderValue::from_str(&format!(
         "{SESSION_COOKIE}={}; HttpOnly; Secure; SameSite=Lax; Path=/",
         token.cookie_value()
     ))
-    .expect("a base64url token is a valid header value")
+    .expect("a base64url token is a valid header value");
+    [set, cleared_old]
 }
 
 /// The `Set-Cookie` values that clear the session cookie, under its new and its old name.
@@ -1207,7 +1210,7 @@ mod tests {
     #[test]
     fn the_cookie_has_exactly_the_required_attributes() {
         let token = SessionToken::generate();
-        let cookie = session_cookie(&token);
+        let [cookie, _] = session_cookie(&token);
         assert_eq!(
             cookie.to_str().unwrap(),
             format!(

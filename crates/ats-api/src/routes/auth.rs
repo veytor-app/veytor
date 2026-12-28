@@ -219,7 +219,7 @@ pub(crate) fn trace_id(request_id: &Option<Extension<RequestId>>) -> &str {
             status = 200,
             description = "Signed in. The session cookie is set.",
             body = Me,
-            headers(("Set-Cookie" = String, description = "The `__Host-veytor_session` cookie.")),
+            headers(("Set-Cookie" = String, description = "The `__Host-veytor_session` cookie. Also clears `__Host-talvoro_session` of 1.0.0.")),
         ),
         (status = 401, description = "Invalid Credentials: the organization, email, or password is incorrect, or the user is deactivated. One body for every cause. Or Unauthenticated: the request carries an `Authorization` header, so it sets no session.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -306,7 +306,9 @@ pub async fn create_session(
     let me = load_me(&ctx).await?;
     let mut response = (StatusCode::OK, axum::Json(me)).into_response();
     let headers = response.headers_mut();
-    headers.insert(SET_COOKIE, session_cookie(&signed_in.token));
+    for cookie in session_cookie(&signed_in.token) {
+        headers.append(SET_COOKIE, cookie);
+    }
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(response)
 }

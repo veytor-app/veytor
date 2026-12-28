@@ -382,7 +382,7 @@ pub(crate) fn spawn_delivery(state: &AppState, challenge_id: uuid::Uuid, trace: 
             status = 200,
             description = "Signed in (the overview, with the cookie), the units to choose from, or the confirmation of an application (no cookie).",
             body = PortalCodeVerified,
-            headers(("Set-Cookie" = String, description = "The `__Host-veytor_portal` session cookie, when signed in.")),
+            headers(("Set-Cookie" = String, description = "The `__Host-veytor_portal` session cookie, when signed in, and the clear of `__Host-talvoro_portal` of 1.0.0.")),
         ),
         (status = 401, description = "Unauthenticated: the request carries an `Authorization` header, which no portal request may.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -468,7 +468,7 @@ pub async fn verify_portal_code(
             status = 200,
             description = "Signed in to the candidate's record, with the cookie.",
             body = PortalMe,
-            headers(("Set-Cookie" = String, description = "The `__Host-veytor_portal` session cookie.")),
+            headers(("Set-Cookie" = String, description = "The `__Host-veytor_portal` session cookie. Also clears `__Host-talvoro_portal` of 1.0.0.")),
         ),
         (status = 401, description = "Unauthenticated: the request carries an `Authorization` header, which no portal request may.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -509,7 +509,7 @@ pub async fn recover_portal_code(
             status = 200,
             description = "Signed in to that unit's record.",
             body = PortalMe,
-            headers(("Set-Cookie" = String, description = "The `__Host-veytor_portal` session cookie.")),
+            headers(("Set-Cookie" = String, description = "The `__Host-veytor_portal` session cookie. Also clears `__Host-talvoro_portal` of 1.0.0.")),
         ),
         (status = 400, description = "Invalid Token: the token is unknown, expired or used, or its candidate no longer holds the number.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, description = "Unauthenticated: the request carries an `Authorization` header, which no portal request may.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -600,7 +600,9 @@ async fn finish(
             )
                 .into_response();
             let headers = response.headers_mut();
-            headers.insert(SET_COOKIE, portal_cookie(&token));
+            for cookie in portal_cookie(&token) {
+                headers.append(SET_COOKIE, cookie);
+            }
             headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
             Ok(response)
         }

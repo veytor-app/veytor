@@ -22,7 +22,7 @@ Amended 2026-12-27 (Board): nothing a user, a candidate or an operator can see c
 | Request header | `X-Veytor-Background` | `X-Talvoro-Background` | The server reads either. Sent with different values under both names, the request is `400 malformed-request`. |
 | Request header | `Veytor-Portal-Session-Reference` | `Talvoro-Portal-Session-Reference` | As above. |
 | Email header | `X-Veytor-Idempotency-Key` | `X-Talvoro-Idempotency-Key` | Every message carries both, with the same value. |
-| Cookies | `__Host-veytor_session`, `__Host-veytor_portal`, `__Host-veytor_confirmation`, `__Host-veytor_sso` | the same with `talvoro` | The server sets the new name and reads it, else the old one. When both are present only the new one counts. Every answer that clears one clears both. |
+| Cookies | `__Host-veytor_session`, `__Host-veytor_portal`, `__Host-veytor_confirmation`, `__Host-veytor_sso` | the same with `talvoro` | The server sets the new name and reads it, else the old one. When both are present only the new one counts. Every answer that sets or clears the new name also clears the old one. |
 | Browser cookie of the web app | `veytor_portal_org`, `__Host-veytor_portal_org` | the same with `talvoro` | As the cookies above. |
 | Browser storage | `veytor.theme`, `veytor.locale`, `veytor.sidebar`, `veytor.organization`, `veytor.activeBusinessUnit.*` | the same with `talvoro` | The web app reads the new key, else moves the old value once. |
 
