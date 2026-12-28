@@ -122,7 +122,8 @@ exit 0
 <         "analytics.read",
 <         "referrals.create",
 <         "scheduling.read",
-<         "scheduling.manage"
+<         "scheduling.manage",
+<         "imports.manage"
 <       ]
 <     },
 <     "organization": [
@@ -200,7 +201,8 @@ exit 0
 <         "analytics.read",
 <         "referrals.create",
 <         "scheduling.read",
-<         "scheduling.manage"
+<         "scheduling.manage",
+<         "imports.manage"
 <       ]
 <     },
 <     "organization": [
@@ -793,6 +795,18 @@ exit 0
 <         "admin"
 <       ],
 <       "scope": "business_unit"
+<     },
+<     {
+<       "api_key_grants": [],
+<       "business_unit_roles": [
+<         "recruiter"
+<       ],
+<       "id": "imports.manage",
+<       "organization_roles": [
+<         "owner",
+<         "admin"
+<       ],
+<       "scope": "business_unit"
 <     }
 <   ]
 < }
@@ -1037,7 +1051,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "analytics.read",
 <         "referrals.create",
 <         "scheduling.read",
-<         "scheduling.manage"
+<         "scheduling.manage",
+<         "imports.manage"
 <       ]
 <     },
 <     "organization": [
@@ -1992,7 +2007,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "analytics.read",
 <         "referrals.create",
 <         "scheduling.read",
-<         "scheduling.manage"
+<         "scheduling.manage",
+<         "imports.manage"
 <       ]
 <     },
 <     "organization": [
@@ -2749,6 +2765,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "fit_explanations": [],
 <   "format": "talvoro.candidate-export",
 <   "generated_at": "<timestamp>",
+<   "import_rows": [],
 <   "inbound_email_receipts": [],
 <   "interviews": [],
 <   "offers": [],
@@ -2780,7 +2797,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "talent_pool": {
 <     "desired_contract_types": [],
 <     "desired_pay": null,
-<     "in_talent_pool": false
+<     "in_talent_pool": false,
+<     "rediscovery_suggestions": []
 <   },
 <   "version": 1
 < }
@@ -2821,6 +2839,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "fit_explanations": [],
 <   "format": "talvoro.candidate-export",
 <   "generated_at": "<timestamp>",
+<   "import_rows": [],
 <   "inbound_email_receipts": [],
 <   "interviews": [],
 <   "offers": [],
@@ -2880,7 +2899,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "talent_pool": {
 <     "desired_contract_types": [],
 <     "desired_pay": null,
-<     "in_talent_pool": false
+<     "in_talent_pool": false,
+<     "rediscovery_suggestions": []
 <   },
 <   "version": 1
 < }
@@ -6665,7 +6685,197 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "privacy_portal_url": "https://ats.veytor.test/privacy/acme"
 < }
 
-## 142. the candidate accepts the offer
+## 142. the owner saves their scheduling preferences
+
+> PUT /v1/me/scheduling-preferences
+> cookie: session
+> {
+>   "time_zone": "Etc/UTC",
+>   "weekly_hours": {
+>     "mon": [
+>       {
+>         "end": "17:00",
+>         "start": "09:00"
+>       }
+>     ]
+>   }
+> }
+< 200 application/json
+< {
+<   "buffer_minutes": 15,
+<   "daily_cap": 3,
+<   "time_zone": "Etc/UTC",
+<   "updated_at": "<timestamp>",
+<   "weekly_hours": {
+<     "fri": [],
+<     "mon": [
+<       {
+<         "end": "17:00",
+<         "start": "09:00"
+<       }
+<     ],
+<     "sat": [],
+<     "sun": [],
+<     "thu": [],
+<     "tue": [],
+<     "wed": []
+<   }
+< }
+
+## 143. the owner adds a candidate without an email
+
+> POST /v1/business-units/<id-9>/candidates
+> cookie: session
+> {
+>   "full_name": "Rui Costa",
+>   "linkedin_url": "https://www.linkedin.com/in/rui-costa"
+> }
+< 201 application/json
+< {
+<   "anonymized_at": null,
+<   "business_unit_id": "<id-9>",
+<   "consents": {
+<     "ai_scoring": {
+<       "expires_at": null,
+<       "since": null,
+<       "status": "none"
+<     },
+<     "interview_recording": {
+<       "expires_at": null,
+<       "since": null,
+<       "status": "none"
+<     },
+<     "talent_pool": {
+<       "expires_at": null,
+<       "since": null,
+<       "status": "none"
+<     }
+<   },
+<   "country_code": null,
+<   "created_at": "<timestamp>",
+<   "email": null,
+<   "full_name": "Rui Costa",
+<   "id": "<id-106>",
+<   "job_preferences": {
+<     "contract_types": [],
+<     "desired_pay": null
+<   },
+<   "last_activity_at": "<timestamp>",
+<   "linkedin_url": "https://www.linkedin.com/in/rui-costa",
+<   "locale": "en-US",
+<   "masked_fields": [],
+<   "phone": null,
+<   "phone_enrolled_at": null,
+<   "phone_revision": 0,
+<   "postal_code": null,
+<   "privacy_notice": {
+<     "at": null,
+<     "due_at": "<timestamp>",
+<     "outcome": "no_address",
+<     "overdue": false,
+<     "status": "undelivered"
+<   },
+<   "resume": null,
+<   "retention_until": "<timestamp>",
+<   "tax_id": null
+< }
+
+## 144. the owner adds that candidate to the job
+
+> POST /v1/business-units/<id-9>/jobs/<id-56>/applications
+> cookie: session
+> {
+>   "candidate_id": "<id-106>"
+> }
+< 201 application/json
+< {
+<   "authenticity_warning": false,
+<   "automation_runs": [],
+<   "candidate": {
+<     "anonymized": false,
+<     "email": null,
+<     "full_name": "Rui Costa",
+<     "id": "<id-106>"
+<   },
+<   "confirmed_after_move": false,
+<   "created_at": "<timestamp>",
+<   "distance": null,
+<   "fit": {
+<     "reason": "no_consent",
+<     "score": null,
+<     "score_100": null,
+<     "status": "not_scored",
+<     "tier": null
+<   },
+<   "history": [
+<     {
+<       "bulk_move_id": null,
+<       "from_stage_id": null,
+<       "id": "<id-107>",
+<       "moved_at": "<timestamp>",
+<       "moved_by": {
+<         "id": "<id-7>",
+<         "kind": "user"
+<       },
+<       "to_stage_id": "<id-62>"
+<     }
+<   ],
+<   "id": "<id-108>",
+<   "intake": null,
+<   "job_id": "<id-56>",
+<   "masked_fields": [],
+<   "resume_document_id": null,
+<   "revision": 0,
+<   "scorecards": {
+<     "requested": 0,
+<     "submitted": 0
+<   },
+<   "source": "staff",
+<   "stage_entered_at": "<timestamp>",
+<   "stage_id": "<id-62>",
+<   "unconfirmed": false
+< }
+
+## 145. the owner creates a scheduling link
+
+> POST /v1/business-units/<id-9>/applications/<id-108>/scheduling-links
+> cookie: session
+> {
+>   "duration_minutes": 45,
+>   "interviewer_user_id": "<id-7>",
+>   "title": "Technical interview"
+> }
+< 201 application/json
+< {
+<   "application_id": "<id-108>",
+<   "created_at": "<timestamp>",
+<   "created_by": {
+<     "id": "<id-7>",
+<     "kind": "user"
+<   },
+<   "duration_minutes": 45,
+<   "events": [],
+<   "expires_at": "<timestamp>",
+<   "horizon_days": 14,
+<   "id": "<id-109>",
+<   "interviewer": {
+<     "display_name": "Olivia Owner",
+<     "id": "<id-7>"
+<   },
+<   "invitation_channel": "none",
+<   "invitation_delivery": "no_channel",
+<   "link_version": 1,
+<   "min_notice_minutes": 720,
+<   "pool": null,
+<   "reschedule_count": 0,
+<   "shared_at": null,
+<   "stage_id": "<id-62>",
+<   "status": "open",
+<   "title": "Technical interview",
+<   "title_findings": []
+< }
+
+## 146. the candidate accepts the offer
 
 > POST /v1/offers/current/accept
 > authorization: Offer <offer-token>

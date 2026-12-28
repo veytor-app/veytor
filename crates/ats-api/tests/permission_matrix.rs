@@ -382,6 +382,45 @@ fn requirement(
             Some(json!({})),
         ),
         ("get", "/v1/offers/current") => (Nothing, "GET", "/v1/offers/current", None),
+        ("get", "/v1/scheduling/current") => (Nothing, "GET", "/v1/scheduling/current", None),
+        // A staff session is not a link token: `401` for every role.
+        ("get", "/v1/scheduling/current/slots") => (
+            Nothing,
+            "GET",
+            "/v1/scheduling/current/slots?from=2026-03-02T00:00:00Z&to=2026-03-03T00:00:00Z",
+            None,
+        ),
+        ("get", "/v1/scheduling/current/calendar.ics") => {
+            (Nothing, "GET", "/v1/scheduling/current/calendar.ics", None)
+        }
+        ("post", "/v1/scheduling/current/book") => (
+            Nothing,
+            "POST",
+            "/v1/scheduling/current/book",
+            Some(
+                json!({ "starts_at": "2026-03-02T10:00:00Z", "time_zone": "Etc/UTC",
+                "reminder_channel": "email" }),
+            ),
+        ),
+        ("post", "/v1/scheduling/current/reschedule") => (
+            Nothing,
+            "POST",
+            "/v1/scheduling/current/reschedule",
+            Some(json!({ "booking_id": "00000000-0000-4000-8000-000000000000" })),
+        ),
+        ("post", "/v1/scheduling/current/cancel") => (
+            Nothing,
+            "POST",
+            "/v1/scheduling/current/cancel",
+            Some(json!({ "booking_id": "00000000-0000-4000-8000-000000000000" })),
+        ),
+        ("get", "/v1/me/interviews") => (Nothing, "GET", "/v1/me/interviews", None),
+        ("post", "/v1/business-units/{business_unit_id}/interviews/{event_id}/cancel") => (
+            Unit(UnitPermission::SchedulingManage),
+            "POST",
+            "/v1/business-units/{u}/interviews/00000000-0000-4000-8000-000000000000/cancel",
+            Some(json!({ "reopen_link": false })),
+        ),
         ("get", "/v1/screening/current") => (Nothing, "GET", "/v1/screening/current", None),
         ("post", "/v1/offers/current/accept") => (
             Nothing,
@@ -1346,6 +1385,29 @@ fn requirement(
             "/v1/mcp-keys/00000000-0000-4000-8000-000000000000",
             None,
         ),
+        ("get", "/v1/me/calendar-connection") => {
+            (Nothing, "GET", "/v1/me/calendar-connection", None)
+        }
+        // No provider is configured, so a signed-in user gets `422`.
+        ("post", "/v1/me/calendar-connection/authorize") => (
+            Nothing,
+            "POST",
+            "/v1/me/calendar-connection/authorize",
+            Some(json!({ "provider": "google" })),
+        ),
+        ("delete", "/v1/me/calendar-connection") => {
+            (Nothing, "DELETE", "/v1/me/calendar-connection", None)
+        }
+        // Answers every caller with a redirect.
+        ("get", "/v1/calendar/oauth/callback") => {
+            (Nothing, "GET", "/v1/calendar/oauth/callback", None)
+        }
+        ("delete", "/v1/users/{user_id}/calendar-connection") => (
+            Organization(OrgPermission::UsersManage),
+            "DELETE",
+            "/v1/users/{target}/calendar-connection",
+            None,
+        ),
         ("get", "/v1/me/scheduling-preferences") => {
             (Nothing, "GET", "/v1/me/scheduling-preferences", None)
         }
@@ -1389,6 +1451,63 @@ fn requirement(
             Unit(UnitPermission::SchedulingManage),
             "POST",
             "/v1/business-units/{u}/interviewer-pools/00000000-0000-4000-8000-000000000000/archive",
+            None,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/scheduling-links",
+        ) => (
+            Unit(UnitPermission::SchedulingRead),
+            "GET",
+            "/v1/business-units/{u}/applications/{pa}/scheduling-links",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/scheduling-links",
+        ) => (
+            Unit(UnitPermission::SchedulingManage),
+            "POST",
+            "/v1/business-units/{u}/applications/{pa}/scheduling-links",
+            Some(
+                json!({ "interviewer_user_id": "00000000-0000-4000-8000-000000000000", "title": "Talk", "duration_minutes": 30 }),
+            ),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/resend") => (
+            Unit(UnitPermission::SchedulingManage),
+            "POST",
+            "/v1/business-units/{u}/scheduling-links/00000000-0000-4000-8000-000000000000/resend",
+            Some(json!({})),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/share") => (
+            Unit(UnitPermission::SchedulingManage),
+            "POST",
+            "/v1/business-units/{u}/scheduling-links/00000000-0000-4000-8000-000000000000/share",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/cancel") => (
+            Unit(UnitPermission::SchedulingManage),
+            "POST",
+            "/v1/business-units/{u}/scheduling-links/00000000-0000-4000-8000-000000000000/cancel",
+            None,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/interviews",
+        ) => (
+            Unit(UnitPermission::SchedulingRead),
+            "GET",
+            "/v1/business-units/{u}/applications/{pa}/interviews",
+            None,
+        ),
+        // The window is refused, so a caller who may read gets `422` without a provider call.
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/availability",
+        ) => (
+            Unit(UnitPermission::SchedulingRead),
+            "GET",
+            "/v1/business-units/{u}/interviewer-pools/00000000-0000-4000-8000-000000000000/availability?from=2026-03-02T00:00:00Z&to=2026-03-02T00:00:00Z&duration_minutes=60",
             None,
         ),
         // Every signed-in user has their own proposals; a confirmation then checks the
@@ -2070,11 +2189,24 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                             ("POST", "/v1/business-units/{business_unit_id}/interviewer-pools") => {
                                 422
                             }
+                            // The matrix asks for an empty window.
+                            (
+                                "GET",
+                                "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/availability",
+                            ) => 422,
                             // The matrix names no stored pool.
                             (
                                 _,
                                 "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}"
                                 | "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/archive",
+                            ) => 404,
+                            // The matrix names no stored interviewer and no stored link.
+                            (
+                                "POST",
+                                "/v1/business-units/{business_unit_id}/applications/{application_id}/scheduling-links"
+                                | "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/resend"
+                                | "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/share"
+                                | "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/cancel",
                             ) => 404,
                             // A job of an archived unit takes no applications, so it gets no link.
                             (

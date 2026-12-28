@@ -1,0 +1,7 @@
+{organization_name} cancelled your interview for {job_title}
+---
+Hello,
+
+{organization_name} cancelled your interview for {job_title} on {start_local}.
+
+Contact the team if you have questions.

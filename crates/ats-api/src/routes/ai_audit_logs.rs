@@ -14,6 +14,7 @@ use ats_core::privacy::ai_audit::{
 };
 use ats_core::privacy::ai_audit::{TalentSearchKind, TalentSearchWeights};
 use ats_core::privacy::audit::TraceId;
+use ats_core::talent::rediscovery::RunFilter;
 use axum::extract::{Query, State};
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
@@ -57,16 +58,84 @@ pub struct WeightsBody {
     pub talent_search: Option<TalentSearchWeightsBody>,
 }
 
-/// The talent pool's ranking settings. Constants, so they link no entry to one search.
+/// The talent pool's ranking settings. `kind` and `rrf_k` are constants; `filter` is data of the
+/// job, the same on every entry of one rediscovery run.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct TalentSearchWeightsBody {
-    /// `structured` or `natural`. Absent on a profile embedding's entry.
+    /// `structured`, `natural` or `rediscovery`. Absent on a profile embedding's entry.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub kind: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub rrf_k: Option<u32>,
+    /// The filter a rediscovery run derived from its job. Absent on every other entry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub filter: Option<RediscoveryFilterBody>,
+}
+
+/// A rediscovery run's filter, as it was stored and hashed: an absent member did not filter.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct RediscoveryFilterBody {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub experience: Option<RediscoveryExperienceBody>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub location: Option<RediscoveryLocationBody>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub compensation: Option<RediscoveryCompensationBody>,
+    pub contract_types: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+pub struct RediscoveryExperienceBody {
+    pub min_years: u32,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct RediscoveryLocationBody {
+    pub country_code: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub postal_code: Option<String>,
+    /// In the unit's distance unit; only with a postal code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub radius: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct RediscoveryCompensationBody {
+    /// Minor units of `currency`.
+    pub max_cents: i64,
+    pub currency: String,
+    pub period: String,
+}
+
+impl From<RunFilter> for RediscoveryFilterBody {
+    fn from(filter: RunFilter) -> Self {
+        Self {
+            experience: filter
+                .experience
+                .map(|experience| RediscoveryExperienceBody {
+                    min_years: experience.min_years,
+                }),
+            location: filter.location.map(|location| RediscoveryLocationBody {
+                country_code: location.country_code,
+                postal_code: location.postal_code,
+                radius: location.radius,
+            }),
+            compensation: filter.compensation.map(|pay| RediscoveryCompensationBody {
+                max_cents: pay.max_cents,
+                currency: pay.currency,
+                period: pay.period,
+            }),
+            contract_types: filter.contract_types,
+        }
+    }
 }
 
 impl From<TalentSearchWeights> for TalentSearchWeightsBody {
@@ -74,6 +143,7 @@ impl From<TalentSearchWeights> for TalentSearchWeightsBody {
         Self {
             kind: weights.kind.map(TalentSearchKind::as_str),
             rrf_k: weights.rrf_k,
+            filter: weights.filter.map(Into::into),
         }
     }
 }
@@ -110,7 +180,7 @@ pub struct AiAuditLogEntry {
     /// HMAC-SHA-256 of the evaluation under the entry's salt, 64 lowercase hex digits.
     pub payload_digest: String,
     /// The LLM gateway usage record of the call. Null on a score computed from stored embeddings
-    /// and on a `talent.search` entry.
+    /// and on a `talent.search` or `talent.rediscovery` entry.
     #[schema(required = true, value_type = Option<String>, format = "uuid")]
     pub usage_record_id: Option<Uuid>,
     /// The request ID of the request or job that made the call, when Veytor generated it.

@@ -131,6 +131,8 @@ async fn world_limited(
         lock_timeout: Duration::from_secs(5),
         repair_batch: DEFAULT_REPAIR_BATCH,
         index_policy: IndexPolicy::default(),
+        audit_entries_per_minute: ats_core::talent::audit_budget::DEFAULT_ENTRIES_PER_MINUTE,
+        lease_renewal: ats_core::talent::jobs::DEFAULT_LEASE_RENEWAL,
     };
     let w = World {
         _db: test_db,
@@ -546,6 +548,7 @@ async fn the_export_says_whether_the_candidate_is_in_the_pool_and_what_they_pref
                 "in_talent_pool": true,
                 "desired_pay": { "min_cents": 900000, "currency": "BRL", "period": "month" },
                 "desired_contract_types": ["pj"],
+                "rediscovery_suggestions": [],
             }
         })
     );

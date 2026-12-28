@@ -301,6 +301,7 @@ fn config_for(test_db: &TestDatabase, keys: Option<String>) -> ApiConfig {
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
+        "SCHEDULING_LINK_KEY" => Some(ats_core::testing::TEST_SCHEDULING_LINK_KEY.to_owned()),
         "TALENT_SEARCH_CURSOR_KEY" => {
             Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
         }
@@ -364,6 +365,7 @@ fn invalid_encryption_settings_fail_without_printing_them() {
             "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
             "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
             "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
+            "SCHEDULING_LINK_KEY" => Some(ats_core::testing::TEST_SCHEDULING_LINK_KEY.to_owned()),
             "TALENT_SEARCH_CURSOR_KEY" => {
                 Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
             }
@@ -403,6 +405,7 @@ fn private_endpoints_default_to_deny_and_reject_other_values() {
             "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
             "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
             "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
+            "SCHEDULING_LINK_KEY" => Some(ats_core::testing::TEST_SCHEDULING_LINK_KEY.to_owned()),
             "TALENT_SEARCH_CURSOR_KEY" => {
                 Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
             }
@@ -773,7 +776,7 @@ async fn of_two_saves_with_the_same_version_one_is_refused() {
 }
 
 #[test]
-fn the_scheduling_link_key_is_optional_and_checked_when_set() {
+fn the_scheduling_link_key_is_required_and_checked() {
     let lookup = |value: Option<&'static str>| {
         move |name: &str| match name {
             "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
@@ -787,11 +790,10 @@ fn the_scheduling_link_key_is_optional_and_checked_when_set() {
             _ => None,
         }
     };
-    let config = ApiConfig::from_lookup(lookup(None)).unwrap();
-    assert!(config.scheduling_link_key.is_none());
+    let err = ApiConfig::from_lookup(lookup(None)).unwrap_err();
+    assert!(err.to_string().contains("SCHEDULING_LINK_KEY"), "{err}");
     let key = "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI";
     let config = ApiConfig::from_lookup(lookup(Some(key))).unwrap();
-    assert!(config.scheduling_link_key.is_some());
     assert!(!format!("{config:?}").contains(key));
     let err = ApiConfig::from_lookup(lookup(Some("c2hvcnQ"))).unwrap_err();
     assert_eq!(err.to_string(), "SCHEDULING_LINK_KEY has an invalid value");

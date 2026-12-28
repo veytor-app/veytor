@@ -101,14 +101,16 @@ fn only_reviewed_operations_can_return_evaluation_content() {
     assert_eq!(content, expected_readers());
     let reviewed_non_json = BTreeSet::from([
         "get /v1/files/{token}".to_owned(),
+        // The calendar file of one booking holds the interview's times and links.
+        "get /v1/scheduling/current/calendar.ics".to_owned(),
         // Pipeline events carry IDs and control frames, never evaluation content.
         "get /v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline/events".to_owned(),
         // The public XML job feed is built from published jobs alone.
         "get /v1/public/organizations/{organization_slug}/feeds/jobs.xml".to_owned(),
         // Meta's handshake echoes the caller's own challenge as plain text.
         "get /v1/webhooks/messaging/whatsapp_cloud/{account_id}".to_owned(),
-        // The candidate's calendar file holds one interview's title, times and video link.
-        "get /v1/scheduling/current/calendar.ics".to_owned(),
+        // An import's error report holds its row errors and the file's own values.
+        "get /v1/business-units/{business_unit_id}/imports/{import_id}/errors.csv".to_owned(),
     ]);
     let unreviewed: Vec<_> = other_media
         .difference(&reviewed_non_json)

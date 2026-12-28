@@ -2102,6 +2102,9 @@
           "manage": "Gerenciar propostas",
           "approve": "Aprovar propostas"
         },
+        "imports": {
+          "manage": "Importar candidatos"
+        },
         "webhooks": {
           "manage": "Gerenciar webhooks"
         },

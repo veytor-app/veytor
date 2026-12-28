@@ -6,6 +6,15 @@
 //! time as [`CalendarError::Retryable`]. No error carries a provider's text, and no `Debug`
 //! output here shows a token, a code, a title, or an address.
 
+pub mod adapters;
+mod api;
+mod id_token;
+mod oauth;
+
+pub use oauth::{
+    AccessGrant, OAuthClient, ProviderSettings, SetupError, TokenError, code_challenge,
+};
+
 pub use super::Interval;
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -105,7 +114,8 @@ pub struct CodeExchange {
 #[derive(Clone, PartialEq, Eq)]
 pub struct Grant {
     pub refresh_token: Secret<String>,
-    /// As the provider granted them. The caller checks the required ones.
+    /// As the provider granted them. An adapter refuses a grant without its required scopes as
+    /// [`CalendarError::Permanent`] with the code `scope_missing`.
     pub granted_scopes: Vec<String>,
     pub account_email: Option<String>,
     /// The provider's stable identity of the account.

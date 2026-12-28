@@ -6,6 +6,7 @@ use sqlx::postgres::PgConnectOptions;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -35,7 +36,15 @@ use ats_core::pipeline::automations::StageEntryDispatch;
 use ats_core::pipeline::events::{CursorKeys, LiveSettings};
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::DEFAULT_RETENTION_SWEEP_SCHEDULE;
+use ats_core::queue::{
+    CalendarSyncInput, CalendarSyncQueue, SchedulingMessageInput, SchedulingMessageQueue,
+};
+use ats_core::scheduling::booking::change::Queues;
+use ats_core::scheduling::booking::jobs::{CalendarSyncProducer, MessageProducer};
 use ats_core::scheduling::booking::link::SchedulingLinkKey;
+use ats_core::scheduling::calendar::adapters::{google, microsoft};
+use ats_core::scheduling::calendar::{CalendarProvider, OAuthClient, ProviderSettings};
+use ats_core::scheduling::connections::CalendarProviders;
 use ats_core::secret::Secret;
 use ats_core::secrets::SecretKeys;
 use ats_core::storage::{ConfiguredStore, StorageError, StorageSettings};
@@ -43,6 +52,7 @@ use ats_core::webhooks::WebhookQueue;
 use ats_core::webhooks::settings::WebhookSettings;
 use ats_workers::offers::OfferEmailProducer;
 use ats_workers::resume_jobs::{ResumeQueues, ResumeSettings, SandboxExtractor};
+use ats_workers::scheduling::InvitationProducer;
 use ats_workers::screening::{ScreeningQueues, ScreeningSettings};
 use ats_workers::stage_entry::{StageEntryJob, StageEntrySettings};
 use ats_workers::webhook_transport::HttpWebhookTransport;
@@ -53,6 +63,7 @@ use axum::extract::{DefaultBodyLimit, MatchedPath, Request};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use ipnet::IpNet;
+use sqlx::PgConnection;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 use tokio::sync::{OnceCell, Semaphore};
@@ -94,6 +105,8 @@ pub struct ApiConfig {
     /// provider keys (ADR 0003 §6). `None` when unset: the API still starts, and storing such a
     /// secret fails with `503 encryption-not-configured`.
     pub secrets: Option<Arc<SecretKeys>>,
+    /// The calendar providers with a client (`GOOGLE_OAUTH_*`, `MICROSOFT_OAUTH_*`).
+    pub calendars: Vec<Arc<ProviderSettings>>,
     /// `WEBHOOK_ALLOW_HTTP`, `WEBHOOK_ALLOWED_CIDRS`, `WEBHOOK_DENIED_CIDRS`.
     pub webhooks: WebhookSettings,
     /// Stable independent screening hash key (ADR 0018 A6). Without it, account-secret writes are disabled.
@@ -166,8 +179,8 @@ pub struct ApiConfig {
     /// Required: the API refuses to start without it.
     pub offer_link_key: Secret<String>,
     /// `SCHEDULING_LINK_KEY`: 32 bytes, base64url, shared by every API instance (interview
-    /// scheduling spec §7.5). Optional while no served operation derives a booking link.
-    pub scheduling_link_key: Option<Secret<String>>,
+    /// scheduling spec §7.5). Required: the API refuses to start without it.
+    pub scheduling_link_key: Secret<String>,
 }
 
 /// Settings of inbound email (resume matching spec §7.4).
@@ -332,6 +345,11 @@ impl ApiConfig {
             llm_credentials_fallback: CredentialsFallback::from_lookup(&lookup)?,
             llm_private_endpoints: PrivateEndpoints::from_lookup(&lookup)?,
             secrets: SecretKeys::from_lookup(&lookup)?.map(Arc::new),
+            calendars: [google::settings(&lookup)?, microsoft::settings(&lookup)?]
+                .into_iter()
+                .flatten()
+                .map(Arc::new)
+                .collect(),
             webhooks: WebhookSettings::from_lookup(&lookup)?,
             screening_hash_key: HashKey::from_lookup(&lookup)?,
             screening: ScreeningConfig::from_lookup(&lookup)?,
@@ -448,13 +466,9 @@ impl ApiConfig {
             },
             scheduling_link_key: {
                 let name = ats_core::scheduling::booking::link::KEY_VARIABLE;
-                lookup_var(&lookup, name)
-                    .map(|raw| {
-                        SchedulingLinkKey::parse(&raw)
-                            .map(|_| Secret::new(raw))
-                            .map_err(|_| ConfigError::Invalid { name })
-                    })
-                    .transpose()?
+                let raw = ats_core::config::require_var(&lookup, name)?;
+                SchedulingLinkKey::parse(&raw).map_err(|_| ConfigError::Invalid { name })?;
+                Secret::new(raw)
             },
         })
     }
@@ -541,6 +555,38 @@ fn portal_capacity(max_connections: u32) -> (usize, usize) {
     ((half - link_work).max(1), link_work)
 }
 
+/// Stands where the interview jobs' producers are not set: queuing fails, so the write that
+/// needs the job rolls back instead of losing it.
+struct NoSchedulingJobs;
+
+fn no_jobs() -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send>> {
+    Box::pin(async {
+        Err(DbError::Query(
+            "no producer of the interview jobs is set".into(),
+        ))
+    })
+}
+
+impl CalendarSyncQueue for NoSchedulingJobs {
+    fn enqueue<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        _input: &'a CalendarSyncInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        no_jobs()
+    }
+}
+
+impl SchedulingMessageQueue for NoSchedulingJobs {
+    fn enqueue<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        _input: &'a SchedulingMessageInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        no_jobs()
+    }
+}
+
 /// Shared handler state.
 #[derive(Clone)]
 pub struct AppState {
@@ -582,6 +628,8 @@ pub struct AppState {
     pub background: BackgroundTasks,
     privacy_notice_trusted_origins: Vec<String>,
     privacy_notice_recovery_origin: Option<String>,
+    /// The calendar providers this deployment has a client for.
+    pub calendars: CalendarProviders,
     pub(crate) deliver_notice: Option<ats_core::privacy::jobs::DeliverNoticeJob>,
     stage_entry: Arc<OnceCell<Arc<dyn StageEntryDispatch>>>,
     webhook_queue: Arc<OnceCell<Arc<dyn WebhookQueue>>>,
@@ -596,6 +644,13 @@ pub struct AppState {
     pub screening: Option<ScreeningConfig>,
     screening_queues: Arc<OnceCell<ScreeningQueues>>,
     offer_emails: Arc<OnceCell<OfferEmailProducer>>,
+    invitation_emails: Arc<OnceCell<InvitationProducer>>,
+    /// Queues `scheduling.calendar_sync`, the provider write of an interview.
+    pub calendar_sync_queue: Arc<dyn CalendarSyncQueue>,
+    /// Queues the messages about an interview to the candidate.
+    pub scheduling_messages: Arc<dyn SchedulingMessageQueue>,
+    /// `SCHEDULING_LINK_KEY`, which derives every booking link.
+    pub scheduling_link_key: SchedulingLinkKey,
     /// `OFFER_LINK_KEY`, which derives every offer link (offers spec §7.6).
     pub offer_link_key: OfferLinkKey,
     /// Where postal codes are (resume matching spec §6.5). Empty without `POSTAL_CODES_PATH`.
@@ -694,6 +749,7 @@ impl AppState {
             background: BackgroundTasks::new(),
             privacy_notice_trusted_origins: Vec::new(),
             privacy_notice_recovery_origin: None,
+            calendars: CalendarProviders::default(),
             deliver_notice: None,
             stage_entry: Arc::new(OnceCell::new()),
             webhook_queue: Arc::new(OnceCell::new()),
@@ -707,6 +763,10 @@ impl AppState {
             offer_emails: Arc::new(OnceCell::new()),
             // As the cursor key above: the configuration replaces it.
             offer_link_key: OfferLinkKey::new([0x42; 32]),
+            invitation_emails: Arc::default(),
+            calendar_sync_queue: Arc::new(NoSchedulingJobs),
+            scheduling_messages: Arc::new(NoSchedulingJobs),
+            scheduling_link_key: SchedulingLinkKey::new([0x43; 32]),
             geocoder: Arc::new(TsvPostalGeocoder::default()),
             resume_queues: Arc::new(OnceCell::new()),
             lock_timeout: DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
@@ -857,6 +917,47 @@ impl AppState {
         })
     }
 
+    fn invitation_mail_settings(
+        &self,
+    ) -> Option<ats_core::scheduling::booking::delivery::Settings> {
+        Some(ats_core::scheduling::booking::delivery::Settings {
+            sender: self.email.clone()?,
+            public_origin: self.auth.public_origin.clone()?,
+            link_key: self.scheduling_link_key.clone(),
+            lock_timeout: self.lock_timeout,
+            monotonic: Arc::new(std::time::Instant::now),
+        })
+    }
+
+    fn calendar_sync_settings(&self) -> ats_core::scheduling::booking::sync::Settings {
+        ats_core::scheduling::booking::sync::Settings {
+            providers: self.calendars.clone(),
+            keys: self.secrets.clone(),
+            clock: self.clock.clone(),
+            lock_timeout: self.lock_timeout,
+        }
+    }
+
+    fn message_mail_settings(&self) -> Option<ats_core::scheduling::booking::messages::Settings> {
+        Some(ats_core::scheduling::booking::messages::Settings {
+            sender: self.email.clone()?,
+            public_origin: self.auth.public_origin.clone()?,
+            clock: self.clock.clone(),
+            lock_timeout: self.lock_timeout,
+        })
+    }
+
+    /// The producer of `scheduling.invitation`, built on first use.
+    pub(crate) async fn invitation_emails(&self) -> Result<&InvitationProducer, ApiError> {
+        self.invitation_emails
+            .get_or_try_init(|| async {
+                InvitationProducer::build(self.pool.clone())
+                    .await
+                    .map_err(ApiError::internal)
+            })
+            .await
+    }
+
     /// The producer of `offers.email`, built on first use.
     pub(crate) async fn offer_emails(&self) -> Result<&OfferEmailProducer, ApiError> {
         self.offer_emails
@@ -963,6 +1064,28 @@ impl AppState {
     pub fn with_email_send_deadline(mut self, deadline: std::time::Duration) -> Self {
         self.email_send_deadline = deadline;
         self
+    }
+
+    pub fn with_calendar_provider(mut self, provider: Arc<dyn CalendarProvider>) -> Self {
+        self.calendars.insert(provider);
+        self
+    }
+
+    pub fn with_scheduling_queues(
+        mut self,
+        calendar_sync: Arc<dyn CalendarSyncQueue>,
+        messages: Arc<dyn SchedulingMessageQueue>,
+    ) -> Self {
+        self.calendar_sync_queue = calendar_sync;
+        self.scheduling_messages = messages;
+        self
+    }
+
+    pub(crate) fn scheduling_queues(&self) -> Queues<'_> {
+        Queues {
+            sync: self.calendar_sync_queue.as_ref(),
+            messages: self.scheduling_messages.as_ref(),
+        }
     }
 
     pub fn with_secrets(mut self, secrets: Arc<SecretKeys>) -> Self {
@@ -1079,6 +1202,8 @@ async fn log_request(request: Request, next: Next) -> Response {
 /// Startup failures. The API never starts serving after one of these.
 #[derive(Debug, thiserror::Error)]
 pub enum StartupError {
+    #[error("cannot set up the calendar provider client")]
+    CalendarClient,
     #[error(transparent)]
     Database(#[from] DbError),
     #[error("cannot listen on the configured address")]
@@ -1362,6 +1487,11 @@ impl PreparedApi {
         state.storage = storage;
         state.email = email;
         state.secrets = config.secrets.clone();
+        for settings in &config.calendars {
+            let client = OAuthClient::new(ProviderSettings::clone(settings), state.clock.clone())
+                .map_err(|_| StartupError::CalendarClient)?;
+            state.calendars.insert(Arc::new(client));
+        }
         state.webhooks = Arc::new(config.webhooks.clone());
         state.screening_hash_key = config.screening_hash_key.clone();
         state.screening = config.screening.clone();
@@ -1369,6 +1499,10 @@ impl PreparedApi {
             ats_core::messaging::accounts::AccountValidators::default()
                 .with(ChannelKind::Whatsapp, Arc::new(config.whatsapp.clone())),
         );
+        state.scheduling_link_key = SchedulingLinkKey::parse(config.scheduling_link_key.expose())
+            .map_err(|_| ConfigError::Invalid {
+            name: ats_core::scheduling::booking::link::KEY_VARIABLE,
+        })?;
         state.offer_link_key =
             OfferLinkKey::parse(config.offer_link_key.expose()).map_err(|_| {
                 ConfigError::Invalid {
@@ -1429,6 +1563,7 @@ impl PreparedApi {
             repair_batch: config.talent_repair_batch,
             max_indexes_per_org: config.talent_max_indexes_per_org,
             inprocess_index_poll_seconds: config.talent_inprocess_index_poll_seconds,
+            audit_entries_per_minute: config.talent_search.audit_entries_per_minute,
         };
         state.talent_search = config.talent_search.clone();
         state.talent_ai.clone_from(&talent.ai);
@@ -1491,6 +1626,9 @@ impl PreparedApi {
             screening: self.state.screening_settings(),
             confirmation_mail: self.state.confirmation_mail(),
             offer_mail: self.state.offer_mail_settings(),
+            invitation_mail: self.state.invitation_mail_settings(),
+            calendar_sync: Some(self.state.calendar_sync_settings()),
+            message_mail: self.state.message_mail_settings(),
             restart: ats_workers::RestartPolicy::default(),
             webhooks: Some(WebhookWorkerSettings {
                 keys: self.state.secrets.clone(),
@@ -1513,6 +1651,11 @@ impl PreparedApi {
             workers.webhook_queue().clone(),
         )
             as Arc<dyn WebhookQueue>)));
+        // The workers have started, so the job queue exists.
+        self.state.calendar_sync_queue =
+            Arc::new(CalendarSyncProducer::build(self.state.pool.clone()).await?);
+        self.state.scheduling_messages =
+            Arc::new(MessageProducer::build(self.state.pool.clone()).await?);
         if let Some(queue) = workers.stage_entry() {
             self.state.stage_entry = Arc::new(OnceCell::new_with(Some(
                 Arc::new(queue.clone()) as Arc<dyn StageEntryDispatch>

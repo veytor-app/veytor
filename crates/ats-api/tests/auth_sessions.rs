@@ -153,6 +153,7 @@ async fn me_describes_the_owner_and_requires_a_session() {
                         "referrals.create",
                         "scheduling.read",
                         "scheduling.manage",
+                        "imports.manage",
                     ],
                 },
             },

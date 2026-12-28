@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 115] = [
+pub const SWITCH_STEPS: [(&str, &str); 117] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -70,6 +70,7 @@ pub const SWITCH_STEPS: [(&str, &str); 115] = [
     ("post", "/v1/business-units/{business_unit_id}/archive"),
     ("post", "/v1/business-units/{business_unit_id}/unarchive"),
     ("put", "/v1/me/scheduling-preferences"),
+    ("delete", "/v1/me/calendar-connection"),
     (
         "post",
         "/v1/business-units/{business_unit_id}/interviewer-pools",
@@ -316,6 +317,7 @@ pub const SWITCH_STEPS: [(&str, &str); 115] = [
     ("put", "/v1/users/{user_id}/memberships"),
     ("post", "/v1/users/{user_id}/deactivate"),
     ("post", "/v1/users/{user_id}/reactivate"),
+    ("delete", "/v1/users/{user_id}/calendar-connection"),
     ("post", "/v1/api-keys"),
     ("delete", "/v1/api-keys/{api_key_id}"),
     ("post", "/v1/me/mcp-keys"),
@@ -368,6 +370,11 @@ pub const SWITCH_STEPS: [(&str, &str); 115] = [
 pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     (
         "post",
+        "/v1/me/calendar-connection/authorize",
+        "needs a provider client; tests/calendar_connection.rs covers it",
+    ),
+    (
+        "post",
         "/v1/me/gate-proposals/{proposal_id}/confirm",
         "A proposal belongs to its own user; tests/gate_proposals.rs takes another organization's.",
     ),
@@ -380,6 +387,46 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
         "post",
         "/v1/business-units/{business_unit_id}/applications/{application_id}/fit/evaluate",
         "Needs an AI-scoring consent the pass's candidate does not hold: the operations pass covers foreign IDs, fit_routes its write.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/scheduling-links",
+        "Needs a connected calendar and working hours the pass's interviewer does not hold: the operations pass covers foreign IDs, scheduling_links.rs its writes.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/resend",
+        "Needs a connected calendar and working hours the pass's interviewer does not hold: the operations pass covers foreign IDs, scheduling_links.rs its writes.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/share",
+        "Needs a connected calendar and working hours the pass's interviewer does not hold: the operations pass covers foreign IDs, scheduling_links.rs its writes.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/cancel",
+        "Needs a connected calendar and working hours the pass's interviewer does not hold: the operations pass covers foreign IDs, scheduling_links.rs its writes.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/interviews/{event_id}/cancel",
+        "Needs a confirmed interview, whose cancel queues jobs the pass does not run: the operations pass covers foreign IDs, scheduling_booking_page.rs its writes.",
+    ),
+    (
+        "post",
+        "/v1/scheduling/current/book",
+        "Public, scoped by the booking link alone: scheduling_booking_page.rs covers its tenant rows.",
+    ),
+    (
+        "post",
+        "/v1/scheduling/current/reschedule",
+        "Public, scoped by the booking link alone: scheduling_booking_page.rs covers its tenant rows.",
+    ),
+    (
+        "post",
+        "/v1/scheduling/current/cancel",
+        "Public, scoped by the booking link alone: scheduling_booking_page.rs covers its tenant rows.",
     ),
     (
         "post",
@@ -1122,6 +1169,23 @@ async fn run_switch_pass(
             created,
         });
     }
+    // Each caller has a calendar connection, so that a disconnect has a row of its own to
+    // remove and another organization's row beside it, which the digest watches.
+    for caller in &callers {
+        ats_core::testing::system_execute(
+            &app.pool,
+            &format!(
+                "INSERT INTO calendar_connections
+                     (id, organization_id, user_id, provider, provider_account_id, refresh_token,
+                      granted_scopes, status, revision, token_version, created_at, updated_at)
+                 VALUES (gen_random_uuid(), '{}', '{}', 'google', 'switch', '\\x00', '{{}}',
+                      'active', 1, 1, now(), now())",
+                tenants[caller.index].id.as_uuid(),
+                caller.owner.as_uuid()
+            ),
+        )
+        .await;
+    }
     // The names the main pass left (it renames the caller's organization).
     let mut names = stored_names(&app.pool).await;
     let mut before = digest.read(&app.pool).await;
@@ -1297,6 +1361,8 @@ async fn switch(
         | ("delete", "/v1/api-keys/{api_key_id}")
         | ("delete", "/v1/invitations/{invitation_id}")
         | ("delete", "/v1/llm-credentials")
+        | ("delete", "/v1/me/calendar-connection")
+        | ("delete", "/v1/users/{user_id}/calendar-connection")
         | ("delete", "/v1/auth/sessions/current") => (Auth::Staff, None, 204),
         ("post", "/v1/business-units/{business_unit_id}/candidates") => (
             Auth::Staff,
@@ -2542,6 +2608,18 @@ async fn switch(
             assert_eq!(json["result"]["items"], json!([]), "{what}");
             assert_eq!(json["result"]["next_cursor"], Value::Null, "{what}");
             stored = Some(("audit_logs", "business_unit_id", caller.unit()));
+        }
+        ("delete", "/v1/me/calendar-connection")
+        | ("delete", "/v1/users/{user_id}/calendar-connection") => {
+            // The caller's own connection is gone after its own disconnect, and another
+            // person's disconnect finds none. The digest compares every other organization's.
+            let user = if path == "/v1/me/calendar-connection" {
+                caller.owner.to_string()
+            } else {
+                Caller::id(&caller.invitee, "invitee")
+            };
+            let left = rows_where(&app.pool, "calendar_connections", "user_id", &user).await;
+            assert!(left.is_empty(), "no connection is left: {what}");
         }
         _ => unreachable!(),
     }

@@ -114,6 +114,75 @@ pub trait OfferEmailQueue: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
 }
 
+/// The identity of one booked interview whose provider event to write (interview scheduling spec
+/// §7.6 step 3). No name, title, or address is carried in the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarSyncInput {
+    pub organization_id: Uuid,
+    pub event_id: Uuid,
+}
+
+/// Transactional producer of `scheduling.calendar_sync`. The caller keeps its tenant transaction.
+pub trait CalendarSyncQueue: Send + Sync {
+    fn enqueue<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a CalendarSyncInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
+}
+
+/// Which of its texts an interview message to the candidate is (interview scheduling spec §7.9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SchedulingMessage {
+    Confirmation,
+    Rescheduled,
+    Cancelled,
+    CancelledByTeam,
+    /// A notice to the link's creator: an event could not be written to the calendar.
+    SyncFailed,
+    /// A notice to the interviewer: an event of an erased candidate is still in the calendar.
+    ManualCleanup,
+    /// A notice to the interviewer: an event may still be in the calendar.
+    Unverified,
+}
+
+/// One interview message to deliver to the candidate. The job reads the event, the recipient,
+/// and the channel itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SchedulingMessageInput {
+    pub organization_id: Uuid,
+    pub event_id: Uuid,
+    pub message: SchedulingMessage,
+}
+
+/// Transactional producer of the candidate's interview messages. The caller keeps its tenant
+/// transaction.
+pub trait SchedulingMessageQueue: Send + Sync {
+    fn enqueue<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a SchedulingMessageInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
+}
+
+/// The identity of one scheduling invitation to deliver (interview scheduling spec §7.4). The
+/// job reads the link, the recipient, and the version itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SchedulingInvitationInput {
+    pub organization_id: Uuid,
+    pub link_id: Uuid,
+}
+
+/// Transactional producer of `scheduling.invitation`. The caller keeps its tenant transaction.
+pub trait SchedulingInvitationQueue: Send + Sync {
+    fn enqueue<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a SchedulingInvitationInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
+}
+
 /// The identity of one screening turn to handle (async screening spec §7.9). The job runs for
 /// the latest counted message of the turn only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

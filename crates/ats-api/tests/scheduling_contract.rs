@@ -1,14 +1,12 @@
-//! The candidate booking page operations, published for fixture-backed clients before they are
-//! served.
+//! The documented shape of the candidate booking page operations.
 
+use ats_api::booking_page_contract as contract;
 use ats_api::openapi;
-use ats_api::scheduling_booking_contract as contract;
 use serde_json::{Value, json};
 
 #[test]
-fn booking_page_operations_are_documented_without_being_served() {
-    let doc: Value = serde_json::from_str(&openapi::to_json()).unwrap();
-    let served = serde_json::to_value(openapi::served_document()).unwrap();
+fn the_six_booking_page_operations_are_served_and_public() {
+    let document: Value = serde_json::to_value(openapi::document()).expect("a document");
     for (path, method) in [
         ("/v1/scheduling/current", "get"),
         ("/v1/scheduling/current/slots", "get"),
@@ -17,11 +15,11 @@ fn booking_page_operations_are_documented_without_being_served() {
         ("/v1/scheduling/current/cancel", "post"),
         ("/v1/scheduling/current/calendar.ics", "get"),
     ] {
-        let operation = &doc["paths"][path][method];
-        assert!(operation["responses"]["200"].is_object(), "{method} {path}");
+        let operation = &document["paths"][path][method];
+        assert!(operation.is_object(), "{method} {path}");
+        assert!(operation["x-contract-only"].is_null(), "{method} {path}");
+        assert_eq!(operation["security"], json!([{}]), "{method} {path}");
         assert!(operation["responses"]["401"].is_object(), "{method} {path}");
-        assert_eq!(operation["x-contract-only"], true, "{method} {path}");
-        assert!(served["paths"][path][method].is_null(), "{method} {path}");
     }
 }
 

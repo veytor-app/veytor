@@ -302,6 +302,11 @@ pub struct AuthContext {
 }
 
 impl AuthContext {
+    /// The organization the caller acts in.
+    pub(crate) fn tenant_scope(&self) -> &ats_core::tenancy::TenantScope {
+        self.credential.scope()
+    }
+
     /// A transaction bound to the caller's organization.
     pub async fn tenant_tx(&self) -> Result<TenantTx, ApiError> {
         Ok(TenantTx::begin(&self.pool, self.credential.scope()).await?)

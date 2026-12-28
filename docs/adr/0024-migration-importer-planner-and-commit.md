@@ -29,7 +29,7 @@ The guiding rule is the spec's: an import does what a staff user would do who ty
 - **One commit per unit:** a partial unique index on `(organization_id, business_unit_id) WHERE status = 'committing'`. Its violation is `409 import-in-progress`.
 - **A lost job never blocks a unit.** `imports.sweep` runs every 5 minutes. It ends as `failed` with `job_failed` a batch in `inspecting`, `validating` or `committing` that has no live task and has not changed for 15 minutes, and expires due batches. The user imports the same file again, and the applied lines are skipped.
 - **One function ends a batch.** `imports::finish(tx, batch, status)` sets the status, the counts and the purge in one transaction. The worker, the sweep, a cancel and an erasure all call it. An erasure holds the batch lock, so no row is in flight, and it ends a committing batch at once.
-- **Finding the batches that name a candidate.** `import_rows` gets a technical column `candidate_ids uuid[]` with a GIN index: every candidate the row names as target, result or conflict. The erasure locks those batches in ascending ID order.
+- **Finding the batches that name a candidate.** `import_batch_candidates` has one row for each batch and candidate that a row of the batch names as target, result or conflict. Its primary key starts with the organization, the unit and the candidate. An array with a GIN index does not work here: `@>` is not leakproof, so under forced row-level security no query can use the index. The erasure locks those batches in ascending ID order, and the end of a batch deletes its links.
 - **Digests.** `file_digest` and `mapping_digest` are HMACs under `DigestKeys::organization_key` with the new labels `import-file` and `import-mapping`. The mapping is serialized from its Rust type with sorted maps, after defaults are filled in and with the effective format, encoding and delimiter.
 
 ### A2. The existing functions, with two switches
@@ -47,7 +47,7 @@ The guiding rule is the spec's: an import does what a staff user would do who ty
 - **Memory is bounded by admission, not by the file.** The API validates at most 2 uploads at a time per process; another one waits up to 5 seconds and then gets the retryable `503`. Each import queue runs one task at a time per worker process. Parsing runs on the blocking pool, never on an async thread.
 - **Order of an upload:** read the body under the limit, validate it, take the staff upload permit, commit the orphan row, `PUT`, and then one transaction that locks the orphan row, inserts the batch, enqueues `imports.inspect` and removes the orphan row. This is ADR 0014 A5. A file that fails the validation never reaches the store.
 - **Content kinds.** `ContentKind` gets `Csv` and `Json`. They have no signature, so the store only checks that the bytes are text without a `NUL`; the parser is the real check. No route serves an import file back.
-- **The preview is computed outside the write.** `imports.dry_run` parses and validates, looks up the keys in one read snapshot and plans. Then one transaction locks the batch, checks status and revision, and replaces the rows with set-based statements of 1,000 rows each.
+- **The preview is computed outside the write.** `imports.dry_run` parses and validates, looks up the keys in one read snapshot and plans. Then one transaction locks the candidates the plan names, then the batch, checks status and revision, and replaces the rows with set-based statements of 1,000 rows each.
 
 ### Budgets
 
