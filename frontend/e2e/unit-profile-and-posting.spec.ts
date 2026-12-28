@@ -139,6 +139,24 @@ test("unit profile and posting date are saved, read again, and cleared", async (
       await page.reload();
       await expect(validThrough).toHaveValue("");
 
+      // Emptying the rest of a half-typed day clears the stored one, and the error goes.
+      await validThrough.fill("2030-04-01");
+      expect(await send(app, "job-valid-through-save", "PUT", url)).toBe(200);
+      await page.reload();
+      await validThrough.focus();
+      await validThrough.press("Backspace");
+      await page.getByTestId("job-valid-through-save").click();
+      await expect(page.getByTestId("field-job-valid-through-error")).toBeVisible();
+      await validThrough.focus();
+      for (const key of ["Backspace", "ArrowRight", "Backspace", "ArrowRight", "Backspace"]) {
+        await validThrough.press(key);
+      }
+      await expect.poll(() => validThrough.evaluate((input: HTMLInputElement) => input.validity.badInput)).toBe(false);
+      expect(await send(app, "job-valid-through-save", "PUT", url)).toBe(200);
+      await expect(page.getByTestId("job-valid-through-status")).toHaveText(app.t("jobs.editor.saved"));
+      await expect(page.getByTestId("field-job-valid-through-error")).toBeHidden();
+      await expect(validThrough).not.toHaveAttribute("aria-invalid", "true");
+
       // Closed elsewhere while the page is open: the refusal stays on screen.
       await validThrough.fill("2030-05-01");
       const closed = await page.request.post(api(`v1/business-units/${unit}/jobs/${job.id}/close`), {
