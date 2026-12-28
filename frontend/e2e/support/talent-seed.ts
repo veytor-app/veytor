@@ -22,7 +22,11 @@ export type PoolCandidate = {
   contact?: { phone: string } | { taxId: string };
 };
 
-async function resumePdf(browser: Browser, candidate: PoolCandidate): Promise<Buffer> {
+/** A PDF resume in the fake provider's fixture format. */
+export async function resumePdf(
+  browser: Browser,
+  candidate: Pick<PoolCandidate, "city" | "positions" | "skills">,
+): Promise<Buffer> {
   const window = (start: string, end?: string) => `${start}..${end ?? ""}`;
   const first = candidate.positions.at(-1)?.start ?? "2020-01";
   const lines = [
