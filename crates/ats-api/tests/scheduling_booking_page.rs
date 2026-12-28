@@ -18,6 +18,7 @@ use ats_core::testing;
 use ats_core::testing::calendar_sync::RecordingCalendarSyncQueue;
 use ats_core::testing::fake_calendar::{FakeCalendarProvider, Method};
 use ats_core::testing::scheduling_messages::RecordingSchedulingMessageQueue;
+use ats_core::testing::scheduling_reminders::RecordingSchedulingReminderQueue;
 use axum::body::Body;
 use axum::http::Request;
 use jiff::{SignedDuration, Timestamp};
@@ -79,11 +80,12 @@ impl World {
         let provider = FakeCalendarProvider::new();
         let sync = RecordingCalendarSyncQueue::create(&app.pool).await;
         let messages = RecordingSchedulingMessageQueue::create(&app.pool).await;
+        let reminders = RecordingSchedulingReminderQueue::create(&app.pool).await;
         let calendar = Arc::new(provider.clone());
         app.configure_scheduling(|state| {
             state
                 .with_calendar_provider(calendar)
-                .with_scheduling_queues(Arc::new(sync), Arc::new(messages))
+                .with_scheduling_queues(Arc::new(sync), Arc::new(messages), Arc::new(reminders))
         });
         let world = Self {
             app: Arc::new(app),

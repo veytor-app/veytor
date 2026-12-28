@@ -11,12 +11,12 @@ use sqlx::{PgConnection, PgPool};
 
 use super::access::SchedulingContext;
 use super::allocation::{self, Contender};
-use super::{ReminderChannel, SchedulingLinkStatus};
+use super::{ReminderChannel, SchedulingLinkStatus, reminders};
 use crate::ai::BoxFuture;
 use crate::db::DbError;
 use crate::ids::{CalendarConnectionId, ScheduledEventId, UserId};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
-use crate::queue::{CalendarSyncInput, CalendarSyncQueue};
+use crate::queue::{CalendarSyncInput, CalendarSyncQueue, SchedulingReminderQueue};
 use crate::repo;
 use crate::repo::booking::{ConnectionRow, LockedLink, NewEvent};
 use crate::scheduling::calendar::ProviderKind;
@@ -117,6 +117,7 @@ impl BookingSeam for DatabaseSeam {}
 pub struct Booking<'a> {
     pub pool: &'a PgPool,
     pub queue: &'a dyn CalendarSyncQueue,
+    pub reminders: &'a dyn SchedulingReminderQueue,
     pub seam: &'a dyn BookingSeam,
     /// The wait for each lock, after which [`DbError::LockTimeout`].
     pub lock_timeout: Duration,
@@ -322,6 +323,18 @@ impl Booking<'_> {
             event_id: event_id.as_uuid(),
         };
         self.queue.enqueue(tx.conn(), &input).await?;
+        reminders::write(
+            tx,
+            self.reminders,
+            &reminders::Booked {
+                unit,
+                event: event_id,
+                starts_at: start,
+                channel: request.reminder_channel,
+                at: now,
+            },
+        )
+        .await?;
         Ok(Booked {
             event_id,
             interviewer: chosen.interviewer,

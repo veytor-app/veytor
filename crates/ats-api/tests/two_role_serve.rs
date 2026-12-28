@@ -115,6 +115,15 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
             })),
         ),
         (
+            ats_core::scheduling::booking::jobs::REMINDER_JOB,
+            value(serde_json::to_value(
+                ats_core::queue::SchedulingReminderInput {
+                    organization_id: org,
+                    reminder_id: id,
+                },
+            )),
+        ),
+        (
             PARSE_RESUME_QUEUE,
             value(serde_json::to_value(ParseResumeInput {
                 organization_id: org,
