@@ -39,6 +39,7 @@ fn job(code: &str, language: JobLanguage) -> JobContent {
         knockout_questions: Vec::new(),
         scorecard_template: ScorecardTemplate::default(),
         autopilot_mode: AutopilotMode::Off,
+        valid_through: None,
     }
 }
 

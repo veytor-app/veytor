@@ -91,6 +91,7 @@ pub enum AuditAction {
     RediscoverySuggestionDismissed,
     BusinessUnitRetentionChanged,
     JobCreated,
+    JobValidThroughChanged,
     PipelineStageCreated,
     PipelineStageUpdated,
     PipelineStageArchived,
@@ -287,6 +288,7 @@ impl AuditAction {
         Self::RediscoverySuggestionDismissed,
         Self::BusinessUnitRetentionChanged,
         Self::JobCreated,
+        Self::JobValidThroughChanged,
         Self::PipelineStageCreated,
         Self::PipelineStageUpdated,
         Self::PipelineStageArchived,
@@ -430,6 +432,7 @@ impl AuditAction {
             Self::RediscoverySuggestionDismissed => "rediscovery_suggestion.dismissed",
             Self::BusinessUnitRetentionChanged => "business_unit.retention_changed",
             Self::JobCreated => "job.created",
+            Self::JobValidThroughChanged => "job.valid_through_changed",
             Self::PipelineStageCreated => "pipeline.stage_created",
             Self::PipelineStageUpdated => "pipeline.stage_updated",
             Self::PipelineStageArchived => "pipeline.stage_archived",
@@ -1410,6 +1413,12 @@ pub enum AuditEvent {
         retention_days: Option<u32>,
         candidates: u64,
     },
+    /// The date an open job's posting stays valid changed (career builder spec §5.2): before and
+    /// after, `None` for no date.
+    JobValidThroughChanged {
+        previous: Option<Timestamp>,
+        valid_through: Option<Timestamp>,
+    },
     /// A career site revision was stored (career site spec §7.3). The subject is the unit; no
     /// prompt or site text reaches the trail.
     CareerSiteRevisionCreated {
@@ -1675,6 +1684,7 @@ impl AuditEvent {
             Self::ImportConfirmed { .. } => AuditAction::ImportConfirmed,
             Self::CandidateCreated => AuditAction::CandidateCreated,
             Self::JobCreated => AuditAction::JobCreated,
+            Self::JobValidThroughChanged { .. } => AuditAction::JobValidThroughChanged,
             Self::MessagingAccountCreated { .. } => AuditAction::MessagingAccountCreated,
             Self::MessagingAccountUpdated { .. } => AuditAction::MessagingAccountUpdated,
             Self::MessagingAccountDisabled => AuditAction::MessagingAccountDisabled,
@@ -2557,6 +2567,13 @@ impl AuditEvent {
                 }
                 details
             }
+            Self::JobValidThroughChanged {
+                previous,
+                valid_through,
+            } => json!({
+                "previous": previous.map(|at| at.to_string()),
+                "valid_through": valid_through.map(|at| at.to_string()),
+            }),
             Self::BusinessUnitRetentionChanged {
                 previous_days,
                 retention_days,

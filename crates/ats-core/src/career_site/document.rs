@@ -1,4 +1,4 @@
-//! Version 1 block document shared by storage, the builder and public pages.
+//! The block document shared by storage, the builder and public pages.
 
 use serde::{Deserialize, Deserializer, Serialize};
 use utoipa::ToSchema;
@@ -7,10 +7,11 @@ use uuid::Uuid;
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CareerSiteDocument {
-    #[schema(minimum = 1, maximum = 1)]
+    /// Version 1 documents are read unchanged; every new revision is stored as version 2.
+    #[schema(minimum = 1, maximum = 2)]
     pub version: u8,
     pub theme: CareerSiteTheme,
-    #[schema(min_items = 2, max_items = 8)]
+    #[schema(min_items = 2, max_items = 12)]
     pub blocks: Vec<CareerSiteBlock>,
 }
 
@@ -29,6 +30,80 @@ pub struct CareerSiteTheme {
     )]
     #[serde(deserialize_with = "Option::deserialize")]
     pub logo_url: Option<String>,
+    // The members below are absent from version 1 documents: their defaults are today's look.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub archetype: CareerSiteArchetype,
+    #[serde(default)]
+    #[schema(required = true)]
+    pub surface_style: CareerSiteSurfaceStyle,
+    #[serde(default)]
+    #[schema(required = true)]
+    pub corner_radius: CareerSiteCornerRadius,
+    #[serde(default)]
+    #[schema(required = true)]
+    pub density: CareerSiteDensity,
+    #[serde(default)]
+    #[schema(required = true)]
+    pub hero_variant: CareerSiteHeroVariant,
+}
+
+/// The version of every document the server stores.
+pub const DOCUMENT_VERSION: u8 = 2;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CareerSiteArchetype {
+    #[default]
+    EditorialMinimal,
+    AiNative,
+    ConsumerImmersive,
+    B2bTransparent,
+    FintechModern,
+    LifestyleRetail,
+    CreativeStudio,
+    MobilityFrontline,
+    MarketplaceScale,
+    ModernEnterprise,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CareerSiteSurfaceStyle {
+    Flat,
+    Elevated,
+    Glass,
+    #[default]
+    Bordered,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CareerSiteCornerRadius {
+    Sharp,
+    #[default]
+    Medium,
+    Rounded,
+    Pill,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CareerSiteDensity {
+    Airy,
+    #[default]
+    Balanced,
+    Compact,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CareerSiteHeroVariant {
+    #[default]
+    EditorialCentered,
+    SplitAsymmetric,
+    BoldBanner,
+    Manifesto,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
@@ -185,6 +260,79 @@ pub enum CareerSiteBlock {
         #[schema(min_length = 1, max_length = 40)]
         button_label: String,
     },
+    HiringProcess {
+        #[serde(
+            default,
+            deserialize_with = "block_id",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+        id: Option<Uuid>,
+        #[schema(min_length = 1, max_length = 80)]
+        title: String,
+        #[schema(max_length = 300)]
+        subtitle: String,
+        #[schema(min_items = 2, max_items = 6)]
+        steps: Vec<CareerSiteHiringStep>,
+    },
+    ProblemSpaces {
+        #[serde(
+            default,
+            deserialize_with = "block_id",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+        id: Option<Uuid>,
+        #[schema(min_length = 1, max_length = 80)]
+        title: String,
+        #[schema(min_items = 2, max_items = 6)]
+        items: Vec<CareerSiteFeature>,
+    },
+    TalentPoolCta {
+        #[serde(
+            default,
+            deserialize_with = "block_id",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+        id: Option<Uuid>,
+        #[schema(min_length = 1, max_length = 120)]
+        headline: String,
+        #[schema(min_length = 1, max_length = 300)]
+        description: String,
+        #[schema(min_length = 1, max_length = 40)]
+        button_label: String,
+    },
+    WorkModelHighlight {
+        #[serde(
+            default,
+            deserialize_with = "block_id",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+        id: Option<Uuid>,
+        #[schema(min_length = 1, max_length = 80)]
+        title: String,
+        #[schema(min_length = 1, max_length = 300)]
+        model_summary: String,
+        #[schema(min_items = 2, max_items = 4)]
+        highlights: Vec<CareerSiteFeature>,
+    },
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CareerSiteHiringStep {
+    /// The step's position, from 1.
+    #[schema(minimum = 1, maximum = 6)]
+    pub step_number: u8,
+    #[schema(min_length = 1, max_length = 60)]
+    pub title: String,
+    #[schema(min_length = 1, max_length = 300)]
+    pub description: String,
+    /// Such as "30 minutes"; may be empty.
+    #[schema(max_length = 40)]
+    pub duration_hint: String,
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
@@ -286,6 +434,13 @@ pub fn generation_schema() -> Result<crate::ai::JsonSchema, crate::ai::schema::I
         .as_array_mut()
         .expect("required theme properties")
         .retain(|item| item != "logo_url");
+    // No talent pool intake exists yet, so the model is not offered the block.
+    components
+        .get_mut(CareerSiteBlock::name().as_ref())
+        .expect("block schema")["oneOf"]
+        .as_array_mut()
+        .expect("block variants")
+        .retain(|variant| variant["properties"]["type"]["enum"][0] != "talent_pool_cta");
     let mut schema =
         serde_json::to_value(CareerSiteDocument::schema()).expect("serializable document schema");
     inline_components(&mut schema, &components);
