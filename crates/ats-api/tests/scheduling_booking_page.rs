@@ -910,6 +910,147 @@ async fn an_interviewer_sees_their_interviews_only_while_they_have_access_to_the
     assert_eq!(left["items"][0]["id"], kept);
 }
 
+impl World {
+    /// `interviewer_unavailable` of the one interview of `link`, as staff read it.
+    async fn unavailable(&self, link: &Link) -> Value {
+        let uri = format!("applications/{}/scheduling-links", link.application);
+        let listed = self.staff("GET", &uri, None).await;
+        assert_eq!(listed.status, 200, "{}", listed.text);
+        listed.json()["items"][0]["events"][0]["interviewer_unavailable"].clone()
+    }
+
+    async fn user_call(&self, method: &str, user: UserId, rest: &str) -> TestResponse {
+        let uri = format!("/v1/users/{}/{rest}", user.as_uuid());
+        call(&self.app.router, method, &uri, &self.token, None).await
+    }
+}
+
+#[tokio::test]
+async fn an_interview_says_when_nobody_can_attend_it() {
+    let world = World::new().await;
+    let (ivy, _) = world.interviewer("ivy").await;
+    let with = json!({ "interviewer_user_id": ivy.as_uuid() });
+    let link = world.link_with(Some("a@booking.example"), with).await;
+    world.booked(&link, slot(2)).await;
+    assert_eq!(world.unavailable(&link).await, json!(false));
+
+    let off = world.user_call("POST", ivy, "deactivate").await;
+    assert_eq!(off.status, 200, "{}", off.text);
+    assert_eq!(world.unavailable(&link).await, json!(true));
+    let on = world.user_call("POST", ivy, "reactivate").await;
+    assert_eq!(on.status, 200, "{}", on.text);
+    assert_eq!(world.unavailable(&link).await, json!(false));
+
+    world
+        .sql(&format!(
+            "DELETE FROM business_unit_memberships WHERE user_id = '{}'",
+            ivy.as_uuid()
+        ))
+        .await;
+    assert_eq!(world.unavailable(&link).await, json!(true));
+
+    world
+        .sql(
+            "UPDATE scheduled_events SET starts_at = starts_at - interval '30 days',
+                 ends_at = ends_at - interval '30 days',
+                 blocked_range = tstzrange(starts_at - interval '30 days',
+                     ends_at - interval '30 days')",
+        )
+        .await;
+    assert_eq!(world.unavailable(&link).await, json!(false), "started");
+    world
+        .sql(
+            "UPDATE scheduled_events SET starts_at = starts_at + interval '30 days',
+                 ends_at = ends_at + interval '30 days',
+                 blocked_range = tstzrange(starts_at + interval '30 days',
+                     ends_at + interval '30 days'), status = 'cancelled',
+                 cancel_reason = 'staff', cancelled_at = now()",
+        )
+        .await;
+    assert_eq!(world.unavailable(&link).await, json!(false), "cancelled");
+}
+
+#[tokio::test]
+async fn a_users_coming_interviews_are_listed_across_units_for_the_deactivation() {
+    let world = World::new().await;
+    let (ivy, ivy_session) = world.interviewer("ivy").await;
+    let with = json!({ "interviewer_user_id": ivy.as_uuid() });
+    let first = world
+        .link_with(Some("a@booking.example"), with.clone())
+        .await;
+    let later = world.booked(&first, slot(5)).await;
+
+    let pool = &world.app.pool;
+    let unit = testing::create_business_unit(pool, world.org, "second").await;
+    let role = BusinessUnitRole::Interviewer;
+    testing::insert_membership(pool, world.org, ivy, unit, role).await;
+    let second = world.at(world.org, unit, world.owner, world.token.clone());
+    let link = second.link_with(Some("b@booking.example"), with).await;
+    let sooner = second.booked(&link, slot(3)).await;
+    // The owner's own interview is not ivy's.
+    let other = world.link(Some("c@booking.example")).await;
+    world.booked(&other, slot(4)).await;
+
+    let listed = world.user_call("GET", ivy, "interviews").await;
+    assert_eq!(listed.status, 200, "{}", listed.text);
+    let body = listed.json();
+    assert_eq!(body["total"], 2, "{body}");
+    assert_eq!(body["items"][0]["id"], sooner);
+    assert_eq!(
+        body["items"][0]["business_unit"]["id"],
+        json!(unit.as_uuid())
+    );
+    assert_eq!(body["items"][0]["starts_at"], slot(3).to_string());
+    assert_eq!(body["items"][0]["application_id"], json!(link.application));
+    assert!(body["items"][0]["job_title"].is_string());
+    assert_eq!(body["items"][1]["id"], later);
+    assert!(!listed.text.contains("Canary"), "no candidate data");
+
+    // 49 more make 51: the list stops at 50 and the count does not.
+    world
+        .sql(&format!(
+            "WITH source AS (SELECT e AS event, l AS link, n,
+                     gen_random_uuid() AS link_id
+                 FROM scheduled_events e
+                 JOIN scheduling_links l ON l.id = e.link_id,
+                 generate_series(1, 49) AS n
+                 WHERE e.id = '{later}'),
+             links AS (INSERT INTO scheduling_links
+                 SELECT (jsonb_populate_record(link, jsonb_build_object(
+                     'id', link_id, 'status', 'completed'))).* FROM source)
+             INSERT INTO scheduled_events
+             SELECT (jsonb_populate_record(event, jsonb_build_object(
+                 'id', gen_random_uuid(), 'link_id', link_id,
+                 'starts_at', (event).starts_at + n * interval '1 day',
+                 'ends_at', (event).ends_at + n * interval '1 day',
+                 'blocked_range', tstzrange((event).starts_at + n * interval '1 day',
+                     (event).ends_at + n * interval '1 day')))).* FROM source"
+        ))
+        .await;
+    let body = world.user_call("GET", ivy, "interviews").await.json();
+    assert_eq!(body["total"], 51, "{body}");
+    assert_eq!(body["items"].as_array().unwrap().len(), 50);
+
+    let uri = format!("/v1/users/{}/interviews", ivy.as_uuid());
+    let own = call(&world.app.router, "GET", &uri, &ivy_session, None).await;
+    assert_eq!(own.status, 403, "{}", own.text);
+    let unknown = UserId::from_uuid(uuid::Uuid::new_v4());
+    let missing = world.user_call("GET", unknown, "interviews").await;
+    assert_eq!(missing.status, 404, "{}", missing.text);
+    let admin = testing::insert_user(
+        pool,
+        world.org,
+        "admin@booking.example",
+        OrgRole::Admin,
+        None,
+    )
+    .await;
+    let admin_session = session(&world.app, world.org, admin).await;
+    let uri = format!("/v1/users/{}/interviews", world.owner.as_uuid());
+    let owners = call(&world.app.router, "GET", &uri, &admin_session, None).await;
+    assert_eq!(owners.status, 403, "{}", owners.text);
+}
+
 #[tokio::test]
 async fn twenty_bookings_of_one_start_over_http_give_one_booking() {
     let world = World::new().await;

@@ -419,6 +419,16 @@ async fn the_interviewer_is_reminded_only_while_they_have_access() {
 }
 
 #[tokio::test]
+async fn a_candidate_is_not_reminded_of_an_interview_whose_interviewer_lost_access() {
+    let fixture = Reminders::booked().await;
+    fixture.revoke().await;
+    let id = fixture.id("candidate", "24h").await;
+    assert_eq!(fixture.deliver(id).await, Outcome::Done);
+    assert_eq!(fixture.row(id).await, "failed/access_revoked");
+    assert!(fixture.sent().is_empty());
+}
+
+#[tokio::test]
 async fn nothing_is_sent_at_or_after_the_start() {
     let fixture = Reminders::booked().await;
     let first = fixture.id("candidate", "24h").await;
@@ -987,4 +997,16 @@ proptest! {
             .unwrap()
             .block_on(holds(steps));
     }
+}
+
+#[tokio::test]
+async fn an_access_lost_between_the_claim_and_the_send_stops_the_candidates_reminder() {
+    let fixture = Reminders::booked().await;
+    paused_across(
+        &fixture,
+        "candidate",
+        fixture.revoke(),
+        "failed/access_revoked",
+    )
+    .await;
 }

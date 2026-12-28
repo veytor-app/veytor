@@ -448,6 +448,12 @@ fn requirement(
             Some(json!({ "booking_id": "00000000-0000-4000-8000-000000000000" })),
         ),
         ("get", "/v1/me/interviews") => (Nothing, "GET", "/v1/me/interviews", None),
+        ("get", "/v1/users/{user_id}/interviews") => (
+            Organization(OrgPermission::UsersManage),
+            "GET",
+            "/v1/users/{target}/interviews",
+            None,
+        ),
         ("post", "/v1/business-units/{business_unit_id}/interviews/{event_id}/cancel") => (
             Unit(UnitPermission::SchedulingManage),
             "POST",

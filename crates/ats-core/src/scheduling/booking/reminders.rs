@@ -238,6 +238,8 @@ struct State {
     event_status: ScheduledEventStatus,
     starts_at: Timestamp,
     job: JobId,
+    /// Whether the interviewer is still an active user who may interview in the unit.
+    interviewer_has_access: bool,
     /// Where the interviewer's reminder goes; `None` once they lost their access.
     interviewer_email: Option<String>,
     interviewer_name: String,
@@ -269,6 +271,10 @@ impl State {
             return skipped(ReminderOutcome::TooLate);
         }
         match self.recipient {
+            // Nobody would attend: the candidate is not told to come.
+            ReminderRecipient::Candidate if !self.interviewer_has_access => {
+                Some((ReminderStatus::Failed, ReminderOutcome::AccessRevoked))
+            }
             ReminderRecipient::Candidate if self.email.is_none() => {
                 skipped(ReminderOutcome::NoAddress)
             }
@@ -376,6 +382,7 @@ async fn lock(tx: &mut TenantTx, settings: &Settings, id: Uuid) -> Result<Option
             .ok_or_else(|| unreadable("event status"))?,
         starts_at: from_micros(event.try_get("starts_at")?),
         job: JobId::from_uuid(event.try_get("job_id")?),
+        interviewer_has_access: access.has_access,
         interviewer_email,
         interviewer_name: access.display_name,
         candidate_time_zone: event.try_get("candidate_time_zone")?,

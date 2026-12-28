@@ -29,12 +29,15 @@ use crate::routes::auth::trace_id;
 use crate::routes::jobs::{CreatedByBody, FindingBody, PrincipalKind, finding_body};
 use crate::routes::masking::PersonMasker;
 use crate::routes::scheduling::InterviewerEligibility;
+use crate::routes::team::end_guarded;
 use crate::routes::team::path_id;
+use crate::routes::users::{begin_user_write, permit_target, require_users_manage};
 use crate::scheduling_contract::{
-    CancelInterview, CreateSchedulingLink, InterviewCandidate, InterviewJob, InterviewReminder,
-    ResendSchedulingLink, ScheduledInterview, ScheduledInterviewList, SchedulingInterviewer,
-    SchedulingInterviewerEligibility, SchedulingLink, SchedulingLinkCreateConflict,
-    SchedulingLinkCreateRefusal, SchedulingLinkList, SchedulingPoolName, SharedSchedulingLink,
+    CancelInterview, CreateSchedulingLink, InterviewBusinessUnit, InterviewCandidate, InterviewJob,
+    InterviewReminder, ResendSchedulingLink, ScheduledInterview, ScheduledInterviewList,
+    SchedulingInterviewer, SchedulingInterviewerEligibility, SchedulingLink,
+    SchedulingLinkCreateConflict, SchedulingLinkCreateRefusal, SchedulingLinkList,
+    SchedulingPoolName, SharedSchedulingLink, UpcomingInterview, UpcomingInterviewList,
 };
 
 fn writer(
@@ -159,6 +162,7 @@ fn interview(event: EventRecord, masker: &PersonMasker<'_>) -> ScheduledIntervie
             id: event.interviewer.0,
             display_name: event.interviewer.1,
         },
+        interviewer_unavailable: event.interviewer_unavailable,
         pool: event.pool.map(pool_name),
         status: event.status,
         cancel_reason: event.cancel_reason,
@@ -643,4 +647,55 @@ pub async fn list_my_interviews(
         .map(|(unit, event)| interview(event, &masker(&state, &ctx, unit)))
         .collect();
     Ok(Json(ScheduledInterviewList { items }))
+}
+
+/// A user's coming interviews.
+///
+/// The confirmed interviews that have not started, in every business unit, soonest first: what
+/// deactivating the user would leave without an interviewer. Needs `users.manage`, and
+/// `owners.manage` for an owner.
+#[utoipa::path(
+    get, path = "/v1/users/{user_id}/interviews", tag = "scheduling",
+    operation_id = "listUserInterviews",
+    params(("user_id" = String, Path, format = "uuid", description = "The user's ID.")),
+    responses(
+        (status = 200, description = "The interviews.", body = UpcomingInterviewList),
+        (status = 401, description = "Unauthenticated: no session or API key, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; or an API key on an owner or an admin.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "Not Found: no such user in the caller's organization.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable: a lock wait timed out (`Retry-After` says when to retry).", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds to wait before retrying."))),
+    ),
+)]
+pub async fn list_user_interviews(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Path(raw_id): Path<String>,
+) -> Result<Json<UpcomingInterviewList>, ApiError> {
+    let id = UserId::from_uuid(path_id(&raw_id)?);
+    require_users_manage(&ctx)?;
+    // The deactivation's own checks of the caller and the target, so the two cannot differ.
+    let (mut tx, standing) = begin_user_write(&state, &ctx, None).await?;
+    let outcome = async {
+        let user = ats_core::repo::users::get(&mut tx, id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        permit_target(&standing, user.org_role)?;
+        Ok::<_, ApiError>(links::coming(&mut tx, user.id).await?)
+    }
+    .await;
+    let (coming, total) = end_guarded(tx, outcome, state.lock_timeout).await?;
+    let items = coming
+        .into_iter()
+        .map(|interview| UpcomingInterview {
+            id: interview.id.as_uuid(),
+            business_unit: InterviewBusinessUnit {
+                id: interview.business_unit.0,
+                name: interview.business_unit.1,
+            },
+            application_id: interview.application_id.as_uuid(),
+            job_title: interview.job_title,
+            starts_at: interview.starts_at.to_string(),
+        })
+        .collect();
+    Ok(Json(UpcomingInterviewList { items, total }))
 }

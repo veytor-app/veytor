@@ -15,7 +15,7 @@ use super::{
     InvitationDelivery, ReminderChannel, ReminderOffset, ReminderOutcome, ReminderRecipient,
     ReminderStatus, ScheduledEventCancelReason, ScheduledEventStatus, SchedulingLinkStatus,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::change::{Queues, can_cancel, end_by_team};
 use crate::country_packs::{FieldKind, NoticeLocale, Severity};
@@ -241,6 +241,8 @@ pub struct EventRecord {
     pub starts_at: Timestamp,
     pub ends_at: Timestamp,
     pub interviewer: (Uuid, String),
+    /// Confirmed, not started, and the interviewer can no longer interview in the unit.
+    pub interviewer_unavailable: bool,
     pub pool: Option<(Uuid, String)>,
     pub status: ScheduledEventStatus,
     pub cancel_reason: Option<ScheduledEventCancelReason>,
@@ -381,7 +383,8 @@ macro_rules! select_events {
     e.candidate_time_zone, e.reminder_channel, e.confirmation_channel, e.confirmation_delivery,
     e.candidate_notified,
     (extract(epoch FROM e.booked_at) * 1000000)::bigint AS booked_at,
-    (extract(epoch FROM e.cancelled_at) * 1000000)::bigint AS cancelled_at
+    (extract(epoch FROM e.cancelled_at) * 1000000)::bigint AS cancelled_at,
+    e.status = 'confirmed' AND e.starts_at > now() AS upcoming
 FROM scheduled_events e
 JOIN scheduling_links l ON l.organization_id = e.organization_id AND l.id = e.link_id
 JOIN candidates c ON c.organization_id = e.organization_id AND c.id = e.candidate_id
@@ -406,6 +409,66 @@ const EVENTS_OF_INTERVIEWER: &str = select_events!(
   AND ($4::bigint IS NULL OR e.starts_at < to_timestamp($4::float8 / 1000000))
 ORDER BY e.starts_at, e.id"
 );
+
+/// One user's interviews still to come in every unit, soonest first, with their total.
+const COMING: &str = "\
+SELECT e.id, e.business_unit_id, b.name AS business_unit_name, e.application_id,
+    j.title AS job_title, (extract(epoch FROM e.starts_at) * 1000000)::bigint AS starts_at,
+    count(*) OVER () AS total
+FROM scheduled_events e
+JOIN jobs j ON j.organization_id = e.organization_id AND j.id = e.job_id
+JOIN business_units b ON b.organization_id = e.organization_id AND b.id = e.business_unit_id
+WHERE /*tenant*/e.organization_id = $1 AND e.interviewer_user_id = $2
+  AND e.status = 'confirmed' AND e.starts_at > now()
+ORDER BY e.starts_at, e.id
+LIMIT $3";
+
+/// The most interviews [`coming`] lists.
+pub const COMING_LIMIT: i64 = 50;
+
+/// A coming interview, without any data of its candidate.
+pub struct ComingInterview {
+    pub id: ScheduledEventId,
+    pub business_unit: (Uuid, String),
+    pub application_id: ApplicationId,
+    pub job_title: String,
+    pub starts_at: Timestamp,
+}
+
+/// The user's confirmed interviews that have not started, in every unit of the organization:
+/// at most [`COMING_LIMIT`], soonest first, and how many there are in all.
+pub async fn coming(
+    tx: &mut TenantTx,
+    user: UserId,
+) -> Result<(Vec<ComingInterview>, i64), DbError> {
+    let organization_id = tx.organization_id();
+    let rows = sqlx::query(&tenant_sql(COMING))
+        .bind(organization_id.as_uuid())
+        .bind(user.as_uuid())
+        .bind(COMING_LIMIT)
+        .fetch_all(tx.conn())
+        .await?;
+    let total = match rows.first() {
+        Some(row) => row.try_get("total")?,
+        None => 0,
+    };
+    let items = rows
+        .iter()
+        .map(|row| {
+            Ok(ComingInterview {
+                id: ScheduledEventId::from_uuid(row.try_get("id")?),
+                business_unit: (
+                    row.try_get("business_unit_id")?,
+                    row.try_get("business_unit_name")?,
+                ),
+                application_id: ApplicationId::from_uuid(row.try_get("application_id")?),
+                job_title: row.try_get("job_title")?,
+                starts_at: time(row, "starts_at")?,
+            })
+        })
+        .collect::<Result<_, DbError>>()?;
+    Ok((items, total))
+}
 
 const EVENT: &str = select_events!("e.business_unit_id = $2 AND e.id = $3");
 
@@ -540,6 +603,7 @@ pub async fn events(
         .iter()
         .map(event_record)
         .collect::<Result<Vec<_>, _>>()?;
+    keep_unavailable(tx, unit, &mut events).await?;
     add_reminders(tx, &mut events).await?;
     Ok(events)
 }
@@ -559,6 +623,7 @@ pub async fn event(
         .await?
         .ok_or(LinkError::NotFound)?;
     let mut events = [event_record(&row)?];
+    keep_unavailable(tx, unit, &mut events).await?;
     add_reminders(tx, &mut events).await?;
     let [event] = events;
     Ok(event)
@@ -599,11 +664,40 @@ pub async fn of_interviewer(
         };
         if allowed {
             units.push(BusinessUnitId::from_uuid(unit));
-            events.push(event_record(row)?);
+            let mut event = event_record(row)?;
+            event.interviewer_unavailable = false;
+            events.push(event);
         }
     }
     add_reminders(tx, &mut events).await?;
     Ok(units.into_iter().zip(events).collect())
+}
+
+/// [`event_record`] marks every upcoming interview of `unit`; this keeps the mark only where the
+/// interviewer has lost their access, by the rule the booking uses.
+async fn keep_unavailable(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    events: &mut [EventRecord],
+) -> Result<(), DbError> {
+    let users: Vec<UserId> = events
+        .iter()
+        .filter(|event| event.interviewer_unavailable)
+        .map(|event| UserId::from_uuid(event.interviewer.0))
+        .collect();
+    if users.is_empty() {
+        return Ok(());
+    }
+    let able: BTreeSet<Uuid> = repo::scheduling::interviewers(tx, unit, &users)
+        .await?
+        .into_iter()
+        .filter(|interviewer| interviewer.has_access)
+        .map(|interviewer| interviewer.user_id.as_uuid())
+        .collect();
+    for event in events {
+        event.interviewer_unavailable &= !able.contains(&event.interviewer.0);
+    }
+    Ok(())
 }
 
 async fn add_reminders(tx: &mut TenantTx, events: &mut [EventRecord]) -> Result<(), LinkError> {
@@ -646,6 +740,7 @@ fn event_record(row: &PgRow) -> Result<EventRecord, DbError> {
             row.try_get("interviewer_user_id")?,
             row.try_get("interviewer_name")?,
         ),
+        interviewer_unavailable: row.try_get("upcoming")?,
         pool: named(row, "pool_id", "pool_name")?,
         status: stored(row, "status", ScheduledEventStatus::parse)?,
         cancel_reason: optional(row, "cancel_reason", ScheduledEventCancelReason::parse)?,

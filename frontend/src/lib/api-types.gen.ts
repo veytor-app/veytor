@@ -4386,6 +4386,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/users/{user_id}/interviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A user's coming interviews.
+         * @description The confirmed interviews that have not started, in every business unit, soonest first: what
+         *     deactivating the user would leave without an interviewer. Needs `users.manage`, and
+         *     `owners.manage` for an owner.
+         */
+        get: operations["listUserInterviews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/users/{user_id}/memberships": {
         parameters: {
             query?: never;
@@ -7509,6 +7531,11 @@ export interface components {
             linkedin_url: string | null;
             phone: string | null;
         };
+        InterviewBusinessUnit: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
         InterviewCandidate: {
             /** @description Masked as the caller's permissions say. Null after erasure. */
             full_name: string | null;
@@ -9931,6 +9958,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             interviewer: components["schemas"]["SchedulingInterviewer"];
+            /**
+             * @description The interview is confirmed, has not started, and its interviewer is no longer an active
+             *     user who may interview in the business unit: a person should reassign or cancel it.
+             */
+            interviewer_unavailable: boolean;
             job: components["schemas"]["InterviewJob"];
             /** Format: uuid */
             link_id: string;
@@ -10907,6 +10939,26 @@ export interface components {
             reason: components["schemas"]["FitReason"];
             /** Format: uuid */
             stage_id: string;
+        };
+        /** @description A coming interview of one user. No data of its candidate. */
+        UpcomingInterview: {
+            /** Format: uuid */
+            application_id: string;
+            business_unit: components["schemas"]["InterviewBusinessUnit"];
+            /** Format: uuid */
+            id: string;
+            job_title: string;
+            /** Format: date-time */
+            starts_at: string;
+        };
+        UpcomingInterviewList: {
+            /** @description Soonest first, at most 50. */
+            items: components["schemas"]["UpcomingInterview"][];
+            /**
+             * Format: int64
+             * @description How many there are in all.
+             */
+            total: number;
         };
         /** @description Changes to a business unit. Every member is optional; a missing member keeps its value. */
         UpdateBusinessUnit: {
@@ -29985,6 +30037,76 @@ export interface operations {
             /** @description Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed. */
             503: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listUserInterviews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The user's ID. */
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The interviews. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpcomingInterviewList"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; or an API key on an owner or an admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such user in the caller's organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {

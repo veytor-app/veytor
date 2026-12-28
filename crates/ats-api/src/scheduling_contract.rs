@@ -223,6 +223,34 @@ pub struct InterviewReminder {
     pub outcome_code: Option<ReminderOutcome>,
 }
 
+/// A coming interview of one user. No data of its candidate.
+#[derive(Serialize, ToSchema)]
+pub struct UpcomingInterview {
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    pub business_unit: InterviewBusinessUnit,
+    #[schema(value_type = String, format = "uuid")]
+    pub application_id: Uuid,
+    pub job_title: String,
+    #[schema(format = DateTime)]
+    pub starts_at: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct InterviewBusinessUnit {
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    pub name: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct UpcomingInterviewList {
+    /// Soonest first, at most 50.
+    pub items: Vec<UpcomingInterview>,
+    /// How many there are in all.
+    pub total: i64,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct ScheduledInterview {
     #[schema(value_type = String, format = "uuid")]
@@ -240,6 +268,9 @@ pub struct ScheduledInterview {
     #[schema(format = DateTime)]
     pub ends_at: String,
     pub interviewer: SchedulingInterviewer,
+    /// The interview is confirmed, has not started, and its interviewer is no longer an active
+    /// user who may interview in the business unit: a person should reassign or cancel it.
+    pub interviewer_unavailable: bool,
     #[schema(required = true)]
     pub pool: Option<SchedulingPoolName>,
     pub status: ScheduledEventStatus,

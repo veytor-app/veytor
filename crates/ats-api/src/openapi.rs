@@ -221,6 +221,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(booking_page::get_scheduling_calendar_file))
         .routes(routes!(scheduling_links::cancel_interview))
         .routes(routes!(scheduling_links::list_my_interviews))
+        .routes(routes!(scheduling_links::list_user_interviews))
         .routes(routes!(
             scheduling_links::create_scheduling_link,
             scheduling_links::list_scheduling_links

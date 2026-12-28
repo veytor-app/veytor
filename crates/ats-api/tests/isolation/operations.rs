@@ -1984,6 +1984,7 @@ fn plans(
             }));
             plans
         }
+        ("get", "/v1/users/{user_id}/interviews") => under("/v1/users", "GET", "/interviews", None),
         ("post", "/v1/users/{user_id}/deactivate") => {
             under("/v1/users", "POST", "/deactivate", None)
         }
@@ -3205,7 +3206,7 @@ const KEY_ADMIN_ONLY: [(&str, &str); 19] = [
 /// The §7.5 operations that need `users.manage` (S8a3, item 5): an organization-wide `admin` key
 /// resolves their scope and answers `404` for a foreign ID; a business unit key lacks the
 /// permission, which is checked before any lock and any lookup, and answers `403`.
-const KEY_TEAM_OPERATIONS: [(&str, &str); 9] = [
+const KEY_TEAM_OPERATIONS: [(&str, &str); 10] = [
     ("delete", "/v1/invitations/{invitation_id}"),
     ("get", "/v1/invitations"),
     ("patch", "/v1/users/{user_id}"),
@@ -3215,6 +3216,7 @@ const KEY_TEAM_OPERATIONS: [(&str, &str); 9] = [
     ("post", "/v1/users/{user_id}/reactivate"),
     ("put", "/v1/users/{user_id}/memberships"),
     ("delete", "/v1/users/{user_id}/calendar-connection"),
+    ("get", "/v1/users/{user_id}/interviews"),
 ];
 
 /// Added to the session phase's plan numbering so the key phases create units, users
