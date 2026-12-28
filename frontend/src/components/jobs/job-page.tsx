@@ -22,6 +22,7 @@ import { onlineWrites } from "@/lib/not-sent";
 import { JobDetails } from "./job-details";
 import { JobEditor } from "./job-editor";
 import { JobStatusBadge } from "./job-status-badge";
+import { JobValidThrough } from "./job-valid-through";
 import { JobWorkflow, type WorkflowActions } from "./job-workflow";
 import { USER_CONTENT } from "./user-content";
 
@@ -177,6 +178,9 @@ function UnitJobPage({ unit, jobId, onUnsavedChange, unitSwitch }: UnitJobPagePr
       ) : (
         <div className="flex flex-col gap-6">
           {workflow()}
+          {job.data.status === "open" && canManage && (
+            <JobValidThrough key={job.data.id} businessUnitId={unit.id} job={job.data} />
+          )}
           <JobDetails job={job.data} {...(canManage ? { openingActions: actions } : {})} />
         </div>
       )}

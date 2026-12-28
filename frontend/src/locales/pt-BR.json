@@ -836,7 +836,8 @@
         "periodNone": "Escolha um período",
         "description": "Descrição da vaga",
         "descriptionHint": "Texto simples. Deixe uma linha em branco entre parágrafos e comece uma linha com hífen e espaço para um item de lista.",
-        "postalCode": "CEP ou código postal"
+        "postalCode": "CEP ou código postal",
+        "postalCodeHint": "Público: aparece na página da vaga."
       },
       "openings": {
         "targetStartDate": "Posição {{number}}: data de início prevista",
@@ -1292,6 +1293,14 @@
         "failed": "Esta configuração não foi salva.",
         "unconfirmed": "Não foi possível confirmar se esta configuração foi salva. Recarregue a página para verificar."
       }
+    },
+    "validThrough": {
+      "title": "Publicação",
+      "label": "Válida até",
+      "hint": "Opcional. A publicação vale até o fim deste dia (UTC).",
+      "save": "Salvar data",
+      "failed": "Não foi possível salvar a data. Confira e tente novamente.",
+      "unconfirmed": "Não foi possível confirmar que a data foi salva. Recarregue a página para conferir."
     }
   },
   "candidates": {

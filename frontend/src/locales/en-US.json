@@ -836,7 +836,8 @@
         "periodNone": "Choose a period",
         "description": "Job description",
         "descriptionHint": "Plain text. Leave a blank line between paragraphs, and start a line with a hyphen and a space for a list item.",
-        "postalCode": "Postal code"
+        "postalCode": "Postal code",
+        "postalCodeHint": "Public: it appears on the job page."
       },
       "openings": {
         "targetStartDate": "Opening {{number}}: target start date",
@@ -1292,6 +1293,14 @@
         "failed": "This setting was not saved.",
         "unconfirmed": "We could not confirm whether this setting was saved. Reload the page to check it."
       }
+    },
+    "validThrough": {
+      "title": "Posting",
+      "label": "Valid through",
+      "hint": "Optional. The posting stays valid to the end of this day (UTC).",
+      "save": "Save date",
+      "failed": "The date could not be saved. Check it and try again.",
+      "unconfirmed": "We could not confirm that the date was saved. Reload the page to check."
     }
   },
   "candidates": {

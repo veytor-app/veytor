@@ -20,6 +20,7 @@ import {
 } from "@/lib/jobs/api";
 import { minorToInput, parseAmount, toApiMinorUnits } from "@/lib/jobs/money";
 import { currencyExponent } from "@/lib/jobs/reference-data";
+import { validThroughDay, validThroughOf } from "@/lib/jobs/valid-through";
 import { MAX_CRITERIA, parseWeight, WEIGHT_TOTAL, weightTotal } from "@/lib/jobs/weights";
 
 export const MAX_OPENINGS = 100;
@@ -43,6 +44,8 @@ export type JobFormValues = {
   location_subdivision_code: string;
   location_city: string;
   location_postal_code: string;
+  /** A day, `""` for none. */
+  valid_through: string;
   salary_min: string;
   salary_max: string;
   currency: string;
@@ -90,6 +93,7 @@ export const jobFormSchema = z
       .string()
       .refine((value) => characterCount(value.trim()) <= 120, { error: key(`${V}.cityTooLong`) }),
     location_postal_code: z.string(),
+    valid_through: z.string(),
     salary_min: z.string(),
     salary_max: z.string(),
     currency: z.string().min(1, { error: key(`${V}.currencyRequired`) }),
@@ -201,6 +205,7 @@ export function jobFormValues(job: Job, unitCurrency: string): JobFormValues {
     location_subdivision_code: job.location.subdivision_code ?? "",
     location_city: job.location.city ?? "",
     location_postal_code: job.location.postal_code ?? "",
+    valid_through: validThroughDay(job.valid_through),
     salary_min: job.salary ? amount(job.salary.min_cents) : "",
     salary_max: job.salary ? amount(job.salary.max_cents) : "",
     currency: job.salary?.currency ?? unitCurrency,
@@ -279,6 +284,7 @@ export function jobBody(values: JobFormValues): UpdateJob {
     location_subdivision_code: orNull(values.location_subdivision_code),
     location_city: orNull(values.location_city),
     location_postal_code: orNull(values.location_postal_code),
+    valid_through: validThroughOf(values.valid_through),
     // The currency belongs to the salary: without one the job keeps the currency it has.
     ...(hasSalary ? { currency: values.currency } : {}),
     salary_min_cents: hasSalary ? amount(values.salary_min) : null,

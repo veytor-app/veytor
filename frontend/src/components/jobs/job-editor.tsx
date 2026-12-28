@@ -242,6 +242,7 @@ export function JobEditor({
           <LocationSection />
           <SalarySection />
           <DescriptionSection />
+          <PostingSection />
           <OpeningsSection />
           <CriteriaSection />
           <KnockoutSection />
@@ -526,6 +527,7 @@ function LocationSection() {
         <FieldShell
           testId="job-postal-code"
           label={t("jobs.editor.fields.postalCode")}
+          hint={t("jobs.editor.fields.postalCodeHint")}
           error={errorText(errors.location_postal_code?.message)}
         >
           {(props) => (
@@ -539,6 +541,33 @@ function LocationSection() {
           )}
         </FieldShell>
       </div>
+    </EditorSection>
+  );
+}
+
+/** How long the posting stands. */
+function PostingSection() {
+  const { t } = useTranslation();
+  const errorText = useErrorText();
+  const { register, formState } = useFormContext<JobFormValues>();
+  return (
+    <EditorSection testId="job-section-posting" title={t("jobs.validThrough.title")}>
+      <FieldShell
+        testId="job-valid-through"
+        label={t("jobs.validThrough.label")}
+        hint={t("jobs.validThrough.hint")}
+        error={errorText(formState.errors.valid_through?.message)}
+      >
+        {(props) => (
+          <Input
+            {...props}
+            type="date"
+            className="w-full sm:w-56"
+            data-testid="field-job-valid-through"
+            {...register("valid_through")}
+          />
+        )}
+      </FieldShell>
     </EditorSection>
   );
 }
