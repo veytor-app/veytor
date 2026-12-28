@@ -54,6 +54,8 @@ type PipelineConflict = Pick<
   "current_stage_id" | "items" | "application_id"
 >;
 
+type AddPlan = components["schemas"]["AddPlan"];
+
 export class ApiError extends Error implements ProblemDetails {
   override readonly name = "ApiError";
   readonly type: string;
@@ -71,10 +73,12 @@ export class ApiError extends Error implements ProblemDetails {
   readonly retryAfterSeconds?: number;
 
   readonly pipelineConflict?: PipelineConflict;
+  /** The current plan of a `409 add-plan-changed`, to confirm again. */
+  readonly addPlan?: AddPlan;
 
   constructor(
     problem: ProblemDetails,
-    options?: { cause?: unknown; retryAfterSeconds?: number; pipelineConflict?: PipelineConflict },
+    options?: { cause?: unknown; retryAfterSeconds?: number; pipelineConflict?: PipelineConflict; addPlan?: AddPlan },
   ) {
     // The message carries the status and title only, never a body or a URL with query data.
     super(problem.status > 0 ? `${problem.status} ${problem.title}` : problem.title, options);
@@ -100,6 +104,7 @@ export class ApiError extends Error implements ProblemDetails {
       this.code = problem.code;
     }
     if (options?.pipelineConflict) this.pipelineConflict = options.pipelineConflict;
+    if (options?.addPlan) this.addPlan = options.addPlan;
     if (options?.retryAfterSeconds !== undefined) {
       this.retryAfterSeconds = options.retryAfterSeconds;
     }
@@ -291,6 +296,26 @@ function readPipelineConflict(status: number, body: Record<string, unknown>): Pi
   }
 }
 
+function readAddPlan(status: number, body: Record<string, unknown>): AddPlan | undefined {
+  if (status !== 409 || body.type !== "urn:talvoro:problem:add-plan-changed") return;
+  const plan = body.add_plan as Record<string, unknown> | null | undefined;
+  const stage = plan?.stage as Record<string, unknown> | null | undefined;
+  const id = conflictId(stage?.id);
+  if (!plan || typeof plan.plan_token !== "string" || !id || typeof stage?.name !== "string") return;
+  if (!Array.isArray(plan.automations)) return;
+  const automations = plan.automations.flatMap((item: unknown): AddPlan["automations"] => {
+    const { id, kind, outcome } = (item ?? {}) as Record<string, unknown>;
+    return conflictId(id) &&
+      (kind === "send_candidate_email" || kind === "notify_users") &&
+      (outcome === "runs" || outcome === "unavailable_no_email")
+      ? [{ id: id as string, kind, outcome }]
+      : [];
+  });
+  // A plan with an unreadable line would confirm something the user did not see.
+  if (automations.length !== plan.automations.length) return;
+  return { plan_token: plan.plan_token, stage: { id, name: stage.name }, automations };
+}
+
 function candidateConflicts(value: unknown): GeneratedProblemDetails["conflicts"] {
   if (!Array.isArray(value)) {
     return undefined;
@@ -331,6 +356,7 @@ async function toApiError(response: Response): Promise<ApiError> {
   const code = optionalString(problem.code);
   const pipelineConflict = readPipelineConflict(response.status, problem);
   const conflicts = candidateConflicts(problem.conflicts);
+  const addPlan = readAddPlan(response.status, problem);
   return new ApiError(
     {
       type: optionalString(problem.type) || HTTP_ERROR_TYPE,
@@ -344,7 +370,7 @@ async function toApiError(response: Response): Promise<ApiError> {
       ...(conflicts === undefined ? {} : { conflicts }),
       ...(code === undefined ? {} : { code }),
     },
-    pipelineConflict ? { ...options, pipelineConflict } : options,
+    { ...options, ...(pipelineConflict ? { pipelineConflict } : {}), ...(addPlan ? { addPlan } : {}) },
   );
 }
 

@@ -1854,7 +1854,42 @@
       "unsaved": "A scorecard of yours is already submitted and is shown below. What you typed here is different and was not saved. Copy what you need before you close this."
     },
     "underAnHour": "less than an hour ago",
-    "authenticityWarning": "Resume authenticity warning. Review it yourself."
+    "authenticityWarning": "Resume authenticity warning. Review it yourself.",
+    "rediscovery": {
+      "title": "Sourced / Rediscovered",
+      "badge": "Rediscovered",
+      "suggestion": "Suggestion",
+      "sheetDescription": "Why the talent pool suggests this person.",
+      "pending": "Searching the talent pool…",
+      "completed": "Searched {{time}}",
+      "failed": "The search failed. It runs again when the job next opens.",
+      "skipped": "The search did not run because the job changed or closed.",
+      "semanticUnavailable": "Semantic search unavailable",
+      "empty": "No suggestions. The job last opened {{time}}.",
+      "neverOpened": "Suggestions appear when the job opens.",
+      "loadFailed": "The suggestions could not be loaded.",
+      "rank": "Rank {{rank}}",
+      "consent": "Consented to the talent pool and to AI scoring.",
+      "openCandidate": "Open candidate",
+      "add": "Add to pipeline",
+      "dismiss": "Dismiss",
+      "confirmTitle": "Add {{name}} to the pipeline?",
+      "confirmStage": "The application starts in {{stage}}.",
+      "noAutomations": "No automations will run.",
+      "outcome": {
+        "runs": "Runs",
+        "unavailable_no_email": "Unavailable: no email"
+      },
+      "planChanged": "The automations changed since you opened this dialog. Review them and confirm again.",
+      "confirm": "Add",
+      "openApplication": "Open application",
+      "error": {
+        "unconfirmed": "We could not confirm the change. Check the board before you try again.",
+        "gone": "This suggestion is no longer available.",
+        "decided": "This suggestion was already decided or is out of date.",
+        "consent": "The candidate's consent changed, so they cannot be added."
+      }
+    }
   },
   "interviews": {
     "description": "The scorecards you are asked to fill in, and the ones you submitted.",
