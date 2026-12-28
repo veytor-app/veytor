@@ -23,6 +23,7 @@ import { type BoardFilters, type Card, type Column, columnQuery, type Stage } fr
 import { cn } from "@/lib/utils";
 
 import { cardName, stageName } from "./labels";
+import { RediscoveredBadge } from "./rediscovered-badge";
 
 export type CardPlacement = { card: Card; stage: string; enteredAt: string };
 export type ColumnSnapshot = { pages: Pick<Column, "items" | "next_cursor">[]; count: number };
@@ -363,11 +364,14 @@ function ApplicationCard({
       </div>
       <CardFit fit={card.fit} id={card.id} onReasonKeyDown={(event) => moveFocus(event, false)} />
       <div className="flex items-center justify-between gap-1">
-        <time dateTime={card.stage_entered_at} className="text-muted-foreground text-sm tabular-nums">
-          {hours === 0
-            ? t("pipeline.underAnHour")
-            : relative.format(hours >= 24 ? -Math.floor(hours / 24) : -hours, hours >= 24 ? "day" : "hour")}
-        </time>
+        <div className="flex min-w-0 items-center gap-2">
+          <time dateTime={card.stage_entered_at} className="text-muted-foreground truncate text-sm tabular-nums">
+            {hours === 0
+              ? t("pipeline.underAnHour")
+              : relative.format(hours >= 24 ? -Math.floor(hours / 24) : -hours, hours >= 24 ? "day" : "hour")}
+          </time>
+          {card.source === "talent_rediscovery" && <RediscoveredBadge testId={`pipeline-rediscovered-${card.id}`} />}
+        </div>
         {canMove && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
