@@ -103,7 +103,7 @@ describe("playwright.config.ts", () => {
 
   it("keeps four ordinary local projects with bootstrap and traces on failure", async () => {
     const config = await loadConfig(LOCAL_ENV);
-    expect(config.webServer).toHaveLength(6);
+    expect(config.webServer).toHaveLength(7);
     expect(config.globalSetup).toBe("./e2e/support/global-setup.ts");
     const ordinary = config.projects?.filter((project) => !project.name?.startsWith("phone-"));
     expect(ordinary?.map((project) => project.name)).toEqual(variants);
