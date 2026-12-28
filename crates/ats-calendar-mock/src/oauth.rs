@@ -26,9 +26,9 @@ pub(crate) enum Provider {
 
 #[derive(Clone)]
 pub(crate) struct Granted {
-    provider: Provider,
+    pub provider: Provider,
     client_id: String,
-    account: Account,
+    pub account: Account,
     scope: String,
 }
 
@@ -66,6 +66,7 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/inspector/next-fault", post(next_fault))
         .route("/inspector/accounts/{email}/revoke", post(revoke_account))
         .route("/inspector/fail-next", post(fail_next))
+        .merge(crate::calendar::router())
         .with_state(shared)
 }
 
@@ -80,6 +81,9 @@ pub(crate) fn revoke(state: &mut State, email: &str) {
         state.refresh_tokens.remove(&token);
         state.revoked.insert(token);
     }
+    state
+        .access_tokens
+        .retain(|_, granted| granted.account.email != email);
 }
 
 fn error(status: StatusCode, code: &str) -> Response {
@@ -222,8 +226,10 @@ async fn token(
 }
 
 fn issue(state: &mut State, granted: &Granted, refresh: bool) -> Value {
+    let access = next(state, "access");
+    state.access_tokens.insert(access.clone(), granted.clone());
     let mut answer = json!({
-        "access_token": next(state, "access"),
+        "access_token": access,
         "token_type": "Bearer",
         "expires_in": 3600,
         "scope": granted.scope,
@@ -358,12 +364,27 @@ async fn revoke_account(
 #[derive(serde::Deserialize)]
 struct FailNext {
     status: u16,
+    /// With an address, the next calendar request of that account fails; without one, the next
+    /// token request.
+    email: Option<String>,
 }
 
 async fn fail_next(
     Extracted(shared): Extracted<Arc<Shared>>,
     Json(body): Json<FailNext>,
 ) -> StatusCode {
-    shared.state().fail_token.push_back(body.status);
+    let mut state = shared.state();
+    match body.email {
+        Some(email) => state
+            .calendars
+            .scripted
+            .entry(email)
+            .or_default()
+            .push_back(crate::calendar::Scripted {
+                status: body.status,
+                body: json!({ "error": { "code": "temporarily_unavailable" } }),
+            }),
+        None => state.fail_token.push_back(body.status),
+    }
     StatusCode::NO_CONTENT
 }

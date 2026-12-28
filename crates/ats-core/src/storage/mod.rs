@@ -61,9 +61,15 @@ pub enum ContentKind {
     Png,
     Jpeg,
     Ogg,
+    /// The importer's files. Text has no signature, so these two are not in [`Self::ALL`]: a
+    /// write only checks that the bytes are text without a `NUL` (ADR 0024 A4). The importer's
+    /// parser is the real check, and no route serves such a file back.
+    Csv,
+    Json,
 }
 
 impl ContentKind {
+    /// The kinds with a signature.
     pub const ALL: [ContentKind; 5] = [Self::Pdf, Self::Docx, Self::Png, Self::Jpeg, Self::Ogg];
 
     /// The canonical media type, used as `Content-Type` on storage and on every download.
@@ -74,12 +80,34 @@ impl ContentKind {
             Self::Png => "image/png",
             Self::Jpeg => "image/jpeg",
             Self::Ogg => "audio/ogg",
+            Self::Csv => "text/csv",
+            Self::Json => "application/json",
         }
     }
 
     /// The kind whose canonical media type is exactly `media_type`.
     pub fn from_media_type(media_type: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|k| k.media_type() == media_type)
+        Self::ALL
+            .into_iter()
+            .chain([Self::Csv, Self::Json])
+            .find(|k| k.media_type() == media_type)
+    }
+
+    /// The text kind of content that holds no `NUL` and no signature of another kind.
+    fn text(bytes: &[u8]) -> Option<Self> {
+        if bytes.contains(&0) || Self::detect(bytes).is_some() {
+            return None;
+        }
+        let first = bytes
+            .strip_prefix(b"\xef\xbb\xbf")
+            .unwrap_or(bytes)
+            .iter()
+            .find(|byte| !byte.is_ascii_whitespace());
+        Some(if first == Some(&b'[') {
+            Self::Json
+        } else {
+            Self::Csv
+        })
     }
 
     /// Detects the kind from the content alone: never a file name or a client-supplied media
@@ -98,6 +126,8 @@ impl ContentKind {
             Self::Png => "png",
             Self::Jpeg => "jpeg",
             Self::Ogg => "ogg",
+            Self::Csv => "csv",
+            Self::Json => "json",
         }
     }
 }
@@ -267,7 +297,12 @@ pub fn validate(bytes: &[u8], declared: ContentKind, limit: u64) -> Result<(), S
     if bytes.len() as u64 > limit {
         return Err(StorageError::TooLarge { limit });
     }
-    let detected = ContentKind::detect(bytes).ok_or(StorageError::UnsupportedContent)?;
+    let detected = match declared {
+        // Which of the two it is stays the caller's word: the parser decides.
+        ContentKind::Csv | ContentKind::Json => ContentKind::text(bytes).map(|_| declared),
+        _ => ContentKind::detect(bytes),
+    }
+    .ok_or(StorageError::UnsupportedContent)?;
     if detected != declared {
         return Err(StorageError::ContentMismatch { declared, detected });
     }
@@ -317,6 +352,20 @@ impl ConfiguredStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_import_file_is_text_without_a_nul_or_a_signature() {
+        for kind in [ContentKind::Csv, ContentKind::Json] {
+            assert_eq!(validate(b"a;b\r\n\xe9;2", kind, 64), Ok(()));
+            for refused in [&b"a\0b"[..], b"%PDF-1.7"] {
+                assert_eq!(
+                    validate(refused, kind, 64),
+                    Err(StorageError::UnsupportedContent)
+                );
+            }
+            assert_eq!(ContentKind::from_media_type(kind.media_type()), Some(kind));
+        }
+    }
 
     #[test]
     fn media_types_round_trip() {

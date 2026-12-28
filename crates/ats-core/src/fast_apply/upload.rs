@@ -292,15 +292,26 @@ pub async fn stage(
     upload: &Upload<'_>,
     clock: &dyn Clock,
 ) -> Result<Staged, UploadError> {
+    stage_in(pool, store, "resumes", upload, clock).await
+}
+
+/// [`stage`] under another namespace of the organization's objects.
+pub(crate) async fn stage_in(
+    pool: &PgPool,
+    store: &dyn ObjectStore,
+    namespace: &str,
+    upload: &Upload<'_>,
+    clock: &dyn Clock,
+) -> Result<Staged, UploadError> {
     let organization = upload.organization;
     let scope = TenantScope::new(organization);
     let orphan_id = Uuid::new_v4();
     let object_key = ObjectKey::for_organization(
         organization.as_uuid(),
-        "resumes",
+        namespace,
         &Uuid::new_v4().hyphenated().to_string(),
     )
-    .map_err(|_| DbError::Query("a resume object key is invalid".into()))?;
+    .map_err(|_| DbError::Query("an upload object key is invalid".into()))?;
 
     let mut tx = TenantTx::begin_read_committed(pool, &scope).await?;
     let created_at = clock.now();

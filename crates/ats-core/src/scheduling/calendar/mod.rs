@@ -7,6 +7,7 @@
 //! output here shows a token, a code, a title, or an address.
 
 pub mod adapters;
+mod api;
 mod id_token;
 mod oauth;
 

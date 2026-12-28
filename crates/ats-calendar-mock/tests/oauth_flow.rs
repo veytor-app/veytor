@@ -1,110 +1,25 @@
 //! The real adapters against the mock, over loopback HTTP.
 
+mod common;
+
 use std::sync::Arc;
 use std::time::Duration;
 
-use ats_calendar_mock::{Account, CLIENT_SECRET, CalendarMock, Fault};
-use ats_core::ai::{Clock, ManualClock, SystemClock};
-use ats_core::ids::CalendarConnectionId;
-use ats_core::scheduling::calendar::adapters::{google, microsoft};
+use ats_calendar_mock::{Account, CalendarMock, Fault};
+use ats_core::ai::ManualClock;
+use ats_core::scheduling::calendar::adapters::google;
 use ats_core::scheduling::calendar::{
-    AuthorizationRequest, CalendarError, CalendarProvider, CodeExchange, Credential, Grant,
-    Interval, OAuthClient, ReconnectReason, TokenError, code_challenge,
+    AuthorizationRequest, CalendarError, CalendarProvider, Interval, ReconnectReason, TokenError,
 };
 use ats_core::secret::Secret;
-use reqwest::Url;
+use common::*;
 
-const REDIRECT: &str = "https://veytor.example/v1/calendar/oauth/callback";
 const FAILED: CalendarError = CalendarError::Permanent {
     code: "exchange_failed",
 };
 const SCOPE_MISSING: CalendarError = CalendarError::Permanent {
     code: "scope_missing",
 };
-const VERIFIER: &str = "a-verifier-that-only-the-server-knows-0123456789";
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Provider {
-    Google,
-    Microsoft,
-}
-
-const BOTH: [Provider; 2] = [Provider::Google, Provider::Microsoft];
-
-fn client_on(mock: &CalendarMock, provider: Provider, clock: Arc<dyn Clock>) -> OAuthClient {
-    let url = mock.url().to_owned();
-    let lookup = move |name: &str| {
-        if name.ends_with("_BASE_URL") {
-            Some(url.clone())
-        } else if name.ends_with("_CLIENT_ID") {
-            Some("veytor-client".to_owned())
-        } else {
-            Some(CLIENT_SECRET.to_owned())
-        }
-    };
-    let settings = match provider {
-        Provider::Google => google::settings(lookup),
-        Provider::Microsoft => microsoft::settings(lookup),
-    };
-    let settings = settings.expect("valid settings").expect("configured");
-    OAuthClient::new(settings, clock).expect("client")
-}
-
-fn client(mock: &CalendarMock, provider: Provider) -> OAuthClient {
-    client_on(mock, provider, Arc::new(SystemClock))
-}
-
-fn credential(grant: &Grant) -> Credential {
-    let token = grant.refresh_token.expose().clone();
-    Credential::new(CalendarConnectionId::new(), 1, Secret::new(token))
-}
-
-/// Follows the authorization URL and returns the callback's query.
-async fn approve(client: &OAuthClient, nonce: &str) -> Url {
-    let authorization = client.authorization_url(&AuthorizationRequest {
-        state: Secret::new("the-state".to_owned()),
-        nonce: Secret::new(nonce.to_owned()),
-        code_challenge: code_challenge(VERIFIER),
-        redirect_uri: REDIRECT.to_owned(),
-    });
-    let http = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .expect("client");
-    let response = http.get(authorization).send().await.expect("authorize");
-    let location = response.headers()["location"].to_str().expect("location");
-    Url::parse(location).expect("callback URL")
-}
-
-fn parameter(url: &Url, name: &str) -> Option<String> {
-    url.query_pairs()
-        .find(|(key, _)| key == name)
-        .map(|(_, value)| value.into_owned())
-}
-
-async fn exchange(
-    client: &OAuthClient,
-    code: String,
-    verifier: &str,
-) -> Result<Grant, CalendarError> {
-    client
-        .exchange_code(&CodeExchange {
-            code: Secret::new(code),
-            code_verifier: Secret::new(verifier.to_owned()),
-            nonce: Secret::new("the-nonce".to_owned()),
-            redirect_uri: REDIRECT.to_owned(),
-            now: SystemClock.now(),
-        })
-        .await
-}
-
-async fn connect(client: &OAuthClient) -> Result<Grant, CalendarError> {
-    let callback = approve(client, "the-nonce").await;
-    assert_eq!(parameter(&callback, "state").as_deref(), Some("the-state"));
-    let code = parameter(&callback, "code").expect("code");
-    exchange(client, code, VERIFIER).await
-}
 
 #[tokio::test]
 async fn each_provider_grants_a_refresh_token_and_a_stable_identity() {
@@ -276,19 +191,18 @@ async fn a_calendar_call_with_a_refused_token_asks_for_a_reconnect_and_never_rep
             start: jiff::Timestamp::UNIX_EPOCH,
             end: jiff::Timestamp::now(),
         };
-        let unsupported = client.free_busy(&credential, window).await;
-        assert_eq!(
-            unsupported,
-            Err(CalendarError::Permanent {
-                code: "calendar.not_supported"
-            })
-        );
+        assert_eq!(client.free_busy(&credential, window).await, Ok(Vec::new()));
         // Microsoft rotates on every refresh; the caller gets the new token to store.
         assert_eq!(
             credential.take_rotated_token().is_some(),
             provider == Provider::Microsoft
         );
         mock.revoke("interviewer@mock.test");
+        // The cached access token is refused first, and not used again.
+        assert_eq!(
+            client.free_busy(&credential, window).await,
+            Err(CalendarError::Retryable)
+        );
         assert_eq!(
             client.free_busy(&credential, window).await,
             Err(CalendarError::NeedsReconnect {

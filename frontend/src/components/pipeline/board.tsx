@@ -180,6 +180,7 @@ function UnitBoard({
   const keyboardTarget = useRef<string | null>(null);
   const dragCard = useRef<Card | null>(null);
   const inspectTrigger = useRef<HTMLElement | null>(null);
+  const bulkMovedTo = useRef<string | null>(null);
   const heading = useRef<HTMLDivElement>(null);
   const columns = boardData?.stages ?? [];
   const stages = columns.map(({ stage }) => stage);
@@ -450,6 +451,14 @@ function UnitBoard({
         />
       </div>
       <IntakeDrops unit={unit} job={job} />
+      {/* Always in the DOM, so screen readers announce the message when it appears. */}
+      <div role="status">
+        {searchBlocked ? (
+          <p className="bg-warning-subtle mb-4 rounded-md border p-3 text-sm" data-testid="pipeline-search-unavailable">
+            {t(filtered ? "pipeline.search.unavailableFiltered" : "pipeline.search.unavailable")}
+          </p>
+        ) : null}
+      </div>
       <FilterBar view={effectiveView} stages={stages} canSearch={!searchBlocked} change={(next) => changeView(next)} />
       {selected.size > 0 && canMove && (
         <div className="bg-card mb-3 flex flex-wrap items-center gap-2 shadow-card rounded-xl border p-2">
@@ -462,13 +471,24 @@ function UnitBoard({
                 {t("pipeline.moveSelected")}
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent>
+            <DropdownMenuContent
+              onCloseAutoFocus={(event) => {
+                // The selection goes with the move, and this button with it.
+                if (!bulkMovedTo.current) return;
+                event.preventDefault();
+                focusStage(bulkMovedTo.current);
+                bulkMovedTo.current = null;
+              }}
+            >
               {stages.map((stage) => (
                 <DropdownMenuItem
                   key={stage.id}
                   data-testid={`pipeline-bulk-to-${stage.id}`}
                   disabled={[...selected.values()].some((card) => card.stage_id === stage.id)}
-                  onSelect={() => moveCards([...selected.values()], stage.id, true)}
+                  onSelect={() => {
+                    bulkMovedTo.current = stage.id;
+                    moveCards([...selected.values()], stage.id, true);
+                  }}
                 >
                   {stageName(t, stage)}
                 </DropdownMenuItem>
@@ -586,7 +606,8 @@ function UnitBoard({
                   return next;
                 })
               }
-              move={(card, target) => moveCards([card], target, false)}
+              move={(card, target) => moveCards([card], target, false, card)}
+              focusStage={focusStage}
               inspect={inspect}
             />
           ))}

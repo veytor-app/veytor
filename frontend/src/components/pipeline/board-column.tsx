@@ -43,6 +43,7 @@ export function BoardColumn({
   busy,
   toggle,
   move,
+  focusStage,
   inspect,
 }: {
   unit: string;
@@ -60,6 +61,7 @@ export function BoardColumn({
   busy: boolean;
   toggle: (card: Card, checked: boolean) => void;
   move: (card: Card, to: string) => void;
+  focusStage: (stage: string) => void;
   inspect: (id: string) => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -189,7 +191,7 @@ export function BoardColumn({
           ref={setHeading}
           tabIndex={-1}
           data-testid={`pipeline-column-heading-${stage}`}
-          className="font-display focus-visible:outline-ring min-w-0 flex-1 truncate text-lg font-bold tracking-tight focus-visible:outline-2"
+          className="font-display focus-visible:outline-ring min-w-0 flex-1 truncate rounded-md text-lg font-bold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-4"
           title={stageName(t, column.stage)}
         >
           {stageName(t, column.stage)}
@@ -240,6 +242,7 @@ export function BoardColumn({
                   busy={busy}
                   toggle={toggle}
                   move={move}
+                  focusStage={focusStage}
                   inspect={inspect}
                   moveFocus={(event, handle) => moveFocus(event, row.index, handle)}
                 />
@@ -277,6 +280,7 @@ function ApplicationCard({
   busy,
   toggle,
   move,
+  focusStage,
   inspect,
   moveFocus,
 }: {
@@ -287,6 +291,7 @@ function ApplicationCard({
   busy: boolean;
   toggle: (card: Card, checked: boolean) => void;
   move: (card: Card, to: string) => void;
+  focusStage: (stage: string) => void;
   inspect: (id: string) => void;
   moveFocus: (event: KeyboardEvent, handle: boolean) => void;
 }) {
@@ -300,6 +305,7 @@ function ApplicationCard({
   const date = Date.parse(card.stage_entered_at);
   const hours = Math.max(0, Math.floor((Date.now() - date) / 3_600_000));
   const relative = new Intl.RelativeTimeFormat(i18n.language, { numeric: "always" });
+  const movedTo = useRef<string | null>(null);
   return (
     <article
       ref={setNodeRef}
@@ -381,14 +387,26 @@ function ApplicationCard({
                 <ArrowRightLeft size={16} strokeWidth={1.75} aria-hidden />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent
+              align="end"
+              onCloseAutoFocus={(event) => {
+                // The card leaves this column with its menu button, so focus goes to where it went.
+                if (!movedTo.current) return;
+                event.preventDefault();
+                focusStage(movedTo.current);
+                movedTo.current = null;
+              }}
+            >
               {stages
                 .filter((stage) => stage.id !== card.stage_id)
                 .map((stage) => (
                   <DropdownMenuItem
                     key={stage.id}
                     data-testid={`pipeline-move-${card.id}-${stage.id}`}
-                    onSelect={() => move(card, stage.id)}
+                    onSelect={() => {
+                      movedTo.current = stage.id;
+                      move(card, stage.id);
+                    }}
                   >
                     {stageName(t, stage)}
                   </DropdownMenuItem>

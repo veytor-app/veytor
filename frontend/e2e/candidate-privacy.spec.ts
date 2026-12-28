@@ -138,6 +138,7 @@ test.describe("Staff candidate and privacy pages", () => {
         await expect(page.getByTestId("nav-candidates")).toHaveAttribute("aria-current", "page");
         const empty = page.getByTestId("empty-state");
         await expect(empty.getByRole("heading")).toHaveText(app.t("candidates.empty.title"));
+        await expect(empty).toContainText(app.t("candidates.empty.descriptionManage"));
         await expect(page.getByTestId("candidate-create")).toHaveText(app.t("candidates.addCandidate"));
         // A recruiter has no `privacy.read`: no Privacy settings page.
         await expect(page.getByTestId("nav-settings-privacy")).toHaveCount(0);

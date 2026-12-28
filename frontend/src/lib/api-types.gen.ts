@@ -1131,10 +1131,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The unit's imports, newest first. */
+        /** List the imports of a business unit, newest first. */
         get: operations["listImports"];
         put?: never;
-        /** Upload a file to import. */
+        /**
+         * Upload a file to import.
+         * @description The whole file is checked before an import exists.
+         */
         post: operations["createImport"];
         delete?: never;
         options?: never;
@@ -1149,7 +1152,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One import. */
+        /** Read an import. */
         get: operations["getImport"];
         put?: never;
         post?: never;
@@ -1168,7 +1171,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Cancel an import, or stop it while it commits. */
+        /**
+         * Cancel an import, or stop one that is committing.
+         * @description Cancelling deletes the file content.
+         */
         post: operations["cancelImport"];
         delete?: never;
         options?: never;
@@ -1200,7 +1206,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The errors as CSV, one record per error, in the caller's locale. */
+        /** The errors of an import as a CSV file, one record for each error. */
         get: operations["downloadImportErrors"];
         put?: never;
         post?: never;
@@ -1218,7 +1224,13 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Store the mapping and compute a preview. */
+        /**
+         * Map the file's columns and values.
+         * @description Changing the format, encoding or delimiter reads the file again. Any other mapping starts the
+         *     dry run. `values.job` takes at most 500 entries, `values.stage` at most 500 stage entries in
+         *     all (a job with an empty map counts as one), and a file value at most 10000 characters. A file
+         *     value with a leading or trailing space is refused.
+         */
         put: operations["putImportMapping"];
         post?: never;
         delete?: never;
@@ -1234,7 +1246,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The rows of the preview, by line, with what the commit did. */
+        /** The rows of a preview, by line, with what the commit did. */
         get: operations["listImportRows"];
         put?: never;
         post?: never;
@@ -1251,7 +1263,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The distinct values of a column, to map jobs and stages. */
+        /** The distinct values of a column, most frequent first. */
         get: operations["getImportColumnValues"];
         put?: never;
         post?: never;
@@ -1345,6 +1357,27 @@ export interface paths {
          * @description Requires `scheduling.manage`. Archiving an archived pool changes nothing.
          */
         post: operations["archiveInterviewerPool"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/availability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * When the members of a pool are free.
+         * @description Reads every eligible member's free/busy from their calendar provider. Requires
+         *     `scheduling.read`.
+         */
+        get: operations["getInterviewerPoolAvailability"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5037,6 +5070,21 @@ export interface components {
         AuthorizeCalendarConnection: {
             provider: components["schemas"]["CalendarProviderName"];
         };
+        AvailabilityMember: {
+            eligibility: components["schemas"]["PreviewEligibility"];
+            /**
+             * Format: int32
+             * @description How many of the slot starts this member is free for.
+             */
+            slot_count: number;
+            user: components["schemas"]["PoolMemberUser"];
+        };
+        AvailabilitySlot: {
+            /** Format: date-time */
+            starts_at: string;
+            /** @description The members who are free, in rotation order. */
+            user_ids: string[];
+        };
         BookSchedulingSlot: {
             reminder_channel: components["schemas"]["SchedulingReminderChannel"];
             /**
@@ -7311,6 +7359,11 @@ export interface components {
             changed_since_preview: boolean;
             committed_action: null | components["schemas"]["ImportCommittedAction"];
             errors: components["schemas"]["ImportRowError"][];
+            /**
+             * Format: uuid
+             * @description The job of `application_id`. It stays after the file content is deleted.
+             */
+            job_id: string | null;
             /** Format: int64 */
             line: number;
             matched_on: components["schemas"]["ImportKey"][];
@@ -7463,6 +7516,11 @@ export interface components {
             name: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        InterviewerPoolAvailability: {
+            members: components["schemas"]["AvailabilityMember"][];
+            /** @description By start. Busy times and event titles are never part of the answer. */
+            slots: components["schemas"]["AvailabilitySlot"][];
         };
         InterviewerPoolList: {
             items: components["schemas"]["InterviewerPool"][];
@@ -9023,6 +9081,12 @@ export interface components {
         };
         /** @enum {string} */
         PostingPrincipalKind: "user" | "api_key";
+        /**
+         * @description Whether a member can be booked now. `provider_unavailable` is a member whose calendar
+         *     provider did not answer.
+         * @enum {string}
+         */
+        PreviewEligibility: "eligible" | "not_connected" | "needs_reconnect" | "no_preferences" | "no_access" | "provider_unavailable";
         /**
          * @description Who created a job.
          * @enum {string}
@@ -17558,6 +17622,99 @@ export interface operations {
                 headers: {
                     /** @description Seconds to wait before retrying. */
                     "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getInterviewerPoolAvailability: {
+        parameters: {
+            query: {
+                /** @description The first instant a slot may start. */
+                from: string;
+                /** @description Slots start before this; at most 336 hours after `from`. */
+                to: string;
+                /** @description 15 to 240. */
+                duration_minutes: number;
+            };
+            header?: never;
+            path: {
+                business_unit_id: string;
+                pool_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The free slots. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InterviewerPoolAvailability"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. Codes: `scheduling.window_invalid`, `scheduling.duration_invalid`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Encryption-not-configured. */
+            503: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {

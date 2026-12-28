@@ -31,4 +31,5 @@ sha2 = "0.10"
 tokio = { workspace = true }
 
 [dev-dependencies]
+uuid = { workspace = true }
 ats-core = { path = "../ats-core", version = "1.0.0", features = ["test-support"] }

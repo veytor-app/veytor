@@ -1,10 +1,13 @@
-//! A loopback stand-in for the OAuth side of Google and Microsoft (spec §7.2).
+//! A loopback stand-in for Google and Microsoft, OAuth and calendars (spec §7.2).
 //!
 //! The authorization page approves at once and redirects back. Tests choose who signs in and
 //! what goes wrong, in process or through the JSON test side under `/inspector`.
 
+mod calendar;
 mod oauth;
 mod token;
+
+pub use calendar::{BusyBlock, MockEvent, Recorded};
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
@@ -102,6 +105,10 @@ pub(crate) struct State {
     pub issued: u64,
     /// The time written into ID tokens; `None` for the system clock's.
     pub now: Option<jiff::Timestamp>,
+    /// Live access tokens, with the grant each was issued for.
+    pub access_tokens: HashMap<String, oauth::Granted>,
+    pub calendars: calendar::Calendars,
+    pub calendar_hold: Option<Held>,
 }
 
 pub(crate) struct Shared {
@@ -197,6 +204,51 @@ impl CalendarMock {
     /// Signs later tokens under a new key ID.
     pub fn rotate_key_id(&self) {
         self.shared.state().key_number += 1;
+    }
+
+    /// Puts busy blocks on the calendar of the account with this address.
+    pub fn add_busy(&self, email: &str, busy: impl IntoIterator<Item = BusyBlock>) {
+        self.shared
+            .state()
+            .calendars
+            .busy
+            .entry(email.to_owned())
+            .or_default()
+            .extend(busy);
+    }
+
+    /// The events of every account, cancelled ones included.
+    pub fn events(&self) -> Vec<MockEvent> {
+        self.shared.state().calendars.events.clone()
+    }
+
+    /// The calendar requests so far, in order.
+    pub fn calendar_requests(&self) -> Vec<Recorded> {
+        self.shared.state().calendars.requests.clone()
+    }
+
+    /// The account's next calendar request answers this instead.
+    pub fn answer_next_calendar_request(&self, email: &str, status: u16, body: serde_json::Value) {
+        self.shared
+            .state()
+            .calendars
+            .scripted
+            .entry(email.to_owned())
+            .or_default()
+            .push_back(calendar::Scripted { status, body });
+    }
+
+    /// Holds the next calendar request until the test releases it.
+    pub fn hold_next_calendar_request(&self) -> Hold {
+        let (reached_tx, reached) = oneshot::channel();
+        let (release, release_rx) = oneshot::channel();
+        self.shared.state().calendar_hold = Some((reached_tx, release_rx));
+        Hold { reached, release }
+    }
+
+    /// New Google events answer with a conference that is still pending.
+    pub fn pend_conferences(&self, pending: bool) {
+        self.shared.state().calendars.pending_conference = pending;
     }
 
     pub fn key_fetches(&self) -> u32 {

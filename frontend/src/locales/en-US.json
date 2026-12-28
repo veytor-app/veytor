@@ -460,7 +460,13 @@
         "cta_banner": "Call to action",
         "open_roles_board": "Open roles"
       },
-      "unconfirmed": "We could not confirm that the change was saved. Check the version history before you try again."
+      "unconfirmed": "We could not confirm that the change was saved. Check the version history before you try again.",
+      "leave": {
+        "title": "Leave without saving?",
+        "description": "Your manual edits are not saved. If you leave this page, they are lost.",
+        "stay": "Stay on this page",
+        "confirm": "Leave and lose edits"
+      }
     },
     "workflow": {
       "reviewDescription": "Review the submitted headcount, pay, and compliance findings.",
@@ -654,7 +660,8 @@
     },
     "empty": {
       "title": "No jobs yet",
-      "description": "Jobs you open for hiring will be listed here."
+      "description": "Jobs opened for hiring will be listed here.",
+      "descriptionManage": "Create a job to start hiring."
     },
     "description": "The active business unit's job requisitions, newest first.",
     "newJob": "New job",
@@ -764,6 +771,12 @@
       "loadFailed": "The job could not be loaded.",
       "description": "A draft is not visible to candidates. Save your changes as you go.",
       "readOnlyNotDraft": "Only a draft can be edited, so this job is read-only.",
+      "leave": {
+        "title": "Leave without saving?",
+        "description": "This job has edits that are not confirmed as saved. If you leave this page, they can be lost.",
+        "stay": "Stay on this page",
+        "confirm": "Leave and lose edits"
+      },
       "readOnlyNoPermission": "Your role lets you view this job but not change it.",
       "save": "Save draft",
       "saving": "Saving",
@@ -1282,7 +1295,8 @@
     },
     "empty": {
       "title": "No candidates yet",
-      "description": "People who apply or are added to your jobs will be listed here."
+      "description": "Candidates appear here when people apply to a job.",
+      "descriptionManage": "Candidates appear here when people apply to a job. You can also add one by hand."
     },
     "description": "The active business unit's candidates, with their consent and the date their data is due for anonymization.",
     "addCandidate": "Add candidate",
@@ -1629,7 +1643,8 @@
     "loadingCount": "Loading…",
     "unavailable": "Unavailable",
     "retry": "Try again",
-    "noJobs": "There are no open, closed, or filled jobs in this unit.",
+    "noJobs": "No job has a board yet. A job gets its board when it is open.",
+    "noJobsTitle": "No boards yet",
     "job": "Job",
     "status": "Status",
     "applications": "Applications",
@@ -1752,7 +1767,9 @@
       "placeholder": "Name or email",
       "tooShort": "Type at least 3 letters or digits to search.",
       "matched": "{{matched}} of {{total}}",
-      "noMatch": "No applications match"
+      "noMatch": "No applications match",
+      "unavailable": "Search is not available with your access. All cards are shown.",
+      "unavailableFiltered": "Search is not available with your access. The cards that match your other filters are shown."
     },
     "filters": {
       "column": "Column",
@@ -1854,7 +1871,8 @@
       "unsaved": "A scorecard of yours is already submitted and is shown below. What you typed here is different and was not saved. Copy what you need before you close this."
     },
     "underAnHour": "less than an hour ago",
-    "authenticityWarning": "Resume authenticity warning. Review it yourself."
+    "authenticityWarning": "Resume authenticity warning. Review it yourself.",
+    "noJobsAction": "Go to jobs"
   },
   "interviews": {
     "description": "The scorecards you are asked to fill in, and the ones you submitted.",
@@ -2991,6 +3009,12 @@
       "message": "The link is incomplete, has expired, was already used, or was replaced by a newer one.",
       "signIn": "Go to sign in",
       "requestNewLink": "Ask for a new reset link"
+    },
+    "missingLink": {
+      "invitationTitle": "Open your invitation link again",
+      "resetTitle": "Open your reset link again",
+      "description": "This page no longer has your link.",
+      "message": "Open the link in your email again."
     }
   },
   "errors": {
@@ -3381,7 +3405,7 @@
     },
     "request": {
       "title": "Your privacy",
-      "description": "Enter the email you applied with. We will email you a link to see your privacy notice and manage your consents.",
+      "description": "Enter the email you applied with. If this organization has you as a candidate with that email, we will email you a link to see your privacy notice and manage your consents. An application you have not confirmed yet does not count.",
       "emailHint": "The link works once, for 24 hours.",
       "submit": "Email me a link",
       "submitting": "Sending…",
@@ -3677,6 +3701,7 @@
     "clear": "Clear",
     "removeChip": "Remove filter: {{name}}",
     "findingSource": "(from “{{source}}”)",
+    "chipNotUsed": "This filter is not used, because apart from numbers it holds only words for sex or age.",
     "findingWords": "Words:",
     "unparsed": "Not used as a filter:",
     "notes": {
@@ -3784,7 +3809,7 @@
       "otherCountry": "another country",
       "save": "Save preferences",
       "saved": "Preferences saved.",
-      "invalid": "Enter a valid amount and currency code.",
+      "invalid": "Enter a valid amount, without thousands separators, and a currency code.",
       "failed": "The preferences could not be saved."
     }
   },
@@ -3801,7 +3826,7 @@
     "failed": "Could not copy. Select the link and copy it.",
     "get": "Get referral link",
     "getFailed": "The referral link could not be created. Try again.",
-    "jobNotOpen": "This job is no longer open, so it has no new referral link.",
+    "jobNotOpen": "This job is not taking applications, so a referral link can't be created.",
     "columns": {
       "job": "Job",
       "applications": "Applications",
@@ -4145,6 +4170,10 @@
       "declinedAt": "Declined on",
       "reason": "Reason",
       "note": "Candidate's note"
+    },
+    "deadline": {
+      "answerBy": "Answer due by",
+      "expired": "Expired on"
     }
   },
   "screeningPage": {
@@ -4263,6 +4292,95 @@
     "declined": {
       "title": "You declined this offer",
       "at": "Declined on"
+    }
+  },
+  "imports": {
+    "codes": {
+      "holder_line": "Line {{line}} of the file holds it.",
+      "file": {
+        "unreadable": "The file could not be read. Save it again as CSV or a JSON list and upload it.",
+        "not_an_array": "The JSON file must be a list of objects. Change it and upload again.",
+        "duplicate_member": "An object in the file repeats a field name. Remove the repeated field and upload again.",
+        "json_member_limit": "An object in the file has too many fields or a field name that is too long. Reduce them and upload again.",
+        "no_header": "The file has no header row. Add column names in the first row and upload again.",
+        "too_many_rows": "The file has more than 50,000 rows. Split it and upload each part.",
+        "too_many_columns": "The file has more than 200 columns. Remove the columns you do not need and upload again.",
+        "cell_too_long": "A value in the file has more than 10,000 characters. Shorten it and upload again.",
+        "nested_too_deep": "The JSON is nested too deeply. Flatten it and upload again."
+      },
+      "permission_revoked": "The import stopped because the permission of the person who started it was removed. Ask an admin for access, then upload again.",
+      "job_failed": "The import stopped on a server problem. Upload the file again; rows already imported are skipped.",
+      "mapping": {
+        "identity_key_required": "Map at least one of email, phone, tax ID or LinkedIn URL.",
+        "name_required": "Map the full name, or the first or last name.",
+        "name_conflict": "Map either the full name or first and last name, not both.",
+        "stage_without_job": "A stage needs a job. Map the job column too, or do not import the stage.",
+        "tax_id_unsupported": "The default country has no personal tax ID. Map a country column, choose another default country, or do not import the tax ID.",
+        "unknown_job": "A chosen job is no longer in this business unit. Choose another job.",
+        "unknown_stage": "A chosen stage is no longer part of its job. Choose another stage.",
+        "stage_not_active": "An import cannot place someone in a hired or rejected stage. Choose an active stage.",
+        "column_reused": "A column is used twice. Choose a different column for one of the two.",
+        "unknown_column": "A mapped column is not in the file. Map the columns again."
+      },
+      "country_code": {
+        "unknown": "This country code is unknown. Use a two or three letter ISO code, such as BR or US."
+      },
+      "locale": {
+        "unsupported": "This language is not supported. Use en-US or pt-BR."
+      },
+      "row": {
+        "cell_count": "The row has a different number of fields than the header. Fix the row in the file.",
+        "preview_changed": "The data changed after the preview. Upload the file again to see the new result."
+      },
+      "value": {
+        "array_not_supported": "A value is a list. Put a single value in that field."
+      },
+      "candidate": {
+        "identity_required": "The row has no valid email, phone, tax ID or LinkedIn URL. Add one.",
+        "key_held": "The contact keys belong to more than one candidate. Fix the row; candidates are never merged.",
+        "phone_match_unconfirmed": "Only the phone matches a candidate. Check who it is and add their email or another key to the row."
+      },
+      "email": {
+        "invalid": "The email address is not valid. Correct it."
+      },
+      "full_name": {
+        "invalid_length": "The name must have 1 to 200 characters.",
+        "control_characters": "The name has hidden control characters. Type it again."
+      },
+      "phone": {
+        "invalid_format": "The phone number is not valid. Write it with the country code."
+      },
+      "linkedin_url": {
+        "invalid": "Use a profile address such as https://www.linkedin.com/in/name."
+      },
+      "tax_id": {
+        "unsupported_kind": "This country has no personal tax ID. Leave the field empty.",
+        "invalid_format": "The tax ID has the wrong format. Correct it.",
+        "invalid_checksum": "The check digits of the tax ID do not match. Correct it.",
+        "invalid_value": "This tax ID is not a real number. Correct it."
+      },
+      "last_activity_on": {
+        "invalid": "The date does not match the chosen date format. Correct the date or the format.",
+        "in_future": "The last activity date is in the future. Correct it.",
+        "past_retention": "The retention period of this person has passed, so they cannot be imported. Remove the row."
+      },
+      "job": {
+        "unmapped_value": "No job was chosen for this value. Change the mapping.",
+        "not_open": "The job is not open. Open it, then check the preview again."
+      },
+      "stage": {
+        "unmapped_value": "No stage was chosen for this value. Change the mapping.",
+        "archived": "The stage was archived. Choose another stage.",
+        "not_active": "The stage is hired or rejected. Choose an active stage."
+      },
+      "full_name_differs": "The name differs from the stored one. The stored name is kept.",
+      "email_differs": "The email differs from the stored one. The stored email is kept.",
+      "phone_differs": "The phone differs from the stored one. The stored phone is kept.",
+      "tax_id_differs": "The tax ID differs from the stored one. The stored one is kept.",
+      "linkedin_url_differs": "The LinkedIn URL differs from the stored one. The stored one is kept.",
+      "country_code_differs": "The country differs from the stored one. The stored one is kept.",
+      "locale_differs": "The language differs from the stored one. The stored one is kept.",
+      "stage_differs": "The application is in another stage. It is not moved."
     }
   }
 }
