@@ -308,6 +308,8 @@ function ApplicationCard({
       className={cn(
         "bg-card shadow-card hover:border-input flex h-full flex-col justify-between rounded-xl border px-4 py-3 transition-[border-color,box-shadow]",
         (chosen || isDragging) && "border-ring ring-ring/20 ring-2",
+        // The badge is a fourth line in the same fixed height.
+        card.source === "talent_rediscovery" && "py-2",
       )}
     >
       <div className="flex min-w-0 items-center gap-3">
@@ -363,15 +365,17 @@ function ApplicationCard({
         )}
       </div>
       <CardFit fit={card.fit} id={card.id} onReasonKeyDown={(event) => moveFocus(event, false)} />
-      <div className="flex items-center justify-between gap-1">
-        <div className="flex min-w-0 items-center gap-2">
-          <time dateTime={card.stage_entered_at} className="text-muted-foreground truncate text-sm tabular-nums">
-            {hours === 0
-              ? t("pipeline.underAnHour")
-              : relative.format(hours >= 24 ? -Math.floor(hours / 24) : -hours, hours >= 24 ? "day" : "hour")}
-          </time>
-          {card.source === "talent_rediscovery" && <RediscoveredBadge testId={`pipeline-rediscovered-${card.id}`} />}
+      {card.source === "talent_rediscovery" && (
+        <div>
+          <RediscoveredBadge testId={`pipeline-rediscovered-${card.id}`} />
         </div>
+      )}
+      <div className="flex items-center justify-between gap-1">
+        <time dateTime={card.stage_entered_at} className="text-muted-foreground text-sm tabular-nums">
+          {hours === 0
+            ? t("pipeline.underAnHour")
+            : relative.format(hours >= 24 ? -Math.floor(hours / 24) : -hours, hours >= 24 ? "day" : "hour")}
+        </time>
         {canMove && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
