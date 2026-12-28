@@ -139,6 +139,12 @@ pub enum SchedulingMessage {
     Rescheduled,
     Cancelled,
     CancelledByTeam,
+    /// A notice to the link's creator: an event could not be written to the calendar.
+    SyncFailed,
+    /// A notice to the interviewer: an event of an erased candidate is still in the calendar.
+    ManualCleanup,
+    /// A notice to the interviewer: an event may still be in the calendar.
+    Unverified,
 }
 
 /// One interview message to deliver to the candidate. The job reads the event, the recipient,

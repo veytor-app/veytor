@@ -75,7 +75,8 @@ const ERASE_EVENTS: &str = "\
 WITH old AS (
     SELECT id, status = 'confirmed' AND ends_at > $4::text::timestamptz AS live,
            NOT (sync_attempts = 0 AND provider_event_id IS NULL AND (
-                (sync_operation = 'create' AND calendar_sync = 'pending' AND sync_generation = 1)
+                (sync_operation = 'create' AND calendar_sync IN ('pending', 'failed')
+                    AND sync_generation = 1)
                 OR (sync_operation = 'delete' AND calendar_sync = 'synced'
                     AND calendar_sync_reason IS NULL))) AS written
     FROM scheduled_events

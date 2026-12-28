@@ -305,7 +305,7 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
 fn ids_only(input: &Value) -> bool {
     match input {
         Value::Null | Value::Number(_) | Value::Bool(_) => true,
-        // The one word that is no ID: which of the four interview messages to send.
+        // The one word that is no ID: which interview message or notice to send.
         Value::String(text) => {
             Uuid::parse_str(text).is_ok()
                 || serde_json::from_value::<SchedulingMessage>(input.clone()).is_ok()

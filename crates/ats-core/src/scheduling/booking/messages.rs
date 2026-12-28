@@ -1,10 +1,11 @@
-//! `scheduling.confirmation`: the four interview messages of a candidate, by email (interview
-//! scheduling spec §7.6 and §7.11, ADR 0023 A6).
+//! `scheduling.confirmation`: the four interview messages of a candidate and the three calendar
+//! notices to staff, by email (interview scheduling spec §7.6, §7.10 and §7.11, ADR 0023 A6).
 //!
 //! The confirmation is claimed on its event and its result is fenced. A change message
 //! (`rescheduled`, `cancelled`, `cancelled_by_team`) has no column: an event is cancelled only
-//! once, so its task's attempts and one idempotency key per event bound it. Each message reads
-//! what it rests on immediately before the send.
+//! once, so its task's attempts and one idempotency key per event bound it. A notice is bounded
+//! the same way, with one key per event and generation. Each message reads what it rests on
+//! immediately before the send.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,8 +16,8 @@ use uuid::Uuid;
 
 use super::delivery::fill;
 use super::{
-    CalendarSync, CalendarSyncOperation, ConfirmationDelivery, ScheduledEventCancelReason,
-    ScheduledEventStatus,
+    CalendarSync, CalendarSyncOperation, CalendarSyncReason, ConfirmationDelivery,
+    ScheduledEventCancelReason, ScheduledEventStatus, notices,
 };
 use crate::ai::Clock;
 use crate::country_packs::{CountryCode, NoticeLocale};
@@ -44,7 +45,10 @@ SELECT e.job_id, e.interviewer_user_id, e.status, e.cancel_reason, e.calendar_sy
     e.sync_operation, e.video_url, e.candidate_time_zone, e.confirmation_delivery,
     e.confirmation_attempts, e.confirmation_claim_token,
     (extract(epoch FROM e.confirmation_claimed_until) * 1000000)::bigint AS claimed_until,
-    (extract(epoch FROM e.starts_at) * 1000000)::bigint AS starts_at, l.title
+    (extract(epoch FROM e.starts_at) * 1000000)::bigint AS starts_at, l.title,
+    e.calendar_sync_reason, e.sync_generation, e.interviewer_time_zone, l.application_id,
+    CASE WHEN l.created_by ->> 'kind' = 'user'
+        THEN (l.created_by ->> 'id')::uuid END AS creator
 FROM scheduled_events e
 JOIN scheduling_links l ON l.organization_id = e.organization_id AND l.id = e.link_id
 WHERE /*tenant*/e.organization_id = $1 AND e.id = $2
@@ -98,6 +102,13 @@ struct Event {
     claimed_until: Option<Timestamp>,
     starts_at: Timestamp,
     title: Option<String>,
+    /// The end of the event's current sync, as a notice reports it.
+    notice: Option<SchedulingMessage>,
+    generation: i32,
+    interviewer_time_zone: String,
+    application: Uuid,
+    /// The user who created the link.
+    creator: Option<UserId>,
     /// `None` for an erased candidate and for one without an email.
     email: Option<String>,
     locale: NoticeLocale,
@@ -134,11 +145,24 @@ async fn lock(tx: &mut TenantTx, id: ScheduledEventId) -> Result<Option<Event>, 
     let operation: String = row.try_get("sync_operation")?;
     let delivery: String = row.try_get("confirmation_delivery")?;
     let claimed_until: Option<i64> = row.try_get("claimed_until")?;
-    let written = CalendarSyncOperation::parse(&operation) == Some(CalendarSyncOperation::Create)
-        && matches!(
-            CalendarSync::parse(&sync),
-            Some(CalendarSync::Synced | CalendarSync::Failed)
-        );
+    let operation = CalendarSyncOperation::parse(&operation);
+    let sync = CalendarSync::parse(&sync);
+    let written = operation == Some(CalendarSyncOperation::Create)
+        && matches!(sync, Some(CalendarSync::Synced | CalendarSync::Failed));
+    let sync_reason: Option<String> = row.try_get("calendar_sync_reason")?;
+    let notice = match sync {
+        Some(CalendarSync::Failed) if operation == Some(CalendarSyncOperation::Purge) => {
+            Some(SchedulingMessage::ManualCleanup)
+        }
+        Some(CalendarSync::Failed) => Some(SchedulingMessage::SyncFailed),
+        Some(CalendarSync::Synced)
+            if sync_reason.as_deref() == Some(CalendarSyncReason::Unverified.as_str()) =>
+        {
+            Some(SchedulingMessage::Unverified)
+        }
+        _ => None,
+    };
+    let creator: Option<Uuid> = row.try_get("creator")?;
     Ok(Some(Event {
         unit,
         candidate: candidate_id,
@@ -158,6 +182,11 @@ async fn lock(tx: &mut TenantTx, id: ScheduledEventId) -> Result<Option<Event>, 
         claimed_until: claimed_until.map(from_micros),
         starts_at: from_micros(row.try_get("starts_at")?),
         title: row.try_get("title")?,
+        notice,
+        generation: row.try_get("sync_generation")?,
+        interviewer_time_zone: row.try_get("interviewer_time_zone")?,
+        application: row.try_get("application_id")?,
+        creator: creator.map(UserId::from_uuid),
         email: (!candidate.is_anonymized())
             .then(|| candidate.email.clone())
             .flatten(),
@@ -193,6 +222,9 @@ pub async fn deliver(
         SchedulingMessage::Rescheduled
         | SchedulingMessage::Cancelled
         | SchedulingMessage::CancelledByTeam => change(pool, settings, input).await,
+        SchedulingMessage::SyncFailed
+        | SchedulingMessage::ManualCleanup
+        | SchedulingMessage::Unverified => notice(pool, settings, input).await,
     }
 }
 
@@ -203,6 +235,13 @@ async fn begin(
 ) -> Result<TenantTx, DbError> {
     let scope = TenantScope::new(OrganizationId::from_uuid(input.organization_id));
     TenantTx::begin_guarded(pool, &scope, settings.lock_timeout).await
+}
+
+/// Whether there is still an interview ahead, and someone to tell.
+fn confirmable(event: &Event, now: Timestamp) -> bool {
+    event.status == ScheduledEventStatus::Confirmed
+        && event.email.is_some()
+        && event.starts_at > now
 }
 
 async fn confirmation(
@@ -225,7 +264,7 @@ async fn confirmation(
         ConfirmationDelivery::Sending => {}
         _ => return Ok(Outcome::Done),
     }
-    let skipped = event.status != ScheduledEventStatus::Confirmed || event.email.is_none();
+    let skipped = !confirmable(&event, now);
     if !skipped && !event.written {
         return Ok(Outcome::Done);
     }
@@ -273,7 +312,7 @@ async fn confirmation(
     if current.claim_token != Some(token) {
         return Ok(Outcome::Done);
     }
-    if current.status != ScheduledEventStatus::Confirmed || current.email.is_none() {
+    if !confirmable(&current, settings.clock.now()) {
         end(&mut tx, id, ConfirmationDelivery::Skipped, None).await?;
         tx.commit().await?;
         return Ok(Outcome::Done);
@@ -323,7 +362,10 @@ async fn change(
         SchedulingMessage::Rescheduled => ScheduledEventCancelReason::Rescheduled,
         SchedulingMessage::Cancelled => ScheduledEventCancelReason::Candidate,
         SchedulingMessage::CancelledByTeam => ScheduledEventCancelReason::Staff,
-        SchedulingMessage::Confirmation => return Ok(Outcome::Done),
+        SchedulingMessage::Confirmation
+        | SchedulingMessage::SyncFailed
+        | SchedulingMessage::ManualCleanup
+        | SchedulingMessage::Unverified => return Ok(Outcome::Done),
     };
     let id = ScheduledEventId::from_uuid(input.event_id);
     let mut tx = begin(pool, settings, input).await?;
@@ -344,11 +386,70 @@ async fn change(
             audit(pool, settings, input, &event).await?;
             Ok(Outcome::Done)
         }
-        Err(EmailError::Rejected { permanent: true } | EmailError::InvalidAddress) => {
-            Ok(Outcome::Done)
-        }
-        Err(_) => Ok(Outcome::Retry),
+        Err(error) => Ok(after(&error)),
     }
+}
+
+/// What a failed send of a message without columns leaves to its task.
+fn after(error: &EmailError) -> Outcome {
+    match error {
+        EmailError::Rejected { permanent: true } | EmailError::InvalidAddress => Outcome::Done,
+        _ => Outcome::Retry,
+    }
+}
+
+/// A notice to staff, sent only while the event is still in the state it reports: a reconnect
+/// may have queued it again.
+async fn notice(
+    pool: &PgPool,
+    settings: &Settings,
+    input: SchedulingMessageInput,
+) -> Result<Outcome, DbError> {
+    let id = ScheduledEventId::from_uuid(input.event_id);
+    let mut tx = begin(pool, settings, input).await?;
+    let Some(event) = lock(&mut tx, id).await? else {
+        return Ok(Outcome::Done);
+    };
+    if event.notice != Some(input.message) {
+        return Ok(Outcome::Done);
+    }
+    let recipient = match input.message {
+        SchedulingMessage::SyncFailed => event.creator,
+        _ => Some(event.interviewer),
+    };
+    let address = match recipient {
+        Some(user) => repo::users::get(&mut tx, user)
+            .await?
+            .map(|user| user.email),
+        None => None,
+    };
+    tx.commit().await?;
+    let (Some(address), Some((subject, body))) = (
+        address,
+        notices::text(
+            input.message,
+            id,
+            event.application,
+            event.starts_at,
+            &event.interviewer_time_zone,
+        ),
+    ) else {
+        return Ok(Outcome::Done);
+    };
+    let key = IdempotencyKey::new(&format!(
+        "scheduling-notice.{}.{}",
+        input.event_id, event.generation
+    ));
+    let Some(message) = Mailbox::new(&address)
+        .and_then(|mailbox| OutboundEmail::new(vec![mailbox], subject, body, key?))
+        .ok()
+    else {
+        return Ok(Outcome::Done);
+    };
+    Ok(match send(settings, message).await {
+        Ok(()) => Outcome::Done,
+        Err(error) => after(&error),
+    })
 }
 
 async fn send(settings: &Settings, message: OutboundEmail) -> Result<(), EmailError> {
@@ -387,6 +488,9 @@ fn name(message: SchedulingMessage) -> &'static str {
         SchedulingMessage::Rescheduled => "rescheduled",
         SchedulingMessage::Cancelled => "cancelled",
         SchedulingMessage::CancelledByTeam => "cancelled_by_team",
+        SchedulingMessage::SyncFailed => "sync_failed",
+        SchedulingMessage::ManualCleanup => "manual_cleanup",
+        SchedulingMessage::Unverified => "unverified",
     }
 }
 
@@ -483,7 +587,7 @@ fn render(
     country: CountryCode,
     locale: NoticeLocale,
     values: &Values<'_>,
-) -> (String, String) {
+) -> Option<(String, String)> {
     let pack = match country.as_str() {
         "BR" => BR,
         "US" => US,
@@ -498,6 +602,9 @@ fn render(
         SchedulingMessage::Rescheduled => pack.rescheduled,
         SchedulingMessage::Cancelled => pack.cancelled,
         SchedulingMessage::CancelledByTeam => pack.cancelled_by_team,
+        SchedulingMessage::SyncFailed
+        | SchedulingMessage::ManualCleanup
+        | SchedulingMessage::Unverified => return None,
     };
     let video_link = values
         .video_link
@@ -512,7 +619,7 @@ fn render(
     ];
     let template = texts[language];
     let (subject, body) = template.split_once("\n---\n").unwrap_or(("", template));
-    (fill(subject.trim(), &values), fill(body, &values))
+    Some((fill(subject.trim(), &values), fill(body, &values)))
 }
 
 async fn compose(
@@ -534,7 +641,7 @@ async fn compose(
     let interviewer = repo::users::get(tx, event.interviewer)
         .await?
         .ok_or_else(|| unreadable("interviewer of an event"))?;
-    let (subject, body) = render(
+    let Some((subject, body)) = render(
         message,
         job.content.location.country,
         event.locale,
@@ -546,7 +653,9 @@ async fn compose(
             start_local: &start_local(event.starts_at, event.time_zone.as_deref(), event.locale),
             video_link: event.video_url.as_deref(),
         },
-    );
+    ) else {
+        return Ok(None);
+    };
     let message_id =
         crate::portal::new_message_id(&crate::portal::message_domain(&settings.public_origin));
     let key = IdempotencyKey::new(key);

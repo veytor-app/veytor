@@ -18,12 +18,10 @@ use sqlx::{PgPool, Row as _};
 use uuid::Uuid;
 
 use super::jobs::CalendarSyncScheduler;
-use super::notices::{Notice, NoticeKind};
 use super::{CalendarSync, CalendarSyncOperation, CalendarSyncReason};
 use crate::ai::Clock;
 use crate::auth::api_keys::Guard;
 use crate::db::DbError;
-use crate::email::EmailSender;
 use crate::ids::{
     BusinessUnitId, CandidateId, OrganizationId, ScheduledEventId, SchedulingLinkId, UserId,
 };
@@ -34,7 +32,8 @@ use crate::queue::{
 };
 use crate::repo::{self, from_micros, micros, tenant_sql};
 use crate::scheduling::calendar::{
-    CalendarError, CalendarProvider, Interval, NewEvent, ProviderEvent, ProviderEventId,
+    CALL_DEADLINE, CalendarError, CalendarProvider, Interval, NewEvent, ProviderEvent,
+    ProviderEventId,
 };
 use crate::scheduling::connections::{self, CalendarProviders, Usable};
 use crate::scheduling::lock::lock_interviewer_shared;
@@ -63,7 +62,7 @@ SELECT e.link_id, e.status, e.provider, e.provider_account_id, e.calendar_sync,
     e.purge_requested_at IS NOT NULL AS purge, e.provider_event_id,
     (extract(epoch FROM e.starts_at) * 1000000)::bigint AS starts_at,
     (extract(epoch FROM e.ends_at) * 1000000)::bigint AS ends_at,
-    e.interviewer_time_zone, e.confirmation_delivery
+    e.confirmation_delivery
 FROM scheduled_events e
 WHERE /*tenant*/e.organization_id = $1 AND e.id = $2
 FOR UPDATE";
@@ -99,11 +98,13 @@ SET calendar_sync = $3, calendar_sync_reason = $4, sync_claim_token = NULL,
 WHERE /*tenant*/organization_id = $1 AND id = $2";
 
 /// The events of one account that ended for lack of its connection, in the lock order of A4.
+/// A create whose start has passed stays: it would invite the candidate to the past.
 const NO_CREDENTIAL: &str = "\
 SELECT id FROM scheduled_events
 WHERE /*tenant*/organization_id = $1 AND interviewer_user_id = $2 AND provider = $3
   AND provider_account_id = $4 AND calendar_sync = 'failed'
   AND calendar_sync_reason = 'no_credential'
+  AND (sync_operation <> 'create' OR starts_at > $5::text::timestamptz)
 ORDER BY id FOR UPDATE";
 
 /// A new generation: every reset of the attempts raises it, so that erasure never takes an
@@ -123,9 +124,6 @@ WHERE /*tenant*/organization_id = $1 AND id = $2";
 pub struct Settings {
     pub providers: CalendarProviders,
     pub keys: Option<Arc<SecretKeys>>,
-    /// Sends the fixed notices. Without one they are dropped: the Interviews section of the
-    /// application still shows what failed.
-    pub sender: Option<Arc<dyn EmailSender>>,
     pub clock: Arc<dyn Clock>,
     pub lock_timeout: Duration,
 }
@@ -148,6 +146,7 @@ pub enum Outcome {
 /// The claimed row, as far as the provider calls need it.
 struct Claim {
     token: Uuid,
+    until: Timestamp,
     mark: Option<Uuid>,
     generation: i32,
     attempts: i32,
@@ -167,7 +166,6 @@ struct Row {
     provider_event_id: Option<ProviderEventId>,
     starts_at: Timestamp,
     ends_at: Timestamp,
-    time_zone: String,
     confirmation_pending: bool,
 }
 
@@ -188,7 +186,11 @@ enum Run {
     Removed,
     /// An ambiguous create that this lookup did not find.
     Absent,
-    Failed(CalendarError),
+    Failed {
+        error: CalendarError,
+        /// The conflict check of this attempt's create found the interviewer busy.
+        conflict: bool,
+    },
     /// What the call rests on changed, or the claim was lost.
     Stale,
 }
@@ -217,6 +219,7 @@ pub async fn requeue_no_credential(
     interviewer: UserId,
     provider: &str,
     provider_account_id: &str,
+    now: Timestamp,
 ) -> Result<(), DbError> {
     let organization_id = tx.organization_id();
     let events: Vec<Uuid> = sqlx::query_scalar(&tenant_sql(NO_CREDENTIAL))
@@ -224,6 +227,7 @@ pub async fn requeue_no_credential(
         .bind(interviewer.as_uuid())
         .bind(provider)
         .bind(provider_account_id)
+        .bind(now.to_string())
         .fetch_all(tx.conn())
         .await?;
     for event_id in events {
@@ -249,15 +253,11 @@ pub async fn sync(
     input: CalendarSyncInput,
 ) -> Result<Outcome, DbError> {
     let mut tx = begin(pool, settings, input).await?;
-    let mut notices = Vec::new();
-    let claimed = claim(&mut tx, settings, queues, input, &mut notices).await?;
+    let claimed = claim(&mut tx, settings, queues, input).await?;
     tx.commit().await?;
     let claim = match claimed {
         Claimed::Send(claim) => *claim,
-        Claimed::Done(outcome) => {
-            super::notices::send(pool, settings, input.organization_id, &notices).await;
-            return Ok(outcome);
-        }
+        Claimed::Done(outcome) => return Ok(outcome),
     };
     let run = match claim.row.operation {
         CalendarSyncOperation::Create => create(pool, settings, input, &claim).await?,
@@ -266,9 +266,8 @@ pub async fn sync(
         }
     };
     let mut tx = begin(pool, settings, input).await?;
-    let outcome = record(&mut tx, settings, queues, input, &claim, run, &mut notices).await?;
+    let outcome = record(&mut tx, settings, queues, input, &claim, run).await?;
     tx.commit().await?;
-    super::notices::send(pool, settings, input.organization_id, &notices).await;
     Ok(outcome)
 }
 
@@ -277,7 +276,8 @@ enum Claimed {
     Done(Outcome),
 }
 
-/// The candidate, the interviewer lock, and the event, in the order of ADR 0023 A4.
+/// The candidate, the interviewer lock, the connection row, and the event, in the order of
+/// ADR 0023 A4.
 async fn lock(
     tx: &mut TenantTx,
     id: ScheduledEventId,
@@ -296,6 +296,7 @@ async fn lock(
     let interviewer = UserId::from_uuid(interviewer);
     repo::candidates::get_for_share(tx, unit, candidate).await?;
     lock_interviewer_shared(tx, interviewer).await?;
+    repo::booking::lock_connections(tx, &[interviewer]).await?;
     let row = sqlx::query(&tenant_sql(LOCK_EVENT))
         .bind(organization_id.as_uuid())
         .bind(id.as_uuid())
@@ -309,7 +310,6 @@ async fn claim(
     settings: &Settings,
     queues: Queues<'_>,
     input: CalendarSyncInput,
-    notices: &mut Vec<Notice>,
 ) -> Result<Claimed, DbError> {
     let done = Ok(Claimed::Done(Outcome::Done));
     let id = ScheduledEventId::from_uuid(input.event_id);
@@ -363,7 +363,6 @@ async fn claim(
         provider_event_id: provider_event_id.map(ProviderEventId),
         starts_at: from_micros(locked.try_get("starts_at")?),
         ends_at: from_micros(locked.try_get("ends_at")?),
-        time_zone: locked.try_get("interviewer_time_zone")?,
         confirmation_pending: confirmation == "pending",
     };
     let status: String = locked.try_get("status")?;
@@ -371,7 +370,10 @@ async fn claim(
         return done;
     }
     let attempts: i32 = locked.try_get("sync_attempts")?;
-    let refused = if usable(tx, settings, &row).await?.is_none() {
+    let mark: Option<Uuid> = locked.try_get("sync_claim_token")?;
+    let refused = if start_passed(&row, now) {
+        Some(CalendarSyncReason::ProviderError)
+    } else if usable(tx, settings, &row).await?.is_none() {
         Some(CalendarSyncReason::NoCredential)
     } else if operation == CalendarSyncOperation::Create && !has_access(tx, &row).await? {
         Some(CalendarSyncReason::AccessRevoked)
@@ -383,30 +385,43 @@ async fn claim(
     if let Some(reason) = refused {
         // An event that exists and only lacks its video link is written.
         let end = if operation == CalendarSyncOperation::Create && row.provider_event_id.is_some() {
-            End::Synced(None)
+            written_late(mark == Some(CONFLICT_SEEN))
         } else {
             End::Failed(reason)
         };
-        close(tx, settings, queues, &row, end, notices).await?;
+        close(tx, settings, queues, &row, end).await?;
         return done;
     }
     let token = Uuid::new_v4();
-    let mark: Option<Uuid> = locked.try_get("sync_claim_token")?;
+    let until = now + CLAIM;
     let organization_id = tx.organization_id();
     sqlx::query(&tenant_sql(CLAIM_EVENT))
         .bind(organization_id.as_uuid())
         .bind(id.as_uuid())
         .bind(token)
-        .bind(micros(now + CLAIM))
+        .bind(micros(until))
         .execute(tx.conn())
         .await?;
     Ok(Claimed::Send(Box::new(Claim {
         token,
+        until,
         mark: mark.filter(|mark| [LOOKED_ONCE, CONFLICT_SEEN].contains(mark)),
         generation: locked.try_get("sync_generation")?,
         attempts: attempts + 1,
         row,
     })))
+}
+
+/// Whether the event is still to be created and its interview has started.
+fn start_passed(row: &Row, now: Timestamp) -> bool {
+    row.operation == CalendarSyncOperation::Create
+        && row.provider_event_id.is_none()
+        && row.starts_at <= now
+}
+
+/// The end of a create whose event exists: written, with the conflict it saw.
+fn written_late(conflict: bool) -> End {
+    End::Synced(conflict.then_some(CalendarSyncReason::Conflict))
 }
 
 /// The identity fence: the interviewer's connection, only while it is `active` with the event's
@@ -459,8 +474,9 @@ async fn still_claimed(tx: &mut TenantTx, claim: &Claim) -> Result<bool, DbError
     )
 }
 
-/// The last check before a provider call: the claim, the identity fence, and for a create the
-/// interviewer's access. A change of the event's state or an erasure takes the claim.
+/// The last check before a provider call: the claim and the time it has left, the identity fence,
+/// and for a create the interviewer's access and that the start is still ahead. A change of the
+/// event's state or an erasure takes the claim.
 async fn last_check(
     pool: &PgPool,
     settings: &Settings,
@@ -469,7 +485,13 @@ async fn last_check(
 ) -> Result<Option<(Arc<dyn CalendarProvider>, Usable)>, DbError> {
     let mut tx = begin(pool, settings, input).await?;
     let mut checked = None;
-    if still_claimed(&mut tx, claim).await?
+    let claimed = still_claimed(&mut tx, claim).await?;
+    // Read after the locks, which may have been waited for.
+    let now = settings.clock.now();
+    if claimed
+        && claim.until.duration_since(now)
+            >= SignedDuration::try_from(CALL_DEADLINE).unwrap_or_default()
+        && !start_passed(&claim.row, now)
         && (claim.row.operation != CalendarSyncOperation::Create
             || has_access(&mut tx, &claim.row).await?)
     {
@@ -541,7 +563,12 @@ async fn create(
             });
         }
         Ok(None) => {}
-        Err(error) => return Ok(Run::Failed(error)),
+        Err(error) => {
+            return Ok(Run::Failed {
+                error,
+                conflict: false,
+            });
+        }
     }
     let window = Interval {
         start: claim.row.starts_at,
@@ -558,7 +585,7 @@ async fn create(
         .create_event(&used.credential, &new));
     Ok(match created {
         Ok(event) => Run::Created { event, conflict },
-        Err(error) => Run::Failed(error),
+        Err(error) => Run::Failed { error, conflict },
     })
 }
 
@@ -610,7 +637,12 @@ async fn remove(
             match found {
                 Ok(Some(event)) => event.id,
                 Ok(None) => return Ok(Run::Absent),
-                Err(error) => return Ok(Run::Failed(error)),
+                Err(error) => {
+                    return Ok(Run::Failed {
+                        error,
+                        conflict: false,
+                    });
+                }
             }
         }
     };
@@ -624,7 +656,10 @@ async fn remove(
     });
     Ok(match removed {
         Ok(()) => Run::Removed,
-        Err(error) => Run::Failed(error),
+        Err(error) => Run::Failed {
+            error,
+            conflict: false,
+        },
     })
 }
 
@@ -636,7 +671,6 @@ async fn record(
     input: CalendarSyncInput,
     claim: &Claim,
     run: Run,
-    notices: &mut Vec<Notice>,
 ) -> Result<Outcome, DbError> {
     if !still_claimed(tx, claim).await? {
         // Another writer took the row while a call ran: the next run sees what the provider
@@ -666,12 +700,12 @@ async fn record(
                 return Ok(Outcome::Retry);
             }
             let reason = conflict.then_some(CalendarSyncReason::Conflict);
-            close(tx, settings, queues, row, End::Synced(reason), notices).await?;
+            close(tx, settings, queues, row, End::Synced(reason)).await?;
         }
-        Run::Removed => close(tx, settings, queues, row, End::Synced(None), notices).await?,
+        Run::Removed => close(tx, settings, queues, row, End::Synced(None)).await?,
         Run::Absent if claim.mark == Some(LOOKED_ONCE) => {
             let end = End::Synced(Some(CalendarSyncReason::Unverified));
-            close(tx, settings, queues, row, end, notices).await?;
+            close(tx, settings, queues, row, end).await?;
         }
         Run::Absent if !spent => {
             let second = settings.clock.now()
@@ -690,29 +724,37 @@ async fn record(
         }
         Run::Absent => {
             let end = End::Failed(CalendarSyncReason::ProviderError);
-            close(tx, settings, queues, row, end, notices).await?;
+            close(tx, settings, queues, row, end).await?;
         }
-        Run::Failed(error) => {
+        Run::Failed { error, conflict } => {
+            // What this attempt saw, or an earlier one, outlives the failure.
+            let mark = if conflict {
+                Some(CONFLICT_SEEN)
+            } else {
+                claim.mark
+            };
             let reason = match error {
-                CalendarError::NeedsReconnect { .. } => Some(CalendarSyncReason::NoCredential),
+                // A reconnect during the call left the row alone, because it was claimed: the
+                // next attempt uses the new connection.
+                CalendarError::NeedsReconnect { .. } => usable(tx, settings, row)
+                    .await?
+                    .is_none()
+                    .then_some(CalendarSyncReason::NoCredential),
                 CalendarError::Permanent { .. } => Some(CalendarSyncReason::ProviderError),
                 CalendarError::Retryable => spent.then_some(CalendarSyncReason::ProviderError),
             };
-            match reason {
-                Some(_)
-                    if row.operation == CalendarSyncOperation::Create
-                        && row.provider_event_id.is_some() =>
-                {
-                    close(tx, settings, queues, row, End::Synced(None), notices).await?;
-                }
-                Some(reason) => {
-                    close(tx, settings, queues, row, End::Failed(reason), notices).await?;
-                }
-                None => {
-                    release(tx, row.id, claim.mark).await?;
-                    return Ok(Outcome::Retry);
-                }
-            }
+            let Some(reason) = reason else {
+                release(tx, row.id, mark).await?;
+                return Ok(Outcome::Retry);
+            };
+            let end = if row.operation == CalendarSyncOperation::Create
+                && row.provider_event_id.is_some()
+            {
+                written_late(mark == Some(CONFLICT_SEEN))
+            } else {
+                End::Failed(reason)
+            };
+            close(tx, settings, queues, row, end).await?;
         }
         Run::Stale => {
             // The claim still stands, so what changed is the access or the connection: the next
@@ -739,15 +781,14 @@ async fn release(
     Ok(())
 }
 
-/// Ends the generation of a locked row: its state, its audit row, its notice, and after a create
-/// the confirmation.
+/// Ends the generation of a locked row and, in the same transaction, writes its audit row and
+/// enqueues its notice and, after a create, the confirmation.
 async fn close(
     tx: &mut TenantTx,
     settings: &Settings,
     queues: Queues<'_>,
     row: &Row,
     end: End,
-    notices: &mut Vec<Notice>,
 ) -> Result<(), DbError> {
     let (state, reason) = match end {
         End::Synced(reason) => (CalendarSync::Synced, reason),
@@ -766,7 +807,7 @@ async fn close(
     let (event, notice) = match end {
         End::Synced(Some(CalendarSyncReason::Unverified)) => (
             AuditEvent::SchedulingProviderEventUnverified { event_id },
-            Some(NoticeKind::Unverified),
+            Some(SchedulingMessage::Unverified),
         ),
         End::Synced(Some(CalendarSyncReason::Conflict)) => {
             (AuditEvent::SchedulingCalendarConflict { event_id }, None)
@@ -775,14 +816,14 @@ async fn close(
         End::Synced(_) => (AuditEvent::SchedulingCalendarSynced { event_id }, None),
         End::Failed(_) if purge => (
             AuditEvent::SchedulingProviderEventPurgeFailed { event_id },
-            Some(NoticeKind::ManualCleanup),
+            Some(SchedulingMessage::ManualCleanup),
         ),
         End::Failed(reason) => (
             AuditEvent::SchedulingCalendarSyncFailed {
                 event_id,
                 reason: reason.as_str(),
             },
-            Some(NoticeKind::SyncFailed),
+            Some(SchedulingMessage::SyncFailed),
         ),
     };
     repo::audit_logs::append(
@@ -797,21 +838,13 @@ async fn close(
         },
     )
     .await?;
-    if let Some(kind) = notice {
-        notices.push(Notice {
-            kind,
-            event: row.id,
-            link: row.link,
-            interviewer: row.interviewer,
-            starts_at: row.starts_at,
-            time_zone: row.time_zone.clone(),
-        });
-    }
-    if row.operation == CalendarSyncOperation::Create && row.confirmation_pending {
+    let confirmation = (row.operation == CalendarSyncOperation::Create && row.confirmation_pending)
+        .then_some(SchedulingMessage::Confirmation);
+    for message in notice.into_iter().chain(confirmation) {
         let input = SchedulingMessageInput {
             organization_id: organization_id.as_uuid(),
             event_id: row.id.as_uuid(),
-            message: SchedulingMessage::Confirmation,
+            message,
         };
         queues.messages.enqueue(tx.conn(), &input).await?;
     }
