@@ -146,7 +146,7 @@ function UnitJobPage({ unit, jobId, onUnsavedChange, unitSwitch }: UnitJobPagePr
             : job.data.status === "pending_approval" && hasUnitPermission(me, unit.id, "jobs.approve")
               ? t("jobs.workflow.reviewDescription")
               : canManage
-                ? t("jobs.editor.readOnlyNotDraft")
+                ? t(extendable ? "jobs.editor.readOnlyOpen" : "jobs.editor.readOnlyNotDraft")
                 : t("jobs.editor.readOnlyNoPermission")
         }
       />
