@@ -416,6 +416,26 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "post",
+        "/v1/business-units/{business_unit_id}/interviews/{event_id}/cancel",
+        "Needs a confirmed interview, whose cancel queues jobs the pass does not run: the operations pass covers foreign IDs, scheduling_booking_page.rs its writes.",
+    ),
+    (
+        "post",
+        "/v1/scheduling/current/book",
+        "Public, scoped by the booking link alone: scheduling_booking_page.rs covers its tenant rows.",
+    ),
+    (
+        "post",
+        "/v1/scheduling/current/reschedule",
+        "Public, scoped by the booking link alone: scheduling_booking_page.rs covers its tenant rows.",
+    ),
+    (
+        "post",
+        "/v1/scheduling/current/cancel",
+        "Public, scoped by the booking link alone: scheduling_booking_page.rs covers its tenant rows.",
+    ),
+    (
+        "post",
         "/v1/offers/current/accept",
         "Public, scoped by the offer link alone: the offers tests cover its tenant rows.",
     ),

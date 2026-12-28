@@ -1288,6 +1288,44 @@ async fn a_correction_leaves_a_booked_interview_and_a_resend_shows_it() {
 }
 
 #[tokio::test]
+async fn a_resend_of_a_booked_link_has_its_own_text_and_no_expiry() {
+    let world = World::new().await;
+    let applied = world.applied(Some("a@example.com")).await;
+    let link = world.link(&applied).await;
+    let sender = Arc::new(Idempotent::default());
+    let deliver = || world.deliver_with(sender.clone(), &link);
+    assert_eq!(world.resend(&link).await.status, 200);
+    assert_eq!(deliver().await, Outcome::Sent);
+    let open = sender.inner.sent()[0].email.text_body().to_owned();
+    assert!(open.contains("Choose a time"), "{open}");
+    assert!(open.contains("The link works until"), "{open}");
+
+    world
+        .execute(&format!(
+            "UPDATE scheduling_links SET status = 'booked', expires_at = now() - interval '1 day'
+             WHERE id = '{link}'"
+        ))
+        .await;
+    world.execute(&world.booking(&link, "-48 hours")).await;
+    assert_eq!(world.resend(&link).await.status, 200);
+    assert_eq!(deliver().await, Outcome::Sent);
+
+    let email = sender.inner.sent()[1].email.clone();
+    let booked = email.text_body();
+    assert!(booked.contains("Your interview is booked"), "{booked}");
+    assert!(!booked.contains("Choose a time"), "{booked}");
+    assert!(!booked.contains("works until"), "{booked}");
+    assert!(!booked.contains("UTC"), "{booked}");
+    assert_eq!(
+        email.idempotency_key().as_str(),
+        format!("scheduling-invitation.{link}.3.booked")
+    );
+    let state = state_of(&world.app.router, &token_of(booked)).await;
+    assert_eq!(state.status, 200, "{}", state.text);
+    assert_eq!(state.json()["status"], "booked");
+}
+
+#[tokio::test]
 async fn a_phone_is_no_channel_and_its_change_leaves_a_shared_link() {
     let world = World::new().await;
     let applied = world.applied(None).await;

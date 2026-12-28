@@ -32,9 +32,9 @@ use crate::repo::{self, from_micros, micros, tenant_sql};
 use crate::scheduling::tz;
 use crate::tenancy::{TenantScope, TenantTx};
 
-const MAX_ATTEMPTS: i32 = 5;
-const CLAIM: SignedDuration = SignedDuration::from_secs(45);
-const SEND_DEADLINE: Duration = Duration::from_secs(15);
+pub(super) const MAX_ATTEMPTS: i32 = 5;
+pub(super) const CLAIM: SignedDuration = SignedDuration::from_secs(45);
+pub(super) const SEND_DEADLINE: Duration = Duration::from_secs(15);
 
 const SUBJECT: &str = "\
 SELECT business_unit_id, candidate_id FROM scheduled_events
@@ -559,7 +559,11 @@ const WEEKDAYS_PT_BR: &str =
     include_str!("../../country_packs/generic/scheduling/weekdays.pt-BR.txt");
 
 /// The start in the candidate's zone with the zone's name, in the message's language.
-fn start_local(starts_at: Timestamp, time_zone: Option<&str>, locale: NoticeLocale) -> String {
+pub(super) fn start_local(
+    starts_at: Timestamp,
+    time_zone: Option<&str>,
+    locale: NoticeLocale,
+) -> String {
     let zone = time_zone.and_then(|name| tz::zone(name).ok());
     let (local, name) = zone.map_or_else(
         || (jiff::tz::Offset::UTC.to_datetime(starts_at), "UTC"),

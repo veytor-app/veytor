@@ -212,6 +212,7 @@ pub enum AuditAction {
     SchedulingCalendarNeedsReconnect,
     /// `scheduling.booked` (interview scheduling spec §7.6): IDs only.
     SchedulingBooked,
+    SchedulingRescheduled,
     SchedulingLinkCreated,
     SchedulingLinkResent,
     SchedulingLinkShared,
@@ -224,6 +225,7 @@ pub enum AuditAction {
     SchedulingProviderEventPurged,
     SchedulingProviderEventPurgeFailed,
     SchedulingConfirmationSent,
+    SchedulingReminderSent,
     CandidateDossierRead,
     CareerSiteRevisionCreated,
     CareerSitePublished,
@@ -354,6 +356,7 @@ impl AuditAction {
         Self::SchedulingCalendarDisconnected,
         Self::SchedulingCalendarNeedsReconnect,
         Self::SchedulingBooked,
+        Self::SchedulingRescheduled,
         Self::SchedulingLinkCreated,
         Self::SchedulingLinkResent,
         Self::SchedulingLinkShared,
@@ -366,6 +369,7 @@ impl AuditAction {
         Self::SchedulingProviderEventPurged,
         Self::SchedulingProviderEventPurgeFailed,
         Self::SchedulingConfirmationSent,
+        Self::SchedulingReminderSent,
         Self::CandidateDossierRead,
         Self::WebhookEndpointCreated,
         Self::WebhookEndpointUpdated,
@@ -494,6 +498,7 @@ impl AuditAction {
             Self::SchedulingCalendarDisconnected => "scheduling.calendar_disconnected",
             Self::SchedulingCalendarNeedsReconnect => "scheduling.calendar_needs_reconnect",
             Self::SchedulingBooked => "scheduling.booked",
+            Self::SchedulingRescheduled => "scheduling.rescheduled",
             Self::SchedulingLinkCreated => "scheduling.link_created",
             Self::SchedulingLinkResent => "scheduling.link_resent",
             Self::SchedulingLinkShared => "scheduling.link_shared",
@@ -506,6 +511,7 @@ impl AuditAction {
             Self::SchedulingProviderEventPurged => "scheduling.provider_event_purged",
             Self::SchedulingProviderEventPurgeFailed => "scheduling.provider_event_purge_failed",
             Self::SchedulingConfirmationSent => "scheduling.confirmation_sent",
+            Self::SchedulingReminderSent => "scheduling.reminder_sent",
             Self::CandidateDossierRead => "candidate.dossier_read",
             Self::WebhookEndpointCreated => "webhook_endpoint.created",
             Self::WebhookEndpointUpdated => "webhook_endpoint.updated",
@@ -1529,6 +1535,10 @@ pub enum AuditEvent {
         interviewer_user_id: UserId,
         pool_id: Option<InterviewerPoolId>,
     },
+    SchedulingRescheduled {
+        event_id: crate::ids::ScheduledEventId,
+        link_id: crate::ids::SchedulingLinkId,
+    },
     SchedulingLinkCreated {
         link_id: crate::ids::SchedulingLinkId,
         application_id: crate::ids::ApplicationId,
@@ -1567,6 +1577,11 @@ pub enum AuditEvent {
     },
     SchedulingProviderEventPurgeFailed {
         event_id: crate::ids::ScheduledEventId,
+    },
+    SchedulingReminderSent {
+        event_id: crate::ids::ScheduledEventId,
+        reminder_id: Uuid,
+        channel: &'static str,
     },
     SchedulingConfirmationSent {
         event_id: crate::ids::ScheduledEventId,
@@ -1609,6 +1624,7 @@ impl AuditEvent {
                 AuditAction::SchedulingCalendarNeedsReconnect
             }
             Self::SchedulingBooked { .. } => AuditAction::SchedulingBooked,
+            Self::SchedulingRescheduled { .. } => AuditAction::SchedulingRescheduled,
             Self::SchedulingLinkCreated { .. } => AuditAction::SchedulingLinkCreated,
             Self::SchedulingLinkResent { .. } => AuditAction::SchedulingLinkResent,
             Self::SchedulingLinkShared { .. } => AuditAction::SchedulingLinkShared,
@@ -1627,6 +1643,7 @@ impl AuditEvent {
                 AuditAction::SchedulingProviderEventPurgeFailed
             }
             Self::SchedulingConfirmationSent { .. } => AuditAction::SchedulingConfirmationSent,
+            Self::SchedulingReminderSent { .. } => AuditAction::SchedulingReminderSent,
             Self::WebhookEndpointCreated => AuditAction::WebhookEndpointCreated,
             Self::WebhookEndpointUpdated { .. } => AuditAction::WebhookEndpointUpdated,
             Self::WebhookEndpointDeleted => AuditAction::WebhookEndpointDeleted,
@@ -2141,11 +2158,24 @@ impl AuditEvent {
             Self::SchedulingCalendarSyncFailed { event_id, reason } => {
                 json!({ "event_id": event_id, "reason": reason })
             }
+            Self::SchedulingReminderSent {
+                event_id,
+                reminder_id,
+                channel,
+            } => json!({
+                "event_id": event_id,
+                "reminder_id": reminder_id,
+                "channel": channel,
+                "outcome": "sent",
+            }),
             Self::SchedulingConfirmationSent {
                 event_id,
                 channel,
                 message,
             } => json!({ "event_id": event_id, "channel": channel, "message": message }),
+            Self::SchedulingRescheduled { event_id, link_id } => {
+                json!({ "event_id": event_id, "link_id": link_id })
+            }
             Self::SchedulingCancelled { event_id, by } => {
                 json!({ "event_id": event_id, "by": by })
             }

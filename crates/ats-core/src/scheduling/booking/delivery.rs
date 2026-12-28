@@ -36,7 +36,7 @@ SELECT business_unit_id, job_id, candidate_id FROM scheduling_links
 WHERE /*tenant*/organization_id = $1 AND id = $2";
 
 const LOCK_LINK: &str = "\
-SELECT title, duration_minutes, link_version,
+SELECT title, duration_minutes, link_version, status,
     (extract(epoch FROM expires_at) * 1000000)::bigint AS expires_at, invitation_channel,
     invitation_delivery, attempts, COALESCE(claimed_until > now(), false) AS claim_is_live,
     (status = 'booked' OR (status = 'open' AND expires_at > now())) AS usable
@@ -333,9 +333,12 @@ async fn claim(
     let organization = repo::organizations::current(tx)
         .await?
         .ok_or_else(|| invalid("organization"))?;
+    // Read under the link lock: a booked link gets its own text, which names no expiry.
+    let booked = row.try_get::<String, _>("status")? == "booked";
     let title: Option<String> = row.try_get("title")?;
     let duration: i16 = row.try_get("duration_minutes")?;
     let (subject_line, body) = render(&Invitation {
+        booked,
         country: job.content.location.country,
         locale: candidate.locale,
         organization_name: &organization.name,
@@ -352,8 +355,9 @@ async fn claim(
             link_version,
         ),
     });
+    let suffix = if booked { ".booked" } else { "" };
     let key = IdempotencyKey::new(&format!(
-        "scheduling-invitation.{}.{link_version}",
+        "scheduling-invitation.{}.{link_version}{suffix}",
         id.as_uuid()
     ));
     let message = Mailbox::new(email)
@@ -391,6 +395,7 @@ async fn claim(
 
 /// What the invitation text says. Holds the link: never log it.
 struct Invitation<'a> {
+    booked: bool,
     country: CountryCode,
     locale: NoticeLocale,
     organization_name: &'a str,
@@ -402,25 +407,39 @@ struct Invitation<'a> {
 }
 
 macro_rules! invitation_texts {
-    ($pack:literal) => {
+    ($pack:literal, $name:literal) => {
         [
             include_str!(concat!(
                 "../../country_packs/",
                 $pack,
-                "/scheduling/invitation.en-US.txt"
+                "/scheduling/",
+                $name,
+                ".en-US.txt"
             )),
             include_str!(concat!(
                 "../../country_packs/",
                 $pack,
-                "/scheduling/invitation.pt-BR.txt"
+                "/scheduling/",
+                $name,
+                ".pt-BR.txt"
             )),
         ]
     };
 }
 
-const GENERIC: [&str; 2] = invitation_texts!("generic");
-const BR: [&str; 2] = invitation_texts!("br");
-const US: [&str; 2] = invitation_texts!("us");
+macro_rules! pack_texts {
+    ($pack:literal) => {
+        [
+            invitation_texts!($pack, "invitation"),
+            invitation_texts!($pack, "invitation_booked"),
+        ]
+    };
+}
+
+/// Each pack's texts for an open link and for a booked one.
+const GENERIC: [[&str; 2]; 2] = pack_texts!("generic");
+const BR: [[&str; 2]; 2] = pack_texts!("br");
+const US: [[&str; 2]; 2] = pack_texts!("us");
 
 /// The subject and body from the pack of the job's country, in the candidate's language.
 fn render(invitation: &Invitation<'_>) -> (String, String) {
@@ -429,7 +448,8 @@ fn render(invitation: &Invitation<'_>) -> (String, String) {
         "US" => US,
         _ => GENERIC,
     };
-    let [en, pt] = pack;
+    let [open, booked] = pack;
+    let [en, pt] = if invitation.booked { booked } else { open };
     let (template, duration) = match invitation.locale {
         NoticeLocale::EnUs => (en, format!("{} minutes", invitation.duration_minutes)),
         NoticeLocale::PtBr => (pt, format!("{} minutos", invitation.duration_minutes)),
@@ -485,12 +505,16 @@ mod tests {
             "{expires_at}",
             "{link}",
         ];
-        for template in [GENERIC, BR, US].concat() {
-            assert!(template.contains("\n---\n"));
-            assert!(template.contains("{link}"));
-            for part in template.split('{').skip(1) {
-                let name = format!("{{{}}}", part.split('}').next().unwrap_or_default());
-                assert!(ALLOWED.contains(&name.as_str()), "{name}");
+        for [open, booked] in [GENERIC, BR, US] {
+            // A booked link does not expire, so its text names no time.
+            assert!(booked.iter().all(|text| !text.contains("{expires_at}")));
+            for template in [open, booked].concat() {
+                assert!(template.contains("\n---\n"));
+                assert!(template.contains("{link}"));
+                for part in template.split('{').skip(1) {
+                    let name = format!("{{{}}}", part.split('}').next().unwrap_or_default());
+                    assert!(ALLOWED.contains(&name.as_str()), "{name}");
+                }
             }
         }
     }
