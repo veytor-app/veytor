@@ -323,6 +323,48 @@ pub fn site_page(
                 }
             }
             CareerSiteBlock::CtaBanner { headline, .. } => element(&mut html, "h2", headline),
+            CareerSiteBlock::HiringProcess {
+                title,
+                subtitle,
+                steps,
+                ..
+            } => {
+                element(&mut html, "h2", title);
+                element(&mut html, "p", subtitle);
+                html.push_str("<ol>");
+                for step in steps {
+                    html.push_str("<li>");
+                    element(&mut html, "h3", &step.title);
+                    element(&mut html, "p", &step.duration_hint);
+                    element(&mut html, "p", &step.description);
+                    html.push_str("</li>");
+                }
+                html.push_str("</ol>");
+            }
+            CareerSiteBlock::ProblemSpaces { title, items, .. } => {
+                features(&mut html, title, items);
+            }
+            CareerSiteBlock::TalentPoolCta {
+                headline,
+                description,
+                ..
+            } => {
+                element(&mut html, "h2", headline);
+                element(&mut html, "p", description);
+            }
+            CareerSiteBlock::WorkModelHighlight {
+                title,
+                model_summary,
+                highlights,
+                ..
+            } => {
+                element(&mut html, "h2", title);
+                element(&mut html, "p", model_summary);
+                for item in highlights {
+                    element(&mut html, "h3", &item.title);
+                    element(&mut html, "p", &item.description);
+                }
+            }
         }
     }
     html.push_str("</main>");
