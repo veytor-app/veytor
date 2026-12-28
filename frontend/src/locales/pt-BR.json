@@ -869,6 +869,7 @@
         "empty": "Nenhum atributo no scorecard."
       },
       "validation": {
+        "dateInvalid": "Informe uma data válida.",
         "titleRequired": "Informe um título.",
         "departmentTooLong": "O departamento deve ter no máximo 80 caracteres.",
         "titleTooLong": "Use no máximo 200 caracteres.",

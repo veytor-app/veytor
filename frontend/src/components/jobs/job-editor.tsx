@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -195,7 +195,7 @@ export function JobEditor({
     return t("jobs.editor.errors.failed");
   })();
 
-  const onSubmit = form.handleSubmit(
+  const submit = form.handleSubmit(
     (values) => {
       if (transitioning || mutation.isPending) return;
       const content = updateJobBody(values, baseline, unconfirmed.current);
@@ -215,6 +215,20 @@ export function JobEditor({
     },
     () => setSavedAt(null),
   );
+
+  // A half-typed or impossible day reads as `""`, which would clear the stored one.
+  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
+    const day = event.currentTarget.querySelector<HTMLInputElement>('input[name="valid_through"]');
+    if (day?.validity.badInput) {
+      event.preventDefault();
+      setSavedAt(null);
+      mutation.reset();
+      form.setError("valid_through", { type: "manual", message: "jobs.editor.validation.dateInvalid" });
+      day.focus();
+      return;
+    }
+    void submit(event);
+  };
 
   return (
     <FormProvider {...form}>
@@ -291,7 +305,7 @@ function BasicsSection() {
   const { t } = useTranslation();
   const labels = useJobLabels();
   const errorText = useErrorText();
-  const { register, control, formState } = useFormContext<JobFormValues>();
+  const { register, control, formState, clearErrors } = useFormContext<JobFormValues>();
   const { errors } = formState;
   const country = useWatch({ control, name: "location_country_code" });
   const profile = useQuery({ ...jobProfileQueryOptions(country), enabled: country !== "" });
@@ -416,7 +430,7 @@ function BasicsSection() {
             type="date"
             className="tabular-nums sm:w-56"
             data-testid="field-job-valid-through"
-            {...register("valid_through")}
+            {...register("valid_through", { onChange: () => clearErrors("valid_through") })}
           />
         )}
       </FieldShell>
