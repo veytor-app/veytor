@@ -833,7 +833,10 @@
         "periodNone": "Choose a period",
         "description": "Job description",
         "descriptionHint": "Plain text. Leave a blank line between paragraphs, and start a line with a hyphen and a space for a list item.",
-        "postalCode": "Postal code"
+        "postalCode": "Postal code",
+        "validThrough": "Valid through",
+        "validThroughHint": "The last day search engines can list the job. It does not close the job.",
+        "postalCodeHint": "Public on the job page."
       },
       "openings": {
         "targetStartDate": "Opening {{number}}: target start date",
@@ -869,6 +872,7 @@
         "empty": "No scorecard attributes."
       },
       "validation": {
+        "dateInvalid": "Enter a valid date.",
         "titleRequired": "Enter a title.",
         "departmentTooLong": "Department must be at most 80 characters.",
         "titleTooLong": "Use at most 200 characters.",
@@ -896,7 +900,8 @@
         "salaryMinAboveMax": "The maximum must be at least the minimum.",
         "salaryPeriodRequired": "Choose the period the salary is for.",
         "salaryWithoutAmounts": "Enter the amounts, or set the period back to none."
-      }
+      },
+      "readOnlyOpen": "This job is open. Only its posting period can change."
     },
     "architect": {
       "open": "Draft with AI",
@@ -1289,6 +1294,11 @@
         "failed": "This setting was not saved.",
         "unconfirmed": "We could not confirm whether this setting was saved. Reload the page to check it."
       }
+    },
+    "validThrough": {
+      "title": "Posting period",
+      "save": "Save date",
+      "conflict": "This job is no longer open, so the date cannot be changed."
     }
   },
   "candidates": {
@@ -2421,7 +2431,13 @@
         "cancel": "Cancel",
         "create": "Create",
         "save": "Save",
-        "saving": "Saving"
+        "saving": "Saving",
+        "industry": "Industry",
+        "industryNone": "Not set",
+        "companySummary": "About the company",
+        "companySummaryHint": "Optional. What the company does, in up to 1,000 characters.",
+        "website": "Website",
+        "websiteHint": "Optional. An https:// address."
       },
       "distanceUnits": {
         "km": "Kilometers (km)",
@@ -2437,7 +2453,9 @@
         "nameRequired": "Enter a name.",
         "nameTooLong": "Use 120 characters or fewer.",
         "countryRequired": "Select a country.",
-        "currencyFormat": "Enter a three-letter currency code, such as BRL."
+        "currencyFormat": "Enter a three-letter currency code, such as BRL.",
+        "summaryTooLong": "Use 1,000 characters or fewer.",
+        "websiteFormat": "Enter an https:// address of up to 512 characters."
       },
       "serverErrors": {
         "invalid": "Check this field.",
@@ -2455,6 +2473,13 @@
           "invalid_format": "This tax ID does not have the country's format.",
           "invalid_checksum": "The check digits of this tax ID are wrong.",
           "invalid_value": "This tax ID is not a valid number."
+        },
+        "company_summary": {
+          "invalid_length": "Use 1 to 1,000 characters.",
+          "control_characters": "Remove control characters."
+        },
+        "website_url": {
+          "invalid": "Enter an https:// address of up to 512 characters, without a user name."
         }
       },
       "errors": {
@@ -2476,6 +2501,21 @@
         "description": "The unit returns to the business unit switcher and can take new members again. Its open jobs and published career page are public again.",
         "confirm": "Unarchive",
         "cancel": "Cancel"
+      },
+      "verticals": {
+        "tech_startup": "Technology and startups",
+        "logistics_supply_chain": "Logistics and supply chain",
+        "healthcare": "Healthcare",
+        "retail_supermarkets": "Retail and supermarkets",
+        "banking_fintech": "Banking and fintech",
+        "hr_consulting": "HR and consulting",
+        "energy_utilities": "Energy and utilities",
+        "education": "Education",
+        "manufacturing_industry": "Manufacturing and industry",
+        "real_estate_construction": "Real estate and construction",
+        "hospitality_travel": "Hospitality and travel",
+        "corporate_services": "Corporate services",
+        "other": "Other"
       }
     },
     "apiKeys": {
@@ -3526,6 +3566,9 @@
         "member_count": "Choose 1 to 20 interviewers.",
         "member_duplicate": "Each interviewer can be in the pool only once.",
         "member_without_access": "This person cannot interview in this business unit."
+      },
+      "valid_through": {
+        "invalid": "Enter a valid date."
       }
     },
     "unconfirmed": "We could not confirm that the change was saved. Reload the page and check before you try again."

@@ -22,6 +22,7 @@ import { onlineWrites } from "@/lib/not-sent";
 import { JobDetails } from "./job-details";
 import { JobEditor } from "./job-editor";
 import { JobStatusBadge } from "./job-status-badge";
+import { JobValidThrough } from "./job-valid-through";
 import { JobWorkflow, type WorkflowActions } from "./job-workflow";
 import { USER_CONTENT } from "./user-content";
 
@@ -54,6 +55,8 @@ function UnitJobPage({ unit, jobId, onUnsavedChange, unitSwitch }: UnitJobPagePr
     return state?.isInvalidated ? state.dataUpdatedAt : null;
   });
   const outdated = job.dataUpdatedAt === outdatedAt;
+  // The open posting whose date was refused because the job had closed: the card stays to say so.
+  const [dateRefused, setDateRefused] = useState(false);
   // One per action: the unknown outcome of one says nothing about another that was never sent.
   const [writes] = useState(() => new Map<string, ReturnType<typeof onlineWrites>>());
   const mutation = useMutation({
@@ -109,6 +112,8 @@ function UnitJobPage({ unit, jobId, onUnsavedChange, unitSwitch }: UnitJobPagePr
 
   const canManage = hasUnitPermission(me, unit.id, "jobs.manage");
   const editable = job.data.status === "draft" && canManage;
+  // The one content member an open job still changes.
+  const extendable = job.data.status === "open" && canManage;
   const actions: WorkflowActions = {
     busy: mutation.isPending,
     error: mutation.error,
@@ -143,7 +148,7 @@ function UnitJobPage({ unit, jobId, onUnsavedChange, unitSwitch }: UnitJobPagePr
             : job.data.status === "pending_approval" && hasUnitPermission(me, unit.id, "jobs.approve")
               ? t("jobs.workflow.reviewDescription")
               : canManage
-                ? t("jobs.editor.readOnlyNotDraft")
+                ? t(extendable ? "jobs.editor.readOnlyOpen" : "jobs.editor.readOnlyNotDraft")
                 : t("jobs.editor.readOnlyNoPermission")
         }
       />
@@ -177,7 +182,21 @@ function UnitJobPage({ unit, jobId, onUnsavedChange, unitSwitch }: UnitJobPagePr
       ) : (
         <div className="flex flex-col gap-6">
           {workflow()}
-          <JobDetails job={job.data} {...(canManage ? { openingActions: actions } : {})} />
+          {extendable || dateRefused ? (
+            <JobValidThrough
+              businessUnitId={unit.id}
+              job={job.data}
+              open={extendable}
+              onRefused={() => setDateRefused(true)}
+              onUnsavedChange={onUnsavedChange}
+              unitSwitch={unitSwitch}
+            />
+          ) : null}
+          <JobDetails
+            job={job.data}
+            showValidThrough={!extendable}
+            {...(canManage ? { openingActions: actions } : {})}
+          />
         </div>
       )}
     </div>
