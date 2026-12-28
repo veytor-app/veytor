@@ -972,6 +972,7 @@ impl AppState {
         Some(ats_core::scheduling::booking::messages::Settings {
             sender: self.email.clone()?,
             public_origin: self.auth.public_origin.clone()?,
+            link_key: self.scheduling_link_key.clone(),
             clock: self.clock.clone(),
             lock_timeout: self.lock_timeout,
         })

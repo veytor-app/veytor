@@ -15,15 +15,18 @@ use sqlx::{PgPool, Row as _};
 use uuid::Uuid;
 
 use super::delivery::fill;
+use super::link::SchedulingLinkKey;
 use super::{
     CalendarSync, CalendarSyncOperation, CalendarSyncReason, ConfirmationDelivery,
-    ScheduledEventCancelReason, ScheduledEventStatus, notices,
+    InvitationDelivery, ScheduledEventCancelReason, ScheduledEventStatus, notices,
 };
 use crate::ai::Clock;
 use crate::country_packs::{CountryCode, NoticeLocale};
 use crate::db::DbError;
 use crate::email::{EmailError, EmailSender, IdempotencyKey, Mailbox, OutboundEmail};
-use crate::ids::{BusinessUnitId, CandidateId, JobId, OrganizationId, ScheduledEventId, UserId};
+use crate::ids::{
+    BusinessUnitId, CandidateId, JobId, OrganizationId, ScheduledEventId, SchedulingLinkId, UserId,
+};
 use crate::jobs::JobLanguage;
 use crate::offers::letter::format_date;
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
@@ -50,7 +53,8 @@ SELECT e.job_id, e.interviewer_user_id, e.status, e.cancel_reason, e.calendar_sy
     CASE WHEN l.created_by ->> 'kind' = 'user'
         THEN (l.created_by ->> 'id')::uuid END AS creator,
     CASE WHEN l.status = 'open'
-        THEN (extract(epoch FROM l.expires_at) * 1000000)::bigint END AS link_open_until
+        THEN (extract(epoch FROM l.expires_at) * 1000000)::bigint END AS link_open_until,
+    l.id AS link_id, l.invitation_delivery, l.sent_to_digest
 FROM scheduled_events e
 JOIN scheduling_links l ON l.organization_id = e.organization_id AND l.id = e.link_id
 WHERE /*tenant*/e.organization_id = $1 AND e.id = $2
@@ -75,6 +79,8 @@ pub struct Settings {
     pub sender: Arc<dyn EmailSender>,
     /// The origin of the message IDs.
     pub public_origin: String,
+    /// Tells whether a link was sent to the candidate's current address.
+    pub link_key: SchedulingLinkKey,
     pub clock: Arc<dyn Clock>,
     pub lock_timeout: Duration,
 }
@@ -113,6 +119,9 @@ struct Event {
     creator: Option<UserId>,
     /// The end of the link while it is `open`; it may have passed.
     link_open_until: Option<Timestamp>,
+    link: SchedulingLinkId,
+    invitation: InvitationDelivery,
+    sent_to_digest: Option<Vec<u8>>,
     /// `None` for an erased candidate and for one without an email.
     email: Option<String>,
     locale: NoticeLocale,
@@ -166,6 +175,7 @@ async fn lock(tx: &mut TenantTx, id: ScheduledEventId) -> Result<Option<Event>, 
         }
         _ => None,
     };
+    let invitation: String = row.try_get("invitation_delivery")?;
     let creator: Option<Uuid> = row.try_get("creator")?;
     let link_open_until: Option<i64> = row.try_get("link_open_until")?;
     Ok(Some(Event {
@@ -193,11 +203,30 @@ async fn lock(tx: &mut TenantTx, id: ScheduledEventId) -> Result<Option<Event>, 
         application: row.try_get("application_id")?,
         creator: creator.map(UserId::from_uuid),
         link_open_until: link_open_until.map(from_micros),
+        link: SchedulingLinkId::from_uuid(row.try_get("link_id")?),
+        invitation: InvitationDelivery::parse(&invitation)
+            .ok_or_else(|| unreadable("invitation delivery"))?,
+        sent_to_digest: row.try_get("sent_to_digest")?,
         email: (!candidate.is_anonymized())
             .then(|| candidate.email.clone())
             .flatten(),
         locale: candidate.locale,
     }))
+}
+
+/// Whether the candidate has the link's current version: staff shared it, or its last
+/// invitation reached the address they have now. A resend ends the older version before it
+/// delivers the next one.
+fn holds_working_link(event: &Event, key: &SchedulingLinkKey) -> bool {
+    match event.invitation {
+        InvitationDelivery::Shared => true,
+        InvitationDelivery::Sent => key.sent_to_email(
+            event.link,
+            event.email.as_deref(),
+            event.sent_to_digest.as_deref(),
+        ),
+        _ => false,
+    }
 }
 
 async fn end(
@@ -382,10 +411,13 @@ async fn change(
         return Ok(Outcome::Done);
     }
     let key = format!("scheduling-change.{}", input.event_id);
-    // A staff cancel may leave the link open: the email says so. Read under the event's lock;
-    // the link itself is not in the email, because only its hash is stored.
+    // A staff cancel may leave the link open: the email says so to a candidate who holds it.
+    // Read under the candidate's lock, which every write of a link takes; the link itself is not
+    // in the email, because it is never stored.
     let open_until = event.link_open_until.filter(|until| {
-        input.message == SchedulingMessage::CancelledByTeam && *until > settings.clock.now()
+        input.message == SchedulingMessage::CancelledByTeam
+            && *until > settings.clock.now()
+            && holds_working_link(&event, &settings.link_key)
     });
     let message = compose(&mut tx, &event, input.message, &key, open_until).await?;
     tx.commit().await?;

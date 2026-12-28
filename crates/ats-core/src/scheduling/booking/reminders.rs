@@ -12,7 +12,6 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use sqlx::{PgPool, Row as _};
-use subtle::ConstantTimeEq as _;
 use uuid::Uuid;
 
 use super::book::BookingSeam;
@@ -281,13 +280,11 @@ impl State {
 
     /// Whether the booking link was last sent to the candidate's current address (spec §7.8).
     fn link_is_bound(&self, key: &SchedulingLinkKey) -> bool {
-        let (Some(email), Some(sent)) = (self.email.as_deref(), self.sent_to_digest.as_deref())
-        else {
-            return false;
-        };
-        key.recipient_digest(self.link, "email", &email.to_lowercase())
-            .ct_eq(sent)
-            .into()
+        key.sent_to_email(
+            self.link,
+            self.email.as_deref(),
+            self.sent_to_digest.as_deref(),
+        )
     }
 
     /// What the composed message depends on and may change before the send.
