@@ -61,7 +61,7 @@ test("unit profile and posting date are saved, read again, and cleared", async (
       await page.reload();
       await openDialog();
       await expect(page.getByTestId("field-industry")).toHaveText(
-        app.t("settings.businessUnits.industries.logistics_supply_chain"),
+        app.t("settings.businessUnits.verticals.logistics_supply_chain"),
       );
       await expect(page.getByTestId("field-company-summary")).toHaveValue(PROFILE.summary);
       await expect(page.getByTestId("field-website")).toHaveValue(PROFILE.website);

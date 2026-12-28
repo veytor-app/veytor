@@ -24,7 +24,6 @@ import {
   countriesQueryOptions,
   createBusinessUnit,
   DISTANCE_UNITS,
-  INDUSTRY_VERTICALS,
   MAX_WEBSITE_URL_CHARS,
   serverFieldErrors,
   type UpdateBusinessUnit,
@@ -32,6 +31,7 @@ import {
 } from "@/lib/business-units";
 import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
 import { isTranslationKey } from "@/lib/i18n";
+import { INDUSTRY_VERTICALS } from "@/lib/industry-verticals";
 import { isNotSent, onlineWrites } from "@/lib/not-sent";
 import { SESSION_QUERY_KEY } from "@/lib/session";
 
@@ -381,7 +381,7 @@ function BusinessUnitForm({ unit, onDone }: { unit: BusinessUnit | null; onDone:
                     </SelectItem>
                     {INDUSTRY_VERTICALS.map((vertical) => (
                       <SelectItem key={vertical} value={vertical} data-testid={`industry-option-${vertical}`}>
-                        {t(`settings.businessUnits.industries.${vertical}`)}
+                        {t(`settings.businessUnits.verticals.${vertical}`)}
                       </SelectItem>
                     ))}
                   </SelectContent>

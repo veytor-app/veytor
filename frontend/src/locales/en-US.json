@@ -2498,7 +2498,7 @@
         "confirm": "Unarchive",
         "cancel": "Cancel"
       },
-      "industries": {
+      "verticals": {
         "tech_startup": "Technology and startups",
         "logistics_supply_chain": "Logistics and supply chain",
         "healthcare": "Healthcare",
@@ -2507,7 +2507,7 @@
         "hr_consulting": "HR and consulting",
         "energy_utilities": "Energy and utilities",
         "education": "Education",
-        "manufacturing_industry": "Manufacturing",
+        "manufacturing_industry": "Manufacturing and industry",
         "real_estate_construction": "Real estate and construction",
         "hospitality_travel": "Hospitality and travel",
         "corporate_services": "Corporate services",

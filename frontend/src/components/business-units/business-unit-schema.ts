@@ -4,10 +4,10 @@ import { z } from "zod";
 import {
   type BusinessUnit,
   DISTANCE_UNITS,
-  INDUSTRY_VERTICALS,
   MAX_COMPANY_SUMMARY_CHARS,
   MAX_WEBSITE_URL_CHARS,
 } from "@/lib/business-units";
+import { INDUSTRY_VERTICALS } from "@/lib/industry-verticals";
 
 /**
  * The business unit form (spec §5.2, §7.6). The browser checks what it can without the Country

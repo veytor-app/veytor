@@ -22,22 +22,6 @@ export type IndustryVertical = components["schemas"]["IndustryVertical"];
 
 export const DISTANCE_UNITS: readonly DistanceUnit[] = ["km", "mi"];
 
-export const INDUSTRY_VERTICALS = [
-  "tech_startup",
-  "logistics_supply_chain",
-  "healthcare",
-  "retail_supermarkets",
-  "banking_fintech",
-  "hr_consulting",
-  "energy_utilities",
-  "education",
-  "manufacturing_industry",
-  "real_estate_construction",
-  "hospitality_travel",
-  "corporate_services",
-  "other",
-] as const satisfies readonly IndustryVertical[];
-
 /** The API's limits of a unit's public profile (career builder spec §5.1). */
 export const MAX_COMPANY_SUMMARY_CHARS = 1000;
 export const MAX_WEBSITE_URL_CHARS = 512;
