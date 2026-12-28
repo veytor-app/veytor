@@ -427,6 +427,9 @@
       "allCountries": "All countries",
       "allDepartments": "All departments",
       "noRoles": "No open roles match.",
+      "search": "Search roles",
+      "workplaceType": "Workplace",
+      "allWorkplaceTypes": "All workplaces",
       "sites": "Career sites",
       "fields": {
         "title": "Title",
