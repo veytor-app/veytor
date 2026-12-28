@@ -217,6 +217,7 @@ describe("email-link confirmation", () => {
     offers_status: "complete",
     screenings: [],
     application_submissions: [{ reference: "A1B2C3" }],
+    interviews: [{ job_title: "Engineer", events: [] }],
     resume_parses: [{ status: "awaiting_consent" }],
     inbound_email_receipts: [],
     application_fit_evaluations: [{ score_100: 70 }],

@@ -406,6 +406,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     crate::offer_contract::add_to(&mut document);
     crate::resume_matching_contract::add_to(&mut document);
     crate::talent_pool_contract::add_to(&mut document);
+    crate::scheduling_contract::add_to(&mut document);
     for item in document.paths.paths.values_mut() {
         for operation in [
             &mut item.get,

@@ -16,7 +16,7 @@
  */
 
 const RECORD_COOKIE = "veytor_portal_org";
-/** The name of the record in 1.0.0: read while there is no new one, and cleared with it. */
+/** The name of the record in 1.0.0: read while there is no new one, and cleared on a write. */
 const OLD_RECORD_COOKIE = "talvoro_portal_org";
 
 /** The organization a portal session was opened for. */
@@ -117,6 +117,8 @@ function readCookieRecord(): PortalSessionRecord | null {
 export function recordPortalSession(record: PortalSessionRecord): void {
   memoryRecord = record;
   writeCookie(JSON.stringify(record));
+  // A return to 1.0.0 must not find the record of an earlier session.
+  writeCookie(null, OLD_RECORD_COOKIE);
   const stored = readCookieRecord();
   // A refused or shadowed write reads back as another value: this tab keeps its own record.
   useMemory =

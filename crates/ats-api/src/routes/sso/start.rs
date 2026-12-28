@@ -12,7 +12,7 @@ use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::{FLOW_COOKIE, callback_uri, provider};
+use super::{CLEARED_OLD_FLOW_COOKIE, FLOW_COOKIE, callback_uri, provider};
 use crate::app::AppState;
 use crate::auth::ClientIp;
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
@@ -44,7 +44,7 @@ pub struct SsoAuthorization {
     request_body = StartSso,
     responses(
         (status = 200, description = "The browser must visit the authorization URL.", body = SsoAuthorization,
-            headers(("Set-Cookie" = String, description = "The short-lived OIDC flow cookie."))),
+            headers(("Set-Cookie" = String, description = "The short-lived OIDC flow cookie. Also clears `__Host-talvoro_sso` of 1.0.0."))),
         (status = 400, description = "SSO Not Available for this organization and email domain.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "CSRF Rejected or Enterprise Feature.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "The sign-in input is invalid.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -179,9 +179,13 @@ pub async fn start_sign_in(
             cookie.expose(),
             FLOW_LIFETIME.as_secs()
         );
-        response.headers_mut().insert(
+        response.headers_mut().append(
             SET_COOKIE,
             HeaderValue::from_str(&cookie).expect("the flow cookie is base64url and fixed ASCII"),
+        );
+        response.headers_mut().append(
+            SET_COOKIE,
+            HeaderValue::from_static(CLEARED_OLD_FLOW_COOKIE),
         );
         response
             .headers_mut()

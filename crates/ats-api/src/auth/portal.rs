@@ -30,14 +30,17 @@ pub const PORTAL_COOKIE: &str = "__Host-veytor_portal";
 /// The name of the portal cookie in 1.0.0, read until 2.0 and cleared with the new one.
 pub const OLD_PORTAL_COOKIE: &str = "__Host-talvoro_portal";
 
-/// The `Set-Cookie` value that stores `token`: `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`,
+/// The `Set-Cookie` values that store `token` and clear the 1.0.0 name (ADR 0019), to be
+/// appended, never inserted. The cookie is: `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`,
 /// no `Domain`.
-pub fn portal_cookie(token: &SessionToken) -> HeaderValue {
-    HeaderValue::from_str(&format!(
+pub fn portal_cookie(token: &SessionToken) -> [HeaderValue; 2] {
+    let [_, cleared_old] = cleared_portal_cookies();
+    let set = HeaderValue::from_str(&format!(
         "{PORTAL_COOKIE}={}; HttpOnly; Secure; SameSite=Lax; Path=/",
         token.cookie_value()
     ))
-    .expect("a base64url token is a valid header value")
+    .expect("a base64url token is a valid header value");
+    [set, cleared_old]
 }
 
 /// The `Set-Cookie` values that clear the portal cookie, under its new and its old name.
@@ -56,13 +59,16 @@ pub fn cleared_portal_cookies() -> [HeaderValue; 2] {
 const CONFIRMATION_COOKIE: &str = "__Host-veytor_confirmation";
 const OLD_CONFIRMATION_COOKIE: &str = "__Host-talvoro_confirmation";
 
-/// The `Set-Cookie` value that gives the browser a confirmation session.
-pub fn confirmation_cookie(token: &SessionToken) -> HeaderValue {
-    HeaderValue::from_str(&format!(
+/// The `Set-Cookie` values that give the browser a confirmation session and clear the 1.0.0 name,
+/// to be appended.
+pub fn confirmation_cookie(token: &SessionToken) -> [HeaderValue; 2] {
+    let [_, cleared_old] = cleared_confirmation_cookies();
+    let set = HeaderValue::from_str(&format!(
         "{CONFIRMATION_COOKIE}={}; HttpOnly; Secure; SameSite=Lax; Path=/",
         token.cookie_value()
     ))
-    .expect("a base64url token is a valid header value")
+    .expect("a base64url token is a valid header value");
+    [set, cleared_old]
 }
 
 /// The `Set-Cookie` values that clear the confirmation cookie, under its new and its old name.
@@ -292,7 +298,7 @@ mod tests {
     fn the_portal_cookie_is_separate_from_the_staff_cookie() {
         let token = SessionToken::generate();
         assert_eq!(
-            portal_cookie(&token).to_str().unwrap(),
+            portal_cookie(&token)[0].to_str().unwrap(),
             format!(
                 "__Host-veytor_portal={}; HttpOnly; Secure; SameSite=Lax; Path=/",
                 token.cookie_value()

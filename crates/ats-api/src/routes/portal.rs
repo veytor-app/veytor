@@ -756,7 +756,7 @@ impl LinkRecord {
             status = 200,
             description = "Signed in to the portal.",
             body = PortalMe,
-            headers(("Set-Cookie" = String, description = "The `__Host-veytor_portal` session cookie.")),
+            headers(("Set-Cookie" = String, description = "The `__Host-veytor_portal` session cookie. Also clears `__Host-talvoro_portal` of 1.0.0.")),
         ),
         (status = 400, description = "Invalid Token: the link is unknown, expired, or used.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, description = "Unauthenticated: the request carries an `Authorization` header, which no portal request may.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -818,7 +818,9 @@ pub async fn create_portal_session(
     )
         .into_response();
     let response_headers = response.headers_mut();
-    response_headers.insert(SET_COOKIE, portal_cookie(&redeemed.token));
+    for cookie in portal_cookie(&redeemed.token) {
+        response_headers.append(SET_COOKIE, cookie);
+    }
     response_headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(response)
 }
