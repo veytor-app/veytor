@@ -67,7 +67,8 @@ test("import a spreadsheet, find its people on the board and import it again", a
       await page.getByTestId("import-job-select-0").click();
       await page.getByRole("option", { name: job.title }).click();
       await page.getByTestId(`import-stage-select-${job.id}-0`).click();
-      await page.getByRole("option", { name: stage.name, exact: true }).click();
+      const stageLabel = stage.name ?? app.t(`pipeline.stages.${stage.default_key}`);
+      await page.getByRole("option", { name: stageLabel, exact: true }).click();
       await page.getByTestId("import-preview-submit").click();
       await expect(page.getByTestId("import-preview")).toBeVisible(WORKER);
     };

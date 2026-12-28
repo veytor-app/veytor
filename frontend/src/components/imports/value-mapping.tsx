@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { useTranslation } from "react-i18next";
 
+import { stageName } from "@/components/pipeline/labels";
 import { USER_CONTENT } from "@/components/privacy/portal-format";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -207,7 +208,7 @@ function StageValues({
                     <SelectItem value={UNSET}>{t("imports.values.unset")}</SelectItem>
                     {active.map((stage) => (
                       <SelectItem key={stage.id} value={stage.id}>
-                        <span {...USER_CONTENT}>{stage.name}</span>
+                        <span {...USER_CONTENT}>{stageName(t, stage)}</span>
                       </SelectItem>
                     ))}
                   </SelectContent>
