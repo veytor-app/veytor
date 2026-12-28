@@ -196,7 +196,12 @@ pub async fn update(
     let (stored, fields) = (change.stored, change.fields);
     let dates = match change.activity {
         Activity::Now => Some(dates(change.controller, fields, writer.at)?),
-        Activity::At(at) => Some(dates(change.controller, fields, at)?),
+        // An earlier date never takes the last activity, or the retention, back.
+        Activity::At(at) => Some(dates(
+            change.controller,
+            fields,
+            at.max(change.current.last_activity_at),
+        )?),
         Activity::Keep => None,
     };
     // The candidate is locked; the number locks of the old and the new phone come last, in

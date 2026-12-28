@@ -656,3 +656,15 @@ fn a_record_names_the_line_it_starts_on() {
     .unwrap();
     assert_eq!(records.iter().map(|r| r.line).collect::<Vec<_>>(), [1, 2]);
 }
+
+#[test]
+fn a_blank_json_member_name_gets_a_numbered_label_and_keeps_its_path() {
+    let (columns, _) = load_json(br#"[{"a":"1","":"2","   ":"3","column_2":"4"}]"#).unwrap();
+
+    assert_eq!(
+        labels(&columns),
+        ["a", "column_2", "column_3", "column_2 (2)"]
+    );
+    let paths: Vec<_> = columns.iter().map(|column| column.path.clone()).collect();
+    assert_eq!(paths, [["a"], [""], ["   "], ["column_2"]]);
+}

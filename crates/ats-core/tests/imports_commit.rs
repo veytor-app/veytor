@@ -9,6 +9,8 @@ use std::time::Duration;
 use ats_core::ai::ManualClock;
 use ats_core::auth::OrgRole;
 use ats_core::db;
+use ats_core::identity::channel::RecordingCodeChannel;
+use ats_core::identity::notice::NoticeLane;
 use ats_core::ids::{
     BusinessUnitId, CandidateId, ImportBatchId, JobId, OrganizationId, PipelineStageId, UserId,
 };
@@ -22,7 +24,9 @@ use ats_core::imports::{
     CheckedRow, RowInput, Target, load_unit_rules, plan, summarize, validate_row,
 };
 use ats_core::jobs::{self, JobStatus};
+use ats_core::privacy::audit::Actor;
 use ats_core::privacy::erasure::{Erasure, Requester};
+use ats_core::privacy::notice::{self, AuditContext, PhoneChannel};
 use ats_core::privacy::registry::CandidateRef;
 use ats_core::repo::imports::{self as store, RowFilter};
 use ats_core::tenancy::TenantTx;
@@ -187,10 +191,11 @@ impl World {
         )
         .await
         .unwrap();
-        let unit_rules = load_unit_rules(&mut tx, self.unit, &mapping, false)
-            .await
-            .unwrap()
-            .unwrap();
+        let unit_rules =
+            load_unit_rules(&mut tx, self.unit, &mapping, self.settings.phone.is_some())
+                .await
+                .unwrap()
+                .unwrap();
         let keys = testing::digest_keys();
         let digest = |kind: &str, value: &str| keys.tax_id_digest(self.org, kind, value);
         let rules = unit_rules.plan_rules(&mapping, self.now, &digest);
@@ -540,6 +545,65 @@ async fn each_row_writes_what_the_preview_showed() {
             .await,
         2
     );
+}
+
+#[tokio::test]
+async fn only_a_row_that_created_a_candidate_or_added_a_phone_gives_the_notice_a_turn() {
+    let mut world = World::new().await;
+    let channel = Arc::new(RecordingCodeChannel::new());
+    world.settings.phone = Some(NoticeLane {
+        channel: channel.clone(),
+        clock: world.settings.clock.clone(),
+        origin: "https://jobs.example.test".to_owned(),
+    });
+    // A phone notice still open for Ada, who has an email: any turn would end it.
+    testing::system_execute(
+        &world.pool,
+        &format!(
+            "UPDATE candidates SET phone = '+4915100000001', phone_digest = sha256('ada'::bytea)
+             WHERE id = '{}'",
+            world.ada.as_uuid()
+        ),
+    )
+    .await;
+    let mut tx = testing::tenant_tx(&world.pool, world.org).await;
+    let context = AuditContext {
+        actor: Actor::User(world.owner),
+        trace_id: None,
+    };
+    notice::on_created(
+        &mut tx,
+        &testing::digest_keys(),
+        world.unit,
+        world.ada,
+        None,
+        PhoneChannel::Configured,
+        Some("https://jobs.example.test"),
+        &context,
+        world.now,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let id = world
+        .committing(
+            1,
+            &[
+                line("Ada Example", "ada@example.test"),
+                ["Pia Phone", "", "+4915112345678", "", "", ""],
+            ],
+        )
+        .await;
+    world.run(id).await;
+
+    assert_eq!(world.outcomes(id).await, ["skipped", "created"]);
+    let of_ada = format!(
+        "SELECT outcome FROM privacy_notices WHERE candidate_id = '{}'",
+        world.ada.as_uuid()
+    );
+    assert_eq!(world.text(&of_ada).await, "pending", "the skipped row");
+    assert_eq!(channel.sent().len(), 1, "the created row");
 }
 
 #[tokio::test]

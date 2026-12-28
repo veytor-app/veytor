@@ -30,9 +30,10 @@ use axum::Extension;
 use axum::Json;
 use axum::extract::multipart::{MultipartError, MultipartRejection};
 use axum::extract::rejection::QueryRejection;
-use axum::extract::{FromRequest, Multipart, Path, Query, Request, State};
+use axum::extract::{FromRequest, MatchedPath, Multipart, Path, Query, Request, State};
 use axum::http::header::{ACCEPT_LANGUAGE, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -74,11 +75,22 @@ pub(crate) const UPLOAD_PLACES: Limits = Limits {
 const DEFAULT_LIMIT: u32 = 20;
 const MAX_LIMIT: u32 = 100;
 
-/// Every response of the importer, refusals too, is private.
-pub(crate) async fn private_no_store(mut response: Response) -> Response {
-    response
-        .headers_mut()
-        .insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+/// Every response of the importer, refusals too, is private. It wraps the CSRF check, so it
+/// goes around the whole router and picks the import routes by their matched path.
+pub(crate) async fn private_no_store(request: Request, next: Next) -> Response {
+    let imports = request
+        .extensions()
+        .get::<MatchedPath>()
+        .is_some_and(|path| {
+            path.as_str()
+                .starts_with("/v1/business-units/{business_unit_id}/imports")
+        });
+    let mut response = next.run(request).await;
+    if imports {
+        response
+            .headers_mut()
+            .insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+    }
     response
 }
 
@@ -994,6 +1006,10 @@ fn visible(masker: &PersonMasker<'_>, reads: bool, mut errors: Vec<RowError>) ->
 fn item(masker: &PersonMasker<'_>, reads: bool, row: Row) -> Result<ImportRow, ApiError> {
     let changed_since_preview = row.changed_since_preview();
     let committed = row.committed_action.is_some();
+    let sees_matched_keys = row
+        .matched_on
+        .iter()
+        .all(|&key| masker.reveals(pii_field(key_kind(key))));
     let (errors, warnings) = if committed {
         (row.committed_errors, row.committed_warnings)
     } else {
@@ -1021,7 +1037,7 @@ fn item(masker: &PersonMasker<'_>, reads: bool, row: Row) -> Result<ImportRow, A
         candidate_id: row
             .candidate_id
             .or(row.target_candidate_id)
-            .filter(|_| reads)
+            .filter(|_| reads && sees_matched_keys)
             .map(|id| id.as_uuid()),
         application_id: row.application_id.map(|id| id.as_uuid()),
         job_id: row.job_id.map(|id| id.as_uuid()),
@@ -1198,6 +1214,8 @@ pub async fn download_import_errors(
 
 #[cfg(test)]
 mod tests {
+    use ats_core::extensions::pii::{FieldView, PiiField, PiiMasker, Viewer};
+    use ats_core::ids::{BusinessUnitId, CandidateId, ImportRowId};
     use axum::body::Body;
 
     use super::*;
@@ -1217,5 +1235,61 @@ mod tests {
 
         assert!(matches!(refused, Err(ApiError::ServiceUnavailable(_))));
         assert_eq!(started.elapsed(), UPLOAD_READ_LIMIT);
+    }
+
+    /// A viewer who sees no phone number.
+    #[derive(Debug)]
+    struct NoPhone;
+
+    impl PiiMasker for NoPhone {
+        fn mask(
+            &self,
+            _viewer: Viewer<'_>,
+            _business_unit: BusinessUnitId,
+            field: PiiField,
+            value: &str,
+        ) -> FieldView {
+            if field == PiiField::Phone {
+                FieldView::Masked
+            } else {
+                FieldView::Visible(value.to_owned())
+            }
+        }
+    }
+
+    #[test]
+    fn a_row_names_its_candidate_only_when_every_matched_key_is_seen() {
+        let unit = BusinessUnitId::new();
+        let roles = Default::default();
+        let masker = PersonMasker {
+            masker: &NoPhone,
+            viewer: Viewer::new(&roles),
+            business_unit: unit,
+        };
+        let named = |matched_on: Vec<KeyName>| {
+            let row = Row {
+                id: ImportRowId::new(),
+                line: 2,
+                values: None,
+                preview_action: RowAction::Merge,
+                preview_errors: Vec::new(),
+                preview_warnings: Vec::new(),
+                matched_on,
+                skip_reason: None,
+                target_candidate_id: Some(CandidateId::new()),
+                target_line: None,
+                committed_action: None,
+                committed_errors: Vec::new(),
+                committed_warnings: Vec::new(),
+                candidate_id: None,
+                application_id: None,
+                job_id: None,
+            };
+            item(&masker, true, row).unwrap().candidate_id.is_some()
+        };
+
+        assert!(named(vec![KeyName::Email]));
+        assert!(!named(vec![KeyName::Phone]));
+        assert!(!named(vec![KeyName::Email, KeyName::Phone]));
     }
 }

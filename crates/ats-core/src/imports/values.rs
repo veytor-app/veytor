@@ -47,6 +47,10 @@ pub fn column_values(
 ) -> Result<ColumnValues, ReadError> {
     let mut seen: HashMap<(Option<String>, String), (u64, u64)> = HashMap::new();
     reader::read(bytes, dialect, |record| {
+        // The cells are shifted, so a value could be one of another column.
+        if record.cell_count_mismatch {
+            return;
+        }
         let Some(value) = text(&record, column) else {
             return;
         };
@@ -98,6 +102,14 @@ mod tests {
             .collect();
         assert_eq!(shown, [("Ops", 2, 3), ("Dev", 1, 2)]);
         assert!(!found.truncated);
+    }
+
+    #[test]
+    fn a_row_with_a_wrong_cell_count_adds_no_value() {
+        // The rows are one cell short and one cell long, so their cells are shifted.
+        let found = values("name,job\nAda,Dev\nOps\nBo,QA,extra\n", 0, None);
+        let shown: Vec<_> = found.items.iter().map(|item| item.value.as_str()).collect();
+        assert_eq!(shown, ["Ada"]);
     }
 
     #[test]

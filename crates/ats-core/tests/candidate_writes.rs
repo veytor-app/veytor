@@ -384,6 +384,23 @@ async fn at_sets_the_activity_and_the_retention_but_not_the_time_of_the_write() 
 }
 
 #[tokio::test]
+async fn a_change_dated_before_the_last_activity_takes_neither_date_back() {
+    let world = World::new().await;
+    let created = world
+        .create("back@example.com", Activity::Now, before())
+        .await
+        .candidate;
+
+    world
+        .add_phone(created.id, Activity::At(long_ago()), later())
+        .await;
+
+    let kept = world.candidate(created.id).await;
+    assert_eq!(kept.last_activity_at, before());
+    assert_eq!(kept.retention_until, retention_after(before()));
+}
+
+#[tokio::test]
 async fn keep_leaves_both_dates_through_a_new_key_an_application_and_a_move() {
     let world = World::new().await;
     let created = world

@@ -1072,10 +1072,14 @@ pub fn routes() -> Router<AppState> {
 
 /// The complete API: [`routes`] with the CSRF check, state, and [`with_layers`].
 pub fn router(state: AppState, layers: LayerConfig) -> Router {
-    let routes = routes().route_layer(middleware::from_fn_with_state(
-        state.clone(),
-        crate::auth::csrf::require_origin,
-    ));
+    let routes = routes()
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::auth::csrf::require_origin,
+        ))
+        .route_layer(middleware::from_fn(
+            crate::routes::imports::private_no_store,
+        ));
     with_layers(routes.with_state(state), layers)
 }
 

@@ -114,6 +114,10 @@ fn inspect_file(
     let mut samples: Vec<Vec<String>> = Vec::new();
     let columns = reader::read(bytes, dialect, |record| {
         rows += 1;
+        // The cells are shifted, so a sample could be a value of another column.
+        if record.cell_count_mismatch {
+            return;
+        }
         if samples.len() < record.cells.len() {
             samples.resize_with(record.cells.len(), Vec::new);
         }
@@ -426,4 +430,22 @@ pub async fn end_if_due(
     let ended = finish(&mut tx, &batch, to, failure, now).await?;
     tx.commit().await?;
     Ok(ended)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_with_a_wrong_cell_count_is_counted_but_shows_no_sample() {
+        // The rows are one cell short and one cell long, so their cells are shifted.
+        let file = b"name,job\nAda,Dev\nOps\nBo,QA,extra\n";
+        let country = CountryCode::parse("DE").unwrap();
+
+        let found = inspect_file(file, Overrides::default(), country).unwrap();
+
+        assert_eq!(found.rows, 3);
+        let samples: Vec<_> = found.columns.iter().map(|c| c.samples.clone()).collect();
+        assert_eq!(samples, [["Ada"], ["Dev"]]);
+    }
 }

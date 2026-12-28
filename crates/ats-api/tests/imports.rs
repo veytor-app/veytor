@@ -677,6 +677,36 @@ async fn a_row_with_a_wrong_cell_count_stores_no_values() {
 }
 
 #[tokio::test]
+async fn a_cross_site_refusal_of_an_import_route_is_private_too() {
+    let world = World::new().await;
+    let id = world.uploaded(b"name\nAda\n").await;
+    for (method, path) in [
+        ("POST", String::new()),
+        ("PUT", format!("/{id}/mapping")),
+        ("POST", format!("/{id}/commit")),
+        ("POST", format!("/{id}/cancel")),
+    ] {
+        let uri = format!("{}{path}", world.base);
+        let mut request = common::session_request(method, &uri, Some(&world.owner), None);
+        request.headers_mut().remove("origin");
+        let response = send(&world.router, request).await;
+        assert_eq!(response.status, 403, "{method} {uri}: {}", response.text);
+        assert!(response.text.contains("csrf-rejected"), "{}", response.text);
+        assert_eq!(
+            response.headers["cache-control"], "private, no-store",
+            "{method} {uri}"
+        );
+    }
+
+    // Other routes keep their own headers.
+    let mut request = common::session_request("POST", "/v1/api-keys", Some(&world.owner), None);
+    request.headers_mut().remove("origin");
+    let response = send(&world.router, request).await;
+    assert_eq!(response.status, 403, "{}", response.text);
+    assert!(!response.headers.contains_key("cache-control"));
+}
+
+#[tokio::test]
 async fn an_api_key_is_refused_on_every_import_write() {
     let world = World::new().await;
     let id = world.uploaded(b"name\nAda\n").await;

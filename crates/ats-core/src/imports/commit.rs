@@ -229,7 +229,8 @@ enum Attempt {
 }
 
 struct Sent {
-    candidate: Option<CandidateId>,
+    /// The candidate the row created or gave a phone, whose notice by phone gets a turn.
+    notice_by_phone: Option<CandidateId>,
     after: AfterCommit,
 }
 
@@ -572,13 +573,13 @@ async fn in_row(
         return Ok(Attempt::Gone);
     };
 
-    let (outcome, after_commit) = if row.preview_action == RowAction::Error {
+    let (outcome, after_commit, notice_by_phone) = if row.preview_action == RowAction::Error {
         let outcome = refusal(row.preview_errors.clone(), row);
         let named = outcome.candidate_ids().into_iter().collect();
         if !lock_candidates(tx, run.unit, &named, None).await? {
             return Ok(Attempt::Redo);
         }
-        (outcome, AfterCommit::default())
+        (outcome, AfterCommit::default(), None)
     } else {
         match apply(tx, settings, run, &batch, row, values, by, now).await? {
             Some(applied) => applied,
@@ -602,7 +603,6 @@ async fn in_row(
             Some(BatchFailure::PermissionRevoked),
         ));
     }
-    let candidate = outcome.candidate_id;
     if !store::record_outcome(tx, run.unit, run.id, row, &outcome).await? {
         return Ok(Attempt::Claimed);
     }
@@ -614,10 +614,13 @@ async fn in_row(
         }
     }
     Ok(Attempt::Written(Sent {
-        candidate,
+        notice_by_phone,
         after: after_commit,
     }))
 }
+
+/// What a decided row wrote, what is left to send, and who is owed a turn of the phone notice.
+type Applied = (RowOutcome, AfterCommit, Option<CandidateId>);
 
 /// Decides a row that the preview would not refuse, and writes it. `None` to decide it again.
 #[allow(clippy::too_many_arguments)]
@@ -630,7 +633,7 @@ async fn apply(
     values: &RowValues,
     by: UserId,
     now: Timestamp,
-) -> Result<Option<(RowOutcome, AfterCommit)>, Retry> {
+) -> Result<Option<Applied>, Retry> {
     let unit = run.unit;
     let expected = expected_target(tx, run, row).await?;
     let Some(before) = read(tx, settings, run, batch, row, values, expected).await? else {
@@ -691,7 +694,7 @@ async fn apply(
 
     if action == CommittedAction::Error {
         let holders = held_keys(values, &locked.existing);
-        return Ok(Some((changed(holders), AfterCommit::default())));
+        return Ok(Some((changed(holders), AfterCommit::default(), None)));
     }
     let mut outcome = RowOutcome {
         action,
@@ -703,7 +706,7 @@ async fn apply(
         keys_added: 0,
     };
     if action == CommittedAction::Skipped {
-        return Ok(Some((outcome, AfterCommit::default())));
+        return Ok(Some((outcome, AfterCommit::default(), None)));
     }
 
     let code_channel = locked.rules.code_channel;
@@ -723,6 +726,7 @@ async fn apply(
         retention_days,
     };
     let mut after_commit = AfterCommit::default();
+    let mut phone_added = false;
     let candidate = if action == CommittedAction::Created {
         let Some(fields) = new_fields(values) else {
             return Err(Retry::Db(DbError::Query(
@@ -774,6 +778,7 @@ async fn apply(
                 Err(error) => return decide_again(error),
             }
             outcome.keys_added = added;
+            phone_added = stored.phone.is_none() && fields.phone.is_some();
         }
         id
     };
@@ -805,7 +810,8 @@ async fn apply(
             Err(error) => return Err(error.into()),
         }
     }
-    Ok(Some((outcome, after_commit)))
+    let notice_by_phone = (action == CommittedAction::Created || phone_added).then_some(candidate);
+    Ok(Some((outcome, after_commit, notice_by_phone)))
 }
 
 /// A lost race for a key is decided again; anything else is the job's retry.
@@ -936,7 +942,7 @@ async fn send(pool: &PgPool, settings: &CommitSettings, run: &Run, sent: Sent) {
             }
         }
     }
-    if let (Some(lane), Some(candidate)) = (&settings.phone, sent.candidate)
+    if let (Some(lane), Some(candidate)) = (&settings.phone, sent.notice_by_phone)
         && lane.channel.is_configured(run.organization)
         && crate::identity::notice::process_candidate(pool, lane, run.organization, candidate)
             .await

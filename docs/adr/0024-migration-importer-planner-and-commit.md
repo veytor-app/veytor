@@ -17,8 +17,8 @@ The guiding rule is the spec's: an import does what a staff user would do who ty
 - **Authorization per row.** Each row transaction reads that the user is active and still holds `imports.manage`, `candidates.manage` and `applications.manage` in the unit, through the function the API uses. It takes no lock for this: a revocation takes effect from the next row on. It also reads that the unit is not archived, the same way: an import may do only what its user could do, and an archived unit answers `404` to them.
 - **One row, one guarded transaction.** The planner runs again inside it, on what the locks show. The locks follow ADR 0008 §3, outermost first:
   1. for a new candidate, the unit row `FOR SHARE` (its retention setting);
-  2. for a joined candidate, the candidate row `FOR UPDATE`, then its application for the job, if any;
-  3. the job row, then the target stage, both `FOR SHARE`, when the row names a job;
+  2. the candidate rows the row names, in ascending ID order: `FOR UPDATE` for a joined candidate, which the row writes, and `FOR KEY SHARE` for one it only names, such as the holder of a key. A row the preview refused takes only these `FOR KEY SHARE` locks and the batch;
+  3. when the row names a job and creates or joins a candidate: the job gate, shared (ADR 0005 §1), then the job row, then the first active stage and the target stage, the rows `FOR SHARE`;
   4. the number lock of the phone, when one is added;
   5. **the batch row `FOR NO KEY UPDATE`, last.**
 

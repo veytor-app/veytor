@@ -84,8 +84,12 @@ impl Table {
                 if index == MAX_COLUMNS {
                     return Err(FileError::TooManyColumns);
                 }
+                let mut name = path.join(".");
+                if name.trim().is_empty() {
+                    name = format!("column_{}", index + 1);
+                }
                 self.columns.push(Column {
-                    label: unique_label(path.join("."), &mut self.labels),
+                    label: unique_label(name, &mut self.labels),
                     path: path.to_vec(),
                 });
                 self.indexes.insert(path.to_vec(), index);
