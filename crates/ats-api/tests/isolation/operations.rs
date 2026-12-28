@@ -577,6 +577,18 @@ fn pipeline_plans(
             None,
             UnitPermission::ImportsManage,
         ),
+        ("get", "/v1/business-units/{business_unit_id}/imports/{import_id}/rows") => (
+            "GET",
+            "/imports/00000000-0000-0000-0000-000000000000/rows".to_owned(),
+            None,
+            UnitPermission::ImportsManage,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/imports/{import_id}/errors.csv") => (
+            "GET",
+            "/imports/00000000-0000-0000-0000-000000000000/errors.csv".to_owned(),
+            None,
+            UnitPermission::ImportsManage,
+        ),
         (
             "put",
             "/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document",

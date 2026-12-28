@@ -12,10 +12,16 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::model::{Batch, BatchColumn, BatchFailure, BatchStatus};
+use super::model::{Mapping, PreviewSummary, RowPlan};
 use super::reader::{self, Cell, Dialect, FileError, Overrides, ReadError};
-use super::{finish, suggest};
+use super::{
+    CheckedRow, Existing, RowInput, UnitRules, finish, load_unit_rules, plan, suggest, summarize,
+    validate_row,
+};
+use crate::candidates::identity::DigestKeys;
 use crate::country_packs::{CountryCode, CountryPackRegistry};
 use crate::db::DbError;
+use crate::identity::channel::CodeChannel;
 use crate::ids::{ImportBatchId, OrganizationId};
 use crate::repo::{business_units, imports as store};
 use crate::storage::{ObjectKey, ObjectStore, StorageError};
@@ -53,6 +59,8 @@ pub enum Retry {
     Storage(#[from] StorageError),
     #[error("reading the file did not finish")]
     Read,
+    #[error("a candidate of the preview changed; it is computed again")]
+    Changed,
 }
 
 pub async fn enqueue_inspect(tx: &mut TenantTx, job: ImportJob) -> Result<(), DbError> {
@@ -203,34 +211,212 @@ pub async fn inspect(
     Ok(())
 }
 
+/// What the dry run needs besides the database and the job.
+#[derive(Clone)]
+pub struct DryRun {
+    pub objects: Arc<dyn ObjectStore>,
+    pub keys: DigestKeys,
+    /// `None` while no channel sends codes to phones.
+    pub code_channel: Option<Arc<dyn CodeChannel>>,
+}
+
+/// The planner's input from the file, outside the database.
+struct Checked {
+    rows: Vec<CheckedRow>,
+    unit: UnitRules,
+    mapping: Mapping,
+}
+
+fn check_rows(
+    bytes: &[u8],
+    dialect: Dialect,
+    checked: &mut Checked,
+    organization: OrganizationId,
+    keys: &DigestKeys,
+    now: Timestamp,
+) -> Result<(), ReadError> {
+    let digest = |kind: &str, value: &str| keys.tax_id_digest(organization, kind, value);
+    let rules = checked.unit.plan_rules(&checked.mapping, now, &digest);
+    let rows = &mut checked.rows;
+    reader::read(bytes, dialect, |record| {
+        rows.push(validate_row(
+            RowInput {
+                line: record.line,
+                cells: &record.cells,
+                cell_count_mismatch: record.cell_count_mismatch,
+            },
+            &rules,
+        ));
+    })?;
+    Ok(())
+}
+
+fn plan_rows(
+    checked: &Checked,
+    existing: &Existing,
+    organization: OrganizationId,
+    keys: &DigestKeys,
+    now: Timestamp,
+) -> (Vec<RowPlan>, PreviewSummary) {
+    let digest = |kind: &str, value: &str| keys.tax_id_digest(organization, kind, value);
+    let rules = checked.unit.plan_rules(&checked.mapping, now, &digest);
+    let plans = plan(&checked.rows, existing, &rules);
+    let summary = summarize(&plans, existing, &rules);
+    (plans, summary)
+}
+
+/// `imports.dry_run` (§7.4): validates and plans every row from one read snapshot, then replaces
+/// the batch's rows and moves it to `previewed`. It writes nothing else and sends nothing.
+pub async fn dry_run(
+    pool: &PgPool,
+    context: DryRun,
+    job: ImportJob,
+    now: Timestamp,
+) -> Result<(), Retry> {
+    let Some((scope, batch, _)) = current(pool, job, BatchStatus::Validating).await? else {
+        return Ok(());
+    };
+    let (Some(key), Some(format), Some(mapping), Some(mapping_digest)) = (
+        batch.object_key.as_deref(),
+        batch.format,
+        batch.mapping.clone(),
+        batch.mapping_digest.clone(),
+    ) else {
+        return Ok(());
+    };
+    let key = ObjectKey::parse(key)
+        .map_err(|_| DbError::Query("an import batch holds a malformed object key".into()))?;
+    let dialect = Dialect {
+        format,
+        encoding: batch.encoding,
+        delimiter: batch.delimiter,
+    };
+    let content = context.objects.get(&key).await?;
+    let organization = scope.organization_id();
+    let unit = batch.business_unit_id;
+    let code_channel = context
+        .code_channel
+        .as_ref()
+        .is_some_and(|channel| channel.is_configured(organization));
+
+    let mut tx = TenantTx::begin_read_snapshot(pool, &scope).await?;
+    let Some(rules) = load_unit_rules(&mut tx, unit, &mapping, code_channel).await? else {
+        return Ok(());
+    };
+    let mut checked = Checked {
+        rows: Vec::new(),
+        unit: rules,
+        mapping,
+    };
+    let keys = context.keys.clone();
+    let (read, checked) = tokio::task::spawn_blocking(move || {
+        let read = check_rows(
+            &content.bytes,
+            dialect,
+            &mut checked,
+            organization,
+            &keys,
+            now,
+        );
+        (read, checked)
+    })
+    .await
+    .map_err(|_| Retry::Read)?;
+    if let Err(error) = read {
+        drop(tx);
+        let error = match error {
+            ReadError::File(error) => error,
+            ReadError::Source(_) => FileError::Unreadable,
+        };
+        let mut tx = TenantTx::begin_read_committed(pool, &scope).await?;
+        let failure = Some(BatchFailure::File(error));
+        finish(&mut tx, &batch, BatchStatus::Failed, failure, now).await?;
+        tx.commit().await?;
+        return Ok(());
+    }
+    let existing = store::load_existing(
+        &mut tx,
+        unit,
+        batch.id,
+        &batch.file_digest,
+        &mapping_digest,
+        &checked.rows,
+    )
+    .await?;
+    tx.commit().await?;
+    let keys = context.keys;
+    let (plans, summary) = tokio::task::spawn_blocking(move || {
+        plan_rows(&checked, &existing, organization, &keys, now)
+    })
+    .await
+    .map_err(|_| Retry::Read)?;
+
+    let mut tx = TenantTx::begin_read_committed(pool, &scope).await?;
+    if store::publish_preview(&mut tx, unit, batch.id, job.revision, &plans, &summary, now).await? {
+        tx.commit().await?;
+        return Ok(());
+    }
+    drop(tx);
+    // Either the batch moved, and there is nothing to do, or a candidate was erased since the
+    // plan read it.
+    match current(pool, job, BatchStatus::Validating).await? {
+        Some(_) => Err(Retry::Changed),
+        None => Ok(()),
+    }
+}
+
 /// `imports.sweep` (§7.8, ADR 0024 A1): expires the batches that are due, and fails those whose
 /// job was lost, so that a unit is never blocked. Returns how many it ended.
 pub async fn sweep(pool: &PgPool, now: Timestamp) -> Result<u64, DbError> {
-    let stale = now.checked_sub(LOST_AFTER).unwrap_or(Timestamp::MIN);
     let mut tx = SystemTx::begin_read_committed(pool).await?;
-    let due = store::due(&mut tx, now, stale).await?;
+    let due = store::due(&mut tx, now, stale_since(now)).await?;
     tx.commit().await?;
     let mut ended = 0;
     for due in due {
-        let scope = TenantScope::new(OrganizationId::from_uuid(due.organization_id));
-        let id = ImportBatchId::from_uuid(due.id);
-        let mut tx = TenantTx::begin_read_committed(pool, &scope).await?;
-        let Some(unit) = store::unit_of(&mut tx, id).await? else {
-            continue;
-        };
-        let Some(batch) = store::get(&mut tx, unit, id).await? else {
-            continue;
-        };
-        // A commit that reaches its expiry is a failed one (§7.8).
-        let (to, failure) = if batch.expires_at <= now && batch.status != BatchStatus::Committing {
-            (BatchStatus::Expired, None)
-        } else {
-            (BatchStatus::Failed, Some(BatchFailure::JobFailed))
-        };
-        if finish(&mut tx, &batch, to, failure, now).await? {
+        if end_if_due(pool, due.organization_id, due.id, now).await? {
             ended += 1;
         }
-        tx.commit().await?;
     }
+    Ok(ended)
+}
+
+/// A batch that waits for a job and has not changed since then may have lost it.
+fn stale_since(now: Timestamp) -> Timestamp {
+    now.checked_sub(LOST_AFTER).unwrap_or(Timestamp::MIN)
+}
+
+/// Ends one batch that [`sweep`] listed, if it is still due: it may have moved since, for
+/// example to a new mapping revision with a job of its own.
+pub async fn end_if_due(
+    pool: &PgPool,
+    organization_id: Uuid,
+    batch_id: Uuid,
+    now: Timestamp,
+) -> Result<bool, DbError> {
+    let scope = TenantScope::new(OrganizationId::from_uuid(organization_id));
+    let id = ImportBatchId::from_uuid(batch_id);
+    let mut tx = TenantTx::begin_read_committed(pool, &scope).await?;
+    let Some(unit) = store::unit_of(&mut tx, id).await? else {
+        return Ok(false);
+    };
+    let Some(batch) = store::get(&mut tx, unit, id).await? else {
+        return Ok(false);
+    };
+    let expired = batch.expires_at <= now;
+    let waits = matches!(
+        batch.status,
+        BatchStatus::Inspecting | BatchStatus::Validating | BatchStatus::Committing
+    );
+    if !(expired || waits && batch.updated_at <= stale_since(now)) {
+        return Ok(false);
+    }
+    // A commit that reaches its expiry is a failed one (§7.8).
+    let (to, failure) = if expired && batch.status != BatchStatus::Committing {
+        (BatchStatus::Expired, None)
+    } else {
+        (BatchStatus::Failed, Some(BatchFailure::JobFailed))
+    };
+    let ended = finish(&mut tx, &batch, to, failure, now).await?;
+    tx.commit().await?;
     Ok(ended)
 }

@@ -510,7 +510,7 @@ async fn lock_destination(
     job: JobId,
     target: PipelineStageId,
 ) -> Result<Option<Uuid>, DbError> {
-    if repo::jobs::get_for_share(tx, unit, job).await?.is_none() {
+    if repo::jobs::get_for_scoring(tx, unit, job).await?.is_none() {
         return Ok(None);
     }
     let Some(first) = repo::applications::first_active_stage(tx, unit, job).await? else {

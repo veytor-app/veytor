@@ -6,6 +6,7 @@
 
 pub mod commit;
 mod end;
+pub mod error_csv;
 pub mod intake;
 pub mod jobs;
 mod mapping;

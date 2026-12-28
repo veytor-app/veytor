@@ -17,7 +17,9 @@ use sqlx::types::Json;
 use uuid::Uuid;
 
 use crate::db::DbError;
-use crate::ids::{ApplicationId, BusinessUnitId, CandidateId, ImportBatchId, ImportRowId, UserId};
+use crate::ids::{
+    ApplicationId, BusinessUnitId, CandidateId, ImportBatchId, ImportRowId, JobId, UserId,
+};
 use crate::imports::Target;
 use crate::imports::model::{
     Batch, BatchColumn, BatchStatus, CommitSummary, CommittedAction, KeyName, Mapping,
@@ -750,6 +752,7 @@ struct RowRecord {
     committed_warnings: Json<Vec<RowWarning>>,
     candidate_id: Option<Uuid>,
     application_id: Option<Uuid>,
+    job_id: Option<Uuid>,
 }
 
 impl TryFrom<RowRecord> for Row {
@@ -783,6 +786,7 @@ impl TryFrom<RowRecord> for Row {
             committed_warnings: r.committed_warnings.0,
             candidate_id: r.candidate_id.map(CandidateId::from_uuid),
             application_id: r.application_id.map(ApplicationId::from_uuid),
+            job_id: r.job_id.map(JobId::from_uuid),
         })
     }
 }
@@ -808,7 +812,10 @@ pub async fn rows(
 ) -> Result<Vec<Row>, DbError> {
     const ROWS: &str = "SELECT id, line, \"values\", preview_action, preview_errors,
     preview_warnings, matched_on, skip_reason, target_candidate_id, target_line,
-    committed_action, committed_errors, committed_warnings, candidate_id, application_id
+    committed_action, committed_errors, committed_warnings, candidate_id, application_id,
+    (SELECT a.job_id FROM applications a
+        WHERE a.organization_id = $1 AND a.business_unit_id = $2
+            AND a.id = import_rows.application_id) AS job_id
 FROM import_rows
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND batch_id = $3 AND line > $4
     AND ($5::text IS NULL OR preview_action = $5)

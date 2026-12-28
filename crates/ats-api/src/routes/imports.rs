@@ -6,12 +6,18 @@
 use std::sync::Arc;
 
 use ats_core::auth::permissions::UnitPermission;
+use ats_core::candidates::identity::KeyKind;
+use ats_core::country_packs::NoticeLocale;
 use ats_core::fast_apply::upload::{UPLOAD_WAIT, UploadError};
 use ats_core::ids::{ImportBatchId, UserId};
+use ats_core::imports::Target;
 use ats_core::imports::commit::{self, Confirmation, Requested};
+use ats_core::imports::error_csv::ErrorCsv;
 use ats_core::imports::intake::{self, Created, MAX_FILE_BYTES, MAX_OPEN_BATCHES, NewImport};
 use ats_core::imports::jobs::{self, ImportJob};
-use ats_core::imports::model::{Batch, BatchStatus, Mapping, MappingCode};
+use ats_core::imports::model::{
+    Batch, BatchStatus, KeyName, Mapping, MappingCode, Row, RowAction, RowError,
+};
 use ats_core::imports::reader::{Dialect, Format, ReadError};
 use ats_core::imports::{self, MappingContext, MappingIssue, check_mapping, load_unit_rules};
 use ats_core::privacy::audit::TraceId;
@@ -22,8 +28,8 @@ use axum::Json;
 use axum::extract::multipart::{MultipartError, MultipartRejection};
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{FromRequest, Multipart, Path, Query, Request, State};
-use axum::http::header::CACHE_CONTROL;
-use axum::http::{HeaderValue, StatusCode};
+use axum::http::header::{ACCEPT_LANGUAGE, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -36,11 +42,13 @@ use crate::app::AppState;
 use crate::auth::BusinessUnitScope;
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::import_contract::{
-    CommitImport, ImportBatch, ImportBatchPage, ImportColumnValue, ImportColumnValues,
-    ImportUpload, PutImportMapping,
+    CommitImport, ImportBatch, ImportBatchPage, ImportColumnValue, ImportColumnValues, ImportRow,
+    ImportRowAction, ImportRowPage, ImportRowValues, ImportUpload, PutImportMapping,
 };
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
+use crate::routes::candidates::pii_field;
+use crate::routes::masking::PersonMasker;
 
 /// The body limit of an upload: the file and the multipart framing around it. The file itself is
 /// checked against [`MAX_FILE_BYTES`].
@@ -549,6 +557,21 @@ fn canonical(mapping: &Mapping, batch: &Batch, defaults: imports::Defaults) -> V
     serde_json::to_vec(&canonical).unwrap_or_default()
 }
 
+/// The keys of the value maps are values of the file, so a pointer to a wrong type stops at
+/// the map (§4).
+fn without_file_values(mut error: ApiError) -> ApiError {
+    if let ApiError::Validation(errors) = &mut error {
+        for error in errors {
+            for map in ["/mapping/values/job", "/mapping/values/stage"] {
+                if error.pointer.starts_with(&format!("{map}/")) {
+                    error.pointer.truncate(map.len());
+                }
+            }
+        }
+    }
+    error
+}
+
 /// Map the file's columns and values.
 ///
 /// Changing the format, encoding or delimiter reads the file again. Any other mapping starts the
@@ -576,8 +599,9 @@ pub async fn put_import_mapping(
     State(state): State<AppState>,
     scope: BusinessUnitScope,
     Path((_, raw)): Path<(String, String)>,
-    ApiJson(body): ApiJson<PutImportMapping>,
+    body: Result<ApiJson<PutImportMapping>, ApiError>,
 ) -> Result<impl IntoResponse, ApiError> {
+    let ApiJson(body) = body.map_err(without_file_values)?;
     importer(&scope)?;
     let id = batch_id(&raw)?;
     let unit = scope.business_unit.id;
@@ -790,4 +814,252 @@ pub async fn cancel_import(
     let batch = found(&mut tx, &scope, id).await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
     Ok(Json(answer(batch)?))
+}
+
+const DEFAULT_ROWS: u32 = 100;
+const MAX_ROWS: u32 = 200;
+/// Rows read at a time for the error CSV.
+const CSV_PAGE: u32 = 1_000;
+
+/// A batch whose preview belongs to its current mapping.
+fn previewed(batch: &Batch) -> Result<(), ApiError> {
+    if batch.preview_revision == Some(batch.mapping_revision)
+        && batch.status != BatchStatus::Validating
+    {
+        Ok(())
+    } else {
+        Err(ApiError::ImportStateConflict {
+            status: batch.status,
+        })
+    }
+}
+
+fn key_kind(key: KeyName) -> KeyKind {
+    match key {
+        KeyName::Email => KeyKind::Email,
+        KeyName::Phone => KeyKind::Phone,
+        KeyName::TaxId => KeyKind::TaxId,
+        KeyName::LinkedinUrl => KeyKind::LinkedinUrl,
+    }
+}
+
+/// The errors as this viewer may see them: a holder is named only when the viewer sees the key it
+/// holds, as `409 candidate-key-held` answers a staff write.
+fn visible(masker: &PersonMasker<'_>, reads: bool, mut errors: Vec<RowError>) -> Vec<RowError> {
+    let reveals = |key: KeyName| reads && masker.reveals(pii_field(key_kind(key)));
+    for error in &mut errors {
+        error
+            .conflicts
+            .retain(|conflict| conflict.candidate_id.is_none() || reveals(conflict.key));
+        // The holder of `candidate.phone_match_unconfirmed` holds the phone.
+        if !reveals(KeyName::Phone) {
+            error.candidate_id = None;
+        }
+    }
+    errors
+}
+
+fn item(masker: &PersonMasker<'_>, reads: bool, row: Row) -> Result<ImportRow, ApiError> {
+    let changed_since_preview = row.changed_since_preview();
+    let committed = row.committed_action.is_some();
+    let (errors, warnings) = if committed {
+        (row.committed_errors, row.committed_warnings)
+    } else {
+        (row.preview_errors, row.preview_warnings)
+    };
+    Ok(ImportRow {
+        line: row.line,
+        action: recode(row.preview_action)?,
+        skip_reason: recode(row.skip_reason)?,
+        errors: recode(visible(masker, reads, errors))?,
+        warnings: recode(warnings)?,
+        matched_on: recode(row.matched_on)?,
+        values: row.values.map(|values| ImportRowValues {
+            full_name: values.full_name,
+            email: values.email,
+            phone: values.phone,
+            linkedin_url: values.linkedin_url,
+            country_code: values.country_code,
+            locale: values.locale,
+            last_activity_on: values.last_activity_on,
+            job_id: values.job_id.map(|id| id.as_uuid()),
+            stage_id: values.stage_id.map(|id| id.as_uuid()),
+            tax_id_present: values.tax_id.is_some(),
+        }),
+        candidate_id: row
+            .candidate_id
+            .or(row.target_candidate_id)
+            .filter(|_| reads)
+            .map(|id| id.as_uuid()),
+        application_id: row.application_id.map(|id| id.as_uuid()),
+        job_id: row.job_id.map(|id| id.as_uuid()),
+        committed_action: recode(row.committed_action)?,
+        changed_since_preview,
+    })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RowsQuery {
+    action: Option<ImportRowAction>,
+    #[serde(default)]
+    has_warnings: bool,
+    #[serde(default)]
+    changed_since_preview: bool,
+    cursor: Option<String>,
+    limit: Option<u32>,
+}
+
+/// The rows of a preview, by line, with what the commit did.
+#[utoipa::path(
+    get, path = "/v1/business-units/{business_unit_id}/imports/{import_id}/rows", tag = "imports",
+    operation_id = "listImportRows",
+    params(
+        ("business_unit_id" = String, Path, description = "The business unit."),
+        ("import_id" = String, Path, description = "The import."),
+        ("action" = Option<ImportRowAction>, Query, description = "The preview action."),
+        ("has_warnings" = Option<bool>, Query, description = "Only rows with a warning."),
+        ("changed_since_preview" = Option<bool>, Query, description = "Only rows the commit refused because the data changed."),
+        ("cursor" = Option<String>, Query, description = "From `next_cursor`."),
+        ("limit" = Option<u32>, Query, minimum = 1, maximum = 200, description = "100 when absent."),
+    ),
+    responses(
+        (status = 200, headers(("Cache-Control" = String, description = "private, no-store")), description = "A page of rows.", body = ImportRowPage),
+        (status = 401, headers(("Cache-Control" = String, description = "private, no-store")), description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, headers(("Cache-Control" = String, description = "private, no-store")), description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, headers(("Cache-Control" = String, description = "private, no-store")), description = "Not Found.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, headers(("Cache-Control" = String, description = "private, no-store")), description = "`import-state-conflict`: there is no preview yet.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, headers(("Cache-Control" = String, description = "private, no-store")), description = "Validation Failed.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 500, headers(("Cache-Control" = String, description = "private, no-store")), description = "Internal Error: the server could not complete the request.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn list_import_rows(
+    State(state): State<AppState>,
+    scope: BusinessUnitScope,
+    Path((_, raw)): Path<(String, String)>,
+    query: Result<Query<RowsQuery>, QueryRejection>,
+) -> Result<impl IntoResponse, ApiError> {
+    importer(&scope)?;
+    let id = batch_id(&raw)?;
+    let unit = scope.business_unit.id;
+    let mut tx = scope.ctx.tenant_read_snapshot().await?;
+    let batch = found(&mut tx, &scope, id).await?;
+    let Query(query) = query.map_err(|_| invalid_query("/action"))?;
+    let limit = query.limit.unwrap_or(DEFAULT_ROWS);
+    if !(1..=MAX_ROWS).contains(&limit) {
+        return Err(invalid_query("/limit"));
+    }
+    let after = match &query.cursor {
+        Some(cursor) => cursor.parse().map_err(|_| invalid_query("/cursor"))?,
+        None => 0,
+    };
+    previewed(&batch)?;
+    let filter = store::RowFilter {
+        action: query.action.map(recode::<RowAction>).transpose()?,
+        has_warnings: query.has_warnings,
+        changed_since_preview: query.changed_since_preview,
+        pending: false,
+    };
+    let mut rows = store::rows(&mut tx, unit, id, filter, after, limit + 1).await?;
+    tx.commit().await?;
+    let more = rows.len() > limit as usize;
+    rows.truncate(limit as usize);
+    let next_cursor = rows.last().filter(|_| more).map(|row| row.line.to_string());
+    let masker = PersonMasker {
+        masker: state.extensions.pii_masker.as_ref(),
+        viewer: scope.ctx.viewer(),
+        business_unit: unit,
+    };
+    let reads = scope
+        .ctx
+        .require_in(unit, UnitPermission::CandidatesRead)
+        .is_ok();
+    Ok(Json(ImportRowPage {
+        items: rows
+            .into_iter()
+            .map(|row| item(&masker, reads, row))
+            .collect::<Result<_, _>>()?,
+        next_cursor,
+    }))
+}
+
+/// The first language of `Accept-Language` that has messages; `en-US` otherwise.
+fn locale(headers: &HeaderMap) -> NoticeLocale {
+    headers
+        .get(ACCEPT_LANGUAGE)
+        .and_then(|value| value.to_str().ok())
+        .into_iter()
+        .flat_map(|value| value.split(','))
+        .find_map(|tag| {
+            let language = tag.split([';', '-']).next()?.trim();
+            if language.eq_ignore_ascii_case("pt") {
+                Some(NoticeLocale::PtBr)
+            } else {
+                language
+                    .eq_ignore_ascii_case("en")
+                    .then_some(NoticeLocale::EnUs)
+            }
+        })
+        .unwrap_or(NoticeLocale::EnUs)
+}
+
+/// The errors of an import as a CSV file, one record for each error.
+#[utoipa::path(
+    get, path = "/v1/business-units/{business_unit_id}/imports/{import_id}/errors.csv", tag = "imports",
+    operation_id = "downloadImportErrors",
+    params(
+        ("business_unit_id" = String, Path, description = "The business unit."),
+        ("import_id" = String, Path, description = "The import."),
+    ),
+    responses(
+        (status = 200, headers(("Cache-Control" = String, description = "private, no-store")), description = "`line, field, column, code, message`, then the row's values, with a byte order mark.", body = String, content_type = "text/csv; charset=utf-8"),
+        (status = 401, headers(("Cache-Control" = String, description = "private, no-store")), description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, headers(("Cache-Control" = String, description = "private, no-store")), description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, headers(("Cache-Control" = String, description = "private, no-store")), description = "Not Found.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, headers(("Cache-Control" = String, description = "private, no-store")), description = "`import-state-conflict`: there is no preview yet.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 500, headers(("Cache-Control" = String, description = "private, no-store")), description = "Internal Error: the server could not complete the request.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn download_import_errors(
+    scope: BusinessUnitScope,
+    Path((_, raw)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    importer(&scope)?;
+    let id = batch_id(&raw)?;
+    let unit = scope.business_unit.id;
+    let mut tx = scope.ctx.tenant_read_snapshot().await?;
+    let batch = found(&mut tx, &scope, id).await?;
+    previewed(&batch)?;
+    let failed = |_| ApiError::internal("writing the error CSV failed");
+    let mut file = ErrorCsv::new(locale(&headers)).map_err(failed)?;
+    let column = |target: Target| {
+        let index = *batch.mapping.as_ref()?.fields.get(&target)?;
+        let column = batch.columns.as_ref()?.get(usize::try_from(index).ok()?)?;
+        Some(column.label.as_str())
+    };
+    let mut after = 0;
+    loop {
+        let filter = store::RowFilter::default();
+        let rows = store::rows(&mut tx, unit, id, filter, after, CSV_PAGE).await?;
+        let Some(last) = rows.last() else {
+            break;
+        };
+        after = last.line;
+        for row in &rows {
+            file.row(row, column).map_err(failed)?;
+        }
+    }
+    tx.commit().await?;
+    let bytes = file.finish().map_err(failed)?;
+    Ok((
+        [
+            (CONTENT_TYPE, "text/csv; charset=utf-8"),
+            (
+                CONTENT_DISPOSITION,
+                "attachment; filename=\"import-errors.csv\"",
+            ),
+        ],
+        bytes,
+    )
+        .into_response())
 }

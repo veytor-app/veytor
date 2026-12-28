@@ -163,3 +163,37 @@ async fn a_hiring_manager_confirms_nothing_and_an_unknown_batch_is_not_found() {
     let unknown = world.confirm(ImportBatchId::new(), confirmation()).await;
     assert_problem(&unknown, 404, "not-found");
 }
+
+#[tokio::test]
+async fn another_organization_or_unit_commits_no_import() {
+    let world = World::new().await;
+    let id = world.batch(1, "first@example.test").await;
+    let row = format!("SELECT b::text FROM import_batches b WHERE id = '{id}'");
+    let before: Option<String> = testing::system_scalar(&world.app.pool, &row).await;
+    assert!(before.is_some());
+
+    let (other, their_unit) = testing::create_organization(&world.app.pool, "globex").await;
+    let them = testing::insert_user(
+        &world.app.pool,
+        other,
+        "owner@globex.example",
+        OrgRole::Owner,
+        None,
+    )
+    .await;
+    let theirs = session_for(&world.app.pool, other, them).await;
+    let second = testing::create_business_unit(&world.app.pool, world.org, "Second").await;
+
+    for (unit, session) in [
+        (world.unit, &theirs),
+        (their_unit, &theirs),
+        (second, &world.session),
+    ] {
+        let uri = format!("/v1/business-units/{unit}/imports/{id}/commit");
+        let body = Some(confirmation());
+        let response = call(&world.app.router, "POST", &uri, session, body).await;
+        assert_problem(&response, 404, "not-found");
+    }
+    let after: Option<String> = testing::system_scalar(&world.app.pool, &row).await;
+    assert_eq!(before, after);
+}
