@@ -1434,22 +1434,22 @@ pub enum AuditEvent {
         pool_id: InterviewerPoolId,
     },
     SchedulingLinkCreated {
-        link_id: SchedulingLinkId,
-        application_id: ApplicationId,
+        link_id: crate::ids::SchedulingLinkId,
+        application_id: crate::ids::ApplicationId,
     },
     SchedulingLinkResent {
-        link_id: SchedulingLinkId,
+        link_id: crate::ids::SchedulingLinkId,
         link_version: i32,
     },
     SchedulingLinkShared {
-        link_id: SchedulingLinkId,
+        link_id: crate::ids::SchedulingLinkId,
         link_version: i32,
     },
     SchedulingLinkCancelled {
-        link_id: SchedulingLinkId,
+        link_id: crate::ids::SchedulingLinkId,
     },
     SchedulingInvitationSent {
-        link_id: SchedulingLinkId,
+        link_id: crate::ids::SchedulingLinkId,
         link_version: i32,
         channel: &'static str,
     },
