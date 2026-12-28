@@ -14,6 +14,7 @@ export async function openJob(
   approver: CreatedUser,
   openings?: Schema["OpeningRequest"][],
   language?: Schema["CreateJob"]["language"],
+  overrides?: Partial<Schema["CreateJob"]>,
 ) {
   const { page } = app;
   const origin = app.monitor.appOrigin;
@@ -30,6 +31,7 @@ export async function openJob(
     requirements_json: { criteria: [{ name: "Software development", weight: 100 }] },
     ...(openings ? { openings } : {}),
     ...(language ? { language } : {}),
+    ...overrides,
   } satisfies Schema["CreateJob"];
   const created = await page.request.post(jobs, { headers, data: draft });
   expect(created.status(), "create pipeline job").toBe(201);
