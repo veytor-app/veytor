@@ -1045,11 +1045,14 @@
           "cap": "Esta candidatura já atingiu o máximo de envios, então este não foi adicionado.",
           "gone": "Esta candidatura não pode mais ser confirmada. Uma candidatura aguarda a confirmação por 48 horas. Candidate-se novamente se ainda quiser a vaga.",
           "noticeChanged": "O aviso de privacidade mudou antes da sua confirmação. Nada foi registrado, e o que você enviou foi excluído. Envie o pedido novamente se ainda quiser participar.",
-          "talentPoolCap": "Você já tem o máximo de pedidos para o banco de talentos permitido em 30 dias, então este não foi adicionado."
+          "talentPoolCap": "Você já tem o máximo de pedidos para o banco de talentos permitido em 30 dias, então este não foi adicionado.",
+          "talentPoolClosed": "O banco de talentos deixou de receber pedidos antes da sua confirmação. Seu pedido não foi enviado, e o que você enviou foi excluído.",
+          "talentPoolGone": "Este pedido não pode mais ser confirmado. Um pedido aguarda a confirmação por 48 horas. Envie-o novamente se ainda quiser participar."
         }
       },
       "outcome": {
         "title": "Candidatura confirmada",
+        "talentPoolTitle": "Pedido confirmado",
         "granted": "Você deu consentimento para: {{purposes}}.",
         "none_ticked": "Você não deu nenhum consentimento opcional.",
         "not_recorded": "Sua candidatura está confirmada. Sua escolha de consentimento não foi registrada, porque este telefone é compartilhado com outro cadastro. Para consentir, peça a {{organization}} que verifique sua identidade, ou entre no portal de privacidade com um link enviado a um e-mail que a organização tenha de você.",
