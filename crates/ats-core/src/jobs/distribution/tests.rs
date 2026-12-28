@@ -41,6 +41,9 @@ fn job() -> PublicJob {
         },
         organization_slug: "northstar".to_owned(),
         logo_url: None,
+        postal_code: None,
+        valid_through: None,
+        website_url: None,
         description: "Build services.\nRun them.\n\n- Rust\n- SQL".to_owned(),
         requirements: Vec::new(),
     }

@@ -284,6 +284,18 @@ async fn generation_and_refinement_answer_the_fixtures_and_keep_block_ids() {
 }
 
 #[tokio::test]
+async fn a_saved_version_1_document_is_stored_as_version_2_with_todays_look() {
+    let app = AuthApp::new().await;
+    let org = org(&app, "acme").await;
+    let saved = org.save(&app, "Join us").await;
+    assert_eq!(saved["document"]["version"], 2, "{saved}");
+    let theme = &saved["document"]["theme"];
+    assert_eq!(theme["archetype"], "editorial_minimal");
+    assert_eq!(theme["surface_style"], "bordered");
+    assert_eq!(theme["hero_variant"], "editorial_centered");
+}
+
+#[tokio::test]
 async fn publishing_and_rolling_back_change_the_public_site() {
     let app = AuthApp::new().await;
     let org = org(&app, "acme").await;
@@ -565,6 +577,16 @@ async fn a_model_answer_with_a_logo_url_stores_the_parents_logo_or_none() {
         .as_object_mut()
         .unwrap()
         .remove("logo_url");
+    // The generation schema requires what a saved document may omit.
+    for (member, value) in [
+        ("archetype", "ai_native"),
+        ("surface_style", "flat"),
+        ("corner_radius", "sharp"),
+        ("density", "airy"),
+        ("hero_variant", "manifesto"),
+    ] {
+        repaired["theme"][member] = value.into();
+    }
     let mut with_logo = repaired.clone();
     with_logo["theme"]["logo_url"] = "https://model.example.com/logo.png".into();
     let generate = async |parent: Value| {

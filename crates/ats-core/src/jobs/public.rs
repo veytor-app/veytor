@@ -112,6 +112,11 @@ pub struct PublicJob {
     pub organization_slug: String,
     /// The logo of the unit's published career site.
     pub logo_url: Option<String>,
+    pub postal_code: Option<String>,
+    /// Until when the posting is offered to search engines.
+    pub valid_through: Option<jiff::Timestamp>,
+    /// The unit's website.
+    pub website_url: Option<String>,
     pub description: String,
     pub requirements: Vec<PublicRequirement>,
 }
@@ -275,6 +280,9 @@ pub async fn feed(pool: &PgPool, slug: &str, site: Option<&str>) -> Result<Feed,
                 summary: summary(row.summary),
                 description: row.description,
                 logo_url: None,
+                postal_code: row.posting.postal_code,
+                valid_through: row.posting.valid_through,
+                website_url: row.posting.website_url,
                 requirements: row.requirements.into_iter().map(requirement).collect(),
                 form_revision: String::new(),
             })
@@ -302,6 +310,9 @@ pub async fn get_open(
     Ok(PublicJob {
         organization_slug: row.organization_slug,
         logo_url: row.logo_url,
+        postal_code: row.posting.postal_code,
+        valid_through: row.posting.valid_through,
+        website_url: row.posting.website_url,
         form_revision: keys.form_revision(organization_id, &form.knockout_questions),
         description: row.description,
         requirements: row.requirements.into_iter().map(requirement).collect(),

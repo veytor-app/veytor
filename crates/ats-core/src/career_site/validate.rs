@@ -2,9 +2,9 @@
 
 use reqwest::Url;
 
-use super::document::{CareerSiteBlock, CareerSiteDocument};
+use super::document::{CareerSiteBlock, CareerSiteDocument, CareerSiteFeature, DOCUMENT_VERSION};
 
-const LOGO_URL_MAX_CHARS: usize = 2048;
+pub(crate) const LOGO_URL_MAX_CHARS: usize = 2048;
 
 /// One rejected member. Never contains the submitted value.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,6 +50,11 @@ impl Violations {
         }
     }
 
+    fn feature(&mut self, at: &str, item: &CareerSiteFeature) {
+        self.line(format!("{at}/title"), &item.title, 1, 60);
+        self.line(format!("{at}/description"), &item.description, 1, 300);
+    }
+
     fn count(&mut self, pointer: String, len: usize, min: usize, max: usize) {
         if !(min..=max).contains(&len) {
             self.push(pointer, "career_site.item_count");
@@ -81,11 +86,11 @@ fn has_event_handler(compact: &str) -> bool {
 
 /// The submitted text is checked as well as the serialization: parsing percent-encodes spaces,
 /// which would otherwise hide `onload =`.
-fn logo_url_is_safe(value: &str) -> bool {
+pub(crate) fn https_url_is_safe(value: &str, max_chars: usize) -> bool {
     let Ok(url) = Url::parse(value) else {
         return false;
     };
-    value.chars().count() <= LOGO_URL_MAX_CHARS
+    value.chars().count() <= max_chars
         && url.scheme() == "https"
         && url.username().is_empty()
         && url.password().is_none()
@@ -106,7 +111,7 @@ fn is_hex_color(value: &str) -> bool {
 /// Every violation of the document, not only the first one.
 pub fn validate(document: &CareerSiteDocument) -> Result<(), Vec<Violation>> {
     let mut found = Violations::default();
-    if document.version != 1 {
+    if !(1..=DOCUMENT_VERSION).contains(&document.version) {
         found.push("/version", "career_site.version");
     }
     if !is_hex_color(&document.theme.brand_primary_color) {
@@ -116,11 +121,11 @@ pub fn validate(document: &CareerSiteDocument) -> Result<(), Vec<Violation>> {
         .theme
         .logo_url
         .as_deref()
-        .is_some_and(|url| !logo_url_is_safe(url))
+        .is_some_and(|url| !https_url_is_safe(url, LOGO_URL_MAX_CHARS))
     {
         found.push("/theme/logo_url", "career_site.logo_url");
     }
-    if !(2..=8).contains(&document.blocks.len()) {
+    if !(2..=12).contains(&document.blocks.len()) {
         found.push("/blocks", "career_site.block_count");
     }
 
@@ -182,13 +187,7 @@ fn validate_block(found: &mut Violations, at: &str, block: &CareerSiteBlock) {
             found.line(format!("{at}/title"), title, 1, 80);
             found.count(format!("{at}/items"), items.len(), 2, max);
             for (i, item) in items.iter().enumerate() {
-                found.line(format!("{at}/items/{i}/title"), &item.title, 1, 60);
-                found.line(
-                    format!("{at}/items/{i}/description"),
-                    &item.description,
-                    1,
-                    300,
-                );
+                found.feature(&format!("{at}/items/{i}"), item);
             }
         }
         CareerSiteBlock::TeamTestimonials { title, items, .. } => {
@@ -228,6 +227,69 @@ fn validate_block(found: &mut Violations, at: &str, block: &CareerSiteBlock) {
         } => {
             found.line(format!("{at}/headline"), headline, 1, 120);
             found.line(format!("{at}/button_label"), button_label, 1, 40);
+        }
+        CareerSiteBlock::HiringProcess {
+            title,
+            subtitle,
+            steps,
+            ..
+        } => {
+            found.line(format!("{at}/title"), title, 1, 80);
+            found.line(format!("{at}/subtitle"), subtitle, 0, 300);
+            found.count(format!("{at}/steps"), steps.len(), 2, 6);
+            for (i, step) in steps.iter().enumerate() {
+                if usize::from(step.step_number) != i + 1 {
+                    found.push(
+                        format!("{at}/steps/{i}/step_number"),
+                        "career_site.step_number",
+                    );
+                }
+                found.line(format!("{at}/steps/{i}/title"), &step.title, 1, 60);
+                found.line(
+                    format!("{at}/steps/{i}/description"),
+                    &step.description,
+                    1,
+                    300,
+                );
+                found.line(
+                    format!("{at}/steps/{i}/duration_hint"),
+                    &step.duration_hint,
+                    0,
+                    40,
+                );
+            }
+        }
+        CareerSiteBlock::ProblemSpaces { title, items, .. } => {
+            found.line(format!("{at}/title"), title, 1, 80);
+            found.count(format!("{at}/items"), items.len(), 2, 6);
+            for (i, item) in items.iter().enumerate() {
+                found.feature(&format!("{at}/items/{i}"), item);
+            }
+        }
+        // Refused until the job-free intake exists: no button without a destination (§5.4).
+        CareerSiteBlock::TalentPoolCta {
+            headline,
+            description,
+            button_label,
+            ..
+        } => {
+            found.push(format!("{at}/type"), "career_site.block_unavailable");
+            found.line(format!("{at}/headline"), headline, 1, 120);
+            found.line(format!("{at}/description"), description, 1, 300);
+            found.line(format!("{at}/button_label"), button_label, 1, 40);
+        }
+        CareerSiteBlock::WorkModelHighlight {
+            title,
+            model_summary,
+            highlights,
+            ..
+        } => {
+            found.line(format!("{at}/title"), title, 1, 80);
+            found.line(format!("{at}/model_summary"), model_summary, 1, 300);
+            found.count(format!("{at}/highlights"), highlights.len(), 2, 4);
+            for (i, item) in highlights.iter().enumerate() {
+                found.feature(&format!("{at}/highlights/{i}"), item);
+            }
         }
     }
 }
