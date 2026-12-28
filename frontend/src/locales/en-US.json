@@ -4482,6 +4482,18 @@
       "noticeNone": "Privacy notices with no route",
       "keyChange": "Contact change notices"
     },
+    "tileHints": {
+      "create": "People this file adds",
+      "merge": "Rows added to an existing candidate",
+      "applications": "Applications added to jobs",
+      "keys": "Contacts and IDs added to candidates",
+      "skip": "Rows left out, nothing to fix",
+      "error": "Rows to fix in the file",
+      "noticeEmail": "Candidates notified by email",
+      "noticePhone": "Candidates notified by phone",
+      "noticeNone": "No email or phone to reach them",
+      "keyChange": "Merged rows that add an email or phone"
+    },
     "preview": {
       "filter": "Rows by action",
       "tabs": {

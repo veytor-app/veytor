@@ -5,6 +5,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 
 import { useTranslation } from "react-i18next";
 
+import { PersonAvatar } from "@/components/brand/person-avatar";
 import { MONO_CLASSES, USER_CONTENT } from "@/components/privacy/portal-format";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -12,7 +13,7 @@ import type { ImportRow } from "@/lib/imports";
 
 const COLUMNS = ["line", "name", "keys", "action", "matched", "reasons"] as const;
 const ESTIMATED_ROW = 72;
-const GRID = "grid grid-cols-[3rem_minmax(8rem,1fr)_minmax(11rem,1.3fr)_6rem_6rem_minmax(13rem,2fr)] gap-3 px-4";
+const GRID = "grid grid-cols-[3rem_minmax(11rem,1fr)_minmax(11rem,1.3fr)_6rem_6rem_minmax(13rem,2fr)] gap-3 px-4";
 
 /** The rows of one tab, in line order. Only the rows in view are in the document. */
 export function PreviewTable({
@@ -57,7 +58,7 @@ export function PreviewTable({
       {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a scroll area must take the keyboard. */}
       <div ref={scroller} tabIndex={0} className="max-h-[32rem] overflow-auto" data-testid="import-rows-scroll">
         {/* biome-ignore lint/a11y/useSemanticElements: virtualized rows are positioned, which a table cannot be. */}
-        <div role="table" aria-label={t("imports.preview.table")} aria-rowcount={-1} className="min-w-[56rem]">
+        <div role="table" aria-label={t("imports.preview.table")} aria-rowcount={-1} className="min-w-[59rem]">
           {/* biome-ignore lint/a11y/useSemanticElements: see above. */}
           {/* biome-ignore lint/a11y/useFocusableInteractive: a header row is not a control. */}
           <div role="row" className={`${GRID} bg-card sticky top-0 z-10 border-b py-3 text-sm font-semibold`}>
@@ -131,9 +132,15 @@ function Row({ row }: { row: ImportRow }) {
         <span className={MONO_CLASSES}>{row.line}</span>
       </Cell>
       <Cell>
-        <span className="font-medium" {...USER_CONTENT}>
-          {values?.full_name ?? ""}
-        </span>
+        {values?.full_name ? (
+          <div className="flex items-center gap-2">
+            {/* A new row has no candidate yet, so the name picks its tone. */}
+            <PersonAvatar id={row.candidate_id ?? values.full_name} name={values.full_name} size="sm" />
+            <span className="min-w-0 font-medium" {...USER_CONTENT}>
+              {values.full_name}
+            </span>
+          </div>
+        ) : null}
       </Cell>
       <Cell>
         {[values?.email, values?.phone, values?.linkedin_url].map((key) =>

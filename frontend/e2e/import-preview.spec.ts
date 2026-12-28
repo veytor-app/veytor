@@ -32,10 +32,10 @@ test("import a legacy spreadsheet up to its preview and download the errors", as
 
   const candidates = new URL(`v1/business-units/${unitId}/candidates`, app.monitor.apiBase).toString();
   const existing = [
-    { full_name: "João Conceição", email: "joao@example.test" },
-    { full_name: "Márcia Araújo", email: "marcia@example.test" },
-    { full_name: "Luís Simões", email: "luis@example.test" },
-    { full_name: "Inês Galvão", phone: "+5511912340002" },
+    { full_name: "Jo\u00e3o Concei\u00e7\u00e3o", email: "joao@example.test" },
+    { full_name: "M\u00e1rcia Ara\u00fajo", email: "marcia@example.test" },
+    { full_name: "Lu\u00eds Sim\u00f5es", email: "luis@example.test" },
+    { full_name: "In\u00eas Galv\u00e3o", phone: "+5511912340002" },
   ] satisfies Schema["CreateCandidate"][];
   for (const data of existing) {
     const created = await page.request.post(candidates, { headers: { Origin: app.monitor.appOrigin }, data });
@@ -43,19 +43,19 @@ test("import a legacy spreadsheet up to its preview and download the errors", as
   }
 
   const file = [
-    "Nome completo;E-mail;Telefone;Data da última atividade",
+    "Nome completo;E-mail;Telefone;Data da \u00faltima atividade",
     // 2: a new candidate with a phone and no email.
-    "Antônia Brandão;;(11) 91234-0001;",
-    // 3: João gains a phone.
-    "João Conceição;joao@example.test;(11) 91234-0003;",
-    // 4: Márcia as she is.
-    "Márcia Araújo;marcia@example.test;;",
-    // 5: Luís's email with Inês's phone.
-    "Luís Simões;luis@example.test;(11) 91234-0002;",
-    // 6: only Inês's phone.
-    "Inês Galvão;;(11) 91234-0002;",
+    "Ant\u00f4nia Brand\u00e3o;;(11) 91234-0001;",
+    // 3: the first stored candidate gains a phone.
+    "Jo\u00e3o Concei\u00e7\u00e3o;joao@example.test;(11) 91234-0003;",
+    // 4: the second stored candidate as they are.
+    "M\u00e1rcia Ara\u00fajo;marcia@example.test;;",
+    // 5: the third candidate's email with the fourth's phone.
+    "Lu\u00eds Sim\u00f5es;luis@example.test;(11) 91234-0002;",
+    // 6: only the fourth candidate's phone.
+    "In\u00eas Galv\u00e3o;;(11) 91234-0002;",
     // 7: older than any retention period.
-    "Sérgio Leão;sergio@example.test;;15/03/2001",
+    "S\u00e9rgio Le\u00e3o;sergio@example.test;;15/03/2001",
     "",
   ].join("\r\n");
 
@@ -133,7 +133,7 @@ test("import a legacy spreadsheet up to its preview and download the errors", as
   }
   const reason = (line: number, code: string) =>
     expect(page.getByTestId(`import-row-${line}`)).toContainText(app.t(`imports.codes.${code}`));
-  await expect(page.getByTestId("import-row-2")).toContainText("Antônia Brandão");
+  await expect(page.getByTestId("import-row-2")).toContainText("Ant\u00f4nia Brand\u00e3o");
   await reason(5, "candidate.key_held");
   await expect(page.getByTestId("import-row-5").getByTestId("import-row-candidate")).toHaveCount(2);
   await reason(6, "candidate.phone_match_unconfirmed");
@@ -148,5 +148,5 @@ test("import a legacy spreadsheet up to its preview and download the errors", as
   for (const code of ["candidate.key_held", "candidate.phone_match_unconfirmed", "last_activity_on.past_retention"]) {
     expect(csv).toContain(code);
   }
-  expect(csv).toContain("Sérgio Leão");
+  expect(csv).toContain("S\u00e9rgio Le\u00e3o");
 });
