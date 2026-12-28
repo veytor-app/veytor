@@ -72,6 +72,10 @@ describe("API path rule", () => {
       "/readyz",
       "/openapi.json",
       "/mcp",
+      "/robots.txt",
+      "/sitemap.xml",
+      "/llms.txt",
+      "/llms-full.txt",
     ]) {
       expect(isApiPath(path), path).toBe(true);
     }
@@ -88,6 +92,9 @@ describe("API path rule", () => {
       "/readyzz",
       "/openapi.jsonx",
       "/mcpx",
+      "/robots.txtx",
+      "/llms",
+      "/docs/llms.txt",
       "/settings/mcp-and-webhooks",
     ]) {
       expect(isApiPath(path), path).toBe(false);
