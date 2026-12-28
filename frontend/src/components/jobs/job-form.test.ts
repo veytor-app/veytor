@@ -23,6 +23,7 @@ function job(overrides: Partial<Job> = {}): Job {
     knockout_questions: [],
     scorecard_template: { attributes: [] },
     autopilot_mode: "off",
+    valid_through: null,
     openings: [{ id: OPENING_ID, status: "open", target_start_date: null }],
     headcount: { total: 1, open: 1, filled: 0, cancelled: 0 },
     pending_approval: null,

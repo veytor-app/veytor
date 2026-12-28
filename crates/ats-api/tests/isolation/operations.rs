@@ -1637,6 +1637,11 @@ fn plans(
             "",
             Some(json!({ "title": "Taken Over", "location_country_code": "US" })),
         ),
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/valid-through") => per_job(
+            "PUT",
+            "/valid-through",
+            Some(json!({ "valid_through": null })),
+        ),
         ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings") => {
             let mut plans = per_job("PUT", "/openings", Some(json!([{}])));
             // The caller's own job with the other organization's opening in the body: that

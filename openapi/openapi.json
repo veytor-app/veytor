@@ -1819,6 +1819,13 @@
           "branding_config": {
             "$ref": "#/components/schemas/BrandingConfigBody"
           },
+          "company_summary": {
+            "description": "What the company does, in its own words, or `null`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "country_code": {
             "description": "ISO 3166-1 alpha-2. Selects the Country Pack.",
             "type": "string"
@@ -1837,6 +1844,16 @@
           "id": {
             "format": "uuid",
             "type": "string"
+          },
+          "industry_vertical": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/IndustryVertical"
+              }
+            ]
           },
           "is_external_client": {
             "description": "`true` when the unit is an RPO agency's external client.",
@@ -1863,6 +1880,13 @@
           },
           "tax_id": {
             "description": "The organization tax ID for the country (EIN, VAT number, CNPJ, …), normalized, or\n`null`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "website_url": {
+            "description": "The company's website, an `https://` address, or `null`.",
             "type": [
               "string",
               "null"
@@ -2643,6 +2667,21 @@
         ],
         "type": "object"
       },
+      "CareerSiteArchetype": {
+        "enum": [
+          "editorial_minimal",
+          "ai_native",
+          "consumer_immersive",
+          "b2b_transparent",
+          "fintech_modern",
+          "lifestyle_retail",
+          "creative_studio",
+          "mobility_frontline",
+          "marketplace_scale",
+          "modern_enterprise"
+        ],
+        "type": "string"
+      },
       "CareerSiteBlock": {
         "oneOf": [
           {
@@ -2904,8 +2943,175 @@
               "type"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "steps": {
+                "items": {
+                  "$ref": "#/components/schemas/CareerSiteHiringStep"
+                },
+                "maxItems": 6,
+                "minItems": 2,
+                "type": "array"
+              },
+              "subtitle": {
+                "maxLength": 300,
+                "type": "string"
+              },
+              "title": {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "hiring_process"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "subtitle",
+              "steps",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/CareerSiteFeature"
+                },
+                "maxItems": 6,
+                "minItems": 2,
+                "type": "array"
+              },
+              "title": {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "problem_spaces"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "items",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "button_label": {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              "description": {
+                "maxLength": 300,
+                "minLength": 1,
+                "type": "string"
+              },
+              "headline": {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "talent_pool_cta"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "headline",
+              "description",
+              "button_label",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "highlights": {
+                "items": {
+                  "$ref": "#/components/schemas/CareerSiteFeature"
+                },
+                "maxItems": 4,
+                "minItems": 2,
+                "type": "array"
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "model_summary": {
+                "maxLength": 300,
+                "minLength": 1,
+                "type": "string"
+              },
+              "title": {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "work_model_highlight"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "model_summary",
+              "highlights",
+              "type"
+            ],
+            "type": "object"
           }
         ]
+      },
+      "CareerSiteCornerRadius": {
+        "enum": [
+          "sharp",
+          "medium",
+          "rounded",
+          "pill"
+        ],
+        "type": "string"
+      },
+      "CareerSiteDensity": {
+        "enum": [
+          "airy",
+          "balanced",
+          "compact"
+        ],
+        "type": "string"
       },
       "CareerSiteDocument": {
         "additionalProperties": false,
@@ -2914,7 +3120,7 @@
             "items": {
               "$ref": "#/components/schemas/CareerSiteBlock"
             },
-            "maxItems": 8,
+            "maxItems": 12,
             "minItems": 2,
             "type": "array"
           },
@@ -2922,8 +3128,9 @@
             "$ref": "#/components/schemas/CareerSiteTheme"
           },
           "version": {
+            "description": "Version 1 documents are read unchanged; every new revision is stored as version 2.",
             "format": "int32",
-            "maximum": 1,
+            "maximum": 2,
             "minimum": 1,
             "type": "integer"
           }
@@ -2966,6 +3173,49 @@
           "system_serif"
         ],
         "type": "string"
+      },
+      "CareerSiteHeroVariant": {
+        "enum": [
+          "editorial_centered",
+          "split_asymmetric",
+          "bold_banner",
+          "manifesto"
+        ],
+        "type": "string"
+      },
+      "CareerSiteHiringStep": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "maxLength": 300,
+            "minLength": 1,
+            "type": "string"
+          },
+          "duration_hint": {
+            "description": "Such as \"30 minutes\"; may be empty.",
+            "maxLength": 40,
+            "type": "string"
+          },
+          "step_number": {
+            "description": "The step's position, from 1.",
+            "format": "int32",
+            "maximum": 6,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": {
+            "maxLength": 60,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "step_number",
+          "title",
+          "description",
+          "duration_hint"
+        ],
+        "type": "object"
       },
       "CareerSiteIcon": {
         "enum": [
@@ -3330,6 +3580,15 @@
         ],
         "type": "object"
       },
+      "CareerSiteSurfaceStyle": {
+        "enum": [
+          "flat",
+          "elevated",
+          "glass",
+          "bordered"
+        ],
+        "type": "string"
+      },
       "CareerSiteSurfaces": {
         "properties": {
           "dark": {
@@ -3373,12 +3632,24 @@
       "CareerSiteTheme": {
         "additionalProperties": false,
         "properties": {
+          "archetype": {
+            "$ref": "#/components/schemas/CareerSiteArchetype"
+          },
           "brand_primary_color": {
             "pattern": "^#[0-9A-Fa-f]{6}$",
             "type": "string"
           },
+          "corner_radius": {
+            "$ref": "#/components/schemas/CareerSiteCornerRadius"
+          },
+          "density": {
+            "$ref": "#/components/schemas/CareerSiteDensity"
+          },
           "font_pair": {
             "$ref": "#/components/schemas/CareerSiteFontPair"
+          },
+          "hero_variant": {
+            "$ref": "#/components/schemas/CareerSiteHeroVariant"
           },
           "logo_url": {
             "format": "uri",
@@ -3389,6 +3660,9 @@
               "null"
             ]
           },
+          "surface_style": {
+            "$ref": "#/components/schemas/CareerSiteSurfaceStyle"
+          },
           "theme_mode": {
             "$ref": "#/components/schemas/CareerSiteThemeMode"
           }
@@ -3397,7 +3671,12 @@
           "theme_mode",
           "brand_primary_color",
           "font_pair",
-          "logo_url"
+          "logo_url",
+          "archetype",
+          "surface_style",
+          "corner_radius",
+          "density",
+          "hero_variant"
         ],
         "type": "object"
       },
@@ -4427,6 +4706,15 @@
               }
             ]
           },
+          "company_summary": {
+            "description": "1 to 1,000 characters after trimming.",
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "country_code": {
             "description": "ISO 3166-1 alpha-2, uppercase.",
             "type": "string"
@@ -4449,6 +4737,16 @@
               }
             ]
           },
+          "industry_vertical": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/IndustryVertical"
+              }
+            ]
+          },
           "is_external_client": {
             "description": "Default `false`.",
             "type": [
@@ -4462,6 +4760,16 @@
           },
           "tax_id": {
             "description": "The organization tax ID of the country, validated by its Country Pack.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "website_url": {
+            "description": "An `https://` address without a user name.",
+            "format": "uri",
+            "maxLength": 512,
+            "pattern": "^https://",
             "type": [
               "string",
               "null"
@@ -4768,6 +5076,14 @@
           "title": {
             "description": "1 to 200 characters after trimming.",
             "type": "string"
+          },
+          "valid_through": {
+            "description": "RFC 3339. Until when the posting is offered to search engines; it never closes the job.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "workplace_type": {
             "oneOf": [
@@ -9081,6 +9397,25 @@
         ],
         "type": "object"
       },
+      "IndustryVertical": {
+        "description": "The business vertical of a unit (career builder spec §5.1).",
+        "enum": [
+          "tech_startup",
+          "logistics_supply_chain",
+          "healthcare",
+          "retail_supermarkets",
+          "banking_fintech",
+          "hr_consulting",
+          "energy_utilities",
+          "education",
+          "manufacturing_industry",
+          "real_estate_construction",
+          "hospitality_travel",
+          "corporate_services",
+          "other"
+        ],
+        "type": "string"
+      },
       "IntakeDropKind": {
         "enum": [
           "limit",
@@ -9657,6 +9992,14 @@
             "format": "date-time",
             "type": "string"
           },
+          "valid_through": {
+            "description": "Until when the posting is offered to search engines, or `null`.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "workplace_type": {
             "$ref": "#/components/schemas/WorkplaceTypeName"
           }
@@ -9674,6 +10017,7 @@
           "knockout_questions",
           "scorecard_template",
           "autopilot_mode",
+          "valid_through",
           "openings",
           "headcount",
           "created_by",
@@ -14652,8 +14996,20 @@
       },
       "PublicCareerSiteTheme": {
         "properties": {
+          "archetype": {
+            "$ref": "#/components/schemas/CareerSiteArchetype"
+          },
+          "corner_radius": {
+            "$ref": "#/components/schemas/CareerSiteCornerRadius"
+          },
+          "density": {
+            "$ref": "#/components/schemas/CareerSiteDensity"
+          },
           "font_pair": {
             "$ref": "#/components/schemas/CareerSiteFontPair"
+          },
+          "hero_variant": {
+            "$ref": "#/components/schemas/CareerSiteHeroVariant"
           },
           "logo_url": {
             "description": "External image URL supplied by staff. Render only as an image with no-referrer.",
@@ -14668,6 +15024,9 @@
           "palette": {
             "$ref": "#/components/schemas/CareerSitePalette"
           },
+          "surface_style": {
+            "$ref": "#/components/schemas/CareerSiteSurfaceStyle"
+          },
           "surfaces": {
             "$ref": "#/components/schemas/CareerSiteSurfaces"
           },
@@ -14678,6 +15037,11 @@
         "required": [
           "theme_mode",
           "font_pair",
+          "archetype",
+          "surface_style",
+          "corner_radius",
+          "density",
+          "hero_variant",
           "logo_url",
           "palette",
           "surfaces"
@@ -14730,6 +15094,13 @@
                 "description": "The `form_revision` of the application form.",
                 "type": "string"
               },
+              "postal_code": {
+                "description": "The postal code of the job's location, or `null`.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "posting_json_ld": {
                 "additionalProperties": {},
                 "description": "The schema.org `JobPosting` of the job. Escape `<`, `>`, `&`, U+2028, and U+2029 as\n`\\u` sequences before writing it into a `script` element. `null` only when the server has\nno public origin configured.",
@@ -14746,10 +15117,20 @@
                   "$ref": "#/components/schemas/PublicRequirementBody"
                 },
                 "type": "array"
+              },
+              "valid_through": {
+                "description": "Until when the posting is offered to search engines, or `null`.",
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
               "description",
+              "postal_code",
+              "valid_through",
               "requirements",
               "posting_json_ld"
             ],
@@ -18384,6 +18765,24 @@
         ],
         "type": "object"
       },
+      "SetJobValidThrough": {
+        "additionalProperties": false,
+        "description": "The new `valid_through` of an open job.",
+        "properties": {
+          "valid_through": {
+            "description": "RFC 3339, or `null` to clear it.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "valid_through"
+        ],
+        "type": "object"
+      },
       "SeverityName": {
         "description": "How serious a finding is: `block` stops submission and approval; `warn` is shown to the\napprover.",
         "enum": [
@@ -19776,6 +20175,15 @@
             "$ref": "#/components/schemas/BrandingConfigBody",
             "description": "Replaces the whole branding object."
           },
+          "company_summary": {
+            "description": "1 to 1,000 characters after trimming; `null` removes it.",
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "country_code": {
             "description": "Changing the country re-validates the tax ID under the new country; it does not change\nthe currency or the distance unit.",
             "type": "string"
@@ -19785,6 +20193,17 @@
           },
           "distance_unit": {
             "$ref": "#/components/schemas/DistanceUnitName"
+          },
+          "industry_vertical": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/IndustryVertical",
+                "description": "`null` removes the vertical."
+              }
+            ]
           },
           "is_external_client": {
             "description": "Setting `false` while the unit has `client_reviewer` members is `409 conflict`.",
@@ -19811,6 +20230,16 @@
           },
           "tax_id": {
             "description": "`null` removes the tax ID.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "website_url": {
+            "description": "An `https://` address without a user name; `null` removes it.",
+            "format": "uri",
+            "maxLength": 512,
+            "pattern": "^https://",
             "type": [
               "string",
               "null"
@@ -20046,6 +20475,14 @@
           },
           "title": {
             "type": "string"
+          },
+          "valid_through": {
+            "description": "RFC 3339; `null` clears it. An open job's changes through `setJobValidThrough`.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "workplace_type": {
             "$ref": "#/components/schemas/WorkplaceTypeName"
@@ -34117,6 +34554,120 @@
           }
         },
         "summary": "Unpublish an open job.",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/valid-through": {
+      "put": {
+        "description": "Needs `jobs.manage` in the unit. The date says until when the posting is offered to search\nengines; it never closes the job. Only an `open` job changes here, so that a posting can be\nextended; a draft takes the field in `updateJob`. A change records\n`job.valid_through_changed` in the audit trail.",
+        "operationId": "setJobValidThrough",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The job's ID.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetJobValidThrough"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobBody"
+                }
+              }
+            },
+            "description": "The job after the change."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job State Conflict: the job is not open. `detail` names its status."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed. Code: `valid_through.invalid`; or a field is missing, unknown, or of the wrong type."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Change or clear an open job's `valid_through`.",
         "tags": [
           "jobs"
         ]

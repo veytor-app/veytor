@@ -344,6 +344,14 @@
             "description": "1 to 200 characters after trimming.",
             "type": "string"
           },
+          "valid_through": {
+            "description": "RFC 3339. Until when the posting is offered to search engines; it never closes the job.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "workplace_type": {
             "oneOf": [
               {
