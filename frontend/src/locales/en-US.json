@@ -869,6 +869,7 @@
         "empty": "No scorecard attributes."
       },
       "validation": {
+        "dateInvalid": "Enter a valid date.",
         "titleRequired": "Enter a title.",
         "departmentTooLong": "Department must be at most 80 characters.",
         "titleTooLong": "Use at most 200 characters.",

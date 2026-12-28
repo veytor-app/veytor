@@ -55,6 +55,8 @@ function UnitJobPage({ unit, jobId, onUnsavedChange, unitSwitch }: UnitJobPagePr
     return state?.isInvalidated ? state.dataUpdatedAt : null;
   });
   const outdated = job.dataUpdatedAt === outdatedAt;
+  // The open posting whose date was refused because the job had closed: the card stays to say so.
+  const [dateRefused, setDateRefused] = useState(false);
   // One per action: the unknown outcome of one says nothing about another that was never sent.
   const [writes] = useState(() => new Map<string, ReturnType<typeof onlineWrites>>());
   const mutation = useMutation({
@@ -180,10 +182,12 @@ function UnitJobPage({ unit, jobId, onUnsavedChange, unitSwitch }: UnitJobPagePr
       ) : (
         <div className="flex flex-col gap-6">
           {workflow()}
-          {extendable ? (
+          {extendable || dateRefused ? (
             <JobValidThrough
               businessUnitId={unit.id}
               job={job.data}
+              open={extendable}
+              onRefused={() => setDateRefused(true)}
               onUnsavedChange={onUnsavedChange}
               unitSwitch={unitSwitch}
             />

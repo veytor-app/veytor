@@ -114,6 +114,20 @@ test("unit profile and posting date are saved, read again, and cleared", async (
       await expect(page.getByTestId("job-valid-through-status")).toHaveText(app.t("jobs.editor.saved"));
       await page.reload();
       await expect(validThrough).toHaveValue("2030-04-01");
+      // A half-typed day sends nothing and keeps the stored one.
+      let writes = 0;
+      page.on("request", (request) => {
+        if (request.url() === url && request.method() === "PUT") writes += 1;
+      });
+      await validThrough.focus();
+      await validThrough.press("Backspace");
+      await page.getByTestId("job-valid-through-save").click();
+      await expect(page.getByTestId("field-job-valid-through-error")).toHaveText(
+        app.t("jobs.editor.validation.dateInvalid"),
+      );
+      expect(writes).toBe(0);
+      await page.reload();
+      await expect(validThrough).toHaveValue("2030-04-01");
       // With an edit pending, so that the button is enabled. Not the whole audit: the approval
       // history splits its translated sentences around the names.
       await validThrough.fill("");
@@ -124,6 +138,16 @@ test("unit profile and posting date are saved, read again, and cleared", async (
       expect(await send(app, "job-valid-through-save", "PUT", url)).toBe(200);
       await page.reload();
       await expect(validThrough).toHaveValue("");
+
+      // Closed elsewhere while the page is open: the refusal stays on screen.
+      await validThrough.fill("2030-05-01");
+      const closed = await page.request.post(api(`v1/business-units/${unit}/jobs/${job.id}/close`), {
+        headers: { Origin: app.monitor.appOrigin },
+      });
+      expect(closed.status(), "close the job").toBe(200);
+      expect(await send(app, "job-valid-through-save", "PUT", url)).toBe(409);
+      await expect(page.getByTestId("job-valid-through-form")).toBeHidden();
+      await expect(page.getByTestId("job-valid-through-error")).toHaveText(app.t("jobs.validThrough.conflict"));
     });
   } finally {
     await owner.archiveUnit(unit);
