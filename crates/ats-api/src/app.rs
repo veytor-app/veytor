@@ -38,6 +38,7 @@ use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::DEFAULT_RETENTION_SWEEP_SCHEDULE;
 use ats_core::queue::{
     CalendarSyncInput, CalendarSyncQueue, SchedulingMessageInput, SchedulingMessageQueue,
+    SchedulingReminderInput, SchedulingReminderQueue,
 };
 use ats_core::scheduling::booking::change::Queues;
 use ats_core::scheduling::booking::jobs::{CalendarSyncProducer, MessageProducer};
@@ -587,6 +588,17 @@ impl SchedulingMessageQueue for NoSchedulingJobs {
     }
 }
 
+impl SchedulingReminderQueue for NoSchedulingJobs {
+    fn enqueue_after<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        _input: &'a SchedulingReminderInput,
+        _delay: std::time::Duration,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        no_jobs()
+    }
+}
+
 /// Shared handler state.
 #[derive(Clone)]
 pub struct AppState {
@@ -649,6 +661,8 @@ pub struct AppState {
     pub calendar_sync_queue: Arc<dyn CalendarSyncQueue>,
     /// Queues the messages about an interview to the candidate.
     pub scheduling_messages: Arc<dyn SchedulingMessageQueue>,
+    /// Queues `scheduling.reminder`, which a booking writes for later.
+    pub scheduling_reminders: Arc<dyn SchedulingReminderQueue>,
     /// `SCHEDULING_LINK_KEY`, which derives every booking link.
     pub scheduling_link_key: SchedulingLinkKey,
     /// `OFFER_LINK_KEY`, which derives every offer link (offers spec §7.6).
@@ -766,6 +780,7 @@ impl AppState {
             invitation_emails: Arc::default(),
             calendar_sync_queue: Arc::new(NoSchedulingJobs),
             scheduling_messages: Arc::new(NoSchedulingJobs),
+            scheduling_reminders: Arc::new(NoSchedulingJobs),
             scheduling_link_key: SchedulingLinkKey::new([0x43; 32]),
             geocoder: Arc::new(TsvPostalGeocoder::default()),
             resume_queues: Arc::new(OnceCell::new()),
@@ -938,6 +953,16 @@ impl AppState {
         }
     }
 
+    fn reminder_mail_settings(&self) -> Option<ats_core::scheduling::booking::reminders::Settings> {
+        Some(ats_core::scheduling::booking::reminders::Settings {
+            sender: self.email.clone()?,
+            public_origin: self.auth.public_origin.clone()?,
+            link_key: self.scheduling_link_key.clone(),
+            seam: Arc::new(ats_core::scheduling::booking::book::DatabaseSeam),
+            lock_timeout: self.lock_timeout,
+        })
+    }
+
     fn message_mail_settings(&self) -> Option<ats_core::scheduling::booking::messages::Settings> {
         Some(ats_core::scheduling::booking::messages::Settings {
             sender: self.email.clone()?,
@@ -1075,9 +1100,11 @@ impl AppState {
         mut self,
         calendar_sync: Arc<dyn CalendarSyncQueue>,
         messages: Arc<dyn SchedulingMessageQueue>,
+        reminders: Arc<dyn SchedulingReminderQueue>,
     ) -> Self {
         self.calendar_sync_queue = calendar_sync;
         self.scheduling_messages = messages;
+        self.scheduling_reminders = reminders;
         self
     }
 
@@ -1629,6 +1656,7 @@ impl PreparedApi {
             invitation_mail: self.state.invitation_mail_settings(),
             calendar_sync: Some(self.state.calendar_sync_settings()),
             message_mail: self.state.message_mail_settings(),
+            reminder_mail: self.state.reminder_mail_settings(),
             restart: ats_workers::RestartPolicy::default(),
             webhooks: Some(WebhookWorkerSettings {
                 keys: self.state.secrets.clone(),
@@ -1661,6 +1689,10 @@ impl PreparedApi {
                 Arc::new(queue.clone()) as Arc<dyn StageEntryDispatch>
             )));
         }
+        self.state.scheduling_reminders = Arc::new(
+            ats_core::scheduling::booking::jobs::ReminderProducer::build(self.state.pool.clone())
+                .await?,
+        );
         if let Some(jobs) = workers.screening() {
             self.state.screening_queues = Arc::new(OnceCell::new_with(Some(jobs.queues().clone())));
         }

@@ -23,6 +23,7 @@ use ats_core::scheduling::booking::{ReminderChannel, ScheduledEventCancelReason}
 use ats_core::scheduling::calendar::ProviderKind;
 use ats_core::testing::calendar_sync::RecordingCalendarSyncQueue;
 use ats_core::testing::pipeline::insert_application;
+use ats_core::testing::scheduling_reminders::RecordingSchedulingReminderQueue;
 use ats_core::testing::{self, TestDatabase};
 use jiff::Timestamp;
 use sqlx::{PgConnection, PgPool};
@@ -47,6 +48,7 @@ struct World {
     unit: BusinessUnitId,
     owner: UserId,
     queue: RecordingCalendarSyncQueue,
+    reminders: RecordingSchedulingReminderQueue,
 }
 
 #[derive(Clone, Copy)]
@@ -77,7 +79,9 @@ impl World {
         let owner =
             testing::insert_user(&pool, org, "owner@example.test", OrgRole::Owner, None).await;
         let queue = RecordingCalendarSyncQueue::create(&pool).await;
+        let reminders = RecordingSchedulingReminderQueue::create(&pool).await;
         Arc::new(Self {
+            reminders,
             database: Arc::new(database),
             pool,
             org,
@@ -105,6 +109,7 @@ impl World {
             unit,
             owner,
             queue: self.queue,
+            reminders: self.reminders,
         }
     }
 
@@ -276,6 +281,7 @@ impl World {
         Booking {
             pool: &self.pool,
             queue,
+            reminders: &self.reminders,
             seam,
             lock_timeout: Duration::from_secs(60),
         }
@@ -1400,3 +1406,6 @@ async fn ending_an_event_whose_create_never_ran_leaves_nothing_to_delete() {
         "cancelled staff delete synced 2 0 t f t"
     );
 }
+
+#[path = "scheduling_book/reminders.rs"]
+mod reminders;

@@ -1,0 +1,12 @@
+Reminder: your interview for {job_title} at {organization_name} is coming up
+---
+Hello,
+
+This is a reminder of your interview with {organization_name} for {job_title}.
+
+Interview: {interview_title}
+When: {start_local}
+Interviewer: {interviewer_name}
+Video link: {video_link}
+
+To reschedule or cancel: {link}
