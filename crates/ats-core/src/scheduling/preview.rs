@@ -15,6 +15,7 @@ use crate::scheduling::Interval;
 use crate::scheduling::availability::{
     AvailabilityQuery, InterviewerCalendar, WindowInvalid, check_window, solve,
 };
+use crate::scheduling::booking::offer::EVENTS_AROUND;
 use crate::scheduling::calendar::CalendarError;
 use crate::scheduling::connections::{self, Context, Usable};
 use crate::scheduling::pools::{self, Eligibility, Interviewer, PoolError};
@@ -103,7 +104,7 @@ pub async fn preview(
     for member in pool.members {
         let mut state = MemberState::Known(member.eligibility());
         if state == MemberState::Known(Eligibility::Eligible) {
-            match candidate(&mut tx, context, &member).await? {
+            match candidate(&mut tx, context, &member, &query).await? {
                 Ok(found) => candidates.push(found),
                 Err(reason) => state = reason,
             }
@@ -203,6 +204,7 @@ async fn candidate(
     tx: &mut TenantTx,
     context: Context<'_>,
     member: &Interviewer,
+    query: &Query,
 ) -> Result<Result<Candidate, MemberState>, PreviewError> {
     let no_preferences = MemberState::Known(Eligibility::NoPreferences);
     let Some(preferences) = repo::scheduling::get_preferences(tx, member.user_id).await? else {
@@ -221,6 +223,13 @@ async fn candidate(
     let Some(used) = connections::usable(tx, keys, member.user_id).await? else {
         return Ok(Err(MemberState::ProviderUnavailable));
     };
+    let booked = repo::booking::confirmed_events(
+        tx,
+        member.user_id,
+        query.from - EVENTS_AROUND,
+        query.to + EVENTS_AROUND,
+    )
+    .await?;
     Ok(Ok(Candidate {
         calendar: InterviewerCalendar {
             interviewer: member.user_id,
@@ -229,8 +238,7 @@ async fn candidate(
             buffer_minutes,
             daily_cap,
             busy: Vec::new(),
-            // Veytor's own bookings arrive with the booking slice.
-            booked: Vec::new(),
+            booked,
         },
         used,
     }))

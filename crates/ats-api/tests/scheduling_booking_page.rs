@@ -1182,3 +1182,51 @@ async fn an_erasure_and_a_booking_that_race_leave_no_confirmed_interview() {
         }
     }
 }
+
+#[tokio::test]
+async fn the_pool_preview_counts_booked_interviews() {
+    let world = World::new().await;
+    let (ana, _) = world.interviewer("ana").await;
+    let pool = world
+        .staff(
+            "POST",
+            "interviewer-pools",
+            Some(json!({ "name": "Engineering", "allocation": "round_robin",
+                "member_user_ids": [ana.as_uuid()] })),
+        )
+        .await;
+    assert_eq!(pool.status, 201, "{}", pool.text);
+    let pool = pool.json()["id"].as_str().unwrap().to_owned();
+    let link = world
+        .link_with(Some("a@booking.example"), json!({ "pool_id": pool }))
+        .await;
+    let hour = SignedDuration::from_hours(1);
+    let booked = slot(2);
+    let (same_day, next_day) = (booked + hour * 4, booked + hour * 24);
+    let offered = async || {
+        let uri = format!(
+            "interviewer-pools/{pool}/availability?from={}&to={}&duration_minutes=60",
+            booked - hour,
+            next_day + hour
+        );
+        let found = world.staff("GET", &uri, None).await;
+        assert_eq!(found.status, 200, "{}", found.text);
+        let found = found.json();
+        let slots = found["slots"].as_array().expect("slots");
+        [booked, same_day, next_day]
+            .map(|at| slots.iter().any(|slot| slot["starts_at"] == at.to_string()))
+    };
+    assert_eq!(offered().await, [true, true, true]);
+
+    // The calendar write is only queued, so the provider does not report the interview as busy.
+    world.booked(&link, booked).await;
+    assert_eq!(offered().await, [false, true, true]);
+
+    world
+        .sql(&format!(
+            "UPDATE scheduling_preferences SET daily_cap = 1 WHERE user_id = '{}'",
+            ana.as_uuid()
+        ))
+        .await;
+    assert_eq!(offered().await, [false, false, true]);
+}

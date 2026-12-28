@@ -22,7 +22,7 @@ use crate::scheduling::tz;
 use crate::tenancy::{TenantScope, TenantTx};
 
 /// How far from the start the bookings are read that the daily cap can depend on.
-const EVENTS_AROUND: SignedDuration = SignedDuration::from_hours(6 * 24);
+pub(crate) const EVENTS_AROUND: SignedDuration = SignedDuration::from_hours(6 * 24);
 
 #[derive(Debug, thiserror::Error)]
 pub enum OfferError {
