@@ -7,9 +7,10 @@
 use std::sync::Arc;
 
 use ats_core::career_site::public as sites_public;
-use ats_core::ids::JobId;
 use ats_core::jobs::JobLanguage;
-use ats_core::jobs::public::{self as jobs_public, JobFilters, Page as JobsPage, PublicError};
+use ats_core::jobs::public::{
+    self as jobs_public, JobFilters, JobLookup, Page as JobsPage, PublicError,
+};
 use ats_core::public_pages::pages::{self, Page};
 use ats_core::public_pages::shell::Shell;
 use axum::Router;
@@ -20,7 +21,6 @@ use axum::http::header::{
 use axum::http::{HeaderName, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::error::{ApiError, FixedInstance, PageResponse};
@@ -67,10 +67,7 @@ async fn careers(State(state): State<AppState>, uri: Uri) -> Response {
         Address::Application => return application(shell),
         Address::Organization(organization) => organization_page(&state, organization).await,
         Address::Site(organization, site) => site_page(&state, organization, site).await,
-        Address::Job(organization, job) => match Uuid::parse_str(job) {
-            Ok(job) => job_page(&state, organization, JobId::from_uuid(job)).await,
-            Err(_) => Ok(Found::Nothing),
-        },
+        Address::Job(organization, job) => job_page(&state, organization, job).await,
     };
     match found {
         Ok(Found::Page(found)) => {
@@ -114,25 +111,21 @@ fn shown<T>(read: Result<T, PublicError>) -> Result<Option<T>, ats_core::db::DbE
 async fn job_page(
     state: &AppState,
     organization: &str,
-    job: JobId,
+    job: &str,
 ) -> Result<Found, ats_core::db::DbError> {
     let origin = state.auth.public_origin.as_deref();
-    let open =
-        shown(jobs_public::get_open(&state.pool, &state.digest_keys, organization, job).await)?;
-    if let Some(open) = open {
-        return Ok(Found::Page(pages::job_page(&open, origin)));
-    }
-    let Some(language) = jobs_public::closed_language(&state.pool, organization, job).await? else {
-        return Ok(Found::Nothing);
-    };
-    let linked = shown(sites_public::list_sites(&state.pool, organization).await)?.is_some()
-        || open_jobs(state, organization, JobFilters::default())
-            .await?
-            .is_some();
-    Ok(Found::Closed(pages::closed_page(
-        language,
-        linked.then_some(organization),
-    )))
+    let found = jobs_public::lookup(&state.pool, &state.digest_keys, organization, job).await?;
+    Ok(match found {
+        JobLookup::Open(open) => Found::Page(pages::job_page(&open, origin)),
+        JobLookup::Closed {
+            language,
+            has_open_pages,
+        } => Found::Closed(pages::closed_page(
+            language,
+            has_open_pages.then_some(organization),
+        )),
+        JobLookup::NotFound => Found::Nothing,
+    })
 }
 
 async fn open_jobs(

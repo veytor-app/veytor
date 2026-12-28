@@ -11,6 +11,7 @@
 //! organization's job ID, a job in any status but `open`, and an organization with no open job.
 
 use sqlx::PgPool;
+use uuid::Uuid;
 
 use crate::candidates::identity::DigestKeys;
 use crate::country_packs::CountryPackRegistry;
@@ -324,6 +325,62 @@ pub async fn closed_language(
     let language = job_public::closed_language(&mut tx, id).await?;
     tx.commit().await?;
     Ok(language)
+}
+
+/// What the public address of one job leads to, whatever format it is asked in.
+#[derive(Debug)]
+pub enum JobLookup {
+    /// Answered with 200.
+    Open(Box<PublicJob>),
+    /// Answered with 410: the job was public and is now closed or filled.
+    Closed {
+        language: JobLanguage,
+        /// The organization still has an open job or a published career site to link to.
+        has_open_pages: bool,
+    },
+    /// Answered with 404, the same for a malformed ID and every job that is not shown.
+    NotFound,
+}
+
+/// Looks up the job that the address segment `id` names for the organization with `slug`.
+pub async fn lookup(
+    pool: &PgPool,
+    keys: &DigestKeys,
+    slug: &str,
+    id: &str,
+) -> Result<JobLookup, DbError> {
+    let Ok(id) = Uuid::parse_str(id).map(JobId::from_uuid) else {
+        return Ok(JobLookup::NotFound);
+    };
+    match get_open(pool, keys, slug, id).await {
+        Ok(job) => return Ok(JobLookup::Open(Box::new(job))),
+        Err(PublicError::NotFound) => {}
+        Err(PublicError::Db(error)) => return Err(error),
+    }
+    let Some(language) = closed_language(pool, slug, id).await? else {
+        return Ok(JobLookup::NotFound);
+    };
+    // The list answers `NotFound` when the organization has no published site.
+    let has_sites = match crate::career_site::public::list_sites(pool, slug).await {
+        Ok(_) => true,
+        Err(PublicError::NotFound) => false,
+        Err(PublicError::Db(error)) => return Err(error),
+    };
+    let has_open_pages = has_sites || {
+        let first = Page {
+            after: None,
+            limit: 1,
+        };
+        match list_open(pool, slug, first, &JobFilters::default()).await {
+            Ok(_) => true,
+            Err(PublicError::NotFound) => false,
+            Err(PublicError::Db(error)) => return Err(error),
+        }
+    };
+    Ok(JobLookup::Closed {
+        language,
+        has_open_pages,
+    })
 }
 
 /// The public name of the organization with `slug`. A caller shows it only when the
