@@ -2,25 +2,11 @@
 import { queryOptions } from "@tanstack/react-query";
 
 import { apiClient } from "@/lib/api-client";
+import type { components } from "@/lib/api-types.gen";
 
-import { type PoolMember, poolsKey } from "./pools";
+import { poolsKey } from "./pools";
 
-// TODO: take these from `api-types.gen.ts` once the operation is in `openapi.json`.
-export type PreviewEligibility = PoolMember["eligibility"] | "provider_unavailable";
-export type AvailabilityMember = { user: PoolMember["user"]; eligibility: PreviewEligibility; slot_count: number };
-export type AvailabilitySlot = { starts_at: string; user_ids: string[] };
-export type PoolAvailability = { members: AvailabilityMember[]; slots: AvailabilitySlot[] };
-
-type Get = (
-  path: "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/availability",
-  init: {
-    params: {
-      path: { business_unit_id: string; pool_id: string };
-      query: { from: string; to: string; duration_minutes: number };
-    };
-    signal: AbortSignal;
-  },
-) => Promise<PoolAvailability>;
+export type AvailabilitySlot = components["schemas"]["AvailabilitySlot"];
 
 export const PREVIEW_DAYS = 7;
 
@@ -52,9 +38,9 @@ export function poolAvailabilityQuery(unit: string, pool: string, from: Date, to
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     queryFn: ({ signal }) =>
-      (apiClient.GET as unknown as Get)(
-        "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/availability",
-        { params: { path: { business_unit_id: unit, pool_id: pool }, query }, signal },
-      ),
+      apiClient.GET("/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/availability", {
+        params: { path: { business_unit_id: unit, pool_id: pool }, query },
+        signal,
+      }),
   });
 }

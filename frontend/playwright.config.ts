@@ -2,7 +2,7 @@ import { defineConfig, devices, type PlaywrightTestConfig } from "@playwright/te
 
 import { E2E_LICENSE_KEY } from "./e2e/fixtures/licenses";
 import type { AppOptions } from "./e2e/support/app-test";
-import { boardWriterOrigin, e2ePorts, enterpriseAppOrigin } from "./e2e/support/editions";
+import { boardWriterOrigin, calendarMockOrigin, e2ePorts, enterpriseAppOrigin } from "./e2e/support/editions";
 import { phoneDirectory } from "./e2e/support/phone-launch";
 import { inspectorEnvironment } from "./e2e/support/screening";
 import { e2eTarget, REMOTE_TAG, REMOTE_VARIABLES } from "./e2e/support/target";
@@ -119,7 +119,8 @@ function apiEnvironment(
  * `MAILPIT_HTTP_PORT` by `e2e/support/mailpit.ts`), which must be running before the run starts.
  */
 function localConfig(): PlaywrightTestConfig<AppOptions> {
-  const { webPort: port, apiPort, boardWriterPort, inspectorPort, enterpriseWebPort, enterpriseApiPort } = e2ePorts();
+  const ports = e2ePorts();
+  const { webPort: port, apiPort, boardWriterPort, inspectorPort, enterpriseWebPort, enterpriseApiPort } = ports;
   const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? `http://127.0.0.1:${port}`;
   const communityOrigin = new URL(baseURL).origin;
   const apiOrigin = `http://127.0.0.1:${apiPort}`;
@@ -171,6 +172,15 @@ function localConfig(): PlaywrightTestConfig<AppOptions> {
           SCREENING_HASH_KEY: Buffer.alloc(32, 0x44).toString("base64"),
           SCREENING_PAGE_TOKEN_KEY: Buffer.alloc(32, 0x55).toString("base64"),
           SCREENING_TURN_DEBOUNCE_SECONDS: "0",
+          // Interview scheduling against the calendar stand-in, with its fixed client secret.
+          GOOGLE_OAUTH_CLIENT_ID: "e2e-google-client",
+          GOOGLE_OAUTH_CLIENT_SECRET: "calendar-mock-client-secret",
+          GOOGLE_OAUTH_BASE_URL: calendarMockOrigin(),
+          GOOGLE_CALENDAR_BASE_URL: calendarMockOrigin(),
+          MICROSOFT_OAUTH_CLIENT_ID: "e2e-microsoft-client",
+          MICROSOFT_OAUTH_CLIENT_SECRET: "calendar-mock-client-secret",
+          MICROSOFT_LOGIN_BASE_URL: calendarMockOrigin(),
+          MICROSOFT_GRAPH_BASE_URL: calendarMockOrigin(),
           RUST_LOG: "info",
           NO_COLOR: "1",
         },
@@ -218,6 +228,15 @@ function localConfig(): PlaywrightTestConfig<AppOptions> {
         url: enterpriseOrigin,
         reuseExistingServer: false,
         stdout: "pipe",
+      },
+      {
+        // Stands in for the calendar provider: consent, free/busy, and events.
+        command: "exec cargo run --locked --quiet -p ats-calendar-mock --features bin",
+        cwd: "..",
+        env: { CALENDAR_MOCK_PORT: String(ports.calendarMockPort) },
+        port: ports.calendarMockPort,
+        timeout: 15 * 60_000,
+        reuseExistingServer: false,
       },
       {
         // Stands in for the WhatsApp Cloud API, and signs the candidate's replies to the API.
