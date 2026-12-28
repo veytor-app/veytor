@@ -208,7 +208,7 @@ async fn the_shipped_binary_rejects_a_test_signed_key() {
         .get(format!("http://{address}/v1/license"))
         .header(
             "cookie",
-            format!("__Host-talvoro_session={}", session.cookie_value()),
+            format!("__Host-veytor_session={}", session.cookie_value()),
         )
         .send()
         .await;

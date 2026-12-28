@@ -108,7 +108,7 @@ function RequestView({ organizationSlug, request }: { organizationSlug: string; 
           </AuthNotice>
         ) : null}
       </div>
-      <dl className="bg-card text-card-foreground rounded-md border px-5 py-2">
+      <dl className="bg-card text-card-foreground shadow-card rounded-xl border px-5 py-2">
         <PortalRow label={t("privacy.requestPage.status")} testId="privacy-request-detail-status">
           <PortalRequestStatus status={request.status} testId="privacy-request-detail-status-badge" />
         </PortalRow>
@@ -152,7 +152,7 @@ function RequestView({ organizationSlug, request }: { organizationSlug: string; 
       {request.message ? (
         <PortalSection id="privacy-request-message" title={t("privacy.requestPage.messageTitle")}>
           <p
-            className="bg-card text-card-foreground rounded-md border p-4 text-sm break-words whitespace-pre-wrap"
+            className="bg-card text-card-foreground shadow-card rounded-xl border p-5 text-sm break-words whitespace-pre-wrap"
             data-testid="privacy-request-detail-message"
             {...USER_CONTENT}
           >
@@ -163,7 +163,7 @@ function RequestView({ organizationSlug, request }: { organizationSlug: string; 
       {isReview ? (
         <PortalSection id="privacy-request-answer" title={t("privacy.requestPage.answerTitle")}>
           {response ? (
-            <div className="bg-card text-card-foreground flex flex-col gap-3 rounded-md border p-4">
+            <div className="bg-card text-card-foreground flex flex-col gap-3 shadow-card rounded-xl border p-5">
               {request.resolution ? (
                 <p
                   className="text-sm"
@@ -184,7 +184,7 @@ function RequestView({ organizationSlug, request }: { organizationSlug: string; 
             </div>
           ) : (
             <p
-              className="bg-card text-muted-foreground rounded-md border p-4 text-sm"
+              className="bg-card text-muted-foreground shadow-card rounded-xl border p-5 text-sm"
               data-testid="privacy-request-detail-no-answer"
             >
               {t("privacy.requestPage.noAnswer", { date: formatDate(request.due_at) })}

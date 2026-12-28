@@ -171,7 +171,7 @@ async function followFit(page: Page, answer: (read: number) => Schema["FitEvalua
   await page.route(
     (url) => url.pathname.endsWith(`/applications/${ids.application}/fit`),
     (route) => {
-      marks.push(route.request().headers()["x-talvoro-background"]);
+      marks.push(route.request().headers()["x-veytor-background"]);
       return route.fulfill({ json: answer(marks.length) });
     },
   );
@@ -276,7 +276,7 @@ scenario("reads the board again while a card is Pending, and stops after", async
   }
   const marks: (string | undefined)[] = [];
   page.on("request", (request) => {
-    if (new URL(request.url()).pathname.endsWith("/pipeline")) marks.push(request.headers()["x-talvoro-background"]);
+    if (new URL(request.url()).pathname.endsWith("/pipeline")) marks.push(request.headers()["x-veytor-background"]);
   });
   const card = page.getByTestId(`pipeline-fit-${ids.application}`);
   await expect(card).toHaveAttribute("data-status", "pending");

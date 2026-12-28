@@ -67,7 +67,7 @@ export type NavItem = {
 /** The dashboards: `analytics.read` in any unit, or `privacy.read` for the privacy dashboard (spec §7.1). */
 export const ANALYTICS_ACCESS: PageAccess = { anyUnit: "analytics.read", orOrg: "privacy.read" };
 
-/** Workspace routes, in sidebar order (spec section 4). The Overview needs no permission. */
+/** Workspace routes (spec section 4), in the order of the command palette. The Overview needs no permission. */
 export const WORKSPACE_NAV: readonly NavItem[] = [
   { labelKey: "nav.overview", to: "/", testId: "nav-overview", icon: LayoutGrid },
   { labelKey: "nav.jobs", to: "/jobs", testId: "nav-jobs", icon: Briefcase, access: { unit: "jobs.read" } },
@@ -109,6 +109,24 @@ export const WORKSPACE_NAV: readonly NavItem[] = [
     access: { unit: "referrals.create" },
   },
 ];
+
+/**
+ * The menu's sections: the whole picture first, then the work on a job, then the people. A page of
+ * `WORKSPACE_NAV` belongs to exactly one section.
+ */
+export const NAV_SECTIONS = [
+  { id: "summary", labelKey: null, testIds: ["nav-overview", "nav-analytics"] },
+  {
+    id: "hiring",
+    labelKey: "nav.groups.hiring",
+    testIds: ["nav-jobs", "nav-pipeline", "nav-interviews", "nav-offers"],
+  },
+  {
+    id: "people",
+    labelKey: "nav.groups.people",
+    testIds: ["nav-candidates", "nav-talent-pool", "nav-referrals"],
+  },
+] as const;
 
 /**
  * The sidebar Settings link; `/settings` redirects to the first sub-page the user may open (AC-R3).

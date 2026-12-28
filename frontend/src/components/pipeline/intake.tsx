@@ -171,7 +171,7 @@ export function AddCandidateDialog({
             />
             <Select value={candidate} disabled={intake.isPending || options.length === 0} onValueChange={setCandidate}>
               <SelectTrigger
-                className="min-h-9 w-full min-w-0 whitespace-normal data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:min-w-0"
+                className="min-h-11 w-full min-w-0 whitespace-normal data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:min-w-0"
                 data-testid="pipeline-candidate-select"
                 aria-label={t("pipeline.intake.chooseCandidate")}
               >
@@ -254,9 +254,9 @@ function CandidateApplications({
   const jobs = useQuery({ ...jobsQueryOptions(unit, undefined), enabled: Boolean(applications.data?.items.length) });
   const jobNames = new Map(jobs.data?.items.map((job) => [job.id, job.title]));
   return (
-    <section className="bg-card grid gap-3 rounded-md border p-4" data-testid="candidate-applications">
+    <section className="bg-card grid gap-3 shadow-card rounded-xl border p-5" data-testid="candidate-applications">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-display text-base font-semibold">{t("pipeline.applications")}</h2>
+        <h2 className="font-display text-xl font-bold">{t("pipeline.applications")}</h2>
         {writable && (
           <Button variant="outline" size="sm" onClick={() => setAdding(true)} data-testid="candidate-add-to-job">
             {t("pipeline.intake.addToJob")}
@@ -289,7 +289,7 @@ function CandidateApplications({
                 >
                   <bdi {...USER_CONTENT}>{jobNames.get(app.job_id) ?? t("pipeline.application")}</bdi>
                 </Link>
-                <time className="text-muted-foreground font-mono text-xs tabular-nums" dateTime={app.created_at}>
+                <time className="text-muted-foreground text-xs tabular-nums" dateTime={app.created_at}>
                   {format(app.created_at)}
                 </time>
               </li>

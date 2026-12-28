@@ -37,6 +37,7 @@ use crate::auth::csrf::cross_site_read;
 use crate::auth::portal::{PortalContext, PortalSession};
 use crate::auth::scope::BusinessUnitScope;
 use crate::error::{ApiError, FieldError, ProblemDetails};
+use crate::renamed;
 use crate::request_id::RequestId;
 use crate::resume_matching_contract::{
     ExplanationItem, FitTierName, ParsedProfile, ResumeWarning, SenderAuthentication,
@@ -668,6 +669,11 @@ pub(crate) fn export_context<'a>(
     }
 }
 
+/// The header that names the portal session the candidate saw when asking for the export.
+pub(crate) const SESSION_REFERENCE_HEADER: &str = "veytor-portal-session-reference";
+/// The name of [`SESSION_REFERENCE_HEADER`] in 1.0.0, accepted until 2.0.
+pub(crate) const OLD_SESSION_REFERENCE_HEADER: &str = "talvoro-portal-session-reference";
+
 /// Download the signed-in candidate's own data as JSON.
 ///
 /// The document is streamed: when the session ends or the candidate is erased on the way, the
@@ -677,7 +683,7 @@ pub(crate) fn export_context<'a>(
     path = "/v1/portal/export",
     tag = "portal",
     operation_id = "downloadPortalExport",
-    params(("Talvoro-Portal-Session-Reference" = String, Header, description = "Reference from the displayed portal overview.")),
+    params(("Veytor-Portal-Session-Reference" = String, Header, description = "Reference from the displayed portal overview.")),
     responses(
         (status = 200, description = "The JSON candidate export.", body = CandidateExport,
             headers(("Content-Disposition" = String, description = "An attachment."), ("Cache-Control" = String, description = "private, no-store"))),
@@ -703,9 +709,12 @@ pub async fn portal_export(
     ctx.require_link_session()?;
     let mut tx = ctx.tenant_tx(PortalAccess::Write).await?;
     ctx.check_session_reference(
-        headers
-            .get("Talvoro-Portal-Session-Reference")
-            .and_then(|value| value.to_str().ok()),
+        renamed::header(
+            &headers,
+            SESSION_REFERENCE_HEADER,
+            OLD_SESSION_REFERENCE_HEADER,
+        )
+        .and_then(|value| std::str::from_utf8(value).ok()),
     )?;
     let actor = Actor::Candidate(ctx.principal.candidate_id);
     let audience = ExportAudience::Candidate(ctx.principal.clone());

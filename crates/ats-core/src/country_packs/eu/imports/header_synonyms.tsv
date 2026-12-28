@@ -1,0 +1,5 @@
+# Header synonyms of the importer (migration importer spec §6.2): target, then header.
+first_name	forename
+tax_id	national identification number
+phone	mobile number
+job	vacancy

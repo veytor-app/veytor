@@ -49,7 +49,7 @@ function UnitPipelineIndex({ unit }: { unit: string }) {
             {t("pipeline.noJobs")}
           </p>
         ) : (
-          <div className="bg-card rounded-md border">
+          <div className="bg-card shadow-card rounded-xl border">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -77,7 +77,7 @@ function UnitPipelineIndex({ unit }: { unit: string }) {
                       <TableCell>
                         <JobStatusBadge status={job.status} testId={`pipeline-index-status-${job.id}`} />
                       </TableCell>
-                      <TableCell className="text-end font-mono tabular-nums">
+                      <TableCell className="text-end tabular-nums">
                         {count?.data === undefined
                           ? count?.isError
                             ? t("pipeline.unavailable")

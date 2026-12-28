@@ -356,7 +356,7 @@ scenario("reads a pending ranking again without extending the session", async ({
   await page.route(
     ({ pathname }) => pathname.endsWith(rankingPath),
     (route) => {
-      marks.push(route.request().headers()["x-talvoro-background"]);
+      marks.push(route.request().headers()["x-veytor-background"]);
       return route.fulfill({ json: { ...rankingFixture, pending_count: marks.length < 3 ? 1 : 0 } });
     },
   );
@@ -372,7 +372,7 @@ scenario("fails a save while offline and reads nothing unmarked on focus", async
   page.on("request", (request) => {
     const { pathname } = new URL(request.url());
     if (request.method() === "GET" && pathname.startsWith("/v1/"))
-      reads.push({ path: pathname, mark: request.headers()["x-talvoro-background"] });
+      reads.push({ path: pathname, mark: request.headers()["x-veytor-background"] });
   });
   const ranked = page.waitForRequest((request) => new URL(request.url()).pathname.endsWith(rankingPath));
   await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
@@ -925,7 +925,7 @@ scenario("drops a candidate erased while the ranking is open", async ({ page, ap
   await page.route(
     ({ pathname }) => pathname.endsWith(rankingPath),
     (route) => {
-      marks.push(route.request().headers()["x-talvoro-background"]);
+      marks.push(route.request().headers()["x-veytor-background"]);
       return route.fulfill({ json: { ...rankingFixture, items: [], preview: false } });
     },
   );

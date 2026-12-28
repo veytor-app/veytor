@@ -18,11 +18,10 @@ use crate::country_packs::Purpose;
 use crate::extensions::compliance::Pack;
 use crate::gate_proposals::{Decision, Gate};
 use crate::ids::{
-    AiAuditEntryId, ApiKeyId, ApplicationId, AuditLogId, BusinessUnitId, CandidateId,
-    CareerSiteRevisionId, ChannelAccountId, ConsentId, InterviewerPoolId, JobApprovalId, JobId,
-    JobOfferId, JobOpeningId, LinkShareGrantId, McpGateProposalId, OfferEmailId, OrganizationId,
-    PortalLinkId, PortalSessionId, ScheduledEventId, SchedulingLinkId, StageAutomationRunId,
-    UserId, WebhookDeliveryId, WebhookEndpointId,
+    AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, CareerSiteRevisionId,
+    ChannelAccountId, ConsentId, InterviewerPoolId, JobApprovalId, JobId, JobOfferId, JobOpeningId,
+    LinkShareGrantId, McpGateProposalId, OfferEmailId, OrganizationId, PortalLinkId,
+    PortalSessionId, StageAutomationRunId, UserId, WebhookDeliveryId, WebhookEndpointId,
 };
 use crate::jobs::JobStatus;
 use crate::privacy::ai_audit::TalentSearchKind;
@@ -1068,7 +1067,7 @@ pub enum AuditEvent {
         reason: &'static str,
     },
     SchedulingCancelled {
-        event_id: ScheduledEventId,
+        event_id: crate::ids::ScheduledEventId,
         /// `candidate`, `staff`, or `erasure`.
         by: &'static str,
     },
@@ -1435,22 +1434,22 @@ pub enum AuditEvent {
         pool_id: InterviewerPoolId,
     },
     SchedulingLinkCreated {
-        link_id: SchedulingLinkId,
-        application_id: ApplicationId,
+        link_id: crate::ids::SchedulingLinkId,
+        application_id: crate::ids::ApplicationId,
     },
     SchedulingLinkResent {
-        link_id: SchedulingLinkId,
+        link_id: crate::ids::SchedulingLinkId,
         link_version: i32,
     },
     SchedulingLinkShared {
-        link_id: SchedulingLinkId,
+        link_id: crate::ids::SchedulingLinkId,
         link_version: i32,
     },
     SchedulingLinkCancelled {
-        link_id: SchedulingLinkId,
+        link_id: crate::ids::SchedulingLinkId,
     },
     SchedulingInvitationSent {
-        link_id: SchedulingLinkId,
+        link_id: crate::ids::SchedulingLinkId,
         link_version: i32,
         channel: &'static str,
     },

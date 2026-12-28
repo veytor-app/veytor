@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 
-import { Building2, ChevronDown, CircleUserRound, LogOut } from "lucide-react";
+import { Building2, ChevronDown, LogOut } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { PersonAvatar } from "@/components/brand/person-avatar";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -50,29 +51,36 @@ export function UserMenu() {
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
-          size="sm"
-          className="h-8 max-w-56 min-w-0 shrink gap-2 px-2 font-normal"
+          className="h-12 max-w-64 min-w-0 shrink gap-3 px-1.5 has-[>svg]:px-1.5 sm:pr-3"
           data-testid="user-menu"
           aria-label={t("shell.userMenu.trigger", { name: user.display_name })}
         >
-          <CircleUserRound size={16} strokeWidth={1.75} aria-hidden="true" />
-          <span className="hidden truncate sm:inline" {...USER_CONTENT}>
+          <PersonAvatar id={user.id} name={user.display_name} className="size-9" />
+          <span className="hidden truncate xl:inline" {...USER_CONTENT}>
             {user.display_name}
           </span>
-          <ChevronDown size={16} strokeWidth={1.75} aria-hidden="true" className="text-muted-foreground" />
+          <ChevronDown
+            size={16}
+            strokeWidth={1.75}
+            aria-hidden="true"
+            className="text-muted-foreground hidden xl:block"
+          />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-64" data-testid="user-menu-content">
-        <DropdownMenuLabel className="flex flex-col gap-0.5 font-normal">
-          <span data-testid="user-menu-name" className="truncate text-sm font-medium" {...USER_CONTENT}>
-            {user.display_name}
-          </span>
-          <span data-testid="user-menu-email" className="text-muted-foreground truncate text-xs" {...USER_CONTENT}>
-            {user.email}
+      <DropdownMenuContent align="end" className="w-80" data-testid="user-menu-content">
+        <DropdownMenuLabel className="flex items-center gap-3 font-normal">
+          <PersonAvatar id={user.id} name={user.display_name} />
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <span data-testid="user-menu-name" className="truncate text-base font-semibold" {...USER_CONTENT}>
+              {user.display_name}
+            </span>
+            <span data-testid="user-menu-email" className="text-muted-foreground truncate text-xs" {...USER_CONTENT}>
+              {user.email}
+            </span>
           </span>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        <div className="flex items-start gap-2 px-2 py-1.5">
+        <div className="flex items-start gap-3 px-3 py-2">
           <Building2
             size={16}
             strokeWidth={1.75}

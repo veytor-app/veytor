@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::auth::{
-    AuthContext, ClientIp, NoBearer, cleared_session_cookie, optional_session, session_cookie,
+    AuthContext, ClientIp, NoBearer, cleared_session_cookies, optional_session, session_cookie,
 };
 use crate::error::{ApiError, ApiJson, ProblemDetails};
 use crate::request_id::RequestId;
@@ -205,7 +205,7 @@ pub(crate) fn trace_id(request_id: &Option<Extension<RequestId>>) -> &str {
 /// Sign in.
 ///
 /// Organization slug, email, and password. On success the response sets the
-/// `__Host-talvoro_session` cookie (`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, no `Domain`).
+/// `__Host-veytor_session` cookie (`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, no `Domain`).
 /// Every credential failure gets the same `401 invalid-credentials`. The request must carry
 /// `Origin` equal to the public origin.
 #[utoipa::path(
@@ -219,7 +219,7 @@ pub(crate) fn trace_id(request_id: &Option<Extension<RequestId>>) -> &str {
             status = 200,
             description = "Signed in. The session cookie is set.",
             body = Me,
-            headers(("Set-Cookie" = String, description = "The `__Host-talvoro_session` cookie.")),
+            headers(("Set-Cookie" = String, description = "The `__Host-veytor_session` cookie.")),
         ),
         (status = 401, description = "Invalid Credentials: the organization, email, or password is incorrect, or the user is deactivated. One body for every cause. Or Unauthenticated: the request carries an `Authorization` header, so it sets no session.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -324,7 +324,7 @@ pub async fn create_session(
         (
             status = 204,
             description = "Signed out, or there was no session. The cookie is cleared.",
-            headers(("Set-Cookie" = String, description = "Clears the `__Host-talvoro_session` cookie.")),
+            headers(("Set-Cookie" = String, description = "Clears the `__Host-veytor_session` cookie, and `__Host-talvoro_session` of 1.0.0.")),
         ),
         (status = 401, description = "Unauthenticated: the request carries an `Authorization` header. A request with an API key never ends or clears a session.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin. The session is kept.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -354,9 +354,9 @@ pub async fn delete_current_session(
         );
     }
     let mut response = StatusCode::NO_CONTENT.into_response();
-    response
-        .headers_mut()
-        .insert(SET_COOKIE, cleared_session_cookie());
+    for cookie in cleared_session_cookies() {
+        response.headers_mut().append(SET_COOKIE, cookie);
+    }
     Ok(response)
 }
 

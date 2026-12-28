@@ -289,7 +289,7 @@ export interface paths {
         /**
          * Sign in.
          * @description Organization slug, email, and password. On success the response sets the
-         *     `__Host-talvoro_session` cookie (`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, no `Domain`).
+         *     `__Host-veytor_session` cookie (`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, no `Domain`).
          *     Every credential failure gets the same `401 invalid-credentials`. The request must carry
          *     `Origin` equal to the public origin.
          */
@@ -2507,7 +2507,7 @@ export interface paths {
         /**
          * Accept an invitation.
          * @description Creates the account with the invitation's role and memberships and signs it in: the response
-         *     sets the `__Host-talvoro_session` cookie. Business units archived since the invitation was
+         *     sets the `__Host-veytor_session` cookie. Business units archived since the invitation was
          *     sent are left out. The request must carry `Origin` equal to the public origin.
          */
         post: operations["acceptInvitation"];
@@ -3288,7 +3288,7 @@ export interface paths {
          * Check a recovery code.
          * @description The handle comes from the link of the recovery message (its fragment, never a query) and the
          *     code from the same message. A correct pair opens a portal session on the one candidate the user
-         *     sent it for and sets the `__Host-talvoro_portal` cookie; the number is never matched to other
+         *     sent it for and sets the `__Host-veytor_portal` cookie; the number is never matched to other
          *     units. Every failure is the same `422 code.invalid`, including an unknown handle, which charges
          *     nothing.
          */
@@ -3328,7 +3328,7 @@ export interface paths {
         /**
          * Check a sign-in code.
          * @description A correct code for a number that one candidate holds opens a portal session and sets the
-         *     `__Host-talvoro_portal` cookie. For a number held in several units it opens none and lists the
+         *     `__Host-veytor_portal` cookie. For a number held in several units it opens none and lists the
          *     units, each with a selection token. Every failure is the same `422 code.invalid`: a wrong,
          *     expired, used, exhausted, revoked, throttled or unknown code, and one that was never sent.
          */
@@ -3550,7 +3550,7 @@ export interface paths {
         put?: never;
         /**
          * Open a privacy portal session with a link.
-         * @description The link works once. On success the response sets the `__Host-talvoro_portal` cookie
+         * @description The link works once. On success the response sets the `__Host-veytor_portal` cookie
          *     (`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, no `Domain`). The session belongs to the
          *     link's candidate, lasts at most 2 hours, and ends after 30 minutes without activity. The
          *     request must carry `Origin` equal to the public origin.
@@ -11488,7 +11488,7 @@ export interface operations {
             /** @description Signed in. The session cookie is set. */
             200: {
                 headers: {
-                    /** @description The `__Host-talvoro_session` cookie. */
+                    /** @description The `__Host-veytor_session` cookie. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -11557,7 +11557,7 @@ export interface operations {
             /** @description Signed out, or there was no session. The cookie is cleared. */
             204: {
                 headers: {
-                    /** @description Clears the `__Host-talvoro_session` cookie. */
+                    /** @description Clears the `__Host-veytor_session` cookie, and `__Host-talvoro_session` of 1.0.0. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -22011,7 +22011,7 @@ export interface operations {
             /** @description The new account, signed in. The session cookie is set. */
             200: {
                 headers: {
-                    /** @description The `__Host-talvoro_session` cookie. */
+                    /** @description The `__Host-veytor_session` cookie. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -24593,7 +24593,7 @@ export interface operations {
             /** @description The confirmation session is open. Nothing is confirmed. */
             200: {
                 headers: {
-                    /** @description The `__Host-talvoro_confirmation` session cookie. */
+                    /** @description The `__Host-veytor_confirmation` session cookie. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -24950,7 +24950,7 @@ export interface operations {
             /** @description Signed in to the candidate's record, with the cookie. */
             200: {
                 headers: {
-                    /** @description The `__Host-talvoro_portal` session cookie. */
+                    /** @description The `__Host-veytor_portal` session cookie. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -25021,7 +25021,7 @@ export interface operations {
             /** @description Signed in to that unit's record. */
             200: {
                 headers: {
-                    /** @description The `__Host-talvoro_portal` session cookie. */
+                    /** @description The `__Host-veytor_portal` session cookie. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -25092,7 +25092,7 @@ export interface operations {
             /** @description Signed in (the overview, with the cookie), the units to choose from, or the confirmation of an application (no cookie). */
             200: {
                 headers: {
-                    /** @description The `__Host-talvoro_portal` session cookie, when signed in. */
+                    /** @description The `__Host-veytor_portal` session cookie, when signed in. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -25397,7 +25397,7 @@ export interface operations {
             query?: never;
             header: {
                 /** @description Reference from the displayed portal overview. */
-                "Talvoro-Portal-Session-Reference": string;
+                "Veytor-Portal-Session-Reference": string;
             };
             path?: never;
             cookie?: never;
@@ -25879,7 +25879,7 @@ export interface operations {
             /** @description Signed in to the portal. */
             200: {
                 headers: {
-                    /** @description The `__Host-talvoro_portal` session cookie. */
+                    /** @description The `__Host-veytor_portal` session cookie. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -25964,7 +25964,7 @@ export interface operations {
             /** @description Signed out, or there was no applicant session. Both cookies are cleared. */
             204: {
                 headers: {
-                    /** @description Clears the `__Host-talvoro_portal` and `__Host-talvoro_confirmation` cookies. */
+                    /** @description Clears the `__Host-veytor_portal` and `__Host-veytor_confirmation` cookies, and their 1.0.0 names. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
