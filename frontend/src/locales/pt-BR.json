@@ -1035,7 +1035,9 @@
           "unavailable": "Não deu certo. Tente novamente em alguns minutos.",
           "jobClosed": "Esta vaga foi encerrada antes da sua confirmação. Sua candidatura não foi enviada, e o que você enviou para ela foi excluído.",
           "cap": "Esta candidatura já atingiu o máximo de envios, então este não foi adicionado.",
-          "gone": "Esta candidatura não pode mais ser confirmada. Uma candidatura aguarda a confirmação por 48 horas. Candidate-se novamente se ainda quiser a vaga."
+          "gone": "Esta candidatura não pode mais ser confirmada. Uma candidatura aguarda a confirmação por 48 horas. Candidate-se novamente se ainda quiser a vaga.",
+          "noticeChanged": "O aviso de privacidade mudou antes da sua confirmação. Nada foi registrado, e o que você enviou foi excluído. Envie o pedido novamente se ainda quiser participar.",
+          "talentPoolCap": "Você já tem o máximo de pedidos para o banco de talentos permitido em 30 dias, então este não foi adicionado."
         }
       },
       "outcome": {
@@ -1071,7 +1073,9 @@
         "opening": "Abrindo seu link",
         "openFailed": "Não foi possível abrir o link. Tente novamente.",
         "theOrganization": "a organização",
-        "unconfirmed": "Não foi possível confirmar sua candidatura. Ela pode já ter sido enviada. Tente novamente em alguns minutos."
+        "unconfirmed": "Não foi possível confirmar sua candidatura. Ela pode já ter sido enviada. Tente novamente em alguns minutos.",
+        "talentPool": "Banco de talentos",
+        "confirmTalentPool": "Confirmar pedido"
       },
       "documents": {
         "title": "Documentos",

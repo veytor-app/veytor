@@ -48,7 +48,11 @@ impl Fixture {
     }
 
     /// The candidate's own export, `waited` after the session was authenticated.
-    async fn export(&self, candidate: CandidateId, waited: Duration) -> Result<Value, ExportError> {
+    pub(super) async fn export(
+        &self,
+        candidate: CandidateId,
+        waited: Duration,
+    ) -> Result<Value, ExportError> {
         let (_, token) = testing::insert_portal_session(
             &self.pool,
             self.org,
