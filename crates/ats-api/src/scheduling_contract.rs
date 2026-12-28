@@ -101,7 +101,7 @@ pub struct SchedulingLinkCreateConflict<'a> {
     /// With `calendar-not-connected`: every interviewer the link names, with the reason. Absent
     /// with `application-held`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub interviewers: Option<Vec<SchedulingInterviewerEligibility>>,
+    pub interviewers: Option<&'a [SchedulingInterviewerEligibility]>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -281,129 +281,6 @@ pub struct CancelInterview {
 }
 
 #[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/applications/{application_id}/scheduling-links", tag = "scheduling",
-    operation_id = "createSchedulingLink",
-    description = "Scheduling contract preview. Needs `scheduling.manage`. A candidate without an email or a phone is never a reason to refuse.",
-    params(
-        ("business_unit_id" = String, Path, format = "uuid", description = "The business unit's ID."),
-        ("application_id" = String, Path, format = "uuid", description = "The application's ID."),
-    ),
-    request_body = CreateSchedulingLink,
-    responses(
-        (status = 201, description = "The link.", body = SchedulingLink),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden: the caller lacks `scheduling.manage`; or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not Found: not in this business unit of your organization.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Calendar-not-connected (no eligible interviewer, with the reason per user in `interviewers`) or application-held.", body = SchedulingLinkCreateConflict, content_type = "application/problem+json"),
-        (status = 410, description = "Candidate-anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation Failed: the body, `scheduling.link_exists` (at the pointer `\"\"`, with `existing_link_id`), an archived pool, an interviewer without `interviews.feedback.write` in the unit, or a guardrail finding at `/title`.", body = SchedulingLinkCreateRefusal, content_type = "application/problem+json"),
-        (status = 503, description = "A database lock wait timed out. Retry the request.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds to wait before retrying."))),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn create_scheduling_link() {}
-
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/applications/{application_id}/scheduling-links", tag = "scheduling",
-    operation_id = "listSchedulingLinks",
-    description = "Scheduling contract preview. Needs `scheduling.read`.",
-    params(
-        ("business_unit_id" = String, Path, format = "uuid", description = "The business unit's ID."),
-        ("application_id" = String, Path, format = "uuid", description = "The application's ID."),
-    ),
-    responses(
-        (status = 200, description = "The application's links with their interviews.", body = SchedulingLinkList),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden: the caller lacks `scheduling.read`.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not Found: not in this business unit of your organization.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn list_scheduling_links() {}
-
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/resend", tag = "scheduling",
-    operation_id = "resendSchedulingLink",
-    description = "Scheduling contract preview. Needs `scheduling.manage`. Ends every older link and sends a new one.",
-    params(
-        ("business_unit_id" = String, Path, format = "uuid", description = "The business unit's ID."),
-        ("link_id" = String, Path, format = "uuid", description = "The scheduling link's ID."),
-    ),
-    request_body = ResendSchedulingLink,
-    responses(
-        (status = 200, description = "The link.", body = SchedulingLink),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden: the caller lacks `scheduling.manage`; or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not Found: not in this business unit of your organization.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Conflict: a cancelled, expired, or completed link cannot be resent.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 410, description = "Candidate-anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation Failed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "A database lock wait timed out. Retry the request.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds to wait before retrying."))),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn resend_scheduling_link() {}
-
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/share", tag = "scheduling",
-    operation_id = "shareSchedulingLink",
-    description = "Scheduling contract preview. Needs `scheduling.manage`. Ends every older link and answers the new booking URL, once.",
-    params(
-        ("business_unit_id" = String, Path, format = "uuid", description = "The business unit's ID."),
-        ("link_id" = String, Path, format = "uuid", description = "The scheduling link's ID."),
-    ),
-    responses(
-        (status = 200, description = "The link and its URL. Never stored.", body = SharedSchedulingLink, headers(("Cache-Control" = String, description = "`no-store`."))),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden: the caller lacks `scheduling.manage`; or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not Found: not in this business unit of your organization.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Conflict: a cancelled, expired, or completed link cannot be shared.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 410, description = "Candidate-anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "A database lock wait timed out. Retry the request.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds to wait before retrying."))),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn share_scheduling_link() {}
-
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/cancel", tag = "scheduling",
-    operation_id = "cancelSchedulingLink",
-    description = "Scheduling contract preview. Needs `scheduling.manage`. Also cancels the confirmed interview of the link.",
-    params(
-        ("business_unit_id" = String, Path, format = "uuid", description = "The business unit's ID."),
-        ("link_id" = String, Path, format = "uuid", description = "The scheduling link's ID."),
-    ),
-    responses(
-        (status = 200, description = "The link.", body = SchedulingLink),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden: the caller lacks `scheduling.manage`; or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not Found: not in this business unit of your organization.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Scheduling-change-closed: the link is not `open` or `booked`, or its interview has started.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "A database lock wait timed out. Retry the request.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds to wait before retrying."))),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn cancel_scheduling_link() {}
-
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/applications/{application_id}/interviews", tag = "scheduling",
-    operation_id = "listApplicationInterviews",
-    description = "Scheduling contract preview. Needs `scheduling.read`.",
-    params(
-        ("business_unit_id" = String, Path, format = "uuid", description = "The business unit's ID."),
-        ("application_id" = String, Path, format = "uuid", description = "The application's ID."),
-    ),
-    responses(
-        (status = 200, description = "Newest first.", body = ScheduledInterviewList),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden: the caller lacks `scheduling.read`.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not Found: not in this business unit of your organization.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn list_application_interviews() {}
-
-#[utoipa::path(
     post, path = "/v1/business-units/{business_unit_id}/interviews/{event_id}/cancel", tag = "scheduling",
     operation_id = "cancelInterview",
     description = "Scheduling contract preview. Needs `scheduling.manage`.",
@@ -444,16 +321,7 @@ fn cancel_interview() {}
 fn list_my_interviews() {}
 
 #[derive(OpenApi)]
-#[openapi(paths(
-    create_scheduling_link,
-    list_scheduling_links,
-    resend_scheduling_link,
-    share_scheduling_link,
-    cancel_scheduling_link,
-    list_application_interviews,
-    cancel_interview,
-    list_my_interviews,
-))]
+#[openapi(paths(cancel_interview, list_my_interviews,))]
 struct SchedulingContract;
 
 /// Adds the unserved operations, marked `x-contract-only`, and their schemas.
@@ -472,4 +340,13 @@ pub(crate) fn add_to(document: &mut utoipa::openapi::OpenApi) {
         }
     }
     document.merge(preview);
+}
+
+/// The display name is personal data, so it never reaches a log.
+impl std::fmt::Debug for SchedulingInterviewerEligibility {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SchedulingInterviewerEligibility")
+            .field("user_id", &self.user.id)
+            .finish_non_exhaustive()
+    }
 }

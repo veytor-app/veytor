@@ -990,6 +990,8 @@ fn live_board_write_inventory_tracks_the_openapi_contract() {
         BTreeSet::from([
             // Writes only the offer: no card shows it, so it sends no board event.
             "createOffer",
+            // Writes the link and the retention activity date: no card shows either.
+            "createSchedulingLink",
             "createPipelineApplication",
             // Stores a submission only: it reaches a board at its confirmation.
             "submitApplication",

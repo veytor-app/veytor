@@ -94,6 +94,7 @@ pub(crate) struct State {
     pub revoked: HashSet<String>,
     pub fail_token: VecDeque<u16>,
     pub fail_revocation: Option<u16>,
+    pub revocations: usize,
     pub hold: Option<Held>,
     pub key_number: u32,
     pub key_fetches: u32,
@@ -165,6 +166,11 @@ impl CalendarMock {
     /// The next revocation answers `status` and ends nothing.
     pub fn fail_next_revocation(&self, status: u16) {
         self.shared.state().fail_revocation = Some(status);
+    }
+
+    /// How many revocation requests arrived, failed ones included.
+    pub fn revocations(&self) -> usize {
+        self.shared.state().revocations
     }
 
     /// Ends every grant of the account with this address.
