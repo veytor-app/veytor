@@ -908,7 +908,7 @@ pub async fn update_dated(
         id,
         change.email && before.email.is_some(),
         change.phone && before.phone.is_some(),
-        last_activity_at,
+        at,
     )
     .await?;
     // Screening sessions that ran on the old contact, and the grants they made (screening
