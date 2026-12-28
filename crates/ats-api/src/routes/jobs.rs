@@ -1495,6 +1495,7 @@ pub async fn set_job_valid_through(
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
     let unit = scope.business_unit.id;
+    let indexing = state.indexing().await?;
     let mut tx = scope.ctx.tenant_tx().await?;
     require_manage(&mut tx, &scope, id).await?;
     let current = repo::jobs::get_for_no_key_update(&mut tx, unit, id)
@@ -1522,11 +1523,7 @@ pub async fn set_job_valid_through(
     let job = repo::jobs::set_valid_through(&mut tx, unit, id, valid_through, now)
         .await?
         .ok_or(ApiError::NotFound)?;
-    state
-        .indexing()
-        .await?
-        .job(&mut tx, id, IndexingAction::Updated)
-        .await?;
+    indexing.job(&mut tx, id, IndexingAction::Updated).await?;
     repo::audit_logs::append(
         &mut tx,
         &NewAuditEntry {

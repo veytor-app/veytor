@@ -541,6 +541,7 @@ pub async fn archive_business_unit(
     ctx: AuthContext,
     Path(raw_id): Path<String>,
 ) -> Result<Json<BusinessUnitBody>, ApiError> {
+    let indexing = state.indexing().await?;
     let mut tx = ctx.tenant_tx().await?;
     let unit = managed_unit(&ctx, &mut tx, &raw_id).await?;
     if !unit.is_archived() {
@@ -551,9 +552,7 @@ pub async fn archive_business_unit(
             });
         }
         if repo::business_units::archive(&mut tx, unit.id, state.clock.now()).await? {
-            state
-                .indexing()
-                .await?
+            indexing
                 .unit_jobs(&mut tx, unit.id, IndexingAction::Deleted)
                 .await?;
         }
@@ -588,6 +587,7 @@ pub async fn unarchive_business_unit(
     ctx: AuthContext,
     Path(raw_id): Path<String>,
 ) -> Result<Json<BusinessUnitBody>, ApiError> {
+    let indexing = state.indexing().await?;
     let mut tx = ctx.tenant_tx().await?;
     let unit = managed_unit(&ctx, &mut tx, &raw_id).await?;
     if unit.is_archived()
@@ -595,9 +595,7 @@ pub async fn unarchive_business_unit(
             .await
             .map_err(write_error)?
     {
-        state
-            .indexing()
-            .await?
+        indexing
             .unit_jobs(&mut tx, unit.id, IndexingAction::Updated)
             .await?;
     }

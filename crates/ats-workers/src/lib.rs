@@ -493,6 +493,16 @@ const FIT_CONNECTIONS: u32 = 2
 /// stays with the task while the provider answers, one serves its transactions.
 const TALENT_CONNECTIONS: u32 = 2 * talent_jobs::REFRESH_CONCURRENCY as u32;
 
+/// The notifications to Google one server sends at a time. A task holds its connection while
+/// Google answers, two requests of up to 30 seconds each, so without a cap a slow Google would
+/// take the connections of the other jobs. One also keeps two notifications of one job from
+/// overtaking each other inside a process.
+const INDEXING_CONCURRENCY: usize = 1;
+
+/// The connections the Google Indexing task holds, two for each: the task's own and one that
+/// reads what is public.
+const INDEXING_CONNECTIONS: u32 = 2 * INDEXING_CONCURRENCY as u32;
+
 /// The size of the workers' own pool: the idle connections, as many again as the API's default
 /// pool for the tasks that run, and those of the fit jobs and the talent refreshes, so they take
 /// none from the others.
@@ -500,11 +510,12 @@ pub const POOL_CONNECTIONS: u32 = IDLE_CONNECTIONS
     + ats_core::config::DatabaseSettings::DEFAULT_MAX_CONNECTIONS
     + FIT_CONNECTIONS
     + TALENT_CONNECTIONS
-    + webhooks::CONNECTIONS;
+    + webhooks::CONNECTIONS
+    + INDEXING_CONNECTIONS;
 
 // A running resume task holds two connections of the workers' pool. Some of the spare ones stay
-// for the other jobs. The fit jobs, the talent refreshes and the webhook
-// attempts have their own shares above.
+// for the other jobs. The fit jobs, the talent refreshes, the webhook
+// attempts and the Google Indexing task have their own shares above.
 const _: () = assert!(
     2 * (resume_jobs::PARSE_CONCURRENCY + resume_jobs::PURGE_CONCURRENCY)
         < ats_core::config::DatabaseSettings::DEFAULT_MAX_CONNECTIONS as usize
@@ -878,7 +889,11 @@ impl Workers {
         let google_indexing =
             jobs::google_indexing::google_indexing_job(pool.clone(), settings.google_indexing)
                 .await?;
-        supervisor.add(GOOGLE_INDEXING_QUEUE, &google_indexing);
+        supervisor.add_capped(
+            GOOGLE_INDEXING_QUEUE,
+            &google_indexing,
+            INDEXING_CONCURRENCY,
+        );
         supervisor.add(NOOP_JOB, &noop);
         supervisor.add(queue_upkeep::QUEUE_UPKEEP_JOB, &queue_upkeep);
         supervisor.add(PURGE_RATE_WINDOWS_JOB, &purge_rate_windows);

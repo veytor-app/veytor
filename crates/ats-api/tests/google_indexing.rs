@@ -4,8 +4,11 @@
 mod common;
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use ats_core::auth::OrgRole;
+use ats_api::app::{AppState, AuthConfig, LayerConfig};
+
+use ats_core::auth::{OrgRole, SessionSettings};
 use ats_core::db::DbError;
 use ats_core::ids::{BusinessUnitId, JobId, JobOpeningId, OrganizationId};
 use ats_core::jobs::indexing::google::{IndexingClient, IndexingError, Published};
@@ -17,7 +20,9 @@ use ats_core::jobs::{openings, workflow};
 use ats_core::repo::candidates::CreatedBy;
 use ats_core::testing;
 use ats_workers::jobs::google_indexing::google_indexing_job;
+use axum::Router;
 use serde_json::{Value, json};
+use sqlx::postgres::PgPoolOptions;
 use uuid::Uuid;
 
 use common::{AuthApp, ORIGIN, TestResponse, call};
@@ -57,6 +62,30 @@ impl Org {
         let response = self.call(method, uri, body).await;
         assert!(response.status.is_success(), "{uri}: {}", response.text);
         response.json()
+    }
+
+    /// A router on a state that has served nothing yet, whose pool has one connection.
+    async fn on_one_connection(&self) -> Router {
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .acquire_timeout(Duration::from_secs(5))
+            .connect_with(self.app.test_db.connect_options())
+            .await
+            .expect("connect on one connection");
+        let state = AppState::new(pool, testing::digest_keys())
+            .with_clock(self.app.clock.clone())
+            .with_auth(AuthConfig {
+                public_origin: Some(ORIGIN.to_owned()),
+                sessions: SessionSettings::default(),
+                trusted_proxies: Vec::new(),
+            });
+        ats_api::app::router(state, LayerConfig::default())
+    }
+
+    async fn ok_on_one_connection(&self, method: &str, uri: &str, body: Option<Value>) {
+        let router = self.on_one_connection().await;
+        let response = call(&router, method, uri, &self.owner, body).await;
+        assert!(response.status.is_success(), "{uri}: {}", response.text);
     }
 
     fn jobs(&self) -> String {
@@ -278,6 +307,35 @@ async fn archiving_a_unit_and_bringing_it_back_notify_each_open_job() {
     assert_eq!(org.take_queued().await, both(UPDATED));
     org.ok("POST", &format!("{unit}/unarchive"), None).await;
     assert_eq!(org.take_queued().await, []);
+}
+
+/// The producer's first use takes a connection from the pool, so a route must not reach it while
+/// its transaction holds the only one.
+#[tokio::test]
+async fn the_first_notification_of_a_process_needs_no_second_connection() {
+    let org = Org::new().await;
+    testing::create_business_unit(&org.app.pool, org.id, "Second").await;
+    let job = org.pending_job(1).await;
+    let unit = format!("/v1/business-units/{}", org.unit);
+    let approval = json!({ "approval_id": job["pending_approval"]["id"] });
+
+    let approve = format!("{}/{}/approve", org.jobs(), id(&job));
+    org.ok_on_one_connection("POST", &approve, Some(approval))
+        .await;
+    org.assert_queued(&job, UPDATED).await;
+
+    let valid_through = format!("{}/{}/valid-through", org.jobs(), id(&job));
+    let date = json!({ "valid_through": "2030-01-01T00:00:00Z" });
+    org.ok_on_one_connection("PUT", &valid_through, Some(date))
+        .await;
+    org.assert_queued(&job, UPDATED).await;
+
+    org.ok_on_one_connection("POST", &format!("{unit}/archive"), None)
+        .await;
+    org.assert_queued(&job, DELETED).await;
+    org.ok_on_one_connection("POST", &format!("{unit}/unarchive"), None)
+        .await;
+    org.assert_queued(&job, UPDATED).await;
 }
 
 #[tokio::test]
