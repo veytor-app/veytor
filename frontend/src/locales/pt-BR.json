@@ -1984,7 +1984,7 @@
         },
         "syncReason": {
           "no_credential": "O calendário não está conectado.",
-          "access_revoked": "O acesso ao calendário foi revogado.",
+          "access_revoked": "O entrevistador não tem mais acesso a esta unidade de negócio, então a entrevista não foi gravada no calendário. Reatribua ou cancele a entrevista.",
           "provider_error": "O provedor retornou um erro.",
           "conflict": "O entrevistador estava ocupado nesse horário.",
           "unverified": "Não foi possível confirmar o resultado. Verifique o calendário."

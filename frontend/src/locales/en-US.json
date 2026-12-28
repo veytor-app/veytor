@@ -1984,7 +1984,7 @@
         },
         "syncReason": {
           "no_credential": "The calendar is not connected.",
-          "access_revoked": "Access to the calendar was revoked.",
+          "access_revoked": "The interviewer no longer has access to this business unit, so the interview was not written to their calendar. Reassign or cancel it.",
           "provider_error": "The provider returned an error.",
           "conflict": "The interviewer was busy at this time.",
           "unverified": "The result could not be confirmed. Check the calendar."
