@@ -9,8 +9,8 @@ use ats_core::auth::api_keys::Guard;
 use ats_core::db;
 use ats_core::ids::{BusinessUnitId, OrganizationId, SchedulingLinkId, UserId};
 use ats_core::portal::sessions;
-use ats_core::privacy::audit::{Actor, CalendarDisconnectedBy};
 use ats_core::privacy::ExportAudience;
+use ats_core::privacy::audit::{Actor, CalendarDisconnectedBy};
 use ats_core::privacy::registry::{CandidateRef, PROVIDERS};
 use ats_core::scheduling::booking::link::{LinkToken, SchedulingLinkKey};
 use ats_core::scheduling::booking::{self, access, sweep};
@@ -670,10 +670,7 @@ async fn holding(world: &World, table: &str, id: Uuid) -> (Transaction<'static, 
 
 async fn lock_row(tx: &mut Transaction<'static, Postgres>, table: &str, id: Uuid) {
     let sql = format!("SELECT id FROM {table} WHERE id = '{id}' FOR UPDATE");
-    sqlx::query(&sql)
-        .execute(&mut **tx)
-    .await
-    .unwrap();
+    sqlx::query(&sql).execute(&mut **tx).await.unwrap();
 }
 
 /// Two IDs, lower first. The tests store the higher one first, so an unordered statement
@@ -763,7 +760,13 @@ async fn the_sweep_passes_over_a_held_link() {
         for (id, application) in [(HIGH, 0), (LOW, 1)] {
             run(&world, &world.link_sql(id, application)).await.unwrap();
             if open_or_booked == "booked" {
-                let event = world.event_sql(id, application, application, "account", 10 + 2 * application as u8);
+                let event = world.event_sql(
+                    id,
+                    application,
+                    application,
+                    "account",
+                    10 + 2 * application as u8,
+                );
                 run(&world, &event).await.unwrap();
             }
         }
