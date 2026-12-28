@@ -15103,7 +15103,7 @@
               },
               "posting_json_ld": {
                 "additionalProperties": {},
-                "description": "The schema.org `JobPosting` of the job. Escape `<`, `>`, `&`, U+2028, and U+2029 as\n`\\u` sequences before writing it into a `script` element. `null` only when the server has\nno public origin configured.",
+                "description": "The schema.org `JobPosting` of the job. Escape `<`, `>`, `&`, U+2028, and U+2029 as\n`\\u` sequences before writing it into a `script` element. `null` once `valid_through` has\npassed, and when the server has no public origin configured.",
                 "propertyNames": {
                   "type": "string"
                 },
@@ -44894,7 +44894,7 @@
     },
     "/v1/public/organizations/{organization_slug}/feeds/jobs.xml": {
       "get": {
-        "description": "Public: no credential. Newest first, at most 5,000 jobs. An unknown organization and an\norganization with no open job get the same `404` as every public read.",
+        "description": "Public: no credential. Newest first, at most 5,000 jobs. An unknown organization and an\norganization with no open job get the same `404` as every public read. A job whose\n`valid_through` has passed is not in the feed.",
         "operationId": "getJobFeed",
         "parameters": [
           {

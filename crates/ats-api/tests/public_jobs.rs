@@ -654,6 +654,59 @@ async fn an_open_job_extends_and_clears_valid_through_with_an_audit_row() {
     assert_eq!(closed.status, 409, "{}", closed.text);
 }
 
+/// Career builder v2 §8.1: a passed date takes the job out of the search engines and the feed,
+/// and leaves it open.
+#[tokio::test]
+async fn a_passed_valid_through_removes_the_posting_and_the_feed_entry() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let mut body = content("Engineer");
+    body["valid_through"] = json!("2030-03-01T12:00:00Z");
+    body["location_postal_code"] = json!("78701");
+    acme.call(
+        &app,
+        "PATCH",
+        &format!("/v1/business-units/{}", acme.unit),
+        Some(json!({ "website_url": "https://acme.example/" })),
+    )
+    .await;
+    let draft = acme.call(&app, "POST", &acme.jobs(), Some(body)).await;
+    let pending = acme.transition(&app, &draft, "submit", None).await;
+    let approval = pending["pending_approval"]["id"].clone();
+    let dated = acme
+        .transition(
+            &app,
+            &pending,
+            "approve",
+            Some(json!({ "approval_id": approval })),
+        )
+        .await;
+    let undated = acme.open(&app, "Designer").await;
+    let page = format!("/v1/public/organizations/acme/jobs/{}", id(&dated));
+    let feed = "/v1/public/organizations/acme/feeds/jobs.xml";
+
+    app.clock.set("2030-03-01T11:59:59Z".parse().unwrap());
+    let posting = public(&app, &page).await.json()["posting_json_ld"].clone();
+    assert_eq!(posting["validThrough"], "2030-03-01T12:00:00Z", "{posting}");
+    assert_eq!(posting["jobLocation"]["address"]["postalCode"], "78701");
+    assert_eq!(
+        posting["hiringOrganization"]["sameAs"],
+        "https://acme.example/"
+    );
+    let xml = public(&app, feed).await.text;
+    assert!(xml.contains(&id(&dated)), "{xml}");
+    assert!(xml.contains("<postalcode>78701</postalcode>"), "{xml}");
+
+    app.clock.set("2030-03-01T12:00:00Z".parse().unwrap());
+    let expired = public(&app, &page).await;
+    assert_eq!(expired.status, 200, "{}", expired.text);
+    assert_eq!(expired.json()["posting_json_ld"], Value::Null);
+    assert_eq!(expired.json()["valid_through"], "2030-03-01T12:00:00Z");
+    let xml = public(&app, feed).await.text;
+    assert!(!xml.contains(&id(&dated)), "{xml}");
+    assert!(xml.contains(&id(&undated)), "{xml}");
+}
+
 #[tokio::test]
 async fn valid_through_is_tenant_scoped_permissioned_and_atomic_with_its_audit_row() {
     let app = AuthApp::new().await;

@@ -249,9 +249,14 @@ pub struct Feed {
 }
 
 /// The open jobs of the organization with `slug`, or of the unit with the published career site
-/// `site`. `NotFound` for an unknown slug, for an organization with no open job, and for a `site`
+/// `site`, that are still [offered](crate::jobs::distribution::is_offered) at `now`. `NotFound` for an unknown slug, for an organization with no open job, and for a `site`
 /// that names no published site of it.
-pub async fn feed(pool: &PgPool, slug: &str, site: Option<&str>) -> Result<Feed, PublicError> {
+pub async fn feed(
+    pool: &PgPool,
+    slug: &str,
+    site: Option<&str>,
+    now: jiff::Timestamp,
+) -> Result<Feed, PublicError> {
     let organization_id = crate::organizations::public_id_by_slug(pool, slug)
         .await?
         .ok_or(PublicError::NotFound)?;
@@ -267,7 +272,7 @@ pub async fn feed(pool: &PgPool, slug: &str, site: Option<&str>) -> Result<Feed,
             .await?
             .ok_or(PublicError::NotFound)?;
     }
-    let rows = job_public::feed(&mut tx, site, MAX_FEED_JOBS).await?;
+    let rows = job_public::feed(&mut tx, site, now, MAX_FEED_JOBS).await?;
     tx.commit().await?;
     Ok(Feed {
         organization_name: name,

@@ -100,6 +100,7 @@ fn job() -> impl Strategy<Value = PublicJob> {
         option::of(any_text()),
         any::<bool>(),
         prop::collection::vec((any_text(), any_text(), any::<bool>()), 0..3),
+        option::of(any_text()),
     )
         .prop_map(
             |(
@@ -113,6 +114,7 @@ fn job() -> impl Strategy<Value = PublicJob> {
                 department,
                 remote,
                 requirements,
+                postal_code,
             )| {
                 PublicJob {
                     form_revision: String::new(),
@@ -148,7 +150,7 @@ fn job() -> impl Strategy<Value = PublicJob> {
                     },
                     organization_slug: "northstar".to_owned(),
                     logo_url: None,
-                    postal_code: None,
+                    postal_code,
                     valid_through: None,
                     website_url: None,
                     description,
@@ -209,7 +211,7 @@ proptest! {
                 &optional(summary.location.subdivision_code.as_ref())
             );
             prop_assert_eq!(&fields["country"], &xml_text(&summary.location.country_code));
-            prop_assert_eq!(&fields["postalcode"], "");
+            prop_assert_eq!(&fields["postalcode"], &optional(job.postal_code.as_ref()));
             prop_assert_eq!(&fields["description"], &job_body_html(job));
             prop_assert_eq!(
                 &fields["salary"],
