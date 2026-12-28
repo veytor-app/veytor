@@ -34,9 +34,11 @@ use crate::privacy::registry::{
     CandidateDataProvider, CandidateRef, CurrentKeys, PROVIDERS, PrivacyError,
 };
 use crate::privacy::requests::{PrivacyRequest, RequestKind, RequestStatus, RequestedBy};
+use crate::queue::{CalendarSyncInput, CalendarSyncQueue as _};
 use crate::queue::{PURGE_AI_DERIVED_QUEUE, PurgeAiDerivedInput, purge_retry_policy};
 use crate::repo;
 use crate::repo::candidates::Candidate;
+use crate::scheduling::booking::{self, jobs::CalendarSyncProducer};
 use crate::storage::ObjectKey;
 use crate::tenancy::TenantTx;
 
@@ -140,6 +142,7 @@ pub struct Erasure {
     profile: fn(CountryCode) -> PrivacyProfile,
     deletions: Arc<Mutex<Option<DeleteObjectsJob>>>,
     purges: Arc<Mutex<Option<PurgeJob>>>,
+    calendar_syncs: Arc<Mutex<Option<CalendarSyncProducer>>>,
 }
 
 /// The producer of the purge of AI-derived resume data. Only the workers run that queue.
@@ -187,6 +190,7 @@ impl Erasure {
             profile: CountryPackRegistry::privacy_profile,
             deletions: Arc::new(Mutex::new(None)),
             purges: Arc::new(Mutex::new(None)),
+            calendar_syncs: Arc::default(),
         }
     }
 
@@ -205,6 +209,7 @@ impl Erasure {
     pub async fn prepare(&self) -> Result<(), DbError> {
         self.deletions().await?;
         self.purges().await?;
+        self.calendar_syncs().await?;
         Ok(())
     }
 
@@ -241,6 +246,41 @@ impl Erasure {
             .expect("purge job lock")
             .get_or_insert(job)
             .clone())
+    }
+
+    async fn calendar_syncs(&self) -> Result<CalendarSyncProducer, DbError> {
+        if let Some(job) = self.calendar_syncs.lock().expect("sync job lock").clone() {
+            return Ok(job);
+        }
+        let job = CalendarSyncProducer::build(self.pool.clone()).await?;
+        Ok(self
+            .calendar_syncs
+            .lock()
+            .expect("sync job lock")
+            .get_or_insert(job)
+            .clone())
+    }
+
+    /// Enqueues the calendar sync of every event whose purge the providers' erase started
+    /// (interview scheduling spec §7.10).
+    async fn enqueue_provider_purges(
+        &self,
+        tx: &mut TenantTx,
+        candidate: &CandidateRef,
+    ) -> Result<(), DbError> {
+        let events = booking::privacy::pending_purges(tx, candidate).await?;
+        if events.is_empty() {
+            return Ok(());
+        }
+        let queue = self.calendar_syncs().await?;
+        for event_id in events {
+            let input = CalendarSyncInput {
+                organization_id: tx.organization_id().as_uuid(),
+                event_id,
+            };
+            queue.enqueue(tx.conn(), &input).await?;
+        }
+        Ok(())
     }
 
     /// Enqueues the purge of `candidate`'s AI-derived resume data in `tx` (resume matching spec
@@ -530,6 +570,7 @@ impl Erasure {
                 keys.insert(key);
             }
         }
+        self.enqueue_provider_purges(tx, reference).await?;
         withdraw_active_consents(tx, reference, requester, trace_id.clone()).await?;
         for key in &keys {
             repo::object_deletions::insert(tx, request.id, key, reference.at).await?;

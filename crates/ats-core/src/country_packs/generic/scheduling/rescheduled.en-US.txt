@@ -1,0 +1,9 @@
+Choose a new time for your interview for {job_title} at {organization_name}
+---
+Hello,
+
+Your interview for {job_title} on {start_local} is no longer at that time, because you chose to reschedule it.
+
+Choose a new time on your booking page. We send you a confirmation when you have booked it.
+
+{organization_name}

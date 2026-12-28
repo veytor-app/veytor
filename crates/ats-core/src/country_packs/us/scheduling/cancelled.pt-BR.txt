@@ -1,0 +1,7 @@
+Sua entrevista para {job_title} em {organization_name} foi cancelada
+---
+Olá,
+
+Você cancelou a sua entrevista para a vaga de {job_title} em {start_local}.
+
+{organization_name}

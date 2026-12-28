@@ -89,7 +89,9 @@ fn identity(claims: &Claims) -> Option<Identity> {
 }
 
 fn graph_time(instant: Timestamp) -> Value {
-    let utc = Offset::UTC.to_datetime(instant);
+    // Whole seconds: Graph is not asked to read a finer instant.
+    let whole = Timestamp::from_second(instant.as_second()).unwrap_or(instant);
+    let utc = Offset::UTC.to_datetime(whole);
     json!({ "dateTime": utc.to_string(), "timeZone": "UTC" })
 }
 
@@ -130,6 +132,8 @@ pub(in crate::scheduling::calendar) async fn free_busy(
         "schedules": [address],
         "startTime": graph_time(window.start),
         "endTime": graph_time(window.end),
+        // The default of 30 is longer than the shortest interview's conflict check.
+        "availabilityViewInterval": 5,
     });
     let path = [VERSION, "me", "calendar", "getSchedule"];
     let headers = [("Prefer", "outlook.timezone=\"UTC\"")];
@@ -250,9 +254,20 @@ pub(in crate::scheduling::calendar) async fn create_event(
             &[IMMUTABLE_IDS],
             Some(&body),
         )
-        .await?
-        .success()?;
-    provider_event(&answer)
+        .await?;
+    let duplicate = answer
+        .body
+        .as_ref()
+        .and_then(|body| body.pointer("/error/code"))
+        .and_then(Value::as_str)
+        == Some("ErrorDuplicateTransactionId");
+    if duplicate {
+        // An earlier create of this ID made the event after the lookup above.
+        return find_event(api, event.scheduled_event_id)
+            .await?
+            .ok_or(CalendarError::Retryable);
+    }
+    provider_event(&answer.success()?)
 }
 
 /// Graph tells the attendees of a meeting that its organizer deletes. It has no silent way, so
