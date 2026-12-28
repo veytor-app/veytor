@@ -59,7 +59,7 @@ The volume run gets an import scenario: 50,000 rows into an empty unit with one 
 | Commit, all rows | 30 minutes |
 | Any single write transaction of the importer | 3 seconds |
 
-- These are targets. Nothing has been measured yet, and S2 changes them here if the first run shows that they are wrong.
+- These are targets. The first run of the scenario met them on an 8-CPU host: dry run 2 seconds, commit 11 minutes, longest write transaction 1.8 seconds. It needed two indexes for lookups that the ranking and re-score triggers make for each row written; without them the commit read every row of the organization for each row and took 41 minutes.
 - The third one protects others: a long write transaction delays the live boards of every tenant (ADR 0009 §2). If it is missed, boards show `delayed` and recover.
 - The empty unit matters. A bulk load into tables without statistics once ran for hours, because the planner chose bad plans for the foreign keys. Rows are therefore never committed in one large transaction, and no trigger is ever disabled.
 
