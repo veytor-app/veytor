@@ -28424,8 +28424,7 @@
         "summary": "Confirm the preview and import its rows.",
         "tags": [
           "imports"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/imports/{import_id}/errors.csv": {
