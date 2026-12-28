@@ -76,13 +76,18 @@ jobs:
       # that missed it, each with its own harness and API.
       - name: Build both commits
         run: |
+          # The old commit was squashed into main: only its pull request still has it.
+          git fetch -q origin refs/pull/507/head
           for pair in old:9dceb845e47da87bd95b9e1137e1e8a440b666f9 new:5efac4de55e7b7d37af9230cd698a40327b5c569; do
             name="${pair%%:*}"
             git worktree add -q --detach "$RUNNER_TEMP/src-$name" "${pair#*:}"
+            python3 .github/scripts/save-ab-all-passes.py "$RUNNER_TEMP/src-$name/crates/ats-load/src/run.rs"
             (cd "$RUNNER_TEMP/src-$name" && CARGO_TARGET_DIR="$RUNNER_TEMP/target-$name" \
               cargo build --locked --release -p ats-api -p ats-load)
+            rm -rf "$RUNNER_TEMP/target-$name/release/deps" "$RUNNER_TEMP/target-$name/release/build"
           done
-      - name: Alternate the paced save of both commits
+          df -h "$RUNNER_TEMP"
+      - name: Alternate the save of both commits
         env:
           ATS_LOAD_RUNNER: GitHub-hosted ${{ runner.name }}
           PGHOST: localhost
