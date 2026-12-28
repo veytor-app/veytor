@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 115] = [
+pub const SWITCH_STEPS: [(&str, &str); 117] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -70,6 +70,7 @@ pub const SWITCH_STEPS: [(&str, &str); 115] = [
     ("post", "/v1/business-units/{business_unit_id}/archive"),
     ("post", "/v1/business-units/{business_unit_id}/unarchive"),
     ("put", "/v1/me/scheduling-preferences"),
+    ("delete", "/v1/me/calendar-connection"),
     (
         "post",
         "/v1/business-units/{business_unit_id}/interviewer-pools",
@@ -316,6 +317,7 @@ pub const SWITCH_STEPS: [(&str, &str); 115] = [
     ("put", "/v1/users/{user_id}/memberships"),
     ("post", "/v1/users/{user_id}/deactivate"),
     ("post", "/v1/users/{user_id}/reactivate"),
+    ("delete", "/v1/users/{user_id}/calendar-connection"),
     ("post", "/v1/api-keys"),
     ("delete", "/v1/api-keys/{api_key_id}"),
     ("post", "/v1/me/mcp-keys"),
@@ -366,6 +368,11 @@ pub const SWITCH_STEPS: [(&str, &str); 115] = [
 /// Documented write operations the pass leaves out, with a one-line reason each. Every write of
 /// the document is a step today.
 pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
+    (
+        "post",
+        "/v1/me/calendar-connection/authorize",
+        "needs a provider client; tests/calendar_connection.rs covers it",
+    ),
     (
         "post",
         "/v1/me/gate-proposals/{proposal_id}/confirm",
@@ -1317,6 +1324,8 @@ async fn switch(
         | ("delete", "/v1/api-keys/{api_key_id}")
         | ("delete", "/v1/invitations/{invitation_id}")
         | ("delete", "/v1/llm-credentials")
+        | ("delete", "/v1/me/calendar-connection")
+        | ("delete", "/v1/users/{user_id}/calendar-connection")
         | ("delete", "/v1/auth/sessions/current") => (Auth::Staff, None, 204),
         ("post", "/v1/business-units/{business_unit_id}/candidates") => (
             Auth::Staff,

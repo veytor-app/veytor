@@ -988,6 +988,8 @@ fn live_board_write_inventory_tracks_the_openapi_contract() {
     assert_eq!(
         writes,
         BTreeSet::from([
+            // A link is on no card, so it sends no board event.
+            "createSchedulingLink",
             // Writes only the offer: no card shows it, so it sends no board event.
             "createOffer",
             "createPipelineApplication",

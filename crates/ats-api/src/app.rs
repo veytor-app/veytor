@@ -36,6 +36,9 @@ use ats_core::pipeline::events::{CursorKeys, LiveSettings};
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::DEFAULT_RETENTION_SWEEP_SCHEDULE;
 use ats_core::scheduling::booking::link::SchedulingLinkKey;
+use ats_core::scheduling::calendar::adapters::{google, microsoft};
+use ats_core::scheduling::calendar::{CalendarProvider, OAuthClient, ProviderSettings};
+use ats_core::scheduling::connections::CalendarProviders;
 use ats_core::secret::Secret;
 use ats_core::secrets::SecretKeys;
 use ats_core::storage::{ConfiguredStore, StorageError, StorageSettings};
@@ -95,6 +98,8 @@ pub struct ApiConfig {
     /// provider keys (ADR 0003 §6). `None` when unset: the API still starts, and storing such a
     /// secret fails with `503 encryption-not-configured`.
     pub secrets: Option<Arc<SecretKeys>>,
+    /// The calendar providers with a client (`GOOGLE_OAUTH_*`, `MICROSOFT_OAUTH_*`).
+    pub calendars: Vec<Arc<ProviderSettings>>,
     /// `WEBHOOK_ALLOW_HTTP`, `WEBHOOK_ALLOWED_CIDRS`, `WEBHOOK_DENIED_CIDRS`.
     pub webhooks: WebhookSettings,
     /// Stable independent screening hash key (ADR 0018 A6). Without it, account-secret writes are disabled.
@@ -333,6 +338,11 @@ impl ApiConfig {
             llm_credentials_fallback: CredentialsFallback::from_lookup(&lookup)?,
             llm_private_endpoints: PrivateEndpoints::from_lookup(&lookup)?,
             secrets: SecretKeys::from_lookup(&lookup)?.map(Arc::new),
+            calendars: [google::settings(&lookup)?, microsoft::settings(&lookup)?]
+                .into_iter()
+                .flatten()
+                .map(Arc::new)
+                .collect(),
             webhooks: WebhookSettings::from_lookup(&lookup)?,
             screening_hash_key: HashKey::from_lookup(&lookup)?,
             screening: ScreeningConfig::from_lookup(&lookup)?,
@@ -579,6 +589,8 @@ pub struct AppState {
     pub background: BackgroundTasks,
     privacy_notice_trusted_origins: Vec<String>,
     privacy_notice_recovery_origin: Option<String>,
+    /// The calendar providers this deployment has a client for.
+    pub calendars: CalendarProviders,
     pub(crate) deliver_notice: Option<ats_core::privacy::jobs::DeliverNoticeJob>,
     stage_entry: Arc<OnceCell<Arc<dyn StageEntryDispatch>>>,
     webhook_queue: Arc<OnceCell<Arc<dyn WebhookQueue>>>,
@@ -694,6 +706,7 @@ impl AppState {
             background: BackgroundTasks::new(),
             privacy_notice_trusted_origins: Vec::new(),
             privacy_notice_recovery_origin: None,
+            calendars: CalendarProviders::default(),
             deliver_notice: None,
             stage_entry: Arc::new(OnceCell::new()),
             webhook_queue: Arc::new(OnceCell::new()),
@@ -990,6 +1003,11 @@ impl AppState {
         self
     }
 
+    pub fn with_calendar_provider(mut self, provider: Arc<dyn CalendarProvider>) -> Self {
+        self.calendars.insert(provider);
+        self
+    }
+
     pub fn with_secrets(mut self, secrets: Arc<SecretKeys>) -> Self {
         self.secrets = Some(secrets);
         self
@@ -1104,6 +1122,8 @@ async fn log_request(request: Request, next: Next) -> Response {
 /// Startup failures. The API never starts serving after one of these.
 #[derive(Debug, thiserror::Error)]
 pub enum StartupError {
+    #[error("cannot set up the calendar provider client")]
+    CalendarClient,
     #[error(transparent)]
     Database(#[from] DbError),
     #[error("cannot listen on the configured address")]
@@ -1387,6 +1407,11 @@ impl PreparedApi {
         state.storage = storage;
         state.email = email;
         state.secrets = config.secrets.clone();
+        for settings in &config.calendars {
+            let client = OAuthClient::new(ProviderSettings::clone(settings), state.clock.clone())
+                .map_err(|_| StartupError::CalendarClient)?;
+            state.calendars.insert(Arc::new(client));
+        }
         state.webhooks = Arc::new(config.webhooks.clone());
         state.screening_hash_key = config.screening_hash_key.clone();
         state.screening = config.screening.clone();

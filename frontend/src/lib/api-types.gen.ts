@@ -1214,6 +1214,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/availability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * When the members of a pool are free.
+         * @description Reads every eligible member's free/busy from their calendar provider. Requires
+         *     `scheduling.read`.
+         */
+        get: operations["getInterviewerPoolAvailability"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/interviews/{event_id}/cancel": {
         parameters: {
             query?: never;
@@ -2314,7 +2335,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Calendar connection contract preview. The provider's redirect, a top-level browser navigation with the session cookie and the state cookie. Every answer clears the state cookie. */
+        /** Where the provider sends the browser back. Every answer clears the state cookie. */
         get: operations["completeCalendarAuthorization"];
         put?: never;
         post?: never;
@@ -2715,11 +2736,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Calendar connection contract preview. Your own connection; a user session only. */
+        /** Your calendar connection, or `null`, and the providers you can connect. */
         get: operations["getMyCalendarConnection"];
         put?: never;
         post?: never;
-        /** @description Calendar connection contract preview. A user session only. */
+        /** Disconnect your calendar. A user session only. */
         delete: operations["disconnectMyCalendar"];
         options?: never;
         head?: never;
@@ -2735,7 +2756,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Calendar connection contract preview. Starts a connect or a reconnect; a user session only. Sets the `__Host-veytor_calendar_oauth` cookie that the callback needs. */
+        /**
+         * Start a connect, or a reconnect of a connection that needs one.
+         * @description Send the browser to `authorization_url`. A user session only.
+         */
         post: operations["authorizeCalendarConnection"];
         delete?: never;
         options?: never;
@@ -4083,7 +4107,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** @description Calendar connection contract preview. Removes another user's connection. Needs `users.manage`. */
+        /** Remove another user's calendar connection. Needs `users.manage`. */
         delete: operations["disconnectUserCalendar"];
         options?: never;
         head?: never;
@@ -4799,6 +4823,21 @@ export interface components {
         AuthenticityWarningCode: "hidden_text" | "prompt_injection" | "hidden_text_unchecked" | "delimiter_spoofing";
         AuthorizeCalendarConnection: {
             provider: components["schemas"]["CalendarProviderName"];
+        };
+        AvailabilityMember: {
+            eligibility: components["schemas"]["PreviewEligibility"];
+            /**
+             * Format: int32
+             * @description How many of the slot starts this member is free for.
+             */
+            slot_count: number;
+            user: components["schemas"]["PoolMemberUser"];
+        };
+        AvailabilitySlot: {
+            /** Format: date-time */
+            starts_at: string;
+            /** @description The members who are free, in rotation order. */
+            user_ids: string[];
         };
         BookSchedulingSlot: {
             reminder_channel: components["schemas"]["SchedulingReminderChannel"];
@@ -6893,6 +6932,11 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        InterviewerPoolAvailability: {
+            members: components["schemas"]["AvailabilityMember"][];
+            /** @description By start. Busy times and event titles are never part of the answer. */
+            slots: components["schemas"]["AvailabilitySlot"][];
+        };
         InterviewerPoolList: {
             items: components["schemas"]["InterviewerPool"][];
         };
@@ -8447,6 +8491,12 @@ export interface components {
         };
         /** @enum {string} */
         PostingPrincipalKind: "user" | "api_key";
+        /**
+         * @description Whether a member can be booked now. `provider_unavailable` is a member whose calendar
+         *     provider did not answer.
+         * @enum {string}
+         */
+        PreviewEligibility: "eligible" | "not_connected" | "needs_reconnect" | "no_preferences" | "no_access" | "provider_unavailable";
         /**
          * @description Who created a job.
          * @enum {string}
@@ -16070,6 +16120,99 @@ export interface operations {
             };
         };
     };
+    getInterviewerPoolAvailability: {
+        parameters: {
+            query: {
+                /** @description The first instant a slot may start. */
+                from: string;
+                /** @description Slots start before this; at most 336 hours after `from`. */
+                to: string;
+                /** @description 15 to 240. */
+                duration_minutes: number;
+            };
+            header?: never;
+            path: {
+                business_unit_id: string;
+                pool_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The free slots. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InterviewerPoolAvailability"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. Codes: `scheduling.window_invalid`, `scheduling.duration_invalid`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Encryption-not-configured. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     cancelInterview: {
         parameters: {
             query?: never;
@@ -22900,7 +23043,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Encryption-not-configured. */
+            /** @description Encryption-not-configured, or a database lock wait timed out. */
             503: {
                 headers: {
                     [name: string]: unknown;
