@@ -43,6 +43,29 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND transition_id
     Ok(())
 }
 
+/// Ends the candidate emails of an application whose candidate has no address, so that no
+/// delivery claims them and an address added later does not revive them.
+pub(crate) async fn skip_no_email(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    application: Uuid,
+    at: Timestamp,
+) -> Result<(), DbError> {
+    const SKIP: &str = "
+UPDATE stage_automation_runs
+SET status = 'skipped', outcome_code = 'no_email', completed_at = to_timestamp($4::float8 / 1000000)
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND application_id = $3
+  AND automation_json ->> 'type' = 'send_candidate_email' AND status = 'pending'";
+    sqlx::query(&tenant_sql(SKIP))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(application)
+        .bind(micros(at))
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
 /// Snapshot each automation of each transition while the stage is locked. Each recipient gets its
 /// own run.
 pub(crate) async fn insert(

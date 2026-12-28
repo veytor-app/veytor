@@ -46,6 +46,7 @@ pub mod privacy_requests;
 pub mod public_jobs;
 pub mod recorded_requests;
 pub mod recovery_code;
+pub mod rediscovery;
 pub mod referral_links;
 pub mod resumes;
 pub mod roles;

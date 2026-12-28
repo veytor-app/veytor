@@ -12816,17 +12816,12 @@
                   "string",
                   "null"
                 ]
-              },
-              "source": {
-                "$ref": "#/components/schemas/ApplicationSource",
-                "description": "Where the application came from, also without submissions."
               }
             },
             "required": [
               "history",
               "automation_runs",
               "intake",
-              "source",
               "resume_document_id",
               "distance",
               "masked_fields"
@@ -12871,6 +12866,10 @@
           "scorecards": {
             "$ref": "#/components/schemas/PipelineScorecardCounts"
           },
+          "source": {
+            "$ref": "#/components/schemas/ApplicationSource",
+            "description": "Where the application came from."
+          },
           "stage_entered_at": {
             "format": "date-time",
             "type": "string"
@@ -12888,6 +12887,7 @@
           "job_id",
           "candidate",
           "stage_id",
+          "source",
           "revision",
           "stage_entered_at",
           "created_at",
@@ -32582,7 +32582,7 @@
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/rediscovery": {
       "get": {
-        "description": "Contract preview. The job's latest run and the suggestions of its current run that are still `suggested`, whose candidate has no application to the job, and whose two consents are the ones they were made under. Requires applications.read.",
+        "description": "Lists the suggestions of the job's current run that are still `suggested`, whose candidate has\nno application to the job, and whose two consents are the ones they were made under, ranked\n`1…n`. Needs a user session, `applications.read`, and `candidates.pii.read` in the unit.",
         "operationId": "getJobRediscovery",
         "parameters": [
           {
@@ -32633,7 +32633,7 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "Forbidden: an API key, or a missing permission."
           },
           "404": {
             "content": {
@@ -32666,10 +32666,10 @@
             "description": "Retryable lock timeout."
           }
         },
+        "summary": "The job's latest rediscovery run and the people it suggests.",
         "tags": [
           "talent-pool"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links": {
@@ -36140,7 +36140,7 @@
     },
     "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add": {
       "post": {
-        "description": "Contract preview. Creates the application in the first active stage with source `talent_rediscovery`. Requires applications.manage.",
+        "description": "Creates the application in the first active stage with source `talent_rediscovery`, only as\nthe confirmed plan said. Needs a user session, `applications.manage`, and\n`candidates.pii.read` in the unit.",
         "operationId": "addRediscoverySuggestion",
         "parameters": [
           {
@@ -36211,7 +36211,7 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "Forbidden: an API key, or a missing permission."
           },
           "404": {
             "content": {
@@ -36274,15 +36274,15 @@
             "description": "Retryable lock timeout."
           }
         },
+        "summary": "Adds a suggested person to the job's pipeline.",
         "tags": [
           "talent-pool"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add-plan": {
       "get": {
-        "description": "Contract preview. What adding the suggestion would do now. Requires applications.manage.",
+        "description": "Needs a user session, `applications.manage`, and `candidates.pii.read` in the unit.",
         "operationId": "getRediscoveryAddPlan",
         "parameters": [
           {
@@ -36333,7 +36333,7 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "Forbidden: an API key, or a missing permission."
           },
           "404": {
             "content": {
@@ -36376,15 +36376,15 @@
             "description": "Retryable lock timeout."
           }
         },
+        "summary": "What adding a suggested person would do now.",
         "tags": [
           "talent-pool"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/dismiss": {
       "post": {
-        "description": "Contract preview. Dismisses a suggestion of the job's current run. Requires applications.manage.",
+        "description": "Needs a user session, `applications.manage`, and `candidates.pii.read` in the unit.",
         "operationId": "dismissRediscoverySuggestion",
         "parameters": [
           {
@@ -36435,7 +36435,7 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "Forbidden: an API key, or a missing permission."
           },
           "404": {
             "content": {
@@ -36478,10 +36478,10 @@
             "description": "Retryable lock timeout."
           }
         },
+        "summary": "Dismisses a suggestion, so that no later run suggests the person for this job again. The one\nexception: a consent withdrawal deletes the dismissal, so after a new grant a later run can\nsuggest the person again.",
         "tags": [
           "talent-pool"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/referral-links": {

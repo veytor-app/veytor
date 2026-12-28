@@ -336,7 +336,7 @@ async fn record_send(
 
 /// The `en-US` label of a default stage, for server-side text (spec `pipeline-and-scorecards`
 /// §3). A key without a label stays as it is.
-fn default_stage_label(key: &str) -> &str {
+pub(crate) fn default_stage_label(key: &str) -> &str {
     match key {
         "applied" => "Applied",
         "screening" => "Screening",
