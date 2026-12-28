@@ -87,6 +87,48 @@ test("a generated career site becomes public only when published, and can be rol
     await page.getByTestId("career-publish").click();
     await page.getByTestId("career-confirm-publish").click();
     await expect(page.getByTestId("career-publish")).toBeDisabled();
+    await test.step("edits show in the preview before a save, and added, moved and removed sections persist", async () => {
+      await app.open("/settings/career-site");
+      await page.getByTestId("career-edit-document").click();
+      const preview = page.getByTestId("career-preview");
+      const shown = preview.getByTestId(/^career-block-/);
+      const order = () => shown.evaluateAll((all) => all.map((block) => block.getAttribute("data-testid")));
+      const hero = page.getByTestId("career-edit-hero");
+      await hero.locator("summary").click();
+      await hero.getByLabel(app.t("jobs.careerSite.fields.headline")).fill("Edited, not saved");
+      await expect(preview.getByTestId("career-block-hero")).toContainText("Edited, not saved");
+      await expect(page.getByTestId("career-unsaved")).toBeVisible();
+      await expect(page.getByTestId("career-publish")).toBeDisabled();
+      await page.getByTestId("career-brand-color").fill("#123456");
+      await expect(preview.getByTestId("career-site-renderer")).toHaveAttribute("style", /--career-primary: ?#/);
+      // The hero and the roles board cannot be removed.
+      await expect(page.getByTestId("career-remove-hero")).toHaveCount(0);
+      await expect(page.getByTestId("career-remove-open_roles_board")).toHaveCount(0);
+      // Start without a call to action, whether or not the model wrote one.
+      const banner = page.getByTestId("career-remove-cta_banner");
+      if (await banner.count()) await banner.click();
+      await page.getByTestId("career-add-cta_banner").click();
+      const added = page.getByTestId("career-edit-cta_banner");
+      await added.getByLabel(app.t("jobs.careerSite.fields.headline")).fill("Join the team");
+      await added.getByLabel(app.t("jobs.careerSite.fields.button")).fill("See open roles");
+      await page.getByTestId("career-up-cta_banner").click();
+      const before = await order();
+      expect(before.at(-2)).toBe("career-block-cta_banner");
+      await page.screenshot({ path: testInfo.outputPath("edited-unsaved.png"), fullPage: true });
+      await page.getByTestId("career-save").click();
+      await expect(page.getByTestId("career-unsaved")).toHaveCount(0);
+      await page.reload();
+      await expect(preview.getByTestId("career-block-cta_banner")).toContainText("Join the team");
+      expect(await order()).toEqual(before);
+      await page.getByTestId("career-edit-document").click();
+      await page.getByTestId("career-remove-cta_banner").click();
+      await expect(preview.getByTestId("career-block-cta_banner")).toHaveCount(0);
+      await page.getByTestId("career-save").click();
+      await expect(page.getByTestId("career-unsaved")).toHaveCount(0);
+      await page.reload();
+      await expect(preview.getByTestId("career-block-hero")).toContainText("Edited, not saved");
+      await expect(preview.getByTestId("career-block-cta_banner")).toHaveCount(0);
+    });
     await test.step("leaving asks first, and only while manual edits are unsaved", async () => {
       // The browser asks on a reload or a close exactly when the page cancels this event.
       const asksOnClose = () =>

@@ -468,7 +468,10 @@
         "description": "Suas edições manuais não foram salvas. Se você sair desta página, elas serão perdidas.",
         "stay": "Ficar nesta página",
         "confirm": "Sair e perder as edições"
-      }
+      },
+      "addSection": "Adicionar uma seção",
+      "removeSection": "Remover seção: {{section}}",
+      "unsaved": "Alterações não salvas"
     },
     "workflow": {
       "reviewDescription": "Revise o número de posições, a remuneração e as constatações de conformidade.",
