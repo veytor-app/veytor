@@ -54,6 +54,7 @@ import { AddCandidateDialog } from "./intake";
 import { IntakeDrops } from "./intake-drops";
 import { PipelineKeyboardSensor } from "./keyboard-sensor";
 import { cardName, moveError, pipelineError, searchProblem, stageName } from "./labels";
+import { RediscoveryColumn } from "./rediscovery-column";
 
 type BoardProps = {
   job: string;
@@ -131,6 +132,7 @@ function UnitBoard({
   const canMove = hasUnitPermission(me, unit, "applications.manage");
   const canCreate = hasUnitPermission(me, unit, "candidates.manage");
   const canConfigure = hasUnitPermission(me, unit, "jobs.manage");
+  const canRediscover = hasUnitPermission(me, unit, "candidates.pii.read");
   const [searchBlocked, setSearchBlocked] = useState(false);
   const effectiveView = searchBlocked ? { ...view, q: undefined } : view;
   // The time presets resolve against the moment they were chosen, so a refetch asks the same question.
@@ -575,6 +577,17 @@ function UnitBoard({
         }}
       >
         <div data-testid="pipeline-columns" className="flex gap-4 overflow-x-auto overscroll-x-contain pb-3">
+          {canRediscover && (
+            <RediscoveryColumn
+              unit={unit}
+              job={job}
+              stages={stages}
+              applications={columns.reduce((total, column) => total + column.application_count, 0)}
+              canManage={canMove}
+              added={() => void refreshBoard(bindToIdentity())}
+              showApplication={showApplication}
+            />
+          )}
           {outdated && (
             <div className="min-w-0 flex-1">
               <QueryLoading testId="pipeline-filtering" label={t("pipeline.loading")} />
