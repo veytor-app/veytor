@@ -419,6 +419,29 @@ async fn the_interviewer_is_reminded_only_while_they_have_access() {
 }
 
 #[tokio::test]
+async fn a_repeated_reminder_keeps_the_message_id_of_its_first_attempt() {
+    let fixture = Reminders::booked().await;
+    for recipient in ["candidate", "interviewer"] {
+        let id = fixture.id(recipient, "24h").await;
+        assert_eq!(fixture.deliver(id).await, Outcome::Done);
+        // As if the worker had stopped after the send and before it wrote the outcome.
+        fixture
+            .world
+            .sql(&format!(
+                "UPDATE scheduled_event_reminders SET status = 'pending', outcome_code = NULL,
+                 sent_at = NULL WHERE id = '{id}'"
+            ))
+            .await;
+        assert_eq!(fixture.deliver(id).await, Outcome::Done);
+    }
+    let sent = fixture.sent();
+    assert_eq!(sent.len(), 4);
+    assert_eq!(sent[0].message_id, sent[1].message_id);
+    assert_eq!(sent[2].message_id, sent[3].message_id);
+    assert_ne!(sent[0].message_id, sent[2].message_id);
+}
+
+#[tokio::test]
 async fn nothing_is_sent_at_or_after_the_start() {
     let fixture = Reminders::booked().await;
     let first = fixture.id("candidate", "24h").await;

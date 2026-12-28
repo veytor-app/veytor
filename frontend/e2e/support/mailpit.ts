@@ -96,6 +96,11 @@ export async function emailedOfferLink(recipient: string, count: number): Promis
   return emailedLinkTo(recipient, "/offer/open", "offer", count);
 }
 
+/** The booking link (`/schedule/open#token=…`, scheduling spec §7.5) of the `count`-th email to `recipient`. */
+export async function emailedBookingLink(recipient: string, count: number): Promise<URL> {
+  return emailedLinkTo(recipient, "/schedule/open", "booking", count);
+}
+
 /**
  * The privacy portal link (`/privacy/{organization_slug}/open#token=…`, consent spec §7.3) of the
  * `count`-th email to `recipient`. Creating a candidate sends the first one, with the privacy notice.

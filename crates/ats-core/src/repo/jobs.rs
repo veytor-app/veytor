@@ -405,8 +405,8 @@ pub async fn get_for_no_key_update(
     fetch_one(tx, GET_FOR_NO_KEY_UPDATE, unit, id).await
 }
 
-/// [`get_for_share`] for a background scoring commit, which waits behind a waiting writer at
-/// the job gate (ADR 0005 §1). Such a transaction never asks for the gate exclusive.
+/// [`get_for_share`] for a background scoring or import commit, which waits behind a waiting
+/// writer at the job gate (ADR 0005 §1). Such a transaction never asks for the gate exclusive.
 pub(crate) async fn get_for_scoring(
     tx: &mut TenantTx,
     unit: BusinessUnitId,

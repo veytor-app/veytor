@@ -10,6 +10,7 @@ use std::fmt;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
+use subtle::ConstantTimeEq as _;
 use uuid::Uuid;
 
 use crate::ids::SchedulingLinkId;
@@ -60,6 +61,21 @@ impl SchedulingLinkKey {
             mac.update(value.as_bytes());
         }
         mac.finalize().into_bytes().into()
+    }
+
+    /// Whether `link` was sent to `email`, the candidate's current address (spec §7.8).
+    pub(super) fn sent_to_email(
+        &self,
+        link: SchedulingLinkId,
+        email: Option<&str>,
+        sent_to_digest: Option<&[u8]>,
+    ) -> bool {
+        let (Some(email), Some(sent)) = (email, sent_to_digest) else {
+            return false;
+        };
+        self.recipient_digest(link, "email", &email.to_lowercase())
+            .ct_eq(sent)
+            .into()
     }
 
     fn mac(&self, named: &[u8]) -> Hmac<Sha256> {

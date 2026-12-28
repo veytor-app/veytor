@@ -111,6 +111,10 @@ fn every_job(fixture: &Fixture, files: &std::path::Path) -> WorkerSettings {
     settings.message_mail = Some(ats_core::scheduling::booking::messages::Settings {
         sender: email.clone(),
         public_origin: ORIGIN.to_owned(),
+        link_key: ats_core::scheduling::booking::link::SchedulingLinkKey::parse(
+            testing::TEST_SCHEDULING_LINK_KEY,
+        )
+        .expect("scheduling link key"),
         clock: clock.clone(),
         lock_timeout,
     });
