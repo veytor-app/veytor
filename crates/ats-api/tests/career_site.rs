@@ -12,6 +12,7 @@ use ats_core::ai::{
 use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::BusinessUnitRole;
 use ats_core::ids::{BusinessUnitId, OrganizationId};
+use ats_core::repo::career_site_brief;
 use ats_core::secret::Secret;
 use ats_core::testing;
 use serde_json::{Value, json};
@@ -835,4 +836,32 @@ async fn the_inspiration_catalogue_is_for_those_who_manage_career_sites() {
     let uri = "/v1/career-site/inspirations?vertical=other";
     let refused = call(&app.router, "GET", uri, &outsider, None).await;
     assert_eq!(refused.status, 403, "{}", refused.text);
+}
+
+#[tokio::test]
+async fn generation_takes_a_preset_of_the_catalogue_only() {
+    let app = AuthApp::new().await;
+    let org = org(&app, "acme").await;
+    let mut body = json!({
+        "language": "en-US",
+        "prompt": "A calm page",
+        "inspiration_preset_id": "healthcare.b2b_transparent",
+    });
+    org.ok(&app, "POST", "/revisions/generate", Some(body.clone()))
+        .await;
+    // Every tenant query of the brief carries its organization filter (REL-01).
+    let ran = testing::recorded_queries();
+    for query in career_site_brief::QUERIES {
+        assert!(ran.contains(query), "not exercised by this test:\n{query}");
+    }
+
+    body["inspiration_preset_id"] = "healthcare.unknown".into();
+    let response = org
+        .send(&app, "POST", "/revisions/generate", Some(body))
+        .await;
+    assert_eq!(response.status, 422, "{}", response.text);
+    assert_eq!(
+        response.json()["errors"][0]["code"],
+        "career_site.unknown_preset"
+    );
 }

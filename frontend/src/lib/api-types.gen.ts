@@ -7259,6 +7259,8 @@ export interface components {
             next_cursor?: string | null;
         };
         GenerateCareerSiteRevision: {
+            /** @description A preset of the inspiration catalogue, whose style the site takes. */
+            inspiration_preset_id?: string;
             language: components["schemas"]["JobLanguageName"];
             /** Format: uuid */
             parent_revision_id?: string | null;

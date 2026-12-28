@@ -8188,6 +8188,10 @@
       "GenerateCareerSiteRevision": {
         "additionalProperties": false,
         "properties": {
+          "inspiration_preset_id": {
+            "description": "A preset of the inspiration catalogue, whose style the site takes.",
+            "type": "string"
+          },
           "language": {
             "$ref": "#/components/schemas/JobLanguageName"
           },
