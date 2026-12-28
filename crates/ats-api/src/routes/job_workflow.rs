@@ -18,6 +18,7 @@ use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::UnitPermission;
 use ats_core::extensions::pii::PiiField;
 use ats_core::ids::{JobApprovalId, JobId, JobOpeningId};
+use ats_core::jobs::indexing::Indexing;
 use ats_core::jobs::workflow::{self, Approver, Context, Transition, WorkflowError};
 use ats_core::jobs::{JobStatus, openings};
 use ats_core::privacy::audit::TraceId;
@@ -223,19 +224,21 @@ fn opening_id(raw: &str) -> Result<JobOpeningId, ApiError> {
         .map_err(|_| ApiError::NotFound)
 }
 
-pub(crate) async fn context(
+/// `indexing` is [`AppState::indexing`], taken before the transaction the context serves.
+pub(crate) fn context(
     state: &AppState,
+    indexing: &Indexing,
     request_id: &Option<Extension<RequestId>>,
     scope: &BusinessUnitScope,
-) -> Result<Context, ApiError> {
-    Ok(Context {
-        indexing: state.indexing().await?.clone(),
+) -> Context {
+    Context {
+        indexing: indexing.clone(),
         unit: scope.business_unit.id,
         by: scope.ctx.created_by(),
         trace_id: TraceId::parse(trace_id(request_id)),
         now: state.clock.now(),
         confirmed: None,
-    })
+    }
 }
 
 /// Before an approval or a rejection: the job is in the unit (`404`), and the caller holds
@@ -352,9 +355,10 @@ pub async fn submit_job(
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
     let webhooks = state.webhook_queue().await?;
+    let indexing = state.indexing().await?;
     let mut tx = scope.ctx.tenant_write_committed().await?;
     require_manage(&mut tx, &scope, id).await?;
-    let ctx = context(&state, &request_id, &scope).await?;
+    let ctx = context(&state, indexing, &request_id, &scope);
     let done = workflow::submit(&mut tx, &ctx, id, webhooks)
         .await
         .map_err(conflict)?;
@@ -400,9 +404,10 @@ pub async fn withdraw_job(
     request: Option<ApiJson<WithdrawRequest>>,
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
+    let indexing = state.indexing().await?;
     let mut tx = scope.ctx.tenant_write_committed().await?;
     require_manage(&mut tx, &scope, id).await?;
-    let ctx = context(&state, &request_id, &scope).await?;
+    let ctx = context(&state, indexing, &request_id, &scope);
     let expected = request.map(|ApiJson(body)| JobApprovalId::from_uuid(body.approval_id));
     let done = workflow::withdraw(&mut tx, &ctx, id, expected)
         .await
@@ -439,9 +444,10 @@ pub async fn unpublish_job(
     Path((_, raw_id)): Path<(String, String)>,
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
+    let indexing = state.indexing().await?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     require_manage(&mut tx, &scope, id).await?;
-    let ctx = context(&state, &request_id, &scope).await?;
+    let ctx = context(&state, indexing, &request_id, &scope);
     let done = workflow::unpublish(&mut tx, &ctx, id)
         .await
         .map_err(|error| guarded_conflict(error, state.lock_timeout))?;
@@ -477,9 +483,10 @@ pub async fn close_job(
     Path((_, raw_id)): Path<(String, String)>,
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
+    let indexing = state.indexing().await?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     require_manage(&mut tx, &scope, id).await?;
-    let ctx = context(&state, &request_id, &scope).await?;
+    let ctx = context(&state, indexing, &request_id, &scope);
     let done = workflow::close(&mut tx, &ctx, id)
         .await
         .map_err(|error| guarded_conflict(error, state.lock_timeout))?;
@@ -520,10 +527,11 @@ pub async fn approve_job(
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
     let queue = fit::reevaluation_queue(&state, &scope, id).await?;
+    let indexing = state.indexing().await?;
     let mut tx = scope.ctx.tenant_write_committed().await?;
     require_approve(&mut tx, &scope, id).await?;
     let approver = approver(&scope)?;
-    let ctx = context(&state, &request_id, &scope).await?;
+    let ctx = context(&state, indexing, &request_id, &scope);
     let done = workflow::approve(
         &mut tx,
         &ctx,
@@ -571,10 +579,11 @@ pub async fn reject_job(
     ApiJson(request): ApiJson<RejectRequest>,
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
+    let indexing = state.indexing().await?;
     let mut tx = scope.ctx.tenant_write_committed().await?;
     require_approve(&mut tx, &scope, id).await?;
     let approver = approver(&scope)?;
-    let ctx = context(&state, &request_id, &scope).await?;
+    let ctx = context(&state, indexing, &request_id, &scope);
     let done = workflow::reject(
         &mut tx,
         &ctx,
@@ -682,9 +691,10 @@ pub async fn fill_job_opening(
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
     let opening = opening_id(&raw_opening)?;
+    let indexing = state.indexing().await?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     require_manage(&mut tx, &scope, id).await?;
-    let ctx = context(&state, &request_id, &scope).await?;
+    let ctx = context(&state, indexing, &request_id, &scope);
     let done = openings::fill(&mut tx, &ctx, id, opening)
         .await
         .map_err(|error| guarded_conflict(error, state.lock_timeout))?;
@@ -723,9 +733,10 @@ pub async fn cancel_job_opening(
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
     let opening = opening_id(&raw_opening)?;
+    let indexing = state.indexing().await?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     require_manage(&mut tx, &scope, id).await?;
-    let ctx = context(&state, &request_id, &scope).await?;
+    let ctx = context(&state, indexing, &request_id, &scope);
     let done = openings::cancel(&mut tx, &ctx, id, opening)
         .await
         .map_err(|error| guarded_conflict(error, state.lock_timeout))?;
@@ -764,9 +775,10 @@ pub async fn reopen_job_opening(
     let id = job_id(&raw_id)?;
     let opening = opening_id(&raw_opening)?;
     let queue = fit::reevaluation_queue(&state, &scope, id).await?;
+    let indexing = state.indexing().await?;
     let mut tx = scope.ctx.tenant_write_committed().await?;
     require_manage(&mut tx, &scope, id).await?;
-    let ctx = context(&state, &request_id, &scope).await?;
+    let ctx = context(&state, indexing, &request_id, &scope);
     let done = openings::reopen(&mut tx, &ctx, id, opening)
         .await
         .map_err(conflict)?;

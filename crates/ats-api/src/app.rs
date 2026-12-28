@@ -913,20 +913,21 @@ impl AppState {
         Ok(queue.as_ref())
     }
 
-    /// What a change of a job's public state tells Google with. It enqueues nothing without a
+    /// What a change of a job's public state tells Google with. Its first use takes a connection
+    /// of the pool, so a route takes it before its transaction. It enqueues nothing without a
     /// `PUBLIC_ORIGIN`. It does not depend on `GOOGLE_INDEXING_ENABLED`: the worker reads that.
     pub(crate) async fn indexing(&self) -> Result<&Indexing, ApiError> {
         self.indexing
-            .get_or_try_init(|| async {
-                let Some(origin) = self.auth.public_origin.clone() else {
-                    return Ok(Indexing::default());
-                };
-                IndexingProducer::build(self.pool.clone())
-                    .await
-                    .map(|queue| Indexing::new(origin, Arc::new(queue)))
-                    .map_err(ApiError::internal)
-            })
+            .get_or_try_init(|| async { self.build_indexing().await.map_err(ApiError::internal) })
             .await
+    }
+
+    async fn build_indexing(&self) -> Result<Indexing, DbError> {
+        let Some(origin) = self.auth.public_origin.clone() else {
+            return Ok(Indexing::default());
+        };
+        let queue = IndexingProducer::build(self.pool.clone()).await?;
+        Ok(Indexing::new(origin, Arc::new(queue)))
     }
 
     /// Uses the configured webhook rules instead of the defaults.
@@ -1721,6 +1722,8 @@ impl PreparedApi {
         )
             as Arc<dyn WebhookQueue>)));
         // The workers have started, so the job queue exists.
+        self.state.indexing =
+            Arc::new(OnceCell::new_with(Some(self.state.build_indexing().await?)));
         self.state.calendar_sync_queue =
             Arc::new(CalendarSyncProducer::build(self.state.pool.clone()).await?);
         self.state.scheduling_messages =

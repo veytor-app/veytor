@@ -115,6 +115,7 @@ pub(crate) async fn propose_job_decision(
     let user_id = ctx.user_id().ok_or(ApiError::Forbidden)?;
     let lock_timeout = state.lock_timeout;
     let db = |error| database_error(error, lock_timeout);
+    let indexing = state.indexing().await?;
     let mut tx = ctx.guarded_tx(lock_timeout).await?;
     // Exclusive: two proposals of one person, and a revocation of their keys, take turns.
     repo::authorization::lock_user(&mut tx, user_id)
@@ -126,7 +127,7 @@ pub(crate) async fn propose_job_decision(
     require_approve(&mut tx, scope, decision.job_id).await?;
     let approver = approver(scope)?;
     let request_id = None;
-    let mut job_context = context(state, &request_id, scope).await?;
+    let mut job_context = context(state, indexing, &request_id, scope);
     job_context.trace_id = TraceId::parse(trace_id);
     workflow::check_decision(
         &mut tx,
@@ -348,6 +349,7 @@ pub async fn confirm_gate_proposal(
         Decision::Approve => fit::reevaluation_queue(&state, &scope, found.job_id).await?,
         Decision::Reject => None,
     };
+    let indexing = state.indexing().await?;
 
     let mut tx = ctx.guarded_tx(lock_timeout).await?;
     // Shared: a revocation or a password change in progress finishes first.
@@ -383,7 +385,7 @@ pub async fn confirm_gate_proposal(
     let scope = locked_scope(&mut tx, &ctx, role, proposal.business_unit_id).await?;
     require_approve(&mut tx, &scope, proposal.job_id).await?;
     let approver = approver(&scope)?;
-    let mut job_context = context(&state, &request_id, &scope).await?;
+    let mut job_context = context(&state, indexing, &request_id, &scope);
     job_context.confirmed = Some(ProposalConfirmation {
         proposal_id: proposal.id,
         via_api_key_id: proposal.via_api_key_id,
