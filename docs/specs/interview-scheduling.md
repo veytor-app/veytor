@@ -249,7 +249,7 @@ A start `s` with end `e = s + duration` is free for interviewer `I` when all of 
 | :--- | :--- | :--- |
 | `scheduling.read` | unit | **new:** owner, admin, recruiter, hiring_manager. Reads pools, scheduling links, and scheduled interviews of the unit, and the availability preview. |
 | `scheduling.manage` | unit | **new:** owner, admin, recruiter, hiring_manager. Creates, edits, and archives pools; creates, resends, and cancels scheduling links; cancels interviews. |
-| `users.manage` | org | unchanged grants. Now also removes another user's calendar connection (§7.3). |
+| `users.manage` | org | unchanged grants. Now also removes another user's calendar connection (§7.3): an owner's needs `owners.manage` too, and an API key removes a member's only. |
 
 Every signed-in user manages their own scheduling preferences and calendar connection through `/v1/me/…`, which takes a user session only; an API key gets `403` there. An organization-wide `admin` API key gets `scheduling.read` and `scheduling.manage`. `interviewer` and `client_reviewer` (EE) get neither; an interviewer reads their own interviews through `GET /v1/me/interviews` (§7.6). S1 adds both permissions to the role matrix in `ats-core`, the multi-tenant spec's §6.2 table, `GET /v1/roles`, and its snapshot.
 

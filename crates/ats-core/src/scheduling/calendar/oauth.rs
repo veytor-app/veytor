@@ -141,6 +141,12 @@ const EXPIRY_MARGIN_SECONDS: i64 = 60;
 /// refresh, so concurrent callers share it.
 type Slot = Arc<tokio::sync::Mutex<Option<CachedAccess>>>;
 
+/// Whether a call holds the slot. A call takes its clone under the map's lock, so for a caller
+/// that holds that lock the answer `false` stays true until it lets go.
+fn in_use(slot: &Slot) -> bool {
+    Arc::strong_count(slot) > 1
+}
+
 struct CachedAccess {
     token_version: i64,
     /// The refresh token that the refresh which made `access` returned: a provider that rotates
@@ -224,13 +230,29 @@ impl OAuthClient {
         })
     }
 
+    /// The connection's slot. Every other slot that no call holds and that has no live token is
+    /// dropped on the way.
     fn slot(&self, connection_id: CalendarConnectionId) -> Slot {
-        self.access
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(connection_id)
-            .or_default()
-            .clone()
+        let now = self.clock.now();
+        let mut access = self.access.lock().unwrap_or_else(PoisonError::into_inner);
+        access.retain(|_, slot| {
+            in_use(slot)
+                || slot.try_lock().is_ok_and(|cached| {
+                    cached
+                        .as_ref()
+                        .is_some_and(|cached| now < cached.expires_at)
+                })
+        });
+        access.entry(connection_id).or_default().clone()
+    }
+
+    /// Drops the connection's cached token, unless a call holds its slot: such a slot goes
+    /// once its token expired.
+    fn forget(&self, connection_id: CalendarConnectionId) {
+        let mut access = self.access.lock().unwrap_or_else(PoisonError::into_inner);
+        if access.get(&connection_id).is_some_and(|slot| !in_use(slot)) {
+            access.remove(&connection_id);
+        }
     }
 
     /// The cached access token of the credential's stored token, or a new one. A rotated
@@ -540,7 +562,10 @@ impl CalendarProvider for OAuthClient {
         &'a self,
         credential: &'a Credential,
     ) -> BoxFuture<'a, Result<(), CalendarError>> {
-        Box::pin(async move { Ok(self.revoke_token(&credential.refresh_token).await?) })
+        Box::pin(async move {
+            self.forget(credential.connection_id);
+            Ok(self.revoke_token(&credential.refresh_token).await?)
+        })
     }
 }
 
@@ -558,6 +583,71 @@ pub(super) async fn read_bounded(mut response: reqwest::Response) -> Option<Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ai::ManualClock;
+
+    fn client() -> OAuthClient {
+        let settings = microsoft::settings(|name: &str| {
+            (!name.ends_with("_BASE_URL")).then(|| "value".to_owned())
+        })
+        .expect("valid settings")
+        .expect("configured");
+        let clock = Arc::new(ManualClock::new(Timestamp::UNIX_EPOCH));
+        OAuthClient::new(settings, clock).expect("client")
+    }
+
+    /// A slot that no call holds, with a token that is used until `expires_at`.
+    fn cache(client: &OAuthClient, expires_at: i64) -> CalendarConnectionId {
+        let connection_id = CalendarConnectionId::new();
+        *client.slot(connection_id).try_lock().expect("unused") = Some(CachedAccess {
+            token_version: 1,
+            rotated: None,
+            expires_at: Timestamp::from_second(expires_at).expect("an instant"),
+            access: Arc::new(Access {
+                token: Secret::new("access".to_owned()),
+                mailbox: Default::default(),
+            }),
+        });
+        connection_id
+    }
+
+    fn cached(client: &OAuthClient) -> Vec<CalendarConnectionId> {
+        client
+            .access
+            .lock()
+            .expect("cache")
+            .keys()
+            .copied()
+            .collect()
+    }
+
+    #[test]
+    fn a_slot_without_a_live_token_goes_unless_a_call_holds_it() {
+        let client = client();
+        let live = cache(&client, 1);
+        let expired = cache(&client, 0);
+        let held_id = CalendarConnectionId::new();
+        let held = client.slot(held_id);
+
+        client.slot(CalendarConnectionId::new());
+
+        assert!(cached(&client).contains(&live));
+        assert!(!cached(&client).contains(&expired));
+        // The same slot, so a second call waits for the first one's refresh.
+        assert!(Arc::ptr_eq(&held, &client.slot(held_id)));
+    }
+
+    #[tokio::test]
+    async fn a_revoked_connection_leaves_no_token_behind() {
+        let client = client();
+        let removed = cache(&client, 1);
+        let kept = cache(&client, 1);
+        let credential = Credential::new(removed, 1, Secret::new("refresh".to_owned()));
+
+        // Microsoft has no revocation endpoint, so nothing is sent.
+        client.revoke(&credential).await.expect("revoke");
+
+        assert_eq!(cached(&client), [kept]);
+    }
 
     #[test]
     fn the_challenge_matches_the_rfc_7636_example() {

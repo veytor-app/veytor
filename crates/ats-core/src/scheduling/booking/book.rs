@@ -222,7 +222,7 @@ impl Booking<'_> {
         match (request.reminder_channel, &candidate.email) {
             (ReminderChannel::Email, Some(_)) | (ReminderChannel::None, None) => {}
             (ReminderChannel::Email, None) => return Err(BookingError::ReminderDestinationChanged),
-            // Messaging channels are offered from slice S4.
+            // Messaging channels are offered from slice S7.
             _ => return Err(BookingError::ReminderChannelRefused),
         }
 

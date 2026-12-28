@@ -5,6 +5,7 @@ mod common;
 use std::sync::Arc;
 
 use ats_api::app::{AppState, AuthConfig, LayerConfig};
+use ats_api::auth::SESSION_COOKIE;
 use ats_calendar_mock::{Account, CalendarMock, Fault};
 use ats_core::auth::api_keys::Guard;
 use ats_core::auth::sessions::{self, SessionToken};
@@ -268,7 +269,7 @@ async fn begin(router: &Router, session: &str, provider: &str) -> Pending {
 async fn follow(router: &Router, session: Option<&str>, pending: &Pending) -> common::TestResponse {
     let mut cookies = pending.cookie.clone();
     if let Some(session) = session {
-        cookies = format!("__Host-talvoro_session={session}; {cookies}");
+        cookies = format!("{SESSION_COOKIE}={session}; {cookies}");
     }
     let request = Request::get(&pending.callback)
         .header("cookie", cookies)

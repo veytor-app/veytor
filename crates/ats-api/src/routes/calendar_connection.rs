@@ -346,7 +346,7 @@ pub async fn disconnect_user_calendar(
     result
 }
 
-/// A user write (spec §7.5): the target's role is read under the organization lock, in the
+/// A user write (multi-tenant spec §7.5): the target's role is read under the organization lock, in the
 /// transaction that removes the connection.
 async fn remove_for(
     state: &AppState,

@@ -264,3 +264,30 @@ fn a_provider_needs_both_credentials_and_a_safe_base_url() {
     assert!(with(&[("GOOGLE_OAUTH_BASE_URL", "https://provider.example")]).is_ok());
     assert!(with(&[("GOOGLE_OAUTH_BASE_URL", "http://[::1]:9")]).is_ok());
 }
+
+#[tokio::test]
+async fn an_access_token_is_reused_until_a_minute_before_it_expires() {
+    let mock = CalendarMock::start().await.expect("mock");
+    let start = jiff::Timestamp::now();
+    let clock = Arc::new(ManualClock::new(start));
+    let client = client_on(&mock, Provider::Google, clock.clone());
+    let credential = credential(&connect(&client).await.expect("grant"));
+    let window = Interval {
+        start,
+        end: start + Duration::from_secs(3600),
+    };
+    client.free_busy(&credential, window).await.expect("first");
+
+    // The mock's tokens live for an hour. A token request fails from here on, so a call that
+    // succeeds has reused the token.
+    mock.fail_next_token_request(503);
+    clock.advance(Duration::from_secs(3600 - 61));
+    client.free_busy(&credential, window).await.expect("reused");
+
+    clock.advance(Duration::from_secs(1));
+    assert_eq!(
+        client.free_busy(&credential, window).await,
+        Err(CalendarError::Retryable)
+    );
+    client.free_busy(&credential, window).await.expect("fresh");
+}

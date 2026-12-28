@@ -663,7 +663,7 @@ fn event_record(row: &PgRow) -> Result<EventRecord, DbError> {
     })
 }
 
-/// The delivery rule before the messaging channels of S4 (spec §7.4): email, or no channel.
+/// The delivery rule before the messaging channels of S7 (spec §7.4): email, or no channel.
 fn delivery_rule(email: Option<&str>) -> (InvitationChannel, InvitationDelivery) {
     match email {
         Some(_) => (InvitationChannel::Email, InvitationDelivery::Pending),
