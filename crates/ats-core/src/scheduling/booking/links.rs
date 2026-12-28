@@ -403,6 +403,8 @@ ORDER BY e.starts_at DESC, e.id DESC"
 const EVENTS_OF_INTERVIEWER: &str = select_events!(
     "e.interviewer_user_id = $2 AND e.status = 'confirmed'
   AND ($3::bigint IS NULL OR e.starts_at >= to_timestamp($3::float8 / 1000000))
+  AND ($3::bigint IS NOT NULL OR $4::bigint IS NOT NULL
+       OR e.starts_at >= now() - INTERVAL '24 hours')
   AND ($4::bigint IS NULL OR e.starts_at < to_timestamp($4::float8 / 1000000))
 ORDER BY e.starts_at, e.id"
 );
@@ -566,6 +568,7 @@ pub async fn event(
 
 /// The user's own confirmed interviews that start in `[from, to)`, soonest first, each only of
 /// a unit where the user can interview now: an interview outlives the access it was booked with.
+/// Without `from` and `to`, those that started more than 24 hours ago are left out.
 pub async fn of_interviewer(
     tx: &mut TenantTx,
     user: UserId,
@@ -1003,7 +1006,8 @@ pub async fn cancel(
         return Err(LinkError::Closed);
     }
     if let Some(event) = repo::booking::confirmed_event_of_link(tx, unit, id).await? {
-        if !can_cancel(&event, writer.now) {
+        // Read after the locks, which may have been waited for (ADR 0023 A4).
+        if !can_cancel(&event, repo::booking::clock(tx.conn()).await?) {
             return Err(LinkError::Closed);
         }
         end_by_team(tx, queues, unit, &candidate, event.id, writer).await?;

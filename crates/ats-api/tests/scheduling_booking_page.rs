@@ -878,6 +878,21 @@ async fn an_interviewer_sees_their_interviews_only_while_they_have_access_to_the
     let listed = feed("").await;
     assert_eq!(listed.status, 200, "{}", listed.text);
     assert_eq!(listed.json()["items"].as_array().unwrap().len(), 1);
+    // Without a window the feed holds no interview that started more than a day ago.
+    let moved = async |by: &str| {
+        world
+            .sql(&format!(
+                "UPDATE scheduled_events SET starts_at = starts_at {by}, ends_at = ends_at {by},
+                     blocked_range = tstzrange(lower(blocked_range) {by},
+                                               upper(blocked_range) {by})"
+            ))
+            .await;
+    };
+    moved("- interval '30 days'").await;
+    assert_eq!(feed("").await.json()["items"], json!([]));
+    let past = feed("?from=2000-01-01T00:00:00Z").await;
+    assert_eq!(past.json()["items"].as_array().unwrap().len(), 1);
+    moved("+ interval '30 days'").await;
     let later = feed(&format!("?from={}", slot(3))).await;
     assert_eq!(later.json()["items"], json!([]));
     assert_eq!(feed("?to=soon").await.status, 422);

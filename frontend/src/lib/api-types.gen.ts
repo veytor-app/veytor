@@ -3078,7 +3078,8 @@ export interface paths {
         /**
          * Your confirmed interviews, soonest first.
          * @description A user session only. Each interview is listed only while you have access to its business unit
-         *     and hold `interviews.feedback.write` there.
+         *     and hold `interviews.feedback.write` there. Without `from` and `to`, the list holds the
+         *     interviews that started in the last 24 hours and the later ones.
          */
         get: operations["listMyInterviews"];
         put?: never;

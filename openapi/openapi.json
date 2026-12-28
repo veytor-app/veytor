@@ -39829,7 +39829,7 @@
     },
     "/v1/me/interviews": {
       "get": {
-        "description": "A user session only. Each interview is listed only while you have access to its business unit\nand hold `interviews.feedback.write` there.",
+        "description": "A user session only. Each interview is listed only while you have access to its business unit\nand hold `interviews.feedback.write` there. Without `from` and `to`, the list holds the\ninterviews that started in the last 24 hours and the later ones.",
         "operationId": "listMyInterviews",
         "parameters": [
           {

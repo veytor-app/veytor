@@ -598,7 +598,8 @@ pub struct InterviewWindow {
 /// Your confirmed interviews, soonest first.
 ///
 /// A user session only. Each interview is listed only while you have access to its business unit
-/// and hold `interviews.feedback.write` there.
+/// and hold `interviews.feedback.write` there. Without `from` and `to`, the list holds the
+/// interviews that started in the last 24 hours and the later ones.
 #[utoipa::path(
     get, path = "/v1/me/interviews", tag = "scheduling",
     operation_id = "listMyInterviews",

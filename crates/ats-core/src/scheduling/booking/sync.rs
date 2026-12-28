@@ -576,8 +576,10 @@ async fn create(
     };
     let busy = call!(pool, settings, input, claim, |provider, used| provider
         .free_busy(&used.credential, window));
-    // A failed read does not hold the create back.
-    let conflict = busy.is_ok_and(|busy| busy.iter().any(|busy| busy.overlaps(&window)));
+    // A failed read does not hold the create back, and keeps what an earlier attempt saw.
+    let conflict = busy.map_or(claim.mark == Some(CONFLICT_SEEN), |busy| {
+        busy.iter().any(|busy| busy.overlaps(&window))
+    });
     let Some(new) = new_event(pool, settings, input, &claim.row).await? else {
         return Ok(Run::Stale);
     };
@@ -635,7 +637,11 @@ async fn remove(
             let found = call!(pool, settings, input, claim, |provider, used| provider
                 .find_event(&used.credential, id));
             match found {
-                Ok(Some(event)) => event.id,
+                Ok(Some(event)) => {
+                    // Kept now: the delete may fail, and a later purge need not look again.
+                    store_found(pool, settings, input, claim, &event.id).await?;
+                    event.id
+                }
                 Ok(None) => return Ok(Run::Absent),
                 Err(error) => {
                     return Ok(Run::Failed {
@@ -661,6 +667,28 @@ async fn remove(
             conflict: false,
         },
     })
+}
+
+/// Stores the ID of the event a lookup found, while the claim is still this run's.
+async fn store_found(
+    pool: &PgPool,
+    settings: &Settings,
+    input: CalendarSyncInput,
+    claim: &Claim,
+    event: &ProviderEventId,
+) -> Result<(), DbError> {
+    let mut tx = begin(pool, settings, input).await?;
+    if still_claimed(&mut tx, claim).await? {
+        let organization_id = tx.organization_id();
+        sqlx::query(&tenant_sql(STORE_EVENT))
+            .bind(organization_id.as_uuid())
+            .bind(claim.row.id.as_uuid())
+            .bind(&event.0)
+            .bind(None::<&str>)
+            .execute(tx.conn())
+            .await?;
+    }
+    tx.commit().await
 }
 
 /// The fenced result write.

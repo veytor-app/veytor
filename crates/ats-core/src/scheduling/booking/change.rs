@@ -260,9 +260,11 @@ pub async fn cancel_interview(
     repo::booking::lock_link(tx, unit, link_id)
         .await?
         .ok_or(CancelError::NotFound)?;
+    // Read after the locks, which may have been waited for (ADR 0023 A4).
+    let now = repo::booking::clock(tx.conn()).await?;
     repo::booking::event_of_link(tx, unit, link_id, event)
         .await?
-        .filter(|found| can_cancel(found, writer.now))
+        .filter(|found| can_cancel(found, now))
         .ok_or(CancelError::Closed)?;
     end_by_team(tx, queues, unit, &candidate, event, writer).await?;
     if reopen_link {

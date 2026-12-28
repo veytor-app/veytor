@@ -94,11 +94,30 @@ const LOST_CONFIRMATIONS: &str = concat!(
     "SELECT e.id FROM scheduled_events e
 WHERE /*tenant*/e.organization_id = $1
   AND e.sync_operation = 'create' AND e.calendar_sync IN ('synced', 'failed')
+  AND e.purge_requested_at IS NULL
   AND (e.confirmation_delivery = 'pending'
        OR (e.confirmation_delivery = 'sending'
            AND e.confirmation_claimed_until <= $2::text::timestamptz))
   AND GREATEST(e.booked_at, e.confirmation_claimed_until)
       <= $2::text::timestamptz - INTERVAL '15 minutes'
+  AND ",
+    no_live_task!("scheduling.confirmation")
+);
+
+/// The reads of the event sweep over rows that are not settled, for the test of their index.
+#[doc(hidden)]
+pub const UNSETTLED_EVENT_QUERIES: [&str; 2] = [EVENT_ORGANIZATIONS, LOST_SYNCS];
+
+/// A claimed confirmation of an event that was then cancelled or erased: nothing is left to
+/// confirm, so it ends instead of being queued again. Due as a lost one is.
+const DEAD_CONFIRMATIONS: &str = concat!(
+    "UPDATE scheduled_events e
+SET confirmation_delivery = 'skipped', confirmation_channel = NULL,
+    confirmation_claim_token = NULL, confirmation_claimed_until = NULL
+WHERE /*tenant*/e.organization_id = $1
+  AND (e.status = 'cancelled' OR e.purge_requested_at IS NOT NULL)
+  AND e.confirmation_delivery = 'sending'
+  AND e.confirmation_claimed_until <= $2::text::timestamptz - INTERVAL '15 minutes'
   AND ",
     no_live_task!("scheduling.confirmation")
 );
@@ -129,8 +148,9 @@ pub async fn run_all(
     links.and(events).and(reminders)
 }
 
-/// Enqueues again the calendar sync and the confirmation of an event whose task is lost, one
-/// organization at a time. `now` is the reading of the clock that wrote the claims.
+/// Enqueues again the calendar sync and the confirmation of an event whose task is lost, and
+/// ends the confirmation that no longer has an interview to confirm, one organization at a
+/// time. `now` is the reading of the clock that wrote the claims.
 pub async fn sweep_events(
     pool: &PgPool,
     syncs: &dyn CalendarSyncQueue,
@@ -161,6 +181,11 @@ pub async fn sweep_events(
                 };
                 syncs.enqueue(tx.conn(), &input).await?;
             }
+            sqlx::query(&tenant_sql(DEAD_CONFIRMATIONS))
+                .bind(organization_id)
+                .bind(now.to_string())
+                .execute(tx.conn())
+                .await?;
             let lost: Vec<Uuid> = sqlx::query_scalar(&tenant_sql(LOST_CONFIRMATIONS))
                 .bind(organization_id)
                 .bind(now.to_string())

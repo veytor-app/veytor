@@ -14,22 +14,26 @@ use ats_core::country_packs::CountryPackRegistry;
 use ats_core::db::{self, DbError};
 use ats_core::email::{EmailError, RecordedEmail, RecordingEmailSender};
 use ats_core::ids::{BusinessUnitId, CalendarConnectionId, CandidateId, OrganizationId, UserId};
+use ats_core::privacy::audit::Actor;
 use ats_core::privacy::erasure::{Erasure, Requester};
 use ats_core::privacy::registry::CandidateRef;
 use ats_core::queue::{
     CalendarSyncInput, CalendarSyncQueue, SchedulingMessage, SchedulingMessageInput,
+    SchedulingReminderInput, SchedulingReminderQueue,
 };
 use ats_core::scheduling::booking::end::end_confirmed_event;
-use ats_core::scheduling::booking::jobs::CalendarSyncScheduler;
+use ats_core::scheduling::booking::jobs::{CalendarSyncScheduler, ReminderProducer};
 use ats_core::scheduling::booking::sync::{self, Outcome, Queues, SECOND_LOOKUP};
-use ats_core::scheduling::booking::{ScheduledEventCancelReason, messages, sweep};
+use ats_core::scheduling::booking::{ScheduledEventCancelReason, change, links, messages, sweep};
 use ats_core::scheduling::calendar::{CalendarError, ReconnectReason};
 use ats_core::scheduling::connections::CalendarProviders;
+use ats_core::scheduling::pools::Writer;
 use ats_core::secrets::{SecretContext, SecretKeys};
 use ats_core::testing::calendar_sync::RecordingCalendarSyncQueue;
 use ats_core::testing::fake_calendar::{FakeCalendarProvider, Hold, Method};
 use ats_core::testing::pipeline::insert_application;
 use ats_core::testing::scheduling_messages::RecordingSchedulingMessageQueue;
+use ats_core::testing::scheduling_reminders::RecordingSchedulingReminderQueue;
 use ats_core::testing::{self, TestDatabase};
 use jiff::Timestamp;
 use sqlx::{PgConnection, PgPool};
@@ -1209,5 +1213,274 @@ async fn a_change_while_a_call_runs_stops_the_create() {
         running.await.unwrap();
 
         assert_eq!(world.calls(), [Method::FindEvent], "{cancel}");
+    }
+}
+
+/// A queue that takes no job.
+struct Broken;
+
+impl CalendarSyncQueue for Broken {
+    fn enqueue<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a CalendarSyncInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        Box::pin(async { Err(DbError::Query("broken queue".into())) })
+    }
+}
+
+impl World {
+    /// Creates the queue tables the sweeps read.
+    async fn queue_tables(&self) {
+        ats_core::scheduling::booking::jobs::CalendarSyncProducer::build(self.pool.clone())
+            .await
+            .unwrap();
+    }
+
+    async fn sweep_events(&self, now: &str) {
+        sweep::sweep_events(
+            &self.pool,
+            &self.syncs,
+            &self.messages,
+            at(now),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_failed_event_sweep_does_not_hold_the_reminder_sweep() {
+    let world = World::new().await;
+    world.queue_tables().await;
+    let reminders = RecordingSchedulingReminderQueue::create(&world.pool).await;
+    let event = world.event().await;
+    let reminder = Uuid::new_v4();
+    world
+        .sql(&format!(
+            "INSERT INTO scheduled_event_reminders
+                 (id, organization_id, business_unit_id, event_id, recipient, offset_kind,
+                  channel, due_at, status)
+             VALUES ('{reminder}', '{}', '{}', '{event}', 'interviewer', '24h', 'email',
+                     '2027-03-01T10:00Z', 'pending')",
+            world.org.as_uuid(),
+            world.unit.as_uuid(),
+        ))
+        .await;
+
+    let queues = sweep::SweepQueues {
+        invitations: None,
+        syncs: &Broken,
+        messages: &world.messages,
+        reminders: Some(&reminders),
+    };
+    let swept = sweep::run_all(
+        &world.pool,
+        queues,
+        at("2027-03-01T11:00:00Z"),
+        Duration::from_secs(5),
+    )
+    .await;
+
+    assert!(swept.is_err(), "the failure is still reported");
+    let jobs = reminders.jobs(&world.pool).await;
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].0.reminder_id, reminder);
+}
+
+#[tokio::test]
+async fn a_delete_keeps_the_provider_event_that_its_lookup_found() {
+    let world = World::new().await;
+    let event = world.event().await;
+    world.fake.lose_next_answer(Method::CreateEvent);
+    world.sync(event).await;
+    world.cancel(event, ScheduledEventCancelReason::Staff).await;
+
+    world.sync(event).await;
+
+    assert_eq!(world.state(event).await, "synced - delete 2 1");
+    assert_eq!(world.events_held(), 0);
+    let stored = world
+        .value("SELECT provider_event_id IS NOT NULL FROM scheduled_events")
+        .await;
+    assert_eq!(stored, "true");
+}
+
+#[tokio::test]
+async fn a_create_that_cannot_read_busy_times_keeps_the_earlier_conflict() {
+    let world = Arc::new(World::new().await);
+    world.fake.set_busy(ACCOUNT, overlapping());
+    let event = world.event().await;
+    // The conflict is seen, and nothing is created.
+    let (hold, running) = held(&world, event, Method::CreateEvent).await;
+    world.fake.fail_next(1, CalendarError::Retryable);
+    hold.release();
+    assert_eq!(running.await.unwrap(), Outcome::Retry);
+    assert_eq!(world.events_held(), 0);
+
+    let (hold, running) = held(&world, event, Method::FreeBusy).await;
+    world.fake.fail_next(1, CalendarError::Retryable);
+    hold.release();
+    assert_eq!(running.await.unwrap(), Outcome::Done);
+
+    assert_eq!(world.state(event).await, "synced conflict create 1 2");
+}
+
+#[tokio::test]
+async fn a_confirmation_left_sending_on_a_cancelled_or_erased_event_ends_skipped() {
+    for change in [
+        "status = 'cancelled', cancel_reason = 'staff', cancelled_at = booked_at,
+         sync_operation = 'delete'",
+        "purge_requested_at = booked_at",
+    ] {
+        let world = World::new().await;
+        world.queue_tables().await;
+        let event = world.event().await;
+        // A run claimed the confirmation and stopped, and its task is lost.
+        world
+            .sql(&format!(
+                "UPDATE scheduled_events SET calendar_sync = 'synced',
+                     confirmation_delivery = 'sending', confirmation_claim_token = id,
+                     confirmation_claimed_until = '2027-03-01T08:01Z', {change}"
+            ))
+            .await;
+
+        // Not yet lost for long enough.
+        world.sweep_events("2027-03-01T08:15:00Z").await;
+        assert_eq!(world.confirmation(event).await, "sending -", "{change}");
+        world.sweep_events("2027-03-01T08:16:00Z").await;
+
+        assert_eq!(world.confirmation(event).await, "skipped -", "{change}");
+        assert_eq!(world.messages_queued().await, 0, "{change}");
+    }
+}
+
+#[tokio::test]
+async fn a_staff_cancel_refuses_an_interview_that_started_while_it_waited() {
+    let world = World::new().await;
+    let event = world.event().await;
+    world
+        .sql(
+            "UPDATE scheduled_events e SET starts_at = s.at, ends_at = s.at + interval '1 hour',
+                 blocked_range = tstzrange(s.at, s.at + interval '1 hour')
+             FROM (SELECT date_bin('15 minutes', now() - interval '1 minute',
+                                   timestamptz '2000-01-01Z') AS at) s",
+        )
+        .await;
+    let link: Uuid = world
+        .value("SELECT link_id FROM scheduled_events")
+        .await
+        .parse()
+        .unwrap();
+    // The application's clock was read an hour before the locks were granted.
+    let database_now: i64 =
+        sqlx::query_scalar("SELECT extract(epoch FROM clock_timestamp())::bigint")
+            .fetch_one(&world.pool)
+            .await
+            .unwrap();
+    let writer = Writer {
+        actor: Actor::System,
+        trace_id: None,
+        now: Timestamp::from_second(database_now - 3600).unwrap(),
+    };
+    let queues = change::Queues {
+        sync: &world.syncs,
+        messages: &world.messages,
+    };
+
+    let mut tx = testing::tenant_tx(&world.pool, world.org).await;
+    let one = change::cancel_interview(
+        &mut tx,
+        queues,
+        world.unit,
+        ats_core::ids::ScheduledEventId::from_uuid(event),
+        false,
+        &writer,
+    )
+    .await;
+    assert!(matches!(one, Err(change::CancelError::Closed)), "{one:?}");
+    drop(tx);
+
+    let mut tx = testing::tenant_tx(&world.pool, world.org).await;
+    let whole = links::cancel(
+        &mut tx,
+        world.unit,
+        ats_core::ids::SchedulingLinkId::from_uuid(link),
+        &writer,
+        queues,
+    )
+    .await;
+    assert!(matches!(whole, Err(links::LinkError::Closed)));
+}
+
+#[tokio::test]
+async fn a_reminder_is_not_due_before_its_delay_from_the_call() {
+    let world = World::new().await;
+    let producer = ReminderProducer::build(world.pool.clone()).await.unwrap();
+    let input = SchedulingReminderInput {
+        organization_id: world.org.as_uuid(),
+        reminder_id: Uuid::new_v4(),
+    };
+    let mut tx = world.pool.begin().await.unwrap();
+    // The transaction is older than this reading, as after a wait for locks.
+    let read: String = sqlx::query_scalar("SELECT clock_timestamp()::text")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+
+    producer
+        .enqueue_after(&mut tx, &input, Duration::from_secs(60))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let early: bool = sqlx::query_scalar(
+        "SELECT created_at + delay < $1::text::timestamptz + interval '60 seconds'
+         FROM underway.task WHERE task_queue_name = 'scheduling.reminder'",
+    )
+    .bind(read)
+    .fetch_one(&world.pool)
+    .await
+    .unwrap();
+    assert!(!early);
+}
+
+#[tokio::test]
+async fn the_event_sweep_reads_the_unsettled_rows_through_their_index() {
+    let world = World::new().await;
+    world.event().await;
+    world
+        .sql(
+            "INSERT INTO scheduled_events
+                 (id, organization_id, business_unit_id, job_id, application_id, link_id,
+                  candidate_id, interviewer_user_id, provider, provider_account_id, starts_at,
+                  ends_at, blocked_range, interviewer_time_zone, candidate_time_zone, status,
+                  cancel_reason, cancelled_at, calendar_sync, sync_operation, reminder_channel,
+                  confirmation_delivery, booked_at)
+             SELECT gen_random_uuid(), organization_id, business_unit_id, job_id, application_id,
+                  link_id, candidate_id, interviewer_user_id, provider, provider_account_id,
+                  starts_at, ends_at, blocked_range, interviewer_time_zone, candidate_time_zone,
+                  'cancelled', 'staff', booked_at, 'synced', 'delete', reminder_channel,
+                  'skipped', booked_at
+             FROM scheduled_events, generate_series(1, 5000)",
+        )
+        .await;
+    sqlx::query("ANALYZE scheduled_events")
+        .execute(&world.pool)
+        .await
+        .unwrap();
+
+    for statement in sweep::UNSETTLED_EVENT_QUERIES {
+        let statement = statement
+            .replace("$1", &format!("'{}'", world.org.as_uuid()))
+            .replace("$2", &format!("'{NOW}'"));
+        let mut tx = world.scoped().await;
+        let plan: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN {statement}"))
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+        let plan = plan.join("\n");
+        assert!(plan.contains("scheduled_events_unsettled_idx"), "{plan}");
     }
 }

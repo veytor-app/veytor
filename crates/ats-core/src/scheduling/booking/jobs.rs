@@ -64,6 +64,10 @@ pub trait CalendarSyncScheduler: CalendarSyncQueue {
     ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
 }
 
+/// Microseconds since the transaction started.
+const TRANSACTION_AGE: &str =
+    "SELECT (extract(epoch FROM clock_timestamp() - now()) * 1000000)::bigint";
+
 fn failed(error: impl std::error::Error + Send + Sync + 'static) -> DbError {
     DbError::Query(Box::new(error))
 }
@@ -189,6 +193,17 @@ impl SchedulingReminderQueue for ReminderProducer {
         delay: Duration,
     ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
         Box::pin(async move {
+            // The queue counts the delay from the start of the transaction, which may have
+            // waited for locks since: the wait is added. Zero still means at once.
+            let delay = if delay.is_zero() {
+                delay
+            } else {
+                let waited: i64 = sqlx::query_scalar(TRANSACTION_AGE)
+                    .fetch_one(&mut *connection)
+                    .await
+                    .map_err(failed)?;
+                delay + Duration::from_micros(waited.unsigned_abs())
+            };
             // Whole seconds, rounded up: a reminder never runs before it is due.
             let seconds = delay.as_secs() + u64::from(delay.subsec_nanos() > 0);
             let delay = jiff::Span::new()
