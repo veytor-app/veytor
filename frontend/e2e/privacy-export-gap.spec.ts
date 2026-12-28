@@ -76,7 +76,7 @@ test("staff see whose export they complete, and that it left records out", async
     );
     const result = page.getByTestId("request-completion-result");
     await expect(result.getByTestId("export-incomplete")).toHaveText(
-      `${app.t("privacy.incomplete.staff.counted", { count: "2" })} ${app.t("privacy.incomplete.staff.rest")}`,
+      `${app.t("privacy.incomplete.staff.counted_other", { count: "2" })} ${app.t("privacy.incomplete.staff.rest")}`,
     );
     const uncounted = `${app.t("privacy.incomplete.staff.uncounted")} ${app.t("privacy.incomplete.staff.rest")}`;
     await expect(page.getByTestId(`candidate-request-${entry.id}`).getByTestId("export-incomplete")).toHaveText(
@@ -122,7 +122,7 @@ test("a candidate is told that their download left records out", async ({ app, p
   await expect(page.getByTestId(`privacy-request-${requestId}`).getByTestId("export-incomplete")).toHaveText(uncounted);
   expect(await answerTo(page, "GET", exportUrl, () => page.getByTestId("privacy-export-download").click())).toBe(200);
   await expect(page.getByTestId("privacy-export-done").getByTestId("export-incomplete")).toHaveText(
-    `${app.t("privacy.incomplete.candidate.counted", { count: "2" })} ${app.t("privacy.incomplete.candidate.rest")}`,
+    `${app.t("privacy.incomplete.candidate.counted_other", { count: "2" })} ${app.t("privacy.incomplete.candidate.rest")}`,
   );
   await page.screenshot({ path: test.info().outputPath("portal-incomplete.png"), animations: "disabled" });
 });
