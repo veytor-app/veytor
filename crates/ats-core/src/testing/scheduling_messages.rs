@@ -66,6 +66,9 @@ impl SchedulingMessageQueue for RecordingSchedulingMessageQueue {
                 SchedulingMessage::Rescheduled => "rescheduled",
                 SchedulingMessage::Cancelled => "cancelled",
                 SchedulingMessage::CancelledByTeam => "cancelled_by_team",
+                SchedulingMessage::SyncFailed => "sync_failed",
+                SchedulingMessage::ManualCleanup => "manual_cleanup",
+                SchedulingMessage::Unverified => "unverified",
             };
             sqlx::query("INSERT INTO test_scheduling_message_jobs VALUES ($1, $2, $3)")
                 .bind(input.organization_id)

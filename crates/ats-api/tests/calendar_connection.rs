@@ -10,6 +10,7 @@ use ats_core::auth::api_keys::Guard;
 use ats_core::auth::sessions::{self, SessionToken};
 use ats_core::auth::{OrgRole, SessionSettings};
 use ats_core::db::DbError;
+use ats_core::ids::BusinessUnitId;
 use ats_core::ids::{OrganizationId, UserId};
 use ats_core::privacy::audit::{Actor, CalendarDisconnectedBy};
 use ats_core::scheduling::calendar::OAuthClient;
@@ -19,7 +20,9 @@ use ats_core::scheduling::connections::{self, CalendarProviders, ConnectError, C
 use ats_core::scheduling::lock::lock_interviewers;
 use ats_core::secrets::{SecretContext, SecretKeys};
 use ats_core::tenancy::{TenantScope, TenantTx};
+use ats_core::testing::insert_candidate;
 use ats_core::testing::insert_user;
+use ats_core::testing::pipeline::insert_application;
 use axum::Router;
 use axum::body::Body;
 use axum::http::Request;
@@ -642,6 +645,96 @@ async fn a_reconnect_keeps_the_row_only_for_the_same_account() {
     assert_eq!(second["account_email"], "second@mock.test");
     let audit = calendar_audit(&f.app).await;
     assert!(audit.contains(&"scheduling.calendar_disconnected reconnect".to_owned()));
+}
+
+#[tokio::test]
+async fn a_reconnect_queues_the_events_that_waited_for_the_account_again() {
+    let f = fixture().await;
+    assert_eq!(connect(&f.router, &f.session, "google").await, "connected");
+    let account = system_rows(
+        &f.app,
+        "SELECT provider_account_id FROM calendar_connections",
+    )
+    .await
+    .remove(0);
+    let unit = system_rows(&f.app, "SELECT id::text FROM business_units LIMIT 1")
+        .await
+        .remove(0);
+    let unit = BusinessUnitId::from_uuid(unit.parse().expect("unit"));
+    let now = jiff::Timestamp::now();
+    let candidate = insert_candidate(
+        &f.app.pool,
+        f.organization,
+        unit,
+        f.owner,
+        "Ada",
+        "ada@example.test",
+        now,
+    )
+    .await;
+    let application =
+        insert_application(&f.app.pool, f.organization, unit, candidate, f.owner, now).await;
+    let link = uuid::Uuid::new_v4();
+    system_execute(
+        &f.app,
+        &format!(
+            "INSERT INTO scheduling_links
+                (id, organization_id, business_unit_id, job_id, application_id, candidate_id,
+                 stage_id, interviewer_user_id, title, duration_minutes, status, expires_at,
+                 invitation_channel, invitation_delivery, created_by, created_at, updated_at)
+             VALUES ('{link}', '{org}', '{unit}', '{job}', '{application}', '{candidate}',
+                     '{stage}', '{owner}', 'Interview', 60, 'booked', '2100-01-01T00:00:00Z',
+                     'email', 'sent', '{{}}', now(), now())",
+            org = f.organization.as_uuid(),
+            unit = unit.as_uuid(),
+            job = application.job_id,
+            application = application.application_id,
+            stage = application.interview_stage_id,
+            candidate = candidate.as_uuid(),
+            owner = f.owner.as_uuid(),
+        ),
+    )
+    .await;
+    system_execute(
+        &f.app,
+        &format!(
+            "INSERT INTO scheduled_events
+                (id, organization_id, business_unit_id, job_id, application_id, link_id,
+                 candidate_id, interviewer_user_id, provider, provider_account_id, starts_at,
+                 ends_at, blocked_range, interviewer_time_zone, candidate_time_zone, status,
+                 calendar_sync, calendar_sync_reason, sync_operation, reminder_channel,
+                 confirmation_delivery, booked_at)
+             VALUES (gen_random_uuid(), '{org}', '{unit}', '{job}', '{application}', '{link}',
+                     '{candidate}', '{owner}', 'google', '{account}', '2027-03-02T10:00Z',
+                     '2027-03-02T11:00Z', '[2027-03-02T10:00Z,2027-03-02T11:00Z)', 'Etc/UTC',
+                     'Etc/UTC', 'confirmed', 'failed', 'no_credential', 'create', 'email',
+                     'pending', now())",
+            org = f.organization.as_uuid(),
+            unit = unit.as_uuid(),
+            job = application.job_id,
+            application = application.application_id,
+            candidate = candidate.as_uuid(),
+            owner = f.owner.as_uuid(),
+        ),
+    )
+    .await;
+
+    f.needs_reconnect().await;
+    assert_eq!(connect(&f.router, &f.session, "google").await, "connected");
+
+    let state = system_rows(
+        &f.app,
+        "SELECT concat_ws(' ', calendar_sync, sync_generation::text) FROM scheduled_events",
+    )
+    .await;
+    assert_eq!(state, ["pending 2"]);
+    let queued = system_rows(
+        &f.app,
+        "SELECT count(*)::text FROM underway.task
+         WHERE task_queue_name = 'scheduling.calendar_sync'",
+    )
+    .await;
+    assert_eq!(queued, ["1"]);
 }
 
 /// What a later slice does around a provider call: reads the credential, calls, records.
