@@ -19,9 +19,10 @@ use ats_core::config_version;
 use ats_core::extensions::license::EnterpriseModule;
 use ats_core::gate_proposals;
 use ats_core::ids::{BusinessUnitId, UserId};
-use ats_core::privacy::audit::{self, TraceId};
+use ats_core::privacy::audit::{self, CalendarDisconnectedBy, TraceId};
 use ats_core::repo;
 use ats_core::repo::users::User;
+use ats_core::scheduling::connections;
 use ats_core::tenancy::TenantTx;
 use axum::extract::{Path, Query, State};
 use axum::{Extension, Json};
@@ -34,6 +35,7 @@ use crate::auth::{AuthContext, DeferredSession};
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::{OrgRoleName, trace_id};
+use crate::routes::calendar_connection;
 use crate::routes::roles::{org_role, org_role_name};
 use crate::routes::team::{
     MembershipBody, actor_fields, caller_error, check_membership_list, credential_accepted,
@@ -217,9 +219,17 @@ async fn user_body(ctx: &AuthContext, tx: &mut TenantTx, id: UserId) -> Result<U
     Ok(body(user, &memberships, ctx))
 }
 
+/// The audit actor of a caller read under the lock.
+pub(crate) fn audit_actor(actor: team::Actor) -> audit::Actor {
+    match actor {
+        team::Actor::User(id) => audit::Actor::User(id),
+        team::Actor::ApiKey(id) => audit::Actor::ApiKey(id),
+    }
+}
+
 /// What the stored rows say the caller may do to a user of this role (spec §6.2, §7.5, P16):
 /// `users.manage`, `owners.manage` for an owner, and an API key acts on `member` users only.
-fn permit_target(standing: &Standing, target_role: OrgRole) -> Result<(), ApiError> {
+pub(crate) fn permit_target(standing: &Standing, target_role: OrgRole) -> Result<(), ApiError> {
     if !standing.has(OrgPermission::UsersManage) {
         return Err(ApiError::Forbidden);
     }
@@ -234,7 +244,7 @@ fn permit_target(standing: &Standing, target_role: OrgRole) -> Result<(), ApiErr
 
 /// The permission checks that need no lock (ADR 0007 §1): a request without `users.manage` is
 /// `403` before any lock. Only a filter: the checks under the lock decide.
-fn require_users_manage(ctx: &AuthContext) -> Result<(), ApiError> {
+pub(crate) fn require_users_manage(ctx: &AuthContext) -> Result<(), ApiError> {
     Ok(ctx.require(OrgPermission::UsersManage)?)
 }
 
@@ -242,7 +252,7 @@ fn require_users_manage(ctx: &AuthContext) -> Result<(), ApiError> {
 /// write reduces authorization (ADR 0014 A1), then the organization lock, and re-reads the
 /// caller's credential on its stored rows (ADR 0007 §1, spec §7.5 user writes). `Standing` is what
 /// those rows say; the request's `AuthContext` is never used to decide.
-async fn begin_user_write(
+pub(crate) async fn begin_user_write(
     state: &AppState,
     ctx: &AuthContext,
     authorization_lock: Option<UserId>,
@@ -575,7 +585,8 @@ async fn replace_memberships(
 ///
 /// The user can no longer sign in, and every session of theirs ends before the response is
 /// sent. Needs `users.manage`, and `owners.manage` for an owner. Nobody deactivates themselves,
-/// and the last active owner stays.
+/// and the last active owner stays. Their calendar connection is removed and its token revoked at
+/// the provider; reactivation restores no connection, so they connect again.
 ///
 /// Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
 #[utoipa::path(
@@ -628,28 +639,35 @@ async fn deactivate(
             });
         }
         keep_an_owner(&mut tx, &user).await?;
+        let actor = audit_actor(standing.actor);
+        let trace = TraceId::parse(trace_id);
         // Before the `users` write (the lock order of ADR 0020 B1). Reactivation restores no key.
-        mcp_keys::revoke_all_for_user(
-            &mut tx,
-            user.id,
-            match standing.actor {
-                team::Actor::User(id) => audit::Actor::User(id),
-                team::Actor::ApiKey(id) => audit::Actor::ApiKey(id),
-            },
-            TraceId::parse(trace_id),
-            standing.now,
-        )
-        .await?;
+        mcp_keys::revoke_all_for_user(&mut tx, user.id, actor, trace.clone(), standing.now).await?;
         repo::users::set_status(&mut tx, user.id, UserStatus::Deactivated).await?;
         let sessions_ended =
             repo::sessions::revoke_for_user(&mut tx, user.id, None, standing.now).await?;
         // Proposal rows come after session rows in the lock order (ADR 0020 B1).
         gate_proposals::cancel_for_user(&mut tx, user.id, standing.now).await?;
+        // After the `users` write: a final store of the connect flow holds that row, then the
+        // interviewer lock (ADR 0023 A2). Reactivation restores no connection.
+        let calendar = connections::remove(
+            &mut tx,
+            calendar_connection::context(state, state.secrets.as_deref(), trace.as_ref()),
+            user.id,
+            actor,
+            CalendarDisconnectedBy::Admin,
+        )
+        .await
+        .map_err(|error| database_error(error, state.lock_timeout))?;
         let updated = user_body(ctx, &mut tx, user.id).await?;
-        Ok::<_, ApiError>((user, sessions_ended, updated))
+        Ok::<_, ApiError>((user, sessions_ended, updated, calendar))
     }
     .await;
-    let (user, sessions_ended, updated) = end_guarded(tx, outcome, state.lock_timeout).await?;
+    let (user, sessions_ended, updated, calendar) =
+        end_guarded(tx, outcome, state.lock_timeout).await?;
+    // A provider error is logged and never undoes the deactivation.
+    let calendar_context = calendar_connection::context(state, state.secrets.as_deref(), None);
+    connections::revoke(calendar_context, ctx.tenant_scope(), calendar).await;
     let actor = actor_fields(standing.actor);
     tracing::info!(
         event = "team.user.deactivated",
@@ -668,7 +686,7 @@ async fn deactivate(
 /// Reactivate a user.
 ///
 /// The user can sign in again with their password. Needs `users.manage`, and `owners.manage`
-/// for an owner.
+/// for an owner. No calendar connection is restored: the user connects again.
 ///
 /// Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
 #[utoipa::path(
