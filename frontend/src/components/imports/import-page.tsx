@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useRouterState } from "@tanstack/react-router";
 
 import { FileX2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -19,7 +19,7 @@ import { PageHeader } from "@/components/shell/page-header";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
 import { draftChanged, initialDraft, type MappingDraft } from "@/lib/import-mapping";
-import { type ImportBatch, importQueryOptions, isWorking, pollImports } from "@/lib/imports";
+import { type ImportBatch, type ImportHistoryState, importQueryOptions, isWorking, pollImports } from "@/lib/imports";
 
 import { BatchActionDialog } from "./batch-actions";
 import { isFileCode } from "./codes";
@@ -103,14 +103,22 @@ function ImportBatchPage({
   const kept = batch.data?.status === "validating" && failure ? (mapping ?? "columns") : undefined;
   const step = batch.data ? (confirm ? "import" : (kept ?? stepOf(batch.data, mapping))) : undefined;
 
-  // The button that leads to another step goes away with its step: focus moves to the new one.
+  // What led to this step went away with the last one: focus moves to the new step, also after an upload.
   const heading = useRef<HTMLHeadingElement>(null);
-  const moved = useRef(false);
+  const uploaded = useRouterState({ select: (state) => (state.location.state as ImportHistoryState).uploaded });
+  const moved = useRef(uploaded === true);
+  const status = batch.data?.status;
   useEffect(() => {
-    if (!step || !moved.current) return;
+    // A file still being read has no step of its own yet.
+    if (!step || status === "inspecting" || !moved.current) return;
     moved.current = false;
     heading.current?.focus();
-  }, [step]);
+  }, [step, status]);
+  // A commit watched to its end gives way to its result.
+  const watched = useRef(false);
+  useEffect(() => {
+    if (status === "committing") watched.current = true;
+  }, [status]);
   const goTo = (next: MappingStep | undefined) => {
     moved.current = true;
     setEditing(next);
@@ -210,7 +218,7 @@ function ImportBatchPage({
       ) : data.status === "committing" ? (
         <ImportProgress businessUnitId={businessUnitId} batch={data} stale={batch.isError} />
       ) : committed ? (
-        <ImportResult businessUnitId={businessUnitId} batch={data} />
+        <ImportResult businessUnitId={businessUnitId} batch={data} focusTitle={watched.current} />
       ) : data.status === "failed" || data.status === "cancelled" || data.status === "expired" ? (
         <Ended batch={data} />
       ) : null}

@@ -22,6 +22,9 @@ import { xhrFetch } from "./xhr-fetch";
 type Schema = components["schemas"];
 
 export type ImportBatch = Schema["ImportBatch"];
+
+/** Set on the way from the upload to its import, which then takes the focus. */
+export type ImportHistoryState = { uploaded?: boolean };
 export type ImportColumn = Schema["ImportColumn"];
 export type ImportColumnValue = Schema["ImportColumnValue"];
 export type ImportMapping = Schema["ImportMapping"];

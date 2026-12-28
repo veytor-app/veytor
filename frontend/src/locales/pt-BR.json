@@ -4600,6 +4600,7 @@
     "values": {
       "loading": "Carregando os valores do arquivo",
       "loadFailed": "Não foi possível carregar os valores. Tente de novo.",
+      "empty": "A coluna de vaga não tem valores. Você pode seguir para a prévia.",
       "truncated": "Só os 500 valores mais frequentes aparecem. Linhas com outros valores são recusadas; divida o arquivo se precisar delas.",
       "jobValue": "Vaga no arquivo",
       "rows": "Linhas",
@@ -4673,7 +4674,7 @@
       "continue": "Continuar para importar"
     },
     "skip": {
-      "already_imported": "Já importada. Nada a fazer.",
+      "already_imported": "Já está no Veytor ou em uma linha anterior deste arquivo. Nada a fazer.",
       "no_change": "O candidato já tem tudo desta linha. Nada a fazer."
     }
   }

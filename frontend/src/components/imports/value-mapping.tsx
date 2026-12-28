@@ -53,6 +53,14 @@ export function ValueMapping({ businessUnitId, batch, draft, onChange }: Props) 
   // Open jobs first; a job that is not open may be chosen, and its rows are refused.
   const options = [...jobs.data.items].sort((a, b) => Number(b.status === "open") - Number(a.status === "open"));
   const byJob = stageValuesByJob(stageValues.data?.items ?? [], draft.jobs);
+  const jobValues = values.data.items.filter(({ value }) => value !== "");
+  if (jobValues.length === 0) {
+    return (
+      <p className="bg-card rounded-xl border p-4 text-sm" data-testid="import-values-empty">
+        {t("imports.values.empty")}
+      </p>
+    );
+  }
   return (
     <div className="flex flex-col gap-4">
       {values.data.truncated || stageValues.data?.truncated ? (
@@ -70,51 +78,49 @@ export function ValueMapping({ businessUnitId, batch, draft, onChange }: Props) 
             </TableRow>
           </TableHeader>
           <TableBody>
-            {values.data.items
-              .filter(({ value }) => value !== "")
-              .map(({ value, rows }, index) => {
-                const chosen = draft.jobs[value];
-                return (
-                  <TableRow key={value} data-testid={`import-job-value-${index}`}>
-                    <TableCell className="max-w-80 font-medium break-words whitespace-normal" {...USER_CONTENT}>
-                      {value}
-                    </TableCell>
-                    <TableCell className="tabular-nums">{rows}</TableCell>
-                    <TableCell>
-                      <Select
-                        value={chosen === null ? WITHOUT : (chosen ?? UNSET)}
-                        onValueChange={(next) =>
-                          onChange((current) => {
-                            const { [value]: _, ...rest } = current.jobs;
-                            return {
-                              ...current,
-                              jobs: next === UNSET ? rest : { ...rest, [value]: next === WITHOUT ? null : next },
-                            };
-                          })
-                        }
+            {jobValues.map(({ value, rows }, index) => {
+              const chosen = draft.jobs[value];
+              return (
+                <TableRow key={value} data-testid={`import-job-value-${index}`}>
+                  <TableCell className="max-w-80 font-medium break-words whitespace-normal" {...USER_CONTENT}>
+                    {value}
+                  </TableCell>
+                  <TableCell className="tabular-nums">{rows}</TableCell>
+                  <TableCell>
+                    <Select
+                      value={chosen === null ? WITHOUT : (chosen ?? UNSET)}
+                      onValueChange={(next) =>
+                        onChange((current) => {
+                          const { [value]: _, ...rest } = current.jobs;
+                          return {
+                            ...current,
+                            jobs: next === UNSET ? rest : { ...rest, [value]: next === WITHOUT ? null : next },
+                          };
+                        })
+                      }
+                    >
+                      <SelectTrigger
+                        className="min-w-64"
+                        aria-label={t("imports.values.jobOf", { value })}
+                        data-testid={`import-job-select-${index}`}
                       >
-                        <SelectTrigger
-                          className="min-w-64"
-                          aria-label={t("imports.values.jobOf", { value })}
-                          data-testid={`import-job-select-${index}`}
-                        >
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value={UNSET}>{t("imports.values.unset")}</SelectItem>
-                          <SelectItem value={WITHOUT}>{t("imports.values.without")}</SelectItem>
-                          {options.map((job) => (
-                            <SelectItem key={job.id} value={job.id}>
-                              <span {...USER_CONTENT}>{job.title}</span>
-                              {job.status === "open" ? null : ` (${t("imports.values.notOpen")})`}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={UNSET}>{t("imports.values.unset")}</SelectItem>
+                        <SelectItem value={WITHOUT}>{t("imports.values.without")}</SelectItem>
+                        {options.map((job) => (
+                          <SelectItem key={job.id} value={job.id}>
+                            <span {...USER_CONTENT}>{job.title}</span>
+                            {job.status === "open" ? null : ` (${t("imports.values.notOpen")})`}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
           </TableBody>
         </Table>
       </div>

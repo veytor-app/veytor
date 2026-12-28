@@ -40,6 +40,7 @@ scenario("upload, map, preview and download the errors", async ({ page, appLocal
   await expect(page).toHaveURL(new RegExp(`/candidates/import/${ids.batch}$`));
 
   await expect(page.getByTestId("import-step-columns")).toHaveAttribute("data-state", "current");
+  await expect(page.getByTestId("import-step-heading")).toBeFocused();
   await expect(page.getByTestId("import-suggested-0")).toBeVisible();
   await expect(page.getByTestId("import-delimiter")).toContainText(t("imports.parser.semicolon"));
   await page.screenshot({ path: testInfo.outputPath("columns.png"), fullPage: true });
@@ -149,6 +150,19 @@ async function holdUpload(page: Page) {
   };
   return { upload, answer };
 }
+
+scenario("a job column without values says so and goes on", async ({ page, appLocale }) => {
+  await useImportFixture(page, { status: "needs_mapping" });
+  await page.route(`**/imports/${ids.batch}/values?*`, (route) =>
+    route.fulfill({ json: { truncated: false, items: [{ value: "", rows: 8, first_line: 2 }] } }),
+  );
+  await open(page, appLocale, `/candidates/import/${ids.batch}`);
+  await page.getByTestId("import-continue").click();
+  await expect(page.getByTestId("import-values-empty")).toHaveText(translate(appLocale, "imports.values.empty"));
+  await expect(page.getByTestId("import-job-values")).toHaveCount(0);
+  await page.getByTestId("import-preview-submit").click();
+  await expect(page.getByTestId("import-preview")).toBeVisible();
+});
 
 scenario("a late upload answer does not pull the user back", async ({ page, appLocale }) => {
   const { upload, answer } = await holdUpload(page);

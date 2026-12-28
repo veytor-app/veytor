@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useInfiniteQuery, useMutation } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -19,8 +19,21 @@ const COLUMNS = ["line", "outcome", "candidate", "reasons"] as const;
 const GRID = "grid grid-cols-[4rem_8rem_10rem_minmax(14rem,1fr)] gap-3 px-4";
 
 /** What the commit did, also when it was stopped or failed part way (spec §9 S4, criterion 3). */
-export function ImportResult({ businessUnitId, batch }: { businessUnitId: string; batch: ImportBatch }) {
+export function ImportResult({
+  businessUnitId,
+  batch,
+  focusTitle,
+}: {
+  businessUnitId: string;
+  batch: ImportBatch;
+  /** The import finished on screen: focus moves to what it ended as. */
+  focusTitle: boolean;
+}) {
   const { t, i18n } = useTranslation();
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (focusTitle) title.current?.focus();
+  }, [focusTitle]);
   const [changedOnly, setChangedOnly] = useState(false);
   const rows = useInfiniteQuery(
     importRowsQueryOptions(businessUnitId, batch.id, batch.preview_revision ?? 0, {
@@ -37,7 +50,7 @@ export function ImportResult({ businessUnitId, batch }: { businessUnitId: string
   return (
     <div className="flex flex-col gap-4" data-testid="import-result" data-status={batch.status}>
       <div className="flex flex-col gap-1">
-        <h2 className="font-display text-lg font-semibold">
+        <h2 ref={title} tabIndex={-1} className="font-display text-lg font-semibold" data-testid="import-result-title">
           {t(
             `imports.result.title.${batch.status === "completed" ? "completed" : batch.status === "cancelled" ? "cancelled" : "failed"}`,
           )}

@@ -6,7 +6,8 @@ import { Link } from "@tanstack/react-router";
 import { Download, FileClock, Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "@/components/privacy/portal-format";
+import { MONO_CLASSES, USER_CONTENT } from "@/components/privacy/portal-format";
+import { useFormatDateTime } from "@/components/settings/settings-fields";
 import { EmptyState } from "@/components/shell/empty-state";
 import { PageHeader } from "@/components/shell/page-header";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
@@ -147,7 +148,7 @@ function BatchRow({
   creator: React.ReactNode;
 }) {
   const { t, i18n } = useTranslation();
-  const date = useFormatDate();
+  const date = useFormatDateTime();
   const download = useMutation({
     mutationFn: () => downloadImportErrors(businessUnitId, batch.id, i18n.language),
   });
@@ -161,9 +162,11 @@ function BatchRow({
           to="/candidates/import/$importId"
           params={{ importId: batch.id }}
           className="text-primary underline underline-offset-4"
+          aria-label={batch.id}
           data-testid="import-history-open"
         >
-          <span className={MONO_CLASSES}>{batch.id}</span>
+          {/* The end of the ID: its start is the upload time, which files of one minute share. */}
+          <span className={MONO_CLASSES}>{batch.id.slice(-8)}</span>
         </Link>
       </TableCell>
       <TableCell>
@@ -171,7 +174,7 @@ function BatchRow({
           {t(`imports.history.statuses.${batch.status}`)}
         </Badge>
       </TableCell>
-      <TableCell data-testid="import-history-counts">
+      <TableCell className="whitespace-normal" data-testid="import-history-counts">
         {done
           ? t("imports.history.committedCounts", { created: done.created, merged: done.merged, refused: done.error })
           : preview
@@ -184,11 +187,13 @@ function BatchRow({
               ? null
               : t("imports.history.rowCount", { rows: batch.row_count })}
       </TableCell>
-      <TableCell>{creator}</TableCell>
-      <TableCell className={MONO_CLASSES}>{date(batch.created_at)}</TableCell>
-      <TableCell className={MONO_CLASSES}>{batch.finished_at ? date(batch.finished_at) : null}</TableCell>
+      <TableCell className="whitespace-normal">{creator}</TableCell>
+      <TableCell className={`${MONO_CLASSES} whitespace-normal`}>{date(batch.created_at)}</TableCell>
+      <TableCell className={`${MONO_CLASSES} whitespace-normal`}>
+        {batch.finished_at ? date(batch.finished_at) : null}
+      </TableCell>
       <TableCell>
-        <div className="flex items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           {actions.includes("edit_mapping") || actions.includes("commit") ? (
             <Button size="xs" variant="outline" asChild>
               <Link to="/candidates/import/$importId" params={{ importId: batch.id }} data-testid="import-continue">

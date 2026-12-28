@@ -10,7 +10,7 @@ import { PageHeader } from "@/components/shell/page-header";
 import { Button } from "@/components/ui/button";
 import { useActiveBusinessUnit } from "@/lib/active-business-unit";
 import { ApiError, isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
-import { importKey, MAX_UPLOAD_BYTES, uploadImport } from "@/lib/imports";
+import { type ImportHistoryState, importKey, MAX_UPLOAD_BYTES, uploadImport } from "@/lib/imports";
 
 import { isFileCode } from "./codes";
 import { ImportStepper } from "./stepper";
@@ -76,7 +76,12 @@ function UploadForm({ businessUnitId }: { businessUnitId: string }) {
     } else {
       upload.mutate(file, {
         // Not run once the form is gone: a late answer must not pull the user back.
-        onSuccess: (batch) => void navigate({ to: "/candidates/import/$importId", params: { importId: batch.id } }),
+        onSuccess: (batch) =>
+          void navigate({
+            to: "/candidates/import/$importId",
+            params: { importId: batch.id },
+            state: (previous) => ({ ...previous, ...({ uploaded: true } satisfies ImportHistoryState) }),
+          }),
       });
     }
   }

@@ -4600,6 +4600,7 @@
     "values": {
       "loading": "Loading the values of your file",
       "loadFailed": "The values could not be loaded. Try again.",
+      "empty": "The job column has no values. You can go on to the preview.",
       "truncated": "Only the 500 most frequent values are listed. Rows with other values are refused; split the file if you need them.",
       "jobValue": "Job in the file",
       "rows": "Rows",
@@ -4673,7 +4674,7 @@
       "continue": "Continue to import"
     },
     "skip": {
-      "already_imported": "Already imported. Nothing to do.",
+      "already_imported": "Already in Veytor, or on an earlier line of this file. Nothing to do.",
       "no_change": "This candidate already has everything in this row. Nothing to do."
     }
   }

@@ -23,6 +23,11 @@ async function open(page: Page, appLocale: AppOptions["appLocale"], path: string
   }
 }
 
+async function expectNoSidewaysScroll(page: Page) {
+  const table = page.getByRole("table").locator("..");
+  expect(await table.evaluate((box) => box.scrollWidth - box.clientWidth)).toBe(0);
+}
+
 async function confirmAndImport(page: Page) {
   await page.getByTestId("import-continue-commit").click();
   await page.getByTestId("import-confirmation").click();
@@ -50,6 +55,7 @@ scenario("confirm, watch the progress, read the result and the history", async (
   finishCommit(fixture);
 
   await expect(page.getByTestId("import-result")).toHaveAttribute("data-status", "completed");
+  await expect(page.getByTestId("import-result-title")).toBeFocused();
   await expect(page.getByTestId("import-tile-created")).toHaveText("1");
   await expect(page.getByTestId("import-file-deleted")).toBeVisible();
   await expect(page.getByTestId("import-row-2").getByTestId("import-row-candidate")).toHaveAttribute(
@@ -72,6 +78,11 @@ scenario("confirm, watch the progress, read the result and the history", async (
   await expect(row.getByTestId("import-history-status")).toHaveText(t("imports.history.statuses.completed"));
   await expect(row).toContainText(t("imports.history.you"));
   await expect(row.getByTestId("import-download-errors")).toBeVisible();
+  await expect(row.getByTestId("import-history-open")).toHaveAccessibleName(ids.batch);
+  await expect(row.getByTestId("import-history-open")).toHaveText(ids.batch.slice(-8));
+  // The finish time is on the fixture: the date carries it, in any time zone.
+  await expect(row).toContainText(/\d{1,2}:\d{2}/);
+  await expectNoSidewaysScroll(page);
   for (const action of ["import-cancel", "import-stop", "import-continue"]) {
     await expect(row.getByTestId(action)).toHaveCount(0);
   }
@@ -124,6 +135,13 @@ scenario("stop asks first, and the written rows stay in the result", async ({ pa
   finishCommit(fixture, "cancelled");
   await expect(page.getByTestId("import-result")).toHaveAttribute("data-status", "cancelled");
   await expect(page.getByTestId("import-tile-created")).toHaveText("1");
+});
+
+scenario("the history fits every action of a batch at 1280 px", async ({ page, appLocale }) => {
+  await useImportFixture(page, previewedBatch);
+  await open(page, appLocale, "/candidates/import");
+  await expect(page.getByTestId("import-cancel")).toBeVisible();
+  await expectNoSidewaysScroll(page);
 });
 
 scenario("the pages offer only the actions the batch lists", async ({ page, appLocale }) => {
