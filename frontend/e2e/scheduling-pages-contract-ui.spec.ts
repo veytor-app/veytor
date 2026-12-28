@@ -320,6 +320,10 @@ scenario("previews when a pool is free, a week at a time", async ({ page, appLoc
   await page.getByTestId("pool-preview").click();
   const sheet = page.getByTestId("availability-sheet");
   await expect(sheet.getByTestId("availability-slot")).toHaveCount(2);
+  const free = (slot: number) => sheet.getByTestId("availability-slot").nth(slot).getByTestId("availability-free");
+  await expect(free(0).locator("bdi")).toHaveText(["Sam Interviewer"]);
+  await expect(free(1).locator("bdi")).toHaveText(["Sam Interviewer", "Maria Aparecida dos Santos Albuquerque"]);
+  await expect(free(1).locator("bdi").last()).toBeVisible();
   await expect(sheet.locator('[data-eligibility="provider_unavailable"]')).toContainText(
     translate(appLocale, "settings.interviewerPools.eligibility.provider_unavailable"),
   );

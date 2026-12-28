@@ -132,7 +132,8 @@ export async function installSchedulingFixture(
   );
   await page.route(`**${unitPath}/interviewer-pools/${ids.pool}/availability?*`, (route) => {
     const from = new URL(route.request().url()).searchParams.get("from") ?? "";
-    // Two slots on the second day of the week that was asked for.
+    // Two slots on the second day of the week that was asked for; the colleague is free in the later one.
+    const colleague = { id: id(9), display_name: "Maria Aparecida dos Santos Albuquerque" };
     const slot = (hour: number) => new Date(Date.parse(from) + (24 + hour) * 3_600_000).toISOString();
     return route.fulfill({
       json: {
@@ -143,8 +144,12 @@ export async function installSchedulingFixture(
             eligibility: "provider_unavailable",
             slot_count: 0,
           },
+          { user: colleague, eligibility: "eligible", slot_count: 1 },
         ],
-        slots: [10, 11].map((hour) => ({ starts_at: slot(hour), user_ids: [ids.interviewer] })),
+        slots: [
+          { starts_at: slot(10), user_ids: [ids.interviewer] },
+          { starts_at: slot(11), user_ids: [ids.interviewer, colleague.id] },
+        ],
       },
     });
   });

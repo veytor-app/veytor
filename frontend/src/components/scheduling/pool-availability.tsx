@@ -168,25 +168,27 @@ function Preview({ unit, pool }: { unit: string; pool: string }) {
                 <h3 {...USER_CONTENT} className="font-display mb-2 font-semibold first-letter:uppercase">
                   {dayName.format(day)}
                 </h3>
-                <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {slots.map((slot) => (
                     <li
                       key={slot.starts_at}
-                      className="bg-card flex min-w-0 flex-wrap items-center justify-between gap-1 rounded-md border p-2"
+                      className="bg-card min-w-0 space-y-1 rounded-md border p-2"
                       data-testid="availability-slot"
                       data-start={slot.starts_at}
                     >
                       <time {...USER_CONTENT} dateTime={slot.starts_at} className="text-sm font-medium tabular-nums">
                         {time.format(new Date(slot.starts_at))}
                       </time>
-                      <span className="flex flex-wrap gap-1">
+                      <ul className="space-y-1">
                         {slot.user_ids.map((id) => (
-                          <span key={id} {...USER_CONTENT} title={names.get(id)}>
+                          <li key={id} className="flex min-w-0 items-center gap-2" data-testid="availability-free">
                             <PersonAvatar id={id} name={names.get(id)} size="sm" />
-                            <span className="sr-only">{names.get(id)}</span>
-                          </span>
+                            <bdi {...USER_CONTENT} className="min-w-0 text-sm break-words">
+                              {names.get(id)}
+                            </bdi>
+                          </li>
                         ))}
-                      </span>
+                      </ul>
                     </li>
                   ))}
                 </ul>
