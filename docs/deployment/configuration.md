@@ -417,9 +417,33 @@ serves the app and forwards these paths to the API:
 | `/readyz` | Exactly. |
 | `/openapi.json` | Exactly. |
 | `/mcp` | Exactly. This is the MCP endpoint. |
+| `/careers` | The path and everything under it: the public careers pages. |
+| `/robots.txt` | Exactly. |
+| `/sitemap.xml` | Exactly. |
+| `/llms.txt` | Exactly. |
+| `/llms-full.txt` | Exactly. |
 
 Forward `Origin`, `Authorization`, `Cookie` and `Set-Cookie` unchanged: the API checks the `Origin`
 the browser sent, and the session cookie must not be rewritten.
+
+## Careers pages
+
+The server renders the first HTML of the public careers pages under `/careers/`, so that search
+engines and visitors without JavaScript can read them (ADR 0025). It puts them into the
+`index.html` of the built web app. Forward the [careers paths](#reverse-proxy-paths) to the server.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `WEB_APP_SHELL_PATH` | unset | The absolute path of the built `frontend/dist/client/index.html`. |
+
+- The account that runs the server must be able to read the file. When the file is set but cannot
+  be read, or is not the web app's `index.html`, the server does not start.
+- The file and the server must come from the same release. After a new build of the web app the
+  server loads the file again; when that fails, it keeps the copy it has and logs an error.
+- Unset: the server logs a warning, serves the careers pages without scripts, and answers `503`
+  for the pages that need the web app, such as the application form.
+- Canonical links and structured job data need `PUBLIC_ORIGIN`.
+- Other websites cannot show these pages in a frame.
 
 ## Screening hash key
 
