@@ -422,6 +422,11 @@ export function careerSiteFixture({ published = false, themeMode }: FixtureOptio
 /** Intercept the fixture unit's career site and the fixture organization's public reads. */
 export async function useCareerSiteFixture(page: Page, options?: FixtureOptions) {
   const fetchCareerSite = careerSiteFixture(options);
+  // The builder's first screen asks for these; unmocked, the real API would refuse the mocked session.
+  await page.route(
+    ({ pathname }) => pathname === "/v1/career-site/inspirations",
+    (route) => route.fulfill({ json: { items: [] } }),
+  );
   await page.route(
     ({ pathname }) =>
       pathname === unitPath ||
