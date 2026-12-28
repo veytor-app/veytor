@@ -324,15 +324,12 @@ async fn the_llms_file_describes_the_units_that_have_something_public() {
     let acme = org(&app, "acme").await;
     let quiet = org(&app, "quiet").await;
     for (organization, summary) in [(&acme, "We move parcels."), (&quiet, "Nobody reads this.")] {
-        sqlx::query(
-            "UPDATE business_units SET industry_vertical = 'logistics_supply_chain', \
-             company_summary = $2 WHERE id = $1",
-        )
-        .bind(organization.unit.as_uuid())
-        .bind(summary)
-        .execute(&app.pool)
-        .await
-        .unwrap();
+        let uri = format!("/v1/business-units/{}", organization.unit);
+        let body = json!({
+            "industry_vertical": "logistics_supply_chain",
+            "company_summary": summary,
+        });
+        organization.call(&app, "PATCH", &uri, Some(body)).await;
     }
     acme.open(&app, "Engineer").await;
     quiet.open(&app, "Closed later").await;
