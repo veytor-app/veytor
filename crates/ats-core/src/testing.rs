@@ -13,6 +13,8 @@ pub mod pipeline;
 pub mod resumes;
 pub mod s3;
 pub mod scheduling;
+pub mod scheduling_messages;
+pub mod scheduling_reminders;
 pub mod spec_matrix;
 mod tenancy;
 

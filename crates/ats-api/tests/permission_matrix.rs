@@ -178,6 +178,39 @@ fn requirement(
             "/v1/business-units",
             Some(json!({ "name": "{n}", "country_code": "US" })),
         ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/rediscovery") => (
+            Unit(UnitPermission::CandidatesPiiRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{pj}/rediscovery",
+            None,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add-plan",
+        ) => (
+            Unit(UnitPermission::ApplicationsManage),
+            "GET",
+            "/v1/business-units/{u}/rediscovery-suggestions/00000000-0000-0000-0000-000000000000/add-plan",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add",
+        ) => (
+            Unit(UnitPermission::ApplicationsManage),
+            "POST",
+            "/v1/business-units/{u}/rediscovery-suggestions/00000000-0000-0000-0000-000000000000/add",
+            Some(json!({ "plan_token": "none" })),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/dismiss",
+        ) => (
+            Unit(UnitPermission::ApplicationsManage),
+            "POST",
+            "/v1/business-units/{u}/rediscovery-suggestions/00000000-0000-0000-0000-000000000000/dismiss",
+            None,
+        ),
         ("post", "/v1/business-units/{business_unit_id}/talent-pool/lookup") => (
             Unit(UnitPermission::CandidatesPiiRead),
             "POST",
@@ -383,6 +416,44 @@ fn requirement(
         ),
         ("get", "/v1/offers/current") => (Nothing, "GET", "/v1/offers/current", None),
         ("get", "/v1/scheduling/current") => (Nothing, "GET", "/v1/scheduling/current", None),
+        // A staff session is not a link token: `401` for every role.
+        ("get", "/v1/scheduling/current/slots") => (
+            Nothing,
+            "GET",
+            "/v1/scheduling/current/slots?from=2026-03-02T00:00:00Z&to=2026-03-03T00:00:00Z",
+            None,
+        ),
+        ("get", "/v1/scheduling/current/calendar.ics") => {
+            (Nothing, "GET", "/v1/scheduling/current/calendar.ics", None)
+        }
+        ("post", "/v1/scheduling/current/book") => (
+            Nothing,
+            "POST",
+            "/v1/scheduling/current/book",
+            Some(
+                json!({ "starts_at": "2026-03-02T10:00:00Z", "time_zone": "Etc/UTC",
+                "reminder_channel": "email" }),
+            ),
+        ),
+        ("post", "/v1/scheduling/current/reschedule") => (
+            Nothing,
+            "POST",
+            "/v1/scheduling/current/reschedule",
+            Some(json!({ "booking_id": "00000000-0000-4000-8000-000000000000" })),
+        ),
+        ("post", "/v1/scheduling/current/cancel") => (
+            Nothing,
+            "POST",
+            "/v1/scheduling/current/cancel",
+            Some(json!({ "booking_id": "00000000-0000-4000-8000-000000000000" })),
+        ),
+        ("get", "/v1/me/interviews") => (Nothing, "GET", "/v1/me/interviews", None),
+        ("post", "/v1/business-units/{business_unit_id}/interviews/{event_id}/cancel") => (
+            Unit(UnitPermission::SchedulingManage),
+            "POST",
+            "/v1/business-units/{u}/interviews/00000000-0000-4000-8000-000000000000/cancel",
+            Some(json!({ "reopen_link": false })),
+        ),
         ("get", "/v1/screening/current") => (Nothing, "GET", "/v1/screening/current", None),
         ("post", "/v1/offers/current/accept") => (
             Nothing,
@@ -1516,6 +1587,16 @@ fn requirement(
             "/v1/business-units/{u}/applications/{pa}/interviews",
             None,
         ),
+        // The window is refused, so a caller who may read gets `422` without a provider call.
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/availability",
+        ) => (
+            Unit(UnitPermission::SchedulingRead),
+            "GET",
+            "/v1/business-units/{u}/interviewer-pools/00000000-0000-4000-8000-000000000000/availability?from=2026-03-02T00:00:00Z&to=2026-03-02T00:00:00Z&duration_minutes=60",
+            None,
+        ),
         // Every signed-in user has their own proposals; a confirmation then checks the
         // permission of its gate, which `tests/gate_proposals.rs` covers.
         ("get", "/v1/me/gate-proposals") => (Nothing, "GET", "/v1/me/gate-proposals", None),
@@ -2167,6 +2248,8 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                                 "POST",
                                 "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
                             ) => 200,
+                            // The matrix names no stored suggestion.
+                            (_, path) if path.contains("/rediscovery-suggestions/") => 404,
                             // The matrix names no stored document.
                             (
                                 "POST",
@@ -2213,6 +2296,11 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                             ("POST", "/v1/business-units/{business_unit_id}/interviewer-pools") => {
                                 422
                             }
+                            // The matrix asks for an empty window.
+                            (
+                                "GET",
+                                "/v1/business-units/{business_unit_id}/interviewer-pools/{pool_id}/availability",
+                            ) => 422,
                             // The matrix names no stored pool.
                             (
                                 _,
