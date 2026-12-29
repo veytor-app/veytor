@@ -5,3 +5,8 @@
 @import "@fontsource/jetbrains-mono/500.css";
 
 @import "./tokens.css";
+
+/* The page the API rendered (ADR 0025) is what the visitor sees until the app takes over. */
+#server-page ~ * {
+  display: none;
+}

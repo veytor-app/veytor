@@ -316,6 +316,32 @@ fn career_site_plans(
                 Plan::own("GET", site(&own.slug, &own.career_site_slug), None),
             ]);
         }
+        (
+            "get",
+            "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}/talent-pool-form",
+        ) => {
+            let form = |organization: &str, slug: &str| {
+                format!("{}/talent-pool-form", site(organization, slug))
+            };
+            return Some(vec![
+                Plan::foreign("GET", form(&own.slug, &target.career_site_slug), None),
+                Plan::foreign("GET", form(&target.slug, &own.career_site_slug), None),
+                Plan::own("GET", form(&own.slug, &own.career_site_slug), None),
+            ]);
+        }
+        (
+            "post",
+            "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}/talent-pool-submissions",
+        ) => {
+            return Some(vec![Plan::own(
+                "POST",
+                format!(
+                    "{}/talent-pool-submissions",
+                    site(&target.slug, &target.career_site_slug)
+                ),
+                None,
+            )]);
+        }
         _ => {}
     }
     let suffix = path.strip_prefix("/v1/business-units/{business_unit_id}/career-site")?;
@@ -1088,6 +1114,10 @@ fn import_plans(
         ("get", "" | "/{import_id}" | "/{import_id}/values") => ("GET", None),
         ("get", "/{import_id}/rows" | "/{import_id}/errors.csv") => ("GET", None),
         ("post", "" | "/{import_id}/cancel") => ("POST", None),
+        ("post", "/{import_id}/commit") => (
+            "POST",
+            Some(json!({ "expected_preview_revision": 0, "confirmation_version": 1 })),
+        ),
         ("put", "/{import_id}/mapping") => (
             "PUT",
             Some(json!({ "expected_mapping_revision": 1, "mapping": { "fields": {} } })),
@@ -1392,6 +1422,12 @@ fn plans(
         ("get", "/readyz") => vec![Plan::own("GET", "/readyz", None)],
         ("get", "/openapi.json") => vec![Plan::own("GET", "/openapi.json", None)],
         ("get", "/v1/countries") => vec![Plan::own("GET", "/v1/countries", None)],
+        // A catalogue of the build, with no tenant data.
+        ("get", "/v1/career-site/inspirations") => vec![Plan::own(
+            "GET",
+            "/v1/career-site/inspirations?vertical=other",
+            None,
+        )],
         ("get", "/v1/edition") => vec![Plan::own("GET", "/v1/edition", None)],
         ("get", "/v1/auth/sso/callback") => {
             vec![Plan::own("GET", "/v1/auth/sso/callback", None)]
@@ -1632,6 +1668,11 @@ fn plans(
             "PATCH",
             "",
             Some(json!({ "title": "Taken Over", "location_country_code": "US" })),
+        ),
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/valid-through") => per_job(
+            "PUT",
+            "/valid-through",
+            Some(json!({ "valid_through": null })),
         ),
         ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings") => {
             let mut plans = per_job("PUT", "/openings", Some(json!([{}])));
@@ -3030,6 +3071,8 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/v1/business-units/{business_unit_id}/referral-links")
             | ("get", "/v1/public/organizations/{organization_slug}/career-sites")
             | ("get", "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}")
+            | ("get", "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}/talent-pool-form")
+            | ("post", "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}/talent-pool-submissions")
             | (
                 "get",
                 "/v1/public/organizations/{organization_slug}/jobs/{job_id}"
@@ -3145,11 +3188,10 @@ async fn send_as_key(app: &AuthApp, presented: &str, plan: &Plan) -> common::Tes
 
 /// Own-phase operations no API key can pass the permission check of (item 16): the
 /// permission is one `available_to_api_keys` is false for (`api_keys.manage`,
-/// `llm_credentials.manage`, `messaging.manage`, `privacy.manage`, `webhooks.manage`),
-/// so every key answers `403 forbidden`
-/// before any scope resolution. No pair of these operations is counted; their `403`
+/// `career_site.manage`, `llm_credentials.manage`, `messaging.manage`, `privacy.manage`,
+/// `webhooks.manage`), so every key answers `403 forbidden` before any scope resolution. No pair of these operations is counted; their `403`
 /// is asserted separately in the own phase.
-const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 20] = [
+const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 21] = [
     ("delete", "/v1/webhook-endpoints/{endpoint_id}"),
     ("get", "/v1/webhook-endpoints"),
     ("get", "/v1/webhook-endpoints/{endpoint_id}"),
@@ -3173,6 +3215,7 @@ const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 20] = [
     ("put", "/v1/privacy/code-channel"),
     ("put", "/v1/privacy/code-channel/today"),
     ("put", "/v1/privacy/confirmation-emails"),
+    ("get", "/v1/career-site/inspirations"),
 ];
 
 /// Own-phase operations an organization-wide key passes but a business-unit key never

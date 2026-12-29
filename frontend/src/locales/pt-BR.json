@@ -281,7 +281,9 @@
     "settingsMcp": "MCP e webhooks",
     "referrals": "Indicações",
     "analytics": "Indicadores",
-    "offers": "Ofertas"
+    "offers": "Ofertas",
+    "settingsCalendar": "Calendário",
+    "settingsInterviewerPools": "Grupos de entrevistadores"
   },
   "shell": {
     "home": "Início do Veytor",
@@ -396,6 +398,10 @@
       "manual": "Edições manuais",
       "publishVersion": "Publicar esta versão",
       "rollback": "Restaurar versão",
+      "templateTexts": {
+        "unchanged": "As pessoas candidatas verão textos do modelo que não foram alterados, nas seções: {{sections}}.",
+        "unchecked": "Não foi possível verificar os textos do modelo. Revise a prévia antes de publicar."
+      },
       "confirmPublish": "Publicar esta versão?",
       "confirmDescription": "Esta revisão substituirá o site de carreiras no endereço abaixo.",
       "slug": "Identificador do endereço do site",
@@ -425,6 +431,9 @@
       "allCountries": "Todos os países",
       "allDepartments": "Todos os departamentos",
       "noRoles": "Nenhuma vaga corresponde aos filtros.",
+      "search": "Buscar vagas",
+      "workplaceType": "Modelo de trabalho",
+      "allWorkplaceTypes": "Todos os modelos",
       "sites": "Sites de carreiras",
       "fields": {
         "title": "Título",
@@ -438,7 +447,10 @@
         "author": "Nome do autor",
         "role": "Cargo do autor",
         "question": "Pergunta",
-        "answer": "Resposta"
+        "answer": "Resposta",
+        "subtitle": "Subtítulo",
+        "duration": "Duração (opcional)",
+        "summary": "Resumo"
       },
       "fonts": {
         "veytor": "Fontes Veytor",
@@ -458,6 +470,10 @@
         "team_testimonials": "Depoimentos da equipe",
         "faq_accordion": "Perguntas frequentes",
         "cta_banner": "Chamada para ação",
+        "hiring_process": "Processo seletivo",
+        "problem_spaces": "Desafios do time",
+        "talent_pool_cta": "Banco de talentos",
+        "work_model_highlight": "Modelo de trabalho",
         "open_roles_board": "Vagas abertas"
       },
       "unconfirmed": "Não foi possível confirmar se a alteração foi salva. Confira o histórico de versões antes de tentar novamente.",
@@ -466,6 +482,19 @@
         "description": "Suas edições manuais não foram salvas. Se você sair desta página, elas serão perdidas.",
         "stay": "Ficar nesta página",
         "confirm": "Sair e perder as edições"
+      },
+      "addSection": "Adicionar uma seção",
+      "removeSection": "Remover seção: {{section}}",
+      "unsaved": "Alterações não salvas",
+      "gallery": {
+        "title": "Comece por uma inspiração",
+        "description": "A base substitui o tema e as seções em uma nova revisão. Nada vai ao ar até você publicar.",
+        "explore": "Explorar inspirações",
+        "vertical": "Setor",
+        "inspiredBy": "Inspirado no estilo de {{brands}}.",
+        "use": "Usar como base",
+        "unsaved": "Salve ou descarte suas edições antes de usar uma base.",
+        "failed": "Não foi possível carregar as inspirações."
       }
     },
     "workflow": {
@@ -824,7 +853,10 @@
         "periodNone": "Escolha um período",
         "description": "Descrição da vaga",
         "descriptionHint": "Texto simples. Deixe uma linha em branco entre parágrafos e comece uma linha com hífen e espaço para um item de lista.",
-        "postalCode": "CEP ou código postal"
+        "postalCode": "CEP ou código postal",
+        "validThrough": "Válida até",
+        "validThroughHint": "Último dia em que os buscadores podem listar a vaga. Não encerra a vaga.",
+        "postalCodeHint": "Público na página da vaga."
       },
       "openings": {
         "targetStartDate": "Posição {{number}}: data de início prevista",
@@ -860,6 +892,7 @@
         "empty": "Nenhum atributo no scorecard."
       },
       "validation": {
+        "dateInvalid": "Informe uma data válida.",
         "titleRequired": "Informe um título.",
         "departmentTooLong": "O departamento deve ter no máximo 80 caracteres.",
         "titleTooLong": "Use no máximo 200 caracteres.",
@@ -887,7 +920,8 @@
         "salaryMinAboveMax": "O máximo deve ser pelo menos igual ao mínimo.",
         "salaryPeriodRequired": "Escolha o período a que o salário se refere.",
         "salaryWithoutAmounts": "Informe os valores ou volte o período para nenhum."
-      }
+      },
+      "readOnlyOpen": "Esta vaga está aberta. Só o período de divulgação pode mudar."
     },
     "architect": {
       "open": "Redigir com IA",
@@ -1012,7 +1046,8 @@
         "csrf": "A página não conseguiu enviar a candidatura. Recarregue e tente de novo.",
         "unavailable": "Sua candidatura não foi enviada. Tente novamente em alguns minutos.",
         "offline": "Você está offline, por isso sua candidatura não foi enviada. Envie novamente quando estiver online.",
-        "unknownOutcome": "Não sabemos se sua candidatura foi enviada. Verifique se a mensagem de confirmação chegou antes de enviar novamente."
+        "unknownOutcome": "Não sabemos se sua candidatura foi enviada. Verifique se a mensagem de confirmação chegou antes de enviar novamente.",
+        "consentRequired": "Marque este consentimento para entrar no banco de talentos."
       },
       "receipt": {
         "emailTitle": "Verifique seu e-mail",
@@ -1033,21 +1068,26 @@
           "unavailable": "Não deu certo. Tente novamente em alguns minutos.",
           "jobClosed": "Esta vaga foi encerrada antes da sua confirmação. Sua candidatura não foi enviada, e o que você enviou para ela foi excluído.",
           "cap": "Esta candidatura já atingiu o máximo de envios, então este não foi adicionado.",
-          "gone": "Esta candidatura não pode mais ser confirmada. Uma candidatura aguarda a confirmação por 48 horas. Candidate-se novamente se ainda quiser a vaga."
+          "gone": "Esta candidatura não pode mais ser confirmada. Uma candidatura aguarda a confirmação por 48 horas. Candidate-se novamente se ainda quiser a vaga.",
+          "noticeChanged": "O aviso de privacidade mudou antes da sua confirmação. Nada foi registrado, e o que você enviou foi excluído. Envie o pedido novamente se ainda quiser participar.",
+          "talentPoolCap": "Você já tem o máximo de pedidos para o banco de talentos permitido em 30 dias, então este não foi adicionado.",
+          "talentPoolClosed": "O banco de talentos deixou de receber pedidos antes da sua confirmação. Seu pedido não foi enviado, e o que você enviou foi excluído.",
+          "talentPoolGone": "Este pedido não pode mais ser confirmado. Um pedido aguarda a confirmação por 48 horas. Envie-o novamente se ainda quiser participar."
         }
       },
       "outcome": {
         "title": "Candidatura confirmada",
+        "talentPoolTitle": "Pedido confirmado",
         "granted": "Você deu consentimento para: {{purposes}}.",
         "none_ticked": "Você não deu nenhum consentimento opcional.",
         "not_recorded": "Sua candidatura está confirmada. Sua escolha de consentimento não foi registrada, porque este telefone é compartilhado com outro cadastro. Para consentir, peça a {{organization}} que verifique sua identidade, ou entre no portal de privacidade com um link enviado a um e-mail que a organização tenha de você.",
         "portal_only": "Sua candidatura está confirmada. Não é possível consentir apenas com este telefone. Para consentir, peça a {{organization}} que verifique sua identidade, ou entre no portal de privacidade com um link enviado a um e-mail que a organização tenha de você."
       },
       "toConfirm": {
-        "title": "Candidaturas a confirmar",
-        "description": "Uma candidatura só chega ao empregador depois que você a confirma. Confirme apenas as que você fez: confira a referência.",
-        "loading": "Carregando suas candidaturas",
-        "loadFailed": "Não foi possível carregar suas candidaturas.",
+        "title": "Candidaturas e pedidos a confirmar",
+        "description": "Uma candidatura ou um pedido de entrada no banco de talentos só chega ao empregador depois que você confirma. Confirme apenas o que você enviou: confira a referência.",
+        "loading": "Carregando suas candidaturas e pedidos",
+        "loadFailed": "Não foi possível carregar suas candidaturas e pedidos.",
         "retry": "Tentar novamente",
         "empty": "Não há mais nada para confirmar.",
         "linked": "Do link que você abriu",
@@ -1062,14 +1102,17 @@
         "confirming": "Confirmando…",
         "failed": "Não deu certo. Tente novamente em alguns minutos.",
         "invalidTitle": "Este link não pode ser usado",
-        "invalid": "Um link de confirmação funciona uma vez e por tempo limitado. Se você já confirmou sua candidatura, não precisa fazer nada. Se não, abra o link de outro e-mail de confirmação ou candidate-se novamente. O portal de privacidade só ajuda se esta organização já tiver uma candidatura confirmada sua.",
+        "invalid": "Um link de confirmação funciona uma vez e por tempo limitado. Se você já fez a confirmação, não precisa fazer nada. Se não, abra o link de outro e-mail de confirmação ou envie sua candidatura ou pedido novamente. O portal de privacidade só ajuda se esta organização já tiver uma candidatura ou um pedido seu já confirmado.",
         "toPortal": "Ir para o portal de privacidade",
         "signOut": "Sair",
         "signOutFailed": "Não foi possível sair. Tente novamente.",
         "opening": "Abrindo seu link",
         "openFailed": "Não foi possível abrir o link. Tente novamente.",
         "theOrganization": "a organização",
-        "unconfirmed": "Não foi possível confirmar sua candidatura. Ela pode já ter sido enviada. Tente novamente em alguns minutos."
+        "unconfirmed": "Não foi possível confirmar sua candidatura. Ela pode já ter sido enviada. Tente novamente em alguns minutos.",
+        "unconfirmedTalentPool": "Não foi possível confirmar seu pedido. Ele pode já ter sido enviado. Tente novamente em alguns minutos.",
+        "talentPool": "Banco de talentos",
+        "confirmTalentPool": "Confirmar pedido"
       },
       "documents": {
         "title": "Documentos",
@@ -1279,6 +1322,38 @@
         "saving": "Salvando",
         "failed": "Esta configuração não foi salva.",
         "unconfirmed": "Não foi possível confirmar se esta configuração foi salva. Recarregue a página para verificar."
+      }
+    },
+    "validThrough": {
+      "title": "Período de divulgação",
+      "save": "Salvar data",
+      "conflict": "Esta vaga não está mais aberta e a data não pode ser alterada."
+    },
+    "poolForm": {
+      "back": "Voltar ao site de carreiras",
+      "title": "Entre para o nosso banco de talentos",
+      "intro": "Deixe seus dados e seu currículo, e esta organização poderá considerar você para vagas futuras.",
+      "purposes": {
+        "talent_pool": "Quero ficar no banco de talentos para vagas futuras",
+        "ai_scoring": "Avaliação do meu perfil com apoio de IA"
+      },
+      "consentHint": "O consentimento para o banco de talentos é obrigatório. A avaliação com apoio de IA é opcional. Sem ela, os recrutadores ainda podem abrir seu cadastro, mas você não aparece nas buscas do banco de talentos nem nas sugestões para novas vagas.",
+      "loading": "Carregando o formulário do banco de talentos",
+      "loadFailed": "Não foi possível carregar o formulário do banco de talentos.",
+      "submit": "Entrar no banco de talentos",
+      "receipt": {
+        "emailTitle": "Verifique seu e-mail",
+        "email": "Um link de confirmação está a caminho. Você só entra no banco de talentos depois de confirmar.",
+        "emailFallback": "Se nenhum e-mail chegar em uma hora, envie o formulário novamente depois de 24 horas ou fale com a organização."
+      },
+      "errors": {
+        "rateLimited": "Muitos envios a partir desta conexão. Tente novamente mais tarde.",
+        "closed": "Este banco de talentos não aceita mais envios.",
+        "formChanged": "O formulário mudou. Escolha seus consentimentos novamente e envie.",
+        "csrf": "A página não conseguiu enviar seus dados. Recarregue-a e tente novamente.",
+        "unavailable": "Seus dados não foram enviados. Tente novamente em alguns minutos.",
+        "offline": "Você está sem conexão, por isso seus dados não foram enviados. Envie-os novamente quando a conexão voltar.",
+        "unknownOutcome": "Não sabemos se seus dados foram enviados. Procure a mensagem de confirmação antes de enviar novamente."
       }
     }
   },
@@ -1911,7 +1986,7 @@
     }
   },
   "interviews": {
-    "description": "As fichas que pedem para você preencher e as que você enviou.",
+    "description": "Suas próximas entrevistas e seus scorecards.",
     "empty": {
       "title": "Nenhuma ficha para mostrar",
       "description": "As fichas que pedirem para você preencher aparecem aqui."
@@ -1919,6 +1994,207 @@
     "group": {
       "requested": "Aguardando sua ficha",
       "submitted": "Enviadas"
+    },
+    "scheduling": {
+      "back": "Voltar",
+      "retry": "Tentar novamente",
+      "loading": "Carregando entrevistas",
+      "untitled": "Título removido",
+      "minutes_one": "{{count}} minuto",
+      "minutes_other": "{{count}} minutos",
+      "calendar": {
+        "title": "Calendário",
+        "description": "Conecte seu calendário e defina quando candidatos podem marcar entrevistas com você.",
+        "loading": "Carregando sua conexão de calendário",
+        "none": "Nenhum calendário conectado. Candidatos não podem marcar horário com você até que você conecte um.",
+        "noProviders": "Nenhum provedor de calendário está configurado neste servidor. Fale com o administrador.",
+        "connect": {
+          "google": "Conectar Google Agenda",
+          "microsoft": "Conectar Microsoft 365"
+        },
+        "provider": {
+          "google": "Google Agenda",
+          "microsoft": "Microsoft 365"
+        },
+        "status": {
+          "active": "Conectado",
+          "needs_reconnect": "Reconexão necessária"
+        },
+        "reason": {
+          "token_revoked": "O provedor não aceita mais esta conexão. Reconecte para continuar recebendo agendamentos.",
+          "scope_missing": "Falta uma permissão obrigatória. Reconecte e conceda todas as permissões solicitadas."
+        },
+        "connectedOn": "Conectado em",
+        "reconnect": "Reconectar",
+        "disconnect": "Desconectar",
+        "disconnectTitle": "Desconectar este calendário?",
+        "disconnectDescription": "Candidatos não poderão mais marcar horário com você. Entrevistas já marcadas continuam, mas mudanças posteriores não chegam a este calendário até você reconectar a mesma conta.",
+        "results": {
+          "connected": "Seu calendário está conectado.",
+          "denied": "A conexão foi recusada no provedor. Nada foi salvo.",
+          "expired": "A conexão demorou demais e expirou. Comece novamente.",
+          "invalid_state": "Não foi possível validar a conexão. Comece novamente por esta página.",
+          "scope_missing": "Uma permissão obrigatória não foi concedida. Comece novamente e conceda todas as permissões.",
+          "exchange_failed": "O provedor não concluiu a conexão. Tente novamente.",
+          "already_connected": "Essa conta já está conectada, por você ou por outra pessoa daqui."
+        }
+      },
+      "mine": {
+        "title": "Próximas entrevistas",
+        "empty": "Você não tem entrevistas próximas."
+      },
+      "section": {
+        "title": "Entrevistas",
+        "schedule": "Agendar entrevista",
+        "empty": "Nenhuma entrevista foi agendada para esta candidatura.",
+        "titleWarnings": "Revise o texto do título da entrevista:"
+      },
+      "form": {
+        "title": "Agendar entrevista",
+        "description": "A pessoa candidata recebe um link para escolher um horário.",
+        "interviewer": "Entrevistador ou grupo",
+        "choose": "Escolha uma pessoa ou um grupo",
+        "interviewTitle": "Título da entrevista",
+        "titleHint": "A pessoa candidata vê este título.",
+        "duration": "Duração",
+        "min_notice_hours": "Antecedência mínima (horas)",
+        "horizon_days": "Dias à frente oferecidos",
+        "expires_in_days": "Link expira após (dias)",
+        "numberRequired": "Digite um número.",
+        "missing": "Escolha um entrevistador ou um grupo e escreva um título.",
+        "submit": "Criar link",
+        "pools": "Grupos de entrevistadores",
+        "people": "Entrevistadores",
+        "poolHint_one": "{{allocation}} · Disponíveis para agendamento: {{eligible}} de {{count}}",
+        "poolHint_other": "{{allocation}} · Disponíveis para agendamento: {{eligible}} de {{count}}"
+      },
+      "eligibility": {
+        "not_connected": "não tem calendário conectado",
+        "needs_reconnect": "precisa reconectar o calendário",
+        "no_preferences": "não definiu o horário de trabalho",
+        "no_access": "não pode mais entrevistar nesta unidade",
+        "other": "não pode ser agendado agora"
+      },
+      "link": {
+        "status": {
+          "open": "Aguardando agendamento",
+          "booked": "Agendada",
+          "cancelled": "Cancelado",
+          "expired": "Expirado",
+          "completed": "Concluído"
+        },
+        "expires": "Link expira em",
+        "invitation": {
+          "pending": "Enviando o convite",
+          "email": "Enviado por e-mail",
+          "whatsapp": "Enviado por WhatsApp",
+          "sms": "Enviado por SMS",
+          "shared": "Link compartilhado pela sua equipe",
+          "notSent": "Convite não enviado. Compartilhe o link."
+        },
+        "resend": "Reenviar",
+        "share": "Compartilhar link",
+        "cancel": "Cancelar link"
+      },
+      "interview": {
+        "status": {
+          "confirmed": "Confirmada",
+          "cancelled": "Cancelada"
+        },
+        "video": "Entrar na videochamada",
+        "cancel": "Cancelar entrevista",
+        "notTold": "A pessoa candidata não foi avisada",
+        "sync": {
+          "pending": "Atualização do calendário pendente",
+          "sending": "Atualizando o calendário",
+          "synced": "Calendário atualizado",
+          "failed": "Calendário não atualizado."
+        },
+        "syncReason": {
+          "no_credential": "O calendário não está conectado.",
+          "access_revoked": "O entrevistador não tem mais acesso a esta unidade de negócio, então a entrevista não foi gravada no calendário. Reatribua ou cancele a entrevista.",
+          "provider_error": "O provedor retornou um erro.",
+          "conflict": "O entrevistador estava ocupado nesse horário.",
+          "unverified": "Não foi possível confirmar o resultado. Verifique o calendário."
+        }
+      },
+      "reminders": {
+        "line": "Lembrete de {{offset}} para {{recipient}}, {{channel}}: {{status}}.",
+        "offset": {
+          "24h": "24 horas",
+          "1h": "1 hora"
+        },
+        "recipient": {
+          "candidate": "a pessoa candidata",
+          "interviewer": "o entrevistador"
+        },
+        "channel": {
+          "email": "por e-mail",
+          "whatsapp": "por WhatsApp",
+          "sms": "por SMS",
+          "none": "sem canal"
+        },
+        "status": {
+          "pending": "programado",
+          "sending": "enviando",
+          "sent": "enviado",
+          "skipped": "ignorado",
+          "failed": "falhou"
+        },
+        "outcome": {
+          "event_cancelled": "A entrevista foi cancelada.",
+          "too_late": "Era tarde demais para enviar.",
+          "candidate_erased": "Os dados da pessoa candidata foram apagados.",
+          "no_address": "Não há endereço para envio.",
+          "no_channel": "Nenhum canal estava disponível.",
+          "suppressed_fallback_email": "O número está bloqueado, então usamos e-mail.",
+          "channel_unavailable_fallback_email": "O canal estava indisponível, então usamos e-mail.",
+          "destination_changed_fallback_email": "O contato mudou, então usamos e-mail.",
+          "access_revoked": "O acesso do entrevistador foi removido.",
+          "send_failed": "O envio falhou."
+        }
+      },
+      "confirm": {
+        "share": {
+          "title": "Compartilhar o link de agendamento?",
+          "description": "Qualquer pessoa com o link pode agendar, alterar ou cancelar esta entrevista. Compartilhar encerra o link anterior.",
+          "accept": "Compartilhar link"
+        },
+        "cancelLink": {
+          "title": "Cancelar este link?",
+          "description": "O link deixa de funcionar, e a entrevista marcada por ele é cancelada.",
+          "accept": "Cancelar link"
+        },
+        "cancelInterview": {
+          "title": "Cancelar esta entrevista?",
+          "description": "O horário é liberado e o evento do calendário é removido.",
+          "accept": "Cancelar entrevista",
+          "reopen": "Permitir que a pessoa candidata reagende"
+        }
+      },
+      "share": {
+        "title": "Link de agendamento",
+        "once": "Copie agora. Ele é exibido apenas uma vez.",
+        "link": "Link de agendamento",
+        "copy": "Copiar link",
+        "copied": "Copiado",
+        "failed": "Falha ao copiar. Selecione o link e copie.",
+        "close": "Fechar"
+      },
+      "errors": {
+        "load": "Não foi possível carregar.",
+        "generic": "Não funcionou. Tente novamente.",
+        "outcomeUnknown": "A resposta se perdeu, então a alteração pode ter sido salva. Confira antes de tentar novamente.",
+        "stateConflict": "Isso mudou nesse meio-tempo. Confira o estado atual e tente novamente.",
+        "alreadyConnected": "Um calendário já está conectado.",
+        "notConfigured": "Conexões de calendário não estão configuradas neste servidor.",
+        "notConnected": "Este entrevistador ainda não pode ser agendado.",
+        "held": "Esta candidatura está retida, então nenhuma entrevista pode ser agendada.",
+        "anonymized": "Os dados desta pessoa candidata foram apagados.",
+        "linkExists": "Esta candidatura já tem um link aberto nesta etapa. Reenvie, compartilhe ou cancele.",
+        "validation": "Verifique os campos e tente novamente.",
+        "title": "O título contém um texto não permitido aqui. Altere-o."
+      }
     }
   },
   "settings": {
@@ -2015,7 +2291,7 @@
       },
       "deactivateDialog": {
         "title": "Desativar {{name}}?",
-        "description": "A pessoa é desconectada na hora e não pode mais entrar. Você pode reativá-la depois.",
+        "description": "A pessoa é desconectada na hora e não pode mais entrar. Se ela conectou um calendário, ele é desconectado. As entrevistas já marcadas com essa pessoa não são canceladas, e as pessoas candidatas não são avisadas. Cancele essas entrevistas antes. Você pode reativá-la depois, mas ela precisará conectar o calendário novamente.",
         "confirm": "Desativar"
       },
       "reactivateDialog": {
@@ -2212,7 +2488,13 @@
         "cancel": "Cancelar",
         "create": "Criar",
         "save": "Salvar",
-        "saving": "Salvando"
+        "saving": "Salvando",
+        "industry": "Setor",
+        "industryNone": "Não definido",
+        "companySummary": "Sobre a empresa",
+        "companySummaryHint": "Opcional. O que a empresa faz, em até 1.000 caracteres.",
+        "website": "Site",
+        "websiteHint": "Opcional. Um endereço https://."
       },
       "distanceUnits": {
         "km": "Quilômetros (km)",
@@ -2228,7 +2510,9 @@
         "nameRequired": "Informe um nome.",
         "nameTooLong": "Use até 120 caracteres.",
         "countryRequired": "Selecione um país.",
-        "currencyFormat": "Informe um código de moeda de três letras, como BRL."
+        "currencyFormat": "Informe um código de moeda de três letras, como BRL.",
+        "summaryTooLong": "Use até 1.000 caracteres.",
+        "websiteFormat": "Informe um endereço https:// de até 512 caracteres."
       },
       "serverErrors": {
         "invalid": "Verifique este campo.",
@@ -2246,6 +2530,13 @@
           "invalid_format": "Esta identificação fiscal não segue o formato do país.",
           "invalid_checksum": "Os dígitos verificadores desta identificação fiscal estão errados.",
           "invalid_value": "Esta identificação fiscal não é um número válido."
+        },
+        "company_summary": {
+          "invalid_length": "Use de 1 a 1.000 caracteres.",
+          "control_characters": "Remova os caracteres de controle."
+        },
+        "website_url": {
+          "invalid": "Informe um endereço https:// de até 512 caracteres, sem nome de usuário."
         }
       },
       "errors": {
@@ -2267,6 +2558,21 @@
         "description": "A unidade volta ao seletor de unidades de negócio e pode receber novos membros. As vagas abertas e a página de carreiras publicada dela voltam a ser públicas.",
         "confirm": "Desarquivar",
         "cancel": "Cancelar"
+      },
+      "verticals": {
+        "tech_startup": "Tecnologia e startups",
+        "logistics_supply_chain": "Logística e cadeia de suprimentos",
+        "healthcare": "Saúde",
+        "retail_supermarkets": "Varejo e supermercados",
+        "banking_fintech": "Bancos e fintech",
+        "hr_consulting": "RH e consultoria",
+        "energy_utilities": "Energia e serviços públicos",
+        "education": "Educação",
+        "manufacturing_industry": "Manufatura e indústria",
+        "real_estate_construction": "Imobiliário e construção",
+        "hospitality_travel": "Hotelaria e turismo",
+        "corporate_services": "Serviços corporativos",
+        "other": "Outro"
       }
     },
     "apiKeys": {
@@ -2865,8 +3171,6 @@
       }
     },
     "workingHours": {
-      "pageTitle": "Calendário",
-      "pageDescription": "Defina quando candidatos podem marcar entrevistas com você.",
       "title": "Horário de trabalho",
       "description": "Candidatos só veem horários dentro deste período.",
       "loading": "Carregando seu horário de trabalho",
@@ -2943,7 +3247,22 @@
         "not_connected": "Nenhum calendário conectado",
         "needs_reconnect": "Calendário precisa ser reconectado",
         "no_preferences": "Sem horário de trabalho definido",
-        "no_access": "Sem acesso de entrevistador"
+        "no_access": "Sem acesso de entrevistador",
+        "provider_unavailable": "O provedor de calendário não respondeu"
+      },
+      "preview": {
+        "open": "Disponibilidade",
+        "close": "Fechar",
+        "description": "Horários no seu fuso, {{zone}}.",
+        "duration": "Duração da entrevista",
+        "previousWeek": "Semana anterior",
+        "nextWeek": "Próxima semana",
+        "loading": "Lendo os calendários…",
+        "loadError": "Não foi possível ler a disponibilidade.",
+        "emptyTitle": "Nenhum horário livre nesta semana",
+        "emptyDescription": "Tente uma entrevista mais curta ou a próxima semana.",
+        "slots_one": "{{count}} horário livre",
+        "slots_other": "{{count}} horários livres"
       }
     }
   },
@@ -3294,7 +3613,9 @@
         "time_zone_unknown": "Escolha um fuso horário pelo nome IANA, como America/Sao_Paulo.",
         "hours_invalid": "Defina ao menos um intervalo na semana. Cada dia aceita até 3 intervalos, em ordem, sem sobreposição, em quartos de hora.",
         "buffer_invalid": "Use de 0 a 120 minutos, em passos de 5.",
-        "daily_cap_invalid": "Use de 1 a 20 entrevistas por dia."
+        "daily_cap_invalid": "Use de 1 a 20 entrevistas por dia.",
+        "pool_archived": "Este grupo está arquivado. Escolha outro.",
+        "interviewer_without_access": "Esta pessoa não pode entrevistar nesta unidade."
       },
       "pool": {
         "name_invalid": "Use de 1 a 80 caracteres.",
@@ -3302,6 +3623,9 @@
         "member_count": "Escolha de 1 a 20 entrevistadores.",
         "member_duplicate": "Cada entrevistador pode estar no grupo apenas uma vez.",
         "member_without_access": "Esta pessoa não pode entrevistar nesta unidade de negócio."
+      },
+      "valid_through": {
+        "invalid": "Informe uma data válida."
       }
     },
     "unconfirmed": "Não foi possível confirmar se a alteração foi salva. Recarregue a página e confira antes de tentar novamente."
@@ -3314,6 +3638,90 @@
     "switcherLabel": "Idioma: {{locale}}",
     "en-US": "English (US)",
     "pt-BR": "Português (Brasil)"
+  },
+  "bookingPage": {
+    "title": "Agende sua entrevista",
+    "loading": "Abrindo sua entrevista…",
+    "loadFailed": "Não foi possível carregar esta página.",
+    "retry": "Tentar novamente",
+    "privacy": "Portal de privacidade",
+    "invalid": {
+      "title": "Este link não é válido",
+      "body": "Peça um novo link à equipe de contratação."
+    },
+    "cancelRefused": {
+      "title": "Não há mais nada a fazer com este link",
+      "body": "Esta entrevista foi cancelada ou este link não é mais válido."
+    },
+    "interview": "Entrevista",
+    "duration_one": "{{count}} minuto",
+    "duration_other": "{{count}} minutos",
+    "timeZone": "Fuso horário",
+    "slots": {
+      "title": "Horários disponíveis",
+      "loading": "Procurando horários livres…",
+      "failed": "Não foi possível ler os horários livres. Tente novamente em instantes.",
+      "days": "Dias",
+      "times": "Horários",
+      "more": "Mostrar datas posteriores",
+      "none": "Não há horários livres. Fale com a equipe de contratação.",
+      "noneYet": "Não há horários livres nestas duas semanas."
+    },
+    "form": {
+      "chosen": "Seu horário:",
+      "reminder": "Lembrete antes da entrevista",
+      "confirm": "Confirmar"
+    },
+    "channels": {
+      "email": "E-mail",
+      "whatsapp": "WhatsApp",
+      "sms": "Mensagem de texto (SMS)",
+      "none": "Sem mensagens de lembrete; vou adicionar a entrevista à minha agenda"
+    },
+    "booked": {
+      "title": "Sua entrevista está marcada",
+      "when": "Quando",
+      "interviewer": "Entrevistador(a)",
+      "video": "Link da reunião",
+      "videoPending": "O link da reunião aparecerá aqui quando estiver pronto.",
+      "addToCalendar": "Adicionar à minha agenda",
+      "reschedulesLeft_one": "Você pode reagendar mais {{count}} vez.",
+      "reschedulesLeft_other": "Você pode reagendar mais {{count}} vezes.",
+      "reschedulesLeft_zero": "Você não pode mais reagendar esta entrevista."
+    },
+    "keep": "Manter minha entrevista",
+    "reschedule": {
+      "action": "Reagendar",
+      "title": "Escolher outro horário?",
+      "body": "Seu horário atual é liberado na hora, e você escolhe um novo.",
+      "confirm": "Liberar e escolher"
+    },
+    "cancel": {
+      "action": "Cancelar entrevista",
+      "title": "Cancelar sua entrevista?",
+      "body": "Este link deixa de funcionar. Fale com a equipe de contratação se quiser marcar de novo.",
+      "confirm": "Cancelar entrevista"
+    },
+    "cancelled": {
+      "title": "Sua entrevista foi cancelada",
+      "body": "Fale com a equipe de contratação se quiser marcar de novo."
+    },
+    "notices": {
+      "bookingFailed": "Não foi possível marcar esse horário. Escolha outro.",
+      "slotTaken": "Este horário acabou de ser ocupado. Escolha outro.",
+      "destinationChanged": "Seu número de telefone mudou. Confira a opção de lembrete e confirme novamente.",
+      "alreadyBooked": "Este link já tem um agendamento.",
+      "bookingChanged": "Sua entrevista mudou desde que esta página foi aberta. Esta é a situação atual.",
+      "rescheduling": "Seu horário anterior foi liberado. Escolha um novo.",
+      "changeClosed": "Esta entrevista não pode mais ser alterada por aqui. Fale com a equipe de contratação.",
+      "unconfirmed": "Não foi possível confirmar a alteração. Veja abaixo a situação da sua entrevista."
+    },
+    "errors": {
+      "unavailable": "Não é possível ler as agendas agora. Tente novamente.",
+      "rateLimited": "Muitas tentativas. Aguarde um momento e tente novamente.",
+      "failed": "Não foi possível marcar este horário. Tente novamente ou escolha outro.",
+      "file": "Não foi possível obter o arquivo de agenda. Tente novamente."
+    }
   },
   "businessUnit": {
     "title": "Unidade de negócio",
@@ -4344,7 +4752,7 @@
         "cell_too_long": "Um valor do arquivo tem mais de 10.000 caracteres. Encurte-o e envie de novo.",
         "nested_too_deep": "O JSON tem níveis demais. Simplifique a estrutura e envie de novo."
       },
-      "permission_revoked": "A importação parou porque a permissão de quem a iniciou foi removida. Peça acesso a um administrador e envie de novo.",
+      "permission_revoked": "A importação parou porque quem a iniciou perdeu a permissão de importar, ou a unidade de negócio foi arquivada. Peça a um administrador para verificar e envie de novo.",
       "job_failed": "A importação parou por um problema no servidor. Envie o arquivo de novo; linhas já importadas são ignoradas.",
       "mapping": {
         "identity_key_required": "Mapeie ao menos um entre e-mail, telefone, documento fiscal ou URL do LinkedIn.",
@@ -4418,6 +4826,116 @@
       "locale_differs": "O idioma difere do salvo. O salvo é mantido.",
       "stage_differs": "A candidatura está em outra etapa. Ela não é movida."
     },
+    "committedDescription": "Os candidatos são gravados uma linha por vez.",
+    "commit": {
+      "confirmation": "Confirmo que podemos usar estes dados e que removi todas as pessoas que pediram a exclusão desde que este arquivo foi exportado.",
+      "back": "Voltar à prévia",
+      "action": "Importar",
+      "starting": "Iniciando a importação",
+      "checking": "A resposta se perdeu, então a importação pode ter começado. Verificando o status.",
+      "notStarted": "A importação não aparece como iniciada. Você pode selecionar Importar de novo; ela não é executada duas vezes.",
+      "inProgress": "Outra importação desta unidade de negócio está em andamento. Espere terminar e tente de novo:",
+      "conflict": "Esta importação mudou nesse meio tempo. Confira a prévia de novo.",
+      "forbidden": "Para importar você também precisa gerenciar candidatos e candidaturas. Peça acesso a um administrador.",
+      "nothing": "Este arquivo não tem nada para criar ou mesclar.",
+      "textChanged": "O texto de confirmação mudou. Recarregue a página e confirme de novo.",
+      "failed": "Não foi possível iniciar a importação. Tente de novo."
+    },
+    "progress": {
+      "rows": "{{done}} de {{total}} linhas processadas",
+      "label": "Progresso da importação",
+      "note": "Você pode sair desta página; a importação continua. Parar não desfaz as linhas já gravadas.",
+      "stale": "Não foi possível atualizar o progresso. Tentando de novo; a importação continua.",
+      "stopping": "Parando a importação. Ela termina depois da linha atual."
+    },
+    "stop": {
+      "action": "Parar importação",
+      "title": "Parar esta importação?",
+      "description": "Ela para depois da linha atual. As linhas já gravadas permanecem, e o arquivo é excluído.",
+      "keep": "Continuar importando",
+      "confirm": "Parar importação",
+      "failed": "Não foi possível parar a importação. Confira o status e tente de novo.",
+      "unknown": "A resposta se perdeu, então o pedido para parar pode ter sido recebido. Confira o status antes de tentar de novo."
+    },
+    "result": {
+      "title": {
+        "completed": "Importação concluída",
+        "cancelled": "Importação interrompida",
+        "failed": "A importação terminou com uma falha"
+      },
+      "fileDeleted": "O arquivo e seus valores foram excluídos. Linhas, resultados e links continuam aqui.",
+      "tiles": {
+        "created": "Candidatos criados",
+        "merged": "Mesclados",
+        "applications": "Candidaturas criadas",
+        "keys": "Chaves de contato adicionadas",
+        "skipped": "Ignoradas",
+        "error": "Recusadas"
+      },
+      "tileHints": {
+        "created": "Novos candidatos",
+        "merged": "Linhas somadas a um candidato existente",
+        "applications": "Candidaturas adicionadas a vagas",
+        "keys": "Contatos e documentos adicionados a candidatos",
+        "skipped": "Linhas deixadas de fora, nada a corrigir",
+        "error": "Linhas que não foram importadas"
+      },
+      "changed": "Mudaram desde a prévia",
+      "openBoard": "Abrir quadro da vaga",
+      "openBoardLine": "Abrir quadro da vaga, linha {{line}}",
+      "table": "Linhas do resultado",
+      "columns": {
+        "line": "Linha",
+        "outcome": "Resultado",
+        "candidate": "Candidato",
+        "reasons": "Motivos e avisos"
+      },
+      "outcomes": {
+        "created": "Criada",
+        "merged": "Mesclada",
+        "skipped": "Ignorada",
+        "error": "Recusada",
+        "not_processed": "Não processada"
+      }
+    },
+    "history": {
+      "title": "Importações",
+      "link": "Todas as importações",
+      "description": "Todas as importações desta unidade de negócio, da mais recente para a mais antiga.",
+      "loading": "Carregando as importações",
+      "loadFailed": "Não foi possível carregar as importações. Tente de novo.",
+      "emptyTitle": "Nenhuma importação ainda",
+      "emptyDescription": "Cada arquivo enviado aparece aqui com o status e o resultado.",
+      "more": "Carregar mais",
+      "you": "Você",
+      "review": "Revisar e importar",
+      "continue": "Continuar",
+      "columns": {
+        "id": "ID do arquivo",
+        "status": "Situação",
+        "counts": "Linhas",
+        "creator": "Criada por",
+        "created": "Criada em",
+        "finished": "Concluída em",
+        "actions": "Ações"
+      },
+      "statuses": {
+        "inspecting": "Lendo",
+        "needs_mapping": "Falta mapear",
+        "validating": "Verificando",
+        "previewed": "Pronta para importar",
+        "committing": "Importando",
+        "completed": "Concluída",
+        "cancelled": "Cancelada",
+        "failed": "Falhou",
+        "expired": "Expirada",
+        "stopped": "Interrompida"
+      },
+      "committedCounts": "Criados {{created}} · Mesclados {{merged}} · Recusadas {{refused}}",
+      "previewCounts": "Novos {{created}} · Mesclar {{merged}} · Recusadas {{refused}}",
+      "rowCount": "{{rows}} no total",
+      "nothingToImport": "Nada a importar"
+    },
     "title": "Importar candidatos",
     "description": "Veja o que o arquivo faria antes de gravar qualquer coisa.",
     "loading": "Carregando a importação",
@@ -4444,7 +4962,7 @@
       "tooLarge": "O arquivo tem mais de 25 MiB. Divida-o em arquivos menores e envie um de cada vez.",
       "limit": "Esta unidade já tem 10 importações em andamento. Conclua ou cancele uma e envie de novo.",
       "tooMany": "Muitos envios em pouco tempo. Aguarde alguns minutos e envie de novo.",
-      "storageUnavailable": "O armazenamento de arquivos está indisponível. Nada foi salvo. Tente mais tarde.",
+      "storageUnavailable": "Não é possível enviar o arquivo agora. Tente de novo em alguns minutos.",
       "outcomeUnknown": "A conexão caiu, então o arquivo pode ter sido recebido. Envie de novo; uma importação sem uso expira em 14 dias.",
       "failed": "Não foi possível enviar o arquivo. Tente de novo."
     },
@@ -4461,7 +4979,8 @@
       "description": "O arquivo e a prévia são excluídos. Nenhum candidato foi alterado.",
       "keep": "Manter a importação",
       "confirm": "Cancelar e excluir",
-      "failed": "Não foi possível cancelar. Confira o status e tente de novo."
+      "failed": "Não foi possível cancelar. Confira o status e tente de novo.",
+      "unknown": "A resposta se perdeu, então a importação pode ter sido cancelada. Confira o status antes de tentar de novo."
     },
     "parser": {
       "title": "Como o arquivo é lido",
@@ -4486,7 +5005,13 @@
       "back": "Voltar às colunas",
       "conflict": "Esta importação mudou nesse meio-tempo. Confira o status e mapeie de novo.",
       "unknown": "A resposta se perdeu, então o mapeamento pode ter sido salvo. Confira o status antes de tentar de novo.",
-      "failed": "Não foi possível salvar o mapeamento. Tente de novo."
+      "failed": "Não foi possível salvar o mapeamento. Tente de novo.",
+      "leave": {
+        "title": "Sair sem salvar o mapeamento?",
+        "description": "Suas escolhas de colunas e valores não foram salvas.",
+        "stay": "Continuar mapeando",
+        "leave": "Sair sem salvar"
+      }
     },
     "defaults": {
       "title": "Valores para linhas sem valor próprio",
@@ -4522,6 +5047,7 @@
     "values": {
       "loading": "Carregando os valores do arquivo",
       "loadFailed": "Não foi possível carregar os valores. Tente de novo.",
+      "empty": "A coluna de vaga não tem valores. Você pode seguir para a prévia.",
       "truncated": "Só os 500 valores mais frequentes aparecem. Linhas com outros valores são recusadas; divida o arquivo se precisar delas.",
       "jobValue": "Vaga no arquivo",
       "rows": "Linhas",
@@ -4591,10 +5117,12 @@
         "reasons": "Motivos e avisos"
       },
       "openCandidate": "Abrir candidato",
-      "holderLine": "Linha {{line}} deste arquivo"
+      "holderLine": "Linha {{line}} deste arquivo",
+      "continue": "Continuar para importar",
+      "nothingToImport": "Nada a importar: este arquivo não criaria nem mesclaria nenhum candidato."
     },
     "skip": {
-      "already_imported": "Já importada. Nada a fazer.",
+      "already_imported": "Já está no Veytor ou em uma linha anterior deste arquivo. Nada a fazer.",
       "no_change": "O candidato já tem tudo desta linha. Nada a fazer."
     }
   }

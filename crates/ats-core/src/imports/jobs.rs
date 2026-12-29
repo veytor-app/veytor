@@ -366,18 +366,25 @@ pub async fn dry_run(
 }
 
 /// `imports.sweep` (§7.8, ADR 0024 A1): expires the batches that are due, and fails those whose
-/// job was lost, so that a unit is never blocked. Returns how many it ended.
+/// job was lost, so that a unit is never blocked. Returns how many it ended. A batch that fails
+/// to end does not stop the others; the first error is returned after them.
 pub async fn sweep(pool: &PgPool, now: Timestamp) -> Result<u64, DbError> {
     let mut tx = SystemTx::begin_read_committed(pool).await?;
     let due = store::due(&mut tx, now, stale_since(now)).await?;
     tx.commit().await?;
     let mut ended = 0;
+    let mut failed = None;
     for due in due {
-        if end_if_due(pool, due.organization_id, due.id, now).await? {
-            ended += 1;
+        match end_if_due(pool, due.organization_id, due.id, now).await {
+            Ok(true) => ended += 1,
+            Ok(false) => {}
+            Err(error) => {
+                tracing::error!(batch_id = %due.id, "the sweep could not end an import batch");
+                failed.get_or_insert(error);
+            }
         }
     }
-    Ok(ended)
+    failed.map_or(Ok(ended), Err)
 }
 
 /// A batch that waits for a job and has not changed since then may have lost it.

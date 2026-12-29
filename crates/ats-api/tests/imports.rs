@@ -5,12 +5,15 @@ mod common;
 #[path = "common/fast_apply.rs"]
 mod support;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
 
 use ats_api::app::{AppState, AuthConfig, LayerConfig};
 use ats_core::ai::Clock;
 use ats_core::extensions::pii::{FieldView, PiiField, PiiMasker, Viewer};
-use ats_core::ids::BusinessUnitId;
+use ats_core::fast_apply::upload::Admission;
+use ats_core::ids::{BusinessUnitId, OrganizationId};
 use ats_core::imports::jobs::{self, INSPECT_QUEUE, ImportJob};
 use ats_core::storage::{
     ConfiguredStore, DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore, ObjectStore,
@@ -36,6 +39,8 @@ struct World {
     _files: tempfile::TempDir,
     owner: String,
     base: String,
+    organization: OrganizationId,
+    uploads: Arc<Admission>,
     /// The body of every Problem Details answer to `call`.
     problems: Mutex<Vec<String>>,
 }
@@ -61,6 +66,7 @@ impl World {
                 ..AuthConfig::default()
             })
             .with_storage(ConfiguredStore::Local(store.clone()));
+        let uploads = state.import_upload_admission();
         let router = ats_api::app::router(state, LayerConfig::default());
         let base = format!(
             "/v1/business-units/{}/imports",
@@ -73,6 +79,8 @@ impl World {
             _files: files,
             owner,
             base,
+            organization: ids.organization_id,
+            uploads,
             problems: Mutex::default(),
         }
     }
@@ -98,6 +106,10 @@ impl World {
         .into_bytes();
         body.extend_from_slice(file);
         body.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
+        send(&self.router, self.upload_request(Body::from(body))).await
+    }
+
+    fn upload_request(&self, body: Body) -> Request<Body> {
         let request = Request::builder()
             .method("POST")
             .uri(&self.base)
@@ -107,9 +119,9 @@ impl World {
             )
             .header("cookie", format!("__Host-veytor_session={}", self.owner))
             .header("origin", ORIGIN)
-            .body(Body::from(body))
+            .body(body)
             .unwrap();
-        send(&self.router, from_peer(request, PEER)).await
+        from_peer(request, PEER)
     }
 
     async fn uploaded(&self, file: &[u8]) -> String {
@@ -875,4 +887,193 @@ async fn two_mapping_writes_of_one_revision_leave_one_winner() {
     statuses.sort_unstable();
     assert_eq!(statuses, [202, 409], "{} {}", first.text, second.text);
     assert_eq!(w.tasks(jobs::DRY_RUN_QUEUE).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_json_batch_is_never_inspected_again_for_csv_members() {
+    let w = World::new().await;
+    // One string on each line, so the file can be read as CSV too.
+    let file = b"[{\n\"name\"\n:\n\"Ada\"\n,\n\"email\"\n:\n\"ada@example.com\"\n}]\n";
+    let fields = json!({ "full_name": 0, "email": 1 });
+    let digest = async |id: &str| -> String {
+        let batch = snapshot(&w.app.pool, "import_batches")
+            .await
+            .iter()
+            .map(|row| serde_json::from_str::<Value>(row).unwrap())
+            .find(|row| row["id"] == id)
+            .unwrap();
+        batch["mapping_digest"].as_str().unwrap().to_owned()
+    };
+    let id = w.uploaded(file).await;
+    w.inspect().await;
+    let put = format!("/{id}/mapping");
+    let as_csv = json!({ "format": "csv", "fields": {} });
+    let response = w.call("PUT", &put, Some(mapping(0, as_csv))).await;
+    assert_eq!(response.status, 202, "{}", response.text);
+    w.inspect().await;
+    let batch = w.batch(&id).await;
+    assert_eq!(batch["format"], "csv", "{batch}");
+
+    let with_members = json!({
+        "format": "json", "delimiter": ";", "encoding": "utf-8", "fields": fields,
+    });
+    let response = w
+        .call("PUT", &put, Some(mapping(1, with_members.clone())))
+        .await;
+    assert_eq!(response.status, 202, "{}", response.text);
+    assert_eq!(response.json()["status"], "inspecting");
+    let switched = digest(&id).await;
+    w.inspect().await;
+
+    let response = w.call("PUT", &put, Some(mapping(2, with_members))).await;
+    assert_eq!(response.status, 202, "{}", response.text);
+    assert_eq!(response.json()["status"], "validating", "{}", response.text);
+    assert_eq!(digest(&id).await, switched);
+    w.dry_run().await;
+    let batch = w.batch(&id).await;
+    assert_eq!(batch["status"], "previewed", "{batch}");
+    assert!(batch["mapping"].get("delimiter").is_none(), "{batch}");
+    assert!(batch["mapping"].get("encoding").is_none(), "{batch}");
+
+    // The same mapping without the two members has the same digest.
+    let without = json!({ "format": "json", "fields": fields });
+    let response = w.call("PUT", &put, Some(mapping(3, without))).await;
+    assert_eq!(response.status, 202, "{}", response.text);
+    assert_eq!(digest(&id).await, switched);
+}
+
+#[tokio::test]
+async fn an_upload_without_a_place_is_refused_before_its_body_is_read() {
+    let w = World::new().await;
+    let other = || OrganizationId::from_uuid(uuid::Uuid::new_v4());
+    let place = |organization| w.uploads.try_acquire(organization).expect("a place");
+
+    // Another organization at its cap does not stop this one.
+    let first = other();
+    let _held = [place(first), place(first)];
+    assert!(w.uploads.try_acquire(first).is_none());
+    w.uploaded(FILE.as_bytes()).await;
+
+    let second = other();
+    let _rest = [place(second), place(second)];
+    let polled = Arc::new(AtomicBool::new(false));
+    let seen = polled.clone();
+    let body = Body::from_stream(futures_util::stream::poll_fn(move |_| {
+        seen.store(true, Ordering::SeqCst);
+        Poll::Ready(None::<Result<Vec<u8>, std::io::Error>>)
+    }));
+    let response = send(&w.router, w.upload_request(body)).await;
+    assert_eq!(response.status, 503, "{}", response.text);
+    assert!(!polled.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn a_client_that_leaves_during_the_write_keeps_the_upload_place() {
+    let w = World::new().await;
+    let _held = w.uploads.try_acquire(w.organization).expect("a place");
+    // Holds the store task at its first write.
+    let mut lock = w.app.pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE upload_orphans IN EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let body = format!(
+        "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; \
+         filename=\"a.csv\"\r\n\r\n{FILE}\r\n--{BOUNDARY}--\r\n"
+    );
+    let request = w.upload_request(Body::from(body));
+    let router = w.router.clone();
+    let posted = tokio::spawn(async move { send(&router, request).await });
+    loop {
+        let waits: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_locks
+             WHERE NOT granted AND relation = 'upload_orphans'::regclass)",
+        )
+        .fetch_one(&mut *lock)
+        .await
+        .unwrap();
+        if waits {
+            break;
+        }
+        assert!(!posted.is_finished(), "the upload did not reach the write");
+        tokio::task::yield_now().await;
+    }
+    posted.abort();
+    assert!(posted.await.is_err_and(|error| error.is_cancelled()));
+    assert!(w.uploads.try_acquire(w.organization).is_none());
+
+    lock.commit().await.unwrap();
+    while w.uploads.try_acquire(w.organization).is_none() {
+        tokio::task::yield_now().await;
+    }
+}
+
+#[tokio::test]
+async fn a_nul_in_a_mapping_string_is_refused_without_its_value() {
+    let w = World::new().await;
+    let id = w.uploaded(FILE.as_bytes()).await;
+    w.inspect().await;
+    let job = uuid::Uuid::new_v4().to_string();
+    let stage = uuid::Uuid::new_v4().to_string();
+    let cases = [
+        (
+            json!({ "values": { "job": { "CANARY\u{0}": null } } }),
+            "/mapping/values/job",
+        ),
+        (
+            json!({ "values": { "stage": { job: { "CANARY\u{0}": stage } } } }),
+            "/mapping/values/stage",
+        ),
+        (
+            json!({ "defaults": { "country_code": "CANARY\u{0}" } }),
+            "/mapping/defaults/country_code",
+        ),
+        (
+            json!({ "defaults": { "locale": "CANARY\u{0}" } }),
+            "/mapping/defaults/locale",
+        ),
+    ];
+    for (mut sent, pointer) in cases {
+        // A parser override is stored before the mapping rules are checked.
+        sent["delimiter"] = json!(",");
+        sent["fields"] = json!({});
+        let response = w
+            .call("PUT", &format!("/{id}/mapping"), Some(mapping(0, sent)))
+            .await;
+        assert_eq!(response.status, 422, "{}", response.text);
+        assert_eq!(response.json()["errors"][0]["pointer"], pointer);
+        assert!(!response.text.contains("CANARY"), "{}", response.text);
+    }
+}
+
+#[tokio::test]
+async fn a_batch_that_cannot_be_ended_does_not_stop_the_sweep() {
+    let w = World::new().await;
+    let one = w.uploaded(FILE.as_bytes()).await;
+    let two = w.uploaded(FILE.as_bytes()).await;
+    // The sweep takes the batches by ID.
+    let (first, second) = if one < two { (one, two) } else { (two, one) };
+    sqlx::query("DELETE FROM underway.task")
+        .execute(&w.app.pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql(&format!(
+        "CREATE FUNCTION refuse_batch() RETURNS trigger LANGUAGE plpgsql
+         AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+         CREATE TRIGGER refuse_batch BEFORE UPDATE ON import_batches
+         FOR EACH ROW WHEN (OLD.id = '{first}') EXECUTE FUNCTION refuse_batch();"
+    ))
+    .execute(&w.app.pool)
+    .await
+    .unwrap();
+
+    let later = w
+        .app
+        .clock
+        .now()
+        .checked_add(SignedDuration::from_mins(15))
+        .unwrap();
+    assert!(jobs::sweep(&w.app.pool, later).await.is_err());
+    assert_eq!(w.batch(&first).await["status"], "inspecting");
+    assert_eq!(w.batch(&second).await["status"], "failed");
 }

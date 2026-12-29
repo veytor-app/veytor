@@ -6,6 +6,7 @@ use ats_core::ai::{AiCallContext, LlmError, UsageOutcome};
 use ats_core::auth::permissions::UnitPermission;
 use ats_core::career_site::document::CareerSiteThemeMode;
 use ats_core::career_site::generate::{self, Brief, Mode};
+use ats_core::career_site::inspirations;
 use ats_core::career_site::public;
 use ats_core::career_site::publish::{Publish, PublishOutcome, publish};
 use ats_core::career_site::revisions::{
@@ -13,9 +14,10 @@ use ats_core::career_site::revisions::{
 };
 use ats_core::career_site::theme::{CareerSitePalette, resolve, surfaces};
 use ats_core::ids::{BusinessUnitId, CareerSiteRevisionId, JobId, UserId};
+use ats_core::jobs::JobLanguage;
 use ats_core::jobs::drafts::{self, ListCursor};
 use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, Subject, TraceId};
-use ats_core::repo::{audit_logs, organizations};
+use ats_core::repo::{audit_logs, business_units, career_site_brief, organizations};
 use ats_core::tenancy::TenantTx;
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
@@ -25,7 +27,7 @@ use axum::{Extension, Json};
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::auth::{BusinessUnitScope, Principal};
+use crate::auth::{AuthContext, BusinessUnitScope, Principal};
 use crate::career_site_contract::*;
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
@@ -221,6 +223,54 @@ pub async fn update_career_site_settings(
     Ok(Json(body))
 }
 
+/// The inspiration catalogue of one vertical.
+#[utoipa::path(
+    get, path = "/v1/career-site/inspirations", tag = "career-site",
+    operation_id = "listCareerSiteInspirations",
+    description = "Requires a user session with career_site.manage in at least one business unit.",
+    params(ListCareerSiteInspirations),
+    responses(
+        (status = 200, description = "Success.", body = CareerSiteInspirationList),
+        (status = 400, description = "Missing or unknown vertical or language.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn list_career_site_inspirations(
+    ctx: AuthContext,
+    query: Result<Query<ListCareerSiteInspirations>, QueryRejection>,
+) -> Result<Json<CareerSiteInspirationList>, ApiError> {
+    require_manage_somewhere(&ctx).await?;
+    let Query(query) = query.map_err(|_| ApiError::MalformedRequest)?;
+    let language = query.language.map_or(JobLanguage::EnUs, JobLanguage::from);
+    let items = inspirations::for_vertical(query.vertical, language)
+        .into_iter()
+        .map(|preset| {
+            let palette = preset
+                .palette()
+                .ok_or_else(|| ApiError::internal("a preset color is not a color"))?;
+            Ok(CareerSiteInspirationItem { preset, palette })
+        })
+        .collect::<Result<_, ApiError>>()?;
+    Ok(Json(CareerSiteInspirationList { items }))
+}
+
+/// `career_site.manage` in at least one active unit: the catalogue belongs to no unit.
+async fn require_manage_somewhere(ctx: &AuthContext) -> Result<(), ApiError> {
+    let mut tx = ctx.tenant_tx().await?;
+    let units = business_units::list(&mut tx, &ctx.visible_business_units(), false).await?;
+    tx.commit().await?;
+    let holds = units.iter().any(|unit| {
+        ctx.require_in(unit.id, UnitPermission::CareerSiteManage)
+            .is_ok()
+    });
+    if holds {
+        Ok(())
+    } else {
+        Err(ApiError::Forbidden)
+    }
+}
+
 /// The unit's revisions, newest first, without their documents.
 #[utoipa::path(
     get, path = "/v1/business-units/{business_unit_id}/career-site/revisions", tag = "career-site",
@@ -395,6 +445,18 @@ pub async fn generate_career_site_revision(
             "career_site.control_character",
         ));
     }
+    let preset = match &request.inspiration_preset_id {
+        Some(id) => Some(
+            inspirations::find(id, request.language.into()).ok_or_else(|| {
+                invalid(
+                    "/inspiration_preset_id",
+                    "Choose a preset of the catalogue.",
+                    "career_site.unknown_preset",
+                )
+            })?,
+        ),
+        None => None,
+    };
     // First transaction: read and commit. None stays open across the AI call (ADR 0005 §3).
     let mut tx = scope.ctx.tenant_tx().await?;
     let parent = match request.parent_revision_id {
@@ -415,6 +477,7 @@ pub async fn generate_career_site_revision(
                 .name
         }
     };
+    let open_jobs = career_site_brief::open_jobs(&mut tx, unit).await?;
     tx.commit().await?;
     let gateway = state.llm_gateway.clone().ok_or(ApiError::AiNotConfigured)?;
     let ctx = AiCallContext {
@@ -431,6 +494,11 @@ pub async fn generate_career_site_revision(
             prompt: &request.prompt,
             language,
             unit_display_name: &unit_display_name,
+            industry_vertical: scope.business_unit.industry_vertical,
+            company_summary: scope.business_unit.company_summary.as_deref(),
+            accent_color: scope.business_unit.branding_config.accent_color.as_deref(),
+            open_jobs: &open_jobs,
+            preset: preset.as_ref(),
             parent: parent.as_ref(),
         };
         let kind = match brief.mode() {
@@ -615,6 +683,11 @@ pub async fn get_public_career_site(
         theme: PublicCareerSiteTheme {
             theme_mode: theme.theme_mode,
             font_pair: theme.font_pair,
+            archetype: theme.archetype,
+            surface_style: theme.surface_style,
+            corner_radius: theme.corner_radius,
+            density: theme.density,
+            hero_variant: theme.hero_variant,
             logo_url: theme.logo_url,
             palette,
             surfaces: surfaces(),

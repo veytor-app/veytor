@@ -182,6 +182,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(scorecards::submit_scorecard))
         .routes(routes!(scorecards::list_scorecard_requests))
         .routes(routes!(jobs::replace_job_openings))
+        .routes(routes!(jobs::set_job_valid_through))
         .routes(routes!(jobs::architect_job))
         .routes(routes!(
             career_site::get_career_site_settings,
@@ -194,6 +195,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(career_site::get_career_site_revision))
         .routes(routes!(career_site::generate_career_site_revision))
         .routes(routes!(career_site::publish_career_site_revision))
+        .routes(routes!(career_site::list_career_site_inspirations))
         .routes(routes!(career_site::list_public_career_sites))
         .routes(routes!(career_site::get_public_career_site))
         .routes(routes!(public_jobs::list_public_jobs))
@@ -257,6 +259,12 @@ fn documented_routes() -> OpenApiRouter<AppState> {
             )),
         )
         .routes(routes!(fast_apply::request_application_code))
+        .routes(routes!(fast_apply::get_talent_pool_form))
+        .routes(
+            routes!(fast_apply::submit_to_talent_pool).layer(DefaultBodyLimit::max(
+                fast_apply::MAX_APPLICATION_BODY_BYTES,
+            )),
+        )
         .routes(routes!(job_workflow::submit_job))
         .routes(routes!(job_workflow::withdraw_job))
         .routes(routes!(job_workflow::approve_job))
@@ -364,6 +372,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
                 .layer(map_response(imports::private_no_store)),
         )
         .routes(routes!(imports::put_import_mapping).layer(map_response(imports::private_no_store)))
+        .routes(routes!(imports::commit_import).layer(map_response(imports::private_no_store)))
         .routes(routes!(imports::cancel_import).layer(map_response(imports::private_no_store)))
         .routes(routes!(imports::list_import_rows).layer(map_response(imports::private_no_store)))
         .routes(
@@ -424,7 +433,11 @@ fn documented_routes() -> OpenApiRouter<AppState> {
 
 /// The API's routes, before state and the cross-cutting layers.
 pub fn routes() -> Router<AppState> {
-    documented_routes().split_for_parts().0
+    // The careers pages are pages, not API operations: they are not in the document.
+    documented_routes()
+        .split_for_parts()
+        .0
+        .merge(crate::routes::ssr_careers::routes())
 }
 
 /// The OpenAPI metadata registered with [`routes`].

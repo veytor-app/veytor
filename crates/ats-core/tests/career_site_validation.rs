@@ -16,6 +16,11 @@ fn document(headline: &str, logo_url: Option<&str>) -> CareerSiteDocument {
             brand_primary_color: "#1A2B3C".into(),
             font_pair: CareerSiteFontPair::Veytor,
             logo_url: logo_url.map(Into::into),
+            archetype: Default::default(),
+            surface_style: Default::default(),
+            corner_radius: Default::default(),
+            density: Default::default(),
+            hero_variant: Default::default(),
         },
         blocks: vec![
             CareerSiteBlock::Hero {
@@ -67,7 +72,7 @@ fn plain_text_and_logo_urls_that_resemble_attributes_are_accepted() {
 #[test]
 fn every_violation_is_returned_with_its_pointer_and_code() {
     let mut invalid = document("<b>", Some("http://example.com/logo.png"));
-    invalid.version = 2;
+    invalid.version = 3;
     invalid.theme.brand_primary_color = "red".into();
     invalid.blocks.pop();
 
@@ -106,7 +111,7 @@ fn a_logo_url_with_user_information_or_too_long_is_rejected() {
     }
 }
 
-/// One block of every type, each list at its minimum.
+/// One block of every type the validator accepts, each list at its minimum.
 fn full_document() -> serde_json::Value {
     let feature = json!({ "title": "t", "description": "d", "icon": "star" });
     json!({
@@ -133,6 +138,13 @@ fn full_document() -> serde_json::Value {
                 { "question": "q", "answer": "a" },
             ] },
             { "type": "cta_banner", "headline": "h", "button_label": "b" },
+            { "type": "hiring_process", "title": "t", "subtitle": "", "steps": [
+                { "step_number": 1, "title": "t", "description": "d", "duration_hint": "" },
+                { "step_number": 2, "title": "t", "description": "d", "duration_hint": "" },
+            ] },
+            { "type": "problem_spaces", "title": "t", "items": [feature, feature] },
+            { "type": "work_model_highlight", "title": "t", "model_summary": "m",
+              "highlights": [feature, feature] },
         ],
     })
 }
@@ -167,6 +179,18 @@ fn every_text_member_is_held_to_its_length_in_characters() {
         ("/blocks/6/items/0/answer", 1, 1000),
         ("/blocks/7/headline", 1, 120),
         ("/blocks/7/button_label", 1, 40),
+        ("/blocks/8/title", 1, 80),
+        ("/blocks/8/subtitle", 0, 300),
+        ("/blocks/8/steps/1/title", 1, 60),
+        ("/blocks/8/steps/1/description", 1, 300),
+        ("/blocks/8/steps/1/duration_hint", 0, 40),
+        ("/blocks/9/title", 1, 80),
+        ("/blocks/9/items/1/title", 1, 60),
+        ("/blocks/9/items/1/description", 1, 300),
+        ("/blocks/10/title", 1, 80),
+        ("/blocks/10/model_summary", 1, 300),
+        ("/blocks/10/highlights/1/title", 1, 60),
+        ("/blocks/10/highlights/1/description", 1, 300),
     ] {
         let refused = [(pointer.to_owned(), "career_site.length")];
         for allowed in [min, max] {
@@ -196,6 +220,8 @@ fn every_list_is_held_to_its_item_count() {
         ("/blocks/3/items", 2, 12),
         ("/blocks/4/items", 1, 6),
         ("/blocks/6/items", 1, 12),
+        ("/blocks/9/items", 2, 6),
+        ("/blocks/10/highlights", 2, 4),
     ] {
         let item = full_document()
             .pointer(&format!("{pointer}/0"))
@@ -211,7 +237,7 @@ fn every_list_is_held_to_its_item_count() {
 }
 
 /// Every text member of [`full_document`], and whether it keeps line breaks.
-const TEXT_MEMBERS: [(&str, bool); 21] = [
+const TEXT_MEMBERS: [(&str, bool); 33] = [
     ("/blocks/0/headline", false),
     ("/blocks/0/subheadline", false),
     ("/blocks/0/cta_label", false),
@@ -233,6 +259,18 @@ const TEXT_MEMBERS: [(&str, bool); 21] = [
     ("/blocks/6/items/0/answer", true),
     ("/blocks/7/headline", false),
     ("/blocks/7/button_label", false),
+    ("/blocks/8/title", false),
+    ("/blocks/8/subtitle", false),
+    ("/blocks/8/steps/1/title", false),
+    ("/blocks/8/steps/1/description", false),
+    ("/blocks/8/steps/1/duration_hint", false),
+    ("/blocks/9/title", false),
+    ("/blocks/9/items/1/title", false),
+    ("/blocks/9/items/1/description", false),
+    ("/blocks/10/title", false),
+    ("/blocks/10/model_summary", false),
+    ("/blocks/10/highlights/1/title", false),
+    ("/blocks/10/highlights/1/description", false),
 ];
 
 #[test]
@@ -310,4 +348,120 @@ proptest! {
         let parsed: CareerSiteDocument = serde_json::from_str(&json).expect("parsable");
         prop_assert!(parsed == original);
     }
+}
+
+/// Hiring steps have their own count rule, and their numbers follow their order.
+#[test]
+fn hiring_steps_are_two_to_six_and_numbered_in_order() {
+    let steps = |numbers: &[u8]| {
+        json!(
+            numbers
+                .iter()
+                .map(|n| json!({
+                    "step_number": n, "title": "t", "description": "d", "duration_hint": "",
+                }))
+                .collect::<Vec<_>>()
+        )
+    };
+    let found = |numbers: &[u8]| codes_with("/blocks/8/steps", steps(numbers));
+    assert_eq!(found(&[1, 2, 3, 4, 5, 6]), []);
+    let count = [("/blocks/8/steps".to_owned(), "career_site.item_count")];
+    assert_eq!(found(&[1]), count);
+    assert_eq!(found(&[1, 2, 3, 4, 5, 6, 7]), count);
+    assert_eq!(
+        found(&[1, 1]),
+        [(
+            "/blocks/8/steps/1/step_number".to_owned(),
+            "career_site.step_number"
+        )]
+    );
+}
+
+#[test]
+fn the_talent_pool_block_is_held_to_its_text_lengths() {
+    let block = |headline: &str, description: &str, button_label: &str| {
+        codes_with(
+            "/blocks/7",
+            json!({ "type": "talent_pool_cta", "headline": headline,
+                    "description": description, "button_label": button_label }),
+        )
+    };
+    assert_eq!(block("h", "d", "b"), []);
+    assert_eq!(
+        block(&"é".repeat(120), &"é".repeat(300), &"é".repeat(40)),
+        []
+    );
+    for (found, member) in [
+        (block("", "d", "b"), "headline"),
+        (block("h", "", "b"), "description"),
+        (block("h", "d", ""), "button_label"),
+        (block(&"é".repeat(121), "d", "b"), "headline"),
+        (block("h", &"é".repeat(301), "b"), "description"),
+        (block("h", "d", &"é".repeat(41)), "button_label"),
+    ] {
+        let pointers: Vec<_> = found.into_iter().map(|(pointer, _)| pointer).collect();
+        assert_eq!(pointers, [format!("/blocks/7/{member}")]);
+    }
+}
+
+#[test]
+fn a_version_1_document_reads_with_the_defaults_of_todays_look() {
+    let document: CareerSiteDocument = serde_json::from_value(full_document()).unwrap();
+    assert_eq!(document.version, 1);
+    let read = serde_json::to_value(&document).unwrap();
+    let mut expected = full_document();
+    for (member, value) in [
+        ("archetype", "editorial_minimal"),
+        ("surface_style", "bordered"),
+        ("corner_radius", "medium"),
+        ("density", "balanced"),
+        ("hero_variant", "editorial_centered"),
+    ] {
+        expected["theme"][member] = json!(value);
+    }
+    assert_eq!(read, expected);
+    assert_eq!(codes(&document), []);
+}
+
+#[test]
+fn new_members_stay_closed_and_versions_one_and_two_are_accepted() {
+    for pointer in ["/theme", "/blocks/8", "/blocks/8/steps/0", "/blocks/10"] {
+        let mut json = full_document();
+        json.pointer_mut(pointer).unwrap()["extra"] = json!(1);
+        assert!(
+            serde_json::from_value::<CareerSiteDocument>(json).is_err(),
+            "{pointer}"
+        );
+    }
+    assert_eq!(codes_with("/version", json!(2)), []);
+    for version in [0, 3] {
+        assert_eq!(
+            codes_with("/version", json!(version)),
+            [("/version".to_owned(), "career_site.version")]
+        );
+    }
+}
+
+#[test]
+fn the_model_must_choose_every_theme_member_and_is_offered_the_talent_pool() {
+    let schema = ats_core::career_site::document::generation_schema().unwrap();
+    let theme = &schema.value()["properties"]["theme"];
+    for member in [
+        "archetype",
+        "surface_style",
+        "corner_radius",
+        "density",
+        "hero_variant",
+    ] {
+        assert!(
+            theme["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(member)),
+            "{member}"
+        );
+    }
+    let text = schema.value().to_string();
+    assert!(text.contains("talent_pool_cta"));
+    assert!(text.contains("work_model_highlight"));
 }

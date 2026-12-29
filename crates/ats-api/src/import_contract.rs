@@ -1,21 +1,15 @@
 //! The types of the migration importer's operations (migration importer spec §§7.3, 7.4 and
-//! 7.6), and the contracts of the ones published for clients before their handlers ship. Every
-//! operation needs `imports.manage`, and every response, successful or not, sends
-//! `Cache-Control: private, no-store`. [`crate::routes::imports`] serves the others.
-
-#![allow(dead_code)] // The stubs only carry their documentation.
+//! 7.6). Every operation needs `imports.manage`, and every response, successful or not, sends
+//! `Cache-Control: private, no-store`. [`crate::routes::imports`] serves them.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use utoipa::openapi::header::HeaderBuilder;
 use utoipa::openapi::schema::SchemaType;
-use utoipa::openapi::{ObjectBuilder, RefOr, SchemaFormat, Type};
+use utoipa::openapi::{ObjectBuilder, SchemaFormat, Type};
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
-
-use crate::error::ProblemDetails;
 
 macro_rules! names {
     ($($(#[$meta:meta])* $name:ident { $($variant:ident => $text:literal,)+ })+) => {$(
@@ -284,7 +278,9 @@ pub struct CommitImport {
     #[schema(minimum = 0)]
     pub expected_preview_revision: i32,
     /// The version of the confirmation text the person checked (§7.6). Now `1`.
-    pub confirmation_version: i32,
+    #[serde(default)]
+    #[schema(required = true, value_type = i32)]
+    pub confirmation_version: Option<i32>,
 }
 
 #[derive(Deserialize, Serialize, ToSchema)]
@@ -511,60 +507,11 @@ pub struct ImportRowPage {
     pub next_cursor: Option<String>,
 }
 
-/// Confirm the preview and import its rows.
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/imports/{import_id}/commit", tag = "imports",
-    operation_id = "commitImport",
-    params(
-        ("business_unit_id" = String, Path, description = "The business unit."),
-        ("import_id" = String, Path, description = "The import."),
-    ),
-    request_body = CommitImport,
-    responses(
-        (status = 202, description = "The batch, in `committing`.", body = ImportBatch),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden: it also needs `candidates.manage` and `applications.manage`; or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not Found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "`import-state-conflict`, or `import-in-progress` naming the batch of the unit that is committing.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation Failed: `import.confirmation_required` or `import.nothing_to_commit`.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-fn commit_import() {}
-
 #[derive(OpenApi)]
-#[openapi(
-    paths(commit_import,),
-    components(schemas(ImportMappingCode, ImportCommitCode))
-)]
+#[openapi(components(schemas(ImportMappingCode, ImportCommitCode)))]
 struct ImportContract;
 
-/// Adds the unserved operations, marked `x-contract-only`, with the cache header on every
-/// response, the internal error's included.
+/// Publishes the codes that only problem details carry, which no operation references.
 pub(crate) fn add_to(document: &mut utoipa::openapi::OpenApi) {
-    let mut preview = ImportContract::openapi();
-    let header = HeaderBuilder::new()
-        .schema(ObjectBuilder::new().schema_type(Type::String))
-        .description(Some("private, no-store"))
-        .build();
-    for path in preview.paths.paths.values_mut() {
-        for operation in [&mut path.get, &mut path.put, &mut path.post]
-            .into_iter()
-            .flatten()
-        {
-            operation.extensions = Some(
-                [("x-contract-only", serde_json::Value::Bool(true))]
-                    .into_iter()
-                    .collect(),
-            );
-            crate::openapi::add_internal_error(operation);
-            for response in operation.responses.responses.values_mut() {
-                if let RefOr::T(response) = response {
-                    response
-                        .headers
-                        .insert("Cache-Control".to_owned(), header.clone());
-                }
-            }
-        }
-    }
-    document.merge(preview);
+    document.merge(ImportContract::openapi());
 }

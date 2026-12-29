@@ -42,6 +42,16 @@ export function initialDraft(batch: ImportBatch): MappingDraft {
   };
 }
 
+/** Whether the draft has choices that the batch's stored mapping, or its suggestions, do not. */
+export function draftChanged(batch: ImportBatch, draft: MappingDraft) {
+  const sorted = (_: string, value: unknown) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+      : value;
+  const sent = (mapped: MappingDraft) => JSON.stringify(toMapping(batch, mapped), sorted);
+  return sent(draft) !== sent(initialDraft(batch));
+}
+
 export function targetOfColumn(fields: ImportFields, column: number): ImportTarget | undefined {
   return IMPORT_TARGETS.find((target) => fields[target] === column);
 }

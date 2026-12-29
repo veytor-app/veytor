@@ -1,0 +1,543 @@
+# Inspiration catalogue texts (en-US): key, text. Skeleton texts are placeholders the user edits.
+tech_startup.editorial_minimal.name	Editorial
+tech_startup.editorial_minimal.why_it_converts	Generous space and clear type keep attention on the work.
+tech_startup.editorial_minimal.hero.headline	Build the product with us
+tech_startup.editorial_minimal.hero.subheadline	Say in one or two sentences what your company does and why this work matters.
+tech_startup.editorial_minimal.hero.cta_label	See open roles
+tech_startup.ai_native.name	Manifesto
+tech_startup.ai_native.why_it_converts	A short statement of belief draws people who share it.
+tech_startup.ai_native.hero.headline	Build the product with us
+tech_startup.ai_native.hero.subheadline	State what you believe and the problem you want to solve.
+tech_startup.ai_native.hero.cta_label	See open roles
+tech_startup.b2b_transparent.name	Open book
+tech_startup.b2b_transparent.why_it_converts	Plain facts about work and hiring answer doubts before they arise.
+tech_startup.b2b_transparent.hero.headline	Build the product with us
+tech_startup.b2b_transparent.hero.subheadline	Explain how you work, how you hire and what a new person can expect.
+tech_startup.b2b_transparent.hero.cta_label	See open roles
+logistics_supply_chain.mobility_frontline.name	Frontline
+logistics_supply_chain.mobility_frontline.why_it_converts	Open roles come early, which suits people applying on a phone.
+logistics_supply_chain.mobility_frontline.hero.headline	Keep goods moving with us
+logistics_supply_chain.mobility_frontline.hero.subheadline	Say where you hire, what the work is like and how to apply.
+logistics_supply_chain.mobility_frontline.hero.cta_label	See open roles
+logistics_supply_chain.marketplace_scale.name	At scale
+logistics_supply_chain.marketplace_scale.why_it_converts	A dense, scannable page helps people find a role among many.
+logistics_supply_chain.marketplace_scale.hero.headline	Keep goods moving with us
+logistics_supply_chain.marketplace_scale.hero.subheadline	Describe who you connect and the size of the challenge in your own words.
+logistics_supply_chain.marketplace_scale.hero.cta_label	See open roles
+logistics_supply_chain.modern_enterprise.name	Enterprise
+logistics_supply_chain.modern_enterprise.why_it_converts	Structured sections show areas, benefits and a stable path.
+logistics_supply_chain.modern_enterprise.hero.headline	Keep goods moving with us
+logistics_supply_chain.modern_enterprise.hero.subheadline	Describe your company, its areas and the careers it offers.
+logistics_supply_chain.modern_enterprise.hero.cta_label	See open roles
+healthcare.modern_enterprise.name	Enterprise
+healthcare.modern_enterprise.why_it_converts	Structured sections show areas, benefits and a stable path.
+healthcare.modern_enterprise.hero.headline	Care that starts with the team
+healthcare.modern_enterprise.hero.subheadline	Describe your company, its areas and the careers it offers.
+healthcare.modern_enterprise.hero.cta_label	See open roles
+healthcare.consumer_immersive.name	Immersive
+healthcare.consumer_immersive.why_it_converts	A warm, bold first screen shows the human side early.
+healthcare.consumer_immersive.hero.headline	Care that starts with the team
+healthcare.consumer_immersive.hero.subheadline	Describe the people you serve and how the team makes their day better.
+healthcare.consumer_immersive.hero.cta_label	See open roles
+healthcare.b2b_transparent.name	Open book
+healthcare.b2b_transparent.why_it_converts	Plain facts about work and hiring answer doubts before they arise.
+healthcare.b2b_transparent.hero.headline	Care that starts with the team
+healthcare.b2b_transparent.hero.subheadline	Explain how you work, how you hire and what a new person can expect.
+healthcare.b2b_transparent.hero.cta_label	See open roles
+retail_supermarkets.lifestyle_retail.name	Lifestyle
+retail_supermarkets.lifestyle_retail.why_it_converts	A strong brand banner leads straight to the open roles.
+retail_supermarkets.lifestyle_retail.hero.headline	Your next job is close to home
+retail_supermarkets.lifestyle_retail.hero.subheadline	Describe your brand, your places and the people behind them.
+retail_supermarkets.lifestyle_retail.hero.cta_label	See open roles
+retail_supermarkets.marketplace_scale.name	At scale
+retail_supermarkets.marketplace_scale.why_it_converts	A dense, scannable page helps people find a role among many.
+retail_supermarkets.marketplace_scale.hero.headline	Your next job is close to home
+retail_supermarkets.marketplace_scale.hero.subheadline	Describe who you connect and the size of the challenge in your own words.
+retail_supermarkets.marketplace_scale.hero.cta_label	See open roles
+retail_supermarkets.mobility_frontline.name	Frontline
+retail_supermarkets.mobility_frontline.why_it_converts	Open roles come early, which suits people applying on a phone.
+retail_supermarkets.mobility_frontline.hero.headline	Your next job is close to home
+retail_supermarkets.mobility_frontline.hero.subheadline	Say where you hire, what the work is like and how to apply.
+retail_supermarkets.mobility_frontline.hero.cta_label	See open roles
+banking_fintech.fintech_modern.name	Modern finance
+banking_fintech.fintech_modern.why_it_converts	A precise, modern layout signals trust and speed.
+banking_fintech.fintech_modern.hero.headline	Build trust in money
+banking_fintech.fintech_modern.hero.subheadline	Describe the product, who trusts it and what you are building next.
+banking_fintech.fintech_modern.hero.cta_label	See open roles
+banking_fintech.editorial_minimal.name	Editorial
+banking_fintech.editorial_minimal.why_it_converts	Generous space and clear type keep attention on the work.
+banking_fintech.editorial_minimal.hero.headline	Build trust in money
+banking_fintech.editorial_minimal.hero.subheadline	Say in one or two sentences what your company does and why this work matters.
+banking_fintech.editorial_minimal.hero.cta_label	See open roles
+banking_fintech.modern_enterprise.name	Enterprise
+banking_fintech.modern_enterprise.why_it_converts	Structured sections show areas, benefits and a stable path.
+banking_fintech.modern_enterprise.hero.headline	Build trust in money
+banking_fintech.modern_enterprise.hero.subheadline	Describe your company, its areas and the careers it offers.
+banking_fintech.modern_enterprise.hero.cta_label	See open roles
+hr_consulting.b2b_transparent.name	Open book
+hr_consulting.b2b_transparent.why_it_converts	Plain facts about work and hiring answer doubts before they arise.
+hr_consulting.b2b_transparent.hero.headline	Advise with substance
+hr_consulting.b2b_transparent.hero.subheadline	Explain how you work, how you hire and what a new person can expect.
+hr_consulting.b2b_transparent.hero.cta_label	See open roles
+hr_consulting.modern_enterprise.name	Enterprise
+hr_consulting.modern_enterprise.why_it_converts	Structured sections show areas, benefits and a stable path.
+hr_consulting.modern_enterprise.hero.headline	Advise with substance
+hr_consulting.modern_enterprise.hero.subheadline	Describe your company, its areas and the careers it offers.
+hr_consulting.modern_enterprise.hero.cta_label	See open roles
+hr_consulting.editorial_minimal.name	Editorial
+hr_consulting.editorial_minimal.why_it_converts	Generous space and clear type keep attention on the work.
+hr_consulting.editorial_minimal.hero.headline	Advise with substance
+hr_consulting.editorial_minimal.hero.subheadline	Say in one or two sentences what your company does and why this work matters.
+hr_consulting.editorial_minimal.hero.cta_label	See open roles
+energy_utilities.modern_enterprise.name	Enterprise
+energy_utilities.modern_enterprise.why_it_converts	Structured sections show areas, benefits and a stable path.
+energy_utilities.modern_enterprise.hero.headline	Power what comes next
+energy_utilities.modern_enterprise.hero.subheadline	Describe your company, its areas and the careers it offers.
+energy_utilities.modern_enterprise.hero.cta_label	See open roles
+energy_utilities.mobility_frontline.name	Frontline
+energy_utilities.mobility_frontline.why_it_converts	Open roles come early, which suits people applying on a phone.
+energy_utilities.mobility_frontline.hero.headline	Power what comes next
+energy_utilities.mobility_frontline.hero.subheadline	Say where you hire, what the work is like and how to apply.
+energy_utilities.mobility_frontline.hero.cta_label	See open roles
+energy_utilities.editorial_minimal.name	Editorial
+energy_utilities.editorial_minimal.why_it_converts	Generous space and clear type keep attention on the work.
+energy_utilities.editorial_minimal.hero.headline	Power what comes next
+energy_utilities.editorial_minimal.hero.subheadline	Say in one or two sentences what your company does and why this work matters.
+energy_utilities.editorial_minimal.hero.cta_label	See open roles
+education.consumer_immersive.name	Immersive
+education.consumer_immersive.why_it_converts	A warm, bold first screen shows the human side early.
+education.consumer_immersive.hero.headline	Teach, learn and grow
+education.consumer_immersive.hero.subheadline	Describe the people you serve and how the team makes their day better.
+education.consumer_immersive.hero.cta_label	See open roles
+education.b2b_transparent.name	Open book
+education.b2b_transparent.why_it_converts	Plain facts about work and hiring answer doubts before they arise.
+education.b2b_transparent.hero.headline	Teach, learn and grow
+education.b2b_transparent.hero.subheadline	Explain how you work, how you hire and what a new person can expect.
+education.b2b_transparent.hero.cta_label	See open roles
+education.editorial_minimal.name	Editorial
+education.editorial_minimal.why_it_converts	Generous space and clear type keep attention on the work.
+education.editorial_minimal.hero.headline	Teach, learn and grow
+education.editorial_minimal.hero.subheadline	Say in one or two sentences what your company does and why this work matters.
+education.editorial_minimal.hero.cta_label	See open roles
+manufacturing_industry.mobility_frontline.name	Frontline
+manufacturing_industry.mobility_frontline.why_it_converts	Open roles come early, which suits people applying on a phone.
+manufacturing_industry.mobility_frontline.hero.headline	Make things that last
+manufacturing_industry.mobility_frontline.hero.subheadline	Say where you hire, what the work is like and how to apply.
+manufacturing_industry.mobility_frontline.hero.cta_label	See open roles
+manufacturing_industry.modern_enterprise.name	Enterprise
+manufacturing_industry.modern_enterprise.why_it_converts	Structured sections show areas, benefits and a stable path.
+manufacturing_industry.modern_enterprise.hero.headline	Make things that last
+manufacturing_industry.modern_enterprise.hero.subheadline	Describe your company, its areas and the careers it offers.
+manufacturing_industry.modern_enterprise.hero.cta_label	See open roles
+manufacturing_industry.fintech_modern.name	Modern finance
+manufacturing_industry.fintech_modern.why_it_converts	A precise, modern layout signals trust and speed.
+manufacturing_industry.fintech_modern.hero.headline	Make things that last
+manufacturing_industry.fintech_modern.hero.subheadline	Describe the product, who trusts it and what you are building next.
+manufacturing_industry.fintech_modern.hero.cta_label	See open roles
+real_estate_construction.marketplace_scale.name	At scale
+real_estate_construction.marketplace_scale.why_it_converts	A dense, scannable page helps people find a role among many.
+real_estate_construction.marketplace_scale.hero.headline	Build places people use
+real_estate_construction.marketplace_scale.hero.subheadline	Describe who you connect and the size of the challenge in your own words.
+real_estate_construction.marketplace_scale.hero.cta_label	See open roles
+real_estate_construction.fintech_modern.name	Modern finance
+real_estate_construction.fintech_modern.why_it_converts	A precise, modern layout signals trust and speed.
+real_estate_construction.fintech_modern.hero.headline	Build places people use
+real_estate_construction.fintech_modern.hero.subheadline	Describe the product, who trusts it and what you are building next.
+real_estate_construction.fintech_modern.hero.cta_label	See open roles
+real_estate_construction.lifestyle_retail.name	Lifestyle
+real_estate_construction.lifestyle_retail.why_it_converts	A strong brand banner leads straight to the open roles.
+real_estate_construction.lifestyle_retail.hero.headline	Build places people use
+real_estate_construction.lifestyle_retail.hero.subheadline	Describe your brand, your places and the people behind them.
+real_estate_construction.lifestyle_retail.hero.cta_label	See open roles
+hospitality_travel.mobility_frontline.name	Frontline
+hospitality_travel.mobility_frontline.why_it_converts	Open roles come early, which suits people applying on a phone.
+hospitality_travel.mobility_frontline.hero.headline	Make every stay count
+hospitality_travel.mobility_frontline.hero.subheadline	Say where you hire, what the work is like and how to apply.
+hospitality_travel.mobility_frontline.hero.cta_label	See open roles
+hospitality_travel.consumer_immersive.name	Immersive
+hospitality_travel.consumer_immersive.why_it_converts	A warm, bold first screen shows the human side early.
+hospitality_travel.consumer_immersive.hero.headline	Make every stay count
+hospitality_travel.consumer_immersive.hero.subheadline	Describe the people you serve and how the team makes their day better.
+hospitality_travel.consumer_immersive.hero.cta_label	See open roles
+hospitality_travel.lifestyle_retail.name	Lifestyle
+hospitality_travel.lifestyle_retail.why_it_converts	A strong brand banner leads straight to the open roles.
+hospitality_travel.lifestyle_retail.hero.headline	Make every stay count
+hospitality_travel.lifestyle_retail.hero.subheadline	Describe your brand, your places and the people behind them.
+hospitality_travel.lifestyle_retail.hero.cta_label	See open roles
+corporate_services.modern_enterprise.name	Enterprise
+corporate_services.modern_enterprise.why_it_converts	Structured sections show areas, benefits and a stable path.
+corporate_services.modern_enterprise.hero.headline	Grow with a solid team
+corporate_services.modern_enterprise.hero.subheadline	Describe your company, its areas and the careers it offers.
+corporate_services.modern_enterprise.hero.cta_label	See open roles
+corporate_services.b2b_transparent.name	Open book
+corporate_services.b2b_transparent.why_it_converts	Plain facts about work and hiring answer doubts before they arise.
+corporate_services.b2b_transparent.hero.headline	Grow with a solid team
+corporate_services.b2b_transparent.hero.subheadline	Explain how you work, how you hire and what a new person can expect.
+corporate_services.b2b_transparent.hero.cta_label	See open roles
+corporate_services.editorial_minimal.name	Editorial
+corporate_services.editorial_minimal.why_it_converts	Generous space and clear type keep attention on the work.
+corporate_services.editorial_minimal.hero.headline	Grow with a solid team
+corporate_services.editorial_minimal.hero.subheadline	Say in one or two sentences what your company does and why this work matters.
+corporate_services.editorial_minimal.hero.cta_label	See open roles
+other.modern_enterprise.name	Enterprise
+other.modern_enterprise.why_it_converts	Structured sections show areas, benefits and a stable path.
+other.modern_enterprise.hero.headline	Find your place here
+other.modern_enterprise.hero.subheadline	Describe your company, its areas and the careers it offers.
+other.modern_enterprise.hero.cta_label	See open roles
+other.b2b_transparent.name	Open book
+other.b2b_transparent.why_it_converts	Plain facts about work and hiring answer doubts before they arise.
+other.b2b_transparent.hero.headline	Find your place here
+other.b2b_transparent.hero.subheadline	Explain how you work, how you hire and what a new person can expect.
+other.b2b_transparent.hero.cta_label	See open roles
+other.editorial_minimal.name	Editorial
+other.editorial_minimal.why_it_converts	Generous space and clear type keep attention on the work.
+other.editorial_minimal.hero.headline	Find your place here
+other.editorial_minimal.hero.subheadline	Say in one or two sentences what your company does and why this work matters.
+other.editorial_minimal.hero.cta_label	See open roles
+tech_startup.culture.title	What we value
+tech_startup.culture.1.title	Ownership
+tech_startup.culture.1.description	Describe what a person owns from the first weeks.
+tech_startup.culture.2.title	How we decide
+tech_startup.culture.2.description	Explain how technical decisions are made and written down.
+tech_startup.culture.3.title	How we work together
+tech_startup.culture.3.description	Describe code review, pairing and planning in your team.
+tech_startup.benefits.title	Benefits
+tech_startup.benefits.1.title	Transparent pay
+tech_startup.benefits.1.description	Say how salary ranges and equity are set.
+tech_startup.benefits.2.title	Your setup
+tech_startup.benefits.2.description	List the equipment and tools you provide.
+tech_startup.benefits.3.title	Learning
+tech_startup.benefits.3.description	Describe the time and budget for learning.
+tech_startup.problems.title	What you will work on
+tech_startup.problems.1.title	A technical problem
+tech_startup.problems.1.description	Describe a hard problem the team is solving now.
+tech_startup.problems.2.title	The stack
+tech_startup.problems.2.description	Name the main languages, services and infrastructure.
+tech_startup.work.title	How we work
+tech_startup.work.1.title	Where you work
+tech_startup.work.1.description	Say which roles are remote, hybrid or on site.
+tech_startup.work.2.title	Working hours
+tech_startup.work.2.description	Describe core hours and time zones.
+tech_startup.work.model_summary	Summarize how and where people work here.
+logistics_supply_chain.culture.title	What we value
+logistics_supply_chain.culture.1.title	Safety first
+logistics_supply_chain.culture.1.description	Describe your safety routines and training.
+logistics_supply_chain.culture.2.title	Your crew
+logistics_supply_chain.culture.2.description	Tell how shifts and teams are organized.
+logistics_supply_chain.culture.3.title	Growth on the job
+logistics_supply_chain.culture.3.description	Show how a frontline role can lead to the next one.
+logistics_supply_chain.benefits.title	Benefits
+logistics_supply_chain.benefits.1.title	Pay and allowances
+logistics_supply_chain.benefits.1.description	Say how pay, shift premiums and allowances work.
+logistics_supply_chain.benefits.2.title	Shifts you can plan
+logistics_supply_chain.benefits.2.description	Explain how schedules are published and swapped.
+logistics_supply_chain.benefits.3.title	Health and care
+logistics_supply_chain.benefits.3.description	Describe the health cover you offer.
+logistics_supply_chain.problems.title	What you will work on
+logistics_supply_chain.problems.1.title	Our hubs
+logistics_supply_chain.problems.1.description	Name the regions, hubs and routes you serve.
+logistics_supply_chain.problems.2.title	Operational scale
+logistics_supply_chain.problems.2.description	Describe the size of the operation using your own facts.
+logistics_supply_chain.work.title	How we work
+logistics_supply_chain.work.1.title	On site and on the road
+logistics_supply_chain.work.1.description	Say where each kind of role works.
+logistics_supply_chain.work.2.title	Shift patterns
+logistics_supply_chain.work.2.description	Describe the shift patterns in use.
+logistics_supply_chain.work.model_summary	Summarize how and where people work here.
+healthcare.culture.title	What we value
+healthcare.culture.1.title	Purpose
+healthcare.culture.1.description	Describe whom you care for and why it matters.
+healthcare.culture.2.title	Teams that support
+healthcare.culture.2.description	Explain how clinical and support teams work together.
+healthcare.culture.3.title	Patient safety
+healthcare.culture.3.description	Describe the protocols and training you rely on.
+healthcare.benefits.title	Benefits
+healthcare.benefits.1.title	Your well-being
+healthcare.benefits.1.description	Describe mental health and well-being support.
+healthcare.benefits.2.title	Clear schedules
+healthcare.benefits.2.description	State how shifts and on-call duty work.
+healthcare.benefits.3.title	Continuing education
+healthcare.benefits.3.description	List courses and certifications you support.
+healthcare.problems.title	What you will work on
+healthcare.problems.1.title	Our units
+healthcare.problems.1.description	Name each unit and the care it provides.
+healthcare.problems.2.title	What we are improving
+healthcare.problems.2.description	Describe a care challenge the team is working on.
+healthcare.work.title	How we work
+healthcare.work.1.title	In the unit
+healthcare.work.1.description	Say which roles are on site and at which unit.
+healthcare.work.2.title	Shifts
+healthcare.work.2.description	Describe day, night and rotating shifts.
+healthcare.work.model_summary	Summarize how and where people work here.
+retail_supermarkets.culture.title	What we value
+retail_supermarkets.culture.1.title	Service with heart
+retail_supermarkets.culture.1.description	Describe how your stores treat customers.
+retail_supermarkets.culture.2.title	The store team
+retail_supermarkets.culture.2.description	Tell what a day on the team looks like.
+retail_supermarkets.culture.3.title	Move up
+retail_supermarkets.culture.3.description	Show the path from the shop floor to leadership.
+retail_supermarkets.benefits.title	Benefits
+retail_supermarkets.benefits.1.title	Pay and bonuses
+retail_supermarkets.benefits.1.description	Say how pay and bonuses work.
+retail_supermarkets.benefits.2.title	Meals and transport
+retail_supermarkets.benefits.2.description	Describe meal and transport support.
+retail_supermarkets.benefits.3.title	Days off
+retail_supermarkets.benefits.3.description	Explain how days off and weekends are scheduled.
+retail_supermarkets.problems.title	What you will work on
+retail_supermarkets.problems.1.title	In the stores
+retail_supermarkets.problems.1.description	Describe the roles in your stores.
+retail_supermarkets.problems.2.title	At head office
+retail_supermarkets.problems.2.description	Describe the roles at head office and support sites.
+retail_supermarkets.work.title	How we work
+retail_supermarkets.work.1.title	Near you
+retail_supermarkets.work.1.description	Say which neighborhoods and cities are hiring.
+retail_supermarkets.work.2.title	Full or part time
+retail_supermarkets.work.2.description	Describe the working hours on offer.
+retail_supermarkets.work.model_summary	Summarize how and where people work here.
+banking_fintech.culture.title	What we value
+banking_fintech.culture.1.title	Trust
+banking_fintech.culture.1.description	Describe how you protect customers and their data.
+banking_fintech.culture.2.title	Digital pace
+banking_fintech.culture.2.description	Explain how fast ideas reach customers.
+banking_fintech.culture.3.title	Fair decisions
+banking_fintech.culture.3.description	Describe how risk and fairness are reviewed.
+banking_fintech.benefits.title	Benefits
+banking_fintech.benefits.1.title	Total reward
+banking_fintech.benefits.1.description	Explain salary, bonus and long-term incentives.
+banking_fintech.benefits.2.title	Career plan
+banking_fintech.benefits.2.description	Show the levels and how people move between them.
+banking_fintech.benefits.3.title	Health
+banking_fintech.benefits.3.description	Describe the health cover you offer.
+banking_fintech.problems.title	What you will work on
+banking_fintech.problems.1.title	A product challenge
+banking_fintech.problems.1.description	Describe a customer problem the team is solving.
+banking_fintech.problems.2.title	A risk challenge
+banking_fintech.problems.2.description	Describe a security or compliance challenge.
+banking_fintech.work.title	How we work
+banking_fintech.work.1.title	Hybrid and remote
+banking_fintech.work.1.description	Say which teams meet in person and how often.
+banking_fintech.work.2.title	Our offices
+banking_fintech.work.2.description	Name the offices and branches.
+banking_fintech.work.model_summary	Summarize how and where people work here.
+hr_consulting.culture.title	What we value
+hr_consulting.culture.1.title	Expertise
+hr_consulting.culture.1.description	Describe the problems your consultants are known for.
+hr_consulting.culture.2.title	Client partnership
+hr_consulting.culture.2.description	Explain how you work with clients.
+hr_consulting.culture.3.title	Shared knowledge
+hr_consulting.culture.3.description	Describe how knowledge is shared and mentored.
+hr_consulting.benefits.title	Benefits
+hr_consulting.benefits.1.title	Development
+hr_consulting.benefits.1.description	List training and certification support.
+hr_consulting.benefits.2.title	Flexibility
+hr_consulting.benefits.2.description	Describe flexible hours and leave.
+hr_consulting.benefits.3.title	Recognition
+hr_consulting.benefits.3.description	Explain how good work is recognized.
+hr_consulting.problems.title	What you will work on
+hr_consulting.problems.1.title	Practice areas
+hr_consulting.problems.1.description	Name your practice areas and what each does.
+hr_consulting.problems.2.title	Typical engagement
+hr_consulting.problems.2.description	Describe a typical project without naming clients.
+hr_consulting.work.title	How we work
+hr_consulting.work.1.title	Hybrid work
+hr_consulting.work.1.description	Say how office, client site and home days are split.
+hr_consulting.work.2.title	Travel
+hr_consulting.work.2.description	Describe how much travel a role involves.
+hr_consulting.work.model_summary	Summarize how and where people work here.
+energy_utilities.culture.title	What we value
+energy_utilities.culture.1.title	Sustainable impact
+energy_utilities.culture.1.description	Describe the environmental goals you work toward.
+energy_utilities.culture.2.title	Safety
+energy_utilities.culture.2.description	Describe your safety culture and field training.
+energy_utilities.culture.3.title	Field and office
+energy_utilities.culture.3.description	Explain how field crews and engineers work together.
+energy_utilities.benefits.title	Benefits
+energy_utilities.benefits.1.title	Pay and allowances
+energy_utilities.benefits.1.description	Say how pay, hazard and travel allowances work.
+energy_utilities.benefits.2.title	Health
+energy_utilities.benefits.2.description	Describe the health cover you offer.
+energy_utilities.benefits.3.title	Qualifications
+energy_utilities.benefits.3.description	List the licences and courses you support.
+energy_utilities.problems.title	What you will work on
+energy_utilities.problems.1.title	Engineering challenges
+energy_utilities.problems.1.description	Describe a field engineering challenge.
+energy_utilities.problems.2.title	Where we operate
+energy_utilities.problems.2.description	Name the sites and regions you serve.
+energy_utilities.work.title	How we work
+energy_utilities.work.1.title	Field roles
+energy_utilities.work.1.description	Say where field teams are based and how they travel.
+energy_utilities.work.2.title	Office roles
+energy_utilities.work.2.description	Say which roles can be hybrid or remote.
+energy_utilities.work.model_summary	Summarize how and where people work here.
+education.culture.title	What we value
+education.culture.1.title	Mission
+education.culture.1.description	Describe the learners you serve and your goal for them.
+education.culture.2.title	A welcoming place
+education.culture.2.description	Describe how new people are received.
+education.culture.3.title	Room to try
+education.culture.3.description	Explain how new teaching ideas are tested.
+education.benefits.title	Benefits
+education.benefits.1.title	Learning benefits
+education.benefits.1.description	Describe scholarships and courses for staff.
+education.benefits.2.title	Time off
+education.benefits.2.description	Describe breaks and leave.
+education.benefits.3.title	Well-being
+education.benefits.3.description	Describe the health and well-being support.
+education.problems.title	What you will work on
+education.problems.1.title	What we teach
+education.problems.1.description	Name the programs, levels or subjects.
+education.problems.2.title	What we are building
+education.problems.2.description	Describe a learning challenge you are working on.
+education.work.title	How we work
+education.work.1.title	Campus and online
+education.work.1.description	Say which roles teach on campus or online.
+education.work.2.title	Workload
+education.work.2.description	Describe teaching hours and preparation time.
+education.work.model_summary	Summarize how and where people work here.
+manufacturing_industry.culture.title	What we value
+manufacturing_industry.culture.1.title	Technical excellence
+manufacturing_industry.culture.1.description	Describe your quality standards.
+manufacturing_industry.culture.2.title	Safety
+manufacturing_industry.culture.2.description	Describe safety routines on the floor.
+manufacturing_industry.culture.3.title	Grow inside
+manufacturing_industry.culture.3.description	Show how people move to new roles.
+manufacturing_industry.benefits.title	Benefits
+manufacturing_industry.benefits.1.title	Pay and shifts
+manufacturing_industry.benefits.1.description	Say how pay and shift premiums work.
+manufacturing_industry.benefits.2.title	On site
+manufacturing_industry.benefits.2.description	Describe meals, transport and facilities.
+manufacturing_industry.benefits.3.title	Training
+manufacturing_industry.benefits.3.description	List apprenticeships and technical courses.
+manufacturing_industry.problems.title	What you will work on
+manufacturing_industry.problems.1.title	What we make
+manufacturing_industry.problems.1.description	Describe your products and where they are used.
+manufacturing_industry.problems.2.title	What we improve
+manufacturing_industry.problems.2.description	Describe a process challenge the plant is solving.
+manufacturing_industry.work.title	How we work
+manufacturing_industry.work.1.title	Our plants
+manufacturing_industry.work.1.description	Name the plants and their locations.
+manufacturing_industry.work.2.title	Shifts
+manufacturing_industry.work.2.description	Describe the shift patterns.
+manufacturing_industry.work.model_summary	Summarize how and where people work here.
+real_estate_construction.culture.title	What we value
+real_estate_construction.culture.1.title	Projects with meaning
+real_estate_construction.culture.1.description	Describe the places you build or sell.
+real_estate_construction.culture.2.title	Safe sites
+real_estate_construction.culture.2.description	Describe safety on your sites.
+real_estate_construction.culture.3.title	Client care
+real_estate_construction.culture.3.description	Explain how you look after buyers and tenants.
+real_estate_construction.benefits.title	Benefits
+real_estate_construction.benefits.1.title	Commission and pay
+real_estate_construction.benefits.1.description	State clearly how commission and salary work.
+real_estate_construction.benefits.2.title	Health
+real_estate_construction.benefits.2.description	Describe the health cover you offer.
+real_estate_construction.benefits.3.title	Licences and courses
+real_estate_construction.benefits.3.description	List the licences and courses you support.
+real_estate_construction.problems.title	What you will work on
+real_estate_construction.problems.1.title	Project portfolio
+real_estate_construction.problems.1.description	Present projects you can show publicly.
+real_estate_construction.problems.2.title	Next developments
+real_estate_construction.problems.2.description	Describe the kind of work coming next.
+real_estate_construction.work.title	How we work
+real_estate_construction.work.1.title	Sites and offices
+real_estate_construction.work.1.description	Say where site, sales and office roles work.
+real_estate_construction.work.2.title	Working hours
+real_estate_construction.work.2.description	Describe weekends and flexible hours.
+real_estate_construction.work.model_summary	Summarize how and where people work here.
+hospitality_travel.culture.title	What we value
+hospitality_travel.culture.1.title	Hospitality
+hospitality_travel.culture.1.description	Describe the experience you give guests.
+hospitality_travel.culture.2.title	Real teams
+hospitality_travel.culture.2.description	Describe the teams behind the service.
+hospitality_travel.culture.3.title	Mobility
+hospitality_travel.culture.3.description	Explain how people can move between places.
+hospitality_travel.benefits.title	Benefits
+hospitality_travel.benefits.1.title	Meals and uniform
+hospitality_travel.benefits.1.description	Describe meals, uniform and other support.
+hospitality_travel.benefits.2.title	Schedules
+hospitality_travel.benefits.2.description	Explain how schedules and days off work.
+hospitality_travel.benefits.3.title	Staff perks
+hospitality_travel.benefits.3.description	List the discounts and perks your staff get.
+hospitality_travel.problems.title	What you will work on
+hospitality_travel.problems.1.title	Our places
+hospitality_travel.problems.1.description	Name the places where you operate.
+hospitality_travel.problems.2.title	What makes a great day
+hospitality_travel.problems.2.description	Describe what the team works hard to get right.
+hospitality_travel.work.title	How we work
+hospitality_travel.work.1.title	By place
+hospitality_travel.work.1.description	Say which roles are open at each place.
+hospitality_travel.work.2.title	Season and shifts
+hospitality_travel.work.2.description	Describe seasonal work and shifts.
+hospitality_travel.work.model_summary	Summarize how and where people work here.
+corporate_services.culture.title	What we value
+corporate_services.culture.1.title	Direction
+corporate_services.culture.1.description	Describe where the company is going.
+corporate_services.culture.2.title	Teamwork
+corporate_services.culture.2.description	Describe how teams work together.
+corporate_services.culture.3.title	Respect
+corporate_services.culture.3.description	Explain how people are treated here.
+corporate_services.benefits.title	Benefits
+corporate_services.benefits.1.title	Health
+corporate_services.benefits.1.description	Describe the health cover you offer.
+corporate_services.benefits.2.title	Time off
+corporate_services.benefits.2.description	Describe leave and flexible hours.
+corporate_services.benefits.3.title	Development
+corporate_services.benefits.3.description	List the training you support.
+corporate_services.problems.title	What you will work on
+corporate_services.problems.1.title	Our areas
+corporate_services.problems.1.description	Name your main areas and what each does.
+corporate_services.problems.2.title	Current priorities
+corporate_services.problems.2.description	Describe a challenge the company is working on.
+corporate_services.work.title	How we work
+corporate_services.work.1.title	Work model
+corporate_services.work.1.description	Say which roles are remote, hybrid or on site.
+corporate_services.work.2.title	Locations
+corporate_services.work.2.description	Name the places where you hire.
+corporate_services.work.model_summary	Summarize how and where people work here.
+other.culture.title	What we value
+other.culture.1.title	Direction
+other.culture.1.description	Describe where the company is going.
+other.culture.2.title	Teamwork
+other.culture.2.description	Describe how teams work together.
+other.culture.3.title	Respect
+other.culture.3.description	Explain how people are treated here.
+other.benefits.title	Benefits
+other.benefits.1.title	Health
+other.benefits.1.description	Describe the health cover you offer.
+other.benefits.2.title	Time off
+other.benefits.2.description	Describe leave and flexible hours.
+other.benefits.3.title	Development
+other.benefits.3.description	List the training you support.
+other.problems.title	What you will work on
+other.problems.1.title	Our areas
+other.problems.1.description	Name your main areas and what each does.
+other.problems.2.title	Current priorities
+other.problems.2.description	Describe a challenge the company is working on.
+other.work.title	How we work
+other.work.1.title	Work model
+other.work.1.description	Say which roles are remote, hybrid or on site.
+other.work.2.title	Locations
+other.work.2.description	Name the places where you hire.
+other.work.model_summary	Summarize how and where people work here.
+shared.hiring.title	How we hire
+shared.hiring.subtitle	Tell candidates what happens after they apply.
+shared.hiring.1.title	Application
+shared.hiring.1.description	Say what to send and when to expect an answer.
+shared.hiring.1.duration_hint	Add the expected time
+shared.hiring.2.title	Conversation
+shared.hiring.2.description	Describe who the candidate meets and what you talk about.
+shared.hiring.2.duration_hint	Add the expected time
+shared.hiring.3.title	Decision
+shared.hiring.3.description	Explain how you decide and how you give feedback.
+shared.hiring.3.duration_hint	Add the expected time
+shared.roles.title	Open roles
+shared.faq.title	Questions and answers
+shared.faq.1.question	How do I apply?
+shared.faq.1.answer	Choose an open role and send your application. Edit this answer with your own steps.
+shared.faq.2.question	When will I hear back?
+shared.faq.2.answer	Explain when and how you answer candidates.
+shared.cta.headline	Ready to join us?
+shared.cta.button_label	See open roles
+shared.talent_pool.headline	No suitable role today?
+shared.talent_pool.description	Leave your resume so that we can consider you for future roles.
+shared.talent_pool.button_label	Join the talent pool

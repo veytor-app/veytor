@@ -24,7 +24,7 @@ use crate::report::{
     HeapFetches, OperationResult, OperationSpec, Report, Runner, SlowestStatement, Tally, evaluate,
     evaluate_unjudged,
 };
-use crate::scenario::{analytics, match_ranking, pipeline_board};
+use crate::scenario::{analytics, imports, match_ranking, pipeline_board};
 use crate::stats::percentile;
 use ats_core::candidates::identity::DigestKeys;
 
@@ -118,6 +118,7 @@ pub async fn run(options: Options) -> Result<Report, String> {
         pipeline_board::NAME => (pipeline_board::BUDGETS_JSON, &[]),
         match_ranking::NAME => (match_ranking::BUDGETS_JSON, &match_ranking::API_ENV),
         analytics::NAME => (analytics::BUDGETS_JSON, &[]),
+        imports::NAME => (imports::BUDGETS_JSON, &[]),
         other => return Err(format!("unknown scenario {other}")),
     };
     let budgets = Budgets::parse(budgets)?;
@@ -137,6 +138,20 @@ pub async fn run(options: Options) -> Result<Report, String> {
         std::fs::File::create(path)
             .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
     }
+    // The import reads its file back from object storage: the run's own, removed after it.
+    let files = std::env::temp_dir().join(format!("ats-load-files-{}", Uuid::new_v4()));
+    let files_root = files.to_string_lossy().into_owned();
+    let import_env = [
+        ("STORAGE_BACKEND", "local"),
+        ("STORAGE_LOCAL_ROOT", files_root.as_str()),
+        ("STORAGE_SIGNING_KEY", digest_key.as_str()),
+        ("PUBLIC_ORIGIN", imports::ORIGIN),
+    ];
+    let env = if options.scenario == imports::NAME {
+        &import_env[..]
+    } else {
+        env
+    };
     let settings = ApiSettings {
         binary: &options.api_binary,
         database_url: &options.database_url,
@@ -153,10 +168,14 @@ pub async fn run(options: Options) -> Result<Report, String> {
         measure_ranking(&options, &budgets, &mut api, &settings).await
     } else if options.scenario == analytics::NAME {
         measure_analytics(&options, &budgets, &mut api, &settings).await
+    } else if options.scenario == imports::NAME {
+        measure_imports(&options, &budgets).await
     } else {
         measure(&options, &budgets, &mut api, &settings).await
     };
     api.stop();
+    // Only the import scenario makes the directory.
+    let _ = std::fs::remove_dir_all(&files);
     let mut report = outcome?;
     report.held_daily_jobs = daily::HELD.iter().map(|job| job.queue).collect();
     if let Some(path) = &options.report_path {
@@ -696,6 +715,45 @@ async fn paced_board(
     Ok(PacedPass {
         load: JudgedPass { tally, requests },
         rows,
+    })
+}
+
+/// The file of the largest size through the API and its workers.
+async fn measure_imports(options: &Options, budgets: &Budgets) -> Result<Report, String> {
+    let connect_options = PgConnectOptions::from_str(&options.database_url)
+        .map_err(|_| "DATABASE_URL is not a PostgreSQL URL".to_owned())?;
+    let connect = || async {
+        PgConnection::connect_with(&connect_options)
+            .await
+            .map_err(|error| format!("cannot connect to the database: {error}"))
+    };
+    let mut connection = connect().await?;
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', false)")
+        .execute(&mut connection)
+        .await
+        .map_err(|error| error.to_string())?;
+    let base = format!("http://{}", options.listen_addr);
+    let started = Instant::now();
+    let outcome = imports::measure(connection, connect().await?, &base, budgets).await?;
+    Ok(Report {
+        scenario: options.scenario.clone(),
+        runner: Runner::detect(),
+        seed: options.seed,
+        sessions: 1,
+        operations: imports::ROWS,
+        elapsed_secs: started.elapsed().as_secs_f64(),
+        held_daily_jobs: Vec::new(),
+        results: outcome.results,
+        heap_fetches: Vec::new(),
+        settle_rate: None,
+        cpu: Vec::new(),
+        slowest_statement: None,
+        probes: Vec::new(),
+        blocking: Vec::new(),
+        paced: Vec::new(),
+        without_pause: Vec::new(),
+        passed: outcome.failures.is_empty(),
+        failures: outcome.failures,
     })
 }
 

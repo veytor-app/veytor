@@ -259,6 +259,46 @@ pub struct ApplicationUpload {
     pub resume: String,
 }
 
+/// The form of the talent pool, which has no job.
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
+pub struct TalentPoolForm {
+    pub form_revision: String,
+    pub privacy: ApplicationPrivacy,
+    pub files: ApplicationFiles,
+}
+
+/// The `application` part of a talent pool submission. The contact key is the email.
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TalentPoolInput {
+    pub full_name: String,
+    #[serde(default)]
+    #[schema(required = true)]
+    pub email: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone_country_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linkedin_url: Option<String>,
+    pub locale: JobLanguageName,
+    pub form_revision: String,
+    /// `talent_pool` is required.
+    pub consents: Vec<ApplicationConsentChoice>,
+    pub privacy_notice: ApplicationNoticeShown,
+    /// The honeypot the form hides. A person leaves it empty.
+    pub website: String,
+}
+
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TalentPoolUpload {
+    pub application: TalentPoolInput,
+    /// PDF, DOCX, JPEG, or PNG by magic bytes, at most 10 MiB.
+    #[schema(value_type = String, format = Binary)]
+    pub resume: String,
+}
+
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
 pub struct ApplicationReceipt {
     #[schema(pattern = "^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$")]
@@ -314,7 +354,9 @@ pub struct UnconfirmedSubmission {
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
     pub reference: String,
-    pub job: UnconfirmedSubmissionJob,
+    /// Null for a talent pool submission.
+    #[schema(required = true)]
+    pub job: Option<UnconfirmedSubmissionJob>,
     #[schema(format = DateTime)]
     pub created_at: String,
     pub document: UnconfirmedSubmissionDocument,

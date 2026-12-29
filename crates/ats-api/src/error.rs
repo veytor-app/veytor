@@ -345,6 +345,9 @@ pub enum ApiError {
     ImportStateConflict {
         status: ats_core::imports::model::BatchStatus,
     },
+    /// Another import of the business unit is committing.
+    #[error("import in progress")]
+    ImportInProgress { import_id: uuid::Uuid },
     /// The file content of the batch was deleted (§7.8).
     #[error("import purged")]
     ImportPurged,
@@ -544,6 +547,7 @@ impl ApiError {
             }
             Self::ImportLimit => &IMPORT_LIMIT,
             Self::ImportStateConflict { .. } => &IMPORT_STATE_CONFLICT,
+            Self::ImportInProgress { .. } => &IMPORT_IN_PROGRESS,
             Self::ImportPurged => &IMPORT_PURGED,
             Self::PortalSessionChanged => &PORTAL_SESSION_CHANGED,
             Self::ErasureScheduled => &ERASURE_SCHEDULED,
@@ -926,6 +930,8 @@ kinds! {
         "This business unit already has 10 unfinished imports. Finish or cancel one of them.";
     IMPORT_STATE_CONFLICT: "import-state-conflict", CONFLICT, "Import State Conflict",
         "The import is in a status that does not allow this.";
+    IMPORT_IN_PROGRESS: "import-in-progress", CONFLICT, "Import In Progress",
+        "Another import of this business unit is running. Wait for it to end or stop it.";
     IMPORT_PURGED: "import-purged", GONE, "Import Purged",
         "The file content of this import was deleted.";
     CANDIDATE_ANONYMIZED: "candidate-anonymized", GONE, "Candidate Anonymized",
@@ -1062,6 +1068,11 @@ pub struct ProblemDetails<'a> {
     import_id: Option<uuid::Uuid>,
 }
 
+/// A response that is a page for people: [`problem_details`] leaves it as it is, whatever its
+/// status.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PageResponse;
+
 /// The `instance` a response asks the [`problem_details`] middleware to use instead of the
 /// request path, so one answer is byte-identical whatever was asked (the public job `404`).
 #[derive(Debug, Clone, Copy)]
@@ -1108,8 +1119,10 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
             ApiError::NotReady { checks } => Some(checks),
             _ => None,
         },
-        // No served operation answers `import-in-progress` yet.
-        import_id: None,
+        import_id: match error {
+            ApiError::ImportInProgress { import_id } => Some(*import_id),
+            _ => None,
+        },
     };
     match error {
         ApiError::ApplicationExists { application_id } => {
@@ -1237,6 +1250,9 @@ pub async fn problem_details(request: Request, next: Next) -> Response {
         .get::<RequestId>()
         .map(|id| id.as_str().to_owned());
     let mut response = next.run(request).await;
+    if response.extensions_mut().remove::<PageResponse>().is_some() {
+        return response;
+    }
     if let Some(FixedInstance(fixed)) = response.extensions_mut().remove::<FixedInstance>() {
         fixed.clone_into(&mut instance);
     }

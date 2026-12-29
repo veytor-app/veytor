@@ -3,6 +3,7 @@ import { queryOptions } from "@tanstack/react-query";
 
 import { apiClient, isApiError } from "@/lib/api-client";
 import type { components } from "@/lib/api-types.gen";
+import { backgroundHeaders, liveReads } from "@/lib/background-reads";
 
 import { offline, SCHEDULING_QUERY_KEY } from "./preferences";
 
@@ -22,12 +23,14 @@ export function poolsKey(unit: string) {
 
 export function poolsQuery(unit: string, includeArchived: boolean) {
   return queryOptions({
+    ...liveReads,
     queryKey: [...poolsKey(unit), includeArchived],
-    queryFn: async ({ signal }) =>
+    queryFn: async (context) =>
       (
         await apiClient.GET("/v1/business-units/{business_unit_id}/interviewer-pools", {
           params: { path: { business_unit_id: unit }, query: { include_archived: includeArchived } },
-          signal,
+          signal: context.signal,
+          ...backgroundHeaders(context),
         })
       ).items,
   });

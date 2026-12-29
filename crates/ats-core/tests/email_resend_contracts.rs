@@ -7,12 +7,15 @@ mod email_support;
 
 use std::collections::BTreeMap;
 
-use ats_core::email::{EmailError, EmailSender, IDEMPOTENCY_HEADER, Mailbox, ResendSender};
+use ats_core::email::{
+    EmailError, EmailSender, IDEMPOTENCY_HEADER, IdempotencyKey, Mailbox, OutboundEmail,
+    ResendSender, is_valid_message_id,
+};
 use axum::http::Method;
 use email_support::*;
 use serde_json::Value;
 
-/// Compares the request body with the committed snapshot, after replacing the random
+/// Compares the request body with the committed snapshot, after replacing the
 /// `Message-ID` with a placeholder. With `VEYTOR_UPDATE_SNAPSHOTS=1`, writes it instead
 /// (review the diff before committing it).
 fn assert_request_snapshot(body: &[u8], message_id: &str) {
@@ -70,6 +73,53 @@ async fn success_sends_the_snapshotted_request_and_returns_the_message_id() {
     assert_request_snapshot(&request.body, &sent.message_id);
     let body: Value = serde_json::from_slice(&request.body).unwrap();
     assert_eq!(body["headers"][IDEMPOTENCY_HEADER], "invite-0f3e9a");
+}
+
+/// Resend refuses a reused key with another payload, so a second attempt posts the same bytes.
+#[tokio::test]
+async fn two_attempts_of_one_message_post_identical_bytes() {
+    let mock = MockResend::start(Fixture::load("success")).await;
+
+    let first = sender(&mock).send(email()).await.expect("sent");
+    let second = sender(&mock).send(email()).await.expect("sent");
+
+    assert_eq!(first, second);
+    let requests = mock.requests();
+    assert_eq!(requests[0].body, requests[1].body);
+}
+
+/// Each key has its own valid `Message-ID`, and one the caller set is kept.
+#[tokio::test]
+async fn the_message_id_follows_the_key_unless_the_caller_set_one() {
+    let mock = MockResend::start(Fixture::load("success")).await;
+    let message = |key: &str| {
+        OutboundEmail::new(
+            vec![Mailbox::new("ana@example.com").unwrap()],
+            "Subject",
+            "Body",
+            IdempotencyKey::new(key).unwrap(),
+        )
+        .unwrap()
+    };
+    // The longest key has characters a `Message-ID` may not hold.
+    let long = "/+@<>".repeat(51);
+
+    let mut ids = Vec::new();
+    for key in ["invite.1", "invite.2", long.as_str()] {
+        let sent = sender(&mock).send(message(key)).await.expect("sent");
+        assert!(is_valid_message_id(&sent.message_id), "{sent:?}");
+        assert!(sent.message_id.ends_with("@veytor.test"), "{sent:?}");
+        ids.push(sent.message_id);
+    }
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), 3);
+
+    let preset = message("invite.1")
+        .with_message_id("abc.123@ats.example.com")
+        .unwrap();
+    let sent = sender(&mock).send(preset).await.expect("sent");
+    assert_eq!(sent.message_id, "abc.123@ats.example.com");
 }
 
 /// AC 5 (failures): each recorded response maps by its status alone, and no error carries

@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 117] = [
+pub const SWITCH_STEPS: [(&str, &str); 122] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -165,6 +165,22 @@ pub const SWITCH_STEPS: [(&str, &str); 117] = [
     (
         "get",
         "/v1/business-units/{business_unit_id}/referral-links",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/scheduling-links",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/resend",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/share",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/cancel",
     ),
     (
         "post",
@@ -288,6 +304,10 @@ pub const SWITCH_STEPS: [(&str, &str); 117] = [
         "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/reopen",
     ),
     (
+        "put",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/valid-through",
+    ),
+    (
         "post",
         "/v1/business-units/{business_unit_id}/jobs/{job_id}/unpublish",
     ),
@@ -400,26 +420,6 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "post",
-        "/v1/business-units/{business_unit_id}/applications/{application_id}/scheduling-links",
-        "Needs a connected calendar and working hours the pass's interviewer does not hold: the operations pass covers foreign IDs, scheduling_links.rs its writes.",
-    ),
-    (
-        "post",
-        "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/resend",
-        "Needs a connected calendar and working hours the pass's interviewer does not hold: the operations pass covers foreign IDs, scheduling_links.rs its writes.",
-    ),
-    (
-        "post",
-        "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/share",
-        "Needs a connected calendar and working hours the pass's interviewer does not hold: the operations pass covers foreign IDs, scheduling_links.rs its writes.",
-    ),
-    (
-        "post",
-        "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/cancel",
-        "Needs a connected calendar and working hours the pass's interviewer does not hold: the operations pass covers foreign IDs, scheduling_links.rs its writes.",
-    ),
-    (
-        "post",
         "/v1/business-units/{business_unit_id}/interviews/{event_id}/cancel",
         "Needs a confirmed interview, whose cancel queues jobs the pass does not run: the operations pass covers foreign IDs, scheduling_booking_page.rs its writes.",
     ),
@@ -492,6 +492,11 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
         "post",
         "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications",
         "Public and multipart: the fast_apply_apply and fast_apply_intake tests cover its tenant rows.",
+    ),
+    (
+        "post",
+        "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}/talent-pool-submissions",
+        "Public and multipart: the talent_pool_intake tests cover its tenant rows.",
     ),
     (
         "post",
@@ -603,6 +608,11 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
         "/v1/business-units/{business_unit_id}/imports/{import_id}/cancel",
         "Needs an uploaded file: the operations pass covers real foreign batches, the imports tests its write.",
     ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/imports/{import_id}/commit",
+        "Needs a previewed import: tests/import_commit.rs covers another organization and unit.",
+    ),
 ];
 
 /// The owner's passwords: at sign-up, after the change, and after the reset.
@@ -657,6 +667,7 @@ struct Caller {
     invitee_email: String,
     reset_token: Option<String>,
     link_token: Option<String>,
+    scheduling_link: Option<String>,
     portal_token: Option<String>,
     notice: Option<(u64, String)>,
     request: Option<String>,
@@ -1045,6 +1056,7 @@ impl Caller {
             ("{mcp_key_id}", &self.mcp_key, "MCP key"),
             ("{endpoint_id}", &self.webhook, "webhook endpoint"),
             ("{pool_id}", &self.pool, "interviewer pool"),
+            ("{link_id}", &self.scheduling_link, "scheduling link"),
             ("{account_id}", &self.account, "messaging account"),
             ("{session_id}", &self.screening_session, "screening session"),
             ("{invitation_id}", &self.invitation, "invitation"),
@@ -1187,6 +1199,7 @@ async fn run_switch_pass(
             invitee_email: format!("switch-invitee-{n}-{index}@example.com"),
             reset_token: None,
             link_token: None,
+            scheduling_link: None,
             portal_token: None,
             notice: None,
             request: None,
@@ -1197,19 +1210,7 @@ async fn run_switch_pass(
     // Each caller has a calendar connection, so that a disconnect has a row of its own to
     // remove and another organization's row beside it, which the digest watches.
     for caller in &callers {
-        ats_core::testing::system_execute(
-            &app.pool,
-            &format!(
-                "INSERT INTO calendar_connections
-                     (id, organization_id, user_id, provider, provider_account_id, refresh_token,
-                      granted_scopes, status, revision, token_version, created_at, updated_at)
-                 VALUES (gen_random_uuid(), '{}', '{}', 'google', 'switch', '\\x00', '{{}}',
-                      'active', 1, 1, now(), now())",
-                tenants[caller.index].id.as_uuid(),
-                caller.owner.as_uuid()
-            ),
-        )
-        .await;
+        connect_calendar(&app.pool, &tenants[caller.index], caller.owner).await;
     }
     // The names the main pass left (it renames the caller's organization).
     let mut names = stored_names(&app.pool).await;
@@ -1270,6 +1271,24 @@ async fn run_switch_pass(
         .collect()
 }
 
+const SCHEDULING_LINKS: &str =
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/scheduling-links";
+
+async fn connect_calendar(pool: &PgPool, tenant: &Tenant, user: UserId) {
+    ats_core::testing::system_execute(
+        pool,
+        &format!(
+            "INSERT INTO calendar_connections
+                 (id, organization_id, user_id, provider, provider_account_id, refresh_token,
+                  granted_scopes, status, revision, token_version, created_at, updated_at)
+             VALUES (gen_random_uuid(), '{}', '{user}', 'google', '{user}', '\\x00', '{{}}',
+                  'active', 1, 1, now(), now())",
+            tenant.id.as_uuid(),
+        ),
+    )
+    .await;
+}
+
 /// One step of one owner: sends its request, checks the answer and the stored rows, and
 /// records what it created. Returns every organization's stored name and slug afterwards.
 #[allow(clippy::too_many_arguments)]
@@ -1287,7 +1306,27 @@ async fn switch(
     let own = &tenants[caller.index];
     let own_id = own.id.to_string();
     let slug = names[&own_id].1.clone();
+    // A link needs a connected calendar, and an earlier step disconnected the caller's.
+    if (method, path) == ("post", SCHEDULING_LINKS) {
+        connect_calendar(&app.pool, own, caller.owner).await;
+    }
     let (auth, body, status): (Auth, Option<Value>, u16) = match (method, path) {
+        ("post", SCHEDULING_LINKS) => (
+            Auth::Staff,
+            Some(json!({
+                "interviewer_user_id": caller.owner.as_uuid(),
+                "title": "Switch interview",
+                "duration_minutes": 45,
+            })),
+            201,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/resend") => {
+            (Auth::Staff, Some(json!({})), 200)
+        }
+        ("post", "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/share")
+        | ("post", "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/cancel") => {
+            (Auth::Staff, None, 200)
+        }
         ("get", "/v1/organization") | ("get", "/v1/me") => (Auth::Staff, None, 200),
         ("patch", "/v1/organization") => {
             let name = format!("Switched {n} {}", caller.index);
@@ -1579,6 +1618,11 @@ async fn switch(
                     { "name": "Rust", "description": "Production services.", "weight": 100, "must_have": true }
                 ] },
             })),
+            200,
+        ),
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/valid-through") => (
+            Auth::Staff,
+            Some(json!({ "valid_through": format!("2030-01-{:02}T00:00:00Z", n % 28 + 1) })),
             200,
         ),
         ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings") => (
@@ -1996,6 +2040,27 @@ async fn switch(
     // A deletion may leave no row.
     let mut may_be_gone = false;
     match (method, path) {
+        ("post", SCHEDULING_LINKS) => {
+            let id = json["id"].as_str().expect("a link ID").to_owned();
+            caller.created.insert(id.clone());
+            caller.scheduling_link = Some(id.clone());
+            // The application's clock dates the expiry; the database's clock judges it.
+            ats_core::testing::system_execute(
+                &app.pool,
+                &format!(
+                    "UPDATE scheduling_links SET expires_at = now() + interval '7 days'
+                     WHERE id = '{id}'"
+                ),
+            )
+            .await;
+            stored = Some(("scheduling_links", "id", id));
+        }
+        ("post", "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/resend")
+        | ("post", "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/share")
+        | ("post", "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/cancel") => {
+            let id = Caller::id(&caller.scheduling_link, "scheduling link");
+            stored = Some(("scheduling_links", "id", id));
+        }
         ("put", "/v1/me/scheduling-preferences") => {
             assert_eq!(json["daily_cap"], caller.index % 20 + 1, "{what}");
             let id = caller.owner.to_string();
@@ -2333,6 +2398,12 @@ async fn switch(
             let job = Caller::id(&caller.job, "job");
             assert_eq!(json["id"], job.as_str(), "{what}");
             assert_eq!(json["business_unit_id"], caller.unit().as_str(), "{what}");
+            stored = Some(("jobs", "id", job));
+        }
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/valid-through") => {
+            let job = Caller::id(&caller.job, "job");
+            assert_eq!(json["id"], job.as_str(), "{what}");
+            assert!(json["valid_through"].is_string(), "{what}");
             stored = Some(("jobs", "id", job));
         }
         ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings") => {
@@ -2971,6 +3042,17 @@ async fn switch(
             .await;
             assert_eq!(row["title"], "Switched job", "{what}");
             assert_eq!(row["status"], "draft", "{what}");
+        }
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/valid-through") => {
+            let row = one_row(
+                &app.pool,
+                "jobs",
+                "id",
+                &Caller::id(&caller.job, "job"),
+                &what,
+            )
+            .await;
+            assert!(row["valid_through"].is_string(), "{what}");
         }
         ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings") => {
             let job = Caller::id(&caller.job, "job");

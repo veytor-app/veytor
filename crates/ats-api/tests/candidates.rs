@@ -892,6 +892,9 @@ async fn unit_country_change(org: &Org, unit: BusinessUnitId, country: &str) -> 
         branding_config: current.branding_config,
         privacy_contact_email: current.privacy_contact_email,
         retention_days: current.retention_days,
+        industry_vertical: None,
+        company_summary: None,
+        website_url: None,
     })
     .unwrap();
     repo::business_units::update(&mut tx, unit, &valid)

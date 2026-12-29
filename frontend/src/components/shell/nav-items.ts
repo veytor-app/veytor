@@ -4,6 +4,7 @@ import {
   Briefcase,
   Building2,
   CalendarClock,
+  CalendarDays,
   ChartColumn,
   Cpu,
   FileSignature,
@@ -17,6 +18,7 @@ import {
   Settings,
   Share2,
   ShieldCheck,
+  UserRoundCheck,
   Users,
   UsersRound,
   Webhook,
@@ -42,6 +44,8 @@ type NavLabelKey = `nav.${
   | "settingsRoles"
   | "settingsApiKeys"
   | "settingsCareerSite"
+  | "settingsCalendar"
+  | "settingsInterviewerPools"
   | "settingsMcp"
   | "settingsAi"
   | "settingsSso"
@@ -204,6 +208,19 @@ export const SETTINGS_SUB_NAV: readonly NavItem[] = [
     testId: "nav-settings-career-site",
     icon: PanelsTopLeft,
     access: { unit: "career_site.manage" },
+  },
+  {
+    labelKey: "nav.settingsCalendar",
+    to: "/settings/calendar",
+    testId: "nav-settings-calendar",
+    icon: CalendarDays,
+  },
+  {
+    labelKey: "nav.settingsInterviewerPools",
+    to: "/settings/interviewer-pools",
+    testId: "nav-settings-interviewer-pools",
+    icon: UserRoundCheck,
+    access: { unit: "scheduling.read" },
   },
   {
     labelKey: "nav.settingsLicense",

@@ -1,0 +1,9 @@
+{organization_name} cancelled your interview for {job_title}
+---
+Hello,
+
+{organization_name} cancelled your interview for {job_title} on {start_local}.
+
+You can choose another time with the booking link you already have, until {open_until}.
+
+Contact the team if you have questions.

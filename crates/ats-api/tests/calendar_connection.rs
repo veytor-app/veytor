@@ -1396,7 +1396,8 @@ async fn the_preview_needs_scheduling_read_in_the_pools_own_organization() {
     .await;
     let plain = session_for(&app.pool, panel.f.organization, plain).await;
     let refused = call(&panel.f.router, "GET", &url, &plain, None).await;
-    assert_ne!(refused.status, StatusCode::OK, "{}", refused.text);
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.text);
+    assert_eq!(refused.json()["type"], "urn:talvoro:problem:forbidden");
 
     let (other, _) = ats_core::testing::create_organization(&app.pool, "globex").await;
     let outsider = insert_user(&app.pool, other, "o@globex.test", OrgRole::Owner, None).await;
@@ -1611,6 +1612,27 @@ async fn a_deactivation_removes_the_connection_and_revokes_its_token() {
         assert_eq!(back.status, StatusCode::OK, "{}", back.text);
         assert_eq!(connections_stored(&f.app).await, 0);
     }
+}
+
+/// The revocation calls a provider, and a client may leave while it does.
+#[tokio::test]
+async fn a_deactivation_is_logged_even_when_the_client_leaves_during_the_revocation() {
+    let logs = common::CapturedLogs::default();
+    let _guard = logs.install();
+    let f = fixture().await;
+    let member = member_reconnecting(&f).await;
+    let mut hold = f.mock.hold_next_revocation();
+    let uri = deactivation_of(member);
+
+    tokio::select! {
+        done = call(&f.router, "POST", &uri, &f.session, None) => {
+            panic!("answered before the revocation: {}", done.text)
+        }
+        () = hold.reached() => {}
+    }
+
+    assert!(logs.contents().contains("team.user.deactivated"));
+    hold.release();
 }
 
 #[tokio::test]

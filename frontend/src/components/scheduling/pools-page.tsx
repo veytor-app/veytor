@@ -1,8 +1,8 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { Archive, Pencil, Plus, Users } from "lucide-react";
+import { Archive, CalendarSearch, Pencil, Plus, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { PersonAvatar } from "@/components/brand/person-avatar";
@@ -28,6 +28,7 @@ import { useActiveBusinessUnit } from "@/lib/active-business-unit";
 import { isWriteOutcomeUnknown } from "@/lib/api-client";
 import { archivePool, type InterviewerPool, poolsKey, poolsQuery } from "@/lib/scheduling/pools";
 
+import { PoolAvailabilitySheet } from "./pool-availability";
 import { PoolDialog } from "./pool-dialog";
 
 /** `/settings/interviewer-pools` (spec S5 item 2), for the active business unit. */
@@ -46,6 +47,8 @@ function UnitPools({ unit, canManage }: { unit: string; canManage: boolean }) {
   const [showArchived, setShowArchived] = useState(false);
   const [editing, setEditing] = useState<InterviewerPool | "new" | null>(null);
   const [archiving, setArchiving] = useState<InterviewerPool | null>(null);
+  const [previewing, setPreviewing] = useState<InterviewerPool | null>(null);
+  const previewButton = useRef<HTMLElement | null>(null);
   const pools = useQuery(poolsQuery(unit, showArchived));
   const create = canManage ? (
     <Button data-testid="pool-create" onClick={() => setEditing("new")}>
@@ -89,6 +92,10 @@ function UnitPools({ unit, canManage }: { unit: string; canManage: boolean }) {
                 canManage={canManage}
                 edit={() => setEditing(pool)}
                 archive={() => setArchiving(pool)}
+                preview={(button) => {
+                  previewButton.current = button;
+                  setPreviewing(pool);
+                }}
               />
             ))}
           </ul>
@@ -104,6 +111,14 @@ function UnitPools({ unit, canManage }: { unit: string; canManage: boolean }) {
       ) : (
         <QueryLoading testId="pools-loading" label={t("settings.interviewerPools.loading")} />
       )}
+      {previewing ? (
+        <PoolAvailabilitySheet
+          unit={unit}
+          pool={previewing}
+          returnFocus={previewButton}
+          onClose={() => setPreviewing(null)}
+        />
+      ) : null}
       {editing && canManage ? (
         <PoolDialog unit={unit} pool={editing === "new" ? null : editing} onClose={() => setEditing(null)} />
       ) : null}
@@ -119,11 +134,13 @@ function PoolCard({
   canManage,
   edit,
   archive,
+  preview,
 }: {
   pool: InterviewerPool;
   canManage: boolean;
   edit: () => void;
   archive: () => void;
+  preview: (button: HTMLElement) => void;
 }) {
   const { t } = useTranslation();
   const archived = pool.archived_at !== null;
@@ -135,18 +152,31 @@ function PoolCard({
         </h2>
         <Badge variant="outline">{t(`settings.interviewerPools.allocations.${pool.allocation}.label`)}</Badge>
         {archived ? <Badge variant="secondary">{t("settings.interviewerPools.archived")}</Badge> : null}
-        {canManage && !archived ? (
-          <div className="ml-auto flex gap-2">
-            <Button variant="outline" size="sm" data-testid="pool-edit" onClick={edit}>
-              <Pencil size={16} strokeWidth={1.75} aria-hidden="true" />
-              {t("settings.interviewerPools.edit")}
+        {archived ? null : (
+          <div className="ml-auto flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              data-testid="pool-preview"
+              onClick={(event) => preview(event.currentTarget)}
+            >
+              <CalendarSearch size={16} strokeWidth={1.75} aria-hidden="true" />
+              {t("settings.interviewerPools.preview.open")}
             </Button>
-            <Button variant="outline" size="sm" data-testid="pool-archive" onClick={archive}>
-              <Archive size={16} strokeWidth={1.75} aria-hidden="true" />
-              {t("settings.interviewerPools.archive")}
-            </Button>
+            {canManage ? (
+              <>
+                <Button variant="outline" size="sm" data-testid="pool-edit" onClick={edit}>
+                  <Pencil size={16} strokeWidth={1.75} aria-hidden="true" />
+                  {t("settings.interviewerPools.edit")}
+                </Button>
+                <Button variant="outline" size="sm" data-testid="pool-archive" onClick={archive}>
+                  <Archive size={16} strokeWidth={1.75} aria-hidden="true" />
+                  {t("settings.interviewerPools.archive")}
+                </Button>
+              </>
+            ) : null}
           </div>
-        ) : null}
+        )}
       </div>
       <ol className="mt-3 divide-y border-t">
         {[...pool.members]

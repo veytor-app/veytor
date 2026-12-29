@@ -1,25 +1,18 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { useTranslation } from "react-i18next";
-
-import { WorkingHoursEditor } from "@/components/scheduling/working-hours-editor";
-import { PageHeader } from "@/components/shell/page-header";
+import { CalendarPage } from "@/components/scheduling/calendar-page";
+import { type CalendarResult, calendarResult } from "@/lib/scheduling/api";
 
 export const Route = createFileRoute("/_app/settings/calendar")({
-  // Every signed-in user manages their own working hours, so no permission guards this page.
-  staticData: { page: { titleKey: "settings.workingHours.pageTitle", groupKey: "nav.settings" } },
+  // Every signed-in user manages their own connection and working hours, so no permission guards this page.
+  staticData: { page: { titleKey: "interviews.scheduling.calendar.title", groupKey: "nav.settings" } },
+  validateSearch: (search: Record<string, unknown>): { result?: CalendarResult } => {
+    const result = calendarResult(search.result);
+    return result ? { result } : {};
+  },
   component: Calendar,
 });
 
 function Calendar() {
-  const { t } = useTranslation();
-  return (
-    <div data-testid="page-calendar">
-      <PageHeader
-        title={t("settings.workingHours.pageTitle")}
-        description={t("settings.workingHours.pageDescription")}
-      />
-      <WorkingHoursEditor />
-    </div>
-  );
+  return <CalendarPage result={Route.useSearch().result} />;
 }
