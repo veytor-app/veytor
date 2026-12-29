@@ -1,0 +1,1856 @@
+# The public holidays of 2026 to 2030, taken from the sources below and not from holidays.tsv.
+# A year no official body has published yet is derived from the statute. Read 2026-12-29.
+#
+# AT
+#   Arbeitsruhegesetz s.7: https://www.ris.bka.gv.at/NormDokument.wxe?Abfrage=Bundesnormen&Gesetzesnummer=10008541&Paragraf=7
+#   Derived: all years from statute.
+#
+# BE
+#   FPS Employment: https://emploi.belgique.be/fr/themes/jours-feries-et-conges/jours-feries
+#   Derived: all years.
+#
+# BG
+#   Labour Code art. 154, consolidated text on the Ministry of Labour site: https://www.mlsp.government.bg/uploads/37/politiki/trud/zakonodatelstvo/2026/kt-0926.pdf
+#   Council of Ministers summary: https://www.gov.bg/en/About-Bulgaria/BULGARIAN-PUBLIC-HOLIDAYS
+#   One-off: Decision 808 of 2025-11-19 (31 Dec 2025 and 2 Jan 2026 non-working): https://dv.parliament.bg/DVWeb/showMaterialDV.jsp?idMat=239075
+#   Derived: all dates.
+#
+# CY
+#   CySEC (government regulator) holiday page, 2026 full year: https://www.cysec.gov.cy/en-GB/cysec/about-us/public-holidays/
+#   Central Bank of Cyprus 2026 and 2027: https://www.centralbank.cy/images/media/pdf/Bank-Holidays-%202026-ENG.pdf , https://www.centralbank.cy/images/media/pdf/Bank-Holidays-2027-English.pdf
+#   Official years: 2026 (both), 2027 (bank list, weekdays only). Derived: 2028-2030.
+#
+# CZ
+#   Act 245/2000 Sb., consolidated text from a PRIVATE publisher (not official): https://www.zakonyprolidi.cz/cs/2000-245
+#   Parliament's record of the Act and its amendments: https://www.psp.cz/sqw/sbirka.sqw?cz=245&r=2000 . The latest amendment, 59/2026, adds only a "significant day" (no day off): https://www.zakonyprolidi.cz/cs/2026-59
+#   EU portal cross-check: https://eures.europa.eu/living-and-working/living-and-working-conditions/living-and-working-conditions-czechia_en
+#
+# DE
+#   Unification Treaty art. 2(2) (3 Oct): https://www.gesetze-im-internet.de/einigvtr/art_2.html
+#   Holiday laws are state law. Read: Bavaria, https://www.gesetze-bayern.de/Content/Document/BayFTG-1
+#   EU portal list of national holidays: https://eures.europa.eu/living-and-working/living-and-working-conditions/living-and-working-conditions-germany_en
+#
+# DK
+#   Law 214 of 2023 (abolishes Store Bededag from 2024; its amendment to the shop-closing law enumerates the holidays): https://www.retsinformation.dk/eli/lta/2023/214
+#   Derived: all years.
+#
+# EE
+#   Government Office: https://riigikantselei.ee/riiklikud-sumbolid-preemiad-ja-tahtpaevad/puhad-ja-tahtpaevad/riigipuhad
+#   Statute (excerpts only, the site needs JavaScript): https://www.riigiteataja.ee/akt/120122022005
+#   Derived: all years.
+#
+# ES
+#   BOE labour calendar 2026: https://www.boe.es/diario_boe/txt.php?id=BOE-A-2025-21667
+#   BOE labour calendar 2027: https://www.boe.es/diario_boe/txt.php?id=BOE-A-2026-21254
+#   Workers' Statute art. 37.2: https://www.boe.es/buscar/act.php?id=BOE-A-2015-11430
+#   Official years: 2026, 2027. Derived: 2028-2030.
+#
+# FI
+#   University of Helsinki Almanac Office (the official calendar authority): https://almanakka.helsinki.fi/ajankohtaista/arkivapaat-2027
+#   Bank of Finland: https://www.suomenpankki.fi/en/money-and-payments/bank-holidays/
+#
+# FR
+#   https://www.service-public.fr/particuliers/vosdroits/F2405 (Code du travail L3133-1; Legifrance itself returned 403)
+#   Official years: 2026, 2027. Derived: 2028-2030.
+#
+# GR
+#   Ministry of Labour (art. 60, Law 4808/2021; private-sector compulsory holidays): https://ypergasias.gov.gr/en/labour-relations/individual-employment-relations/working-time-limits/
+#   Labour Inspectorate: https://www.hli.gov.gr/en/faqs-en/
+#   Bank of Greece 2026 holidays: https://www.bankofgreece.gr/en/news-and-media/press-office/news-list/news?announcement=8a0e009d-53fd-443c-b63c-961786e3930d
+#   Official years: 2026. Derived: 2027-2030.
+#
+# HR
+#   Zakon o blagdanima, NN 110/19: https://narodne-novine.nn.hr/clanci/sluzbeni/2019_11_110_2212.html
+#   Derived: all years.
+#
+# HU
+#   Labour Code (Act I of 2012) s.102(1), from Net Jogtar (private publisher): https://net.jogtar.hu/jogszabaly?docid=a1200001.tv . The official njt.hu reset the connection.
+#   Derived: all years.
+#
+# IE
+#   Organisation of Working Time Act 1997, Sch. 2: https://www.irishstatutebook.ie/eli/1997/act/20/schedule/2/enacted/en/html
+#   S.I. 50/2022 (St Brigid): https://www.irishstatutebook.ie/eli/2022/si/50/made/en/html
+#   Derived: all years.
+#
+# IT
+#   Law 260/1949 art. 2 as amended by Law 151/2025 (4 Oct from 2026): https://www.normattiva.it/eli/id/2025/10/10/25G00153/ORIGINAL
+#   Law 54/1977 (abolitions): https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:1977-03-05;54
+#   DPR 792/1985 (Epiphany and others restored): https://www.normattiva.it/uri-res/N2Ls?urn:nir:presidente.repubblica:decreto:1985-12-28;792
+#   Law 336/2000 (2 June restored): https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:2000-11-20;336
+#   Derived: all years.
+#
+# LT
+#   EU portal (full list): https://eures.europa.eu/living-and-working/living-and-working-conditions/living-and-working-conditions-lithuania_en
+#   Labour Code art. 123 (search excerpts only): https://e-seimas.lrs.lt/rs/legalact/TAD/6eea48d294ea11eea70ce7cabd08f150
+#   Derived: all years.
+#
+# LU
+#   https://luxembourg.public.lu/en/living/quality-of-life/jours-feries-legaux.html (Code du travail L.232-2)
+#   https://itm.public.lu/fr/conditions-travail/conges/jours-feries.html
+#   Official years: 2026, 2027. Derived: 2028-2030.
+#
+# LV
+#   Law on holidays: https://likumi.lv/ta/id/72608
+#   Festival dates, Cabinet order 208 of 2026: https://likumi.lv/ta/id/367734 (30 Jun-9 Jul 2028)
+#   Derived: all dates except the 2028 festival.
+#
+# MT
+#   National Holidays and other Public Holidays Act, Cap. 252: https://legislation.mt/eli/cap/252/eng/pdf
+#   Derived: all years.
+#
+# NL
+#   Algemene termijnenwet art. 3: https://repository.officiele-overheidspublicaties.nl/bwb/BWBR0002448/2010-10-10_0/xml/BWBR0002448_2010-10-10_0.xml
+#   Government list for 2027 and 2028: https://www.rijksoverheid.nl/onderwerpen/arbeidsovereenkomst-en-cao/vraag-en-antwoord/officiele-feestdagen
+#   Official years: 2027, 2028. Derived: 2026, 2029, 2030.
+#
+# PL
+#   Act of 1951 on non-working days, consolidated Dz.U. 2025 poz. 296: https://api.sejm.gov.pl/eli/acts/DU/2025/296/text.pdf
+#   Derived: all years.
+#
+# PT
+#   Labour Code art. 234 (Law 7/2009): https://files.diariodarepublica.pt/1s/2009/02/03000/0092601029.pdf
+#   Law 8/2016 restoring four holidays: https://files.diariodarepublica.pt/1s/2016/04/06400/0111201116.pdf
+#   Derived: all years.
+#
+# RO
+#   Labour Inspectorate summary of the Labour Code (art. 139): https://reges.inspectiamuncii.ro/informatii-utile/codul-muncii/
+#   Law 52/2023 (6 and 7 Jan), search excerpt only: https://legislatie.just.ro/Public/DetaliiDocumentAfis/265498
+#   Derived: all years.
+#
+# SE
+#   Act 1989:253: https://www.riksdagen.se/sv/dokument-och-lagar/dokument/svensk-forfattningssamling/lag-1989253-om-allmanna-helgdagar_sfs-1989-253/
+#   Derived: all years.
+#
+# SI
+#   https://www.gov.si/en/topics/national-holidays/
+#
+# SK
+#   Act 241/1993, version effective 2026-10-29 (amendment 256/2026): https://static.slov-lex.sk/static/SK/ZZ/1993/241/20261029.html
+#   Derived: all years.
+# Columns: country, date, name. One tab between columns.
+AT	2026-01-01	New Year's Day
+AT	2026-01-06	Epiphany
+AT	2026-04-06	Easter Monday
+AT	2026-05-01	National Holiday (1 May)
+AT	2026-05-14	Ascension Day
+AT	2026-05-25	Whit Monday
+AT	2026-06-04	Corpus Christi
+AT	2026-08-15	Assumption Day
+AT	2026-10-26	National Day
+AT	2026-11-01	All Saints' Day
+AT	2026-12-08	Immaculate Conception
+AT	2026-12-25	Christmas Day
+AT	2026-12-26	St Stephen's Day
+AT	2027-01-01	New Year's Day
+AT	2027-01-06	Epiphany
+AT	2027-03-29	Easter Monday
+AT	2027-05-01	National Holiday (1 May)
+AT	2027-05-06	Ascension Day
+AT	2027-05-17	Whit Monday
+AT	2027-05-27	Corpus Christi
+AT	2027-08-15	Assumption Day
+AT	2027-10-26	National Day
+AT	2027-11-01	All Saints' Day
+AT	2027-12-08	Immaculate Conception
+AT	2027-12-25	Christmas Day
+AT	2027-12-26	St Stephen's Day
+AT	2028-01-01	New Year's Day
+AT	2028-01-06	Epiphany
+AT	2028-04-17	Easter Monday
+AT	2028-05-01	National Holiday (1 May)
+AT	2028-05-25	Ascension Day
+AT	2028-06-05	Whit Monday
+AT	2028-06-15	Corpus Christi
+AT	2028-08-15	Assumption Day
+AT	2028-10-26	National Day
+AT	2028-11-01	All Saints' Day
+AT	2028-12-08	Immaculate Conception
+AT	2028-12-25	Christmas Day
+AT	2028-12-26	St Stephen's Day
+AT	2029-01-01	New Year's Day
+AT	2029-01-06	Epiphany
+AT	2029-04-02	Easter Monday
+AT	2029-05-01	National Holiday (1 May)
+AT	2029-05-10	Ascension Day
+AT	2029-05-21	Whit Monday
+AT	2029-05-31	Corpus Christi
+AT	2029-08-15	Assumption Day
+AT	2029-10-26	National Day
+AT	2029-11-01	All Saints' Day
+AT	2029-12-08	Immaculate Conception
+AT	2029-12-25	Christmas Day
+AT	2029-12-26	St Stephen's Day
+AT	2030-01-01	New Year's Day
+AT	2030-01-06	Epiphany
+AT	2030-04-22	Easter Monday
+AT	2030-05-01	National Holiday (1 May)
+AT	2030-05-30	Ascension Day
+AT	2030-06-10	Whit Monday
+AT	2030-06-20	Corpus Christi
+AT	2030-08-15	Assumption Day
+AT	2030-10-26	National Day
+AT	2030-11-01	All Saints' Day
+AT	2030-12-08	Immaculate Conception
+AT	2030-12-25	Christmas Day
+AT	2030-12-26	St Stephen's Day
+BE	2026-01-01	New Year's Day
+BE	2026-04-06	Easter Monday
+BE	2026-05-01	Labour Day
+BE	2026-05-14	Ascension Day
+BE	2026-05-25	Whit Monday
+BE	2026-07-21	Belgian National Day
+BE	2026-08-15	Assumption Day
+BE	2026-11-01	All Saints' Day
+BE	2026-11-11	Armistice Day
+BE	2026-12-25	Christmas Day
+BE	2027-01-01	New Year's Day
+BE	2027-03-29	Easter Monday
+BE	2027-05-01	Labour Day
+BE	2027-05-06	Ascension Day
+BE	2027-05-17	Whit Monday
+BE	2027-07-21	Belgian National Day
+BE	2027-08-15	Assumption Day
+BE	2027-11-01	All Saints' Day
+BE	2027-11-11	Armistice Day
+BE	2027-12-25	Christmas Day
+BE	2028-01-01	New Year's Day
+BE	2028-04-17	Easter Monday
+BE	2028-05-01	Labour Day
+BE	2028-05-25	Ascension Day
+BE	2028-06-05	Whit Monday
+BE	2028-07-21	Belgian National Day
+BE	2028-08-15	Assumption Day
+BE	2028-11-01	All Saints' Day
+BE	2028-11-11	Armistice Day
+BE	2028-12-25	Christmas Day
+BE	2029-01-01	New Year's Day
+BE	2029-04-02	Easter Monday
+BE	2029-05-01	Labour Day
+BE	2029-05-10	Ascension Day
+BE	2029-05-21	Whit Monday
+BE	2029-07-21	Belgian National Day
+BE	2029-08-15	Assumption Day
+BE	2029-11-01	All Saints' Day
+BE	2029-11-11	Armistice Day
+BE	2029-12-25	Christmas Day
+BE	2030-01-01	New Year's Day
+BE	2030-04-22	Easter Monday
+BE	2030-05-01	Labour Day
+BE	2030-05-30	Ascension Day
+BE	2030-06-10	Whit Monday
+BE	2030-07-21	Belgian National Day
+BE	2030-08-15	Assumption Day
+BE	2030-11-01	All Saints' Day
+BE	2030-11-11	Armistice Day
+BE	2030-12-25	Christmas Day
+BG	2026-01-01	New Year's Day
+BG	2026-01-02	One-off non-working day (euro changeover, Council of Ministers Decision 808/2025)
+BG	2026-03-03	Liberation Day (National Day)
+BG	2026-04-10	Good Friday
+BG	2026-04-11	Holy Saturday
+BG	2026-04-12	Easter Sunday
+BG	2026-04-13	Easter Monday
+BG	2026-05-01	Labour Day
+BG	2026-05-06	St George's Day / Bulgarian Army Day
+BG	2026-05-24	Day of Saints Cyril and Methodius, Bulgarian Alphabet, Education and Culture
+BG	2026-05-25	Day of Saints Cyril and Methodius, Bulgarian Alphabet, Education and Culture (substitute non-working day)
+BG	2026-09-06	Unification Day
+BG	2026-09-07	Unification Day (substitute non-working day)
+BG	2026-09-22	Independence Day
+BG	2026-12-24	Christmas Eve
+BG	2026-12-25	Christmas Day
+BG	2026-12-26	Second Day of Christmas
+BG	2026-12-28	Second Day of Christmas (substitute non-working day)
+BG	2027-01-01	New Year's Day
+BG	2027-03-03	Liberation Day (National Day)
+BG	2027-04-30	Good Friday
+BG	2027-05-01	Labour Day / Holy Saturday
+BG	2027-05-02	Easter Sunday
+BG	2027-05-03	Easter Monday
+BG	2027-05-04	Labour Day (substitute non-working day)
+BG	2027-05-06	St George's Day / Bulgarian Army Day
+BG	2027-05-24	Day of Saints Cyril and Methodius, Bulgarian Alphabet, Education and Culture
+BG	2027-09-06	Unification Day
+BG	2027-09-22	Independence Day
+BG	2027-12-24	Christmas Eve
+BG	2027-12-25	Christmas Day
+BG	2027-12-26	Second Day of Christmas
+BG	2027-12-27	Christmas Day (substitute non-working day)
+BG	2027-12-28	Second Day of Christmas (substitute non-working day)
+BG	2028-01-01	New Year's Day
+BG	2028-01-03	New Year's Day (substitute non-working day)
+BG	2028-03-03	Liberation Day (National Day)
+BG	2028-04-14	Good Friday
+BG	2028-04-15	Holy Saturday
+BG	2028-04-16	Easter Sunday
+BG	2028-04-17	Easter Monday
+BG	2028-05-01	Labour Day
+BG	2028-05-06	St George's Day / Bulgarian Army Day
+BG	2028-05-08	St George's Day / Bulgarian Army Day (substitute non-working day)
+BG	2028-05-24	Day of Saints Cyril and Methodius, Bulgarian Alphabet, Education and Culture
+BG	2028-09-06	Unification Day
+BG	2028-09-22	Independence Day
+BG	2028-12-24	Christmas Eve
+BG	2028-12-25	Christmas Day
+BG	2028-12-26	Second Day of Christmas
+BG	2028-12-27	Christmas Eve (substitute non-working day)
+BG	2029-01-01	New Year's Day
+BG	2029-03-03	Liberation Day (National Day)
+BG	2029-03-05	Liberation Day (National Day) (substitute non-working day)
+BG	2029-04-06	Good Friday
+BG	2029-04-07	Holy Saturday
+BG	2029-04-08	Easter Sunday
+BG	2029-04-09	Easter Monday
+BG	2029-05-01	Labour Day
+BG	2029-05-06	St George's Day / Bulgarian Army Day
+BG	2029-05-07	St George's Day / Bulgarian Army Day (substitute non-working day)
+BG	2029-05-24	Day of Saints Cyril and Methodius, Bulgarian Alphabet, Education and Culture
+BG	2029-09-06	Unification Day
+BG	2029-09-22	Independence Day
+BG	2029-09-24	Independence Day (substitute non-working day)
+BG	2029-12-24	Christmas Eve
+BG	2029-12-25	Christmas Day
+BG	2029-12-26	Second Day of Christmas
+BG	2030-01-01	New Year's Day
+BG	2030-03-03	Liberation Day (National Day)
+BG	2030-03-04	Liberation Day (National Day) (substitute non-working day)
+BG	2030-04-26	Good Friday
+BG	2030-04-27	Holy Saturday
+BG	2030-04-28	Easter Sunday
+BG	2030-04-29	Easter Monday
+BG	2030-05-01	Labour Day
+BG	2030-05-06	St George's Day / Bulgarian Army Day
+BG	2030-05-24	Day of Saints Cyril and Methodius, Bulgarian Alphabet, Education and Culture
+BG	2030-09-06	Unification Day
+BG	2030-09-22	Independence Day
+BG	2030-09-23	Independence Day (substitute non-working day)
+BG	2030-12-24	Christmas Eve
+BG	2030-12-25	Christmas Day
+BG	2030-12-26	Second Day of Christmas
+CY	2026-01-01	New Year's Day
+CY	2026-01-06	Epiphany
+CY	2026-02-23	Green Monday
+CY	2026-03-25	Greek Independence Day
+CY	2026-04-01	Cyprus National Day
+CY	2026-04-10	Good Friday
+CY	2026-04-13	Easter Monday
+CY	2026-05-01	Labour Day
+CY	2026-06-01	Pentecost Monday (Kataklysmos)
+CY	2026-08-15	Assumption Day
+CY	2026-10-01	Cyprus Independence Day
+CY	2026-10-28	Greek National Day (Ochi Day)
+CY	2026-12-24	Christmas Eve
+CY	2026-12-25	Christmas Day
+CY	2026-12-26	Boxing Day
+CY	2027-01-01	New Year's Day
+CY	2027-01-06	Epiphany
+CY	2027-03-15	Green Monday
+CY	2027-03-25	Greek Independence Day
+CY	2027-04-01	Cyprus National Day
+CY	2027-04-30	Good Friday
+CY	2027-05-01	Labour Day
+CY	2027-05-03	Easter Monday
+CY	2027-06-21	Pentecost Monday (Kataklysmos)
+CY	2027-08-15	Assumption Day
+CY	2027-10-01	Cyprus Independence Day
+CY	2027-10-28	Greek National Day (Ochi Day)
+CY	2027-12-24	Christmas Eve
+CY	2027-12-25	Christmas Day
+CY	2027-12-26	Boxing Day
+CY	2028-01-01	New Year's Day
+CY	2028-01-06	Epiphany
+CY	2028-02-28	Green Monday
+CY	2028-03-25	Greek Independence Day
+CY	2028-04-01	Cyprus National Day
+CY	2028-04-14	Good Friday
+CY	2028-04-17	Easter Monday
+CY	2028-05-01	Labour Day
+CY	2028-06-05	Pentecost Monday (Kataklysmos)
+CY	2028-08-15	Assumption Day
+CY	2028-10-01	Cyprus Independence Day
+CY	2028-10-28	Greek National Day (Ochi Day)
+CY	2028-12-24	Christmas Eve
+CY	2028-12-25	Christmas Day
+CY	2028-12-26	Boxing Day
+CY	2029-01-01	New Year's Day
+CY	2029-01-06	Epiphany
+CY	2029-02-19	Green Monday
+CY	2029-03-25	Greek Independence Day
+CY	2029-04-01	Cyprus National Day
+CY	2029-04-06	Good Friday
+CY	2029-04-09	Easter Monday
+CY	2029-05-01	Labour Day
+CY	2029-05-28	Pentecost Monday (Kataklysmos)
+CY	2029-08-15	Assumption Day
+CY	2029-10-01	Cyprus Independence Day
+CY	2029-10-28	Greek National Day (Ochi Day)
+CY	2029-12-24	Christmas Eve
+CY	2029-12-25	Christmas Day
+CY	2029-12-26	Boxing Day
+CY	2030-01-01	New Year's Day
+CY	2030-01-06	Epiphany
+CY	2030-03-11	Green Monday
+CY	2030-03-25	Greek Independence Day
+CY	2030-04-01	Cyprus National Day
+CY	2030-04-26	Good Friday
+CY	2030-04-29	Easter Monday
+CY	2030-05-01	Labour Day
+CY	2030-06-17	Pentecost Monday (Kataklysmos)
+CY	2030-08-15	Assumption Day
+CY	2030-10-01	Cyprus Independence Day
+CY	2030-10-28	Greek National Day (Ochi Day)
+CY	2030-12-24	Christmas Eve
+CY	2030-12-25	Christmas Day
+CY	2030-12-26	Boxing Day
+CZ	2026-01-01	New Year's Day / Restoration Day of the Independent Czech State
+CZ	2026-04-03	Good Friday
+CZ	2026-04-06	Easter Monday
+CZ	2026-05-01	Labour Day
+CZ	2026-05-08	Victory Day
+CZ	2026-07-05	Saints Cyril and Methodius Day
+CZ	2026-07-06	Jan Hus Day
+CZ	2026-09-28	Czech Statehood Day
+CZ	2026-10-28	Independent Czechoslovak State Day
+CZ	2026-11-17	Struggle for Freedom and Democracy Day
+CZ	2026-12-24	Christmas Eve
+CZ	2026-12-25	Christmas Day
+CZ	2026-12-26	Second Day of Christmas
+CZ	2027-01-01	New Year's Day / Restoration Day of the Independent Czech State
+CZ	2027-03-26	Good Friday
+CZ	2027-03-29	Easter Monday
+CZ	2027-05-01	Labour Day
+CZ	2027-05-08	Victory Day
+CZ	2027-07-05	Saints Cyril and Methodius Day
+CZ	2027-07-06	Jan Hus Day
+CZ	2027-09-28	Czech Statehood Day
+CZ	2027-10-28	Independent Czechoslovak State Day
+CZ	2027-11-17	Struggle for Freedom and Democracy Day
+CZ	2027-12-24	Christmas Eve
+CZ	2027-12-25	Christmas Day
+CZ	2027-12-26	Second Day of Christmas
+CZ	2028-01-01	New Year's Day / Restoration Day of the Independent Czech State
+CZ	2028-04-14	Good Friday
+CZ	2028-04-17	Easter Monday
+CZ	2028-05-01	Labour Day
+CZ	2028-05-08	Victory Day
+CZ	2028-07-05	Saints Cyril and Methodius Day
+CZ	2028-07-06	Jan Hus Day
+CZ	2028-09-28	Czech Statehood Day
+CZ	2028-10-28	Independent Czechoslovak State Day
+CZ	2028-11-17	Struggle for Freedom and Democracy Day
+CZ	2028-12-24	Christmas Eve
+CZ	2028-12-25	Christmas Day
+CZ	2028-12-26	Second Day of Christmas
+CZ	2029-01-01	New Year's Day / Restoration Day of the Independent Czech State
+CZ	2029-03-30	Good Friday
+CZ	2029-04-02	Easter Monday
+CZ	2029-05-01	Labour Day
+CZ	2029-05-08	Victory Day
+CZ	2029-07-05	Saints Cyril and Methodius Day
+CZ	2029-07-06	Jan Hus Day
+CZ	2029-09-28	Czech Statehood Day
+CZ	2029-10-28	Independent Czechoslovak State Day
+CZ	2029-11-17	Struggle for Freedom and Democracy Day
+CZ	2029-12-24	Christmas Eve
+CZ	2029-12-25	Christmas Day
+CZ	2029-12-26	Second Day of Christmas
+CZ	2030-01-01	New Year's Day / Restoration Day of the Independent Czech State
+CZ	2030-04-19	Good Friday
+CZ	2030-04-22	Easter Monday
+CZ	2030-05-01	Labour Day
+CZ	2030-05-08	Victory Day
+CZ	2030-07-05	Saints Cyril and Methodius Day
+CZ	2030-07-06	Jan Hus Day
+CZ	2030-09-28	Czech Statehood Day
+CZ	2030-10-28	Independent Czechoslovak State Day
+CZ	2030-11-17	Struggle for Freedom and Democracy Day
+CZ	2030-12-24	Christmas Eve
+CZ	2030-12-25	Christmas Day
+CZ	2030-12-26	Second Day of Christmas
+DE	2026-01-01	New Year's Day
+DE	2026-04-03	Good Friday
+DE	2026-04-06	Easter Monday
+DE	2026-05-01	Labour Day
+DE	2026-05-14	Ascension Day
+DE	2026-05-25	Whit Monday
+DE	2026-10-03	Day of German Unity
+DE	2026-12-25	Christmas Day
+DE	2026-12-26	Second Day of Christmas
+DE	2027-01-01	New Year's Day
+DE	2027-03-26	Good Friday
+DE	2027-03-29	Easter Monday
+DE	2027-05-01	Labour Day
+DE	2027-05-06	Ascension Day
+DE	2027-05-17	Whit Monday
+DE	2027-10-03	Day of German Unity
+DE	2027-12-25	Christmas Day
+DE	2027-12-26	Second Day of Christmas
+DE	2028-01-01	New Year's Day
+DE	2028-04-14	Good Friday
+DE	2028-04-17	Easter Monday
+DE	2028-05-01	Labour Day
+DE	2028-05-25	Ascension Day
+DE	2028-06-05	Whit Monday
+DE	2028-10-03	Day of German Unity
+DE	2028-12-25	Christmas Day
+DE	2028-12-26	Second Day of Christmas
+DE	2029-01-01	New Year's Day
+DE	2029-03-30	Good Friday
+DE	2029-04-02	Easter Monday
+DE	2029-05-01	Labour Day
+DE	2029-05-10	Ascension Day
+DE	2029-05-21	Whit Monday
+DE	2029-10-03	Day of German Unity
+DE	2029-12-25	Christmas Day
+DE	2029-12-26	Second Day of Christmas
+DE	2030-01-01	New Year's Day
+DE	2030-04-19	Good Friday
+DE	2030-04-22	Easter Monday
+DE	2030-05-01	Labour Day
+DE	2030-05-30	Ascension Day
+DE	2030-06-10	Whit Monday
+DE	2030-10-03	Day of German Unity
+DE	2030-12-25	Christmas Day
+DE	2030-12-26	Second Day of Christmas
+DK	2026-01-01	New Year's Day
+DK	2026-04-02	Maundy Thursday
+DK	2026-04-03	Good Friday
+DK	2026-04-05	Easter Sunday
+DK	2026-04-06	Easter Monday
+DK	2026-05-14	Ascension Day
+DK	2026-05-24	Whit Sunday
+DK	2026-05-25	Whit Monday
+DK	2026-12-25	Christmas Day
+DK	2026-12-26	Second Day of Christmas
+DK	2027-01-01	New Year's Day
+DK	2027-03-25	Maundy Thursday
+DK	2027-03-26	Good Friday
+DK	2027-03-28	Easter Sunday
+DK	2027-03-29	Easter Monday
+DK	2027-05-06	Ascension Day
+DK	2027-05-16	Whit Sunday
+DK	2027-05-17	Whit Monday
+DK	2027-12-25	Christmas Day
+DK	2027-12-26	Second Day of Christmas
+DK	2028-01-01	New Year's Day
+DK	2028-04-13	Maundy Thursday
+DK	2028-04-14	Good Friday
+DK	2028-04-16	Easter Sunday
+DK	2028-04-17	Easter Monday
+DK	2028-05-25	Ascension Day
+DK	2028-06-04	Whit Sunday
+DK	2028-06-05	Whit Monday
+DK	2028-12-25	Christmas Day
+DK	2028-12-26	Second Day of Christmas
+DK	2029-01-01	New Year's Day
+DK	2029-03-29	Maundy Thursday
+DK	2029-03-30	Good Friday
+DK	2029-04-01	Easter Sunday
+DK	2029-04-02	Easter Monday
+DK	2029-05-10	Ascension Day
+DK	2029-05-20	Whit Sunday
+DK	2029-05-21	Whit Monday
+DK	2029-12-25	Christmas Day
+DK	2029-12-26	Second Day of Christmas
+DK	2030-01-01	New Year's Day
+DK	2030-04-18	Maundy Thursday
+DK	2030-04-19	Good Friday
+DK	2030-04-21	Easter Sunday
+DK	2030-04-22	Easter Monday
+DK	2030-05-30	Ascension Day
+DK	2030-06-09	Whit Sunday
+DK	2030-06-10	Whit Monday
+DK	2030-12-25	Christmas Day
+DK	2030-12-26	Second Day of Christmas
+EE	2026-01-01	New Year's Day
+EE	2026-02-24	Independence Day
+EE	2026-04-03	Good Friday
+EE	2026-04-05	Easter Sunday
+EE	2026-05-01	Spring Day
+EE	2026-05-24	Whit Sunday
+EE	2026-06-23	Victory Day
+EE	2026-06-24	Midsummer Day
+EE	2026-08-20	Day of Restoration of Independence
+EE	2026-12-24	Christmas Eve
+EE	2026-12-25	Christmas Day
+EE	2026-12-26	Boxing Day
+EE	2027-01-01	New Year's Day
+EE	2027-02-24	Independence Day
+EE	2027-03-26	Good Friday
+EE	2027-03-28	Easter Sunday
+EE	2027-05-01	Spring Day
+EE	2027-05-16	Whit Sunday
+EE	2027-06-23	Victory Day
+EE	2027-06-24	Midsummer Day
+EE	2027-08-20	Day of Restoration of Independence
+EE	2027-12-24	Christmas Eve
+EE	2027-12-25	Christmas Day
+EE	2027-12-26	Boxing Day
+EE	2028-01-01	New Year's Day
+EE	2028-02-24	Independence Day
+EE	2028-04-14	Good Friday
+EE	2028-04-16	Easter Sunday
+EE	2028-05-01	Spring Day
+EE	2028-06-04	Whit Sunday
+EE	2028-06-23	Victory Day
+EE	2028-06-24	Midsummer Day
+EE	2028-08-20	Day of Restoration of Independence
+EE	2028-12-24	Christmas Eve
+EE	2028-12-25	Christmas Day
+EE	2028-12-26	Boxing Day
+EE	2029-01-01	New Year's Day
+EE	2029-02-24	Independence Day
+EE	2029-03-30	Good Friday
+EE	2029-04-01	Easter Sunday
+EE	2029-05-01	Spring Day
+EE	2029-05-20	Whit Sunday
+EE	2029-06-23	Victory Day
+EE	2029-06-24	Midsummer Day
+EE	2029-08-20	Day of Restoration of Independence
+EE	2029-12-24	Christmas Eve
+EE	2029-12-25	Christmas Day
+EE	2029-12-26	Boxing Day
+EE	2030-01-01	New Year's Day
+EE	2030-02-24	Independence Day
+EE	2030-04-19	Good Friday
+EE	2030-04-21	Easter Sunday
+EE	2030-05-01	Spring Day
+EE	2030-06-09	Whit Sunday
+EE	2030-06-23	Victory Day
+EE	2030-06-24	Midsummer Day
+EE	2030-08-20	Day of Restoration of Independence
+EE	2030-12-24	Christmas Eve
+EE	2030-12-25	Christmas Day
+EE	2030-12-26	Boxing Day
+ES	2026-01-01	New Year's Day
+ES	2026-01-06	Epiphany
+ES	2026-04-03	Good Friday
+ES	2026-05-01	Labour Day
+ES	2026-08-15	Assumption Day
+ES	2026-10-12	National Day of Spain
+ES	2026-11-01	All Saints' Day
+ES	2026-12-06	Constitution Day
+ES	2026-12-08	Immaculate Conception
+ES	2026-12-25	Christmas Day
+ES	2027-01-01	New Year's Day
+ES	2027-01-06	Epiphany
+ES	2027-03-26	Good Friday
+ES	2027-05-01	Labour Day
+ES	2027-08-15	Assumption Day
+ES	2027-10-12	National Day of Spain
+ES	2027-11-01	All Saints' Day
+ES	2027-12-06	Constitution Day
+ES	2027-12-08	Immaculate Conception
+ES	2027-12-25	Christmas Day
+ES	2028-01-01	New Year's Day
+ES	2028-01-06	Epiphany
+ES	2028-04-14	Good Friday
+ES	2028-05-01	Labour Day
+ES	2028-08-15	Assumption Day
+ES	2028-10-12	National Day of Spain
+ES	2028-11-01	All Saints' Day
+ES	2028-12-06	Constitution Day
+ES	2028-12-08	Immaculate Conception
+ES	2028-12-25	Christmas Day
+ES	2029-01-01	New Year's Day
+ES	2029-01-06	Epiphany
+ES	2029-03-30	Good Friday
+ES	2029-05-01	Labour Day
+ES	2029-08-15	Assumption Day
+ES	2029-10-12	National Day of Spain
+ES	2029-11-01	All Saints' Day
+ES	2029-12-06	Constitution Day
+ES	2029-12-08	Immaculate Conception
+ES	2029-12-25	Christmas Day
+ES	2030-01-01	New Year's Day
+ES	2030-01-06	Epiphany
+ES	2030-04-19	Good Friday
+ES	2030-05-01	Labour Day
+ES	2030-08-15	Assumption Day
+ES	2030-10-12	National Day of Spain
+ES	2030-11-01	All Saints' Day
+ES	2030-12-06	Constitution Day
+ES	2030-12-08	Immaculate Conception
+ES	2030-12-25	Christmas Day
+FI	2026-01-01	New Year's Day
+FI	2026-01-06	Epiphany
+FI	2026-04-03	Good Friday
+FI	2026-04-05	Easter Sunday
+FI	2026-04-06	Easter Monday
+FI	2026-05-01	May Day
+FI	2026-05-14	Ascension Day
+FI	2026-05-24	Whit Sunday
+FI	2026-06-20	Midsummer Day
+FI	2026-10-31	All Saints' Day
+FI	2026-12-06	Independence Day
+FI	2026-12-25	Christmas Day
+FI	2026-12-26	St Stephen's Day
+FI	2027-01-01	New Year's Day
+FI	2027-01-06	Epiphany
+FI	2027-03-26	Good Friday
+FI	2027-03-28	Easter Sunday
+FI	2027-03-29	Easter Monday
+FI	2027-05-01	May Day
+FI	2027-05-06	Ascension Day
+FI	2027-05-16	Whit Sunday
+FI	2027-06-26	Midsummer Day
+FI	2027-11-06	All Saints' Day
+FI	2027-12-06	Independence Day
+FI	2027-12-25	Christmas Day
+FI	2027-12-26	St Stephen's Day
+FI	2028-01-01	New Year's Day
+FI	2028-01-06	Epiphany
+FI	2028-04-14	Good Friday
+FI	2028-04-16	Easter Sunday
+FI	2028-04-17	Easter Monday
+FI	2028-05-01	May Day
+FI	2028-05-25	Ascension Day
+FI	2028-06-04	Whit Sunday
+FI	2028-06-24	Midsummer Day
+FI	2028-11-04	All Saints' Day
+FI	2028-12-06	Independence Day
+FI	2028-12-25	Christmas Day
+FI	2028-12-26	St Stephen's Day
+FI	2029-01-01	New Year's Day
+FI	2029-01-06	Epiphany
+FI	2029-03-30	Good Friday
+FI	2029-04-01	Easter Sunday
+FI	2029-04-02	Easter Monday
+FI	2029-05-01	May Day
+FI	2029-05-10	Ascension Day
+FI	2029-05-20	Whit Sunday
+FI	2029-06-23	Midsummer Day
+FI	2029-11-03	All Saints' Day
+FI	2029-12-06	Independence Day
+FI	2029-12-25	Christmas Day
+FI	2029-12-26	St Stephen's Day
+FI	2030-01-01	New Year's Day
+FI	2030-01-06	Epiphany
+FI	2030-04-19	Good Friday
+FI	2030-04-21	Easter Sunday
+FI	2030-04-22	Easter Monday
+FI	2030-05-01	May Day
+FI	2030-05-30	Ascension Day
+FI	2030-06-09	Whit Sunday
+FI	2030-06-22	Midsummer Day
+FI	2030-11-02	All Saints' Day
+FI	2030-12-06	Independence Day
+FI	2030-12-25	Christmas Day
+FI	2030-12-26	St Stephen's Day
+FR	2026-01-01	New Year's Day
+FR	2026-04-06	Easter Monday
+FR	2026-05-01	Labour Day
+FR	2026-05-08	Victory in Europe Day
+FR	2026-05-14	Ascension Day
+FR	2026-05-25	Whit Monday
+FR	2026-07-14	Bastille Day (National Day)
+FR	2026-08-15	Assumption Day
+FR	2026-11-01	All Saints' Day
+FR	2026-11-11	Armistice Day
+FR	2026-12-25	Christmas Day
+FR	2027-01-01	New Year's Day
+FR	2027-03-29	Easter Monday
+FR	2027-05-01	Labour Day
+FR	2027-05-06	Ascension Day
+FR	2027-05-08	Victory in Europe Day
+FR	2027-05-17	Whit Monday
+FR	2027-07-14	Bastille Day (National Day)
+FR	2027-08-15	Assumption Day
+FR	2027-11-01	All Saints' Day
+FR	2027-11-11	Armistice Day
+FR	2027-12-25	Christmas Day
+FR	2028-01-01	New Year's Day
+FR	2028-04-17	Easter Monday
+FR	2028-05-01	Labour Day
+FR	2028-05-08	Victory in Europe Day
+FR	2028-05-25	Ascension Day
+FR	2028-06-05	Whit Monday
+FR	2028-07-14	Bastille Day (National Day)
+FR	2028-08-15	Assumption Day
+FR	2028-11-01	All Saints' Day
+FR	2028-11-11	Armistice Day
+FR	2028-12-25	Christmas Day
+FR	2029-01-01	New Year's Day
+FR	2029-04-02	Easter Monday
+FR	2029-05-01	Labour Day
+FR	2029-05-08	Victory in Europe Day
+FR	2029-05-10	Ascension Day
+FR	2029-05-21	Whit Monday
+FR	2029-07-14	Bastille Day (National Day)
+FR	2029-08-15	Assumption Day
+FR	2029-11-01	All Saints' Day
+FR	2029-11-11	Armistice Day
+FR	2029-12-25	Christmas Day
+FR	2030-01-01	New Year's Day
+FR	2030-04-22	Easter Monday
+FR	2030-05-01	Labour Day
+FR	2030-05-08	Victory in Europe Day
+FR	2030-05-30	Ascension Day
+FR	2030-06-10	Whit Monday
+FR	2030-07-14	Bastille Day (National Day)
+FR	2030-08-15	Assumption Day
+FR	2030-11-01	All Saints' Day
+FR	2030-11-11	Armistice Day
+FR	2030-12-25	Christmas Day
+GR	2026-01-01	New Year's Day
+GR	2026-01-06	Epiphany
+GR	2026-02-23	Clean Monday
+GR	2026-03-25	Independence Day
+GR	2026-04-10	Good Friday
+GR	2026-04-13	Easter Monday
+GR	2026-05-01	Labour Day
+GR	2026-06-01	Holy Spirit Monday (Whit Monday)
+GR	2026-08-15	Assumption Day
+GR	2026-10-28	Ochi Day
+GR	2026-12-25	Christmas Day
+GR	2026-12-26	Synaxis of the Mother of God (Boxing Day)
+GR	2027-01-01	New Year's Day
+GR	2027-01-06	Epiphany
+GR	2027-03-15	Clean Monday
+GR	2027-03-25	Independence Day
+GR	2027-04-30	Good Friday
+GR	2027-05-01	Labour Day
+GR	2027-05-03	Easter Monday
+GR	2027-06-21	Holy Spirit Monday (Whit Monday)
+GR	2027-08-15	Assumption Day
+GR	2027-10-28	Ochi Day
+GR	2027-12-25	Christmas Day
+GR	2027-12-26	Synaxis of the Mother of God (Boxing Day)
+GR	2028-01-01	New Year's Day
+GR	2028-01-06	Epiphany
+GR	2028-02-28	Clean Monday
+GR	2028-03-25	Independence Day
+GR	2028-04-14	Good Friday
+GR	2028-04-17	Easter Monday
+GR	2028-05-01	Labour Day
+GR	2028-06-05	Holy Spirit Monday (Whit Monday)
+GR	2028-08-15	Assumption Day
+GR	2028-10-28	Ochi Day
+GR	2028-12-25	Christmas Day
+GR	2028-12-26	Synaxis of the Mother of God (Boxing Day)
+GR	2029-01-01	New Year's Day
+GR	2029-01-06	Epiphany
+GR	2029-02-19	Clean Monday
+GR	2029-03-25	Independence Day
+GR	2029-04-06	Good Friday
+GR	2029-04-09	Easter Monday
+GR	2029-05-01	Labour Day
+GR	2029-05-28	Holy Spirit Monday (Whit Monday)
+GR	2029-08-15	Assumption Day
+GR	2029-10-28	Ochi Day
+GR	2029-12-25	Christmas Day
+GR	2029-12-26	Synaxis of the Mother of God (Boxing Day)
+GR	2030-01-01	New Year's Day
+GR	2030-01-06	Epiphany
+GR	2030-03-11	Clean Monday
+GR	2030-03-25	Independence Day
+GR	2030-04-26	Good Friday
+GR	2030-04-29	Easter Monday
+GR	2030-05-01	Labour Day
+GR	2030-06-17	Holy Spirit Monday (Whit Monday)
+GR	2030-08-15	Assumption Day
+GR	2030-10-28	Ochi Day
+GR	2030-12-25	Christmas Day
+GR	2030-12-26	Synaxis of the Mother of God (Boxing Day)
+HR	2026-01-01	New Year's Day
+HR	2026-01-06	Epiphany
+HR	2026-04-05	Easter Sunday
+HR	2026-04-06	Easter Monday
+HR	2026-05-01	Labour Day
+HR	2026-05-30	Statehood Day
+HR	2026-06-04	Corpus Christi
+HR	2026-06-22	Anti-Fascist Struggle Day
+HR	2026-08-05	Victory and Homeland Thanksgiving Day
+HR	2026-08-15	Assumption Day
+HR	2026-11-01	All Saints' Day
+HR	2026-11-18	Remembrance Day for Homeland War Victims and Vukovar and Skabrnja
+HR	2026-12-25	Christmas Day
+HR	2026-12-26	St Stephen's Day
+HR	2027-01-01	New Year's Day
+HR	2027-01-06	Epiphany
+HR	2027-03-28	Easter Sunday
+HR	2027-03-29	Easter Monday
+HR	2027-05-01	Labour Day
+HR	2027-05-27	Corpus Christi
+HR	2027-05-30	Statehood Day
+HR	2027-06-22	Anti-Fascist Struggle Day
+HR	2027-08-05	Victory and Homeland Thanksgiving Day
+HR	2027-08-15	Assumption Day
+HR	2027-11-01	All Saints' Day
+HR	2027-11-18	Remembrance Day for Homeland War Victims and Vukovar and Skabrnja
+HR	2027-12-25	Christmas Day
+HR	2027-12-26	St Stephen's Day
+HR	2028-01-01	New Year's Day
+HR	2028-01-06	Epiphany
+HR	2028-04-16	Easter Sunday
+HR	2028-04-17	Easter Monday
+HR	2028-05-01	Labour Day
+HR	2028-05-30	Statehood Day
+HR	2028-06-15	Corpus Christi
+HR	2028-06-22	Anti-Fascist Struggle Day
+HR	2028-08-05	Victory and Homeland Thanksgiving Day
+HR	2028-08-15	Assumption Day
+HR	2028-11-01	All Saints' Day
+HR	2028-11-18	Remembrance Day for Homeland War Victims and Vukovar and Skabrnja
+HR	2028-12-25	Christmas Day
+HR	2028-12-26	St Stephen's Day
+HR	2029-01-01	New Year's Day
+HR	2029-01-06	Epiphany
+HR	2029-04-01	Easter Sunday
+HR	2029-04-02	Easter Monday
+HR	2029-05-01	Labour Day
+HR	2029-05-30	Statehood Day
+HR	2029-05-31	Corpus Christi
+HR	2029-06-22	Anti-Fascist Struggle Day
+HR	2029-08-05	Victory and Homeland Thanksgiving Day
+HR	2029-08-15	Assumption Day
+HR	2029-11-01	All Saints' Day
+HR	2029-11-18	Remembrance Day for Homeland War Victims and Vukovar and Skabrnja
+HR	2029-12-25	Christmas Day
+HR	2029-12-26	St Stephen's Day
+HR	2030-01-01	New Year's Day
+HR	2030-01-06	Epiphany
+HR	2030-04-21	Easter Sunday
+HR	2030-04-22	Easter Monday
+HR	2030-05-01	Labour Day
+HR	2030-05-30	Statehood Day
+HR	2030-06-20	Corpus Christi
+HR	2030-06-22	Anti-Fascist Struggle Day
+HR	2030-08-05	Victory and Homeland Thanksgiving Day
+HR	2030-08-15	Assumption Day
+HR	2030-11-01	All Saints' Day
+HR	2030-11-18	Remembrance Day for Homeland War Victims and Vukovar and Skabrnja
+HR	2030-12-25	Christmas Day
+HR	2030-12-26	St Stephen's Day
+HU	2026-01-01	New Year's Day
+HU	2026-03-15	1848 Revolution National Day
+HU	2026-04-03	Good Friday
+HU	2026-04-06	Easter Monday
+HU	2026-05-01	Labour Day
+HU	2026-05-25	Whit Monday
+HU	2026-08-20	State Foundation Day
+HU	2026-10-23	1956 Revolution National Day
+HU	2026-11-01	All Saints' Day
+HU	2026-12-24	Christmas Eve
+HU	2026-12-25	Christmas Day
+HU	2026-12-26	Second Day of Christmas
+HU	2027-01-01	New Year's Day
+HU	2027-03-15	1848 Revolution National Day
+HU	2027-03-26	Good Friday
+HU	2027-03-29	Easter Monday
+HU	2027-05-01	Labour Day
+HU	2027-05-17	Whit Monday
+HU	2027-08-20	State Foundation Day
+HU	2027-10-23	1956 Revolution National Day
+HU	2027-11-01	All Saints' Day
+HU	2027-12-24	Christmas Eve
+HU	2027-12-25	Christmas Day
+HU	2027-12-26	Second Day of Christmas
+HU	2028-01-01	New Year's Day
+HU	2028-03-15	1848 Revolution National Day
+HU	2028-04-14	Good Friday
+HU	2028-04-17	Easter Monday
+HU	2028-05-01	Labour Day
+HU	2028-06-05	Whit Monday
+HU	2028-08-20	State Foundation Day
+HU	2028-10-23	1956 Revolution National Day
+HU	2028-11-01	All Saints' Day
+HU	2028-12-24	Christmas Eve
+HU	2028-12-25	Christmas Day
+HU	2028-12-26	Second Day of Christmas
+HU	2029-01-01	New Year's Day
+HU	2029-03-15	1848 Revolution National Day
+HU	2029-03-30	Good Friday
+HU	2029-04-02	Easter Monday
+HU	2029-05-01	Labour Day
+HU	2029-05-21	Whit Monday
+HU	2029-08-20	State Foundation Day
+HU	2029-10-23	1956 Revolution National Day
+HU	2029-11-01	All Saints' Day
+HU	2029-12-24	Christmas Eve
+HU	2029-12-25	Christmas Day
+HU	2029-12-26	Second Day of Christmas
+HU	2030-01-01	New Year's Day
+HU	2030-03-15	1848 Revolution National Day
+HU	2030-04-19	Good Friday
+HU	2030-04-22	Easter Monday
+HU	2030-05-01	Labour Day
+HU	2030-06-10	Whit Monday
+HU	2030-08-20	State Foundation Day
+HU	2030-10-23	1956 Revolution National Day
+HU	2030-11-01	All Saints' Day
+HU	2030-12-24	Christmas Eve
+HU	2030-12-25	Christmas Day
+HU	2030-12-26	Second Day of Christmas
+IE	2026-01-01	New Year's Day
+IE	2026-02-02	St Brigid's Day
+IE	2026-03-17	St Patrick's Day
+IE	2026-04-06	Easter Monday
+IE	2026-05-04	May Public Holiday
+IE	2026-06-01	June Public Holiday
+IE	2026-08-03	August Public Holiday
+IE	2026-10-26	October Public Holiday
+IE	2026-12-25	Christmas Day
+IE	2026-12-26	St Stephen's Day
+IE	2027-01-01	New Year's Day
+IE	2027-02-01	St Brigid's Day
+IE	2027-03-17	St Patrick's Day
+IE	2027-03-29	Easter Monday
+IE	2027-05-03	May Public Holiday
+IE	2027-06-07	June Public Holiday
+IE	2027-08-02	August Public Holiday
+IE	2027-10-25	October Public Holiday
+IE	2027-12-25	Christmas Day
+IE	2027-12-26	St Stephen's Day
+IE	2028-01-01	New Year's Day
+IE	2028-02-07	St Brigid's Day
+IE	2028-03-17	St Patrick's Day
+IE	2028-04-17	Easter Monday
+IE	2028-05-01	May Public Holiday
+IE	2028-06-05	June Public Holiday
+IE	2028-08-07	August Public Holiday
+IE	2028-10-30	October Public Holiday
+IE	2028-12-25	Christmas Day
+IE	2028-12-26	St Stephen's Day
+IE	2029-01-01	New Year's Day
+IE	2029-02-05	St Brigid's Day
+IE	2029-03-17	St Patrick's Day
+IE	2029-04-02	Easter Monday
+IE	2029-05-07	May Public Holiday
+IE	2029-06-04	June Public Holiday
+IE	2029-08-06	August Public Holiday
+IE	2029-10-29	October Public Holiday
+IE	2029-12-25	Christmas Day
+IE	2029-12-26	St Stephen's Day
+IE	2030-01-01	New Year's Day
+IE	2030-02-01	St Brigid's Day
+IE	2030-03-17	St Patrick's Day
+IE	2030-04-22	Easter Monday
+IE	2030-05-06	May Public Holiday
+IE	2030-06-03	June Public Holiday
+IE	2030-08-05	August Public Holiday
+IE	2030-10-28	October Public Holiday
+IE	2030-12-25	Christmas Day
+IE	2030-12-26	St Stephen's Day
+IT	2026-01-01	New Year's Day
+IT	2026-01-06	Epiphany
+IT	2026-04-06	Easter Monday
+IT	2026-04-25	Liberation Day
+IT	2026-05-01	Labour Day
+IT	2026-06-02	Republic Day
+IT	2026-08-15	Assumption Day
+IT	2026-10-04	St Francis of Assisi National Day
+IT	2026-11-01	All Saints' Day
+IT	2026-12-08	Immaculate Conception
+IT	2026-12-25	Christmas Day
+IT	2026-12-26	St Stephen's Day
+IT	2027-01-01	New Year's Day
+IT	2027-01-06	Epiphany
+IT	2027-03-29	Easter Monday
+IT	2027-04-25	Liberation Day
+IT	2027-05-01	Labour Day
+IT	2027-06-02	Republic Day
+IT	2027-08-15	Assumption Day
+IT	2027-10-04	St Francis of Assisi National Day
+IT	2027-11-01	All Saints' Day
+IT	2027-12-08	Immaculate Conception
+IT	2027-12-25	Christmas Day
+IT	2027-12-26	St Stephen's Day
+IT	2028-01-01	New Year's Day
+IT	2028-01-06	Epiphany
+IT	2028-04-17	Easter Monday
+IT	2028-04-25	Liberation Day
+IT	2028-05-01	Labour Day
+IT	2028-06-02	Republic Day
+IT	2028-08-15	Assumption Day
+IT	2028-10-04	St Francis of Assisi National Day
+IT	2028-11-01	All Saints' Day
+IT	2028-12-08	Immaculate Conception
+IT	2028-12-25	Christmas Day
+IT	2028-12-26	St Stephen's Day
+IT	2029-01-01	New Year's Day
+IT	2029-01-06	Epiphany
+IT	2029-04-02	Easter Monday
+IT	2029-04-25	Liberation Day
+IT	2029-05-01	Labour Day
+IT	2029-06-02	Republic Day
+IT	2029-08-15	Assumption Day
+IT	2029-10-04	St Francis of Assisi National Day
+IT	2029-11-01	All Saints' Day
+IT	2029-12-08	Immaculate Conception
+IT	2029-12-25	Christmas Day
+IT	2029-12-26	St Stephen's Day
+IT	2030-01-01	New Year's Day
+IT	2030-01-06	Epiphany
+IT	2030-04-22	Easter Monday
+IT	2030-04-25	Liberation Day
+IT	2030-05-01	Labour Day
+IT	2030-06-02	Republic Day
+IT	2030-08-15	Assumption Day
+IT	2030-10-04	St Francis of Assisi National Day
+IT	2030-11-01	All Saints' Day
+IT	2030-12-08	Immaculate Conception
+IT	2030-12-25	Christmas Day
+IT	2030-12-26	St Stephen's Day
+LT	2026-01-01	New Year's Day
+LT	2026-02-16	Day of Restoration of the State
+LT	2026-03-11	Day of Restoration of Independence
+LT	2026-04-05	Easter Sunday
+LT	2026-04-06	Easter Monday
+LT	2026-05-01	Labour Day
+LT	2026-05-03	Mother's Day
+LT	2026-06-07	Father's Day
+LT	2026-06-24	St John's Day (Midsummer)
+LT	2026-07-06	Statehood Day
+LT	2026-08-15	Assumption Day
+LT	2026-11-01	All Saints' Day
+LT	2026-11-02	All Souls' Day
+LT	2026-12-24	Christmas Eve
+LT	2026-12-25	Christmas Day
+LT	2026-12-26	Second Day of Christmas
+LT	2027-01-01	New Year's Day
+LT	2027-02-16	Day of Restoration of the State
+LT	2027-03-11	Day of Restoration of Independence
+LT	2027-03-28	Easter Sunday
+LT	2027-03-29	Easter Monday
+LT	2027-05-01	Labour Day
+LT	2027-05-02	Mother's Day
+LT	2027-06-06	Father's Day
+LT	2027-06-24	St John's Day (Midsummer)
+LT	2027-07-06	Statehood Day
+LT	2027-08-15	Assumption Day
+LT	2027-11-01	All Saints' Day
+LT	2027-11-02	All Souls' Day
+LT	2027-12-24	Christmas Eve
+LT	2027-12-25	Christmas Day
+LT	2027-12-26	Second Day of Christmas
+LT	2028-01-01	New Year's Day
+LT	2028-02-16	Day of Restoration of the State
+LT	2028-03-11	Day of Restoration of Independence
+LT	2028-04-16	Easter Sunday
+LT	2028-04-17	Easter Monday
+LT	2028-05-01	Labour Day
+LT	2028-05-07	Mother's Day
+LT	2028-06-04	Father's Day
+LT	2028-06-24	St John's Day (Midsummer)
+LT	2028-07-06	Statehood Day
+LT	2028-08-15	Assumption Day
+LT	2028-11-01	All Saints' Day
+LT	2028-11-02	All Souls' Day
+LT	2028-12-24	Christmas Eve
+LT	2028-12-25	Christmas Day
+LT	2028-12-26	Second Day of Christmas
+LT	2029-01-01	New Year's Day
+LT	2029-02-16	Day of Restoration of the State
+LT	2029-03-11	Day of Restoration of Independence
+LT	2029-04-01	Easter Sunday
+LT	2029-04-02	Easter Monday
+LT	2029-05-01	Labour Day
+LT	2029-05-06	Mother's Day
+LT	2029-06-03	Father's Day
+LT	2029-06-24	St John's Day (Midsummer)
+LT	2029-07-06	Statehood Day
+LT	2029-08-15	Assumption Day
+LT	2029-11-01	All Saints' Day
+LT	2029-11-02	All Souls' Day
+LT	2029-12-24	Christmas Eve
+LT	2029-12-25	Christmas Day
+LT	2029-12-26	Second Day of Christmas
+LT	2030-01-01	New Year's Day
+LT	2030-02-16	Day of Restoration of the State
+LT	2030-03-11	Day of Restoration of Independence
+LT	2030-04-21	Easter Sunday
+LT	2030-04-22	Easter Monday
+LT	2030-05-01	Labour Day
+LT	2030-05-05	Mother's Day
+LT	2030-06-02	Father's Day
+LT	2030-06-24	St John's Day (Midsummer)
+LT	2030-07-06	Statehood Day
+LT	2030-08-15	Assumption Day
+LT	2030-11-01	All Saints' Day
+LT	2030-11-02	All Souls' Day
+LT	2030-12-24	Christmas Eve
+LT	2030-12-25	Christmas Day
+LT	2030-12-26	Second Day of Christmas
+LU	2026-01-01	New Year's Day
+LU	2026-04-06	Easter Monday
+LU	2026-05-01	Labour Day
+LU	2026-05-09	Europe Day
+LU	2026-05-14	Ascension Day
+LU	2026-05-25	Whit Monday
+LU	2026-06-23	National Day
+LU	2026-08-15	Assumption Day
+LU	2026-11-01	All Saints' Day
+LU	2026-12-25	Christmas Day
+LU	2026-12-26	St Stephen's Day
+LU	2027-01-01	New Year's Day
+LU	2027-03-29	Easter Monday
+LU	2027-05-01	Labour Day
+LU	2027-05-06	Ascension Day
+LU	2027-05-09	Europe Day
+LU	2027-05-17	Whit Monday
+LU	2027-06-23	National Day
+LU	2027-08-15	Assumption Day
+LU	2027-11-01	All Saints' Day
+LU	2027-12-25	Christmas Day
+LU	2027-12-26	St Stephen's Day
+LU	2028-01-01	New Year's Day
+LU	2028-04-17	Easter Monday
+LU	2028-05-01	Labour Day
+LU	2028-05-09	Europe Day
+LU	2028-05-25	Ascension Day
+LU	2028-06-05	Whit Monday
+LU	2028-06-23	National Day
+LU	2028-08-15	Assumption Day
+LU	2028-11-01	All Saints' Day
+LU	2028-12-25	Christmas Day
+LU	2028-12-26	St Stephen's Day
+LU	2029-01-01	New Year's Day
+LU	2029-04-02	Easter Monday
+LU	2029-05-01	Labour Day
+LU	2029-05-09	Europe Day
+LU	2029-05-10	Ascension Day
+LU	2029-05-21	Whit Monday
+LU	2029-06-23	National Day
+LU	2029-08-15	Assumption Day
+LU	2029-11-01	All Saints' Day
+LU	2029-12-25	Christmas Day
+LU	2029-12-26	St Stephen's Day
+LU	2030-01-01	New Year's Day
+LU	2030-04-22	Easter Monday
+LU	2030-05-01	Labour Day
+LU	2030-05-09	Europe Day
+LU	2030-05-30	Ascension Day
+LU	2030-06-10	Whit Monday
+LU	2030-06-23	National Day
+LU	2030-08-15	Assumption Day
+LU	2030-11-01	All Saints' Day
+LU	2030-12-25	Christmas Day
+LU	2030-12-26	St Stephen's Day
+LV	2026-01-01	New Year's Day
+LV	2026-04-03	Good Friday
+LV	2026-04-05	Easter Sunday
+LV	2026-04-06	Easter Monday
+LV	2026-05-01	Labour Day / Convocation of the Constituent Assembly
+LV	2026-05-04	Restoration of Independence Day
+LV	2026-05-10	Mother's Day
+LV	2026-05-24	Whit Sunday
+LV	2026-06-23	Ligo Day
+LV	2026-06-24	Midsummer Day (Jani)
+LV	2026-11-18	Proclamation Day of the Republic
+LV	2026-12-24	Christmas Eve
+LV	2026-12-25	Christmas Day
+LV	2026-12-26	Second Day of Christmas
+LV	2026-12-31	New Year's Eve
+LV	2027-01-01	New Year's Day
+LV	2027-03-26	Good Friday
+LV	2027-03-28	Easter Sunday
+LV	2027-03-29	Easter Monday
+LV	2027-05-01	Labour Day / Convocation of the Constituent Assembly
+LV	2027-05-04	Restoration of Independence Day
+LV	2027-05-09	Mother's Day
+LV	2027-05-16	Whit Sunday
+LV	2027-06-23	Ligo Day
+LV	2027-06-24	Midsummer Day (Jani)
+LV	2027-11-18	Proclamation Day of the Republic
+LV	2027-12-24	Christmas Eve
+LV	2027-12-25	Christmas Day
+LV	2027-12-26	Second Day of Christmas
+LV	2027-12-31	New Year's Eve
+LV	2028-01-01	New Year's Day
+LV	2028-04-14	Good Friday
+LV	2028-04-16	Easter Sunday
+LV	2028-04-17	Easter Monday
+LV	2028-05-01	Labour Day / Convocation of the Constituent Assembly
+LV	2028-05-04	Restoration of Independence Day
+LV	2028-05-14	Mother's Day
+LV	2028-06-04	Whit Sunday
+LV	2028-06-23	Ligo Day
+LV	2028-06-24	Midsummer Day (Jani)
+LV	2028-07-09	General Song and Dance Festival closing day
+LV	2028-07-10	General Song and Dance Festival closing day (substitute day off)
+LV	2028-11-18	Proclamation Day of the Republic
+LV	2028-11-20	Proclamation Day of the Republic (substitute day off)
+LV	2028-12-24	Christmas Eve
+LV	2028-12-25	Christmas Day
+LV	2028-12-26	Second Day of Christmas
+LV	2028-12-31	New Year's Eve
+LV	2029-01-01	New Year's Day
+LV	2029-03-30	Good Friday
+LV	2029-04-01	Easter Sunday
+LV	2029-04-02	Easter Monday
+LV	2029-05-01	Labour Day / Convocation of the Constituent Assembly
+LV	2029-05-04	Restoration of Independence Day
+LV	2029-05-13	Mother's Day
+LV	2029-05-20	Whit Sunday
+LV	2029-06-23	Ligo Day
+LV	2029-06-24	Midsummer Day (Jani)
+LV	2029-11-18	Proclamation Day of the Republic
+LV	2029-11-19	Proclamation Day of the Republic (substitute day off)
+LV	2029-12-24	Christmas Eve
+LV	2029-12-25	Christmas Day
+LV	2029-12-26	Second Day of Christmas
+LV	2029-12-31	New Year's Eve
+LV	2030-01-01	New Year's Day
+LV	2030-04-19	Good Friday
+LV	2030-04-21	Easter Sunday
+LV	2030-04-22	Easter Monday
+LV	2030-05-01	Labour Day / Convocation of the Constituent Assembly
+LV	2030-05-04	Restoration of Independence Day
+LV	2030-05-06	Restoration of Independence Day (substitute day off)
+LV	2030-05-12	Mother's Day
+LV	2030-06-09	Whit Sunday
+LV	2030-06-23	Ligo Day
+LV	2030-06-24	Midsummer Day (Jani)
+LV	2030-11-18	Proclamation Day of the Republic
+LV	2030-12-24	Christmas Eve
+LV	2030-12-25	Christmas Day
+LV	2030-12-26	Second Day of Christmas
+LV	2030-12-31	New Year's Eve
+MT	2026-01-01	New Year's Day
+MT	2026-02-10	Feast of St Paul's Shipwreck
+MT	2026-03-19	Feast of St Joseph
+MT	2026-03-31	Freedom Day
+MT	2026-04-03	Good Friday
+MT	2026-05-01	Workers' Day
+MT	2026-06-07	Sette Giugno
+MT	2026-06-29	Feast of St Peter and St Paul
+MT	2026-08-15	Assumption Day
+MT	2026-09-08	Victory Day
+MT	2026-09-21	Independence Day
+MT	2026-12-08	Immaculate Conception
+MT	2026-12-13	Republic Day
+MT	2026-12-25	Christmas Day
+MT	2027-01-01	New Year's Day
+MT	2027-02-10	Feast of St Paul's Shipwreck
+MT	2027-03-19	Feast of St Joseph
+MT	2027-03-26	Good Friday
+MT	2027-03-31	Freedom Day
+MT	2027-05-01	Workers' Day
+MT	2027-06-07	Sette Giugno
+MT	2027-06-29	Feast of St Peter and St Paul
+MT	2027-08-15	Assumption Day
+MT	2027-09-08	Victory Day
+MT	2027-09-21	Independence Day
+MT	2027-12-08	Immaculate Conception
+MT	2027-12-13	Republic Day
+MT	2027-12-25	Christmas Day
+MT	2028-01-01	New Year's Day
+MT	2028-02-10	Feast of St Paul's Shipwreck
+MT	2028-03-19	Feast of St Joseph
+MT	2028-03-31	Freedom Day
+MT	2028-04-14	Good Friday
+MT	2028-05-01	Workers' Day
+MT	2028-06-07	Sette Giugno
+MT	2028-06-29	Feast of St Peter and St Paul
+MT	2028-08-15	Assumption Day
+MT	2028-09-08	Victory Day
+MT	2028-09-21	Independence Day
+MT	2028-12-08	Immaculate Conception
+MT	2028-12-13	Republic Day
+MT	2028-12-25	Christmas Day
+MT	2029-01-01	New Year's Day
+MT	2029-02-10	Feast of St Paul's Shipwreck
+MT	2029-03-19	Feast of St Joseph
+MT	2029-03-30	Good Friday
+MT	2029-03-31	Freedom Day
+MT	2029-05-01	Workers' Day
+MT	2029-06-07	Sette Giugno
+MT	2029-06-29	Feast of St Peter and St Paul
+MT	2029-08-15	Assumption Day
+MT	2029-09-08	Victory Day
+MT	2029-09-21	Independence Day
+MT	2029-12-08	Immaculate Conception
+MT	2029-12-13	Republic Day
+MT	2029-12-25	Christmas Day
+MT	2030-01-01	New Year's Day
+MT	2030-02-10	Feast of St Paul's Shipwreck
+MT	2030-03-19	Feast of St Joseph
+MT	2030-03-31	Freedom Day
+MT	2030-04-19	Good Friday
+MT	2030-05-01	Workers' Day
+MT	2030-06-07	Sette Giugno
+MT	2030-06-29	Feast of St Peter and St Paul
+MT	2030-08-15	Assumption Day
+MT	2030-09-08	Victory Day
+MT	2030-09-21	Independence Day
+MT	2030-12-08	Immaculate Conception
+MT	2030-12-13	Republic Day
+MT	2030-12-25	Christmas Day
+NL	2026-01-01	New Year's Day
+NL	2026-04-03	Good Friday
+NL	2026-04-05	Easter Sunday
+NL	2026-04-06	Easter Monday
+NL	2026-04-27	King's Day
+NL	2026-05-05	Liberation Day
+NL	2026-05-14	Ascension Day
+NL	2026-05-24	Whit Sunday
+NL	2026-05-25	Whit Monday
+NL	2026-12-25	Christmas Day
+NL	2026-12-26	Second Day of Christmas
+NL	2027-01-01	New Year's Day
+NL	2027-03-26	Good Friday
+NL	2027-03-28	Easter Sunday
+NL	2027-03-29	Easter Monday
+NL	2027-04-27	King's Day
+NL	2027-05-05	Liberation Day
+NL	2027-05-06	Ascension Day
+NL	2027-05-16	Whit Sunday
+NL	2027-05-17	Whit Monday
+NL	2027-12-25	Christmas Day
+NL	2027-12-26	Second Day of Christmas
+NL	2028-01-01	New Year's Day
+NL	2028-04-14	Good Friday
+NL	2028-04-16	Easter Sunday
+NL	2028-04-17	Easter Monday
+NL	2028-04-27	King's Day
+NL	2028-05-05	Liberation Day
+NL	2028-05-25	Ascension Day
+NL	2028-06-04	Whit Sunday
+NL	2028-06-05	Whit Monday
+NL	2028-12-25	Christmas Day
+NL	2028-12-26	Second Day of Christmas
+NL	2029-01-01	New Year's Day
+NL	2029-03-30	Good Friday
+NL	2029-04-01	Easter Sunday
+NL	2029-04-02	Easter Monday
+NL	2029-04-27	King's Day
+NL	2029-05-05	Liberation Day
+NL	2029-05-10	Ascension Day
+NL	2029-05-20	Whit Sunday
+NL	2029-05-21	Whit Monday
+NL	2029-12-25	Christmas Day
+NL	2029-12-26	Second Day of Christmas
+NL	2030-01-01	New Year's Day
+NL	2030-04-19	Good Friday
+NL	2030-04-21	Easter Sunday
+NL	2030-04-22	Easter Monday
+NL	2030-04-27	King's Day
+NL	2030-05-05	Liberation Day
+NL	2030-05-30	Ascension Day
+NL	2030-06-09	Whit Sunday
+NL	2030-06-10	Whit Monday
+NL	2030-12-25	Christmas Day
+NL	2030-12-26	Second Day of Christmas
+PL	2026-01-01	New Year's Day
+PL	2026-01-06	Epiphany
+PL	2026-04-05	Easter Sunday
+PL	2026-04-06	Easter Monday
+PL	2026-05-01	State Holiday (Labour Day)
+PL	2026-05-03	Constitution Day
+PL	2026-05-24	Whit Sunday
+PL	2026-06-04	Corpus Christi
+PL	2026-08-15	Assumption Day
+PL	2026-11-01	All Saints' Day
+PL	2026-11-11	Independence Day
+PL	2026-12-24	Christmas Eve
+PL	2026-12-25	Christmas Day
+PL	2026-12-26	Second Day of Christmas
+PL	2027-01-01	New Year's Day
+PL	2027-01-06	Epiphany
+PL	2027-03-28	Easter Sunday
+PL	2027-03-29	Easter Monday
+PL	2027-05-01	State Holiday (Labour Day)
+PL	2027-05-03	Constitution Day
+PL	2027-05-16	Whit Sunday
+PL	2027-05-27	Corpus Christi
+PL	2027-08-15	Assumption Day
+PL	2027-11-01	All Saints' Day
+PL	2027-11-11	Independence Day
+PL	2027-12-24	Christmas Eve
+PL	2027-12-25	Christmas Day
+PL	2027-12-26	Second Day of Christmas
+PL	2028-01-01	New Year's Day
+PL	2028-01-06	Epiphany
+PL	2028-04-16	Easter Sunday
+PL	2028-04-17	Easter Monday
+PL	2028-05-01	State Holiday (Labour Day)
+PL	2028-05-03	Constitution Day
+PL	2028-06-04	Whit Sunday
+PL	2028-06-15	Corpus Christi
+PL	2028-08-15	Assumption Day
+PL	2028-11-01	All Saints' Day
+PL	2028-11-11	Independence Day
+PL	2028-12-24	Christmas Eve
+PL	2028-12-25	Christmas Day
+PL	2028-12-26	Second Day of Christmas
+PL	2029-01-01	New Year's Day
+PL	2029-01-06	Epiphany
+PL	2029-04-01	Easter Sunday
+PL	2029-04-02	Easter Monday
+PL	2029-05-01	State Holiday (Labour Day)
+PL	2029-05-03	Constitution Day
+PL	2029-05-20	Whit Sunday
+PL	2029-05-31	Corpus Christi
+PL	2029-08-15	Assumption Day
+PL	2029-11-01	All Saints' Day
+PL	2029-11-11	Independence Day
+PL	2029-12-24	Christmas Eve
+PL	2029-12-25	Christmas Day
+PL	2029-12-26	Second Day of Christmas
+PL	2030-01-01	New Year's Day
+PL	2030-01-06	Epiphany
+PL	2030-04-21	Easter Sunday
+PL	2030-04-22	Easter Monday
+PL	2030-05-01	State Holiday (Labour Day)
+PL	2030-05-03	Constitution Day
+PL	2030-06-09	Whit Sunday
+PL	2030-06-20	Corpus Christi
+PL	2030-08-15	Assumption Day
+PL	2030-11-01	All Saints' Day
+PL	2030-11-11	Independence Day
+PL	2030-12-24	Christmas Eve
+PL	2030-12-25	Christmas Day
+PL	2030-12-26	Second Day of Christmas
+PT	2026-01-01	New Year's Day
+PT	2026-04-03	Good Friday
+PT	2026-04-05	Easter Sunday
+PT	2026-04-25	Freedom Day
+PT	2026-05-01	Labour Day
+PT	2026-06-04	Corpus Christi
+PT	2026-06-10	Portugal Day
+PT	2026-08-15	Assumption Day
+PT	2026-10-05	Republic Day
+PT	2026-11-01	All Saints' Day
+PT	2026-12-01	Restoration of Independence
+PT	2026-12-08	Immaculate Conception
+PT	2026-12-25	Christmas Day
+PT	2027-01-01	New Year's Day
+PT	2027-03-26	Good Friday
+PT	2027-03-28	Easter Sunday
+PT	2027-04-25	Freedom Day
+PT	2027-05-01	Labour Day
+PT	2027-05-27	Corpus Christi
+PT	2027-06-10	Portugal Day
+PT	2027-08-15	Assumption Day
+PT	2027-10-05	Republic Day
+PT	2027-11-01	All Saints' Day
+PT	2027-12-01	Restoration of Independence
+PT	2027-12-08	Immaculate Conception
+PT	2027-12-25	Christmas Day
+PT	2028-01-01	New Year's Day
+PT	2028-04-14	Good Friday
+PT	2028-04-16	Easter Sunday
+PT	2028-04-25	Freedom Day
+PT	2028-05-01	Labour Day
+PT	2028-06-10	Portugal Day
+PT	2028-06-15	Corpus Christi
+PT	2028-08-15	Assumption Day
+PT	2028-10-05	Republic Day
+PT	2028-11-01	All Saints' Day
+PT	2028-12-01	Restoration of Independence
+PT	2028-12-08	Immaculate Conception
+PT	2028-12-25	Christmas Day
+PT	2029-01-01	New Year's Day
+PT	2029-03-30	Good Friday
+PT	2029-04-01	Easter Sunday
+PT	2029-04-25	Freedom Day
+PT	2029-05-01	Labour Day
+PT	2029-05-31	Corpus Christi
+PT	2029-06-10	Portugal Day
+PT	2029-08-15	Assumption Day
+PT	2029-10-05	Republic Day
+PT	2029-11-01	All Saints' Day
+PT	2029-12-01	Restoration of Independence
+PT	2029-12-08	Immaculate Conception
+PT	2029-12-25	Christmas Day
+PT	2030-01-01	New Year's Day
+PT	2030-04-19	Good Friday
+PT	2030-04-21	Easter Sunday
+PT	2030-04-25	Freedom Day
+PT	2030-05-01	Labour Day
+PT	2030-06-10	Portugal Day
+PT	2030-06-20	Corpus Christi
+PT	2030-08-15	Assumption Day
+PT	2030-10-05	Republic Day
+PT	2030-11-01	All Saints' Day
+PT	2030-12-01	Restoration of Independence
+PT	2030-12-08	Immaculate Conception
+PT	2030-12-25	Christmas Day
+RO	2026-01-01	New Year's Day
+RO	2026-01-02	Day after New Year's Day
+RO	2026-01-06	Epiphany (Boboteaza)
+RO	2026-01-07	Synaxis of St John the Baptist
+RO	2026-01-24	Union of the Romanian Principalities Day
+RO	2026-04-10	Good Friday
+RO	2026-04-12	Easter Sunday
+RO	2026-04-13	Easter Monday
+RO	2026-05-01	Labour Day
+RO	2026-05-31	Whit Sunday
+RO	2026-06-01	Children's Day / Whit Monday
+RO	2026-08-15	Assumption Day
+RO	2026-11-30	St Andrew's Day
+RO	2026-12-01	National Day
+RO	2026-12-25	Christmas Day
+RO	2026-12-26	Second Day of Christmas
+RO	2027-01-01	New Year's Day
+RO	2027-01-02	Day after New Year's Day
+RO	2027-01-06	Epiphany (Boboteaza)
+RO	2027-01-07	Synaxis of St John the Baptist
+RO	2027-01-24	Union of the Romanian Principalities Day
+RO	2027-04-30	Good Friday
+RO	2027-05-01	Labour Day
+RO	2027-05-02	Easter Sunday
+RO	2027-05-03	Easter Monday
+RO	2027-06-01	Children's Day
+RO	2027-06-20	Whit Sunday
+RO	2027-06-21	Whit Monday
+RO	2027-08-15	Assumption Day
+RO	2027-11-30	St Andrew's Day
+RO	2027-12-01	National Day
+RO	2027-12-25	Christmas Day
+RO	2027-12-26	Second Day of Christmas
+RO	2028-01-01	New Year's Day
+RO	2028-01-02	Day after New Year's Day
+RO	2028-01-06	Epiphany (Boboteaza)
+RO	2028-01-07	Synaxis of St John the Baptist
+RO	2028-01-24	Union of the Romanian Principalities Day
+RO	2028-04-14	Good Friday
+RO	2028-04-16	Easter Sunday
+RO	2028-04-17	Easter Monday
+RO	2028-05-01	Labour Day
+RO	2028-06-01	Children's Day
+RO	2028-06-04	Whit Sunday
+RO	2028-06-05	Whit Monday
+RO	2028-08-15	Assumption Day
+RO	2028-11-30	St Andrew's Day
+RO	2028-12-01	National Day
+RO	2028-12-25	Christmas Day
+RO	2028-12-26	Second Day of Christmas
+RO	2029-01-01	New Year's Day
+RO	2029-01-02	Day after New Year's Day
+RO	2029-01-06	Epiphany (Boboteaza)
+RO	2029-01-07	Synaxis of St John the Baptist
+RO	2029-01-24	Union of the Romanian Principalities Day
+RO	2029-04-06	Good Friday
+RO	2029-04-08	Easter Sunday
+RO	2029-04-09	Easter Monday
+RO	2029-05-01	Labour Day
+RO	2029-05-27	Whit Sunday
+RO	2029-05-28	Whit Monday
+RO	2029-06-01	Children's Day
+RO	2029-08-15	Assumption Day
+RO	2029-11-30	St Andrew's Day
+RO	2029-12-01	National Day
+RO	2029-12-25	Christmas Day
+RO	2029-12-26	Second Day of Christmas
+RO	2030-01-01	New Year's Day
+RO	2030-01-02	Day after New Year's Day
+RO	2030-01-06	Epiphany (Boboteaza)
+RO	2030-01-07	Synaxis of St John the Baptist
+RO	2030-01-24	Union of the Romanian Principalities Day
+RO	2030-04-26	Good Friday
+RO	2030-04-28	Easter Sunday
+RO	2030-04-29	Easter Monday
+RO	2030-05-01	Labour Day
+RO	2030-06-01	Children's Day
+RO	2030-06-16	Whit Sunday
+RO	2030-06-17	Whit Monday
+RO	2030-08-15	Assumption Day
+RO	2030-11-30	St Andrew's Day
+RO	2030-12-01	National Day
+RO	2030-12-25	Christmas Day
+RO	2030-12-26	Second Day of Christmas
+SE	2026-01-01	New Year's Day
+SE	2026-01-06	Epiphany
+SE	2026-04-03	Good Friday
+SE	2026-04-05	Easter Sunday
+SE	2026-04-06	Easter Monday
+SE	2026-05-01	May Day
+SE	2026-05-14	Ascension Day
+SE	2026-05-24	Whit Sunday
+SE	2026-06-06	National Day
+SE	2026-06-20	Midsummer Day
+SE	2026-10-31	All Saints' Day
+SE	2026-12-25	Christmas Day
+SE	2026-12-26	Second Day of Christmas
+SE	2027-01-01	New Year's Day
+SE	2027-01-06	Epiphany
+SE	2027-03-26	Good Friday
+SE	2027-03-28	Easter Sunday
+SE	2027-03-29	Easter Monday
+SE	2027-05-01	May Day
+SE	2027-05-06	Ascension Day
+SE	2027-05-16	Whit Sunday
+SE	2027-06-06	National Day
+SE	2027-06-26	Midsummer Day
+SE	2027-11-06	All Saints' Day
+SE	2027-12-25	Christmas Day
+SE	2027-12-26	Second Day of Christmas
+SE	2028-01-01	New Year's Day
+SE	2028-01-06	Epiphany
+SE	2028-04-14	Good Friday
+SE	2028-04-16	Easter Sunday
+SE	2028-04-17	Easter Monday
+SE	2028-05-01	May Day
+SE	2028-05-25	Ascension Day
+SE	2028-06-04	Whit Sunday
+SE	2028-06-06	National Day
+SE	2028-06-24	Midsummer Day
+SE	2028-11-04	All Saints' Day
+SE	2028-12-25	Christmas Day
+SE	2028-12-26	Second Day of Christmas
+SE	2029-01-01	New Year's Day
+SE	2029-01-06	Epiphany
+SE	2029-03-30	Good Friday
+SE	2029-04-01	Easter Sunday
+SE	2029-04-02	Easter Monday
+SE	2029-05-01	May Day
+SE	2029-05-10	Ascension Day
+SE	2029-05-20	Whit Sunday
+SE	2029-06-06	National Day
+SE	2029-06-23	Midsummer Day
+SE	2029-11-03	All Saints' Day
+SE	2029-12-25	Christmas Day
+SE	2029-12-26	Second Day of Christmas
+SE	2030-01-01	New Year's Day
+SE	2030-01-06	Epiphany
+SE	2030-04-19	Good Friday
+SE	2030-04-21	Easter Sunday
+SE	2030-04-22	Easter Monday
+SE	2030-05-01	May Day
+SE	2030-05-30	Ascension Day
+SE	2030-06-06	National Day
+SE	2030-06-09	Whit Sunday
+SE	2030-06-22	Midsummer Day
+SE	2030-11-02	All Saints' Day
+SE	2030-12-25	Christmas Day
+SE	2030-12-26	Second Day of Christmas
+SI	2026-01-01	New Year's Day
+SI	2026-01-02	New Year Holiday
+SI	2026-02-08	Preseren Day (Slovenian Cultural Holiday)
+SI	2026-04-05	Easter Sunday
+SI	2026-04-06	Easter Monday
+SI	2026-04-27	Day of Uprising Against the Occupation
+SI	2026-05-01	Labour Day
+SI	2026-05-02	Labour Day Holiday
+SI	2026-05-24	Whit Sunday
+SI	2026-06-25	Statehood Day
+SI	2026-08-15	Assumption Day
+SI	2026-10-31	Reformation Day
+SI	2026-11-01	Day of Remembrance for the Dead
+SI	2026-12-25	Christmas Day
+SI	2026-12-26	Independence and Unity Day
+SI	2027-01-01	New Year's Day
+SI	2027-01-02	New Year Holiday
+SI	2027-02-08	Preseren Day (Slovenian Cultural Holiday)
+SI	2027-03-28	Easter Sunday
+SI	2027-03-29	Easter Monday
+SI	2027-04-27	Day of Uprising Against the Occupation
+SI	2027-05-01	Labour Day
+SI	2027-05-02	Labour Day Holiday
+SI	2027-05-16	Whit Sunday
+SI	2027-06-25	Statehood Day
+SI	2027-08-15	Assumption Day
+SI	2027-10-31	Reformation Day
+SI	2027-11-01	Day of Remembrance for the Dead
+SI	2027-12-25	Christmas Day
+SI	2027-12-26	Independence and Unity Day
+SI	2028-01-01	New Year's Day
+SI	2028-01-02	New Year Holiday
+SI	2028-02-08	Preseren Day (Slovenian Cultural Holiday)
+SI	2028-04-16	Easter Sunday
+SI	2028-04-17	Easter Monday
+SI	2028-04-27	Day of Uprising Against the Occupation
+SI	2028-05-01	Labour Day
+SI	2028-05-02	Labour Day Holiday
+SI	2028-06-04	Whit Sunday
+SI	2028-06-25	Statehood Day
+SI	2028-08-15	Assumption Day
+SI	2028-10-31	Reformation Day
+SI	2028-11-01	Day of Remembrance for the Dead
+SI	2028-12-25	Christmas Day
+SI	2028-12-26	Independence and Unity Day
+SI	2029-01-01	New Year's Day
+SI	2029-01-02	New Year Holiday
+SI	2029-02-08	Preseren Day (Slovenian Cultural Holiday)
+SI	2029-04-01	Easter Sunday
+SI	2029-04-02	Easter Monday
+SI	2029-04-27	Day of Uprising Against the Occupation
+SI	2029-05-01	Labour Day
+SI	2029-05-02	Labour Day Holiday
+SI	2029-05-20	Whit Sunday
+SI	2029-06-25	Statehood Day
+SI	2029-08-15	Assumption Day
+SI	2029-10-31	Reformation Day
+SI	2029-11-01	Day of Remembrance for the Dead
+SI	2029-12-25	Christmas Day
+SI	2029-12-26	Independence and Unity Day
+SI	2030-01-01	New Year's Day
+SI	2030-01-02	New Year Holiday
+SI	2030-02-08	Preseren Day (Slovenian Cultural Holiday)
+SI	2030-04-21	Easter Sunday
+SI	2030-04-22	Easter Monday
+SI	2030-04-27	Day of Uprising Against the Occupation
+SI	2030-05-01	Labour Day
+SI	2030-05-02	Labour Day Holiday
+SI	2030-06-09	Whit Sunday
+SI	2030-06-25	Statehood Day
+SI	2030-08-15	Assumption Day
+SI	2030-10-31	Reformation Day
+SI	2030-11-01	Day of Remembrance for the Dead
+SI	2030-12-25	Christmas Day
+SI	2030-12-26	Independence and Unity Day
+SK	2026-01-01	Day of the Establishment of the Slovak Republic
+SK	2026-01-06	Epiphany
+SK	2026-04-03	Good Friday
+SK	2026-04-06	Easter Monday
+SK	2026-05-01	Labour Day
+SK	2026-07-05	Saints Cyril and Methodius Day
+SK	2026-08-29	Slovak National Uprising Anniversary
+SK	2026-11-01	All Saints' Day
+SK	2026-12-24	Christmas Eve
+SK	2026-12-25	Christmas Day
+SK	2026-12-26	Second Day of Christmas
+SK	2027-01-01	Day of the Establishment of the Slovak Republic
+SK	2027-01-06	Epiphany
+SK	2027-03-26	Good Friday
+SK	2027-03-29	Easter Monday
+SK	2027-05-01	Labour Day
+SK	2027-05-08	Day of Victory over Fascism
+SK	2027-07-05	Saints Cyril and Methodius Day
+SK	2027-08-29	Slovak National Uprising Anniversary
+SK	2027-09-15	Our Lady of Sorrows
+SK	2027-11-01	All Saints' Day
+SK	2027-12-24	Christmas Eve
+SK	2027-12-25	Christmas Day
+SK	2027-12-26	Second Day of Christmas
+SK	2028-01-01	Day of the Establishment of the Slovak Republic
+SK	2028-01-06	Epiphany
+SK	2028-04-14	Good Friday
+SK	2028-04-17	Easter Monday
+SK	2028-05-01	Labour Day
+SK	2028-05-08	Day of Victory over Fascism
+SK	2028-07-05	Saints Cyril and Methodius Day
+SK	2028-08-29	Slovak National Uprising Anniversary
+SK	2028-09-15	Our Lady of Sorrows
+SK	2028-11-01	All Saints' Day
+SK	2028-12-24	Christmas Eve
+SK	2028-12-25	Christmas Day
+SK	2028-12-26	Second Day of Christmas
+SK	2029-01-01	Day of the Establishment of the Slovak Republic
+SK	2029-01-06	Epiphany
+SK	2029-03-30	Good Friday
+SK	2029-04-02	Easter Monday
+SK	2029-05-01	Labour Day
+SK	2029-05-08	Day of Victory over Fascism
+SK	2029-07-05	Saints Cyril and Methodius Day
+SK	2029-08-29	Slovak National Uprising Anniversary
+SK	2029-09-15	Our Lady of Sorrows
+SK	2029-11-01	All Saints' Day
+SK	2029-12-24	Christmas Eve
+SK	2029-12-25	Christmas Day
+SK	2029-12-26	Second Day of Christmas
+SK	2030-01-01	Day of the Establishment of the Slovak Republic
+SK	2030-01-06	Epiphany
+SK	2030-04-19	Good Friday
+SK	2030-04-22	Easter Monday
+SK	2030-05-01	Labour Day
+SK	2030-05-08	Day of Victory over Fascism
+SK	2030-07-05	Saints Cyril and Methodius Day
+SK	2030-08-29	Slovak National Uprising Anniversary
+SK	2030-09-15	Our Lady of Sorrows
+SK	2030-11-01	All Saints' Day
+SK	2030-12-24	Christmas Eve
+SK	2030-12-25	Christmas Day
+SK	2030-12-26	Second Day of Christmas
