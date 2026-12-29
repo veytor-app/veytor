@@ -567,7 +567,7 @@ fn pipeline_plans(
             "GET",
             format!("/jobs/{job}/spam-summary"),
             None,
-            UnitPermission::ApplicationsRead,
+            UnitPermission::ApplicationsManage,
         ),
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links") => (
             "POST",

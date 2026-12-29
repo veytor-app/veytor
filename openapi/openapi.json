@@ -34265,7 +34265,7 @@
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/spam-summary": {
       "get": {
-        "description": "Requires `applications.read`.",
+        "description": "Requires `applications.manage`, so an external client never learns of it.",
         "operationId": "getJobSpamSummary",
         "parameters": [
           {

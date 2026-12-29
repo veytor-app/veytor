@@ -5,7 +5,8 @@ use ats_core::db;
 use ats_core::ids::{
     ApplicationId, BusinessUnitId, JobId, OrganizationId, PipelineStageId, UserId,
 };
-use ats_core::pipeline::applications::ApplicationError;
+use ats_core::jobs::{self, JobStatus};
+use ats_core::pipeline::applications::{ApplicationError, Dispatch, Intake};
 use ats_core::pipeline::bulk::{self, BulkItem, BulkMove, BulkMoveRefusal};
 use ats_core::privacy::audit::Actor;
 use ats_core::repo::{self, candidates::CreatedBy};
@@ -165,6 +166,71 @@ async fn a_lock_from_another_transaction_is_refused() {
     let refusal = bulk::move_locked(&mut tx, locked, world.movement(items), &world.queue)
         .await
         .unwrap_err();
+    assert!(matches!(
+        refusal,
+        BulkMoveRefusal::Move(ApplicationError::InvalidItems)
+    ));
+}
+
+#[tokio::test]
+async fn two_target_stages_for_one_job_are_refused_before_any_write() {
+    let world = World::new().await;
+    let fixture = &world.jobs[0];
+    let candidate = testing::insert_candidate(
+        &world.pool,
+        world.org,
+        world.unit,
+        world.user,
+        "Candidate",
+        "third@example.com",
+        before(),
+    )
+    .await;
+    jobs::testing::set_job_status(
+        &world.pool,
+        JobId::from_uuid(fixture.job_id),
+        JobStatus::Open,
+        before(),
+    )
+    .await;
+    let mut tx = testing::tenant_tx(&world.pool, world.org).await;
+    let second = ats_core::pipeline::applications::create(
+        &mut tx,
+        world.unit,
+        Intake {
+            job: JobId::from_uuid(fixture.job_id),
+            candidate,
+            created_by: CreatedBy::User(world.user),
+            dispatch: Dispatch::Skip,
+            source: "staff",
+            referral_link: None,
+            trace_id: None,
+            at: before(),
+        },
+        &world.queue,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let first = world.movement_of(0);
+    let other = BulkItem {
+        application: second,
+        from_stage: first.from_stage,
+        expected_revision: 0,
+        to_stage: PipelineStageId::from_uuid(world.jobs[1].interview_stage_id),
+    };
+    let ids = [first.application, second];
+    let mut tx = testing::tenant_tx(&world.pool, world.org).await;
+    let locked = bulk::lock(&mut tx, world.unit, &ids).await.unwrap();
+    let refusal = bulk::move_locked(
+        &mut tx,
+        locked,
+        world.movement(vec![first, other]),
+        &world.queue,
+    )
+    .await
+    .unwrap_err();
     assert!(matches!(
         refusal,
         BulkMoveRefusal::Move(ApplicationError::InvalidItems)
