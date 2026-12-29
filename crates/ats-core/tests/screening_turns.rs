@@ -515,20 +515,40 @@ async fn a_competing_turn_reuses_the_attempt_and_withdrawal_removes_the_transcri
 
 #[tokio::test]
 async fn a_stop_during_an_upload_leaves_a_deletion_and_no_playable_audio() {
+    interrupt_upload(Interruption::Stop).await;
+}
+
+#[tokio::test]
+async fn erasure_during_an_upload_leaves_a_deletion_and_no_playable_audio() {
+    interrupt_upload(Interruption::Erasure).await;
+}
+
+#[derive(Clone, Copy)]
+enum Interruption {
+    Stop,
+    Erasure,
+}
+
+async fn interrupt_upload(interruption: Interruption) {
+    use ats_core::country_packs::CountryPackRegistry;
+    use ats_core::ids::CandidateId;
+    use ats_core::privacy::erasure::{Erasure, ErasureStatus, Requester};
+    use ats_core::privacy::registry::CandidateRef;
     use ats_core::storage::{
         BoxFuture, ContentKind, DEFAULT_MAX_OBJECT_BYTES, ErasureReceipt, LocalFsObjectStore,
         ObjectContent, ObjectKey, ObjectStore, SignedUrl, StorageError, StoredObject,
     };
-    struct StopAfterPut<'a> {
+    struct InterruptAfterPut<'a> {
         world: &'a World,
         store: LocalFsObjectStore,
+        interruption: Interruption,
     }
-    impl std::fmt::Debug for StopAfterPut<'_> {
+    impl std::fmt::Debug for InterruptAfterPut<'_> {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("StopAfterPut")
+            f.write_str("InterruptAfterPut")
         }
     }
-    impl ObjectStore for StopAfterPut<'_> {
+    impl ObjectStore for InterruptAfterPut<'_> {
         fn put<'a>(
             &'a self,
             key: &'a ObjectKey,
@@ -538,7 +558,37 @@ async fn a_stop_during_an_upload_leaves_a_deletion_and_no_playable_audio() {
             Box::pin(async move {
                 let object = self.store.put(key, bytes, declared).await?;
                 assert_eq!(self.world.fixture.text("SELECT media_upload_state FROM messaging_messages WHERE content_kind = 'audio'").await, "pending");
-                self.world.reply("stop", "STOP", None).await;
+                match self.interruption {
+                    Interruption::Stop => self.world.reply("stop", "STOP", None).await,
+                    Interruption::Erasure => {
+                        let fixture = &self.world.fixture;
+                        let erasure =
+                            Erasure::new(fixture.pool.clone(), fixture.digest_keys.clone())
+                                .with_test_profiles(|country| {
+                                    let mut profile = CountryPackRegistry::privacy_profile(country);
+                                    profile.legal_hold_days = 0;
+                                    profile
+                                });
+                        erasure.prepare().await.unwrap();
+                        let candidate = fixture.uuid("SELECT id FROM candidates").await;
+                        let mut tx = tenant_tx(&fixture.pool, fixture.org).await;
+                        let receipt = erasure
+                            .erase(
+                                &mut tx,
+                                &CandidateRef {
+                                    business_unit_id: fixture.unit,
+                                    candidate_id: CandidateId::from_uuid(candidate),
+                                    at: Timestamp::now(),
+                                },
+                                Requester::Staff(fixture.user),
+                                None,
+                            )
+                            .await
+                            .unwrap();
+                        assert_eq!(receipt.status, ErasureStatus::Completed);
+                        tx.commit().await.unwrap();
+                    }
+                }
                 Ok(object)
             })
         }
@@ -589,8 +639,9 @@ async fn a_stop_during_an_upload_leaves_a_deletion_and_no_playable_audio() {
         )
         .await;
     let root = tempfile::tempdir().unwrap();
-    let store = StopAfterPut {
+    let store = InterruptAfterPut {
         world: &world,
+        interruption,
         store: LocalFsObjectStore::new(
             root.path().to_owned(),
             Secret::new(vec![1; 32]),
@@ -623,6 +674,17 @@ async fn a_stop_during_an_upload_leaves_a_deletion_and_no_playable_audio() {
             .await,
         0
     );
+    let key = world
+        .fixture
+        .text("SELECT object_key FROM object_deletions WHERE reason = 'upload_reconcile'")
+        .await;
+    let expected = ObjectKey::for_organization(
+        world.fixture.org.as_uuid(),
+        "screening",
+        &format!("{}/{}.ogg", world.session, world.job(0).trigger_message_id),
+    )
+    .unwrap();
+    assert_eq!(key, expected.as_str());
     assert_eq!(
         world
             .fixture
