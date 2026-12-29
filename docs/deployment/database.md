@@ -334,8 +334,9 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS audit_logs_failed_ai_call_idx
     WHERE action = 'ai.failed_after_call';
 ```
 
-Run each statement on its own, outside a transaction. A concurrent build that fails leaves an
-invalid index behind, which `IF NOT EXISTS` takes for the finished one: drop it with
+Run each statement on its own, outside a transaction, as the role that owns the tables
+(`talvoro_owner`). As `talvoro_api` it fails with `must be owner of table`. A concurrent build that
+fails leaves an invalid index behind, which `IF NOT EXISTS` takes for the finished one: drop it with
 `DROP INDEX CONCURRENTLY` before you try again or deploy.
 
 The dashboards read the live tables. `ANALYTICS_STATEMENT_TIMEOUT_MS` (default `5000`, accepted

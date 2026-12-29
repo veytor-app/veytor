@@ -402,8 +402,8 @@ The restored installation does not know what the old one did after the backup.
 ## Back to an earlier version
 
 After an update, the only way back is to restore the backup that you took before it, with the old
-build. Never start an older build on a database that a newer one has updated. From version 1.0.0
-on, the server refuses to start on such a database and names a migration that it does not know.
+build of the server and of the web app. Never start an older build on a database that a newer one
+has updated. From version 1.0.0 on, the server refuses to start on such a database and names a migration that it does not know.
 In versions after 1.0.0, `bootstrap` refuses it too, and writes nothing. The `bootstrap` of 1.0.0
 does not check, so never run it on such a database. A build from before 1.0.0 can start on it, so
 do not rely on the refusal there.

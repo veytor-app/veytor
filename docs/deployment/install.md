@@ -29,8 +29,9 @@ Build one of the two servers. The Community server is `ats-api`:
 cargo build --locked --release -p ats-api --no-default-features --bin ats-api
 ```
 
-The Enterprise server is `veytor-ee`. It needs a [license key](enterprise-license.md) and takes
-the same commands, so use `veytor-ee` wherever this page says `ats-api`:
+The Enterprise server is `veytor-ee`. It takes the same commands, so use `veytor-ee` wherever this
+page says `ats-api`. Its Enterprise features need a [license key](enterprise-license.md), and
+**version 1.1.0 rejects every license key**, so it runs with the Community features:
 
 ```bash
 cargo build --locked --release -p ats-ee --features enterprise --bin veytor-ee
@@ -136,12 +137,14 @@ Then edit `$HOME/veytor/veytor.env`:
 - In `DATABASE_URL`, put the password of the role in place of `DB_PASSWORD`, and your database
   host and port. **With two roles**, also change the user to `talvoro_api`, and add the line
   `VEYTOR_MIGRATE_ON_START=false`.
-- With `veytor-ee`, add the line `VEYTOR_LICENSE_KEY=...` with your
-  [license key](enterprise-license.md#setting-the-key).
+- With `veytor-ee`, the line `VEYTOR_LICENSE_KEY=...` sets your
+  [license key](enterprise-license.md#setting-the-key). Leave it out with version 1.1.0, which
+  rejects every key.
 - Set `PUBLIC_ORIGIN` to the address people type in the browser, without a path.
 - Add the line `WEB_APP_SHELL_PATH=` with the absolute path of `frontend/dist/client/index.html`,
-  so that the server can render the public careers pages. The account that runs the server must be
-  able to read the file, and it must come from the same release as the server. See
+  in the directory that your [proxy](#reverse-proxy-and-https) serves, so that the server can
+  render the public careers pages. The account that runs the server must be able to read the file,
+  and it must come from the same release as the server. See
   [Careers pages](configuration.md#careers-pages).
 
 Keep a backup of this file. The identity digest key cannot be replaced, and a database cannot
@@ -185,8 +188,9 @@ printf '%s\n' "$OWNER_PASSWORD" | ./target/release/ats-api bootstrap \
 unset OWNER_PASSWORD
 ```
 
-**With `veytor-ee` and a license**, add `--org-id <uuid>` to the `bootstrap` command, with the
-organization ID that the license was issued for. Without it, the organization gets a random ID and
+**With `veytor-ee` and a license** (not with version 1.1.0, which rejects every key), add
+`--org-id <uuid>` to the `bootstrap` command, with the organization ID that the license was issued
+for. Without it, the organization gets a random ID and
 the license does not apply to it. See
 [Several organizations](enterprise-license.md#several-organizations).
 
@@ -266,12 +270,33 @@ authority (`caddy trust`).
 
 Cookie and header names changed from `talvoro` to `veytor` (ADR 0019). The update signs nobody out: the new release accepts the 1.0.0 names until 2.0. If a reverse proxy, firewall or log rule names one of these cookies or headers, add the new name before the update and keep the old one.
 
+Follow the steps in the [1.1.0 release notes](../releases/v1.1.md#update-from-100), in their
+order. This section explains the web app and the proxy.
+
+Build the new server and web app in a new directory. A build in the checkout that 1.0.0 runs from
+replaces its server program, and also its web app if the proxy serves that directory.
+
 The server now renders the public careers pages and serves the discovery files. Before the
-update, set `WEB_APP_SHELL_PATH` to the absolute path of the built
-`frontend/dist/client/index.html`, as in [step 4](#4-settings). Do not change the proxy paths yet:
+update, set `WEB_APP_SHELL_PATH` to the absolute path of `index.html` in the directory that the
+proxy serves, as in [step 4](#4-settings). Do not change the proxy paths yet:
 1.0.0 does not serve them, so every public job page and application form would answer `404`.
 
 Replace every instance of 1.0.0 at the same time. A 1.0.0 instance does not read a cookie that a newer instance set, so with both behind one address, a user who signs in during the update can be asked to sign in again.
+
+While every instance is stopped, replace the web app that the proxy serves. The server and the web
+app must come from the same release. With the old files, people keep the 1.0.0 web app, or, when
+`WEB_APP_SHELL_PATH` names a different build, get careers pages and an application form without
+script and style. If the proxy serves a copy, run this from the root of the new checkout, with your
+own path, as a user who can write in both `/srv/veytor` and `/srv/veytor/frontend/dist`:
+
+```bash
+mv /srv/veytor/frontend/dist/client /srv/veytor/client-1.0.0 &&
+  cp -r frontend/dist/client /srv/veytor/frontend/dist/client
+```
+
+The proxy and the server must be able to read the new files. If the proxy serves a checkout
+directly, change its `root` to the `frontend/dist/client` of the new checkout instead, and set
+`WEB_APP_SHELL_PATH` to the `index.html` there.
 
 After every instance runs the new build, forward `/careers`, `/careers/*`, `/robots.txt`,
 `/sitemap.xml`, `/llms.txt` and `/llms-full.txt` to the server, as in
@@ -280,11 +305,49 @@ After every instance runs the new build, forward `/careers`, `/careers/*`, `/rob
 name your organizations. A proxy that forwards `/careers/*` to a server without
 `WEB_APP_SHELL_PATH` makes the application form answer `503`.
 
+Then check the web app in two steps, on every proxy. With a certificate that Caddy signed, add `-k`
+to every `curl` command of both steps: without it they print `curl: (60)` and check nothing.
+
+First, from the root of the new checkout and with your own origin, compare what the proxy serves
+with the new build:
+
+```bash
+origin=https://ats.example.com
+curl -fsS "$origin/" | cmp - frontend/dist/client/index.html && echo "new web app"
+```
+
+If `curl` shows no error and `new web app` is missing, the proxy still serves other files: replace
+the web app as above and restart the server.
+
+Second, check that the proxy has the files that the careers pages name. Use the slug of an
+organization with a published career site or an open job:
+
+```bash
+curl -fsS "$origin/careers/acme" | grep -oE '/assets/[^"]+\.(js|css)' | sort -u |
+  while read -r file; do curl -sS -o /dev/null -w "%{content_type} $file\n" "$origin$file"; done
+```
+
+Each line must start with a JavaScript or CSS type. `text/html` means that the page names files of
+another build: the proxy serves old files, or `WEB_APP_SHELL_PATH` names an old `index.html`. No
+line and no `curl` error means that the page has no scripts.
+
 If you return to 1.0.0, people who signed in since the update sign in again, and the theme, the
 language, and the active unit go back to their defaults. Returning is more than a change of build:
-restore the backup that you took before the update and run it with the old build, as
-[Back to an earlier version](backup.md#back-to-an-earlier-version) describes. Also remove the
+restore the backup that you took before the update and run it with the old server and the old web
+app, as [Back to an earlier version](backup.md#back-to-an-earlier-version) describes. Also remove the
 paths above from the proxy, or the public job pages and application forms answer `404`.
+
+To put the old web app back when the proxy serves a copy, move the new one away first, with every
+instance stopped. If the new directory is still there, `mv` puts the old one inside it, and the
+proxy keeps serving the new web app:
+
+```bash
+mv /srv/veytor/frontend/dist/client /srv/veytor/client-1.1.0 &&
+  mv /srv/veytor/client-1.0.0 /srv/veytor/frontend/dist/client
+```
+
+If the proxy serves a checkout directly, change its `root` back to the `frontend/dist/client` of the
+1.0.0 checkout.
 
 ## 7. Check it
 
