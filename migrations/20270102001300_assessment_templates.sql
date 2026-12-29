@@ -61,6 +61,10 @@ ALTER TABLE jobs ADD COLUMN ideal_disc_vector jsonb
         OR coalesce(
             jsonb_typeof(ideal_disc_vector) = 'object'
             AND ideal_disc_vector - ARRAY['d', 'i', 's', 'c'] = '{}'::jsonb
+            AND jsonb_typeof(ideal_disc_vector -> 'd') = 'number'
+            AND jsonb_typeof(ideal_disc_vector -> 'i') = 'number'
+            AND jsonb_typeof(ideal_disc_vector -> 's') = 'number'
+            AND jsonb_typeof(ideal_disc_vector -> 'c') = 'number'
             AND (ideal_disc_vector ->> 'd')::int BETWEEN 0 AND 10000
             AND (ideal_disc_vector ->> 'i')::int BETWEEN 0 AND 10000
             AND (ideal_disc_vector ->> 's')::int BETWEEN 0 AND 10000

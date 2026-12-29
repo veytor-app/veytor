@@ -108,10 +108,30 @@ pub const SWITCH_STEPS: [(&str, &str); 122] = [
         "post",
         "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
     ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/assessment-templates",
+    ),
+    (
+        "patch",
+        "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}/archive",
+    ),
     ("post", "/v1/business-units/{business_unit_id}/jobs"),
     (
         "patch",
         "/v1/business-units/{business_unit_id}/jobs/{job_id}",
+    ),
+    (
+        "put",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile",
+    ),
+    (
+        "delete",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile",
     ),
     (
         "put",
@@ -640,6 +660,7 @@ struct Caller {
     screening_session: Option<String>,
     applied: Option<String>,
     stage: Option<String>,
+    assessment_template: Option<String>,
     scorecard_template: Option<String>,
     scorecard_attribute: Option<String>,
     opening: Option<String>,
@@ -1046,6 +1067,11 @@ impl Caller {
         let values = [
             ("{business_unit_id}", &self.unit, "unit"),
             ("{candidate_id}", &self.candidate, "candidate"),
+            (
+                "{template_id}",
+                &self.assessment_template,
+                "assessment template",
+            ),
             ("{job_id}", &self.job, "job"),
             ("{application_id}", &self.application, "application"),
             ("{stage_id}", &self.stage, "stage"),
@@ -1177,6 +1203,7 @@ async fn run_switch_pass(
             screening_session: None,
             applied: None,
             stage: None,
+            assessment_template: None,
             scorecard_template: None,
             scorecard_attribute: None,
             opening: None,
@@ -1620,6 +1647,28 @@ async fn switch(
             })),
             200,
         ),
+        ("post", "/v1/business-units/{business_unit_id}/assessment-templates") => (
+            Auth::Staff,
+            Some(json!({"kind": "disc", "title": format!("Profile {}", caller.index)})),
+            201,
+        ),
+        ("patch", "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}") => (
+            Auth::Staff,
+            Some(json!({"title": format!("Updated profile {}", caller.index)})),
+            200,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}/archive",
+        ) => (Auth::Staff, None, 200),
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile") => (
+            Auth::Staff,
+            Some(json!({"d": 1, "i": caller.index, "s": 0, "c": 0})),
+            200,
+        ),
+        ("delete", "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile") => {
+            (Auth::Staff, None, 204)
+        }
         ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/valid-through") => (
             Auth::Staff,
             Some(json!({ "valid_through": format!("2030-01-{:02}T00:00:00Z", n % 28 + 1) })),
@@ -2382,6 +2431,27 @@ async fn switch(
             );
             stored = Some(("applications", "id", id));
         }
+        ("post", "/v1/business-units/{business_unit_id}/assessment-templates") => {
+            let id = json["id"].as_str().expect("a template ID").to_owned();
+            caller.created.insert(id.clone());
+            caller.assessment_template = Some(id.clone());
+            stored = Some(("assessment_templates", "id", id));
+        }
+        ("patch", "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}")
+        | (
+            "post",
+            "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}/archive",
+        ) => {
+            let id = Caller::id(&caller.assessment_template, "assessment template");
+            assert_eq!(json["id"], id.as_str(), "{what}");
+            stored = Some(("assessment_templates", "id", id));
+        }
+        (
+            "put" | "delete",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile",
+        ) => {
+            stored = Some(("jobs", "id", Caller::id(&caller.job, "job")));
+        }
         ("post", "/v1/business-units/{business_unit_id}/jobs") => {
             let id = json["id"].as_str().expect("a job ID").to_owned();
             let opening = json["openings"][0]["id"]
@@ -3030,6 +3100,30 @@ async fn switch(
             )
             .await;
             assert_eq!(stored["status"], "completed", "{what}");
+        }
+        (_, path) if path.contains("/assessment-templates") => {
+            let id = Caller::id(&caller.assessment_template, "assessment template");
+            let row = one_row(&app.pool, "assessment_templates", "id", &id, &what).await;
+            assert_eq!(row["business_unit_id"], caller.unit(), "{what}");
+            let title = if path.ends_with("/assessment-templates") {
+                format!("Profile {}", caller.index)
+            } else {
+                format!("Updated profile {}", caller.index)
+            };
+            assert_eq!(row["title"], title, "{what}");
+            assert_eq!(
+                row["archived_at"].is_string(),
+                path.ends_with("/archive"),
+                "{what}"
+            );
+        }
+        (
+            "put" | "delete",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile",
+        ) => {
+            let job = Caller::id(&caller.job, "job");
+            let row = one_row(&app.pool, "jobs", "id", &job, &what).await;
+            assert_eq!(row["ideal_disc_vector"], json, "{what}");
         }
         ("patch", "/v1/business-units/{business_unit_id}/jobs/{job_id}") => {
             let row = one_row(
