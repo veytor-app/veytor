@@ -473,10 +473,7 @@ pub const MATRIX: [MatrixRow; 40] = [
         &[Recruiter, HiringManager],
     ),
     unit(UnitPermission::ImportsManage, &[Recruiter]),
-    unit(
-        UnitPermission::AssessmentsRead,
-        &[Recruiter, HiringManager],
-    ),
+    unit(UnitPermission::AssessmentsRead, &[Recruiter, HiringManager]),
     unit(UnitPermission::AssessmentsManage, &[Recruiter]),
 ];
 

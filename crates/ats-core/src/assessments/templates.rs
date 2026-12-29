@@ -18,11 +18,11 @@ use uuid::Uuid;
 use crate::country_packs::{CountryCode, CountryPackRegistry, FieldKind, Severity};
 use crate::db::DbError;
 use crate::ids::{AssessmentOptionId, AssessmentQuestionId, BusinessUnitId};
+use crate::jobs::JobLanguage;
 use crate::jobs::drafts::{JobIssue, has_control_characters};
 use crate::jobs::guardrail::{ComplianceReport, Finding, JobGuardrail};
-use crate::jobs::JobLanguage;
 use crate::repo::candidates::CreatedBy;
-use crate::repo::{from_micros, micros, tenant_sql};
+use crate::repo::{from_micros, micros, record_query, tenant_sql};
 use crate::tenancy::TenantTx;
 
 pub const MAX_TITLE_CHARS: usize = 120;
@@ -207,21 +207,50 @@ fn issue(pointer: impl Into<String>, code: &'static str, message: &'static str) 
     }
 }
 
-/// `value` trimmed, with `min..=max` characters and no control character; the issue otherwise.
-fn text(
-    value: &str,
+/// How one text field is checked, and the issue of a wrong length.
+struct TextRule {
     min: usize,
     max: usize,
     multiline: bool,
-    pointer: String,
     code: &'static str,
     message: &'static str,
-    issues: &mut Vec<JobIssue>,
-) -> String {
+}
+
+const TITLE: TextRule = TextRule {
+    min: 1,
+    max: MAX_TITLE_CHARS,
+    multiline: false,
+    code: "assessment.title_length",
+    message: "The title needs 1 to 120 characters.",
+};
+const INSTRUCTIONS: TextRule = TextRule {
+    min: 0,
+    max: MAX_INSTRUCTIONS_CHARS,
+    multiline: true,
+    code: "assessment.instructions_length",
+    message: "The instructions have at most 5,000 characters.",
+};
+const PROMPT: TextRule = TextRule {
+    min: 1,
+    max: MAX_PROMPT_CHARS,
+    multiline: true,
+    code: "assessment.prompt_length",
+    message: "A question needs 1 to 2,000 characters.",
+};
+const LABEL: TextRule = TextRule {
+    min: 1,
+    max: MAX_LABEL_CHARS,
+    multiline: false,
+    code: "assessment.option_label_length",
+    message: "An option needs 1 to 500 characters.",
+};
+
+/// `value` trimmed; an issue when `rule` refuses its length or a control character.
+fn text(value: &str, rule: &TextRule, pointer: String, issues: &mut Vec<JobIssue>) -> String {
     let value = value.trim();
-    if !(min..=max).contains(&value.chars().count()) {
-        issues.push(issue(pointer, code, message));
-    } else if has_control_characters(value, multiline) {
+    if !(rule.min..=rule.max).contains(&value.chars().count()) {
+        issues.push(issue(pointer, rule.code, rule.message));
+    } else if has_control_characters(value, rule.multiline) {
         issues.push(issue(
             pointer,
             "assessment.control_characters",
@@ -234,24 +263,11 @@ fn text(
 /// Checks a whole template against the rules of spec §5.1 and §5.1.1, naming each refused field.
 pub fn validate(kind: TemplateKind, input: TemplateInput) -> Result<Content, Vec<JobIssue>> {
     let mut issues = Vec::new();
-    let title = text(
-        &input.title,
-        1,
-        MAX_TITLE_CHARS,
-        false,
-        "/title".into(),
-        "assessment.title_length",
-        "The title needs 1 to 120 characters.",
-        &mut issues,
-    );
+    let title = text(&input.title, &TITLE, "/title".into(), &mut issues);
     let instructions = text(
         &input.instructions,
-        0,
-        MAX_INSTRUCTIONS_CHARS,
-        true,
+        &INSTRUCTIONS,
         "/instructions".into(),
-        "assessment.instructions_length",
-        "The instructions have at most 5,000 characters.",
         &mut issues,
     );
     let time_limit_minutes = match input.time_limit_minutes {
@@ -331,16 +347,7 @@ fn validate_questions(
                 "Each ID appears once.",
             ));
         }
-        let prompt = text(
-            &input.prompt,
-            1,
-            MAX_PROMPT_CHARS,
-            true,
-            at("/prompt"),
-            "assessment.prompt_length",
-            "A question needs 1 to 2,000 characters.",
-            issues,
-        );
+        let prompt = text(&input.prompt, &PROMPT, at("/prompt"), issues);
         let choice = input.kind != QuestionType::FreeText;
         let options_count = input.options.len();
         if choice && !(MIN_OPTIONS..=MAX_OPTIONS).contains(&options_count) {
@@ -370,12 +377,8 @@ fn validate_questions(
                 id: AssessmentOptionId::from_uuid(option_id),
                 label: text(
                     &option.label,
-                    1,
-                    MAX_LABEL_CHARS,
-                    false,
+                    &LABEL,
                     at(&format!("/options/{position}/label")),
-                    "assessment.option_label_length",
-                    "An option needs 1 to 500 characters.",
                     issues,
                 ),
                 correct: option.correct,
@@ -523,12 +526,9 @@ pub fn check(content: &Content, countries: &[CountryCode]) -> ComplianceReport {
         let mut found = BTreeMap::new();
         for &country in countries {
             for &language in JobLanguage::ALL {
-                for finding in JobGuardrail::check_text(
-                    text,
-                    country,
-                    FieldKind::KnockoutQuestion,
-                    language,
-                ) {
+                for finding in
+                    JobGuardrail::check_text(text, country, FieldKind::KnockoutQuestion, language)
+                {
                     if finding.severity != Severity::Block && language != content.language {
                         continue;
                     }
@@ -624,8 +624,7 @@ impl TryFrom<Row> for Template {
             kind: TemplateKind::parse(&row.kind).ok_or_else(|| invalid("kind"))?,
             content: Content {
                 title: row.title,
-                language: JobLanguage::parse(&row.language)
-                    .ok_or_else(|| invalid("language"))?,
+                language: JobLanguage::parse(&row.language).ok_or_else(|| invalid("language"))?,
                 instructions: row.instructions,
                 time_limit_minutes: row
                     .time_limit_minutes
@@ -770,7 +769,9 @@ pub async fn create(
 ) -> Result<Template, TemplateError> {
     let content = validate(kind, input).map_err(TemplateError::Invalid)?;
     guard(&content, country)?;
-    let row = sqlx::query_as::<_, Row>(&tenant_sql(INSERT))
+    // The organization is the first value: the row's policy refuses any other.
+    record_query(INSERT);
+    let row = sqlx::query_as::<_, Row>(INSERT)
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
         .bind(crate::ids::AssessmentTemplateId::new().as_uuid())

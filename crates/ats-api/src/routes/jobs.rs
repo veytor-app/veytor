@@ -45,10 +45,10 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::routes::assessments::DiscVectorBody;
 use crate::auth::{AuthContext, BusinessUnitScope};
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
+use crate::routes::assessments::DiscVectorBody;
 use crate::routes::auth::trace_id;
 use crate::routes::fit;
 

@@ -30,11 +30,10 @@ use crate::error::{PROBLEM_JSON, ProblemDetails};
 use crate::health;
 use crate::routes::{
     ai_audit_logs, analytics, api_keys, application_submissions, assessments, audit_logs, auth,
-    booking_page,
-    business_units, calendar_connection, candidate_exports, candidates, career_site, code_channel,
-    compliance_exports, countries, erasure, fast_apply, files, fit, gate_proposals, imports,
-    inbound_email, invitations, job_workflow, jobs, license, llm_credentials, match_settings,
-    mcp_keys, messaging_accounts, offer_page, offers, organization, password_reset,
+    booking_page, business_units, calendar_connection, candidate_exports, candidates, career_site,
+    code_channel, compliance_exports, countries, erasure, fast_apply, files, fit, gate_proposals,
+    imports, inbound_email, invitations, job_workflow, jobs, license, llm_credentials,
+    match_settings, mcp_keys, messaging_accounts, offer_page, offers, organization, password_reset,
     phone_enrollment, pipeline, portal, portal_applications, portal_codes, privacy_requests,
     public_jobs, recorded_requests, recovery_code, rediscovery, referral_links, resumes, roles,
     scheduling, scheduling_links, scorecards, screening_page, screening_questions,

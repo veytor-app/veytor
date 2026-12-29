@@ -2,16 +2,16 @@
 //! §7.2).
 
 use ats_core::assessments::disc::{self, Dimension, DiscVector, INSTRUMENT_V1};
+use ats_core::assessments::ideal;
 use ats_core::assessments::templates::{
     self, ChoiceInput, Cursor, QuestionInput, QuestionType, Template, TemplateError, TemplateInput,
     TemplateKind, TemplatePatch,
 };
-use ats_core::assessments::ideal;
 use ats_core::auth::permissions::UnitPermission;
+use ats_core::country_packs::CountryCode;
 use ats_core::ids::{AssessmentTemplateId, BusinessUnitId, JobId};
 use ats_core::jobs::JobStatus;
 use ats_core::jobs::guardrail::Finding;
-use ats_core::country_packs::CountryCode;
 use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, Subject, TraceId};
 use ats_core::repo;
 use ats_core::tenancy::TenantTx;
@@ -425,7 +425,9 @@ pub async fn list_assessment_templates(
     query: Result<Query<ListAssessmentTemplatesQuery>, QueryRejection>,
 ) -> Result<Json<AssessmentTemplateList>, ApiError> {
     let unit = scope.business_unit.id;
-    scope.ctx.require_in(unit, UnitPermission::AssessmentsRead)?;
+    scope
+        .ctx
+        .require_in(unit, UnitPermission::AssessmentsRead)?;
     let Query(query) = query.map_err(|_| ApiError::MalformedRequest)?;
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
     if !(1..=MAX_LIMIT).contains(&limit) {
@@ -553,7 +555,9 @@ pub async fn get_assessment_template(
     Path((_, raw_id)): Path<(String, String)>,
 ) -> Result<Json<AssessmentTemplateBody>, ApiError> {
     let unit = scope.business_unit.id;
-    scope.ctx.require_in(unit, UnitPermission::AssessmentsRead)?;
+    scope
+        .ctx
+        .require_in(unit, UnitPermission::AssessmentsRead)?;
     let id = template_id(&raw_id)?;
     let country = unit_country(&scope)?;
     let mut tx = scope.ctx.tenant_read_snapshot().await?;
@@ -609,16 +613,10 @@ pub async fn update_assessment_template(
     };
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let outcome = async {
-        let (template, fields) = templates::update(
-            &mut tx,
-            unit,
-            country,
-            id,
-            patch,
-            state.clock.now(),
-        )
-        .await
-        .map_err(|e| template_error(e, &state))?;
+        let (template, fields) =
+            templates::update(&mut tx, unit, country, id, patch, state.clock.now())
+                .await
+                .map_err(|e| template_error(e, &state))?;
         if !fields.is_empty() {
             audit(
                 &mut tx,

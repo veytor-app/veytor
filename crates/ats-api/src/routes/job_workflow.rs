@@ -39,8 +39,8 @@ use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
 use crate::routes::fit;
 use crate::routes::jobs::{
-    ApprovalDecisionName, CreatedByBody, JobBody, SalaryPeriodName, body, created_by_body, job_id, reveal_ideal_profiles,
-    require_manage,
+    ApprovalDecisionName, CreatedByBody, JobBody, SalaryPeriodName, body, created_by_body, job_id,
+    require_manage, reveal_ideal_profiles,
 };
 use crate::routes::masking::PersonMasker;
 use crate::routes::team::database_error;
