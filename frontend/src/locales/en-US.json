@@ -398,6 +398,10 @@
       "manual": "Manual edits",
       "publishVersion": "Publish this version",
       "rollback": "Roll back",
+      "templateTexts": {
+        "unchanged": "Candidates will see template texts that were not changed, in these sections: {{sections}}.",
+        "unchecked": "The template texts could not be checked. Review the preview before you publish."
+      },
       "confirmPublish": "Publish this version?",
       "confirmDescription": "This revision will replace the live career site at the address below.",
       "slug": "Site address slug",
