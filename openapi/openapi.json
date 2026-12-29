@@ -16879,6 +16879,33 @@
         ],
         "type": "object"
       },
+      "ReviewSpamCluster": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/SpamReviewDecision"
+          },
+          "reject": {
+            "description": "Empty for `dismiss`; 1 to 500 members of the cluster for `confirm_spam`.",
+            "items": {
+              "$ref": "#/components/schemas/SpamSelection"
+            },
+            "maxItems": 500,
+            "type": "array"
+          },
+          "revision": {
+            "description": "The cluster revision the reviewer saw.",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "decision",
+          "revision",
+          "reject"
+        ],
+        "type": "object"
+      },
       "RightsResponseDays": {
         "description": "Response deadlines per right, in calendar days.",
         "properties": {
@@ -18993,6 +19020,403 @@
         "required": [
           "start",
           "end"
+        ],
+        "type": "object"
+      },
+      "SpamCluster": {
+        "properties": {
+          "candidate_count": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "first_member_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "job_count": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "jobs": {
+            "description": "The first 5 jobs by title; `job_count` counts them all.",
+            "items": {
+              "$ref": "#/components/schemas/SpamClusterJob"
+            },
+            "maxItems": 5,
+            "type": "array"
+          },
+          "last_member_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "member_count": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "reasons": {
+            "items": {
+              "$ref": "#/components/schemas/SpamClusterReason"
+            },
+            "type": "array"
+          },
+          "reviewed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revision": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SpamClusterStatus"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "reasons",
+          "revision",
+          "member_count",
+          "candidate_count",
+          "job_count",
+          "jobs",
+          "first_member_at",
+          "last_member_at",
+          "reviewed_at"
+        ],
+        "type": "object"
+      },
+      "SpamClusterDetail": {
+        "properties": {
+          "cluster": {
+            "$ref": "#/components/schemas/SpamCluster"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/SpamClusterMember"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "cluster",
+          "members",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
+      "SpamClusterJob": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "type": "object"
+      },
+      "SpamClusterList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SpamCluster"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
+      "SpamClusterMember": {
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "applied_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "candidate": {
+            "$ref": "#/components/schemas/SpamMemberCandidate"
+          },
+          "current_stage": {
+            "$ref": "#/components/schemas/SpamMemberStage",
+            "description": "Its `id` is the `from_stage_id` of a selection."
+          },
+          "job": {
+            "$ref": "#/components/schemas/SpamClusterJob"
+          },
+          "outcome": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SpamMemberOutcome",
+                "description": "`null` until a review."
+              }
+            ]
+          },
+          "reasons": {
+            "items": {
+              "$ref": "#/components/schemas/SpamClusterReason"
+            },
+            "type": "array"
+          },
+          "revision": {
+            "description": "The application's revision: the `expected_revision` of a selection.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "similarity": {
+            "description": "`64 − d` for a near duplicate, `d` the smallest Hamming distance to another member.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "application_id",
+          "job",
+          "candidate",
+          "current_stage",
+          "revision",
+          "source",
+          "applied_at",
+          "reasons",
+          "similarity",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "SpamClusterReason": {
+        "enum": [
+          "near_duplicate_resume",
+          "network_burst",
+          "application_burst",
+          "matches_confirmed_spam"
+        ],
+        "type": "string"
+      },
+      "SpamClusterReviewConflict": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProblemDetails"
+          },
+          {
+            "properties": {
+              "items": {
+                "description": "For `stage-conflict`, each stale application.",
+                "items": {
+                  "$ref": "#/components/schemas/StalePipelineApplication"
+                },
+                "type": "array"
+              },
+              "offers": {
+                "description": "For `offer-live`, each application a live offer holds.",
+                "items": {
+                  "$ref": "#/components/schemas/LiveOfferApplication"
+                },
+                "type": "array"
+              },
+              "revision": {
+                "description": "The cluster's current revision, for `spam-cluster-changed`.",
+                "format": "int32",
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          }
+        ],
+        "description": "`spam-cluster-changed`, `spam-cluster-reviewed`, `stage-conflict`, or `offer-live`."
+      },
+      "SpamClusterReviewResult": {
+        "properties": {
+          "bulk_move_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "cluster": {
+            "$ref": "#/components/schemas/SpamCluster"
+          },
+          "kept": {
+            "description": "Every other member, loaded on the page or not.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rejected": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "cluster",
+          "rejected",
+          "kept",
+          "bulk_move_ids"
+        ],
+        "type": "object"
+      },
+      "SpamClusterStatus": {
+        "enum": [
+          "open",
+          "confirmed_spam",
+          "dismissed",
+          "merged"
+        ],
+        "type": "string"
+      },
+      "SpamMemberCandidate": {
+        "properties": {
+          "display_name": {
+            "description": "`null` when the caller sees the name masked.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "display_name"
+        ],
+        "type": "object"
+      },
+      "SpamMemberOutcome": {
+        "enum": [
+          "rejected",
+          "kept"
+        ],
+        "type": "string"
+      },
+      "SpamMemberStage": {
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/PipelineStageCategory"
+          },
+          "default_key": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PipelineStageDefaultKey"
+              }
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "description": "`null` for a default stage that keeps the name of its `default_key`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "default_key",
+          "category"
+        ],
+        "type": "object"
+      },
+      "SpamReviewDecision": {
+        "enum": [
+          "confirm_spam",
+          "dismiss"
+        ],
+        "type": "string"
+      },
+      "SpamSelection": {
+        "additionalProperties": false,
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "expected_revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "from_stage_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "application_id",
+          "from_stage_id",
+          "expected_revision"
+        ],
+        "type": "object"
+      },
+      "SpamSummary": {
+        "properties": {
+          "applications_in_open_clusters": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "can_review": {
+            "description": "Whether the caller holds `spam.review` in the unit.",
+            "type": "boolean"
+          },
+          "open_clusters": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "open_clusters",
+          "applications_in_open_clusters",
+          "can_review"
         ],
         "type": "object"
       },
@@ -33839,6 +34263,88 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/spam-summary": {
+      "get": {
+        "description": "Requires `applications.read`.",
+        "operationId": "getJobSpamSummary",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpamSummary"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "How many open clusters touch a job, for the board's banner.",
+        "tags": [
+          "spam"
+        ]
+      }
+    },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages": {
       "get": {
         "description": "List a job's pipeline stages in board order. Requires jobs.read.",
@@ -38262,6 +38768,383 @@
         "summary": "Confirm that a session's historical recipient was the candidate.",
         "tags": [
           "screening"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/spam-clusters": {
+      "get": {
+        "description": "Requires a user session with `spam.review`.",
+        "operationId": "listSpamClusters",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`open` when absent.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SpamClusterStatus"
+            }
+          },
+          {
+            "description": "Only clusters with a member in this job.",
+            "in": "query",
+            "name": "job_id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpamClusterList"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed query or cursor."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, and every API key."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "The unit's clusters in one status, newest `last_member_at` first.",
+        "tags": [
+          "spam"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/spam-clusters/{cluster_id}": {
+      "get": {
+        "description": "Requires a user session with `spam.review`.",
+        "operationId": "getSpamCluster",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "cluster_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Members in the page.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpamClusterDetail"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed query or cursor."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, and every API key."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "A cluster with one page of its members, in the order they joined.",
+        "tags": [
+          "spam"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/spam-clusters/{cluster_id}/review": {
+      "post": {
+        "description": "Requires a user session with `spam.review`, plus `applications.manage` to reject.",
+        "operationId": "reviewSpamCluster",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "cluster_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewSpamCluster"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpamClusterReviewResult"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, and every API key."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpamClusterReviewConflict"
+                }
+              }
+            },
+            "description": "spam-cluster-changed with the current revision, spam-cluster-reviewed, stage-conflict with each stale member, or offer-live with each held one."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Candidate anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A selection that does not fit the decision, or an application that is not a member."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
+          }
+        },
+        "summary": "Confirms a cluster as spam, rejecting the selected members, or dismisses it. It is all or\nnothing: a refused member refuses the whole review.",
+        "tags": [
+          "spam"
         ]
       }
     },

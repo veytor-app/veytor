@@ -120,6 +120,7 @@ exit 0
 <         "screening.manage",
 <         "career_site.manage",
 <         "analytics.read",
+<         "spam.review",
 <         "referrals.create",
 <         "scheduling.read",
 <         "scheduling.manage",
@@ -199,6 +200,7 @@ exit 0
 <         "screening.manage",
 <         "career_site.manage",
 <         "analytics.read",
+<         "spam.review",
 <         "referrals.create",
 <         "scheduling.read",
 <         "scheduling.manage",
@@ -751,6 +753,18 @@ exit 0
 <     {
 <       "api_key_grants": [],
 <       "business_unit_roles": [
+<         "recruiter"
+<       ],
+<       "id": "spam.review",
+<       "organization_roles": [
+<         "owner",
+<         "admin"
+<       ],
+<       "scope": "business_unit"
+<     },
+<     {
+<       "api_key_grants": [],
+<       "business_unit_roles": [
 <         "recruiter",
 <         "hiring_manager",
 <         "interviewer"
@@ -1061,6 +1075,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "screening.read",
 <         "career_site.manage",
 <         "analytics.read",
+<         "spam.review",
 <         "referrals.create",
 <         "scheduling.read",
 <         "scheduling.manage",
@@ -2017,6 +2032,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "screening.manage",
 <         "career_site.manage",
 <         "analytics.read",
+<         "spam.review",
 <         "referrals.create",
 <         "scheduling.read",
 <         "scheduling.manage",

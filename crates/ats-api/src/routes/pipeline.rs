@@ -1220,7 +1220,10 @@ pub(crate) async fn applications_of(
     Ok(CandidateApplications { items })
 }
 
-fn bulk_move_error(error: ApplicationError, lock_timeout: std::time::Duration) -> ApiError {
+pub(crate) fn bulk_move_error(
+    error: ApplicationError,
+    lock_timeout: std::time::Duration,
+) -> ApiError {
     match error {
         ApplicationError::Stale(stale) => ApiError::BulkStageConflict {
             items: stale
