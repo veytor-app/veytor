@@ -579,7 +579,14 @@ async fn the_interview_and_offer_dashboards_keep_their_shape() {
     let executive = shape("/v1/analytics/dashboards/executive".to_owned()).await;
     assert!(executive.contains(&expected(&[("offer_acceptance_rate", "kpi", "percent")])[0]));
     let sourcing = shape("/v1/analytics/dashboards/sourcing".to_owned()).await;
-    assert!(sourcing.contains(&expected(&[("job_boards", "breakdown", "")])[0]));
+    assert_eq!(
+        sourcing,
+        expected(&[
+            ("sources", "breakdown", ""),
+            ("job_boards", "breakdown", ""),
+            ("hires_by_source", "breakdown", ""),
+        ])
+    );
 
     for (query, status) in [
         ("interviews?feedback_sla_hours=0", 422),

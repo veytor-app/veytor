@@ -315,7 +315,7 @@ fn analytics_error(
         ("to" = Option<String>, Query, format = "date", description = "Last day of the period (UTC). Default: today."),
         ("business_unit_id" = Option<Vec<String>>, Query, description = "Repeatable. Default: every unit where the caller holds analytics.read. Ignored by talent_privacy."),
         ("job_id" = Option<String>, Query, format = "uuid", description = "jobs_funnel only: show this job's funnel."),
-        ("feedback_sla_hours" = Option<u16>, Query, description = "interviews only: the hours within which feedback is on time, 1 to 336, default 48."),
+        ("feedback_sla_hours" = Option<u16>, Query, minimum = 1, maximum = 336, description = "interviews only: the hours within which feedback is on time, 1 to 336, default 48."),
     ),
     responses(
         (status = 200, description = "The dashboard.", body = AnalyticsDashboard),

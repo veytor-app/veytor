@@ -727,19 +727,19 @@ async fn sourcing(
             values: source_values(applications, interview, hires, conversion, share)?,
         });
     }
-    // Both widgets are one aggregate of the cohort, so they are one statement.
+    // `sources` and `hires_by_source` are one aggregate of the cohort, so they are one statement.
     Ok(vec![
         Widget::Breakdown {
             key: "sources".to_owned(),
             rows,
             drillable: true,
         },
+        job_boards(snapshot, scope).await?,
         Widget::Breakdown {
             key: "hires_by_source".to_owned(),
             rows: hired,
             drillable: true,
         },
-        job_boards(snapshot, scope).await?,
     ])
 }
 

@@ -312,15 +312,6 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS stage_transitions_analytics_idx
     INCLUDE (application_id, from_stage_id);
 ```
 
-A later migration builds `job_offers_analytics_idx` the same way, which blocks writes to
-`job_offers` while it builds:
-
-```sql
-CREATE INDEX CONCURRENTLY IF NOT EXISTS job_offers_analytics_idx
-    ON job_offers (organization_id, business_unit_id, status, answered_at)
-    INCLUDE (expires_at, sent_at);
-```
-
 It also builds the partial index `candidates_anonymized_idx`, which holds the anonymized
 candidates only but blocks writes to `candidates` while it reads the table. The same applies:
 
@@ -328,6 +319,15 @@ candidates only but blocks writes to `candidates` while it reads the table. The 
 CREATE INDEX CONCURRENTLY IF NOT EXISTS candidates_anonymized_idx
     ON candidates (organization_id, business_unit_id, anonymized_at) INCLUDE (id)
     WHERE anonymized_at IS NOT NULL;
+```
+
+A later migration builds `job_offers_analytics_idx` the same way, which blocks writes to
+`job_offers` while it builds:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS job_offers_analytics_idx
+    ON job_offers (organization_id, business_unit_id, status, answered_at)
+    INCLUDE (expires_at, sent_at);
 ```
 
 The ranking lookup migration builds `applications_candidate_lookup_idx` and

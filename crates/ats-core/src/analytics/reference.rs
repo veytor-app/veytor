@@ -644,8 +644,8 @@ impl<'a> Fold<'a> {
             .collect();
         vec![
             breakdown("sources", rows, true),
-            breakdown("hires_by_source", by_source, true),
             breakdown("job_boards", boards, true),
+            breakdown("hires_by_source", by_source, true),
         ]
     }
 
