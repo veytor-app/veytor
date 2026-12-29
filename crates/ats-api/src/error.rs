@@ -892,7 +892,7 @@ kinds! {
     APPLICATION_HELD: "application-held", CONFLICT, "Application Held",
         "The application is not confirmed yet, so nothing is sent to it.";
     TEMPLATE_ARCHIVED: "template-archived", CONFLICT, "Template Archived",
-        "The template is archived, so it cannot change.";
+        "The template is archived, so it cannot be edited or sent.";
     CALENDAR_NOT_CONNECTED: "calendar-not-connected", CONFLICT, "Calendar Not Connected",
         "No interviewer of this link can be booked. Each one needs a connected calendar and working hours.";
     SCHEDULING_CHANGE_CLOSED: "scheduling-change-closed", CONFLICT, "Scheduling Change Closed",
