@@ -266,23 +266,24 @@ authority (`caddy trust`).
 Cookie and header names changed from `talvoro` to `veytor` (ADR 0019). The update signs nobody out: the new release accepts the 1.0.0 names until 2.0. If a reverse proxy, firewall or log rule names one of these cookies or headers, add the new name before the update and keep the old one.
 
 The server now renders the public careers pages and serves the discovery files. Before the
-update, make two changes:
-
-- Set `WEB_APP_SHELL_PATH` to the absolute path of the built `frontend/dist/client/index.html`,
-  as in [step 4](#4-settings).
-- Forward `/careers`, `/careers/*`, `/robots.txt`, `/sitemap.xml`, `/llms.txt` and
-  `/llms-full.txt` to the server, as in [Reverse proxy and HTTPS](#reverse-proxy-and-https). See
-  [Reverse proxy paths](configuration.md#reverse-proxy-paths).
-
-A proxy that forwards `/careers/*` to a server without the setting makes the application form
-answer `503`.
+update, set `WEB_APP_SHELL_PATH` to the absolute path of the built
+`frontend/dist/client/index.html`, as in [step 4](#4-settings). Do not change the proxy paths yet:
+1.0.0 does not serve them, so every public job page and application form would answer `404`.
 
 Replace every instance of 1.0.0 at the same time. A 1.0.0 instance does not read a cookie that a newer instance set, so with both behind one address, a user who signs in during the update can be asked to sign in again.
+
+After every instance runs the new build, forward `/careers`, `/careers/*`, `/robots.txt`,
+`/sitemap.xml`, `/llms.txt` and `/llms-full.txt` to the server, as in
+[Reverse proxy and HTTPS](#reverse-proxy-and-https). See
+[Reverse proxy paths](configuration.md#reverse-proxy-paths), and read there which of these files
+name your organizations. A proxy that forwards `/careers/*` to a server without
+`WEB_APP_SHELL_PATH` makes the application form answer `503`.
 
 If you return to 1.0.0, people who signed in since the update sign in again, and the theme, the
 language, and the active unit go back to their defaults. Returning is more than a change of build:
 restore the backup that you took before the update and run it with the old build, as
-[Back to an earlier version](backup.md#back-to-an-earlier-version) describes.
+[Back to an earlier version](backup.md#back-to-an-earlier-version) describes. Also remove the paths above from the proxy, or the public job pages and application forms
+answer `404`.
 
 ## 7. Check it
 
