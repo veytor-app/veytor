@@ -394,7 +394,6 @@ fn validate_questions(
                 "Points are 0 to 100.",
             ));
         }
-        let points = points.unwrap_or(0);
         let correct = options.iter().filter(|option| option.correct).count();
 
         if let Some(disqualifying) = &input.disqualifying_option_ids {
@@ -413,7 +412,7 @@ fn validate_questions(
                     "A knockout question is single choice.",
                 ));
             }
-            if points > 0 {
+            if points.is_some_and(|points| points > 0) {
                 issues.push(issue(
                     at("/points"),
                     "assessment.knockout_scored",
@@ -440,7 +439,7 @@ fn validate_questions(
                     "Name one or more options of this question, each once.",
                 ));
             }
-        } else if points > 0 {
+        } else if points.is_some_and(|points| points > 0) {
             scored = true;
             match input.kind {
                 QuestionType::FreeText => issues.push(issue(
@@ -460,7 +459,7 @@ fn validate_questions(
                 )),
                 QuestionType::SingleChoice | QuestionType::MultipleChoice => {}
             }
-        } else if correct > 0 {
+        } else if points == Some(0) && correct > 0 {
             issues.push(issue(
                 at("/options"),
                 "assessment.unscored_correct",
@@ -473,7 +472,7 @@ fn validate_questions(
             kind: input.kind,
             prompt,
             options,
-            points,
+            points: points.unwrap_or(0),
             knockout: input.disqualifying_option_ids.map(|ids| Knockout {
                 disqualifying_option_ids: ids
                     .into_iter()
@@ -915,3 +914,6 @@ pub async fn archive(
         .await?;
     Ok((row.try_into()?, true))
 }
+
+#[cfg(test)]
+mod tests;
