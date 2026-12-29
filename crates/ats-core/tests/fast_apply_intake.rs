@@ -1,5 +1,7 @@
 //! The intake transaction of a public application (career-site-and-fast-apply §7.6, step 4).
 
+use ats_core::spam::network::NetworkKey;
+use sha2::{Digest, Sha256};
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -550,6 +552,79 @@ async fn an_expired_link_retires_the_email_without_a_provider_call() {
     assert_eq!(
         f.count("SELECT count(*) FROM confirmation_email_outbox")
             .await,
+        0
+    );
+}
+
+/// Analytics and spam spec §8.3: the submission gets one mark, and neither its address, its
+/// prefix, nor an unkeyed digest of either is left in any table, the job payloads included.
+#[tokio::test]
+async fn a_submission_leaves_a_keyed_mark_and_no_trace_of_its_address() {
+    let f = fixture().await;
+    let key = NetworkKey::parse(ats_core::testing::TEST_SPAM_NETWORK_KEY).unwrap();
+    let new = f.submission(1).await;
+    let ip: IpAddr = "203.0.113.77".parse().unwrap();
+    let sender = intake::Sender {
+        ip,
+        network: Some(&key),
+    };
+    intake::store(&f.pool, &f.keys, f.org, &new, sender, ORIGIN, now())
+        .await
+        .unwrap();
+    assert_eq!(
+        f.count("SELECT count(*) FROM intake_network_marks").await,
+        1
+    );
+
+    let text = async |sql: &str| {
+        ats_core::testing::system_scalar(&f.pool, sql)
+            .await
+            .unwrap()
+    };
+    let tables = text(
+        "SELECT string_agg(format('%I.%I', table_schema, table_name), ',')
+         FROM information_schema.tables
+         WHERE table_schema IN ('public', 'underway') AND table_type = 'BASE TABLE'",
+    )
+    .await;
+    let mut stored = String::new();
+    for table in tables.split(',') {
+        let sql = format!("SELECT COALESCE(string_agg(t::text, ' '), '') FROM {table} t");
+        stored.push_str(&text(&sql).await);
+    }
+    assert!(
+        stored.contains(&new.id.as_uuid().to_string()),
+        "it reads the rows"
+    );
+    let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    for secret in ["203.0.113.77", "203.0.113"] {
+        assert!(!stored.contains(secret), "{secret}");
+        assert!(!stored.contains(&hex(secret.as_bytes())), "{secret}");
+        assert!(!stored.contains(&hex(&Sha256::digest(secret))), "{secret}");
+    }
+    for octets in [&[203, 0, 113, 77][..], &[203, 0, 113]] {
+        assert!(!stored.contains(&hex(&Sha256::digest(octets))));
+    }
+
+    // A deleted submission takes its mark, on whichever path deletes it.
+    let mut tx = f.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    for table in [
+        "confirmation_email_outbox",
+        "portal_links",
+        "application_submissions",
+    ] {
+        sqlx::query(&format!("DELETE FROM {table}"))
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+    assert_eq!(
+        f.count("SELECT count(*) FROM intake_network_marks").await,
         0
     );
 }
