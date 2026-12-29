@@ -41,8 +41,8 @@ pub async fn profile(
 ) -> Result<Option<Profile>, DbError> {
     let row = sqlx::query(&tenant_sql(
         "SELECT headline, current_title, current_company, skills, profile_url, timezone, source_label,
-                lawful_basis, epoch_micros(privacy_notice_due_at) AS due_at,
-                epoch_micros(privacy_notice_given_at) AS given_at, privacy_notice_via,
+                lawful_basis, (extract(epoch FROM privacy_notice_due_at) * 1000000)::bigint AS due_at,
+                (extract(epoch FROM privacy_notice_given_at) * 1000000)::bigint AS given_at, privacy_notice_via,
                 privacy_notice_version, privacy_notice_message_id, privacy_notice_address_kind,
                 encode(privacy_notice_address_hash, 'hex') AS privacy_notice_address_hash
          FROM candidate_sourcing_profiles
@@ -145,7 +145,7 @@ pub async fn prospect(
     id: JobProspectId,
 ) -> Result<Option<Prospect>, DbError> {
     sqlx::query(&tenant_sql(
-        "SELECT id, job_id, candidate_id, to_jsonb(status) AS status, application_id, epoch_micros(created_at) AS created_at
+        "SELECT id, job_id, candidate_id, to_jsonb(status) AS status, application_id, (extract(epoch FROM created_at) * 1000000)::bigint AS created_at
          FROM job_prospects WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3"))
         .bind(tx.organization_id().as_uuid()).bind(unit.as_uuid()).bind(id.as_uuid())
         .fetch_optional(tx.conn()).await?.map(read_prospect).transpose()
@@ -164,7 +164,7 @@ pub async fn add(
             (organization_id, business_unit_id, job_id, candidate_id, id, status, created_by, created_at, updated_at)
          VALUES ($1, $2, $3, $4, $5, 'sourced', $6::jsonb, to_timestamp($7::float8 / 1000000), to_timestamp($7::float8 / 1000000))
          ON CONFLICT (job_id, candidate_id) DO NOTHING
-         RETURNING id, job_id, candidate_id, to_jsonb(status) AS status, application_id, epoch_micros(created_at) AS created_at")
+         RETURNING id, job_id, candidate_id, to_jsonb(status) AS status, application_id, (extract(epoch FROM created_at) * 1000000)::bigint AS created_at")
         .bind(tx.organization_id().as_uuid()).bind(unit.as_uuid()).bind(job.as_uuid()).bind(candidate.as_uuid())
         .bind(JobProspectId::new().as_uuid()).bind(by.to_json()).bind(micros(at))
         .fetch_optional(tx.conn()).await?;
@@ -172,7 +172,7 @@ pub async fn add(
         return Ok((read_prospect(row)?, true));
     }
     let row = sqlx::query(&tenant_sql(
-        "SELECT id, job_id, candidate_id, to_jsonb(status) AS status, application_id, epoch_micros(created_at) AS created_at
+        "SELECT id, job_id, candidate_id, to_jsonb(status) AS status, application_id, (extract(epoch FROM created_at) * 1000000)::bigint AS created_at
          FROM job_prospects WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3 AND candidate_id = $4"))
         .bind(tx.organization_id().as_uuid()).bind(unit.as_uuid()).bind(job.as_uuid()).bind(candidate.as_uuid())
         .fetch_one(tx.conn()).await?;
@@ -187,7 +187,7 @@ pub async fn list(
     cursor: Option<(Timestamp, JobProspectId)>,
 ) -> Result<Vec<Prospect>, DbError> {
     sqlx::query(&tenant_sql(
-        "SELECT id, job_id, candidate_id, to_jsonb(status) AS status, application_id, epoch_micros(created_at) AS created_at
+        "SELECT id, job_id, candidate_id, to_jsonb(status) AS status, application_id, (extract(epoch FROM created_at) * 1000000)::bigint AS created_at
          FROM job_prospects WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3
            AND ($4::text IS NULL OR status = $4)
            AND ($5::bigint IS NULL OR (created_at, id) < (to_timestamp($5::float8 / 1000000), $6))
@@ -242,12 +242,12 @@ pub async fn sequence(
     lock: bool,
 ) -> Result<Option<Sequence>, DbError> {
     let sql = if lock {
-        "SELECT id, job_id, name, locale, steps, to_jsonb(status) AS status, epoch_micros(created_at) AS created_at,
-                epoch_micros(updated_at) AS updated_at
+        "SELECT id, job_id, name, locale, steps, to_jsonb(status) AS status, (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
+                (extract(epoch FROM updated_at) * 1000000)::bigint AS updated_at
          FROM outreach_sequences WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 FOR UPDATE"
     } else {
-        "SELECT id, job_id, name, locale, steps, to_jsonb(status) AS status, epoch_micros(created_at) AS created_at,
-                epoch_micros(updated_at) AS updated_at
+        "SELECT id, job_id, name, locale, steps, to_jsonb(status) AS status, (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
+                (extract(epoch FROM updated_at) * 1000000)::bigint AS updated_at
          FROM outreach_sequences WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3"
     };
     sqlx::query(&tenant_sql(sql))
@@ -266,8 +266,8 @@ pub async fn sequences(
     job: JobId,
 ) -> Result<Vec<Sequence>, DbError> {
     sqlx::query(&tenant_sql(
-        "SELECT id, job_id, name, locale, steps, to_jsonb(status) AS status, epoch_micros(created_at) AS created_at,
-                epoch_micros(updated_at) AS updated_at
+        "SELECT id, job_id, name, locale, steps, to_jsonb(status) AS status, (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
+                (extract(epoch FROM updated_at) * 1000000)::bigint AS updated_at
          FROM outreach_sequences WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3
          ORDER BY created_at DESC, id DESC"))
         .bind(tx.organization_id().as_uuid()).bind(unit.as_uuid()).bind(job.as_uuid())
@@ -343,17 +343,15 @@ pub async fn erase(
     unit: BusinessUnitId,
     id: CandidateId,
 ) -> Result<(), DbError> {
-    for sql in [
+    // Keep prospects for job counts. The candidate is anonymized in place.
+    sqlx::query(&tenant_sql(
         "DELETE FROM candidate_sourcing_profiles WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
-        "DELETE FROM job_prospects WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
-    ] {
-        sqlx::query(&tenant_sql(sql))
-            .bind(tx.organization_id().as_uuid())
-            .bind(unit.as_uuid())
-            .bind(id.as_uuid())
-            .execute(tx.conn())
-            .await?;
-    }
+    ))
+    .bind(tx.organization_id().as_uuid())
+    .bind(unit.as_uuid())
+    .bind(id.as_uuid())
+    .execute(tx.conn())
+    .await?;
     Ok(())
 }
 
@@ -369,7 +367,7 @@ pub async fn import_retry_after(
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('outreach.import:' || $1::text || ':' || $2::text, 0))")
         .bind(org).bind(&actor).execute(tx.conn()).await?;
     let oldest = sqlx::query_scalar::<_, i64>(&tenant_sql(
-        "SELECT epoch_micros(occurred_at) FROM audit_logs
+        "SELECT (extract(epoch FROM occurred_at) * 1000000)::bigint FROM audit_logs
          WHERE /*tenant*/organization_id = $1 AND action = 'outreach.profile_imported'
            AND actor = $2 AND occurred_at > to_timestamp($3::float8 / 1000000)
          ORDER BY occurred_at DESC LIMIT 1 OFFSET 599",

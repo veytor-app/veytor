@@ -17,7 +17,7 @@ CREATE TABLE candidate_sourcing_profiles (
     profile_url text CHECK (char_length(profile_url) <= 500 AND profile_url ~ '^https://[^/[:space:]]'),
     timezone text CHECK (timezone <> ''),
     source_label text CHECK (source_label ~ '^[a-z0-9_-]{1,40}$'),
-    lawful_basis jsonb CHECK ((jsonb_typeof(lawful_basis) = 'object'
+    lawful_basis jsonb CHECK (lawful_basis IS NULL OR (jsonb_typeof(lawful_basis) = 'object'
         AND lawful_basis ->> 'basis' IN ('legitimate_interest', 'not_required')) IS TRUE),
     privacy_notice_due_at timestamptz,
     privacy_notice_given_at timestamptz,
