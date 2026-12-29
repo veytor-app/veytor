@@ -21,7 +21,7 @@ use crate::email::{EmailSender, OutboundEmail};
 use crate::fast_apply::email::{self, ConfirmationEmail};
 use crate::fast_apply::{PendingConsent, takes_applications};
 use crate::ids::{ApplicationSubmissionId, BusinessUnitId, JobId, OrganizationId};
-use crate::repo::{micros, tenant_sql};
+use crate::repo::{self, micros, tenant_sql};
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
 /// Attempts one replica runs at once. Each holds one connection for up to the send deadline, so
@@ -66,6 +66,12 @@ FROM jobs j
 JOIN business_units u ON u.organization_id = j.organization_id AND u.id = j.business_unit_id
 JOIN organizations o ON o.id = j.organization_id
 WHERE /*tenant*/j.organization_id = $1 AND j.business_unit_id = $2 AND j.id = $3";
+
+/// The names of a talent pool email, which has no job.
+const UNIT_NAMES: &str = "SELECT u.name AS unit_name, o.slug
+FROM business_units u
+JOIN organizations o ON o.id = u.organization_id
+WHERE /*tenant*/u.organization_id = $1 AND u.id = $2";
 
 const RELEASE: &str = "UPDATE confirmation_email_outbox SET claimed_at = NULL
 WHERE /*tenant*/organization_id = $1 AND id = $2
@@ -219,7 +225,8 @@ impl ConfirmationMail {
     }
 
     /// Locks the submission, the mail row, and the link, and builds the message while all
-    /// three are still eligible and the job takes applications.
+    /// three are still eligible and the job takes applications (without a job, the unit is not
+    /// archived).
     async fn message(
         &self,
         tx: &mut TenantTx,
@@ -258,17 +265,36 @@ impl ConfirmationMail {
         else {
             return Ok(None);
         };
-        let job: Uuid = submission.try_get("job_id")?;
+        let job: Option<Uuid> = submission.try_get("job_id")?;
         let unit = BusinessUnitId::from_uuid(mail.business_unit_id);
-        if !takes_applications(tx, unit, JobId::from_uuid(job)).await? {
+        let open = match job {
+            Some(job) => takes_applications(tx, unit, JobId::from_uuid(job)).await?,
+            None => !repo::business_units::is_archived(tx, unit).await?,
+        };
+        if !open {
             return Ok(None);
         }
-        let names = sqlx::query(&tenant_sql(NAMES))
-            .bind(organization)
-            .bind(mail.business_unit_id)
-            .bind(job)
-            .fetch_one(tx.conn())
-            .await?;
+        let names = match job {
+            Some(job) => {
+                sqlx::query(&tenant_sql(NAMES))
+                    .bind(organization)
+                    .bind(mail.business_unit_id)
+                    .bind(job)
+                    .fetch_one(tx.conn())
+                    .await?
+            }
+            None => {
+                sqlx::query(&tenant_sql(UNIT_NAMES))
+                    .bind(organization)
+                    .bind(mail.business_unit_id)
+                    .fetch_one(tx.conn())
+                    .await?
+            }
+        };
+        let job_title = match job {
+            Some(_) => Some(names.try_get::<String, _>("title")?),
+            None => None,
+        };
 
         let Json(consents): Json<Vec<PendingConsent>> = submission.try_get("pending_consents")?;
         let purposes: Vec<Purpose> = consents.iter().map(|consent| consent.purpose).collect();
@@ -293,7 +319,7 @@ impl ConfirmationMail {
             submission_id: mail.submission_id,
             to: &recipient,
             locale,
-            job_title: &names.try_get::<String, _>("title")?,
+            job_title: job_title.as_deref(),
             unit_name: &names.try_get::<String, _>("unit_name")?,
             reference: &shown_reference,
             purposes: &purposes,

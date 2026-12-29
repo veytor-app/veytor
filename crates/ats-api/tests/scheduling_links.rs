@@ -2,6 +2,8 @@
 //! sweep, and the booking page's state (interview scheduling spec §7.4, §7.5).
 
 mod common;
+#[path = "../../ats-core/tests/email_support/mod.rs"]
+mod email_support;
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -26,6 +28,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use common::{AuthApp, TestResponse, call};
+use email_support::{Fixture, MockResend};
 
 /// The key of the test state (`AppState::new`).
 const LINK_KEY: [u8; 32] = [0x43; 32];
@@ -452,6 +455,46 @@ async fn two_attempts_of_one_issuance_share_a_key_and_a_resend_has_a_new_one() {
     assert_ne!(keys[1], keys[2]);
     let newest = token_of(sender.inner.sent()[1].email.text_body());
     assert_eq!(state_of(&world.app.router, &newest).await.status, 200);
+}
+
+/// Resend refuses a reused key with another payload, so a retry must post the bytes of the first
+/// attempt, or a delivered invitation can end `failed`.
+#[tokio::test]
+async fn a_retried_invitation_posts_the_same_request() {
+    let world = World::new().await;
+    let applied = world.applied(Some("ana@example.com")).await;
+    let link = world.link(&applied).await;
+    let attempt = async |status: u16| {
+        let mock = MockResend::start(Fixture {
+            status,
+            headers: Default::default(),
+            body: json!({}),
+        })
+        .await;
+        let outcome = world
+            .deliver_with(Arc::new(email_support::sender(&mock)), &link)
+            .await;
+        (outcome, mock.requests().remove(0))
+    };
+    let message_id = |body: &[u8]| {
+        let body: Value = serde_json::from_slice(body).unwrap();
+        body["headers"]["Message-ID"].clone()
+    };
+
+    let (outcome, lost) = attempt(500).await;
+    assert_eq!(outcome, Outcome::Retry);
+    let (outcome, retried) = attempt(200).await;
+    assert_eq!(outcome, Outcome::Sent);
+    assert_eq!(lost.body, retried.body);
+
+    // A resend is another message.
+    assert_eq!(world.resend(&link).await.status, 200);
+    let (_, resent) = attempt(200).await;
+    assert_ne!(
+        resent.header("idempotency-key"),
+        retried.header("idempotency-key")
+    );
+    assert_ne!(message_id(&resent.body), message_id(&retried.body));
 }
 
 #[tokio::test]
@@ -1158,6 +1201,150 @@ async fn an_expired_link_the_sweep_has_not_reached_is_over() {
     }
     let again = world.create(&applied).await;
     assert_eq!(again.status, 201, "{}", again.text);
+}
+
+/// A write that settles several dead links of one application locks them by ascending ID, as
+/// every writer of several links does.
+#[tokio::test]
+async fn a_write_settles_its_dead_links_in_id_order() {
+    const LOW: &str = "00000000-0000-0000-0000-000000000001";
+    const HIGH: &str = "00000000-0000-0000-0000-000000000002";
+    let world = World::new().await;
+    let applied = world.applied(Some("ana@example.com")).await;
+    let link = world.link(&applied).await;
+    let cancel = format!("scheduling-links/{link}/cancel");
+    assert_eq!(world.call("POST", &cancel, None).await.status, 200);
+    // The higher ID is stored first, so an unordered update locks it first.
+    for (id, nth) in [(HIGH, 0), (LOW, 1)] {
+        world
+            .execute(&format!(
+                "INSERT INTO scheduling_links
+                 SELECT (jsonb_populate_record(l, jsonb_build_object(
+                     'id', '{id}', 'status', 'open', 'cancel_reason', NULL,
+                     'expires_at', now() - interval '1 second', 'stage_id',
+                     (SELECT s.id FROM pipeline_stages s WHERE s.job_id = l.job_id
+                      ORDER BY s.id = l.stage_id DESC, s.id OFFSET {nth} LIMIT 1)))).*
+                 FROM scheduling_links l WHERE l.id = '{link}'"
+            ))
+            .await;
+    }
+
+    let mut holder = world.app.pool.begin().await.expect("begin");
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(world.org.as_uuid().to_string())
+        .execute(&mut *holder)
+        .await
+        .expect("scope");
+    let lock = |id: &str| format!("SELECT id FROM scheduling_links WHERE id = '{id}' FOR UPDATE");
+    sqlx::query(&lock(LOW))
+        .execute(&mut *holder)
+        .await
+        .expect("lock");
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *holder)
+        .await
+        .expect("pid");
+    let meanwhile = async {
+        testing::until_waiters_on(&world.app.pool, pid, 1).await;
+        sqlx::query(&lock(HIGH))
+            .execute(&mut *holder)
+            .await
+            .expect("no deadlock");
+        holder.commit().await.expect("commit");
+    };
+
+    let (created, ()) = tokio::join!(world.create(&applied), meanwhile);
+
+    assert_eq!(created.status, 201, "{}", created.text);
+}
+
+#[derive(Clone, Copy, Debug)]
+enum StaffWrite {
+    Cancel,
+    Resend,
+    Share,
+}
+
+/// Two staff writes on one link take the candidate first, so they run one after the other, in the
+/// order they arrived. Each write is also the second to arrive: a write that locked the link before
+/// the candidate would deadlock there.
+#[tokio::test]
+async fn two_staff_writes_on_one_link_run_in_one_order() {
+    use StaffWrite::{Cancel, Resend, Share};
+
+    for (first, second) in [
+        (Cancel, Resend),
+        (Resend, Cancel),
+        (Cancel, Share),
+        (Share, Cancel),
+    ] {
+        let world = World::new().await;
+        let applied = world.applied(Some("ana@example.com")).await;
+        let link = world.link(&applied).await;
+        let queued = world.queued().await;
+
+        let mut holder = world.app.pool.begin().await.expect("begin");
+        sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+            .bind(world.org.as_uuid().to_string())
+            .execute(&mut *holder)
+            .await
+            .expect("scope");
+        sqlx::query("SELECT id FROM candidates WHERE id = $1 FOR UPDATE")
+            .bind(applied.candidate)
+            .execute(&mut *holder)
+            .await
+            .expect("lock");
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *holder)
+            .await
+            .expect("pid");
+        let write = async |write| match write {
+            Cancel => world.cancel(&link).await,
+            Resend => world.resend(&link).await,
+            Share => world.share(&link).await,
+        };
+        let later = async {
+            testing::until_waiters_on(&world.app.pool, pid, 1).await;
+            let release = async {
+                testing::until_waiters_on(&world.app.pool, pid, 2).await;
+                holder.commit().await.expect("commit");
+            };
+            tokio::join!(write(second), release).0
+        };
+
+        let (one, two) = tokio::join!(write(first), later);
+
+        let case = format!("{first:?} then {second:?}");
+        // A cancel ends the link, so the write after it is refused.
+        let refused = matches!(first, Cancel);
+        assert_eq!(one.status, 200, "{case}: {}", one.text);
+        let expected = if refused { 409 } else { 200 };
+        assert_eq!(two.status, expected, "{case}: {}", two.text);
+
+        let (version, delivery, invitations, action) = match (first, second) {
+            (Resend, _) => (2, "pending", 1, Some("scheduling.link_resent")),
+            (Share, _) => (2, "shared", 0, Some("scheduling.link_shared")),
+            (Cancel, _) => (1, "pending", 0, None),
+        };
+        let stored = world
+            .scalar(&format!(
+                "SELECT concat_ws(' ', status, link_version, invitation_delivery)
+                 FROM scheduling_links WHERE id = '{link}'"
+            ))
+            .await;
+        assert_eq!(stored, format!("cancelled {version} {delivery}"), "{case}");
+        assert_eq!(world.queued().await, queued + invitations, "{case}");
+        let audited = world
+            .scalar(
+                "SELECT string_agg(action, ',' ORDER BY action) FROM audit_logs
+                 WHERE action LIKE 'scheduling.link%' AND action <> 'scheduling.link_created'",
+            )
+            .await;
+        let mut actions: Vec<&str> = action.into_iter().collect();
+        actions.push("scheduling.link_cancelled");
+        actions.sort_unstable();
+        assert_eq!(audited, actions.join(","), "{case}");
+    }
 }
 
 #[tokio::test]

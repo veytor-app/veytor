@@ -39,7 +39,7 @@ SELECT s.id, s.reference, j.title, s.contact_key_kind, s.contact_key_digest,
        (extract(epoch FROM s.confirmed_at) * 1000000)::bigint AS confirmed_at,
        d.object_key, d.size_bytes, d.kind AS document_kind
 FROM application_submissions s
-JOIN jobs j ON j.organization_id = s.organization_id
+LEFT JOIN jobs j ON j.organization_id = s.organization_id
     AND j.business_unit_id = s.business_unit_id AND j.id = s.job_id
 LEFT JOIN candidate_documents d ON d.organization_id = s.organization_id AND d.id = s.document_id
 WHERE /*tenant*/s.organization_id = $1 AND s.business_unit_id = $2 AND s.candidate_id = $3
@@ -135,7 +135,7 @@ async fn export(
         };
         submissions.push(json!({
             "reference": row.try_get::<String, _>("reference")?,
-            "job_title": row.try_get::<String, _>("title")?,
+            "job_title": row.try_get::<Option<String>, _>("title")?,
             "created_at": time(row, "created_at")?,
             "confirmed_at": confirmed_at,
             "confirmed_via": row.try_get::<Option<String>, _>("confirmed_via")?,

@@ -6,6 +6,11 @@
  *
  * - `/v1` and everything under it. No frontend route lives there.
  * - `/healthz`, `/readyz`, `/openapi.json`, and `/mcp` (the MCP endpoint), exactly.
+ * - The discovery files `/robots.txt`, `/sitemap.xml`, `/llms.txt`, and `/llms-full.txt`, exactly.
+ *
+ * The servers of the built app (the static server and `vite preview`) also forward `/careers/*`,
+ * which the API renders (ADR 0025). The development server does not: the API answers with the
+ * built shell, and that shell's `/assets/*` files do not exist there.
  *
  * Requests and answers pass through unchanged apart from `Host`: `Origin` reaches the API as the
  * browser sent it, so the API's `Origin` check sees the app's real origin, and `Cookie` and
@@ -14,11 +19,28 @@
 import type { ProxyOptions } from "vite";
 
 /** The exact paths outside `/v1` that belong to the API. */
-export const API_EXACT_PATHS = ["/healthz", "/readyz", "/openapi.json", "/mcp"] as const;
+export const API_EXACT_PATHS = [
+  "/healthz",
+  "/readyz",
+  "/openapi.json",
+  "/mcp",
+  "/robots.txt",
+  "/sitemap.xml",
+  "/llms.txt",
+  "/llms-full.txt",
+] as const;
 
 /** Whether a request path (without its query string) belongs to the API. */
 export function isApiPath(pathname: string): boolean {
   return pathname === "/v1" || pathname.startsWith("/v1/") || (API_EXACT_PATHS as readonly string[]).includes(pathname);
+}
+
+/**
+ * Whether a server of the built app forwards a request path to the API: an API path, or one of the
+ * public careers pages the API renders.
+ */
+export function isBuiltAppApiPath(pathname: string): boolean {
+  return isApiPath(pathname) || pathname.startsWith("/careers/");
 }
 
 /**
@@ -33,12 +55,15 @@ export function apiProxyTarget(env: Record<string, string | undefined> = process
 /**
  * Vite `server.proxy` and `preview.proxy` entries for the API paths. Vite tests a key that starts
  * with `^` as a regular expression against the request URL, query string included.
+ *
+ * `careersPages` adds `/careers/*`, for `vite preview` only (see the top of this file).
  */
-export function viteApiProxy(target: string): Record<string, ProxyOptions> {
+export function viteApiProxy(target: string, { careersPages = false } = {}): Record<string, ProxyOptions> {
   // `changeOrigin: false` keeps every request header as sent; no cookie domain or path rewrite.
   const options: ProxyOptions = { target, changeOrigin: false, xfwd: false, ws: false };
   return {
     "^/v1(?:[/?#]|$)": options,
-    "^/(?:healthz|readyz|openapi\\.json|mcp)(?:[?#]|$)": options,
+    "^/(?:healthz|readyz|openapi\\.json|mcp|robots\\.txt|sitemap\\.xml|llms(?:-full)?\\.txt)(?:[?#]|$)": options,
+    ...(careersPages ? { "^/careers/": options } : {}),
   };
 }

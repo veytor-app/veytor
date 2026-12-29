@@ -15,15 +15,18 @@ use sqlx::{PgPool, Row as _};
 use uuid::Uuid;
 
 use super::delivery::fill;
+use super::link::SchedulingLinkKey;
 use super::{
     CalendarSync, CalendarSyncOperation, CalendarSyncReason, ConfirmationDelivery,
-    ScheduledEventCancelReason, ScheduledEventStatus, notices,
+    InvitationDelivery, ScheduledEventCancelReason, ScheduledEventStatus, notices,
 };
 use crate::ai::Clock;
 use crate::country_packs::{CountryCode, NoticeLocale};
 use crate::db::DbError;
 use crate::email::{EmailError, EmailSender, IdempotencyKey, Mailbox, OutboundEmail};
-use crate::ids::{BusinessUnitId, CandidateId, JobId, OrganizationId, ScheduledEventId, UserId};
+use crate::ids::{
+    BusinessUnitId, CandidateId, JobId, OrganizationId, ScheduledEventId, SchedulingLinkId, UserId,
+};
 use crate::jobs::JobLanguage;
 use crate::offers::letter::format_date;
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
@@ -48,7 +51,10 @@ SELECT e.job_id, e.interviewer_user_id, e.status, e.cancel_reason, e.calendar_sy
     (extract(epoch FROM e.starts_at) * 1000000)::bigint AS starts_at, l.title,
     e.calendar_sync_reason, e.sync_generation, e.interviewer_time_zone, l.application_id,
     CASE WHEN l.created_by ->> 'kind' = 'user'
-        THEN (l.created_by ->> 'id')::uuid END AS creator
+        THEN (l.created_by ->> 'id')::uuid END AS creator,
+    CASE WHEN l.status = 'open'
+        THEN (extract(epoch FROM l.expires_at) * 1000000)::bigint END AS link_open_until,
+    l.id AS link_id, l.invitation_delivery, l.sent_to_digest
 FROM scheduled_events e
 JOIN scheduling_links l ON l.organization_id = e.organization_id AND l.id = e.link_id
 WHERE /*tenant*/e.organization_id = $1 AND e.id = $2
@@ -73,6 +79,8 @@ pub struct Settings {
     pub sender: Arc<dyn EmailSender>,
     /// The origin of the message IDs.
     pub public_origin: String,
+    /// Tells whether a link was sent to the candidate's current address.
+    pub link_key: SchedulingLinkKey,
     pub clock: Arc<dyn Clock>,
     pub lock_timeout: Duration,
 }
@@ -109,6 +117,11 @@ struct Event {
     application: Uuid,
     /// The user who created the link.
     creator: Option<UserId>,
+    /// The end of the link while it is `open`; it may have passed.
+    link_open_until: Option<Timestamp>,
+    link: SchedulingLinkId,
+    invitation: InvitationDelivery,
+    sent_to_digest: Option<Vec<u8>>,
     /// `None` for an erased candidate and for one without an email.
     email: Option<String>,
     locale: NoticeLocale,
@@ -162,7 +175,9 @@ async fn lock(tx: &mut TenantTx, id: ScheduledEventId) -> Result<Option<Event>, 
         }
         _ => None,
     };
+    let invitation: String = row.try_get("invitation_delivery")?;
     let creator: Option<Uuid> = row.try_get("creator")?;
+    let link_open_until: Option<i64> = row.try_get("link_open_until")?;
     Ok(Some(Event {
         unit,
         candidate: candidate_id,
@@ -187,11 +202,31 @@ async fn lock(tx: &mut TenantTx, id: ScheduledEventId) -> Result<Option<Event>, 
         interviewer_time_zone: row.try_get("interviewer_time_zone")?,
         application: row.try_get("application_id")?,
         creator: creator.map(UserId::from_uuid),
+        link_open_until: link_open_until.map(from_micros),
+        link: SchedulingLinkId::from_uuid(row.try_get("link_id")?),
+        invitation: InvitationDelivery::parse(&invitation)
+            .ok_or_else(|| unreadable("invitation delivery"))?,
+        sent_to_digest: row.try_get("sent_to_digest")?,
         email: (!candidate.is_anonymized())
             .then(|| candidate.email.clone())
             .flatten(),
         locale: candidate.locale,
     }))
+}
+
+/// Whether the candidate has the link's current version: staff shared it, or its last
+/// invitation reached the address they have now. A resend ends the older version before it
+/// delivers the next one.
+fn holds_working_link(event: &Event, key: &SchedulingLinkKey) -> bool {
+    match event.invitation {
+        InvitationDelivery::Shared => true,
+        InvitationDelivery::Sent => key.sent_to_email(
+            event.link,
+            event.email.as_deref(),
+            event.sent_to_digest.as_deref(),
+        ),
+        _ => false,
+    }
 }
 
 async fn end(
@@ -272,7 +307,7 @@ async fn confirmation(
         None
     } else {
         let key = format!("scheduling-confirmation.{}", input.event_id);
-        compose(&mut tx, settings, &event, input.message, &key).await?
+        compose(&mut tx, &event, input.message, &key, None).await?
     };
     let end_now = if skipped {
         Some(ConfirmationDelivery::Skipped)
@@ -376,7 +411,15 @@ async fn change(
         return Ok(Outcome::Done);
     }
     let key = format!("scheduling-change.{}", input.event_id);
-    let message = compose(&mut tx, settings, &event, input.message, &key).await?;
+    // A staff cancel may leave the link open: the email says so to a candidate who holds it.
+    // Read under the candidate's lock, which every write of a link takes; the link itself is not
+    // in the email, because it is never stored.
+    let open_until = event.link_open_until.filter(|until| {
+        input.message == SchedulingMessage::CancelledByTeam
+            && *until > settings.clock.now()
+            && holds_working_link(&event, &settings.link_key)
+    });
+    let message = compose(&mut tx, &event, input.message, &key, open_until).await?;
     tx.commit().await?;
     let Some(message) = message else {
         return Ok(Outcome::Done);
@@ -522,6 +565,7 @@ macro_rules! pack {
             rescheduled: texts!($pack, "rescheduled"),
             cancelled: texts!($pack, "cancelled"),
             cancelled_by_team: texts!($pack, "cancelled_by_team"),
+            cancelled_by_team_open: texts!($pack, "cancelled_by_team_open"),
             meeting_link_pending: texts!($pack, "meeting_link_pending"),
         }
     };
@@ -533,6 +577,8 @@ struct Pack {
     rescheduled: [&'static str; 2],
     cancelled: [&'static str; 2],
     cancelled_by_team: [&'static str; 2],
+    /// The same, while the candidate can book again.
+    cancelled_by_team_open: [&'static str; 2],
     meeting_link_pending: [&'static str; 2],
 }
 
@@ -583,6 +629,8 @@ struct Values<'a> {
     interviewer_name: &'a str,
     start_local: &'a str,
     video_link: Option<&'a str>,
+    /// Set while a cancelled interview's link still books.
+    open_until: Option<&'a str>,
 }
 
 /// The subject and body from the pack of the job's country, in the candidate's language.
@@ -605,6 +653,9 @@ fn render(
         SchedulingMessage::Confirmation => pack.confirmation,
         SchedulingMessage::Rescheduled => pack.rescheduled,
         SchedulingMessage::Cancelled => pack.cancelled,
+        SchedulingMessage::CancelledByTeam if values.open_until.is_some() => {
+            pack.cancelled_by_team_open
+        }
         SchedulingMessage::CancelledByTeam => pack.cancelled_by_team,
         SchedulingMessage::SyncFailed
         | SchedulingMessage::ManualCleanup
@@ -620,6 +671,7 @@ fn render(
         ("{interviewer_name}", values.interviewer_name),
         ("{start_local}", values.start_local),
         ("{video_link}", video_link),
+        ("{open_until}", values.open_until.unwrap_or_default()),
     ];
     let template = texts[language];
     let (subject, body) = template.split_once("\n---\n").unwrap_or(("", template));
@@ -628,10 +680,10 @@ fn render(
 
 async fn compose(
     tx: &mut TenantTx,
-    settings: &Settings,
     event: &Event,
     message: SchedulingMessage,
     key: &str,
+    open_until: Option<Timestamp>,
 ) -> Result<Option<OutboundEmail>, DbError> {
     let Some(address) = event.email.as_deref() else {
         return Ok(None);
@@ -645,6 +697,8 @@ async fn compose(
     let interviewer = repo::users::get(tx, event.interviewer)
         .await?
         .ok_or_else(|| unreadable("interviewer of an event"))?;
+    let zone = event.time_zone.as_deref();
+    let open_until = open_until.map(|until| start_local(until, zone, event.locale));
     let Some((subject, body)) = render(
         message,
         job.content.location.country,
@@ -654,19 +708,16 @@ async fn compose(
             job_title: &job.content.title,
             interview_title: event.title.as_deref().unwrap_or_default(),
             interviewer_name: &interviewer.display_name,
-            start_local: &start_local(event.starts_at, event.time_zone.as_deref(), event.locale),
+            start_local: &start_local(event.starts_at, zone, event.locale),
             video_link: event.video_url.as_deref(),
+            open_until: open_until.as_deref(),
         },
     ) else {
         return Ok(None);
     };
-    let message_id =
-        crate::portal::new_message_id(&crate::portal::message_domain(&settings.public_origin));
     let key = IdempotencyKey::new(key);
     Ok(Mailbox::new(address)
-        .and_then(|mailbox| {
-            OutboundEmail::new(vec![mailbox], subject, body, key?)?.with_message_id(&message_id)
-        })
+        .and_then(|mailbox| OutboundEmail::new(vec![mailbox], subject, body, key?))
         .ok())
 }
 
@@ -676,13 +727,14 @@ mod tests {
 
     #[test]
     fn every_message_text_has_a_subject_and_only_known_placeholders() {
-        const ALLOWED: [&str; 6] = [
+        const ALLOWED: [&str; 7] = [
             "organization_name",
             "job_title",
             "interview_title",
             "interviewer_name",
             "start_local",
             "video_link",
+            "open_until",
         ];
         for pack in [GENERIC, BR, US] {
             for template in [
@@ -690,6 +742,7 @@ mod tests {
                 pack.rescheduled,
                 pack.cancelled,
                 pack.cancelled_by_team,
+                pack.cancelled_by_team_open,
             ]
             .concat()
             {
@@ -700,6 +753,11 @@ mod tests {
                 }
             }
             assert!(pack.confirmation.iter().all(|t| t.contains("{video_link}")));
+            assert!(
+                pack.cancelled_by_team_open
+                    .iter()
+                    .all(|t| t.contains("{open_until}"))
+            );
         }
     }
 

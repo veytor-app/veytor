@@ -57,7 +57,7 @@ layout.
   start, because it could change the records that are meant to be append-only.
 
 Both layouts need the pgvector extension, which only a superuser can create. PostgreSQL's usual
-limit of 100 connections is too low: one server process can open 191. **(superuser)** Raise the
+limit of 100 connections is too low: one server process can open 202. **(superuser)** Raise the
 limit, then restart PostgreSQL. [Connections](database.md#connections) shows how to size it.
 
 ```sql
@@ -138,6 +138,10 @@ Then edit `$HOME/veytor/veytor.env`:
 - With `veytor-ee`, add the line `VEYTOR_LICENSE_KEY=...` with your
   [license key](enterprise-license.md#setting-the-key).
 - Set `PUBLIC_ORIGIN` to the address people type in the browser, without a path.
+- Add the line `WEB_APP_SHELL_PATH=` with the absolute path of `frontend/dist/client/index.html`,
+  so that the server can render the public careers pages. The account that runs the server must be
+  able to read the file, and it must come from the same release as the server. See
+  [Careers pages](configuration.md#careers-pages).
 
 Keep a backup of this file. The identity digest key cannot be replaced, and a database cannot
 start with another one. [Back up and restore](backup.md) says what else belongs to a backup. [Configuration](configuration.md) describes every setting.
@@ -209,7 +213,7 @@ Save this as `Caddyfile`, with your host name and the absolute path of `frontend
 
 ```caddy
 ats.example.com {
-	@api path /v1 /v1/* /healthz /readyz /openapi.json /mcp
+	@api path /v1 /v1/* /healthz /readyz /openapi.json /mcp /careers /careers/* /robots.txt /sitemap.xml /llms.txt /llms-full.txt
 	handle @api {
 		reverse_proxy 127.0.0.1:8080 {
 			flush_interval -1
@@ -260,6 +264,18 @@ authority (`caddy trust`).
 ### Updating from 1.0.0
 
 Cookie and header names changed from `talvoro` to `veytor` (ADR 0019). The update signs nobody out: the new release accepts the 1.0.0 names until 2.0. If a reverse proxy, firewall or log rule names one of these cookies or headers, add the new name before the update and keep the old one.
+
+The server now renders the public careers pages and serves the discovery files. Before the
+update, make two changes:
+
+- Set `WEB_APP_SHELL_PATH` to the absolute path of the built `frontend/dist/client/index.html`,
+  as in [step 4](#4-settings).
+- Forward `/careers`, `/careers/*`, `/robots.txt`, `/sitemap.xml`, `/llms.txt` and
+  `/llms-full.txt` to the server, as in [Reverse proxy and HTTPS](#reverse-proxy-and-https). See
+  [Reverse proxy paths](configuration.md#reverse-proxy-paths).
+
+A proxy that forwards `/careers/*` to a server without the setting makes the application form
+answer `503`.
 
 Replace every instance of 1.0.0 at the same time. A 1.0.0 instance does not read a cookie that a newer instance set, so with both behind one address, a user who signs in during the update can be asked to sign in again.
 

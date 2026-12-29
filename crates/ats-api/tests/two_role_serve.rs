@@ -11,6 +11,8 @@ use std::time::Duration;
 use ats_api::app::{ApiConfig, PreparedApi};
 use ats_core::auth::bootstrap::{BootstrapInput, bootstrap};
 use ats_core::auth::password::Argon2Passwords;
+use ats_core::imports::commit::CommitJob;
+use ats_core::jobs::indexing::IndexingAction;
 use ats_core::privacy::jobs as privacy;
 use ats_core::queue::{
     CalendarSyncInput, EVALUATE_FIT_QUEUE, EXPLAIN_FIT_QUEUE, EvaluateFitInput, ExplainFitInput,
@@ -55,6 +57,25 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
     let empty = || json!({});
     let value = |input: serde_json::Result<Value>| input.expect("serialize a queue input");
     let mut inputs = BTreeMap::from([
+        (
+            ats_core::imports::commit::COMMIT_QUEUE,
+            value(serde_json::to_value(CommitJob {
+                organization_id: org,
+                batch_id: id,
+                revision: 1,
+            })),
+        ),
+        (
+            ats_core::jobs::indexing::GOOGLE_INDEXING_QUEUE,
+            value(serde_json::to_value(
+                ats_core::jobs::indexing::GoogleIndexingNotify {
+                    organization_id: org,
+                    job_id: id,
+                    url: format!("{ORIGIN}/careers/acme/jobs/{id}"),
+                    action: IndexingAction::Updated,
+                },
+            )),
+        ),
         (
             ats_core::webhooks::DISPATCH_QUEUE,
             value(serde_json::to_value(DispatchInput {
@@ -331,9 +352,14 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
 fn ids_only(input: &Value) -> bool {
     match input {
         Value::Null | Value::Number(_) | Value::Bool(_) => true,
-        // The one word that is no ID: which interview message or notice to send.
+        // The words that are no ID: which interview message or notice to send, what to tell
+        // Google, and the public address of a job page, which ends in the job's ID.
         Value::String(text) => {
             Uuid::parse_str(text).is_ok()
+                || serde_json::from_value::<IndexingAction>(input.clone()).is_ok()
+                || text
+                    .strip_prefix(&format!("{ORIGIN}/careers/acme/jobs/"))
+                    .is_some_and(|job| Uuid::parse_str(job).is_ok())
                 || serde_json::from_value::<SchedulingMessage>(input.clone()).is_ok()
         }
         Value::Array(items) => items.iter().all(ids_only),

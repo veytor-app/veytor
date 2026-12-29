@@ -87,3 +87,5 @@ and a run that uses them is not the scenario:
 
 - `pipeline-board`: ATS-004 §7.9. See `scenarios/pipeline-board/README.md`.
 - `analytics`: ATS-016 §10. See `scenarios/analytics/README.md`.
+- `imports`: ADR 0024, "Budgets". One person, one file of 50,000 rows; its steps are timed, not paced. See
+  `scenarios/imports/README.md`.

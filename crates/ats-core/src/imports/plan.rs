@@ -255,6 +255,23 @@ fn keys_of(values: &RowValues) -> BTreeMap<KeyName, String> {
     )
 }
 
+/// Each key of the row that a stored candidate holds, with that candidate.
+pub(super) fn held_keys(values: &RowValues, existing: &Existing) -> Vec<KeyConflict> {
+    let book = Book::new(existing);
+    keys_of(values)
+        .iter()
+        .filter_map(|(name, value)| {
+            let person = &book.people[book.holder_of(*name, value)?];
+            let (candidate_id, holder_line) = person.holder.named();
+            Some(KeyConflict {
+                key: *name,
+                candidate_id,
+                holder_line,
+            })
+        })
+        .collect()
+}
+
 impl Book {
     fn new(existing: &Existing) -> Self {
         let mut book = Self {

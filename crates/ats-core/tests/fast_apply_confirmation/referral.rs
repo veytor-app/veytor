@@ -418,10 +418,18 @@ fn no_organization_reaches_another_organizations_links_or_feed() {
                     }
                     _ => {
                         let their_site = format!("{}-site", theirs.slug);
-                        let crossed =
-                            public::feed(&fixture.pool, &mine.slug, Some(&their_site)).await;
+                        let crossed = public::feed(
+                            &fixture.pool,
+                            &mine.slug,
+                            Some(&their_site),
+                            jiff::Timestamp::now(),
+                        )
+                        .await;
                         assert!(matches!(crossed, Err(PublicError::NotFound)));
-                        let own = public::feed(&fixture.pool, &mine.slug, None).await.unwrap();
+                        let own =
+                            public::feed(&fixture.pool, &mine.slug, None, jiff::Timestamp::now())
+                                .await
+                                .unwrap();
                         assert!(own.jobs.iter().all(|job| job.summary.id == fixture.job));
                         assert_eq!(own.jobs.len(), 1);
                     }

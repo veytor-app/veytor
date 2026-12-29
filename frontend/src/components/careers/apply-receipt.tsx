@@ -19,10 +19,13 @@ export function ApplyReceipt({
   organizationSlug,
   organizationName,
   receipt,
+  copy = "jobs.fastApply.receipt",
 }: {
   organizationSlug: string;
   organizationName: string;
   receipt: ApplicationReceipt;
+  /** A talent pool submission is not an application, and the words say so. */
+  copy?: "jobs.fastApply.receipt" | "jobs.poolForm.receipt";
 }) {
   const { t } = useTranslation();
   const token = receipt.confirmation_token;
@@ -42,14 +45,12 @@ export function ApplyReceipt({
             className="font-display text-2xl font-semibold tracking-tight"
             data-testid="apply-receipt-title"
           >
-            {token ? t("jobs.fastApply.receipt.phoneTitle") : t("jobs.fastApply.receipt.emailTitle")}
+            {token ? t("jobs.fastApply.receipt.phoneTitle") : t(`${copy}.emailTitle`)}
           </h1>
-          <p data-testid="apply-receipt-text">
-            {token ? t("jobs.fastApply.receipt.phone") : t("jobs.fastApply.receipt.email")}
-          </p>
+          <p data-testid="apply-receipt-text">{token ? t("jobs.fastApply.receipt.phone") : t(`${copy}.email`)}</p>
           {token ? null : (
             <p className="text-muted-foreground text-sm" data-testid="apply-receipt-fallback">
-              {t("jobs.fastApply.receipt.emailFallback")}
+              {t(`${copy}.emailFallback`)}
             </p>
           )}
         </div>

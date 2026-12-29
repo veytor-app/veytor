@@ -1,0 +1,9 @@
+{organization_name} cancelou a sua entrevista para {job_title}
+---
+Olá,
+
+{organization_name} cancelou a sua entrevista para a vaga de {job_title} em {start_local}.
+
+Você pode escolher outro horário pelo link de agendamento que já recebeu, até {open_until}.
+
+Em caso de dúvida, fale com a equipe.

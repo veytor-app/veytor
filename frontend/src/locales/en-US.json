@@ -281,7 +281,9 @@
     "settingsMcp": "MCP and webhooks",
     "referrals": "Referrals",
     "analytics": "Analytics",
-    "offers": "Offers"
+    "offers": "Offers",
+    "settingsCalendar": "Calendar",
+    "settingsInterviewerPools": "Interviewer pools"
   },
   "shell": {
     "home": "Veytor home",
@@ -396,6 +398,10 @@
       "manual": "Manual edits",
       "publishVersion": "Publish this version",
       "rollback": "Roll back",
+      "templateTexts": {
+        "unchanged": "Candidates will see template texts that were not changed, in these sections: {{sections}}.",
+        "unchecked": "The template texts could not be checked. Review the preview before you publish."
+      },
       "confirmPublish": "Publish this version?",
       "confirmDescription": "This revision will replace the live career site at the address below.",
       "slug": "Site address slug",
@@ -425,6 +431,9 @@
       "allCountries": "All countries",
       "allDepartments": "All departments",
       "noRoles": "No open roles match.",
+      "search": "Search roles",
+      "workplaceType": "Workplace",
+      "allWorkplaceTypes": "All workplaces",
       "sites": "Career sites",
       "fields": {
         "title": "Title",
@@ -438,7 +447,10 @@
         "author": "Author name",
         "role": "Author role",
         "question": "Question",
-        "answer": "Answer"
+        "answer": "Answer",
+        "subtitle": "Subtitle",
+        "duration": "Duration (optional)",
+        "summary": "Summary"
       },
       "fonts": {
         "veytor": "Veytor fonts",
@@ -458,6 +470,10 @@
         "team_testimonials": "Team testimonials",
         "faq_accordion": "Frequently asked questions",
         "cta_banner": "Call to action",
+        "hiring_process": "Hiring process",
+        "problem_spaces": "Problem spaces",
+        "talent_pool_cta": "Talent pool",
+        "work_model_highlight": "Work model",
         "open_roles_board": "Open roles"
       },
       "unconfirmed": "We could not confirm that the change was saved. Check the version history before you try again.",
@@ -466,6 +482,19 @@
         "description": "Your manual edits are not saved. If you leave this page, they are lost.",
         "stay": "Stay on this page",
         "confirm": "Leave and lose edits"
+      },
+      "addSection": "Add a section",
+      "removeSection": "Remove section: {{section}}",
+      "unsaved": "Unsaved changes",
+      "gallery": {
+        "title": "Start from an inspiration",
+        "description": "A base replaces the theme and sections in a new revision. Nothing goes live until you publish.",
+        "explore": "Explore inspirations",
+        "vertical": "Industry",
+        "inspiredBy": "Inspired by the style of {{brands}}.",
+        "use": "Use as a base",
+        "unsaved": "Save or discard your edits before you use a base.",
+        "failed": "Could not load the inspirations."
       }
     },
     "workflow": {
@@ -824,7 +853,10 @@
         "periodNone": "Choose a period",
         "description": "Job description",
         "descriptionHint": "Plain text. Leave a blank line between paragraphs, and start a line with a hyphen and a space for a list item.",
-        "postalCode": "Postal code"
+        "postalCode": "Postal code",
+        "validThrough": "Valid through",
+        "validThroughHint": "The last day search engines can list the job. It does not close the job.",
+        "postalCodeHint": "Public on the job page."
       },
       "openings": {
         "targetStartDate": "Opening {{number}}: target start date",
@@ -860,6 +892,7 @@
         "empty": "No scorecard attributes."
       },
       "validation": {
+        "dateInvalid": "Enter a valid date.",
         "titleRequired": "Enter a title.",
         "departmentTooLong": "Department must be at most 80 characters.",
         "titleTooLong": "Use at most 200 characters.",
@@ -887,7 +920,8 @@
         "salaryMinAboveMax": "The maximum must be at least the minimum.",
         "salaryPeriodRequired": "Choose the period the salary is for.",
         "salaryWithoutAmounts": "Enter the amounts, or set the period back to none."
-      }
+      },
+      "readOnlyOpen": "This job is open. Only its posting period can change."
     },
     "architect": {
       "open": "Draft with AI",
@@ -1012,7 +1046,8 @@
         "csrf": "The page could not send your application. Reload it and try again.",
         "unavailable": "Your application was not sent. Try again in a few minutes.",
         "offline": "You are offline, so your application was not sent. Send it again when you are back online.",
-        "unknownOutcome": "We do not know whether your application was sent. Check for the confirmation message before you send it again."
+        "unknownOutcome": "We do not know whether your application was sent. Check for the confirmation message before you send it again.",
+        "consentRequired": "Tick this consent to join the talent pool."
       },
       "receipt": {
         "emailTitle": "Check your email",
@@ -1033,21 +1068,26 @@
           "unavailable": "That did not work. Try again in a few minutes.",
           "jobClosed": "This job closed before you confirmed. Your application was not sent, and what you submitted for it has been deleted.",
           "cap": "This application already has the most submissions allowed, so this one was not added.",
-          "gone": "This application can no longer be confirmed. An application waits 48 hours for confirmation. Apply again if you still want the job."
+          "gone": "This application can no longer be confirmed. An application waits 48 hours for confirmation. Apply again if you still want the job.",
+          "noticeChanged": "The privacy notice changed before you confirmed. Nothing was recorded, and what you sent has been deleted. Send your request again if you still want to join.",
+          "talentPoolCap": "You already have the most talent pool requests allowed in 30 days, so this one was not added.",
+          "talentPoolClosed": "Talent pool requests closed before you confirmed. Your request was not sent, and what you submitted for it has been deleted.",
+          "talentPoolGone": "This request can no longer be confirmed. A request waits 48 hours for confirmation. Send it again if you still want to join."
         }
       },
       "outcome": {
         "title": "Application confirmed",
+        "talentPoolTitle": "Request confirmed",
         "granted": "You gave consent for: {{purposes}}.",
         "none_ticked": "You gave no optional consent.",
         "not_recorded": "Your application is confirmed. Your consent choice was not recorded, because this phone number is shared with another record. To give consent, ask {{organization}} to check your identity, or sign in to its privacy portal with a link sent to an email address the organization has for you.",
         "portal_only": "Your application is confirmed. Consent cannot be given with this phone number alone. To give consent, ask {{organization}} to check your identity, or sign in to its privacy portal with a link sent to an email address the organization has for you."
       },
       "toConfirm": {
-        "title": "Applications to confirm",
-        "description": "An application is sent to the employer only after you confirm it. Confirm only the ones you made: check the reference.",
-        "loading": "Loading your applications",
-        "loadFailed": "Your applications could not be loaded.",
+        "title": "Applications and requests to confirm",
+        "description": "An application or a talent pool request is sent to the employer only after you confirm it. Confirm only what you sent: check the reference.",
+        "loading": "Loading your applications and requests",
+        "loadFailed": "Your applications and requests could not be loaded.",
         "retry": "Try again",
         "empty": "There is nothing left to confirm.",
         "linked": "From the link you opened",
@@ -1062,14 +1102,17 @@
         "confirming": "Confirming…",
         "failed": "That did not work. Try again in a few minutes.",
         "invalidTitle": "This link cannot be used",
-        "invalid": "A confirmation link works once and for a limited time. If you already confirmed your application, you do not need to do anything. If not, open the link of another confirmation email, or apply again. The privacy portal helps only if this organization already has a confirmed application from you.",
+        "invalid": "A confirmation link works once and for a limited time. If you already confirmed, you do not need to do anything. If not, open the link of another confirmation email, or send your application or request again. The privacy portal helps only if this organization already has a confirmed application or request from you.",
         "toPortal": "Go to the privacy portal",
         "signOut": "Sign out",
         "signOutFailed": "You could not be signed out. Try again.",
         "opening": "Opening your link",
         "openFailed": "The link could not be opened. Try again.",
         "theOrganization": "the organization",
-        "unconfirmed": "We could not confirm your application. It may already be sent. Try again in a few minutes."
+        "unconfirmed": "We could not confirm your application. It may already be sent. Try again in a few minutes.",
+        "unconfirmedTalentPool": "We could not confirm your request. It may already be sent. Try again in a few minutes.",
+        "talentPool": "Talent pool",
+        "confirmTalentPool": "Confirm request"
       },
       "documents": {
         "title": "Documents",
@@ -1279,6 +1322,38 @@
         "saving": "Saving",
         "failed": "This setting was not saved.",
         "unconfirmed": "We could not confirm whether this setting was saved. Reload the page to check it."
+      }
+    },
+    "validThrough": {
+      "title": "Posting period",
+      "save": "Save date",
+      "conflict": "This job is no longer open, so the date cannot be changed."
+    },
+    "poolForm": {
+      "back": "Back to the careers site",
+      "title": "Join our talent pool",
+      "intro": "Leave your details and resume, and this organization can consider you for future roles.",
+      "purposes": {
+        "talent_pool": "Keep me in the talent pool for future roles",
+        "ai_scoring": "AI-assisted evaluation of my profile"
+      },
+      "consentHint": "The talent pool consent is required. AI-assisted evaluation is optional. Without it, recruiters can still open your record, but you do not appear in talent pool searches or in suggestions for new jobs.",
+      "loading": "Loading the talent pool form",
+      "loadFailed": "The talent pool form could not be loaded.",
+      "submit": "Join the talent pool",
+      "receipt": {
+        "emailTitle": "Check your email",
+        "email": "A confirmation link is on its way. You join the talent pool only after you confirm.",
+        "emailFallback": "If no email arrives within an hour, send the form again after 24 hours, or ask the organization."
+      },
+      "errors": {
+        "rateLimited": "Too many submissions from this connection. Try again later.",
+        "closed": "This talent pool no longer accepts submissions.",
+        "formChanged": "The form changed. Choose your consents again, then send.",
+        "csrf": "The page could not send your details. Reload it and try again.",
+        "unavailable": "Your details were not sent. Try again in a few minutes.",
+        "offline": "You are offline, so your details were not sent. Send them again when you are back online.",
+        "unknownOutcome": "We do not know whether your details were sent. Check for the confirmation message before you send them again."
       }
     }
   },
@@ -1910,7 +1985,7 @@
     }
   },
   "interviews": {
-    "description": "The scorecards you are asked to fill in, and the ones you submitted.",
+    "description": "Your upcoming interviews and your scorecards.",
     "empty": {
       "title": "No scorecards to show",
       "description": "Scorecards you are asked to fill in appear here."
@@ -1918,6 +1993,207 @@
     "group": {
       "requested": "Waiting for your scorecard",
       "submitted": "Submitted"
+    },
+    "scheduling": {
+      "back": "Back",
+      "retry": "Try again",
+      "loading": "Loading interviews",
+      "untitled": "Title removed",
+      "minutes_one": "{{count}} minute",
+      "minutes_other": "{{count}} minutes",
+      "calendar": {
+        "title": "Calendar",
+        "description": "Connect your calendar and set when candidates can book interviews with you.",
+        "loading": "Loading your calendar connection",
+        "none": "No calendar is connected. Candidates cannot book time with you until you connect one.",
+        "noProviders": "No calendar provider is configured on this server. Ask your administrator.",
+        "connect": {
+          "google": "Connect Google Calendar",
+          "microsoft": "Connect Microsoft 365"
+        },
+        "provider": {
+          "google": "Google Calendar",
+          "microsoft": "Microsoft 365"
+        },
+        "status": {
+          "active": "Connected",
+          "needs_reconnect": "Reconnect needed"
+        },
+        "reason": {
+          "token_revoked": "The provider no longer accepts this connection. Reconnect to keep receiving bookings.",
+          "scope_missing": "A required permission is missing. Reconnect and allow every requested permission."
+        },
+        "connectedOn": "Connected on",
+        "reconnect": "Reconnect",
+        "disconnect": "Disconnect",
+        "disconnectTitle": "Disconnect this calendar?",
+        "disconnectDescription": "Candidates can no longer book time with you. Interviews already booked stay, but later changes to them will not reach this calendar until you connect the same account again.",
+        "results": {
+          "connected": "Your calendar is connected.",
+          "denied": "The connection was declined at the provider. Nothing was saved.",
+          "expired": "The connection took too long and expired. Start again.",
+          "invalid_state": "The connection could not be checked. Start again from this page.",
+          "scope_missing": "A required permission was not granted. Start again and allow every requested permission.",
+          "exchange_failed": "The provider did not complete the connection. Try again.",
+          "already_connected": "That account is already connected, by you or by another person here."
+        }
+      },
+      "mine": {
+        "title": "Upcoming interviews",
+        "empty": "You have no upcoming interviews."
+      },
+      "section": {
+        "title": "Interviews",
+        "schedule": "Schedule interview",
+        "empty": "No interview has been scheduled for this application.",
+        "titleWarnings": "Check the wording of the interview title:"
+      },
+      "form": {
+        "title": "Schedule interview",
+        "description": "The candidate receives a link to choose a time.",
+        "interviewer": "Interviewer or pool",
+        "choose": "Choose a person or a pool",
+        "interviewTitle": "Interview title",
+        "titleHint": "The candidate sees this title.",
+        "duration": "Duration",
+        "min_notice_hours": "Minimum notice (hours)",
+        "horizon_days": "Days ahead to offer",
+        "expires_in_days": "Link expires after (days)",
+        "numberRequired": "Enter a number.",
+        "missing": "Choose an interviewer or a pool and write a title.",
+        "submit": "Create link",
+        "pools": "Interviewer pools",
+        "people": "Interviewers",
+        "poolHint_one": "{{allocation}} · {{eligible}} of {{count}} can be booked",
+        "poolHint_other": "{{allocation}} · {{eligible}} of {{count}} can be booked"
+      },
+      "eligibility": {
+        "not_connected": "has no calendar connected",
+        "needs_reconnect": "must reconnect the calendar",
+        "no_preferences": "has not set working hours",
+        "no_access": "can no longer interview in this unit",
+        "other": "cannot be booked now"
+      },
+      "link": {
+        "status": {
+          "open": "Waiting for booking",
+          "booked": "Booked",
+          "cancelled": "Cancelled",
+          "expired": "Expired",
+          "completed": "Completed"
+        },
+        "expires": "Link expires on",
+        "invitation": {
+          "pending": "Invitation is being sent",
+          "email": "Sent by email",
+          "whatsapp": "Sent by WhatsApp",
+          "sms": "Sent by SMS",
+          "shared": "Link shared by your team",
+          "notSent": "Invitation not sent. Share the link."
+        },
+        "resend": "Resend",
+        "share": "Share link",
+        "cancel": "Cancel link"
+      },
+      "interview": {
+        "status": {
+          "confirmed": "Confirmed",
+          "cancelled": "Cancelled"
+        },
+        "video": "Join video call",
+        "cancel": "Cancel interview",
+        "notTold": "The candidate was not told",
+        "sync": {
+          "pending": "Calendar update pending",
+          "sending": "Updating the calendar",
+          "synced": "Calendar up to date",
+          "failed": "Calendar not updated."
+        },
+        "syncReason": {
+          "no_credential": "The calendar is not connected.",
+          "access_revoked": "The interviewer no longer has access to this business unit, so the interview was not written to their calendar. Reassign or cancel it.",
+          "provider_error": "The provider returned an error.",
+          "conflict": "The interviewer was busy at this time.",
+          "unverified": "The result could not be confirmed. Check the calendar."
+        }
+      },
+      "reminders": {
+        "line": "{{offset}} reminder to {{recipient}}, {{channel}}: {{status}}.",
+        "offset": {
+          "24h": "24-hour",
+          "1h": "1-hour"
+        },
+        "recipient": {
+          "candidate": "the candidate",
+          "interviewer": "the interviewer"
+        },
+        "channel": {
+          "email": "by email",
+          "whatsapp": "by WhatsApp",
+          "sms": "by SMS",
+          "none": "no channel"
+        },
+        "status": {
+          "pending": "scheduled",
+          "sending": "sending",
+          "sent": "sent",
+          "skipped": "skipped",
+          "failed": "failed"
+        },
+        "outcome": {
+          "event_cancelled": "The interview was cancelled.",
+          "too_late": "It was too late to send it.",
+          "candidate_erased": "The candidate's data was erased.",
+          "no_address": "There is no address to send to.",
+          "no_channel": "No channel was available.",
+          "suppressed_fallback_email": "The number is blocked, so email was used.",
+          "channel_unavailable_fallback_email": "The channel was unavailable, so email was used.",
+          "destination_changed_fallback_email": "The contact changed, so email was used.",
+          "access_revoked": "The interviewer's access was removed.",
+          "send_failed": "Sending failed."
+        }
+      },
+      "confirm": {
+        "share": {
+          "title": "Share the booking link?",
+          "description": "Anyone with the link can book, change, or cancel this interview. Sharing ends the previous link.",
+          "accept": "Share link"
+        },
+        "cancelLink": {
+          "title": "Cancel this link?",
+          "description": "The link stops working, and a booked interview on it is cancelled.",
+          "accept": "Cancel link"
+        },
+        "cancelInterview": {
+          "title": "Cancel this interview?",
+          "description": "The time is released and the calendar event is removed.",
+          "accept": "Cancel interview",
+          "reopen": "Let the candidate book again"
+        }
+      },
+      "share": {
+        "title": "Booking link",
+        "once": "Copy it now. It is shown only once.",
+        "link": "Booking link",
+        "copy": "Copy link",
+        "copied": "Copied",
+        "failed": "Copy failed. Select the link and copy it.",
+        "close": "Close"
+      },
+      "errors": {
+        "load": "This could not be loaded.",
+        "generic": "This did not work. Try again.",
+        "outcomeUnknown": "The answer was lost, so the change may have been saved. Check before you try again.",
+        "stateConflict": "This changed in the meantime. Check the current state and try again.",
+        "alreadyConnected": "A calendar is already connected.",
+        "notConfigured": "Calendar connections are not configured on this server.",
+        "notConnected": "This interviewer cannot be booked yet.",
+        "held": "This application is on hold, so no interview can be scheduled.",
+        "anonymized": "This candidate's data was erased.",
+        "linkExists": "This application already has an open link for this stage. Resend, share, or cancel it.",
+        "validation": "Check the fields and try again.",
+        "title": "The title has wording that is not allowed here. Change it."
+      }
     }
   },
   "settings": {
@@ -2014,7 +2290,7 @@
       },
       "deactivateDialog": {
         "title": "Deactivate {{name}}?",
-        "description": "They are signed out at once and can no longer sign in. You can reactivate them later.",
+        "description": "They are signed out at once and can no longer sign in. If they connected a calendar, it is disconnected. Interviews already booked with them are not cancelled, and candidates are not told. Cancel those interviews first. You can reactivate them later, but they must connect their calendar again.",
         "confirm": "Deactivate"
       },
       "reactivateDialog": {
@@ -2211,7 +2487,13 @@
         "cancel": "Cancel",
         "create": "Create",
         "save": "Save",
-        "saving": "Saving"
+        "saving": "Saving",
+        "industry": "Industry",
+        "industryNone": "Not set",
+        "companySummary": "About the company",
+        "companySummaryHint": "Optional. What the company does, in up to 1,000 characters.",
+        "website": "Website",
+        "websiteHint": "Optional. An https:// address."
       },
       "distanceUnits": {
         "km": "Kilometers (km)",
@@ -2227,7 +2509,9 @@
         "nameRequired": "Enter a name.",
         "nameTooLong": "Use 120 characters or fewer.",
         "countryRequired": "Select a country.",
-        "currencyFormat": "Enter a three-letter currency code, such as BRL."
+        "currencyFormat": "Enter a three-letter currency code, such as BRL.",
+        "summaryTooLong": "Use 1,000 characters or fewer.",
+        "websiteFormat": "Enter an https:// address of up to 512 characters."
       },
       "serverErrors": {
         "invalid": "Check this field.",
@@ -2245,6 +2529,13 @@
           "invalid_format": "This tax ID does not have the country's format.",
           "invalid_checksum": "The check digits of this tax ID are wrong.",
           "invalid_value": "This tax ID is not a valid number."
+        },
+        "company_summary": {
+          "invalid_length": "Use 1 to 1,000 characters.",
+          "control_characters": "Remove control characters."
+        },
+        "website_url": {
+          "invalid": "Enter an https:// address of up to 512 characters, without a user name."
         }
       },
       "errors": {
@@ -2266,6 +2557,21 @@
         "description": "The unit returns to the business unit switcher and can take new members again. Its open jobs and published career page are public again.",
         "confirm": "Unarchive",
         "cancel": "Cancel"
+      },
+      "verticals": {
+        "tech_startup": "Technology and startups",
+        "logistics_supply_chain": "Logistics and supply chain",
+        "healthcare": "Healthcare",
+        "retail_supermarkets": "Retail and supermarkets",
+        "banking_fintech": "Banking and fintech",
+        "hr_consulting": "HR and consulting",
+        "energy_utilities": "Energy and utilities",
+        "education": "Education",
+        "manufacturing_industry": "Manufacturing and industry",
+        "real_estate_construction": "Real estate and construction",
+        "hospitality_travel": "Hospitality and travel",
+        "corporate_services": "Corporate services",
+        "other": "Other"
       }
     },
     "apiKeys": {
@@ -2864,8 +3170,6 @@
       }
     },
     "workingHours": {
-      "pageTitle": "Calendar",
-      "pageDescription": "Set when candidates can book interviews with you.",
       "title": "Working hours",
       "description": "Candidates are offered times inside these hours only.",
       "loading": "Loading your working hours",
@@ -2942,7 +3246,22 @@
         "not_connected": "No calendar connected",
         "needs_reconnect": "Calendar needs reconnecting",
         "no_preferences": "No working hours set",
-        "no_access": "No interviewer access"
+        "no_access": "No interviewer access",
+        "provider_unavailable": "Calendar provider did not answer"
+      },
+      "preview": {
+        "open": "Availability",
+        "close": "Close",
+        "description": "Times in your time zone, {{zone}}.",
+        "duration": "Interview length",
+        "previousWeek": "Previous week",
+        "nextWeek": "Next week",
+        "loading": "Reading the calendars…",
+        "loadError": "We could not read the availability.",
+        "emptyTitle": "No free time this week",
+        "emptyDescription": "Try a shorter interview or the next week.",
+        "slots_one": "{{count}} free time",
+        "slots_other": "{{count}} free times"
       }
     }
   },
@@ -3293,7 +3612,9 @@
         "time_zone_unknown": "Choose a time zone by its IANA name, such as America/Sao_Paulo.",
         "hours_invalid": "Set at least one interval in the week. Each day takes up to 3 intervals, in order, without overlap, on quarter hours.",
         "buffer_invalid": "Use 0 to 120 minutes, in steps of 5.",
-        "daily_cap_invalid": "Use 1 to 20 interviews a day."
+        "daily_cap_invalid": "Use 1 to 20 interviews a day.",
+        "pool_archived": "This pool is archived. Choose another one.",
+        "interviewer_without_access": "This person cannot interview in this business unit."
       },
       "pool": {
         "name_invalid": "Use 1 to 80 characters.",
@@ -3301,6 +3622,9 @@
         "member_count": "Choose 1 to 20 interviewers.",
         "member_duplicate": "Each interviewer can be in the pool only once.",
         "member_without_access": "This person cannot interview in this business unit."
+      },
+      "valid_through": {
+        "invalid": "Enter a valid date."
       }
     },
     "unconfirmed": "We could not confirm that the change was saved. Reload the page and check before you try again."
@@ -3313,6 +3637,90 @@
     "switcherLabel": "Language: {{locale}}",
     "en-US": "English (US)",
     "pt-BR": "Português (Brasil)"
+  },
+  "bookingPage": {
+    "title": "Schedule your interview",
+    "loading": "Opening your interview…",
+    "loadFailed": "We could not load this page.",
+    "retry": "Try again",
+    "privacy": "Privacy portal",
+    "invalid": {
+      "title": "This link is not valid",
+      "body": "Ask the hiring team for a new link."
+    },
+    "cancelRefused": {
+      "title": "Nothing more to do with this link",
+      "body": "This interview is cancelled or this link is no longer valid."
+    },
+    "interview": "Interview",
+    "duration_one": "{{count}} minute",
+    "duration_other": "{{count}} minutes",
+    "timeZone": "Time zone",
+    "slots": {
+      "title": "Available times",
+      "loading": "Looking for free times…",
+      "failed": "We could not read the free times. Try again in a moment.",
+      "days": "Days",
+      "times": "Times",
+      "more": "Show later times",
+      "none": "There are no free times. Contact the hiring team.",
+      "noneYet": "There are no free times in these two weeks."
+    },
+    "form": {
+      "chosen": "Your time:",
+      "reminder": "Reminder before the interview",
+      "confirm": "Confirm"
+    },
+    "channels": {
+      "email": "Email",
+      "whatsapp": "WhatsApp",
+      "sms": "Text message (SMS)",
+      "none": "No reminder messages; I will add the interview to my calendar"
+    },
+    "booked": {
+      "title": "Your interview is booked",
+      "when": "When",
+      "interviewer": "Interviewer",
+      "video": "Meeting link",
+      "videoPending": "The meeting link will appear here once it is ready.",
+      "addToCalendar": "Add to my calendar",
+      "reschedulesLeft_one": "You can reschedule {{count}} more time.",
+      "reschedulesLeft_other": "You can reschedule {{count}} more times.",
+      "reschedulesLeft_zero": "You cannot reschedule this interview again."
+    },
+    "keep": "Keep my interview",
+    "reschedule": {
+      "action": "Reschedule",
+      "title": "Choose another time?",
+      "body": "Your current time is released right away, and you pick a new one.",
+      "confirm": "Release and choose"
+    },
+    "cancel": {
+      "action": "Cancel interview",
+      "title": "Cancel your interview?",
+      "body": "This link stops working. Ask the hiring team if you want to book again.",
+      "confirm": "Cancel interview"
+    },
+    "cancelled": {
+      "title": "Your interview is cancelled",
+      "body": "Ask the hiring team if you want to book again."
+    },
+    "notices": {
+      "bookingFailed": "We could not book that time. Choose another one.",
+      "slotTaken": "This time was just taken. Choose another one.",
+      "destinationChanged": "Your phone number changed. Check the reminder choice and confirm again.",
+      "alreadyBooked": "This link already has a booking.",
+      "bookingChanged": "Your interview changed since this page was opened. This is how it stands now.",
+      "rescheduling": "Your earlier time was released. Choose a new one.",
+      "changeClosed": "This interview can no longer be changed here. Contact the hiring team.",
+      "unconfirmed": "We could not confirm the change. Check below how your interview stands."
+    },
+    "errors": {
+      "unavailable": "The calendars cannot be read right now. Try again.",
+      "rateLimited": "Too many attempts. Wait a moment and try again.",
+      "failed": "We could not book this time. Try again or choose another one.",
+      "file": "We could not get the calendar file. Try again."
+    }
   },
   "businessUnit": {
     "title": "Business unit",
@@ -4359,7 +4767,7 @@
         "cell_too_long": "A value in the file has more than 10,000 characters. Shorten it and upload again.",
         "nested_too_deep": "The JSON is nested too deeply. Flatten it and upload again."
       },
-      "permission_revoked": "The import stopped because the permission of the person who started it was removed. Ask an admin for access, then upload again.",
+      "permission_revoked": "The import stopped because the person who started it lost the permission to import, or the business unit was archived. Ask an admin to check, then upload again.",
       "job_failed": "The import stopped on a server problem. Upload the file again; rows already imported are skipped.",
       "mapping": {
         "identity_key_required": "Map at least one of email, phone, tax ID or LinkedIn URL.",
@@ -4433,6 +4841,116 @@
       "locale_differs": "The language differs from the stored one. The stored one is kept.",
       "stage_differs": "The application is in another stage. It is not moved."
     },
+    "committedDescription": "Candidates are written one row at a time.",
+    "commit": {
+      "confirmation": "I confirm that we may use this data, and that I removed every person who asked for erasure since this file was exported.",
+      "back": "Back to preview",
+      "action": "Import",
+      "starting": "Starting the import",
+      "checking": "The answer was lost, so the import may have started. Checking its status.",
+      "notStarted": "The import does not show as started. You can select Import again; it cannot run twice.",
+      "inProgress": "Another import of this business unit is running. Wait for it to finish, then try again:",
+      "conflict": "This import changed in the meantime. Check the preview again.",
+      "forbidden": "To import you also need to manage candidates and applications. Ask an admin for access.",
+      "nothing": "This file has nothing to create or merge.",
+      "textChanged": "The confirmation text changed. Reload the page and confirm it again.",
+      "failed": "The import could not be started. Try again."
+    },
+    "progress": {
+      "rows": "{{done}} of {{total}} rows processed",
+      "label": "Import progress",
+      "note": "You can leave this page; the import goes on. Stopping does not undo rows already written.",
+      "stale": "The progress could not be refreshed. Trying again; the import goes on.",
+      "stopping": "Stopping the import. It ends after the current row."
+    },
+    "stop": {
+      "action": "Stop import",
+      "title": "Stop this import?",
+      "description": "It stops after the current row. Rows already written stay, and the file is deleted.",
+      "keep": "Keep importing",
+      "confirm": "Stop import",
+      "failed": "The import could not be stopped. Check its status and try again.",
+      "unknown": "The answer was lost, so the stop may have been received. Check the status before trying again."
+    },
+    "result": {
+      "title": {
+        "completed": "Import finished",
+        "cancelled": "Import stopped",
+        "failed": "Import ended with a failure"
+      },
+      "fileDeleted": "The file and its values were deleted. Lines, outcomes and links stay here.",
+      "tiles": {
+        "created": "Candidates created",
+        "merged": "Merged",
+        "applications": "Applications created",
+        "keys": "Contact keys added",
+        "skipped": "Skipped",
+        "error": "Refused"
+      },
+      "tileHints": {
+        "created": "New candidates",
+        "merged": "Rows added to an existing candidate",
+        "applications": "Applications added to jobs",
+        "keys": "Contacts and IDs added to candidates",
+        "skipped": "Rows left out, nothing to fix",
+        "error": "Rows that were not imported"
+      },
+      "changed": "Changed since preview",
+      "openBoard": "Open job board",
+      "openBoardLine": "Open job board, line {{line}}",
+      "table": "Result rows",
+      "columns": {
+        "line": "Line",
+        "outcome": "Outcome",
+        "candidate": "Candidate",
+        "reasons": "Reasons and warnings"
+      },
+      "outcomes": {
+        "created": "Created",
+        "merged": "Merged",
+        "skipped": "Skipped",
+        "error": "Refused",
+        "not_processed": "Not processed"
+      }
+    },
+    "history": {
+      "title": "Imports",
+      "link": "All imports",
+      "description": "Every import of this business unit, newest first.",
+      "loading": "Loading the imports",
+      "loadFailed": "The imports could not be loaded. Try again.",
+      "emptyTitle": "No imports yet",
+      "emptyDescription": "Each file you upload appears here with its status and result.",
+      "more": "Load more",
+      "you": "You",
+      "review": "Review and import",
+      "continue": "Continue",
+      "columns": {
+        "id": "File ID",
+        "status": "Status",
+        "counts": "Rows",
+        "creator": "Created by",
+        "created": "Created",
+        "finished": "Finished",
+        "actions": "Actions"
+      },
+      "statuses": {
+        "inspecting": "Reading",
+        "needs_mapping": "Needs mapping",
+        "validating": "Checking",
+        "previewed": "Ready to import",
+        "committing": "Importing",
+        "completed": "Finished",
+        "cancelled": "Cancelled",
+        "failed": "Failed",
+        "expired": "Expired",
+        "stopped": "Stopped"
+      },
+      "committedCounts": "Created {{created}} · Merged {{merged}} · Refused {{refused}}",
+      "previewCounts": "New {{created}} · Merge {{merged}} · Refused {{refused}}",
+      "rowCount": "Total: {{rows}}",
+      "nothingToImport": "Nothing to import"
+    },
     "title": "Import candidates",
     "description": "Check what the file would do before anything is written.",
     "loading": "Loading the import",
@@ -4459,7 +4977,7 @@
       "tooLarge": "The file is larger than 25 MiB. Split it into smaller files and upload each one.",
       "limit": "This unit already has 10 imports in progress. Finish or cancel one, then upload again.",
       "tooMany": "Too many uploads in a short time. Wait a few minutes, then upload again.",
-      "storageUnavailable": "File storage is not available. Nothing was stored. Try again later.",
+      "storageUnavailable": "The file can't be uploaded right now. Try again in a few minutes.",
       "outcomeUnknown": "The connection was lost, so the file may have been received. Upload it again; an unused import expires after 14 days.",
       "failed": "The file could not be uploaded. Try again."
     },
@@ -4476,7 +4994,8 @@
       "description": "The file and its preview are deleted. No candidate was changed.",
       "keep": "Keep the import",
       "confirm": "Cancel and delete",
-      "failed": "The import could not be cancelled. Check its status and try again."
+      "failed": "The import could not be cancelled. Check its status and try again.",
+      "unknown": "The answer was lost, so the import may have been cancelled. Check the status before trying again."
     },
     "parser": {
       "title": "How the file is read",
@@ -4501,7 +5020,13 @@
       "back": "Back to columns",
       "conflict": "This import changed in the meantime. Check its status and map it again.",
       "unknown": "The answer was lost, so the mapping may have been saved. Check the status before trying again.",
-      "failed": "The mapping could not be saved. Try again."
+      "failed": "The mapping could not be saved. Try again.",
+      "leave": {
+        "title": "Leave without saving the mapping?",
+        "description": "Your column and value choices are not saved.",
+        "stay": "Keep mapping",
+        "leave": "Leave without saving"
+      }
     },
     "defaults": {
       "title": "Values for rows that do not have their own",
@@ -4537,6 +5062,7 @@
     "values": {
       "loading": "Loading the values of your file",
       "loadFailed": "The values could not be loaded. Try again.",
+      "empty": "The job column has no values. You can go on to the preview.",
       "truncated": "Only the 500 most frequent values are listed. Rows with other values are refused; split the file if you need them.",
       "jobValue": "Job in the file",
       "rows": "Rows",
@@ -4606,10 +5132,12 @@
         "reasons": "Reasons and warnings"
       },
       "openCandidate": "Open candidate",
-      "holderLine": "Line {{line}} of this file"
+      "holderLine": "Line {{line}} of this file",
+      "continue": "Continue to import",
+      "nothingToImport": "Nothing to import: this file would create no candidate and merge none."
     },
     "skip": {
-      "already_imported": "Already imported. Nothing to do.",
+      "already_imported": "Already in Veytor, or on an earlier line of this file. Nothing to do.",
       "no_change": "This candidate already has everything in this row. Nothing to do."
     }
   }

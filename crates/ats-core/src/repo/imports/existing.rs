@@ -239,7 +239,50 @@ ORDER BY b.created_at, b.id";
             }
         }
     }
+    forget_erased(tx, unit, &mut earlier).await?;
     Ok(earlier)
+}
+
+/// Drops the holder that a refusal names when it has been erased since: the refusal repeats
+/// without it, and the line is not decided again, which could create the erased person anew.
+async fn forget_erased(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    earlier: &mut BTreeMap<u64, EarlierLine>,
+) -> Result<(), DbError> {
+    const PRESENT: &str = "SELECT id FROM candidates
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND anonymized_at IS NULL
+    AND id = ANY($3)";
+    let named: Vec<Uuid> = earlier
+        .values()
+        .filter_map(|line| match line {
+            EarlierLine::PhoneUnconfirmed { candidate_id, .. } => {
+                candidate_id.map(CandidateId::as_uuid)
+            }
+            EarlierLine::Applied => None,
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let organization = tx.organization_id().as_uuid();
+    let mut present = BTreeSet::new();
+    for chunk in named.chunks(KEYS_PER_STATEMENT) {
+        let found: Vec<Uuid> = sqlx::query_scalar(&tenant_sql(PRESENT))
+            .bind(organization)
+            .bind(unit.as_uuid())
+            .bind(chunk)
+            .fetch_all(tx.conn())
+            .await?;
+        present.extend(found);
+    }
+    for line in earlier.values_mut() {
+        if let EarlierLine::PhoneUnconfirmed { candidate_id, .. } = line
+            && candidate_id.is_some_and(|id| !present.contains(&id.as_uuid()))
+        {
+            *candidate_id = None;
+        }
+    }
+    Ok(())
 }
 
 /// The stored data that decides `rows`, for one row of a commit or a whole file of a preview.

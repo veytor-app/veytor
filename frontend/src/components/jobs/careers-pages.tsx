@@ -7,11 +7,14 @@ import { ArrowLeft } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { SiteShell } from "@/components/career-site/site-shell";
+import { CareersLanguage } from "@/components/careers/careers-language";
 import { LocaleSwitcher } from "@/components/shell/locale-switcher";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { isApiError } from "@/lib/api-client";
+import { jobPageHead, namedPageHead } from "@/lib/careers/page-head";
+import { usePageHead, useServerPageTakeover } from "@/lib/careers/use-careers-page";
 import {
   careersCountriesQueryOptions,
   careersQueryOptions,
@@ -30,6 +33,12 @@ export function CareersList({ organizationSlug }: { organizationSlug: string }) 
   const { t } = useTranslation();
   const query = useQuery(careersQueryOptions(organizationSlug));
   const sites = useQuery(publicCareerSites(organizationSlug));
+  const name = query.data?.organization.name;
+  usePageHead(
+    name ? { ...namedPageHead(name), canonical: `${window.location.origin}/careers/${organizationSlug}` } : "keep",
+  );
+  const settled = !query.isPending && !query.isFetching && !sites.isPending && !sites.isFetching;
+  useServerPageTakeover(settled);
 
   if (query.isPending || query.isFetching) return <CareersStatus query={query} />;
   if (sites.isPending || sites.isFetching) return <CareersStatus query={sites} />;
@@ -95,15 +104,24 @@ export function CareersList({ organizationSlug }: { organizationSlug: string }) 
   );
 }
 
-export function CareersJob({
-  organizationSlug,
-  jobId,
-  attribution,
-}: {
+type CareersJobProps = {
   organizationSlug: string;
   jobId: string;
   attribution: { ref?: string; utm_source?: string };
-}) {
+};
+
+/** The job page, in the job's language. */
+export function CareersJob(props: CareersJobProps) {
+  const { data } = useQuery(publicJobQueryOptions(props.organizationSlug, props.jobId));
+  // Keyed by the job: the next one never starts in this one's language.
+  return (
+    <CareersLanguage key={props.jobId} language={data?.language}>
+      <JobPage {...props} />
+    </CareersLanguage>
+  );
+}
+
+function JobPage({ organizationSlug, jobId, attribution }: CareersJobProps) {
   const { t } = useTranslation();
   const query = useQuery(publicJobQueryOptions(organizationSlug, jobId));
   const careerSiteSlug = query.data?.career_site_slug ?? null;
@@ -111,6 +129,22 @@ export function CareersJob({
     ...publicCareerSite(organizationSlug, careerSiteSlug ?? ""),
     enabled: careerSiteSlug !== null,
   });
+  const ready = query.isSuccess && !query.isFetching && (careerSiteSlug === null || !site.isPending);
+  const logo = site.data?.theme.logo_url;
+  usePageHead(
+    ready
+      ? {
+          ...jobPageHead({
+            title: query.data.title,
+            unit: query.data.business_unit.display_name,
+            description: query.data.description,
+          }),
+          image: logo ?? undefined,
+          canonical: `${window.location.origin}/careers/${organizationSlug}/jobs/${jobId}`,
+        }
+      : "keep",
+  );
+  useServerPageTakeover(ready);
   if (!query.isSuccess || query.isFetching || (careerSiteSlug !== null && site.isPending)) {
     return (
       <CareersChrome>
@@ -273,10 +307,14 @@ function JobMetadata({ job }: { job: PublicJobSummary }) {
 
 export function CareersStatus({ query }: { query: UseQueryResult }) {
   const { t } = useTranslation();
-  if (query.isFetching || query.isPending) {
+  const loading = query.isFetching || query.isPending;
+  const missing = !loading && isApiError(query.error) && query.error.status === 404;
+  usePageHead(missing ? undefined : "keep");
+  useServerPageTakeover(!loading);
+  if (loading) {
     return <QueryLoading testId="careers-loading" label={t("jobs.careers.loading")} />;
   }
-  if (isApiError(query.error) && query.error.status === 404) {
+  if (missing) {
     return (
       <div className="bg-card grid gap-2 shadow-card rounded-xl border p-5 sm:p-6">
         <h1 className="text-2xl font-semibold" data-testid="careers-not-found">

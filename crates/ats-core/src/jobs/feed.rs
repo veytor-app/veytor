@@ -7,7 +7,7 @@ use jiff::Timestamp;
 use jiff::fmt::rfc2822::DateTimePrinter;
 
 use crate::country_packs::Currency;
-use crate::jobs::distribution::{major_units, xml_text};
+use crate::jobs::distribution::{job_body_html, major_units, xml_text};
 use crate::jobs::public::{PublicJob, PublicSalary};
 use crate::jobs::{SalaryPeriod, WorkplaceType};
 
@@ -48,8 +48,12 @@ pub fn job_feed(
             location.subdivision_code.as_deref().unwrap_or(""),
         );
         element(&mut xml, "country", &location.country_code);
-        element(&mut xml, "postalcode", "");
-        element(&mut xml, "description", &job.description);
+        element(
+            &mut xml,
+            "postalcode",
+            job.postal_code.as_deref().unwrap_or(""),
+        );
+        element(&mut xml, "description", &job_body_html(job));
         let salary = summary.salary.as_ref().and_then(salary_text);
         element(&mut xml, "salary", salary.as_deref().unwrap_or(""));
         let contract = summary.contract_type.as_ref();

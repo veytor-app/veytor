@@ -124,10 +124,10 @@ fn listed(listing: Listing) -> UnconfirmedSubmissions {
             .map(|item| UnconfirmedSubmission {
                 id: item.id.as_uuid(),
                 reference: item.reference,
-                job: UnconfirmedSubmissionJob {
-                    id: item.job_id.as_uuid(),
-                    title: item.job_title,
-                },
+                job: item.job.map(|(id, title)| UnconfirmedSubmissionJob {
+                    id: id.as_uuid(),
+                    title,
+                }),
                 created_at: item.created_at.to_string(),
                 document: UnconfirmedSubmissionDocument {
                     file_name: item.file_name,
@@ -201,7 +201,7 @@ pub async fn list_application_submissions(
         (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Unknown, older than 48 hours, or made under another email or unit.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "submission-cap or job-state-conflict. The submission is deleted.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "submission-cap, job-state-conflict or notice-changed. The submission is deleted.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Service Unavailable. Nothing was done; retry.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -244,6 +244,7 @@ pub async fn confirm_application_submission(
                 return Err(ApiError::JobStateConflict { status });
             }
             Err(ConfirmError::UnitArchived) => return Err(ApiError::JobNotAccepting),
+            Err(ConfirmError::NoticeChanged) => return Err(ApiError::NoticeChanged),
             Err(ConfirmError::Db(error)) => return Err(error.into()),
         }
     }

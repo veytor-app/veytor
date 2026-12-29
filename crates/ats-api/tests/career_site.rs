@@ -12,6 +12,7 @@ use ats_core::ai::{
 use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::BusinessUnitRole;
 use ats_core::ids::{BusinessUnitId, OrganizationId};
+use ats_core::repo::career_site_brief;
 use ats_core::secret::Secret;
 use ats_core::testing;
 use serde_json::{Value, json};
@@ -281,6 +282,18 @@ async fn generation_and_refinement_answer_the_fixtures_and_keep_block_ids() {
         rows.iter()
             .all(|row| row.contains("\"success\"") && !row.contains("canary"))
     );
+}
+
+#[tokio::test]
+async fn a_saved_version_1_document_is_stored_as_version_2_with_todays_look() {
+    let app = AuthApp::new().await;
+    let org = org(&app, "acme").await;
+    let saved = org.save(&app, "Join us").await;
+    assert_eq!(saved["document"]["version"], 2, "{saved}");
+    let theme = &saved["document"]["theme"];
+    assert_eq!(theme["archetype"], "editorial_minimal");
+    assert_eq!(theme["surface_style"], "bordered");
+    assert_eq!(theme["hero_variant"], "editorial_centered");
 }
 
 #[tokio::test]
@@ -565,6 +578,16 @@ async fn a_model_answer_with_a_logo_url_stores_the_parents_logo_or_none() {
         .as_object_mut()
         .unwrap()
         .remove("logo_url");
+    // The generation schema requires what a saved document may omit.
+    for (member, value) in [
+        ("archetype", "ai_native"),
+        ("surface_style", "flat"),
+        ("corner_radius", "sharp"),
+        ("density", "airy"),
+        ("hero_variant", "manifesto"),
+    ] {
+        repaired["theme"][member] = value.into();
+    }
     let mut with_logo = repaired.clone();
     with_logo["theme"]["logo_url"] = "https://model.example.com/logo.png".into();
     let generate = async |parent: Value| {
@@ -765,5 +788,172 @@ async fn a_job_posting_names_the_logo_of_the_published_site_and_the_public_page(
     assert!(posting["hiringOrganization"].get("logo").is_none());
 
     assert_eq!(org.publish(&app, &revision, &Value::Null).await.status, 200);
-    assert_eq!(read().await["hiringOrganization"]["logo"], logo);
+    let posting = read().await;
+    assert_eq!(posting["hiringOrganization"]["logo"], logo);
+
+    // The posting and the feed end with the job's requirements; the feed escapes that HTML.
+    let body = "<p>Build the product.</p><h2>Requirements</h2><ul>\
+                <li><strong>Craft</strong> (Must have)<br>Shipped work.</li></ul>";
+    assert_eq!(posting["description"], body);
+    let feed = common::get(&app.router, "/v1/public/organizations/acme/feeds/jobs.xml").await;
+    assert_eq!(feed.status, 200, "{}", feed.text);
+    let escaped = body.replace('<', "&lt;").replace('>', "&gt;");
+    assert!(
+        feed.text
+            .contains(&format!("<description>{escaped}</description>")),
+        "{}",
+        feed.text
+    );
+}
+
+#[tokio::test]
+async fn the_inspiration_catalogue_is_for_those_who_manage_career_sites() {
+    let app = AuthApp::new().await;
+    let org = org(&app, "acme").await;
+    let get = |query: &str| {
+        let uri = format!("/v1/career-site/inspirations{query}");
+        let router = app.router.clone();
+        let owner = org.owner.clone();
+        async move { call(&router, "GET", &uri, &owner, None).await }
+    };
+
+    let english = get("?vertical=healthcare").await;
+    assert_eq!(english.status, 200, "{}", english.text);
+    let items = english.json()["items"].clone();
+    assert_eq!(items.as_array().unwrap().len(), 3);
+    let first = &items[0];
+    assert_eq!(first["id"], "healthcare.modern_enterprise");
+    assert_eq!(first["name"], "Enterprise");
+    assert_eq!(first["reference_brands"], json!(["Oscar Health"]));
+    assert_eq!(first["default_theme"]["archetype"], first["archetype"]);
+    assert_eq!(first["skeleton_blocks"][0]["type"], "hero");
+    assert!(first["palette"]["primary"].is_string());
+
+    let portuguese = get("?vertical=healthcare&language=pt-BR").await.json();
+    assert_ne!(
+        portuguese["items"][0]["skeleton_blocks"],
+        first["skeleton_blocks"]
+    );
+
+    for query in ["", "?vertical=mining", "?vertical=other&language=fr-FR"] {
+        assert_eq!(get(query).await.status, 400, "{query}");
+    }
+
+    let outsider = testing::insert_user(
+        &app.pool,
+        org.id,
+        "nobody@acme.example.com",
+        OrgRole::Member,
+        None,
+    )
+    .await;
+    let outsider = common::session_for(&app.pool, org.id, outsider).await;
+    let uri = "/v1/career-site/inspirations?vertical=other";
+    let refused = call(&app.router, "GET", uri, &outsider, None).await;
+    assert_eq!(refused.status, 403, "{}", refused.text);
+}
+
+#[tokio::test]
+async fn generation_takes_a_preset_of_the_catalogue_only() {
+    let app = AuthApp::new().await;
+    let org = org(&app, "acme").await;
+    let mut body = json!({
+        "language": "en-US",
+        "prompt": "A calm page",
+        "inspiration_preset_id": "healthcare.b2b_transparent",
+    });
+    org.ok(&app, "POST", "/revisions/generate", Some(body.clone()))
+        .await;
+    // Every tenant query of the brief carries its organization filter (REL-01).
+    let ran = testing::recorded_queries();
+    for query in career_site_brief::QUERIES {
+        assert!(ran.contains(query), "not exercised by this test:\n{query}");
+    }
+
+    body["inspiration_preset_id"] = "healthcare.unknown".into();
+    let response = org
+        .send(&app, "POST", "/revisions/generate", Some(body))
+        .await;
+    assert_eq!(response.status, 422, "{}", response.text);
+    assert_eq!(
+        response.json()["errors"][0]["code"],
+        "career_site.unknown_preset"
+    );
+}
+
+#[tokio::test]
+async fn the_model_is_told_of_the_unit_and_of_its_open_jobs_only() {
+    let app = AuthApp::new().await;
+    let org = org(&app, "acme").await;
+    let post = async |uri: String, body: Option<Value>| {
+        let response = call(&app.router, "POST", &uri, &org.owner, body).await;
+        assert!(response.status.is_success(), "{uri}: {}", response.text);
+        response.json()
+    };
+    let unit = format!("/v1/business-units/{}", org.unit);
+    let fields = json!({
+        "industry_vertical": "healthcare",
+        "company_summary": "summary-marker",
+        "branding_config": { "accent_color": "#1A2B3C" },
+    });
+    let patched = call(&app.router, "PATCH", &unit, &org.owner, Some(fields)).await;
+    assert_eq!(patched.status, 200, "{}", patched.text);
+    let other = json!({ "name": "Other", "country_code": "US" });
+    let other = post("/v1/business-units".to_owned(), Some(other)).await;
+
+    let create = async |unit: String, department: &str, city: &str, workplace: &str| {
+        let jobs = format!("/v1/business-units/{unit}/jobs");
+        let mut content = job_content("Engineer", department);
+        content["location_city"] = city.into();
+        content["workplace_type"] = workplace.into();
+        let job = post(jobs.clone(), Some(content)).await;
+        format!("{jobs}/{}", job["id"].as_str().unwrap())
+    };
+    let open = async |job: String| {
+        let pending = post(format!("{job}/submit"), None).await;
+        let approval = json!({ "approval_id": pending["pending_approval"]["id"] });
+        post(format!("{job}/approve"), Some(approval)).await;
+    };
+    for n in 0..12 {
+        let (department, city) = (format!("dept-{n:02}"), format!("city-{n:02}"));
+        open(create(org.unit.to_string(), &department, &city, "onsite").await).await;
+    }
+    // Both sort first, so a lost filter would put them among the values the model is told.
+    create(
+        org.unit.to_string(),
+        "aaa-draft-dept",
+        "aaa-draft-city",
+        "remote",
+    )
+    .await;
+    let elsewhere = other["id"].as_str().unwrap().to_owned();
+    open(create(elsewhere, "aaa-other-dept", "aaa-other-city", "hybrid").await).await;
+
+    let (router, fake) = scripted_router(&app);
+    fake.script(FakeStep::Respond(
+        include_str!("../../ats-core/src/career_site/fixtures/generate.en-US.json").to_owned(),
+    ));
+    let body = json!({
+        "language": "en-US",
+        "prompt": "prompt-marker",
+        "inspiration_preset_id": "healthcare.b2b_transparent",
+    });
+    let uri = format!("{}/revisions/generate", org.root());
+    let response = call(&router, "POST", &uri, &org.owner, Some(body)).await;
+    assert_eq!(response.status, 201, "{}", response.text);
+
+    let requests = fake.requests();
+    assert_eq!(requests.len(), 1);
+    let (instructions, content) = (&requests[0].instructions, &requests[0].content);
+    for value in ["prompt-marker", "summary-marker", "#1A2B3C", "onsite"] {
+        assert!(content.contains(value), "{value}: {content}");
+    }
+    for prefix in ["dept-", "city-"] {
+        assert_eq!(content.matches(prefix).count(), 10, "{prefix}: {content}");
+    }
+    for absent in ["aaa-draft", "aaa-other", "remote\"", "hybrid\""] {
+        assert!(!content.contains(absent), "{absent}: {content}");
+    }
+    assert!(instructions.contains("Industry vertical: healthcare\n"));
+    assert!(instructions.contains("\"archetype\":\"b2b_transparent\""));
 }

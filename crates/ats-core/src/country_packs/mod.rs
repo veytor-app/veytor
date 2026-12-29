@@ -353,7 +353,15 @@ impl CountryPackRegistry {
         Self::for_country(country).privacy_profile(country)
     }
 
-    /// The contract types of `country`, from its pack.
+    /// The country's English name, as a public job posting writes it.
+    pub fn english_country_name(country: CountryCode) -> &'static str {
+        ENGLISH_NAMES
+            .get(country.as_str())
+            .copied()
+            .expect("country_names.en-US.tsv names every country of countries.tsv")
+    }
+
+    /// The contract types of the country's pack.
     pub fn contract_types(country: CountryCode) -> &'static [ContractType] {
         Self::for_country(country).contract_types(country)
     }
@@ -475,6 +483,18 @@ static ALPHA3: LazyLock<BTreeMap<&'static str, &'static str>> = LazyLock::new(||
         .map(|line| {
             line.split_once('\t')
                 .unwrap_or_else(|| panic!("countries_alpha3.tsv: malformed line {line:?}"))
+        })
+        .collect()
+});
+
+/// Alpha-2 to the English name.
+static ENGLISH_NAMES: LazyLock<BTreeMap<&'static str, &'static str>> = LazyLock::new(|| {
+    include_str!("country_names.en-US.tsv")
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            line.split_once('\t')
+                .unwrap_or_else(|| panic!("country_names.en-US.tsv: malformed line {line:?}"))
         })
         .collect()
 });

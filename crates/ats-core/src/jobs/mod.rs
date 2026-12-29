@@ -15,6 +15,7 @@ pub mod distribution;
 pub mod drafts;
 pub mod feed;
 pub mod guardrail;
+pub mod indexing;
 pub mod public;
 #[cfg(feature = "test-support")]
 pub mod testing;
@@ -26,6 +27,7 @@ pub use workflow::openings;
 
 use std::fmt;
 
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -266,6 +268,9 @@ pub struct JobContent {
     pub knockout_questions: Vec<KnockoutQuestion>,
     pub scorecard_template: ScorecardTemplate,
     pub autopilot_mode: AutopilotMode,
+    /// Until when the posting is offered to search engines; it never closes the job. While the
+    /// job is open this alone changes, on its own route.
+    pub valid_through: Option<Timestamp>,
 }
 
 impl fmt::Debug for JobContent {

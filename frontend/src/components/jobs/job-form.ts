@@ -48,6 +48,8 @@ export type JobFormValues = {
   currency: string;
   salary_period: SalaryPeriod | "";
   description: string;
+  /** The local day, `yyyy-mm-dd`, or `""`. */
+  valid_through: string;
   openings: OpeningValues[];
   criteria: CriterionValues[];
   knockout_questions: KnockoutValues[];
@@ -95,6 +97,7 @@ export const jobFormSchema = z
     currency: z.string().min(1, { error: key(`${V}.currencyRequired`) }),
     salary_period: z.enum([...SALARY_PERIODS, ""]),
     description: text(20_000, `${V}.descriptionTooLong`),
+    valid_through: z.string(),
     openings: z
       .array(z.object({ id: z.string().nullable(), target_start_date: z.string() }))
       .min(1, { error: key(`${V}.openingsRequired`) })
@@ -206,6 +209,7 @@ export function jobFormValues(job: Job, unitCurrency: string): JobFormValues {
     currency: job.salary?.currency ?? unitCurrency,
     salary_period: job.salary?.period ?? "",
     description: job.description,
+    valid_through: validThroughDay(job.valid_through),
     openings: job.openings
       .filter((opening) => opening.status !== "cancelled")
       .map((opening) => ({ id: opening.id, target_start_date: opening.target_start_date ?? "" })),
@@ -228,6 +232,24 @@ export function jobFormValues(job: Job, unitCurrency: string): JobFormValues {
       criterion_key: attribute.criterion_id ?? "",
     })),
   };
+}
+
+/** The day of `valid_through` in the browser's time zone, as a date input holds it. */
+export function validThroughDay(instant: string | null): string {
+  if (!instant) return "";
+  const at = new Date(instant);
+  const pad = (value: number, length = 2) => String(value).padStart(length, "0");
+  return `${pad(at.getFullYear(), 4)}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
+}
+
+/** The last second of that day in the browser's time zone: the posting counts for the whole day. */
+export function validThroughInstant(day: string): string | null {
+  const [year, month, date] = day.split("-").map(Number);
+  if (!year || !month || !date) return null;
+  const at = new Date();
+  at.setFullYear(year, month - 1, date);
+  at.setHours(23, 59, 59, 0);
+  return at.toISOString();
 }
 
 const orNull = (value: string) => (value.trim() === "" ? null : value.trim());
@@ -285,6 +307,7 @@ export function jobBody(values: JobFormValues): UpdateJob {
     salary_max_cents: hasSalary ? amount(values.salary_max) : null,
     salary_period: values.salary_period === "" ? null : values.salary_period,
     description: values.description,
+    valid_through: validThroughInstant(values.valid_through),
     requirements_json: {
       criteria: values.criteria.map((criterion) => ({
         id: criterion.key,

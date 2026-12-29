@@ -138,10 +138,16 @@ pub struct PublicJobBody {
     /// Plain text: blank lines separate paragraphs, and lines starting with `- ` are list items.
     /// Never HTML.
     pub description: String,
+    /// The postal code of the job's location, or `null`.
+    #[schema(required = true)]
+    pub postal_code: Option<String>,
+    /// Until when the posting is offered to search engines, or `null`.
+    #[schema(required = true, format = "date-time")]
+    pub valid_through: Option<String>,
     pub requirements: Vec<PublicRequirementBody>,
     /// The schema.org `JobPosting` of the job. Escape `<`, `>`, `&`, U+2028, and U+2029 as
-    /// `\u` sequences before writing it into a `script` element. `null` only when the server has
-    /// no public origin configured.
+    /// `\u` sequences before writing it into a `script` element. `null` once `valid_through` has
+    /// passed, and when the server has no public origin configured.
     #[schema(required = true, value_type = Option<std::collections::BTreeMap<String, serde_json::Value>>)]
     pub posting_json_ld: Option<serde_json::Value>,
     /// The `form_revision` of the application form.
@@ -220,12 +226,15 @@ fn list_body(list: PublicJobList) -> PublicJobListBody {
     }
 }
 
-fn job_body(job: PublicJob, public_origin: Option<&str>) -> PublicJobBody {
-    let posting_json_ld = public_origin.map(|origin| distribution::job_posting(&job, origin));
+fn job_body(job: PublicJob, public_origin: Option<&str>, now: jiff::Timestamp) -> PublicJobBody {
+    let posting_json_ld =
+        public_origin.and_then(|origin| distribution::job_posting(&job, origin, now));
     PublicJobBody {
         posting_json_ld,
         summary: summary_body(job.summary),
         description: job.description,
+        postal_code: job.postal_code,
+        valid_through: job.valid_through.map(|at| at.to_string()),
         form_revision: job.form_revision,
         requirements: job
             .requirements
@@ -330,7 +339,7 @@ pub async fn get_public_job(
         .map(JobId::from_uuid)
         .map_err(|_| PublicRouteError::NotFound)?;
     let job = public::get_open(&state.pool, &state.digest_keys, &slug, id).await?;
-    let body = job_body(job, state.auth.public_origin.as_deref());
+    let body = job_body(job, state.auth.public_origin.as_deref(), state.clock.now());
     Ok(no_store((StatusCode::OK, Json(body))))
 }
 
@@ -346,7 +355,8 @@ pub struct FeedQuery {
 /// The XML feed of an organization's open jobs, for job boards.
 ///
 /// Public: no credential. Newest first, at most 5,000 jobs. An unknown organization and an
-/// organization with no open job get the same `404` as every public read.
+/// organization with no open job get the same `404` as every public read. A job whose
+/// `valid_through` has passed is not in the feed.
 #[utoipa::path(
     get,
     path = "/v1/public/organizations/{organization_slug}/feeds/jobs.xml",
@@ -366,7 +376,13 @@ pub async fn get_job_feed(
 ) -> Result<Response, PublicRouteError> {
     let Path(slug) = slug.map_err(|_| PublicRouteError::NotFound)?;
     let Query(query) = query.map_err(|_| PublicRouteError::Other(ApiError::MalformedRequest))?;
-    let found = public::feed(&state.pool, &slug, query.career_site.as_deref()).await?;
+    let found = public::feed(
+        &state.pool,
+        &slug,
+        query.career_site.as_deref(),
+        state.clock.now(),
+    )
+    .await?;
     let origin = state.auth.public_origin.as_deref().ok_or_else(|| {
         PublicRouteError::Other(ApiError::service_unavailable(
             "no public origin is configured",

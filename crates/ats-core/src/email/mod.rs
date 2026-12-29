@@ -7,7 +7,9 @@
 //! free text; they never become headers.
 //!
 //! The sender address comes only from configuration (`EMAIL_FROM`), never from the caller.
-//! Every message carries a unique `Message-ID` and the [`IDEMPOTENCY_HEADER`].
+//! Every message carries a `Message-ID` and the [`IDEMPOTENCY_HEADER`]. Unless the caller sets
+//! one, the `Message-ID` is derived from the idempotency key, so every attempt of one message
+//! sends the same bytes: a provider refuses a reused key that comes with another payload.
 //!
 //! Senders log one line per send with the message ID, the idempotency key, the recipient
 //! count, and the outcome. No log line, error, or `Debug` output contains an address, a display
@@ -22,6 +24,8 @@ mod smtp;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
+
+use sha2::{Digest as _, Sha256};
 
 pub use recording::{RecordedEmail, RecordingEmailSender};
 pub use resend::{ResendSender, ResendSettings};
@@ -282,7 +286,7 @@ impl OutboundEmail {
         })
     }
 
-    /// Sends the message with this `Message-ID` (without angle brackets) instead of a new one,
+    /// Sends the message with this `Message-ID` (without angle brackets) instead of the derived one,
     /// so the caller can store it before sending, as evidence of what it sent. It must be
     /// `<local>@<domain>`: a local part of letters, digits, `.`, `_`, and `-` (1 to 128), and a
     /// domain of letters, digits, `.`, and `-` (1 to 253); otherwise
@@ -378,7 +382,7 @@ impl fmt::Debug for OutboundEmail {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SentEmail {
     /// The `Message-ID` header of the message, without the angle brackets
-    /// (`<random>@<sender domain>`).
+    /// (`<hash of the idempotency key>@<sender domain>`, unless the caller set it).
     pub message_id: String,
 }
 
@@ -388,16 +392,16 @@ pub trait EmailSender: Send + Sync {
     fn send(&self, email: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>>;
 }
 
-/// A new, unique `Message-ID` value (without angle brackets) in the sender's domain.
-pub(crate) fn new_message_id(from: &Mailbox) -> String {
-    format!("{}@{}", uuid::Uuid::new_v4().simple(), from.domain())
-}
-
-/// The `Message-ID` of `email`: the one the caller set, or a new one in the sender's domain.
+/// The `Message-ID` of `email`: the one the caller set, or the SHA-256 of its idempotency key in
+/// the sender's domain.
 pub(crate) fn message_id_for(email: &OutboundEmail, from: &Mailbox) -> String {
-    email
-        .message_id()
-        .map_or_else(|| new_message_id(from), str::to_owned)
+    email.message_id().map_or_else(
+        || {
+            let key = Sha256::digest(email.idempotency_key().as_str());
+            format!("{}@{}", hex::encode(key), from.domain())
+        },
+        str::to_owned,
+    )
 }
 
 /// Whether `value` is a `Message-ID` [`OutboundEmail::with_message_id`] accepts.
@@ -469,17 +473,6 @@ mod tests {
     }
 
     #[test]
-    fn message_ids_are_unique_and_in_the_sender_domain() {
-        let from = Mailbox::new("no-reply@veytor.test").unwrap();
-        let a = new_message_id(&from);
-        let b = new_message_id(&from);
-        assert_ne!(a, b);
-        assert!(a.ends_with("@veytor.test"), "{a}");
-        assert!(a.bytes().all(|b| b.is_ascii_graphic()) && !a.contains(['<', '>']));
-        assert!(is_valid_message_id(&a), "{a}");
-    }
-
-    #[test]
     fn a_preset_message_id_is_used_and_validated() {
         let from = Mailbox::new("no-reply@veytor.test").unwrap();
         let email = || {
@@ -491,10 +484,10 @@ mod tests {
             )
             .unwrap()
         };
-        assert_ne!(
-            message_id_for(&email(), &from),
-            message_id_for(&email(), &from)
-        );
+        let derived = message_id_for(&email(), &from);
+        assert_eq!(message_id_for(&email(), &from), derived);
+        assert!(derived.ends_with("@veytor.test"), "{derived}");
+        assert!(is_valid_message_id(&derived), "{derived}");
         let preset = email().with_message_id("abc.123@ats.example.com").unwrap();
         assert_eq!(preset.message_id(), Some("abc.123@ats.example.com"));
         assert_eq!(message_id_for(&preset, &from), "abc.123@ats.example.com");

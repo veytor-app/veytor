@@ -1,3 +1,4 @@
+use jiff::Timestamp;
 use proptest::option;
 use proptest::prelude::*;
 use serde_json::Value;
@@ -5,7 +6,9 @@ use serde_json::Value;
 use super::*;
 use crate::ids::JobId;
 use crate::jobs::JobLanguage;
-use crate::jobs::public::{PublicContractType, PublicJobSummary, PublicLocation};
+use crate::jobs::public::{
+    PublicContractType, PublicJobSummary, PublicLocation, PublicRequirement,
+};
 
 const ORIGIN: &str = "https://jobs.example.test";
 
@@ -39,16 +42,28 @@ fn job() -> PublicJob {
         },
         organization_slug: "northstar".to_owned(),
         logo_url: None,
+        postal_code: None,
+        valid_through: None,
+        website_url: None,
         description: "Build services.\nRun them.\n\n- Rust\n- SQL".to_owned(),
         requirements: Vec::new(),
     }
+}
+
+fn at(text: &str) -> Timestamp {
+    text.parse().unwrap()
+}
+
+/// The posting of a job that is still offered.
+fn posting(job: &PublicJob) -> Value {
+    job_posting(job, ORIGIN, at("2026-02-01T00:00:00Z")).expect("the job has a posting")
 }
 
 #[test]
 fn an_onsite_job_has_the_members_of_the_spec() {
     let id = "00000000-0000-0000-0000-000000000001";
     assert_eq!(
-        job_posting(&job(), ORIGIN),
+        posting(&job()),
         json!({
             "@context": "https://schema.org/",
             "@type": "JobPosting",
@@ -87,11 +102,11 @@ fn a_remote_job_names_the_country_of_its_applicants_instead_of_a_place() {
     job.summary.salary = None;
     job.summary.contract_type = None;
     job.logo_url = Some("https://cdn.example.test/logo.png".to_owned());
-    let posting = job_posting(&job, ORIGIN);
+    let posting = posting(&job);
     assert_eq!(posting["jobLocationType"], "TELECOMMUTE");
     assert_eq!(
         posting["applicantLocationRequirements"],
-        json!({ "@type": "Country", "name": "US" })
+        json!({ "@type": "Country", "name": "United States" })
     );
     assert_eq!(
         posting["hiringOrganization"]["logo"],
@@ -120,7 +135,7 @@ fn every_contract_type_of_every_pack_has_an_employment_type() {
                 id: kind.id.to_owned(),
                 label: kind.label.to_owned(),
             });
-            let posting = job_posting(&job, ORIGIN);
+            let posting = posting(&job);
             let mapped = posting["employmentType"].as_str();
             assert!(
                 mapped.is_some_and(|value| known.contains(&value)),
@@ -200,13 +215,125 @@ fn shown_lines(description: &str) -> Vec<String> {
         .collect()
 }
 
+fn requirement(name: &str, description: &str, must_have: bool) -> PublicRequirement {
+    PublicRequirement {
+        name: name.to_owned(),
+        description: description.to_owned(),
+        must_have,
+    }
+}
+
+#[test]
+fn the_body_ends_with_the_requirements_as_the_job_page_shows_them() {
+    let mut job = job();
+    job.description = "Build services.".to_owned();
+    job.requirements = vec![
+        requirement("Rust", "Three years.\nIn production.", true),
+        requirement("SQL", "", false),
+    ];
+    assert_eq!(
+        job_body_html(&job),
+        "<p>Build services.</p><h2>Requirements</h2><ul>\
+         <li><strong>Rust</strong> (Must have)<br>Three years.<br>In production.</li>\
+         <li><strong>SQL</strong></li></ul>"
+    );
+    assert_eq!(posting(&job)["description"], job_body_html(&job));
+}
+
+#[test]
+fn the_requirement_texts_follow_the_language_of_the_job() {
+    let mut job = job();
+    job.summary.language = JobLanguage::parse("pt-BR").unwrap();
+    job.requirements = vec![requirement("Rust", "", true)];
+    assert!(
+        job_body_html(&job)
+            .ends_with("<h2>Requisitos</h2><ul><li><strong>Rust</strong> (Obrigatório)</li></ul>")
+    );
+}
+
+#[test]
+fn only_a_remote_job_is_telecommute() {
+    let mut job = job();
+    for workplace in ["onsite", "hybrid"] {
+        job.summary.workplace_type = WorkplaceType::parse(workplace).unwrap();
+        let posting = posting(&job);
+        assert!(posting.get("jobLocationType").is_none(), "{workplace}");
+        assert!(posting.get("applicantLocationRequirements").is_none());
+    }
+}
+
+#[test]
+fn the_posting_has_the_date_the_postal_code_and_the_website_when_the_job_does() {
+    let mut job = job();
+    let bare = posting(&job);
+    assert!(bare.get("validThrough").is_none());
+    assert!(bare["jobLocation"]["address"].get("postalCode").is_none());
+    assert!(bare["hiringOrganization"].get("sameAs").is_none());
+
+    job.valid_through = Some(at("2026-03-01T23:59:00Z"));
+    job.postal_code = Some("78701".to_owned());
+    job.website_url = Some("https://northstar.example/?a=1&b=</script>".to_owned());
+    let full = posting(&job);
+    assert_eq!(full["validThrough"], "2026-03-01T23:59:00Z");
+    assert_eq!(full["jobLocation"]["address"]["postalCode"], "78701");
+    assert_eq!(
+        full["hiringOrganization"]["sameAs"],
+        "https://northstar.example/?a=1&b=</script>"
+    );
+}
+
+#[test]
+fn a_job_has_no_posting_from_the_moment_its_date_passes() {
+    let mut job = job();
+    job.valid_through = Some(at("2026-03-01T12:00:00Z"));
+    assert!(job_posting(&job, ORIGIN, at("2026-03-01T11:59:59.999999Z")).is_some());
+    assert!(job_posting(&job, ORIGIN, at("2026-03-01T12:00:00Z")).is_none());
+    assert!(job_posting(&job, ORIGIN, at("2027-01-01T00:00:00Z")).is_none());
+}
+
+#[test]
+fn every_country_has_an_english_name() {
+    for country in CountryCode::all() {
+        let name = CountryPackRegistry::english_country_name(country);
+        assert!(name.len() > 2, "{country}");
+    }
+    let brazil = CountryCode::parse("BR").unwrap();
+    assert_eq!(CountryPackRegistry::english_country_name(brazil), "Brazil");
+}
+
 proptest! {
+    #[test]
+    fn a_requirement_never_adds_markup_to_the_body(
+        name in text(),
+        description in text(),
+        must_have in any::<bool>(),
+    ) {
+        let mut job = job();
+        job.description = String::new();
+        job.requirements = vec![requirement(&name, &description, must_have)];
+        let html = job_body_html(&job);
+        let mut rest = html.clone();
+        for tag in ["<h2>", "</h2>", "<ul>", "</ul>", "<li>", "</li>", "<strong>", "</strong>", "<br>"] {
+            rest = rest.replace(tag, "");
+        }
+        prop_assert!(!rest.contains(['<', '>', '"', '\'']), "unescaped: {}", rest);
+        let read = rest
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&amp;", "&");
+        prop_assert!(read.contains(&xml_text(&name).replace(['\r', '\n'], "")) || name.contains(['\r', '\n']));
+    }
+
     #[test]
     fn the_posting_reads_back_equal_and_never_leaves_its_script_element(
         title in text(),
         description in text(),
         name in text(),
         city in option::of(text()),
+        postal_code in option::of(text()),
+        website in option::of(text()),
         salary in option::of((0..=i64::MAX, 0..=i64::MAX, prop::sample::select(
             Currency::all().collect::<Vec<_>>()
         ))),
@@ -216,13 +343,15 @@ proptest! {
         job.summary.business_unit_display_name = name.clone();
         job.summary.location.city = city.clone();
         job.description = description.clone();
+        job.postal_code = postal_code.clone();
+        job.website_url = website.clone();
         job.summary.salary = salary.map(|(min, max, currency)| PublicSalary {
             min_minor_units: min,
             max_minor_units: max,
             currency: currency.as_str().to_owned(),
             period: SalaryPeriod::Month,
         });
-        let posting = job_posting(&job, ORIGIN);
+        let posting = posting(&job);
 
         let embedded = embedded(&posting);
         let lower = embedded.to_lowercase();
@@ -237,6 +366,11 @@ proptest! {
             read["jobLocation"]["address"]["addressLocality"].as_str().map(str::to_owned),
             city.as_deref().map(xml_text)
         );
+        prop_assert_eq!(
+            read["jobLocation"]["address"]["postalCode"].as_str().map(str::to_owned),
+            postal_code.as_deref().map(xml_text)
+        );
+        prop_assert_eq!(read["hiringOrganization"]["sameAs"].as_str(), website.as_deref());
         prop_assert_eq!(
             read_back(read["description"].as_str().unwrap()),
             shown_lines(&description)

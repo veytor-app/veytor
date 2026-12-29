@@ -70,8 +70,9 @@ pub async fn assert_every_queue_is_supervised(pool: &PgPool, workers: &Workers) 
         .collect();
     jobs.sort();
     // Without its settings a producer's queue only takes new work: nothing delivers it. That is
-    // the dispatch queue without webhook settings, the invitation queue without email, and the resume
-    // queues without a gateway.
+    // the dispatch queue without webhook settings, the invitation and confirmation queues without
+    // email, the calendar sync queue without calendar settings, and the resume queues without a
+    // gateway.
     for queue in [
         DISPATCH_QUEUE,
         ats_workers::scheduling::INVITATION_JOB,

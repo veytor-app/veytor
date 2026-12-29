@@ -25,6 +25,7 @@ use ats_core::jobs::drafts::{
     ListCursor, OpeningInput,
 };
 use ats_core::jobs::guardrail::{ComplianceReport, Finding, JobGuardrail};
+use ats_core::jobs::indexing::IndexingAction;
 use ats_core::jobs::{
     ApprovalDecision, DisqualifyingAnswer, JobContent, JobLanguage, JobStatus, OpeningStatus,
     SalaryPeriod, WorkplaceType,
@@ -423,6 +424,9 @@ pub struct JobBody {
     pub scorecard_template: ScorecardTemplateBody,
     /// `off`: autopilot takes no action on this job.
     pub autopilot_mode: String,
+    /// Until when the posting is offered to search engines, or `null`.
+    #[schema(required = true, format = "date-time")]
+    pub valid_through: Option<String>,
     /// In creation order.
     pub openings: Vec<OpeningBody>,
     pub headcount: HeadcountBody,
@@ -615,6 +619,10 @@ pub struct CreateJob {
     /// Only `off` exists.
     #[serde(default)]
     pub autopilot_mode: Option<String>,
+    /// RFC 3339. Until when the posting is offered to search engines; it never closes the job.
+    #[serde(default)]
+    #[schema(format = "date-time")]
+    pub valid_through: Option<String>,
     /// 1 to 100 openings. Default: one opening without a target start date.
     #[serde(default)]
     pub openings: Option<Vec<OpeningRequest>>,
@@ -708,6 +716,20 @@ pub struct UpdateJob {
     #[serde(default)]
     #[schema(nullable = false)]
     pub autopilot_mode: Option<String>,
+    /// RFC 3339; `null` clears it. An open job's changes through `setJobValidThrough`.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>, format = "date-time")]
+    pub valid_through: Option<Option<String>>,
+}
+
+/// The new `valid_through` of an open job.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetJobValidThrough {
+    /// RFC 3339, or `null` to clear it.
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[schema(required = true, format = "date-time")]
+    pub valid_through: Option<String>,
 }
 
 impl fmt::Debug for UpdateJob {
@@ -898,6 +920,7 @@ pub(crate) fn body(job: Job, openings: &[Opening], pending: Option<&JobApproval>
         knockout_questions,
         scorecard_template,
         autopilot_mode,
+        valid_through,
     } = job.content;
     JobBody {
         id: job.id.as_uuid(),
@@ -957,6 +980,7 @@ pub(crate) fn body(job: Job, openings: &[Opening], pending: Option<&JobApproval>
                 .collect(),
         },
         autopilot_mode: autopilot_mode.as_str().to_owned(),
+        valid_through: valid_through.map(|at| at.to_string()),
         openings: openings.iter().map(opening_body).collect(),
         headcount: headcount(openings),
         pending_approval: pending.map(|approval| PendingApprovalBody {
@@ -1066,6 +1090,7 @@ pub(crate) async fn create_draft(
     if let Some(mode) = request.autopilot_mode {
         input.autopilot_mode = mode;
     }
+    input.valid_through = request.valid_through;
     let requested = request
         .openings
         .map(|openings| openings.into_iter().map(OpeningInput::from).collect())
@@ -1342,6 +1367,9 @@ pub async fn update_job(
     if let Some(mode) = request.autopilot_mode {
         input.autopilot_mode = mode;
     }
+    if let Some(valid_through) = request.valid_through {
+        input.valid_through = valid_through;
+    }
     let content = drafts::validate(input).map_err(validation)?;
     if content == current.content {
         let body = with_openings(&mut tx, &scope, current).await?;
@@ -1430,6 +1458,90 @@ pub async fn replace_job_openings(
     let body = with_openings(&mut tx, &scope, job).await?;
     tx.commit().await?;
     tracing::info!(job_id = %id, business_unit_id = %unit, "job openings replaced");
+    Ok(Json(body))
+}
+
+/// Change or clear an open job's `valid_through`.
+///
+/// Needs `jobs.manage` in the unit. The date says until when the posting is offered to search
+/// engines; it never closes the job. Only an `open` job changes here, so that a posting can be
+/// extended; a draft takes the field in `updateJob`. A change records
+/// `job.valid_through_changed` in the audit trail.
+#[utoipa::path(
+    put,
+    path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/valid-through",
+    tag = "jobs",
+    operation_id = "setJobValidThrough",
+    params(
+        ("business_unit_id" = String, Path, format = "uuid", description = "The business unit's ID."),
+        ("job_id" = String, Path, format = "uuid", description = "The job's ID."),
+    ),
+    request_body = SetJobValidThrough,
+    responses(
+        (status = 200, description = "The job after the change.", body = JobBody),
+        (status = 401, description = "Unauthenticated: no session or API key, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Job State Conflict: the job is not open. `detail` names its status.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed. Code: `valid_through.invalid`; or a field is missing, unknown, or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn set_job_valid_through(
+    State(state): State<AppState>,
+    request_id: Option<Extension<RequestId>>,
+    scope: BusinessUnitScope,
+    Path((_, raw_id)): Path<(String, String)>,
+    ApiJson(request): ApiJson<SetJobValidThrough>,
+) -> Result<Json<JobBody>, ApiError> {
+    let id = job_id(&raw_id)?;
+    let unit = scope.business_unit.id;
+    let indexing = state.indexing().await?;
+    let mut tx = scope.ctx.tenant_tx().await?;
+    require_manage(&mut tx, &scope, id).await?;
+    let current = repo::jobs::get_for_no_key_update(&mut tx, unit, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    if current.status != JobStatus::Open {
+        return Err(ApiError::JobStateConflict {
+            status: current.status,
+        });
+    }
+    let valid_through = match request.valid_through.as_deref() {
+        None => None,
+        Some(value) => Some(
+            drafts::parse_valid_through(value)
+                .ok_or_else(|| validation(vec![drafts::valid_through_issue()]))?,
+        ),
+    };
+    let previous = current.content.valid_through;
+    if valid_through == previous {
+        let body = with_openings(&mut tx, &scope, current).await?;
+        tx.commit().await?;
+        return Ok(Json(body));
+    }
+    let now = state.clock.now();
+    let job = repo::jobs::set_valid_through(&mut tx, unit, id, valid_through, now)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    indexing.job(&mut tx, id, IndexingAction::Updated).await?;
+    repo::audit_logs::append(
+        &mut tx,
+        &NewAuditEntry {
+            business_unit_id: Some(unit),
+            actor: actor(&scope.ctx),
+            subject: Subject::Job(id),
+            event: AuditEvent::JobValidThroughChanged {
+                previous,
+                valid_through,
+            },
+            trace_id: TraceId::parse(trace_id(&request_id)),
+            occurred_at: now,
+        },
+    )
+    .await?;
+    let body = with_openings(&mut tx, &scope, job).await?;
+    tx.commit().await?;
+    tracing::info!(job_id = %id, business_unit_id = %unit, "job valid_through changed");
     Ok(Json(body))
 }
 

@@ -454,6 +454,20 @@ for (const type of ["notice-changed", "form-changed"] as const) {
   });
 }
 
+scenario("words a lost confirmation of a talent pool request as a request", async ({ page, appLocale }) => {
+  await openForm(page, appLocale, { talentPoolEntry: true });
+  await page.goto(`/privacy/${ids.organizationSlug}/confirm#token=fixture-link`);
+  await page.route(
+    ({ pathname }) => pathname.endsWith(`/application-submissions/${ids.submission}/confirmation`),
+    (route) => route.abort("connectionreset"),
+    { times: 1 },
+  );
+  await page.getByTestId(`submission-confirm-${ids.submission}`).click();
+  await expect(page.getByTestId("submission-error")).toHaveText(
+    translate(appLocale, "jobs.fastApply.toConfirm.unconfirmedTalentPool"),
+  );
+});
+
 scenario("drops the pending card at once while the list reloads", async ({ page, appLocale }) => {
   await openForm(page, appLocale);
   await page.goto(`/privacy/${ids.organizationSlug}/confirm#token=fixture-link`);

@@ -9,6 +9,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { i18n as appI18n } from "@/lib/i18n";
 import { isLocale, LOCALES, resolveLocale } from "@/lib/preferences";
 
 export function LocaleSwitcher() {
@@ -38,7 +39,8 @@ export function LocaleSwitcher() {
           value={current}
           onValueChange={(value) => {
             if (isLocale(value)) {
-              void i18n.changeLanguage(value);
+              // A page in its content's language renders a copy of the app's instance. The choice is the app's.
+              void appI18n.changeLanguage(value);
             }
           }}
         >

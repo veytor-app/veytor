@@ -85,7 +85,9 @@ fn wire_document(headline: &str) -> Value {
         "version": 1,
         "theme": {
             "theme_mode": "light", "brand_primary_color": "#244A92",
-            "font_pair": "veytor", "logo_url": null
+            "font_pair": "veytor", "logo_url": null, "archetype": "ai_native",
+            "surface_style": "glass", "corner_radius": "pill", "density": "airy",
+            "hero_variant": "manifesto"
         },
         "blocks": [
             {"type": "hero", "headline": headline, "subheadline": "", "cta_label": "See roles"},

@@ -24,6 +24,7 @@ use crate::db::DbError;
 use crate::ids::{BusinessUnitId, JobApprovalId, JobId, UserId};
 use crate::jobs::drafts::JobIssue;
 use crate::jobs::guardrail::{ComplianceReport, JobGuardrail};
+use crate::jobs::indexing::{Indexing, IndexingAction};
 use crate::jobs::{ApprovalDecision, JobContent, JobStatus, OpeningStatus};
 use crate::privacy::audit::{
     Actor, AuditEvent, NewAuditEntry, ProposalConfirmation, Subject, TraceId,
@@ -75,6 +76,8 @@ pub struct Context {
     pub now: Timestamp,
     /// Set when the decision confirms a proposal of `/mcp`, for the decision's audit row.
     pub confirmed: Option<ProposalConfirmation>,
+    /// Tells Google about the job page, when this deployment has a public address.
+    pub indexing: Indexing,
 }
 
 /// A user who approves or rejects (users only: never an API key, spec §7.2).
@@ -575,6 +578,7 @@ async fn approve_with_check(
         ctx.now,
     )
     .await?;
+    ctx.indexing.job(tx, id, IndexingAction::Updated).await?;
     audit(
         tx,
         ctx,
@@ -732,6 +736,7 @@ pub async fn unpublish(
         )
         .await?,
     )?;
+    ctx.indexing.job(tx, id, IndexingAction::Deleted).await?;
     audit(tx, ctx, id, AuditEvent::JobUnpublished).await?;
     finish(tx, ctx.unit, id).await
 }
@@ -759,6 +764,10 @@ pub async fn close(
         )
         .await?,
     )?;
+    // A draft has no page: if it had one, its unpublishing already said so.
+    if job.status == JobStatus::Open {
+        ctx.indexing.job(tx, id, IndexingAction::Deleted).await?;
+    }
     audit(
         tx,
         ctx,

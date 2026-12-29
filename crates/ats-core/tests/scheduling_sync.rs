@@ -10,21 +10,28 @@ use std::time::Duration;
 use ats_core::ai::{Clock, ManualClock};
 use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::BusinessUnitRole;
+use ats_core::candidates::ValidCandidate;
 use ats_core::country_packs::CountryPackRegistry;
 use ats_core::db::{self, DbError};
 use ats_core::email::{EmailError, RecordedEmail, RecordingEmailSender};
-use ats_core::ids::{BusinessUnitId, CalendarConnectionId, CandidateId, OrganizationId, UserId};
+use ats_core::ids::{
+    BusinessUnitId, CalendarConnectionId, CandidateId, OrganizationId, SchedulingLinkId, UserId,
+};
+use ats_core::privacy::audit::Actor;
 use ats_core::privacy::erasure::{Erasure, Requester};
 use ats_core::privacy::registry::CandidateRef;
 use ats_core::queue::{
     CalendarSyncInput, CalendarSyncQueue, SchedulingMessage, SchedulingMessageInput,
 };
+use ats_core::repo;
 use ats_core::scheduling::booking::end::end_confirmed_event;
 use ats_core::scheduling::booking::jobs::CalendarSyncScheduler;
+use ats_core::scheduling::booking::link::SchedulingLinkKey;
 use ats_core::scheduling::booking::sync::{self, Outcome, Queues, SECOND_LOOKUP};
-use ats_core::scheduling::booking::{ScheduledEventCancelReason, messages, sweep};
+use ats_core::scheduling::booking::{ScheduledEventCancelReason, links, messages, sweep};
 use ats_core::scheduling::calendar::{CalendarError, ReconnectReason};
 use ats_core::scheduling::connections::CalendarProviders;
+use ats_core::scheduling::pools::Writer;
 use ats_core::secrets::{SecretContext, SecretKeys};
 use ats_core::testing::calendar_sync::RecordingCalendarSyncQueue;
 use ats_core::testing::fake_calendar::{FakeCalendarProvider, Hold, Method};
@@ -41,6 +48,10 @@ const CANDIDATE_EMAIL: &str = "canary@example.test";
 
 fn at(text: &str) -> Timestamp {
     text.parse().unwrap()
+}
+
+fn link_key() -> SchedulingLinkKey {
+    SchedulingLinkKey::parse(testing::TEST_SCHEDULING_LINK_KEY).unwrap()
 }
 
 /// The recording queue, which also remembers the delay of each later run.
@@ -213,14 +224,21 @@ impl World {
         .await;
         let link = Uuid::new_v4();
         let event = Uuid::new_v4();
+        // The invitation reached the candidate's address.
+        let digest: String = link_key()
+            .recipient_digest(SchedulingLinkId::from_uuid(link), "email", CANDIDATE_EMAIL)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
         self.sql(&format!(
             "INSERT INTO scheduling_links
                 (id, organization_id, business_unit_id, job_id, application_id, candidate_id,
                  stage_id, interviewer_user_id, title, duration_minutes, status, expires_at,
-                 invitation_channel, invitation_delivery, created_by, created_at, updated_at)
+                 invitation_channel, invitation_delivery, sent_to_digest, created_by, created_at,
+                 updated_at)
              VALUES ('{link}', '{org}', '{unit}', '{job}', '{application}', '{candidate}',
                      '{stage}', '{interviewer}', 'Canary title', 60, 'booked',
-                     '2100-01-01T00:00:00Z', 'email', 'sent',
+                     '2100-01-01T00:00:00Z', 'email', 'sent', '\\x{digest}',
                      jsonb_build_object('kind', 'user', 'id', '{owner}'), now(), now());
              INSERT INTO scheduled_events
                 (id, organization_id, business_unit_id, job_id, application_id, link_id,
@@ -276,6 +294,7 @@ impl World {
         let settings = messages::Settings {
             sender: self.mail.clone(),
             public_origin: "https://veytor.example".to_owned(),
+            link_key: link_key(),
             clock: self.clock.clone(),
             lock_timeout: Duration::from_secs(60),
         };
@@ -348,6 +367,58 @@ impl World {
         .await
         .unwrap();
         assert!(cancelled);
+        tx.commit().await.unwrap();
+    }
+
+    /// The write that corrects the candidate's address, as a staff edit makes it.
+    async fn correct_email(&self, email: &str) {
+        let mut tx = testing::tenant_tx(&self.pool, self.org).await;
+        let before = repo::candidates::get_for_update(&mut tx, self.unit, self.candidate)
+            .await
+            .unwrap()
+            .unwrap();
+        let candidate = ValidCandidate {
+            full_name: before.full_name.clone().unwrap(),
+            email: Some(email.to_owned()),
+            phone: before.phone.clone(),
+            tax_id: None,
+            linkedin_url: None,
+            postal_code: None,
+            country: before.country,
+            locale: before.locale,
+        };
+        repo::candidates::update(
+            &mut tx,
+            &testing::digest_keys(),
+            self.unit,
+            self.candidate,
+            &candidate,
+            at(NOW),
+            at("2030-01-01T00:00:00Z"),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// A staff user takes the link to hand it over.
+    async fn share(&self) {
+        let link = self.value("SELECT id FROM scheduling_links").await;
+        let writer = Writer {
+            actor: Actor::User(self.owner),
+            trace_id: None,
+            now: at(NOW),
+        };
+        let mut tx = testing::tenant_tx(&self.pool, self.org).await;
+        links::share(
+            &mut tx,
+            self.unit,
+            SchedulingLinkId::from_uuid(link.parse().unwrap()),
+            &writer,
+        )
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
     }
 
@@ -658,6 +729,96 @@ async fn a_cancel_deletes_the_event_and_each_change_message_names_its_reason() {
             ats_core::email::IdempotencyKey::new(&format!("scheduling-change.{event}")).unwrap()
         )
     );
+
+    // A redelivered task sends the same message, so the provider takes it for the first one.
+    world
+        .deliver(event, SchedulingMessage::CancelledByTeam)
+        .await;
+    let sent = world.sent();
+    assert_eq!(sent[1].message_id, sent[0].message_id);
+}
+
+#[tokio::test]
+async fn a_staff_cancel_that_leaves_the_link_open_says_until_when_to_book_again() {
+    let world = World::new().await;
+    let event = world.event().await;
+    world.cancel(event, ScheduledEventCancelReason::Staff).await;
+
+    for (locale, sentence) in [
+        (
+            "en-US",
+            "You can choose another time with the booking link you already have, until \
+             Saturday, March 20, 2027, 3:00 PM (America/Sao_Paulo).",
+        ),
+        (
+            "pt-BR",
+            "Você pode escolher outro horário pelo link de agendamento que já recebeu, até \
+             sábado, 20 de março de 2027, 15:00 (America/Sao_Paulo).",
+        ),
+    ] {
+        world
+            .sql(&format!("UPDATE candidates SET locale = '{locale}'"))
+            .await;
+        let mut texts = Vec::new();
+        // Booked, open, and open past its end.
+        for link in [
+            "status = 'booked', expires_at = '2027-03-20T18:00Z'",
+            "status = 'open', expires_at = '2027-03-20T18:00Z'",
+            "status = 'open', expires_at = '2027-03-01T08:00Z'",
+        ] {
+            world
+                .sql(&format!("UPDATE scheduling_links SET {link}"))
+                .await;
+            world
+                .deliver(event, SchedulingMessage::CancelledByTeam)
+                .await;
+            texts.push(world.sent().last().unwrap().email.text_body().to_owned());
+        }
+        assert!(texts[1].contains(sentence), "{}", texts[1]);
+        assert!(!texts[0].contains(sentence), "{}", texts[0]);
+        assert_eq!(texts[2], texts[0]);
+    }
+}
+
+#[tokio::test]
+async fn the_book_again_sentence_needs_a_link_the_candidate_holds() {
+    const SENTENCE: &str = "with the booking link you already have";
+    let world = World::new().await;
+    let event = world.event().await;
+    world.cancel(event, ScheduledEventCancelReason::Staff).await;
+    world
+        .sql("UPDATE candidates SET locale = 'en-US'; UPDATE scheduling_links SET status = 'open'")
+        .await;
+    let says_so = async || {
+        world
+            .deliver(event, SchedulingMessage::CancelledByTeam)
+            .await;
+        let sent = world.sent();
+        sent.last().unwrap().email.text_body().contains(SENTENCE)
+    };
+    assert!(says_so().await, "sent to the current address");
+
+    // A resend ends the version the candidate holds before the next one arrives.
+    for delivery in ["pending", "sending", "failed"] {
+        world
+            .sql(&format!(
+                "UPDATE scheduling_links SET invitation_delivery = '{delivery}'"
+            ))
+            .await;
+        assert!(!says_so().await, "a resend that is {delivery}");
+    }
+    world
+        .sql("UPDATE scheduling_links SET invitation_delivery = 'sent'")
+        .await;
+
+    world.correct_email("corrected@example.test").await;
+    assert!(!says_so().await, "the address was corrected");
+
+    world.share().await;
+    assert!(says_so().await, "shared by staff");
+    // A shared link is bound to no address, so a correction does not end it.
+    world.correct_email("again@example.test").await;
+    assert!(says_so().await, "shared, then corrected");
 }
 
 /// A cancelled event whose create was claimed, with nothing at the provider.

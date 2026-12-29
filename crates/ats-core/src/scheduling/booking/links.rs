@@ -296,14 +296,20 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
 /// Ends the links of one application whose lifetime is over, as the sweep would, so a write never
 /// acts on one the sweep has not reached.
 const SETTLE: &str = "\
+WITH due AS (
+    SELECT l.id FROM scheduling_links l
+    WHERE /*tenant*/l.organization_id = $1 AND l.business_unit_id = $2 AND l.application_id = $3
+      AND ((l.status = 'open' AND l.expires_at <= now())
+           OR (l.status = 'booked' AND EXISTS (
+                   SELECT 1 FROM scheduled_events e
+                   WHERE e.organization_id = l.organization_id AND e.link_id = l.id
+                     AND e.status = 'confirmed' AND e.ends_at + INTERVAL '24 hours' < now())))
+    ORDER BY l.id FOR UPDATE
+)
 UPDATE scheduling_links l
 SET status = CASE l.status WHEN 'open' THEN 'expired' ELSE 'completed' END, updated_at = now()
-WHERE /*tenant*/l.organization_id = $1 AND l.business_unit_id = $2 AND l.application_id = $3
-  AND ((l.status = 'open' AND l.expires_at <= now())
-       OR (l.status = 'booked' AND EXISTS (
-               SELECT 1 FROM scheduled_events e
-               WHERE e.organization_id = l.organization_id AND e.link_id = l.id
-                 AND e.status = 'confirmed' AND e.ends_at + INTERVAL '24 hours' < now())))";
+FROM due
+WHERE /*tenant*/l.organization_id = $1 AND l.id = due.id";
 
 const LOCK_LINK: &str = "\
 SELECT status FROM scheduling_links

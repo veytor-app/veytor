@@ -105,7 +105,8 @@ macro_rules! columns {
        (extract(epoch FROM updated_at) * 1000000)::bigint AS updated_at,
        (extract(epoch FROM opened_at) * 1000000)::bigint AS opened_at,
        (extract(epoch FROM closed_at) * 1000000)::bigint AS closed_at,
-       (extract(epoch FROM filled_at) * 1000000)::bigint AS filled_at"
+       (extract(epoch FROM filled_at) * 1000000)::bigint AS filled_at,
+       (extract(epoch FROM valid_through) * 1000000)::bigint AS valid_through"
     };
 }
 
@@ -187,10 +188,10 @@ INSERT INTO jobs (
     location_country_code, location_subdivision_code, location_city, salary_min_cents,
     salary_max_cents, currency, salary_period, description, requirements_json,
     knockout_questions, scorecard_template, autopilot_mode, created_by, created_at, updated_at,
-    department, location_postal_code
+    department, location_postal_code, valid_through
 ) VALUES ($3, $1, $2, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb,
     $17::jsonb, $18::jsonb, $19, $22::jsonb, to_timestamp($23::float8 / 1000000),
-    to_timestamp($23::float8 / 1000000), $20, $21)
+    to_timestamp($23::float8 / 1000000), $20, $21, to_timestamp($24::float8 / 1000000))
 RETURNING id, organization_id, business_unit_id, created_at
 )
 INSERT INTO pipeline_stages (
@@ -219,8 +220,15 @@ SET title = $4, language = $5, contract_type = $6, workplace_type = $7,
     description = $15, requirements_json = $16::jsonb, knockout_questions = $17::jsonb,
     scorecard_template = $18::jsonb, autopilot_mode = $19,
     updated_at = to_timestamp($22::float8 / 1000000), department = $20,
-    location_postal_code = $21
+    location_postal_code = $21, valid_through = to_timestamp($23::float8 / 1000000)
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 AND status = 'draft'";
+
+/// The one content change of an open job (career builder spec §5.2).
+const SET_VALID_THROUGH: &str = "\
+UPDATE jobs
+SET valid_through = to_timestamp($4::float8 / 1000000),
+    updated_at = to_timestamp($5::float8 / 1000000)
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 AND status = 'open'";
 
 /// Marks a draft as changed after its openings changed.
 const TOUCH: &str = "\
@@ -255,13 +263,14 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3
 
 /// The queries of this module. The REL-01 test runs each of them through this module's
 /// functions and proves they filter on both the organization and the unit.
-pub const UNIT_QUERIES: [&str; 11] = [
+pub const UNIT_QUERIES: [&str; 12] = [
     GET_MANY,
     GET,
     GET_FOR_UPDATE,
     LIST,
     INSERT,
     UPDATE_CONTENT,
+    SET_VALID_THROUGH,
     TOUCH,
     OPENINGS,
     INSERT_OPENING,
@@ -297,7 +306,7 @@ fn read(row: PgRow) -> Result<Job, DbError> {
         (None, None, None) => None,
         _ => return Err(unknown("jobs.salary_min_cents")),
     };
-    let optional = |value: Option<i64>| value.map(from_micros);
+    let optional_time = |value: Option<i64>| value.map(from_micros);
     Ok(Job {
         id: JobId::from_uuid(row.try_get("id")?),
         business_unit_id: BusinessUnitId::from_uuid(row.try_get("business_unit_id")?),
@@ -326,14 +335,15 @@ fn read(row: PgRow) -> Result<Job, DbError> {
             scorecard_template: json::<ScorecardTemplate>(&row, "scorecard_template")?,
             autopilot_mode: AutopilotMode::parse(&text("autopilot_mode")?)
                 .ok_or_else(|| unknown("jobs.autopilot_mode"))?,
+            valid_through: optional_time(row.try_get("valid_through")?),
         },
         created_by: CreatedBy::staff_from_json(&text("created_by")?)
             .ok_or_else(|| unknown("jobs.created_by"))?,
         created_at: from_micros(row.try_get("created_at")?),
         updated_at: from_micros(row.try_get("updated_at")?),
-        opened_at: optional(row.try_get("opened_at")?),
-        closed_at: optional(row.try_get("closed_at")?),
-        filled_at: optional(row.try_get("filled_at")?),
+        opened_at: optional_time(row.try_get("opened_at")?),
+        closed_at: optional_time(row.try_get("closed_at")?),
+        filled_at: optional_time(row.try_get("filled_at")?),
     })
 }
 
@@ -405,8 +415,8 @@ pub async fn get_for_no_key_update(
     fetch_one(tx, GET_FOR_NO_KEY_UPDATE, unit, id).await
 }
 
-/// [`get_for_share`] for a background scoring commit, which waits behind a waiting writer at
-/// the job gate (ADR 0005 §1). Such a transaction never asks for the gate exclusive.
+/// [`get_for_share`] for a background scoring or import commit, which waits behind a waiting
+/// writer at the job gate (ADR 0005 §1). Such a transaction never asks for the gate exclusive.
 pub(crate) async fn get_for_scoring(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
@@ -547,6 +557,7 @@ pub async fn create(
     bind_content(query, content)?
         .bind(created_by.to_json())
         .bind(micros(now))
+        .bind(content.valid_through.map(micros))
         .execute(tx.conn())
         .await?;
     Ok(get(tx, unit, id).await?.expect("the job was just created"))
@@ -567,6 +578,31 @@ pub async fn update_content(
         .bind(unit.as_uuid())
         .bind(id.as_uuid());
     let result = bind_content(query, content)?
+        .bind(micros(now))
+        .bind(content.valid_through.map(micros))
+        .execute(tx.conn())
+        .await?;
+    if result.rows_affected() == 0 {
+        return Ok(None);
+    }
+    get(tx, unit, id).await
+}
+
+/// Sets or clears `valid_through` of an open job of `unit`, at `now`. `None` when there is no
+/// such open job.
+pub async fn set_valid_through(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: JobId,
+    valid_through: Option<Timestamp>,
+    now: Timestamp,
+) -> Result<Option<Job>, DbError> {
+    let organization_id = tx.organization_id();
+    let result = sqlx::query(&tenant_sql(SET_VALID_THROUGH))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(id.as_uuid())
+        .bind(valid_through.map(micros))
         .bind(micros(now))
         .execute(tx.conn())
         .await?;

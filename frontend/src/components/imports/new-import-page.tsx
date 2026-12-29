@@ -1,7 +1,7 @@
 import { type DragEvent, useRef, useState } from "react";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 
 import { CircleAlert, Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -10,9 +10,10 @@ import { PageHeader } from "@/components/shell/page-header";
 import { Button } from "@/components/ui/button";
 import { useActiveBusinessUnit } from "@/lib/active-business-unit";
 import { ApiError, isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
-import { importKey, MAX_UPLOAD_BYTES, uploadImport } from "@/lib/imports";
+import { type ImportHistoryState, importKey, MAX_UPLOAD_BYTES, uploadImport } from "@/lib/imports";
 
 import { isFileCode } from "./codes";
+import { ProgressBar } from "./progress-bar";
 import { ImportStepper } from "./stepper";
 
 /** `/candidates/import/new` (migration importer spec §9 S3, criterion 1). */
@@ -21,7 +22,17 @@ export function NewImportPage() {
   const { unit } = useActiveBusinessUnit();
   return (
     <div data-testid="page-import-new" className="flex flex-col">
-      <PageHeader title={t("imports.title")} description={t("imports.upload.description")} />
+      <PageHeader
+        title={t("imports.title")}
+        description={t("imports.upload.description")}
+        actions={
+          <Button variant="outline" asChild>
+            <Link to="/candidates/import" data-testid="import-history-link">
+              {t("imports.history.link")}
+            </Link>
+          </Button>
+        }
+      />
       <ImportStepper current="upload" />
       {unit ? <UploadForm key={unit.id} businessUnitId={unit.id} /> : null}
     </div>
@@ -39,10 +50,7 @@ function UploadForm({ businessUnitId }: { businessUnitId: string }) {
 
   const upload = useMutation({
     mutationFn: (file: File) => uploadImport(businessUnitId, file, setProgress),
-    onSuccess: async (batch) => {
-      queryClient.setQueryData([...importKey(businessUnitId, batch.id), "batch"], batch);
-      await navigate({ to: "/candidates/import/$importId", params: { importId: batch.id } });
-    },
+    onSuccess: (batch) => queryClient.setQueryData([...importKey(businessUnitId, batch.id), "batch"], batch),
     onError: (error) => setProblem(uploadProblem(error)),
   });
 
@@ -67,7 +75,15 @@ function UploadForm({ businessUnitId }: { businessUnitId: string }) {
     } else if (file.size > MAX_UPLOAD_BYTES) {
       setProblem(uploadProblem(new ApiError({ type: "about:blank", title: "Payload Too Large", status: 413 })));
     } else {
-      upload.mutate(file);
+      upload.mutate(file, {
+        // Not run once the form is gone: a late answer must not pull the user back.
+        onSuccess: (batch) =>
+          void navigate({
+            to: "/candidates/import/$importId",
+            params: { importId: batch.id },
+            state: (previous) => ({ ...previous, ...({ uploaded: true } satisfies ImportHistoryState) }),
+          }),
+      });
     }
   }
 
@@ -115,7 +131,7 @@ function UploadForm({ businessUnitId }: { businessUnitId: string }) {
       {upload.isPending ? (
         <div role="status" className="flex flex-col gap-2" data-testid="import-upload-progress">
           <p className="text-sm font-medium">{t("imports.upload.progress", { percent })}</p>
-          <progress className="accent-primary h-2 w-full" max={100} value={percent} />
+          <ProgressBar max={100} value={percent} />
         </div>
       ) : null}
       {problem ? (

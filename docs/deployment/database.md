@@ -300,6 +300,8 @@ builds under an exclusive lock on `applications`: nothing can read or write it u
 migration transaction commits. Run it in the upgrade window, with the application stopped. The
 time grows with the number of applications.
 
+Before you go back to the previous build, stop the imports that are running.
+
 The analytics migration builds `stage_transitions_analytics_idx` with a plain `CREATE INDEX`,
 which blocks writes to `stage_transitions` (so every stage move) while it builds. For a large
 installation, create it by hand before deploying; the migration then finds it:
@@ -318,6 +320,23 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS candidates_anonymized_idx
     ON candidates (organization_id, business_unit_id, anonymized_at) INCLUDE (id)
     WHERE anonymized_at IS NOT NULL;
 ```
+
+The ranking lookup migration builds `applications_candidate_lookup_idx` and
+`audit_logs_failed_ai_call_idx` with plain `CREATE INDEX`, which blocks writes to `applications`
+and to `audit_logs` while it builds. Nearly every staff action writes an audit row, so for a
+large installation create both by hand before deploying; the migration then finds them:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS applications_candidate_lookup_idx
+    ON applications (organization_id, candidate_id);
+CREATE INDEX CONCURRENTLY IF NOT EXISTS audit_logs_failed_ai_call_idx
+    ON audit_logs (organization_id, business_unit_id)
+    WHERE action = 'ai.failed_after_call';
+```
+
+Run each statement on its own, outside a transaction. A concurrent build that fails leaves an
+invalid index behind, which `IF NOT EXISTS` takes for the finished one: drop it with
+`DROP INDEX CONCURRENTLY` before you try again or deploy.
 
 The dashboards read the live tables. `ANALYTICS_STATEMENT_TIMEOUT_MS` (default `5000`, accepted
 `1000` to `30000`) is the ceiling on each of their statements; a statement that passes it
@@ -2425,28 +2444,28 @@ short transactions, never while the lock is held (ADR 0007). Three rules follow 
 One API process opens three connection pools with the same `DATABASE_URL`:
 
 - the API's own, of `VEYTOR_DB_MAX_CONNECTIONS` (default 10);
-- the job workers', of 190;
+- the job workers', of 194;
 - one connection that polls for the live pipeline boards.
 
-The workers' pool keeps up to 94 connections while idle: one notification listener for each job
-worker (up to 52 workers), and an advisory lock and a listener for each scheduler of a scheduled
-job (up to 21 schedulers). The other 96 serve the jobs that run: 18 of them are sized for the match
-score and explanation jobs, 4 for the talent profile refresh, and 64 for webhook delivery. A worker
-process makes up to 32 webhook attempts at once, and each holds its task's connection until the
-endpoint answers, for at most 10 seconds, and uses a second one for its own short transactions. The
-workers have their own pool, so they never take a connection that the API's
-requests need, and its size does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
+The workers' pool keeps up to 96 connections while idle: one notification listener for each job
+worker (up to 54 workers), and an advisory lock and a listener for each scheduler of a scheduled job
+(up to 21 schedulers). The other 98 serve the jobs that run: 18 of them are sized for the match
+score and explanation jobs, 4 for the talent profile refresh, 2 for Google Indexing, and 64 for
+webhook delivery. A worker process makes up to 32 webhook attempts at once, and each holds its
+task's connection until the endpoint answers, for at most 10 seconds, and uses a second one for its
+own short transactions. The workers have their own pool, so they never take a connection that the
+API's requests need, and its size does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
 
 With `TALENT_INDEX_EXECUTOR=inprocess`, a process that builds or drops a talent pool index opens one
 more connection outside these pools for as long as that takes.
 
-One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 191 connections: 201 with the
+One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 195 connections: 205 with the
 default. Builds of `main` before commit bedfa6c3 opened up to `VEYTOR_DB_MAX_CONNECTIONS` + 97.
 Size the server's `max_connections` for that per API process, counting the old and the new
 processes together during a rolling deploy, plus your other clients (the owner role that
 migrates, backups, monitoring), plus the connections the server reserves
 (`superuser_reserved_connections`, 3 by default, and `reserved_connections`). For example, two
-API processes with the default pool, deployed one at a time, need 3 × 201 = 603 connections, plus
+API processes with the default pool, deployed one at a time, need 3 × 205 = 615 connections, plus
 the other clients, plus 3. Already one process with the default pool needs more than PostgreSQL's
 usual `max_connections` of 100, so raise it before you start the release. A
 process whose pools can open more than the server gives an ordinary role logs one warning when it

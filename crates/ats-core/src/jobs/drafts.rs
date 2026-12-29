@@ -95,6 +95,8 @@ pub struct ContentInput {
     pub scorecard_attributes: Vec<AttributeInput>,
     /// Any text, so a mode that does not exist yet is a validation issue.
     pub autopilot_mode: String,
+    /// RFC 3339.
+    pub valid_through: Option<String>,
 }
 
 impl fmt::Debug for ContentInput {
@@ -135,6 +137,7 @@ impl ContentInput {
             knockout_questions: Vec::new(),
             scorecard_attributes: Vec::new(),
             autopilot_mode: AutopilotMode::Off.as_str().to_owned(),
+            valid_through: None,
         }
     }
 }
@@ -190,8 +193,25 @@ impl JobContent {
                 })
                 .collect(),
             autopilot_mode: self.autopilot_mode.as_str().to_owned(),
+            valid_through: self.valid_through.map(|at| at.to_string()),
         }
     }
+}
+
+/// An RFC 3339 date and time of a four-digit year, cut to the database's microseconds.
+pub fn parse_valid_through(value: &str) -> Option<Timestamp> {
+    let at: Timestamp = value.parse().ok()?;
+    let micros = Timestamp::from_microsecond(at.as_microsecond()).ok()?;
+    (micros.as_second() >= 0).then_some(micros)
+}
+
+/// The issue for a `valid_through` that [`parse_valid_through`] rejects.
+pub fn valid_through_issue() -> JobIssue {
+    issue(
+        "/valid_through",
+        "valid_through.invalid",
+        "Enter a date and time such as 2027-03-01T23:59:00Z.",
+    )
 }
 
 const CONTROL_MESSAGE: &str = "Remove control characters.";
@@ -393,6 +413,17 @@ pub fn validate(input: ContentInput) -> Result<JobContent, Vec<JobIssue>> {
         ));
     }
 
+    let valid_through = match input.valid_through.as_deref() {
+        None => None,
+        Some(value) => {
+            let parsed = parse_valid_through(value);
+            if parsed.is_none() {
+                issues.push(valid_through_issue());
+            }
+            parsed
+        }
+    };
+
     match (
         title,
         country,
@@ -429,6 +460,7 @@ pub fn validate(input: ContentInput) -> Result<JobContent, Vec<JobIssue>> {
             knockout_questions,
             scorecard_template,
             autopilot_mode,
+            valid_through,
         }),
         _ => Err(issues),
     }
