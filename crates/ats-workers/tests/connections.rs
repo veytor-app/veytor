@@ -101,6 +101,7 @@ fn every_job(fixture: &Fixture, files: &std::path::Path) -> WorkerSettings {
         .expect("scheduling link key"),
         lock_timeout,
         monotonic: Arc::new(std::time::Instant::now),
+        messaging: None,
     });
     settings.calendar_sync = Some(ats_core::scheduling::booking::sync::Settings {
         providers: Default::default(),
@@ -117,6 +118,7 @@ fn every_job(fixture: &Fixture, files: &std::path::Path) -> WorkerSettings {
         .expect("scheduling link key"),
         clock: clock.clone(),
         lock_timeout,
+        messaging: None,
     });
     settings.reminder_mail = Some(ats_core::scheduling::booking::reminders::Settings {
         sender: email.clone(),
@@ -127,6 +129,7 @@ fn every_job(fixture: &Fixture, files: &std::path::Path) -> WorkerSettings {
         .expect("scheduling link key"),
         seam: Arc::new(ats_core::scheduling::booking::book::DatabaseSeam),
         lock_timeout,
+        messaging: None,
     });
     settings.offer_mail = Some(ats_core::offers::delivery::Settings {
         sender: email,
@@ -136,6 +139,7 @@ fn every_job(fixture: &Fixture, files: &std::path::Path) -> WorkerSettings {
         lock_timeout,
         monotonic: Arc::new(std::time::Instant::now),
         clock: clock.clone(),
+        messaging: None,
     });
     settings.webhooks = Some(WebhookWorkerSettings {
         keys: None,

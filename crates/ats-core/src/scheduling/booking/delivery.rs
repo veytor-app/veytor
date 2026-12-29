@@ -5,7 +5,8 @@
 //! send, sends nothing when the claim or the link changed since. The send happens with no lock
 //! held, and a last transaction writes the result only while the claim is still this delivery's.
 //!
-//! The link is derived here into what is sent. It is never stored and never logged.
+//! The link is derived here into what is sent. It is never stored and never logged. By WhatsApp or
+//! SMS it goes to an enrolled phone only, and it is the one interview message that carries it.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -14,11 +15,13 @@ use sqlx::{PgPool, Row as _};
 use uuid::Uuid;
 
 use super::link::{LinkToken, SchedulingLinkKey};
+use super::messaging::{self, Messaging, Notice, Route, Text};
 use crate::country_packs::{CountryCode, NoticeLocale};
 use crate::db::DbError;
 use crate::email::{EmailError, EmailSender, IdempotencyKey, Mailbox, OutboundEmail};
 use crate::ids::{BusinessUnitId, CandidateId, JobId, OrganizationId, SchedulingLinkId};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
+use crate::messaging::{ChannelKind, SendFailure};
 use crate::queue::SchedulingInvitationInput;
 use crate::repo::{self, from_micros, tenant_sql};
 use crate::tenancy::{TenantScope, TenantTx};
@@ -53,7 +56,7 @@ RETURNING extract(epoch FROM (claimed_until - clock_timestamp()))::float8";
 
 /// The second read, immediately before the send. It waits for a write in progress.
 const CHECK_CLAIM: &str = "\
-SELECT claim_token, invitation_delivery, link_version,
+SELECT claim_token, invitation_delivery, link_version, job_id,
     (status = 'booked' OR (status = 'open' AND expires_at > now())) AS usable
 FROM scheduling_links
 WHERE /*tenant*/organization_id = $1 AND id = $2
@@ -90,6 +93,8 @@ pub struct Settings {
     pub lock_timeout: Duration,
     /// Measures how much of a claim is left when the send starts.
     pub monotonic: Arc<dyn Fn() -> Instant + Send + Sync>,
+    /// `None` where no messaging is configured: then an invitation by message fails.
+    pub messaging: Option<Messaging>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,15 +116,72 @@ struct Claimed {
     candidate: CandidateId,
     link_version: i32,
     attempts: i32,
-    message: OutboundEmail,
+    ready: Ready,
     recipient_digest: [u8; 32],
     claimed_at: Instant,
     budget: Duration,
 }
 
+/// What goes to the provider.
+#[derive(Clone)]
+enum Ready {
+    Email(Box<OutboundEmail>),
+    Message(Box<messaging::Prepared>, Route),
+}
+
+impl Ready {
+    fn channel(&self) -> &'static str {
+        match self {
+            Self::Email(_) => "email",
+            Self::Message(_, route) => route.kind.as_str(),
+        }
+    }
+}
+
 enum Guarded {
     Send(Box<Claimed>),
     Done(Outcome),
+}
+
+/// What the second read found.
+enum Check {
+    Send,
+    /// Another write took the claim, or the link no longer takes this message.
+    Stop,
+    /// The channel changed under the claim: the next attempt ends the delivery as it now is.
+    Again,
+}
+
+/// Why a send did not go.
+enum Failure {
+    Retry,
+    Final,
+    /// The provider reported a stop.
+    Stopped,
+}
+
+async fn send(settings: &Settings, ready: &Ready) -> Result<(), Failure> {
+    match ready {
+        Ready::Email(message) => {
+            tokio::time::timeout(SEND_DEADLINE, settings.sender.send((**message).clone()))
+                .await
+                .unwrap_or(Err(EmailError::Unavailable))
+                .map(|_| ())
+                .map_err(|error| match error {
+                    EmailError::Rejected { permanent: true } | EmailError::InvalidAddress => {
+                        Failure::Final
+                    }
+                    _ => Failure::Retry,
+                })
+        }
+        Ready::Message(prepared, _) => messaging::send(prepared, SEND_DEADLINE)
+            .await
+            .map_err(|failure| match failure {
+                SendFailure::Retryable => Failure::Retry,
+                SendFailure::Permanent { .. } => Failure::Final,
+                SendFailure::OptedOut => Failure::Stopped,
+            }),
+    }
 }
 
 /// The booking link of one version of a link.
@@ -168,10 +230,12 @@ pub async fn deliver_after_claim(
     };
     after_claim.await;
     let mut tx = TenantTx::begin_guarded(pool, &scope, settings.lock_timeout).await?;
-    let send = still_to_send(&mut tx, id, &claimed).await?;
+    let check = still_to_send(&mut tx, settings, id, &claimed).await?;
     tx.commit().await?;
-    if !send {
-        return Ok(Outcome::Nothing);
+    match check {
+        Check::Send => {}
+        Check::Stop => return Ok(Outcome::Nothing),
+        Check::Again => return Ok(Outcome::Retry),
     }
     // A send that could outlive the claim would let a second delivery send beside it.
     let elapsed = (settings.monotonic)().saturating_duration_since(claimed.claimed_at);
@@ -179,17 +243,20 @@ pub async fn deliver_after_claim(
         return Ok(Outcome::Retry);
     }
 
-    let sent = tokio::time::timeout(SEND_DEADLINE, settings.sender.send(claimed.message.clone()))
-        .await
-        .unwrap_or(Err(EmailError::Unavailable));
+    let sent = send(settings, &claimed.ready).await;
     let (delivery, outcome) = match &sent {
-        Ok(_) => ("sent", Outcome::Sent),
-        Err(EmailError::Rejected { permanent: true } | EmailError::InvalidAddress) => {
-            ("failed", Outcome::Failed)
-        }
-        Err(_) if claimed.attempts >= MAX_ATTEMPTS => ("failed", Outcome::Failed),
-        Err(_) => ("pending", Outcome::Retry),
+        Ok(()) => ("sent", Outcome::Sent),
+        Err(Failure::Retry) if claimed.attempts < MAX_ATTEMPTS => ("pending", Outcome::Retry),
+        Err(_) => ("failed", Outcome::Failed),
     };
+    if let (Err(Failure::Stopped), Ready::Message(_, route), Some(configured)) =
+        (&sent, &claimed.ready, &settings.messaging)
+    {
+        let mut tx = TenantTx::begin_guarded(pool, &scope, settings.lock_timeout).await?;
+        let now = repo::messaging_sessions::database_now(&mut tx).await?;
+        messaging::suppress(&mut tx, configured, claimed.unit, route, now).await?;
+        tx.commit().await?;
+    }
 
     // The audit row of a send is written first, so it holds even when the fenced write does not.
     if sent.is_ok() {
@@ -201,7 +268,7 @@ pub async fn deliver_after_claim(
             event: AuditEvent::SchedulingInvitationSent {
                 link_id: id,
                 link_version: claimed.link_version,
-                channel: "email",
+                channel: claimed.ready.channel(),
             },
             trace_id: None,
             occurred_at: repo::messaging_sessions::database_now(&mut tx).await?,
@@ -227,9 +294,10 @@ pub async fn deliver_after_claim(
 /// version the message carries and still usable, and the candidate was not erased.
 async fn still_to_send(
     tx: &mut TenantTx,
+    settings: &Settings,
     id: SchedulingLinkId,
     claimed: &Claimed,
-) -> Result<bool, DbError> {
+) -> Result<Check, DbError> {
     let candidate = repo::candidates::get_for_share(tx, claimed.unit, claimed.candidate)
         .await?
         .ok_or_else(|| invalid("candidate"))?;
@@ -243,13 +311,43 @@ async fn still_to_send(
     if row.try_get::<Option<Uuid>, _>("claim_token")? != Some(claimed.token)
         || row.try_get::<String, _>("invitation_delivery")? != "sending"
     {
-        return Ok(false);
+        return Ok(Check::Stop);
     }
+    let mut check = Check::Stop;
     if row.try_get::<i32, _>("link_version")? == claimed.link_version
         && row.try_get::<bool, _>("usable")?
         && !candidate.is_anonymized()
     {
-        return Ok(true);
+        let Ready::Message(_, route) = &claimed.ready else {
+            return Ok(Check::Send);
+        };
+        let job: Uuid = row.try_get("job_id")?;
+        let country = repo::jobs::get(tx, claimed.unit, JobId::from_uuid(job))
+            .await?
+            .ok_or_else(|| invalid("job"))?
+            .content
+            .location
+            .country;
+        let now = match &settings.messaging {
+            Some(configured) => Some(
+                messaging::route(
+                    tx,
+                    configured,
+                    country,
+                    candidate.phone.as_deref(),
+                    route.kind,
+                    Some(Notice::Invitation),
+                )
+                .await?,
+            ),
+            None => None,
+        };
+        if matches!(now, Some(Ok(now)) if now == *route)
+            && messaging::enrolled(tx, candidate.phone_enrolled_at).await?
+        {
+            return Ok(Check::Send);
+        }
+        check = Check::Again;
     }
     sqlx::query(&tenant_sql(RELEASE))
         .bind(organization_id.as_uuid())
@@ -257,7 +355,7 @@ async fn still_to_send(
         .bind(claimed.token)
         .execute(tx.conn())
         .await?;
-    Ok(false)
+    Ok(check)
 }
 
 async fn end(tx: &mut TenantTx, id: SchedulingLinkId, delivery: &str) -> Result<(), DbError> {
@@ -310,16 +408,29 @@ async fn claim(
         "sending" => {}
         _ => return done(Outcome::Nothing),
     }
-    if !row.try_get::<bool, _>("usable")?
-        || candidate.is_anonymized()
-        || row.try_get::<String, _>("invitation_channel")? != "email"
-    {
+    let channel: String = row.try_get("invitation_channel")?;
+    let kind = ChannelKind::parse(&channel);
+    if !row.try_get::<bool, _>("usable")? || candidate.is_anonymized() {
         return done(Outcome::Nothing);
     }
-    let Some(email) = candidate.email.as_deref() else {
+    // `shared` and `none` send nothing.
+    let Some(kind) = kind else {
+        return done(Outcome::Nothing);
+    };
+    let address = match kind {
+        ChannelKind::Email => candidate.email.clone(),
+        ChannelKind::Whatsapp | ChannelKind::Sms => candidate.phone.clone(),
+    };
+    let Some(address) = address else {
         end(tx, id, "recipient_changed").await?;
         return done(Outcome::Nothing);
     };
+    if kind != ChannelKind::Email
+        && !messaging::enrolled(tx, candidate.phone_enrolled_at).await?
+    {
+        end(tx, id, "no_channel").await?;
+        return done(Outcome::Nothing);
+    }
     let attempts: i32 = row.try_get("attempts")?;
     if attempts >= MAX_ATTEMPTS {
         end(tx, id, "failed").await?;
@@ -333,43 +444,83 @@ async fn claim(
     let organization = repo::organizations::current(tx)
         .await?
         .ok_or_else(|| invalid("organization"))?;
-    // Read under the link lock: a booked link gets its own text, which names no expiry.
-    let booked = row.try_get::<String, _>("status")? == "booked";
-    let title: Option<String> = row.try_get("title")?;
-    let duration: i16 = row.try_get("duration_minutes")?;
-    let (subject_line, body) = render(&Invitation {
-        booked,
-        country: job.content.location.country,
-        locale: candidate.locale,
-        organization_name: &organization.name,
-        job_title: &job.content.title,
-        interview_title: title.as_deref().unwrap_or_default(),
-        duration_minutes: duration,
-        expires_at: &from_micros(row.try_get("expires_at")?)
-            .strftime("%Y-%m-%d %H:%M UTC")
-            .to_string(),
-        link: &booking_url(
-            &settings.public_origin,
-            &settings.link_key,
-            id,
-            link_version,
-        ),
-    });
-    let suffix = if booked { ".booked" } else { "" };
-    let key = IdempotencyKey::new(&format!(
-        "scheduling-invitation.{}.{link_version}{suffix}",
-        id.as_uuid()
-    ));
-    let message = Mailbox::new(email)
-        .and_then(|mailbox| OutboundEmail::new(vec![mailbox], subject_line, body, key?));
-    // An address the sender would refuse never becomes sendable.
-    let Ok(message) = message else {
-        end(tx, id, "failed").await?;
-        return done(Outcome::Failed);
+    let country = job.content.location.country;
+    let url = booking_url(
+        &settings.public_origin,
+        &settings.link_key,
+        id,
+        link_version,
+    );
+    let (ready, recipient) = if kind == ChannelKind::Email {
+        // Read under the link lock: a booked link gets its own text, which names no expiry.
+        let booked = row.try_get::<String, _>("status")? == "booked";
+        let title: Option<String> = row.try_get("title")?;
+        let duration: i16 = row.try_get("duration_minutes")?;
+        let (subject_line, body) = render(&Invitation {
+            booked,
+            country,
+            locale: candidate.locale,
+            organization_name: &organization.name,
+            job_title: &job.content.title,
+            interview_title: title.as_deref().unwrap_or_default(),
+            duration_minutes: duration,
+            expires_at: &from_micros(row.try_get("expires_at")?)
+                .strftime("%Y-%m-%d %H:%M UTC")
+                .to_string(),
+            link: &url,
+        });
+        let suffix = if booked { ".booked" } else { "" };
+        let key = IdempotencyKey::new(&format!(
+            "scheduling-invitation.{}.{link_version}{suffix}",
+            id.as_uuid()
+        ));
+        let message = Mailbox::new(&address)
+            .and_then(|mailbox| OutboundEmail::new(vec![mailbox], subject_line, body, key?));
+        // An address the sender would refuse never becomes sendable.
+        let Ok(message) = message else {
+            end(tx, id, "failed").await?;
+            return done(Outcome::Failed);
+        };
+        (Ready::Email(Box::new(message)), address.to_lowercase())
+    } else {
+        let route = match &settings.messaging {
+            Some(configured) => messaging::route(
+                tx,
+                configured,
+                country,
+                Some(&address),
+                kind,
+                Some(Notice::Invitation),
+            )
+            .await?
+            .ok()
+            .map(|route| (configured, route)),
+            None => None,
+        };
+        // The channel is gone: staff can still share the link.
+        let Some((configured, route)) = route else {
+            end(tx, id, "failed").await?;
+            return done(Outcome::Failed);
+        };
+        let message = messaging::message(
+            &route,
+            Text::Invitation,
+            country,
+            candidate.locale,
+            &messaging::Values {
+                organization_name: &organization.name,
+                job_title: &job.content.title,
+                link: &url,
+                ..messaging::Values::default()
+            },
+        );
+        let prepared = messaging::prepare(tx, configured, &route, message).await?;
+        let number = route.number.clone();
+        (Ready::Message(Box::new(prepared), route), number)
     };
     let recipient_digest = settings
         .link_key
-        .recipient_digest(id, "email", &email.to_lowercase());
+        .recipient_digest(id, kind.as_str(), &recipient);
     let token = Uuid::new_v4();
     // Measured from before the claim statement, so the commit's latency counts.
     let claimed_at = (settings.monotonic)();
@@ -386,7 +537,7 @@ async fn claim(
         candidate: candidate_id,
         link_version,
         attempts: attempts + 1,
-        message,
+        ready,
         recipient_digest,
         claimed_at,
         budget: Duration::from_secs_f64(remaining.max(0.0)),

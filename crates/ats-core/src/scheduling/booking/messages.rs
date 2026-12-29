@@ -1,5 +1,7 @@
 //! `scheduling.confirmation`: the four interview messages of a candidate and the three calendar
-//! notices to staff, by email (interview scheduling spec §7.6, §7.10 and §7.11, ADR 0023 A6).
+//! notices to staff (interview scheduling spec §7.6, §7.10 and §7.11, ADR 0023 A6). The notices
+//! and the candidate's own changes go by email; the confirmation and a team cancellation reach a
+//! candidate without an email by WhatsApp or SMS, without the booking link.
 //!
 //! The confirmation is claimed on its event and its result is fenced. A change message
 //! (`rescheduled`, `cancelled`, `cancelled_by_team`) has no column: an event is cancelled only
@@ -16,6 +18,7 @@ use uuid::Uuid;
 
 use super::delivery::fill;
 use super::link::SchedulingLinkKey;
+use super::messaging::{self, Messaging, Notice, Route, Text};
 use super::{
     CalendarSync, CalendarSyncOperation, CalendarSyncReason, ConfirmationDelivery,
     InvitationDelivery, ScheduledEventCancelReason, ScheduledEventStatus, notices,
@@ -28,6 +31,7 @@ use crate::ids::{
     BusinessUnitId, CandidateId, JobId, OrganizationId, ScheduledEventId, SchedulingLinkId, UserId,
 };
 use crate::jobs::JobLanguage;
+use crate::messaging::SendFailure;
 use crate::offers::letter::format_date;
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use crate::queue::{SchedulingMessage, SchedulingMessageInput};
@@ -83,6 +87,8 @@ pub struct Settings {
     pub link_key: SchedulingLinkKey,
     pub clock: Arc<dyn Clock>,
     pub lock_timeout: Duration,
+    /// `None` where no messaging is configured: then only email goes.
+    pub messaging: Option<Messaging>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,6 +130,9 @@ struct Event {
     sent_to_digest: Option<Vec<u8>>,
     /// `None` for an erased candidate and for one without an email.
     email: Option<String>,
+    /// `None` for an erased candidate and for one without a phone.
+    phone: Option<String>,
+    erased: bool,
     locale: NoticeLocale,
 }
 
@@ -210,6 +219,10 @@ async fn lock(tx: &mut TenantTx, id: ScheduledEventId) -> Result<Option<Event>, 
         email: (!candidate.is_anonymized())
             .then(|| candidate.email.clone())
             .flatten(),
+        phone: (!candidate.is_anonymized())
+            .then(|| candidate.phone.clone())
+            .flatten(),
+        erased: candidate.is_anonymized(),
         locale: candidate.locale,
     }))
 }
@@ -274,9 +287,87 @@ async fn begin(
 
 /// Whether there is still an interview ahead, and someone to tell.
 fn confirmable(event: &Event, now: Timestamp) -> bool {
-    event.status == ScheduledEventStatus::Confirmed
-        && event.email.is_some()
-        && event.starts_at > now
+    event.status == ScheduledEventStatus::Confirmed && !event.erased && event.starts_at > now
+}
+
+/// How a message reaches the candidate (the delivery rule of spec §7.4).
+#[derive(PartialEq, Eq)]
+enum Way {
+    Email(String),
+    Message(Route),
+}
+
+impl Way {
+    fn channel(&self) -> &'static str {
+        match self {
+            Self::Email(_) => "email",
+            Self::Message(route) => route.kind.as_str(),
+        }
+    }
+}
+
+/// `None` when no channel reaches the candidate.
+async fn way(
+    tx: &mut TenantTx,
+    settings: &Settings,
+    event: &Event,
+    notice: Notice,
+) -> Result<Option<Way>, DbError> {
+    if let Some(email) = &event.email {
+        return Ok(Some(Way::Email(email.clone())));
+    }
+    if event.phone.is_none() {
+        return Ok(None);
+    }
+    let country = job(tx, event).await?.content.location.country;
+    let messaging = settings.messaging.as_ref();
+    let phone = event.phone.as_deref();
+    Ok(messaging::first_route(tx, messaging, country, phone, notice)
+        .await?
+        .map(Way::Message))
+}
+
+async fn job(tx: &mut TenantTx, event: &Event) -> Result<repo::jobs::Job, DbError> {
+    repo::jobs::get(tx, event.unit, event.job)
+        .await?
+        .ok_or_else(|| unreadable("job of an event"))
+}
+
+/// What goes to the provider.
+enum Ready {
+    Email(Box<OutboundEmail>),
+    Message(Box<messaging::Prepared>),
+}
+
+/// The message by WhatsApp or SMS. It carries no booking link.
+async fn prepare(
+    tx: &mut TenantTx,
+    settings: &Settings,
+    event: &Event,
+    route: &Route,
+    text: Text,
+) -> Result<Ready, DbError> {
+    let configured = settings
+        .messaging
+        .as_ref()
+        .ok_or_else(|| unreadable("messaging of a route"))?;
+    let job = job(tx, event).await?;
+    let start = start_local(event.starts_at, event.time_zone.as_deref(), event.locale);
+    let message = messaging::message(
+        route,
+        text,
+        job.content.location.country,
+        event.locale,
+        &messaging::Values {
+            job_title: &job.content.title,
+            start_local: &start,
+            video_link: event.video_url.as_deref(),
+            ..messaging::Values::default()
+        },
+    );
+    Ok(Ready::Message(Box::new(
+        messaging::prepare(tx, configured, route, message).await?,
+    )))
 }
 
 async fn confirmation(
@@ -299,35 +390,33 @@ async fn confirmation(
         ConfirmationDelivery::Sending => {}
         _ => return Ok(Outcome::Done),
     }
-    let skipped = !confirmable(&event, now);
-    if !skipped && !event.written {
-        return Ok(Outcome::Done);
-    }
-    let message = if skipped {
-        None
-    } else {
-        let key = format!("scheduling-confirmation.{}", input.event_id);
-        compose(&mut tx, &event, input.message, &key, None).await?
-    };
-    let end_now = if skipped {
-        Some(ConfirmationDelivery::Skipped)
-    } else if event.attempts >= MAX_ATTEMPTS || message.is_none() {
-        // An address the sender would refuse never becomes sendable.
-        Some(ConfirmationDelivery::Failed)
+    let way = if confirmable(&event, now) {
+        if !event.written {
+            return Ok(Outcome::Done);
+        }
+        way(&mut tx, settings, &event, Notice::Confirmation).await?
     } else {
         None
     };
-    let (Some(message), None) = (message, end_now) else {
-        end(
-            &mut tx,
-            id,
-            end_now.unwrap_or(ConfirmationDelivery::Failed),
-            None,
-        )
-        .await?;
+    let Some(way) = way else {
+        end(&mut tx, id, ConfirmationDelivery::Skipped, None).await?;
         tx.commit().await?;
         return Ok(Outcome::Done);
     };
+    let email = match &way {
+        Way::Email(_) => {
+            let key = format!("scheduling-confirmation.{}", input.event_id);
+            compose(&mut tx, &event, input.message, &key, None).await?
+        }
+        Way::Message(_) => None,
+    };
+    // An address the sender would refuse never becomes sendable.
+    let unsendable = matches!(way, Way::Email(_)) && email.is_none();
+    if event.attempts >= MAX_ATTEMPTS || unsendable {
+        end(&mut tx, id, ConfirmationDelivery::Failed, None).await?;
+        tx.commit().await?;
+        return Ok(Outcome::Done);
+    }
     let token = Uuid::new_v4();
     let organization_id = tx.organization_id();
     sqlx::query(&tenant_sql(CLAIM_CONFIRMATION))
@@ -352,39 +441,65 @@ async fn confirmation(
         tx.commit().await?;
         return Ok(Outcome::Done);
     }
-    if current.email != event.email {
-        // Composed for an address the candidate no longer has: the next attempt composes anew.
+    let still = self::way(&mut tx, settings, &current, Notice::Confirmation).await?;
+    if still.as_ref() != Some(&way) {
+        // Composed for what no longer holds: the next attempt composes anew.
         end(&mut tx, id, ConfirmationDelivery::Pending, None).await?;
         tx.commit().await?;
         return Ok(Outcome::Retry);
     }
+    let ready = match (&way, email) {
+        (Way::Email(_), Some(email)) => Ready::Email(Box::new(email)),
+        (Way::Message(route), _) => {
+            prepare(&mut tx, settings, &current, route, Text::Confirmation).await?
+        }
+        (Way::Email(_), None) => return Err(unreadable("email of a confirmation")),
+    };
     tx.commit().await?;
 
-    let sent = send(settings, message).await;
+    let sent = send(settings, ready).await;
     let (delivery, outcome) = match &sent {
         Ok(()) => (ConfirmationDelivery::Sent, Outcome::Done),
-        Err(EmailError::Rejected { permanent: true } | EmailError::InvalidAddress) => {
-            (ConfirmationDelivery::Failed, Outcome::Done)
+        Err(Failure::Retry) if event.attempts + 1 < MAX_ATTEMPTS => {
+            (ConfirmationDelivery::Pending, Outcome::Retry)
         }
-        Err(_) if event.attempts + 1 >= MAX_ATTEMPTS => {
-            (ConfirmationDelivery::Failed, Outcome::Done)
-        }
-        Err(_) => (ConfirmationDelivery::Pending, Outcome::Retry),
+        Err(_) => (ConfirmationDelivery::Failed, Outcome::Done),
     };
     // The audit row of a send is written first, so it holds even when the fenced write does not.
     if sent.is_ok() {
-        audit(pool, settings, input, &event).await?;
+        audit(pool, settings, input, &event, way.channel()).await?;
     }
+    stopped(pool, settings, input, &event, &way, &sent).await?;
     let mut tx = begin(pool, settings, input).await?;
     if lock(&mut tx, id)
         .await?
         .is_some_and(|current| current.claim_token == Some(token))
     {
-        let channel = (delivery == ConfirmationDelivery::Sent).then_some("email");
+        let channel = (delivery == ConfirmationDelivery::Sent).then_some(way.channel());
         end(&mut tx, id, delivery, channel).await?;
     }
     tx.commit().await?;
     Ok(outcome)
+}
+
+/// Records the stop a provider reported.
+async fn stopped(
+    pool: &PgPool,
+    settings: &Settings,
+    input: SchedulingMessageInput,
+    event: &Event,
+    way: &Way,
+    sent: &Result<(), Failure>,
+) -> Result<(), DbError> {
+    if let (Err(Failure::Stopped), Way::Message(route), Some(configured)) =
+        (sent, way, &settings.messaging)
+    {
+        let mut tx = begin(pool, settings, input).await?;
+        let now = settings.clock.now();
+        messaging::suppress(&mut tx, configured, event.unit, route, now).await?;
+        tx.commit().await?;
+    }
+    Ok(())
 }
 
 /// A change message of a cancelled event.
@@ -407,9 +522,22 @@ async fn change(
     let Some(event) = lock(&mut tx, id).await? else {
         return Ok(Outcome::Done);
     };
-    if event.cancel_reason != Some(cancelled_for) || event.email.is_none() {
+    if event.cancel_reason != Some(cancelled_for) || event.erased {
         return Ok(Outcome::Done);
     }
+    let way = if input.message == SchedulingMessage::CancelledByTeam {
+        way(&mut tx, settings, &event, Notice::Cancelled).await?
+    } else {
+        // The candidate made the change on the page, which shows it (spec §7.11).
+        event.email.clone().map(Way::Email)
+    };
+    let Some(way) = way else {
+        if input.message == SchedulingMessage::CancelledByTeam {
+            not_notified(&mut tx, &event, id).await?;
+            tx.commit().await?;
+        }
+        return Ok(Outcome::Done);
+    };
     let key = format!("scheduling-change.{}", input.event_id);
     // A staff cancel may leave the link open: the email says so to a candidate who holds it.
     // Read under the candidate's lock, which every write of a link takes; the link itself is not
@@ -419,26 +547,52 @@ async fn change(
             && *until > settings.clock.now()
             && holds_working_link(&event, &settings.link_key)
     });
-    let message = compose(&mut tx, &event, input.message, &key, open_until).await?;
+    let ready = match &way {
+        Way::Email(_) => compose(&mut tx, &event, input.message, &key, open_until)
+            .await?
+            .map(|email| Ready::Email(Box::new(email))),
+        Way::Message(route) => {
+            Some(prepare(&mut tx, settings, &event, route, Text::Cancelled).await?)
+        }
+    };
     tx.commit().await?;
-    let Some(message) = message else {
+    let Some(ready) = ready else {
         return Ok(Outcome::Done);
     };
-    match send(settings, message).await {
+    let sent = send(settings, ready).await;
+    stopped(pool, settings, input, &event, &way, &sent).await?;
+    match sent {
         Ok(()) => {
-            audit(pool, settings, input, &event).await?;
+            audit(pool, settings, input, &event, way.channel()).await?;
             Ok(Outcome::Done)
         }
-        Err(error) => Ok(after(&error)),
+        Err(Failure::Retry) => Ok(Outcome::Retry),
+        Err(_) => {
+            // Nothing can carry it: staff see that nobody told the candidate.
+            if matches!(way, Way::Message(_)) {
+                let mut tx = begin(pool, settings, input).await?;
+                not_notified(&mut tx, &event, id).await?;
+                tx.commit().await?;
+            }
+            Ok(Outcome::Done)
+        }
     }
 }
 
-/// What a failed send of a message without columns leaves to its task.
-fn after(error: &EmailError) -> Outcome {
-    match error {
-        EmailError::Rejected { permanent: true } | EmailError::InvalidAddress => Outcome::Done,
-        _ => Outcome::Retry,
-    }
+async fn not_notified(
+    tx: &mut TenantTx,
+    event: &Event,
+    id: ScheduledEventId,
+) -> Result<(), DbError> {
+    repo::booking::not_notified(tx, event.unit, id).await
+}
+
+/// Why a send did not go.
+enum Failure {
+    Retry,
+    Final,
+    /// The provider reported a stop.
+    Stopped,
 }
 
 /// A notice to staff, sent only while the event is still in the state it reports: a reconnect
@@ -489,17 +643,34 @@ async fn notice(
     else {
         return Ok(Outcome::Done);
     };
-    Ok(match send(settings, message).await {
-        Ok(()) => Outcome::Done,
-        Err(error) => after(&error),
+    Ok(match send(settings, Ready::Email(Box::new(message))).await {
+        Err(Failure::Retry) => Outcome::Retry,
+        _ => Outcome::Done,
     })
 }
 
-async fn send(settings: &Settings, message: OutboundEmail) -> Result<(), EmailError> {
-    tokio::time::timeout(SEND_DEADLINE, settings.sender.send(message))
-        .await
-        .unwrap_or(Err(EmailError::Unavailable))
-        .map(|_| ())
+async fn send(settings: &Settings, ready: Ready) -> Result<(), Failure> {
+    match ready {
+        Ready::Email(message) => {
+            tokio::time::timeout(SEND_DEADLINE, settings.sender.send(*message))
+                .await
+                .unwrap_or(Err(EmailError::Unavailable))
+                .map(|_| ())
+                .map_err(|error| match error {
+                    EmailError::Rejected { permanent: true } | EmailError::InvalidAddress => {
+                        Failure::Final
+                    }
+                    _ => Failure::Retry,
+                })
+        }
+        Ready::Message(prepared) => messaging::send(&prepared, SEND_DEADLINE)
+            .await
+            .map_err(|failure| match failure {
+                SendFailure::Retryable => Failure::Retry,
+                SendFailure::Permanent { .. } => Failure::Final,
+                SendFailure::OptedOut => Failure::Stopped,
+            }),
+    }
 }
 
 async fn audit(
@@ -507,6 +678,7 @@ async fn audit(
     settings: &Settings,
     input: SchedulingMessageInput,
     event: &Event,
+    channel: &'static str,
 ) -> Result<(), DbError> {
     let mut tx = begin(pool, settings, input).await?;
     let entry = NewAuditEntry {
@@ -515,7 +687,7 @@ async fn audit(
         subject: Subject::Candidate(event.candidate),
         event: AuditEvent::SchedulingConfirmationSent {
             event_id: ScheduledEventId::from_uuid(input.event_id),
-            channel: "email",
+            channel,
             message: name(input.message),
         },
         trace_id: None,

@@ -57,6 +57,7 @@ use ats_core::webhooks::settings::WebhookSettings;
 use ats_workers::offers::OfferEmailProducer;
 use ats_workers::resume_jobs::{ResumeQueues, ResumeSettings, SandboxExtractor};
 use ats_workers::scheduling::InvitationProducer;
+use ats_core::scheduling::booking::messaging::Messaging;
 use ats_workers::screening::{ScreeningQueues, ScreeningSettings};
 use ats_workers::stage_entry::{StageEntryJob, StageEntrySettings};
 use ats_workers::webhook_transport::HttpWebhookTransport;
@@ -887,6 +888,15 @@ impl AppState {
         })
     }
 
+    /// What the interview messages by WhatsApp and SMS go through: screening's adapters and keys.
+    pub(crate) fn scheduling_messaging(&self) -> Option<Messaging> {
+        Some(Messaging {
+            channels: self.screening.as_ref()?.channels.clone(),
+            hash_key: self.screening_hash_key.clone()?,
+            secret_keys: self.secrets.clone()?,
+        })
+    }
+
     fn screening_settings(&self) -> Option<ScreeningSettings> {
         let config = self.screening.as_ref()?;
         Some(ScreeningSettings {
@@ -984,6 +994,7 @@ impl AppState {
             link_key: self.scheduling_link_key.clone(),
             lock_timeout: self.lock_timeout,
             monotonic: Arc::new(std::time::Instant::now),
+            messaging: self.scheduling_messaging(),
         })
     }
 
@@ -1003,6 +1014,7 @@ impl AppState {
             link_key: self.scheduling_link_key.clone(),
             seam: Arc::new(ats_core::scheduling::booking::book::DatabaseSeam),
             lock_timeout: self.lock_timeout,
+            messaging: self.scheduling_messaging(),
         })
     }
 
@@ -1013,6 +1025,7 @@ impl AppState {
             link_key: self.scheduling_link_key.clone(),
             clock: self.clock.clone(),
             lock_timeout: self.lock_timeout,
+            messaging: self.scheduling_messaging(),
         })
     }
 
@@ -1157,8 +1170,9 @@ impl AppState {
         self
     }
 
-    pub(crate) fn scheduling_queues(&self) -> Queues<'_> {
+    pub(crate) fn scheduling_queues<'a>(&'a self, messaging: Option<&'a Messaging>) -> Queues<'a> {
         Queues {
+            messaging,
             sync: self.calendar_sync_queue.as_ref(),
             messages: self.scheduling_messages.as_ref(),
         }

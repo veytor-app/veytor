@@ -1560,6 +1560,9 @@ pub enum AuditEvent {
         link_id: crate::ids::SchedulingLinkId,
         interviewer_user_id: UserId,
         pool_id: Option<InterviewerPoolId>,
+        reminder_channel: &'static str,
+        /// The pack text shown for a messaging channel, by name. Nothing of the number.
+        consent_text: Option<&'static str>,
     },
     SchedulingRescheduled {
         event_id: crate::ids::ScheduledEventId,
@@ -1608,6 +1611,8 @@ pub enum AuditEvent {
         event_id: crate::ids::ScheduledEventId,
         reminder_id: Uuid,
         channel: &'static str,
+        /// `sent`, or why it went by email instead.
+        outcome: &'static str,
     },
     SchedulingConfirmationSent {
         event_id: crate::ids::ScheduledEventId,
@@ -2183,11 +2188,15 @@ impl AuditEvent {
                 link_id,
                 interviewer_user_id,
                 pool_id,
+                reminder_channel,
+                consent_text,
             } => json!({
                 "event_id": event_id,
                 "link_id": link_id,
                 "interviewer_user_id": interviewer_user_id,
                 "pool_id": pool_id,
+                "reminder_channel": reminder_channel,
+                "consent_text": consent_text,
             }),
             Self::SchedulingCalendarSynced { event_id }
             | Self::SchedulingCalendarConflict { event_id }
@@ -2203,11 +2212,12 @@ impl AuditEvent {
                 event_id,
                 reminder_id,
                 channel,
+                outcome,
             } => json!({
                 "event_id": event_id,
                 "reminder_id": reminder_id,
                 "channel": channel,
-                "outcome": "sent",
+                "outcome": outcome,
             }),
             Self::SchedulingConfirmationSent {
                 event_id,

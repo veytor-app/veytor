@@ -280,6 +280,8 @@ impl World {
     ) -> Result<Booked, BookingError> {
         Booking {
             pool: &self.pool,
+            messaging: None,
+            link_key: &key(),
             queue,
             reminders: &self.reminders,
             seam,
@@ -376,6 +378,7 @@ fn request(start: Timestamp, snapshot: &[&EligibleInterviewer]) -> BookingReques
         starts_at: start,
         candidate_time_zone: "America/Sao_Paulo".to_owned(),
         reminder_channel: ReminderChannel::Email,
+        reminder_offer: None,
         snapshot: snapshot.iter().map(|&eligible| eligible.clone()).collect(),
         trace_id: None,
     }
@@ -560,6 +563,7 @@ async fn the_reminder_choice_follows_the_candidates_email() {
     let link = world.link(Who::One(ana.interviewer)).await;
     let with = |channel| BookingRequest {
         reminder_channel: channel,
+        reminder_offer: None,
         ..request(day("10:00"), &[&ana])
     };
     let try_with = async |channel| {

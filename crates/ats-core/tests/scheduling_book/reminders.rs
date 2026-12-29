@@ -52,6 +52,7 @@ impl Reminders {
             link_key: key(),
             seam: clock.clone(),
             lock_timeout: Duration::from_secs(60),
+            messaging: None,
         };
         Self {
             world,
@@ -152,6 +153,7 @@ impl Reminders {
             Queues {
                 sync: &self.world.queue,
                 messages,
+                messaging: None,
             },
             &self.link.context,
             Change::Reschedule,
@@ -219,7 +221,7 @@ impl Reminders {
             now: at(NOW),
         };
         let id = SchedulingLinkId::from_uuid(self.link.id);
-        links::resend(&mut tx, self.world.unit, id, None, &writer, &NoQueue)
+        links::resend(&mut tx, self.world.unit, id, None, &writer, &NoQueue, None)
             .await
             .unwrap();
         tx.commit().await.unwrap();
@@ -229,6 +231,7 @@ impl Reminders {
             link_key: key(),
             lock_timeout: Duration::from_secs(60),
             monotonic: Arc::new(std::time::Instant::now),
+            messaging: None,
         };
         let input = SchedulingInvitationInput {
             organization_id: self.world.org.as_uuid(),

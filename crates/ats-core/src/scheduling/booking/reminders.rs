@@ -6,18 +6,24 @@
 //! everything again immediately before the send, and writes its result only while the claim is
 //! still its own. Every path, the sweep included, ends a row `skipped` with `too_late` once the
 //! database clock reaches the start.
+//!
+//! A reminder by WhatsApp or SMS goes only to the number the candidate chose. When that number,
+//! its stop list entry or the account no longer allows it, the reminder goes by email instead and
+//! its row says why.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use sqlx::{PgPool, Row as _};
+use subtle::ConstantTimeEq as _;
 use uuid::Uuid;
 
 use super::book::BookingSeam;
 use super::delivery::{booking_url, fill};
 use super::link::SchedulingLinkKey;
 use super::messages::{CLAIM, MAX_ATTEMPTS, SEND_DEADLINE, start_local};
+use super::messaging::{self, Messaging, Route, Text, Unusable};
 use super::{
     ReminderChannel, ReminderOffset, ReminderOutcome, ReminderRecipient, ReminderStatus,
     ScheduledEventStatus,
@@ -25,6 +31,7 @@ use super::{
 use crate::country_packs::{CountryCode, NoticeLocale};
 use crate::db::DbError;
 use crate::email::{EmailError, EmailSender, IdempotencyKey, Mailbox, OutboundEmail};
+use crate::messaging::{ChannelKind, SendFailure};
 use crate::ids::{
     BusinessUnitId, CandidateId, JobId, OrganizationId, ScheduledEventId, SchedulingLinkId, UserId,
 };
@@ -52,7 +59,7 @@ FOR SHARE";
 
 const LOCK_EVENT: &str = "\
 SELECT job_id, interviewer_user_id, status, video_url, candidate_time_zone,
-    interviewer_time_zone, (extract(epoch FROM starts_at) * 1000000)::bigint AS starts_at
+    interviewer_time_zone, reminder_destination, (extract(epoch FROM starts_at) * 1000000)::bigint AS starts_at
 FROM scheduled_events
 WHERE /*tenant*/organization_id = $1 AND id = $2
 FOR SHARE";
@@ -211,6 +218,8 @@ pub struct Settings {
     /// Reads the database clock, except in tests.
     pub seam: Arc<dyn BookingSeam>,
     pub lock_timeout: Duration,
+    /// `None` where no messaging is configured: then a messaging reminder goes by email.
+    pub messaging: Option<Messaging>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,6 +237,9 @@ struct State {
     candidate_name: Option<String>,
     erased: bool,
     email: Option<String>,
+    phone: Option<String>,
+    /// The digest of the number a messaging reminder was chosen for.
+    destination: Option<Vec<u8>>,
     locale: NoticeLocale,
     link: SchedulingLinkId,
     link_version: i32,
@@ -268,7 +280,10 @@ impl State {
             return skipped(ReminderOutcome::TooLate);
         }
         match self.recipient {
-            ReminderRecipient::Candidate if self.email.is_none() => {
+            // A messaging reminder needs an email only when it falls back to it.
+            ReminderRecipient::Candidate
+                if self.channel == ReminderChannel::Email && self.email.is_none() =>
+            {
                 skipped(ReminderOutcome::NoAddress)
             }
             ReminderRecipient::Interviewer if self.interviewer_email.is_none() => {
@@ -363,6 +378,8 @@ async fn lock(tx: &mut TenantTx, settings: &Settings, id: Uuid) -> Result<Option
         erased: candidate.is_anonymized(),
         candidate_name: candidate.full_name.clone(),
         email: candidate.email.clone(),
+        phone: candidate.phone.clone(),
+        destination: event.try_get("reminder_destination")?,
         locale: candidate.locale,
         link: SchedulingLinkId::from_uuid(link_id),
         link_version: link.try_get("link_version")?,
@@ -409,6 +426,116 @@ async fn end(
     Ok(())
 }
 
+/// How this attempt reaches its recipient.
+#[derive(PartialEq, Eq)]
+enum Way {
+    /// By email, with why when the candidate chose a message.
+    Email(Option<ReminderOutcome>),
+    Message(Route),
+}
+
+impl Way {
+    fn channel(&self) -> &'static str {
+        match self {
+            Self::Email(_) => ReminderChannel::Email.as_str(),
+            Self::Message(route) => route.kind.as_str(),
+        }
+    }
+
+    fn fallback(&self) -> Option<ReminderOutcome> {
+        match self {
+            Self::Email(fallback) => *fallback,
+            Self::Message(_) => None,
+        }
+    }
+}
+
+/// The way the reminder goes now (spec §7.8). A messaging reminder never goes to a number the
+/// candidate did not choose.
+async fn way(tx: &mut TenantTx, settings: &Settings, state: &State) -> Result<Way, DbError> {
+    let kind = match state.channel {
+        ReminderChannel::Whatsapp => ChannelKind::Whatsapp,
+        ReminderChannel::Sms => ChannelKind::Sms,
+        ReminderChannel::Email | ReminderChannel::None => return Ok(Way::Email(None)),
+    };
+    let country = job(tx, state).await?.content.location.country;
+    let chosen = messaging::number(state.phone.as_deref(), country).is_some_and(|number| {
+        let digest = settings
+            .link_key
+            .reminder_destination(state.event, &number);
+        state
+            .destination
+            .as_deref()
+            .is_some_and(|stored| digest.ct_eq(stored).into())
+    });
+    if !chosen {
+        return Ok(Way::Email(Some(
+            ReminderOutcome::DestinationChangedFallbackEmail,
+        )));
+    }
+    let unavailable = Way::Email(Some(ReminderOutcome::ChannelUnavailableFallbackEmail));
+    let Some(configured) = &settings.messaging else {
+        return Ok(unavailable);
+    };
+    let phone = state.phone.as_deref();
+    let notice = Some(messaging::Notice::Reminder);
+    Ok(
+        match messaging::route(tx, configured, country, phone, kind, notice).await? {
+            Ok(route) => Way::Message(route),
+            Err(Unusable::Suppressed) => {
+                Way::Email(Some(ReminderOutcome::SuppressedFallbackEmail))
+            }
+            Err(Unusable::Unavailable | Unusable::NoNumber) => unavailable,
+        },
+    )
+}
+
+async fn job(tx: &mut TenantTx, state: &State) -> Result<repo::jobs::Job, DbError> {
+    repo::jobs::get(tx, state.unit, state.job)
+        .await?
+        .ok_or_else(|| unreadable("job of a reminder"))
+}
+
+/// What goes to the provider.
+enum Ready {
+    Email(Box<OutboundEmail>),
+    Message(Box<messaging::Prepared>),
+}
+
+/// Why a send did not go.
+enum Failure {
+    /// Try again.
+    Retry,
+    /// It will never go.
+    Final,
+    /// The provider reported a stop.
+    Stopped,
+}
+
+async fn send(settings: &Settings, ready: Ready) -> Result<(), Failure> {
+    match ready {
+        Ready::Email(message) => {
+            tokio::time::timeout(SEND_DEADLINE, settings.sender.send(*message))
+                .await
+                .unwrap_or(Err(EmailError::Unavailable))
+                .map(|_| ())
+                .map_err(|error| match error {
+                    EmailError::Rejected { permanent: true } | EmailError::InvalidAddress => {
+                        Failure::Final
+                    }
+                    _ => Failure::Retry,
+                })
+        }
+        Ready::Message(prepared) => messaging::send(&prepared, SEND_DEADLINE)
+            .await
+            .map_err(|failure| match failure {
+                SendFailure::Retryable => Failure::Retry,
+                SendFailure::Permanent { .. } => Failure::Final,
+                SendFailure::OptedOut => Failure::Stopped,
+            }),
+    }
+}
+
 async fn begin(
     pool: &PgPool,
     settings: &Settings,
@@ -449,22 +576,28 @@ pub async fn deliver_after_claim(
         ReminderStatus::Sending => {}
         _ => return Ok(Outcome::Done),
     }
-    // A messaging channel is not offered yet, so no such row is sent from here.
-    if state.channel != ReminderChannel::Email {
-        return Ok(Outcome::Done);
-    }
-    let message = match state.refusal() {
+    let planned = match state.refusal() {
         Some(refused) => Err(refused),
         None if state.attempts >= MAX_ATTEMPTS => {
             Err((ReminderStatus::Failed, ReminderOutcome::SendFailed))
         }
-        // An address the sender would refuse never becomes sendable.
-        None => compose(&mut tx, settings, &state, id)
-            .await?
-            .ok_or((ReminderStatus::Failed, ReminderOutcome::SendFailed)),
+        None => {
+            let way = way(&mut tx, settings, &state).await?;
+            match &way {
+                Way::Email(Some(_)) if state.email.is_none() => {
+                    Err((ReminderStatus::Skipped, ReminderOutcome::NoAddress))
+                }
+                // An address the sender would refuse never becomes sendable.
+                Way::Email(_) => compose(&mut tx, settings, &state, id)
+                    .await?
+                    .map(|email| (way, Some(email)))
+                    .ok_or((ReminderStatus::Failed, ReminderOutcome::SendFailed)),
+                Way::Message(_) => Ok((way, None)),
+            }
+        }
     };
-    let message = match message {
-        Ok(message) => message,
+    let (chosen, email) = match planned {
+        Ok(planned) => planned,
         Err((status, outcome)) => {
             end(&mut tx, id, status, Some(outcome), None).await?;
             tx.commit().await?;
@@ -496,34 +629,47 @@ pub async fn deliver_after_claim(
         tx.commit().await?;
         return Ok(Outcome::Done);
     }
-    if current.basis(&settings.link_key) != state.basis(&settings.link_key) {
+    if current.basis(&settings.link_key) != state.basis(&settings.link_key)
+        || way(&mut tx, settings, &current).await? != chosen
+    {
         // Composed for what no longer holds: the next attempt composes anew.
         end(&mut tx, id, ReminderStatus::Pending, None, None).await?;
         tx.commit().await?;
         return Ok(Outcome::Retry);
     }
+    let ready = match (&chosen, email, &settings.messaging) {
+        (Way::Email(_), Some(email), _) => Ready::Email(Box::new(email)),
+        (Way::Message(route), _, Some(configured)) => Ready::Message(Box::new(
+            prepare(&mut tx, configured, &current, route).await?,
+        )),
+        _ => return Err(unreadable("way of a reminder")),
+    };
     tx.commit().await?;
 
-    let sent = tokio::time::timeout(SEND_DEADLINE, settings.sender.send(message))
-        .await
-        .unwrap_or(Err(EmailError::Unavailable));
+    let sent = send(settings, ready).await;
     let (status, failure, outcome) = match &sent {
-        Ok(_) => (ReminderStatus::Sent, None, Outcome::Done),
-        Err(EmailError::Rejected { permanent: true } | EmailError::InvalidAddress) => (
+        Ok(()) => (ReminderStatus::Sent, chosen.fallback(), Outcome::Done),
+        Err(Failure::Retry | Failure::Stopped) if state.attempts + 1 < MAX_ATTEMPTS => {
+            (ReminderStatus::Pending, None, Outcome::Retry)
+        }
+        Err(_) => (
             ReminderStatus::Failed,
             Some(ReminderOutcome::SendFailed),
             Outcome::Done,
         ),
-        Err(_) if state.attempts + 1 >= MAX_ATTEMPTS => (
-            ReminderStatus::Failed,
-            Some(ReminderOutcome::SendFailed),
-            Outcome::Done,
-        ),
-        Err(_) => (ReminderStatus::Pending, None, Outcome::Retry),
     };
     // The audit row of a send is written first, so it holds even when the fenced write does not.
     if sent.is_ok() {
-        audit(pool, settings, input, &state).await?;
+        audit(pool, settings, input, &state, &chosen).await?;
+    }
+    // A stop holds even when this claim is lost; the next attempt then goes by email.
+    if matches!(sent, Err(Failure::Stopped))
+        && let (Way::Message(route), Some(configured)) = (&chosen, &settings.messaging)
+    {
+        let mut tx = begin(pool, settings, input).await?;
+        let now = settings.seam.read_clock(tx.conn()).await?;
+        messaging::suppress(&mut tx, configured, state.unit, route, now).await?;
+        tx.commit().await?;
     }
     let mut tx = begin(pool, settings, input).await?;
     if let Some(current) = lock(&mut tx, settings, id)
@@ -537,11 +683,44 @@ pub async fn deliver_after_claim(
     Ok(outcome)
 }
 
+/// The message of a reminder by WhatsApp or SMS. It carries no booking link.
+async fn prepare(
+    tx: &mut TenantTx,
+    configured: &Messaging,
+    state: &State,
+    route: &Route,
+) -> Result<messaging::Prepared, DbError> {
+    let job = job(tx, state).await?;
+    let start = start_local(
+        state.starts_at,
+        state.candidate_time_zone.as_deref(),
+        state.locale,
+    );
+    let text = match state.offset {
+        ReminderOffset::Day => Text::ReminderDay,
+        ReminderOffset::Hour => Text::ReminderHour,
+    };
+    let message = messaging::message(
+        route,
+        text,
+        job.content.location.country,
+        state.locale,
+        &messaging::Values {
+            job_title: &job.content.title,
+            start_local: &start,
+            video_link: state.video_url.as_deref(),
+            ..messaging::Values::default()
+        },
+    );
+    messaging::prepare(tx, configured, route, message).await
+}
+
 async fn audit(
     pool: &PgPool,
     settings: &Settings,
     input: SchedulingReminderInput,
     state: &State,
+    way: &Way,
 ) -> Result<(), DbError> {
     let mut tx = begin(pool, settings, input).await?;
     let occurred_at = settings.seam.read_clock(tx.conn()).await?;
@@ -552,7 +731,8 @@ async fn audit(
         event: AuditEvent::SchedulingReminderSent {
             event_id: state.event,
             reminder_id: input.reminder_id,
-            channel: "email",
+            channel: way.channel(),
+            outcome: way.fallback().map_or("sent", ReminderOutcome::as_str),
         },
         trace_id: None,
         occurred_at,
@@ -689,9 +869,7 @@ async fn compose(
     state: &State,
     id: Uuid,
 ) -> Result<Option<OutboundEmail>, DbError> {
-    let job = repo::jobs::get(tx, state.unit, state.job)
-        .await?
-        .ok_or_else(|| unreadable("job of a reminder"))?;
+    let job = job(tx, state).await?;
     let (address, (subject, body)) = match state.recipient {
         ReminderRecipient::Interviewer => (
             state.interviewer_email.as_deref(),
