@@ -5,8 +5,10 @@ use serde::Serialize;
 use sqlx::types::Json;
 use uuid::Uuid;
 
-use super::{Segment, Speaker, SpeakerRole, search, speakers, webvtt::Cue};
-use crate::country_packs::{NoticeLocale, Purpose};
+use super::{
+    InterviewKind, InterviewStatus, Segment, Speaker, SpeakerRole, search, speakers, webvtt::Cue,
+};
+use crate::country_packs::Purpose;
 use crate::db::DbError;
 use crate::ids::{
     ApplicationId, BusinessUnitId, CandidateId, InterviewId, JobId, PipelineStageId, UserId,
@@ -54,7 +56,6 @@ pub struct Upload {
     pub application: ApplicationId,
     pub stage: PipelineStageId,
     pub interviewer: UserId,
-    pub locale: NoticeLocale,
     pub cues: Vec<Cue>,
 }
 
@@ -166,6 +167,10 @@ pub async fn create(
         return Err(Error::NotFound);
     }
     let id = InterviewId::new();
+    let locale = repo::candidates::get(tx, access.unit, candidate)
+        .await?
+        .ok_or(Error::NotFound)?
+        .locale;
     let now = clock();
     let duration = upload
         .cues
@@ -188,7 +193,7 @@ pub async fn create(
     .bind(application)
     .bind(candidate.as_uuid())
     .bind(stage)
-    .bind(upload.locale.as_str())
+    .bind(locale.as_str())
     .bind(interviewer)
     .bind(access.user.as_uuid())
     .bind(Json(&upload.cues))
@@ -250,6 +255,114 @@ async fn load(
 struct Assignment<'a> {
     label: &'a str,
     role: SpeakerRole,
+}
+
+#[derive(sqlx::FromRow)]
+pub struct Metadata {
+    pub id: Uuid,
+    pub application_id: Uuid,
+    pub stage_id: Uuid,
+    pub kind: Json<InterviewKind>,
+    pub status: Json<InterviewStatus>,
+    pub locale: String,
+    pub interviewer_user_id: Option<Uuid>,
+    pub interviewer_name: Option<String>,
+    pub duration_ms: Option<i32>,
+    pub has_transcript: bool,
+    pub recording_content_kind: Option<String>,
+    pub recording_size_bytes: Option<i64>,
+    pub practice_attempts_used: i16,
+    pub official_attempts_used: i16,
+    pub max_practice_attempts: i16,
+    pub max_official_attempts: i16,
+    pub expires_at: Option<String>,
+    pub opted_out_at: Option<String>,
+    pub created_at: String,
+    pub completed_at: Option<String>,
+    pub speaker_labels: Json<Vec<Label>>,
+}
+
+#[derive(serde::Deserialize)]
+pub struct Label {
+    pub label: String,
+    #[serde(default)]
+    pub role: Option<SpeakerRole>,
+}
+
+// Only individual reads need labels. Do not fetch the transcript for the application list.
+const METADATA: &str = "
+SELECT i.id, i.application_id, i.stage_id, to_jsonb(i.kind) AS kind, to_jsonb(i.status) AS status,
+       i.locale, i.interviewer_user_id, u.display_name AS interviewer_name, i.duration_ms,
+       i.transcript_segments_json IS NOT NULL AS has_transcript, i.recording_content_kind,
+       i.recording_size_bytes, i.practice_attempts_used, i.official_attempts_used,
+       i.max_practice_attempts, i.max_official_attempts, to_jsonb(i.expires_at) #>> '{}' AS expires_at,
+       to_jsonb(i.opted_out_at) #>> '{}' AS opted_out_at, to_jsonb(i.created_at) #>> '{}' AS created_at,
+       to_jsonb(i.completed_at) #>> '{}' AS completed_at,
+       CASE WHEN $3::uuid IS NULL THEN '[]'::jsonb ELSE COALESCE(i.speaker_roles, (
+           SELECT jsonb_agg(jsonb_build_object('label', label) ORDER BY first_cue)
+           FROM (
+               SELECT cue->>'label' AS label, min(position) AS first_cue
+               FROM jsonb_array_elements(i.uploaded_cues_json) WITH ORDINALITY AS c(cue, position)
+               WHERE cue->>'label' IS NOT NULL GROUP BY cue->>'label'
+           ) labels
+       ), '[]'::jsonb) END AS speaker_labels
+FROM interviews i
+LEFT JOIN users u ON u.organization_id = i.organization_id AND u.id = i.interviewer_user_id
+WHERE /*tenant*/i.organization_id = $1 AND i.business_unit_id = $2 AND i.status <> 'purged'
+  AND ($3::uuid IS NULL OR i.id = $3) AND ($4::uuid IS NULL OR i.application_id = $4)
+  AND ($3::uuid IS NOT NULL OR $5 OR (i.interviewer_user_id = $6 AND EXISTS (
+      SELECT 1 FROM scorecard_submissions s WHERE s.organization_id = i.organization_id
+        AND s.business_unit_id = i.business_unit_id AND s.application_id = i.application_id
+        AND s.stage_id = i.stage_id AND s.interviewer_user_id = $6
+  )))
+ORDER BY i.created_at DESC, i.id DESC";
+
+async fn metadata(
+    tx: &mut TenantTx,
+    access: Access,
+    id: Option<InterviewId>,
+    application: Option<ApplicationId>,
+) -> Result<Vec<Metadata>, Error> {
+    Ok(sqlx::query_as(&tenant_sql(METADATA))
+        .bind(tx.organization_id().as_uuid())
+        .bind(access.unit.as_uuid())
+        .bind(id.map(InterviewId::as_uuid))
+        .bind(application.map(ApplicationId::as_uuid))
+        .bind(access.read || access.manage)
+        .bind(access.user.as_uuid())
+        .fetch_all(tx.conn())
+        .await?)
+}
+
+pub async fn get(tx: &mut TenantTx, access: Access, id: InterviewId) -> Result<Metadata, Error> {
+    let row = metadata(tx, access, Some(id), None)
+        .await?
+        .pop()
+        .ok_or(Error::NotFound)?;
+    authorize(
+        tx,
+        access,
+        row.application_id,
+        row.stage_id,
+        row.interviewer_user_id,
+        false,
+    )
+    .await?;
+    Ok(row)
+}
+
+pub async fn list(
+    tx: &mut TenantTx,
+    access: Access,
+    application: ApplicationId,
+) -> Result<Vec<Metadata>, Error> {
+    if repo::applications::candidate_of(tx, access.unit, application.as_uuid())
+        .await?
+        .is_none()
+    {
+        return Err(Error::NotFound);
+    }
+    metadata(tx, access, None, Some(application)).await
 }
 
 const LOCK_CUES: &str = "

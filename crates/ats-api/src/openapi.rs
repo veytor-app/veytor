@@ -182,7 +182,10 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(scorecards::get_scorecards))
         .routes(routes!(scorecards::submit_scorecard))
         .routes(routes!(scorecards::list_scorecard_requests))
-        .routes(routes!(interviews::create_copilot_interview))
+        .routes(
+            routes!(interviews::create_copilot_interview)
+                .layer(DefaultBodyLimit::max(interviews::MAX_UPLOAD_BODY_BYTES)),
+        )
         .routes(routes!(interviews::list_recorded_interviews))
         .routes(routes!(
             interviews::get_recorded_interview,
