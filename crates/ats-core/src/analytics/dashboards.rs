@@ -10,15 +10,15 @@ use sqlx::{Postgres, Row};
 use uuid::Uuid;
 
 use super::period::midnight;
-use super::sql::{
-    cohort, created_and_reached, duration_in_days, fills, hires, moves, reached, stages,
-};
+use super::sql::{cohort, created_and_reached, duration_in, fills, hires, moves, reached, stages};
+use super::widgets::{self, count_kpi};
 use super::{
     AnalyticsError, AnalyticsSnapshot, BreakdownRow, Decimal2, FunnelBar, MeasureUnit, MetricValue,
     Period, SeriesPoint, Widget,
 };
 use super::{interviews, offers};
 use crate::ids::{BusinessUnitId, JobId};
+use crate::scorecards::FeedbackScope;
 
 /// The keys of the organization funnel, in order (spec §6.5).
 pub(super) const ORGANIZATION_BARS: [&str; 5] =
@@ -124,6 +124,17 @@ impl Scope {
             .bind(self.as_of)
     }
 
+    /// The same parameters for the counts and statuses of the scorecards.
+    pub(super) fn feedback(&self) -> FeedbackScope {
+        FeedbackScope {
+            organization: self.organization,
+            units: self.units.clone(),
+            from: self.from,
+            end: self.end,
+            as_of: self.as_of,
+        }
+    }
+
     /// Binds `$1` to `$5`.
     pub(super) fn bind<'q, T>(&self, query: Query<'q, T>) -> Query<'q, T> {
         query
@@ -146,8 +157,10 @@ pub async fn dashboard(
         Dashboard::JobsFunnel => jobs_funnel(snapshot, &scope, request.job).await,
         Dashboard::Sourcing => sourcing(snapshot, &scope).await,
         Dashboard::TalentPrivacy => talent_privacy(snapshot, &scope).await,
-        Dashboard::Interviews => Ok(interviews::widgets()),
-        Dashboard::Offers => Ok(offers::widgets()),
+        Dashboard::Interviews => {
+            interviews::widgets(snapshot, &scope, request.feedback_sla_hours).await
+        }
+        Dashboard::Offers => offers::widgets(snapshot, &scope).await,
     }
 }
 
@@ -159,17 +172,9 @@ pub(super) fn decimal(text: Option<String>) -> Result<Option<Decimal2>, sqlx::Er
     .transpose()
 }
 
-fn kpi(key: &str, value: i64) -> Widget {
-    Widget::Kpi {
-        key: key.to_owned(),
-        value: MetricValue::Count(value),
-        unit: MeasureUnit::Count,
-        numerator: None,
-        denominator: None,
-    }
-}
-
-fn values<const N: usize>(entries: [(&str, MetricValue); N]) -> BTreeMap<String, MetricValue> {
+pub(super) fn values<const N: usize>(
+    entries: [(&str, MetricValue); N],
+) -> BTreeMap<String, MetricValue> {
     entries
         .into_iter()
         .map(|(key, value)| (key.to_owned(), value))
@@ -190,7 +195,28 @@ async fn count(
     Ok(n)
 }
 
-async fn duration(
+pub(super) async fn duration(
+    snapshot: &mut AnalyticsSnapshot,
+    scope: &Scope,
+    key: &'static str,
+    unit: MeasureUnit,
+    sql: &'static str,
+) -> Result<Widget, sqlx::Error> {
+    let (count, median, mean): (i64, Option<String>, Option<String>) = scope
+        .bind(sqlx::query_as(sql))
+        .fetch_one(snapshot.statement(key))
+        .await?;
+    Ok(widgets::duration(
+        key,
+        unit,
+        count,
+        decimal(median)?,
+        decimal(mean)?,
+    ))
+}
+
+/// A duration of the hires or the fills, whose statements also bind a job: every one.
+async fn duration_of_jobs(
     snapshot: &mut AnalyticsSnapshot,
     scope: &Scope,
     key: &'static str,
@@ -201,13 +227,13 @@ async fn duration(
         .bind(None::<Uuid>)
         .fetch_one(snapshot.statement(key))
         .await?;
-    Ok(Widget::Duration {
-        key: key.to_owned(),
-        unit: MeasureUnit::Days,
-        median: decimal(median)?,
-        mean: decimal(mean)?,
+    Ok(widgets::duration(
+        key,
+        MeasureUnit::Days,
         count,
-    })
+        decimal(median)?,
+        decimal(mean)?,
+    ))
 }
 
 /// The organization funnel over the cohort: one row.
@@ -362,9 +388,10 @@ pub(super) const TIME_TO_HIRE: &str = concat!(
         LIMIT 1
     ) a
 ) ",
-    duration_in_days!("times")
+    duration_in!("86400", "times")
 );
-pub(super) const TIME_TO_FILL: &str = concat!("WITH ", fills!(), " ", duration_in_days!("fills"));
+pub(super) const TIME_TO_FILL: &str =
+    concat!("WITH ", fills!(), " ", duration_in!("86400", "fills"));
 pub(super) const HIRES_PER_WEEK: &str = concat!(
     "WITH ",
     hires!(),
@@ -435,8 +462,9 @@ async fn executive(
         .fetch_one(snapshot.statement("open_jobs"))
         .await?;
     let hires = count(snapshot, scope, "hires", HIRES).await?;
-    let time_to_hire = duration(snapshot, scope, "time_to_hire", TIME_TO_HIRE).await?;
-    let time_to_fill = duration(snapshot, scope, "time_to_fill", TIME_TO_FILL).await?;
+    let time_to_hire = duration_of_jobs(snapshot, scope, "time_to_hire", TIME_TO_HIRE).await?;
+    let time_to_fill = duration_of_jobs(snapshot, scope, "time_to_fill", TIME_TO_FILL).await?;
+    let acceptance = offers::outcomes(snapshot, scope, "offer_acceptance_rate").await?;
     let cohort = cohort_widgets(snapshot, scope).await?;
     let applied = counts_per_week(
         snapshot,
@@ -447,12 +475,12 @@ async fn executive(
     .await?;
     let hired = counts_per_week(snapshot, scope, "hires_per_week", HIRES_PER_WEEK).await?;
     Ok(vec![
-        kpi("open_jobs", open_jobs),
-        kpi("applications_received", cohort.received),
-        kpi("hires", hires),
+        count_kpi("open_jobs", open_jobs),
+        count_kpi("applications_received", cohort.received),
+        count_kpi("hires", hires),
         time_to_hire,
         time_to_fill,
-        offers::acceptance_rate(),
+        acceptance.rate,
         cohort.funnel,
         weekly("applications_per_week", period, &applied),
         weekly("hires_per_week", period, &hired),
@@ -583,6 +611,91 @@ ORDER BY a.source COLLATE "C""#
 
 type SourceRow = (String, i64, i64, i64, Option<String>, Option<String>);
 
+/// The row of the `job_board` applications without a board. No `source_detail` can be this.
+pub(super) const UNKNOWN_BOARD: &str = "(unknown)";
+
+/// The `job_board` row of [`SOURCES`] split by `source_detail` (spec §7.5). A board's share is of
+/// the hires of every source.
+pub(super) const JOB_BOARDS: &str = concat!(
+    stages!(),
+    "), ",
+    reached!(),
+    r#"
+SELECT detail COLLATE "C", applications, interview, hires,
+       veytor_round2(hires * 100, applications), veytor_round2(hires * 100, all_hires)
+FROM (
+    SELECT source, detail, sum(n)::bigint AS applications,
+           coalesce(sum(n) FILTER (WHERE rank >= 3), 0)::bigint AS interview,
+           coalesce(sum(n) FILTER (WHERE rank = 5), 0)::bigint AS hires,
+           sum(coalesce(sum(n) FILTER (WHERE rank = 5), 0)) OVER () AS all_hires
+    FROM (
+        SELECT a.source, a.source_detail AS detail, r.rank, count(*) AS n
+        FROM (
+            SELECT id, source, source_detail FROM applications
+            WHERE /*tenant*/organization_id = $1 AND business_unit_id = ANY($2)
+              AND created_at >= to_timestamp($3::float8 / 1000000)
+              AND created_at < to_timestamp($4::float8 / 1000000)
+              AND created_at <= to_timestamp($5::float8 / 1000000)
+            OFFSET 0
+        ) a
+        LEFT JOIN reached r ON r.application_id = a.id
+        GROUP BY a.source, a.source_detail, r.rank
+    ) ranked
+    GROUP BY source, detail
+) split
+WHERE source = 'job_board'
+ORDER BY detail COLLATE "C""#
+);
+
+type BoardRow = (
+    Option<String>,
+    i64,
+    i64,
+    i64,
+    Option<String>,
+    Option<String>,
+);
+
+async fn job_boards(
+    snapshot: &mut AnalyticsSnapshot,
+    scope: &Scope,
+) -> Result<Widget, sqlx::Error> {
+    let boards: Vec<BoardRow> = scope
+        .bind(sqlx::query_as(JOB_BOARDS))
+        .bind(None::<Uuid>)
+        .fetch_all(snapshot.statement("job_boards"))
+        .await?;
+    let mut rows = Vec::with_capacity(boards.len());
+    for (board, applications, interview, hires, conversion, share) in boards {
+        rows.push(BreakdownRow {
+            key: board.clone().unwrap_or_else(|| UNKNOWN_BOARD.to_owned()),
+            label: board,
+            values: source_values(applications, interview, hires, conversion, share)?,
+        });
+    }
+    Ok(widgets::breakdown("job_boards", rows, true))
+}
+
+/// The columns of a row of `sources` and of `job_boards`.
+fn source_values(
+    applications: i64,
+    interview: i64,
+    hires: i64,
+    conversion: Option<String>,
+    share: Option<String>,
+) -> Result<BTreeMap<String, MetricValue>, sqlx::Error> {
+    Ok(values([
+        ("applications", MetricValue::Count(applications)),
+        ("reached_interview", MetricValue::Count(interview)),
+        ("hires", MetricValue::Count(hires)),
+        (
+            "conversion_rate",
+            MetricValue::Decimal(decimal(conversion)?),
+        ),
+        ("share_of_hires", MetricValue::Decimal(decimal(share)?)),
+    ]))
+}
+
 async fn sources(
     snapshot: &mut AnalyticsSnapshot,
     scope: &Scope,
@@ -611,16 +724,7 @@ async fn sourcing(
         rows.push(BreakdownRow {
             key: source,
             label: None,
-            values: values([
-                ("applications", MetricValue::Count(applications)),
-                ("reached_interview", MetricValue::Count(interview)),
-                ("hires", MetricValue::Count(hires)),
-                (
-                    "conversion_rate",
-                    MetricValue::Decimal(decimal(conversion)?),
-                ),
-                ("share_of_hires", MetricValue::Decimal(decimal(share)?)),
-            ]),
+            values: source_values(applications, interview, hires, conversion, share)?,
         });
     }
     // Both widgets are one aggregate of the cohort, so they are one statement.
@@ -635,11 +739,7 @@ async fn sourcing(
             rows: hired,
             drillable: true,
         },
-        Widget::Breakdown {
-            key: "job_boards".to_owned(),
-            rows: Vec::new(),
-            drillable: true,
-        },
+        job_boards(snapshot, scope).await?,
     ])
 }
 
@@ -797,7 +897,7 @@ async fn talent_privacy(
         .await?;
 
     Ok(vec![
-        kpi("talent_pool_size", pool_size),
+        count_kpi("talent_pool_size", pool_size),
         Widget::Breakdown {
             key: "consents".to_owned(),
             rows: consents,
@@ -808,9 +908,9 @@ async fn talent_privacy(
             rows: requests,
             drillable: false,
         },
-        kpi("legal_holds", holds),
-        kpi("anonymized", anonymized),
-        kpi("retention_backlog", retention),
-        kpi("object_deletion_backlog", deletions),
+        count_kpi("legal_holds", holds),
+        count_kpi("anonymized", anonymized),
+        count_kpi("retention_backlog", retention),
+        count_kpi("object_deletion_backlog", deletions),
     ])
 }

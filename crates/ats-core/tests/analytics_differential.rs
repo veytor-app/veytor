@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use ats_core::analytics::reference::{
-    Application, Approval, Candidate, Consent, FoldInput, Job, Opening, PrivacyRequest, Stage,
-    fold, seed, snapshot_at, units,
+    Application, Approval, Candidate, Consent, Event, FoldInput, Job, Link, Offer, Opening,
+    PrivacyRequest, Stage, fold, seed, snapshot_at, units,
 };
 use ats_core::analytics::{
     Dashboard, DashboardRequest, DrilldownRequest, Measure, MetricValue, Period, Widget, dashboard,
@@ -151,6 +151,179 @@ struct ApplicationSpec {
         Option<Timestamp>,
     )>,
     requests: Vec<RequestSpec>,
+    detail: Option<&'static str>,
+    offers: Vec<OfferSpec>,
+    links: Vec<LinkSpec>,
+}
+
+/// An offer: its last state and the times it could have, from which `offers` keeps those the
+/// state has.
+#[derive(Debug, Clone)]
+struct OfferSpec {
+    /// `draft`, `pending_approver`, `approved`, `sent_to_candidate`, `accepted`, `declined`, or
+    /// `withdrawn`.
+    status: &'static str,
+    /// Created, submitted, approved, sent, expiring, answered, withdrawn.
+    times: [Timestamp; 7],
+    reason: Option<&'static str>,
+    /// A revision that was approved and then edited or left.
+    earlier: Option<(bool, Timestamp)>,
+    /// A withdrawn offer was sent, or only approved.
+    sent: bool,
+}
+
+#[derive(Debug, Clone)]
+struct LinkSpec {
+    status: &'static str,
+    created: Timestamp,
+    expires: Timestamp,
+    /// Booked at, end of the slot, and the cancellation of each booking.
+    bookings: Vec<(Timestamp, Timestamp, &'static str, Timestamp)>,
+}
+
+fn offer_spec() -> impl Strategy<Value = OfferSpec> {
+    (
+        prop_oneof![
+            1 => Just("draft"),
+            1 => Just("pending_approver"),
+            1 => Just("approved"),
+            2 => Just("sent_to_candidate"),
+            2 => Just("accepted"),
+            2 => Just("declined"),
+            1 => Just("withdrawn"),
+        ],
+        proptest::array::uniform7(time()),
+        proptest::option::of(prop_oneof![Just("compensation"), Just("personal")]),
+        proptest::option::weighted(0.3, (any::<bool>(), time())),
+        any::<bool>(),
+    )
+        .prop_map(|(status, times, reason, earlier, sent)| OfferSpec {
+            status,
+            times,
+            reason,
+            earlier,
+            sent,
+        })
+}
+
+fn link_spec() -> impl Strategy<Value = LinkSpec> {
+    let booking = (
+        time(),
+        time(),
+        prop_oneof![
+            Just("candidate"),
+            Just("rescheduled"),
+            Just("staff"),
+            Just("candidate_erased")
+        ],
+        time(),
+    );
+    (
+        prop_oneof![
+            Just("open"),
+            Just("booked"),
+            Just("cancelled"),
+            Just("expired"),
+            Just("completed")
+        ],
+        time(),
+        time(),
+        proptest::collection::vec(booking, 0..3),
+    )
+        .prop_map(|(status, created, expires, bookings)| LinkSpec {
+            status,
+            created,
+            expires,
+            bookings,
+        })
+}
+
+/// The offers of the last application: every one but the last has ended.
+fn offers(input: &mut FoldInput, specs: &[OfferSpec]) {
+    let application = input.applications.last().expect("an application");
+    let (application, job) = (application.id, application.job);
+    for (i, spec) in specs.iter().enumerate() {
+        let status = match spec.status {
+            "declined" | "withdrawn" => spec.status,
+            _ if i + 1 < specs.len() => "withdrawn",
+            status => status,
+        };
+        let [
+            created,
+            submitted,
+            approved,
+            sent,
+            expires,
+            answered,
+            withdrawn,
+        ] = spec.times;
+        let was_sent = matches!(status, "sent_to_candidate" | "accepted" | "declined")
+            || (status == "withdrawn" && spec.sent);
+        let approved = (was_sent || status == "approved").then_some(approved);
+        let mut approvals = Vec::new();
+        if let Some((fully, at)) = spec.earlier {
+            let decision = if fully { "approved" } else { "superseded" };
+            approvals.push((1, Some(decision), Some(at)));
+        }
+        if let Some(at) = approved {
+            approvals.push((2, Some("approved"), Some(at)));
+        }
+        let opening = Uuid::new_v4();
+        input.openings.push(Opening {
+            id: opening,
+            job,
+            status: "cancelled",
+            created_at: created,
+            filled_at: None,
+        });
+        input.offers.push(Offer {
+            id: Uuid::new_v4(),
+            application,
+            opening,
+            status,
+            created_at: created,
+            submitted_at: (status != "draft").then_some(submitted),
+            approved_at: approved,
+            approvals,
+            sent_at: was_sent.then_some(sent),
+            expires_at: was_sent.then_some(expires),
+            answered_at: matches!(status, "accepted" | "declined").then_some(answered),
+            withdrawn_at: (status == "withdrawn").then_some(withdrawn),
+            decline_reason: spec.reason.filter(|_| status == "declined"),
+        });
+    }
+}
+
+/// The links of the last application: one at most is live, and only its last booking.
+fn interviews(input: &mut FoldInput, specs: &[LinkSpec]) {
+    let application = input.applications.last().expect("an application").id;
+    let grid = |at: Timestamp| {
+        Timestamp::from_second(at.as_second().div_euclid(900) * 900).expect("a time on the grid")
+    };
+    for (i, spec) in specs.iter().enumerate() {
+        let id = Uuid::new_v4();
+        let status = match spec.status {
+            "open" | "booked" if i > 0 => "completed",
+            status => status,
+        };
+        input.links.push(Link {
+            id,
+            application,
+            status,
+            created_at: spec.created,
+            expires_at: spec.expires,
+        });
+        for (j, (booked_at, ends_at, reason, cancelled_at)) in spec.bookings.iter().enumerate() {
+            let last = j + 1 == spec.bookings.len();
+            let kept = last && !matches!(status, "cancelled" | "open");
+            input.events.push(Event {
+                link: id,
+                booked_at: *booked_at,
+                ends_at: grid(*ends_at),
+                cancelled: (!kept).then_some((*reason, *cancelled_at)),
+            });
+        }
+    }
 }
 
 fn application_spec() -> impl Strategy<Value = ApplicationSpec> {
@@ -198,6 +371,11 @@ fn application_spec() -> impl Strategy<Value = ApplicationSpec> {
         time(),
         proptest::collection::vec(consent, 0..5),
         proptest::collection::vec(request, 0..3),
+        (
+            proptest::option::of(prop_oneof![Just("indeed"), Just("linkedin"), Just("a-1")]),
+            proptest::collection::vec(offer_spec(), 0..3),
+            proptest::collection::vec(link_spec(), 0..3),
+        ),
     )
         .prop_map(
             |(
@@ -206,6 +384,7 @@ fn application_spec() -> impl Strategy<Value = ApplicationSpec> {
                 retention,
                 consents,
                 requests,
+                (detail, offers, links),
             )| {
                 ApplicationSpec {
                     job,
@@ -217,6 +396,9 @@ fn application_spec() -> impl Strategy<Value = ApplicationSpec> {
                     retention,
                     consents,
                     requests,
+                    detail,
+                    offers,
+                    links,
                 }
             },
         )
@@ -294,6 +476,7 @@ fn build(history: &History) -> FoldInput {
         job_stages.push(ids);
         for (status, created_at, filled_at) in &spec.openings {
             input.openings.push(Opening {
+                id: Uuid::new_v4(),
                 job: id,
                 status,
                 created_at: *created_at,
@@ -345,8 +528,11 @@ fn build(history: &History) -> FoldInput {
             job: input.jobs[job].id,
             candidate,
             source: spec.source,
+            detail: spec.detail.filter(|_| spec.source == "job_board"),
             moves,
         });
+        offers(&mut input, &spec.offers);
+        interviews(&mut input, &spec.links);
         let mut used = std::collections::BTreeSet::new();
         for (purpose, action, notice_version, occurred_at, expires_at) in &spec.consents {
             if used.insert((*purpose, *occurred_at)) {
@@ -423,6 +609,22 @@ fn requests(input: &FoldInput) -> Vec<DashboardRequest> {
         job: Some(JobId::from_uuid(job.id)),
         feedback_sla_hours: ats_core::analytics::DEFAULT_FEEDBACK_SLA_HOURS,
     }));
+    requests.extend([1, 336].map(|hours| DashboardRequest {
+        dashboard: Dashboard::Interviews,
+        units: units(input),
+        period,
+        job: None,
+        feedback_sla_hours: hours,
+    }));
+    requests.extend(
+        [Dashboard::Offers, Dashboard::Sourcing].map(|dashboard| DashboardRequest {
+            dashboard,
+            units: units(input)[..1].to_vec(),
+            period,
+            job: None,
+            feedback_sla_hours: ats_core::analytics::DEFAULT_FEEDBACK_SLA_HOURS,
+        }),
+    );
     // One unit alone, so the unit filter is part of what is compared.
     requests.push(DashboardRequest {
         dashboard: Dashboard::Executive,
@@ -611,10 +813,12 @@ fn every_drilldown_lists_as_many_applications_as_its_number() {
                             prop_assert!(snapshot.statements() - before <= 2, "{:?}", &ask);
                             prop_assert_eq!(page.total, total, "{:?}", &ask);
                             for item in &page.items {
-                                let key = (item.event_at, item.application_id);
+                                // The offer funnel lists offers.
+                                let row = item.offer_id.unwrap_or(item.application_id);
+                                let key = (item.event_at, row);
                                 prop_assert!(previous < Some(key), "ordered: {:?}", &ask);
                                 previous = Some(key);
-                                seen.insert(item.application_id);
+                                seen.insert(row);
                             }
                             match page.next_cursor {
                                 Some(next) => ask.cursor = decode_cursor(&next),
@@ -639,5 +843,178 @@ fn every_drilldown_lists_as_many_applications_as_its_number() {
         })
         .unwrap();
     runtime.block_on(pool.close());
+    drop(database);
+}
+
+fn kpi<'a>(widgets: &'a [Widget], wanted: &str) -> (&'a MetricValue, Option<i64>, Option<i64>) {
+    widgets
+        .iter()
+        .find_map(|widget| match widget {
+            Widget::Kpi {
+                key,
+                value,
+                numerator,
+                denominator,
+                ..
+            } if key == wanted => Some((value, *numerator, *denominator)),
+            _ => None,
+        })
+        .unwrap()
+}
+
+fn outcome(widgets: &[Widget], row: &str) -> i64 {
+    let rows = widgets
+        .iter()
+        .find_map(|widget| match widget {
+            Widget::Breakdown { key, rows, .. } if key == "offer_outcomes" => Some(rows),
+            _ => None,
+        })
+        .unwrap();
+    match rows.iter().find(|r| r.key == row).unwrap().values["offers"] {
+        MetricValue::Count(n) => n,
+        _ => panic!("a count"),
+    }
+}
+
+/// One application with one offer sent on 2 March that expires at noon on 9 March.
+fn one_offer(status: &'static str) -> FoldInput {
+    let at = |text: &str| text.parse::<Timestamp>().unwrap();
+    let (unit, job, stage, candidate, application, opening) = (
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    );
+    let created = at("2026-03-02T00:00:00Z");
+    FoldInput {
+        units: vec![unit],
+        jobs: vec![Job {
+            id: job,
+            unit,
+            title: "Engineer".to_owned(),
+            status: "open",
+            opened_at: Some(created),
+        }],
+        stages: vec![Stage {
+            id: stage,
+            job,
+            category: "active",
+            default_key: Some("offer"),
+            name: None,
+            position: "b".to_owned(),
+            archived: false,
+        }],
+        candidates: vec![Candidate {
+            id: candidate,
+            unit,
+            anonymized_at: None,
+            retention_until: at("2028-01-01T00:00:00Z"),
+        }],
+        applications: vec![Application {
+            id: application,
+            job,
+            candidate,
+            source: "staff",
+            detail: None,
+            moves: vec![(stage, created)],
+        }],
+        openings: vec![Opening {
+            id: opening,
+            job,
+            status: "open",
+            created_at: created,
+            filled_at: None,
+        }],
+        offers: vec![Offer {
+            id: Uuid::new_v4(),
+            application,
+            opening,
+            status,
+            created_at: created,
+            submitted_at: Some(created),
+            approved_at: Some(created),
+            approvals: vec![(1, Some("approved"), Some(created))],
+            sent_at: Some(created),
+            expires_at: Some(at("2026-03-09T12:00:00Z")),
+            answered_at: None,
+            withdrawn_at: (status == "withdrawn").then(|| at("2026-03-03T00:00:00Z")),
+            decline_reason: None,
+        }],
+        ..FoldInput::default()
+    }
+}
+
+/// Spec §6.6: expiry is derived at `as_of`; a resend revives, a withdrawal is no answer.
+#[tokio::test]
+async fn an_offer_expires_at_expires_at_and_a_resend_revives_it() {
+    let (database, pool) = database().await;
+    let at = |text: &str| text.parse::<Timestamp>().unwrap();
+    let march = |as_of: Timestamp| {
+        Period::resolve(
+            Some(FROM.parse().unwrap()),
+            Some(TO.parse().unwrap()),
+            as_of,
+        )
+        .unwrap()
+    };
+    let read = async |input: &FoldInput, scope: &ats_core::tenancy::TenantScope, now: &str| {
+        let mut snapshot = snapshot_at(&pool, scope, at(now)).await.unwrap();
+        let request = DashboardRequest {
+            dashboard: Dashboard::Offers,
+            units: units(input),
+            period: march(as_of()),
+            job: None,
+            feedback_sla_hours: ats_core::analytics::DEFAULT_FEEDBACK_SLA_HOURS,
+        };
+        let widgets = dashboard(&mut snapshot, &request).await.unwrap();
+        snapshot.finish().await.unwrap();
+        widgets
+    };
+
+    let input = one_offer("sent_to_candidate");
+    let scope = seed(&pool, &input).await.unwrap();
+    let before = read(&input, &scope, "2026-03-09T11:59:59.999999Z").await;
+    assert_eq!(outcome(&before, "expired"), 0);
+    assert_eq!(
+        kpi(&before, "offer_acceptance_rate"),
+        (&MetricValue::Decimal(None), Some(0), Some(0))
+    );
+    for now in ["2026-03-09T12:00:00Z", "2026-03-09T12:00:00.000001Z"] {
+        let after = read(&input, &scope, now).await;
+        assert_eq!(outcome(&after, "expired"), 1, "{now}");
+        assert_eq!(
+            kpi(&after, "offer_acceptance_rate"),
+            (&MetricValue::Decimal("0.00".parse().ok()), Some(0), Some(1))
+        );
+    }
+
+    // A resend gives the offer a new expiry in the future.
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(scope.organization_id().to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let resent =
+        sqlx::query("UPDATE job_offers SET expires_at = '2026-03-20T00:00:00Z' WHERE id = $1")
+            .bind(input.offers[0].id)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(resent.rows_affected(), 1);
+    tx.commit().await.unwrap();
+    let revived = read(&input, &scope, "2026-03-10T00:00:00Z").await;
+    assert_eq!(outcome(&revived, "expired"), 0);
+
+    let input = one_offer("withdrawn");
+    let scope = seed(&pool, &input).await.unwrap();
+    let withdrawn = read(&input, &scope, "2026-03-10T00:00:00Z").await;
+    assert_eq!(outcome(&withdrawn, "withdrawn"), 1);
+    assert_eq!(outcome(&withdrawn, "expired"), 0);
+    assert_eq!(kpi(&withdrawn, "offer_acceptance_rate").2, Some(0));
+
+    pool.close().await;
     drop(database);
 }

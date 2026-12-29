@@ -593,3 +593,46 @@ async fn the_interview_and_offer_dashboards_keep_their_shape() {
         assert_eq!(response.status, status, "{query}: {}", response.text);
     }
 }
+
+/// The drill-down of the offer funnel and of the job boards: what it takes and refuses. The
+/// numbers are compared with the dashboards in `ats-core`.
+#[tokio::test]
+async fn the_offer_funnel_and_job_boards_are_drillable() {
+    let world = World::new().await;
+    for (query, status) in [
+        ("dashboard=offers&widget=offer_funnel&bar=created", 200),
+        (
+            "dashboard=offers&widget=offer_funnel&bar=sent&measure=did_not_move_on",
+            200,
+        ),
+        (
+            "dashboard=offers&widget=offer_funnel&bar=accepted&measure=moved_on",
+            400,
+        ),
+        ("dashboard=offers&widget=offer_outcomes&bar=accepted", 400),
+        (
+            "dashboard=sourcing&widget=job_boards&bar=indeed&measure=applications",
+            200,
+        ),
+        (
+            "dashboard=sourcing&widget=job_boards&bar=(unknown)&measure=hires",
+            200,
+        ),
+        (
+            "dashboard=sourcing&widget=job_boards&bar=Not%20a%20board&measure=hires",
+            400,
+        ),
+        (
+            "dashboard=interviews&widget=feedback_by_job&bar=applied",
+            400,
+        ),
+    ] {
+        let response = world
+            .get(&world.owner, &format!("/v1/analytics/drilldown?{query}"))
+            .await;
+        assert_eq!(response.status, status, "{query}: {}", response.text);
+        if status == 200 {
+            assert_eq!(response.json()["total"], 0, "{query}");
+        }
+    }
+}

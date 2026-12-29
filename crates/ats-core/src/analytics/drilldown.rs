@@ -9,7 +9,8 @@ use sqlx::postgres::PgRow;
 use sqlx::{FromRow, Row as _};
 use uuid::Uuid;
 
-use super::dashboards::{ORGANIZATION_BARS, Query, Scope};
+use super::dashboards::{ORGANIZATION_BARS, Query, Scope, UNKNOWN_BOARD};
+use super::offers::{OFFER_BARS, OFFER_COLUMNS, offer_cohort};
 use super::period::midnight;
 use super::sql::stages;
 use super::{AnalyticsError, AnalyticsSnapshot, Dashboard, DashboardRequest};
@@ -127,6 +128,8 @@ pub(super) struct Selection {
     pub(super) hired: bool,
     pub(super) not_hired: bool,
     pub(super) source: Option<String>,
+    /// A job board of the `job_board` source; `Some(None)` is the applications without one.
+    pub(super) board: Option<Option<String>>,
     /// The bar counts the hire, so the list is ordered by hire time.
     pub(super) at_hire: bool,
 }
@@ -307,8 +310,66 @@ fn fixed_selection(
             }
             Ok(Some(selection))
         }
+        (Dashboard::Sourcing, "job_boards") => {
+            let board = (bar != UNKNOWN_BOARD).then(|| bar.to_owned());
+            if board.as_deref().is_some_and(|board| !is_board(board)) {
+                return Err(AnalyticsError::NotDrillable);
+            }
+            let mut selection = Selection {
+                source: Some("job_board".to_owned()),
+                board: Some(board),
+                ..Selection::default()
+            };
+            match measure {
+                Some(Measure::Applications) => {}
+                Some(Measure::ReachedInterview) => selection.min_rank = Some(3),
+                Some(Measure::Hires) => {
+                    selection.hired = true;
+                    selection.at_hire = true;
+                }
+                _ => return Err(AnalyticsError::NotDrillable),
+            }
+            Ok(Some(selection))
+        }
         _ => Err(AnalyticsError::NotDrillable),
     }
+}
+
+/// The shape `applications.source_detail` has.
+fn is_board(text: &str) -> bool {
+    (1..=40).contains(&text.len())
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+/// The column of the offer cohort that a bar and measure of the offer funnel require, and the
+/// one they exclude.
+fn offer_selection(bar: &str, measure: Option<Measure>) -> Result<OfferSelection, AnalyticsError> {
+    let index = OFFER_BARS
+        .iter()
+        .position(|key| *key == bar)
+        .ok_or(AnalyticsError::NotDrillable)?;
+    let next = OFFER_COLUMNS.get(index + 1).copied();
+    let column = OFFER_COLUMNS[index];
+    let filter = match (funnel_measure(measure)?, next) {
+        (Measure::Reached, _) => format!("{column} IS NOT NULL"),
+        (Measure::MovedOn, Some(next)) => {
+            format!("{column} IS NOT NULL AND {next} IS NOT NULL")
+        }
+        (Measure::DidNotMoveOn, Some(next)) => {
+            format!("{column} IS NOT NULL AND {next} IS NULL")
+        }
+        _ => return Err(AnalyticsError::NotDrillable),
+    };
+    Ok(OfferSelection { column, filter })
+}
+
+/// The offers of the cohort a bar counts, listed by the time of the bar.
+#[derive(Debug)]
+pub(super) struct OfferSelection {
+    column: &'static str,
+    filter: String,
 }
 
 /// Refuses, without the database, a widget that does not exist or a bar or measure that does not
@@ -324,6 +385,9 @@ pub fn check_drilldown(
     measure: Option<Measure>,
     job: Option<JobId>,
 ) -> Result<(), AnalyticsError> {
+    if (dashboard, widget) == (Dashboard::Offers, "offer_funnel") {
+        return offer_selection(bar, measure).map(drop);
+    }
     fixed_selection(dashboard, widget, bar, measure, job).map(drop)
 }
 
@@ -499,16 +563,26 @@ pub(super) fn statement(selection: &Selection, cursor: Option<Cursor>, limit: i6
     };
 
     let source = selection.source.clone().map(|source| {
-        format!(
+        let mut join = format!(
             "
     JOIN applications a ON a.organization_id = $1 AND a.business_unit_id = m.business_unit_id
         AND a.job_id = m.job_id AND a.id = m.application_id AND a.source = {}",
             bind(&mut values, Value::Text(source))
-        )
+        );
+        match selection.board.clone() {
+            Some(Some(board)) => {
+                join.push_str(" AND a.source_detail = ");
+                join.push_str(&bind(&mut values, Value::Text(board)));
+            }
+            Some(None) => join.push_str(" AND a.source_detail IS NULL"),
+            None => {}
+        }
+        join
     });
     sql.push_str(&format!(
         ", bar AS MATERIALIZED (
-    SELECT m.application_id, m.business_unit_id, m.job_id, m.created_at, {event_at} AS event_at
+    SELECT m.application_id, m.business_unit_id, m.job_id, m.created_at, {event_at} AS event_at,
+           m.application_id AS row_id, NULL::uuid AS offer_id
     FROM matched m{}",
         source.unwrap_or_default()
     ));
@@ -521,12 +595,50 @@ pub(super) fn statement(selection: &Selection, cursor: Option<Cursor>, limit: i6
     }
     sql.push_str("\n)");
 
+    let (page, values) = paged(sql, values, cursor, limit);
+    Statement { sql: page, values }
+}
+
+/// The statement of a bar of the offer funnel. It binds `$1` to `$5`, then `values`.
+pub(super) fn offer_statement(
+    selection: &OfferSelection,
+    cursor: Option<Cursor>,
+    limit: i64,
+) -> Statement {
+    // `$6` is the job of the other drill-downs; here it is bound and not used by the cohort.
+    let sql = format!(
+        "{}, bar AS MATERIALIZED (
+    SELECT application_id, business_unit_id, job_id, NULL::timestamptz AS created_at,
+           {} AS event_at, id AS row_id, id AS offer_id
+    FROM cohort
+    WHERE {} AND $6::uuid IS NULL
+)",
+        offer_cohort!(),
+        selection.column,
+        selection.filter
+    );
+    let (sql, values) = paged(sql, Vec::new(), cursor, limit);
+    Statement { sql, values }
+}
+
+/// Completes a statement that ends with its `bar` entry: the total, and one page of it by
+/// `(event_at, row_id)`.
+fn paged(
+    mut sql: String,
+    mut values: Vec<Value>,
+    cursor: Option<Cursor>,
+    limit: i64,
+) -> (String, Vec<Value>) {
+    let bind = |values: &mut Vec<Value>, value: Value| {
+        values.push(value);
+        format!("${}", 6 + values.len())
+    };
     // The cursor narrows the page only, so the total is the same on every page.
     let after = cursor
         .map(|cursor| {
             let time = bind(&mut values, Value::Text(cursor.entered_at.to_string()));
             let id = bind(&mut values, Value::Id(cursor.application));
-            format!("WHERE (event_at, application_id) > ({time}::text::timestamptz, {id}::uuid)")
+            format!("WHERE (event_at, row_id) > ({time}::text::timestamptz, {id}::uuid)")
         })
         .unwrap_or_default();
     let limit = bind(&mut values, Value::Count(limit));
@@ -535,20 +647,22 @@ pub(super) fn statement(selection: &Selection, cursor: Option<Cursor>, limit: i6
         ", page AS (
     SELECT * FROM bar
     {after}
-    ORDER BY event_at, application_id
+    ORDER BY event_at, row_id
     LIMIT {limit}
 )
 SELECT n.total, x.*
 FROM (SELECT count(*) AS total FROM bar) n
 LEFT JOIN (
-    SELECT b.application_id, b.business_unit_id, b.job_id, j.title, a.candidate_id, c.full_name,
+    SELECT b.application_id, b.row_id, b.offer_id, b.business_unit_id, b.job_id, j.title,
+           a.candidate_id, c.full_name,
            c.anonymized_at IS NOT NULL AS anonymized, s.id AS stage_id, s.name AS stage_name,
            s.default_key, s.category, a.source,
-           (extract(epoch FROM b.created_at) * 1000000)::bigint AS created_micros,
+           (extract(epoch FROM coalesce(b.created_at, a.created_at)) * 1000000)::bigint
+               AS created_micros,
            (extract(epoch FROM b.event_at) * 1000000)::bigint AS event_micros
     FROM page b
     CROSS JOIN LATERAL (
-        SELECT source, candidate_id, current_stage_id FROM applications
+        SELECT source, candidate_id, current_stage_id, created_at FROM applications
         WHERE /*tenant*/organization_id = $1 AND business_unit_id = b.business_unit_id
           AND job_id = b.job_id AND id = b.application_id
         LIMIT 1
@@ -560,9 +674,9 @@ LEFT JOIN (
     JOIN pipeline_stages s ON s.organization_id = $1 AND s.business_unit_id = b.business_unit_id
         AND s.job_id = b.job_id AND s.id = a.current_stage_id
 ) x ON true
-ORDER BY x.event_micros, x.application_id"
+ORDER BY x.event_micros, x.row_id"
     ));
-    Statement { sql, values }
+    (sql, values)
 }
 
 /// A row of the statement: the total, with an application unless the page is empty.
@@ -584,6 +698,7 @@ impl<'r> FromRow<'r, PgRow> for Listed {
 #[derive(sqlx::FromRow)]
 struct Row {
     application_id: Uuid,
+    offer_id: Option<Uuid>,
     business_unit_id: Uuid,
     job_id: Uuid,
     title: String,
@@ -606,7 +721,7 @@ fn item(row: Row) -> Result<DrilldownItem, sqlx::Error> {
     };
     Ok(DrilldownItem {
         application_id: row.application_id,
-        offer_id: None,
+        offer_id: row.offer_id,
         business_unit_id: row.business_unit_id,
         job_id: row.job_id,
         job_title: row.title,
@@ -641,12 +756,18 @@ pub async fn drilldown(
     request: &DrilldownRequest,
 ) -> Result<DrilldownPage, AnalyticsError> {
     let scope = Scope::new(snapshot, &request.filters.units, request.filters.period);
-    let selection = selection(snapshot, &scope, request).await?;
     let limit = usize::from(request.limit);
-    let statement = statement(&selection, request.cursor, i64::from(request.limit) + 1);
-    let query = scope
-        .bind(sqlx::query_as(&statement.sql))
-        .bind(selection.job);
+    let fetch = i64::from(request.limit) + 1;
+    let (statement, job) = if (request.filters.dashboard, request.widget.as_str())
+        == (Dashboard::Offers, "offer_funnel")
+    {
+        let selection = offer_selection(&request.bar, request.measure)?;
+        (offer_statement(&selection, request.cursor, fetch), None)
+    } else {
+        let selection = selection(snapshot, &scope, request).await?;
+        (statement(&selection, request.cursor, fetch), selection.job)
+    };
+    let query = scope.bind(sqlx::query_as(&statement.sql)).bind(job);
     let listed: Vec<Listed> = bind(query, &statement.values)
         .fetch_all(snapshot.statement("drilldown"))
         .await?;
@@ -659,10 +780,12 @@ pub async fn drilldown(
         .collect::<Result<Vec<_>, _>>()?;
     let more = items.len() > limit;
     items.truncate(limit);
-    let next_cursor = items
-        .last()
-        .filter(|_| more)
-        .map(|item| encode_cursor(item.event_at.as_microsecond(), item.application_id));
+    let next_cursor = items.last().filter(|_| more).map(|item| {
+        encode_cursor(
+            item.event_at.as_microsecond(),
+            item.offer_id.unwrap_or(item.application_id),
+        )
+    });
     Ok(DrilldownPage {
         total,
         items,
