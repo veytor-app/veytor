@@ -175,6 +175,7 @@ function Cluster({ unit, id }: { unit: string; id: string }) {
               {canReject ? (
                 <Button
                   data-testid="spam-reject"
+                  className="disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
                   disabled={busy || chosen.length === 0 || chosen.length > MAX_REJECT}
                   onClick={() =>
                     setConfirming({
@@ -219,6 +220,7 @@ function Cluster({ unit, id }: { unit: string; id: string }) {
                 variant="ghost"
                 size="sm"
                 data-testid="spam-select-none"
+                className="disabled:text-muted-foreground disabled:opacity-100"
                 disabled={busy || chosen.length === 0}
                 onClick={() => setSelected(new Set())}
               >
