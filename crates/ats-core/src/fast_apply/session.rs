@@ -112,8 +112,8 @@ pub async fn redeem(
 pub struct Listed {
     pub id: ApplicationSubmissionId,
     pub reference: String,
-    pub job_id: JobId,
-    pub job_title: String,
+    /// The job applied for, and its title; `None` for the talent pool.
+    pub job: Option<(JobId, String)>,
     pub created_at: Timestamp,
     /// As the applicant typed it: plain text only.
     pub file_name: Option<String>,
@@ -224,8 +224,10 @@ pub async fn list(
         items.push(Listed {
             id: ApplicationSubmissionId::from_uuid(id),
             reference: row.try_get("reference")?,
-            job_id: JobId::from_uuid(row.try_get("job_id")?),
-            job_title: row.try_get("title")?,
+            job: row
+                .try_get::<Option<Uuid>, _>("job_id")?
+                .map(JobId::from_uuid)
+                .zip(row.try_get("title")?),
             created_at: from_micros(row.try_get("created_at")?),
             file_name: upload.file_name,
             content_kind: upload.content_kind,

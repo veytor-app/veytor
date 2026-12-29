@@ -443,7 +443,10 @@
         "author": "Author name",
         "role": "Author role",
         "question": "Question",
-        "answer": "Answer"
+        "answer": "Answer",
+        "subtitle": "Subtitle",
+        "duration": "Duration (optional)",
+        "summary": "Summary"
       },
       "fonts": {
         "veytor": "Veytor fonts",
@@ -475,6 +478,19 @@
         "description": "Your manual edits are not saved. If you leave this page, they are lost.",
         "stay": "Stay on this page",
         "confirm": "Leave and lose edits"
+      },
+      "addSection": "Add a section",
+      "removeSection": "Remove section: {{section}}",
+      "unsaved": "Unsaved changes",
+      "gallery": {
+        "title": "Start from an inspiration",
+        "description": "A base replaces the theme and sections in a new revision. Nothing goes live until you publish.",
+        "explore": "Explore inspirations",
+        "vertical": "Industry",
+        "inspiredBy": "Inspired by the style of {{brands}}.",
+        "use": "Use as a base",
+        "unsaved": "Save or discard your edits before you use a base.",
+        "failed": "Could not load the inspirations."
       }
     },
     "workflow": {
@@ -1047,11 +1063,16 @@
           "unavailable": "That did not work. Try again in a few minutes.",
           "jobClosed": "This job closed before you confirmed. Your application was not sent, and what you submitted for it has been deleted.",
           "cap": "This application already has the most submissions allowed, so this one was not added.",
-          "gone": "This application can no longer be confirmed. An application waits 48 hours for confirmation. Apply again if you still want the job."
+          "gone": "This application can no longer be confirmed. An application waits 48 hours for confirmation. Apply again if you still want the job.",
+          "noticeChanged": "The privacy notice changed before you confirmed. Nothing was recorded, and what you sent has been deleted. Send your request again if you still want to join.",
+          "talentPoolCap": "You already have the most talent pool requests allowed in 30 days, so this one was not added.",
+          "talentPoolClosed": "Talent pool requests closed before you confirmed. Your request was not sent, and what you submitted for it has been deleted.",
+          "talentPoolGone": "This request can no longer be confirmed. A request waits 48 hours for confirmation. Send it again if you still want to join."
         }
       },
       "outcome": {
         "title": "Application confirmed",
+        "talentPoolTitle": "Request confirmed",
         "granted": "You gave consent for: {{purposes}}.",
         "none_ticked": "You gave no optional consent.",
         "not_recorded": "Your application is confirmed. Your consent choice was not recorded, because this phone number is shared with another record. To give consent, ask {{organization}} to check your identity, or sign in to its privacy portal with a link sent to an email address the organization has for you.",
@@ -1083,7 +1104,9 @@
         "opening": "Opening your link",
         "openFailed": "The link could not be opened. Try again.",
         "theOrganization": "the organization",
-        "unconfirmed": "We could not confirm your application. It may already be sent. Try again in a few minutes."
+        "unconfirmed": "We could not confirm your application. It may already be sent. Try again in a few minutes.",
+        "talentPool": "Talent pool",
+        "confirmTalentPool": "Confirm request"
       },
       "documents": {
         "title": "Documents",

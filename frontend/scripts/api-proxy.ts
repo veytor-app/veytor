@@ -6,6 +6,7 @@
  *
  * - `/v1` and everything under it. No frontend route lives there.
  * - `/healthz`, `/readyz`, `/openapi.json`, and `/mcp` (the MCP endpoint), exactly.
+ * - The discovery files `/robots.txt`, `/sitemap.xml`, `/llms.txt`, and `/llms-full.txt`, exactly.
  *
  * The servers of the built app (the static server and `vite preview`) also forward `/careers/*`,
  * which the API renders (ADR 0025). The development server does not: the API answers with the
@@ -18,7 +19,16 @@
 import type { ProxyOptions } from "vite";
 
 /** The exact paths outside `/v1` that belong to the API. */
-export const API_EXACT_PATHS = ["/healthz", "/readyz", "/openapi.json", "/mcp"] as const;
+export const API_EXACT_PATHS = [
+  "/healthz",
+  "/readyz",
+  "/openapi.json",
+  "/mcp",
+  "/robots.txt",
+  "/sitemap.xml",
+  "/llms.txt",
+  "/llms-full.txt",
+] as const;
 
 /** Whether a request path (without its query string) belongs to the API. */
 export function isApiPath(pathname: string): boolean {
@@ -53,7 +63,7 @@ export function viteApiProxy(target: string, { careersPages = false } = {}): Rec
   const options: ProxyOptions = { target, changeOrigin: false, xfwd: false, ws: false };
   return {
     "^/v1(?:[/?#]|$)": options,
-    "^/(?:healthz|readyz|openapi\\.json|mcp)(?:[?#]|$)": options,
+    "^/(?:healthz|readyz|openapi\\.json|mcp|robots\\.txt|sitemap\\.xml|llms(?:-full)?\\.txt)(?:[?#]|$)": options,
     ...(careersPages ? { "^/careers/": options } : {}),
   };
 }

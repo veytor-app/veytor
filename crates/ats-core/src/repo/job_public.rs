@@ -45,6 +45,7 @@ macro_rules! summary_columns {
        (extract(epoch FROM j.opened_at) * 1000000)::bigint AS opened_at"
     };
 }
+pub(super) use summary_columns;
 
 const LIST_OPEN: &str = concat!(
     "SELECT ",
@@ -312,7 +313,7 @@ fn unknown(column: &'static str) -> DbError {
     DbError::Query(Box::new(UnknownValue(column)))
 }
 
-fn read_summary(row: &PgRow) -> Result<PublicSummaryRow, DbError> {
+pub(super) fn read_summary(row: &PgRow) -> Result<PublicSummaryRow, DbError> {
     let text = |column: &'static str| -> Result<String, DbError> { Ok(row.try_get(column)?) };
     let min: Option<i64> = row.try_get("salary_min_cents")?;
     let max: Option<i64> = row.try_get("salary_max_cents")?;

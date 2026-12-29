@@ -198,6 +198,60 @@ async function returnToTab(page: Page) {
   await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
 }
 
+scenario("edits and removes a talent pool section that is already there", async ({ page, appLocale, appTheme }) => {
+  await prepare(page, appLocale, appTheme);
+  await page.goto("/settings/career-site");
+  await page.getByTestId("career-prompt").fill("Create our career site.");
+  await page.getByTestId("career-generate").click();
+  await expect(page.getByTestId("career-block-hero")).toBeVisible();
+  // Nothing in the builder adds this section, so the revision that holds it comes from elsewhere.
+  await page.evaluate(async (base) => {
+    const send = async (path: string, body?: unknown) =>
+      (await fetch(`${base}${path}`, body ? { method: "POST", body: JSON.stringify(body) } : undefined)).json();
+    const latest = await send(`/revisions/${(await send("")).latest_revision_id}`);
+    const pool = { type: "talent_pool_cta", headline: "Old headline", description: "Old text", button_label: "Old" };
+    await send("/revisions", {
+      language: latest.language,
+      document: { ...latest.document, blocks: [...latest.document.blocks, pool] },
+      parent_revision_id: latest.id,
+    });
+  }, unitSite);
+  await page.reload();
+
+  const saved = async () => {
+    const request = page.waitForRequest(
+      (sent) => sent.method() === "POST" && sent.url().endsWith(`${unitSite}/revisions`),
+    );
+    await page.getByTestId("career-save").click();
+    const { document }: components["schemas"]["SaveCareerSiteRevision"] = (await request).postDataJSON();
+    await expect(page.getByTestId("career-unsaved")).toHaveCount(0);
+    return document.blocks.filter((block) => block.type === "talent_pool_cta");
+  };
+
+  await page.getByTestId("career-edit-document").click();
+  const pool = page.getByTestId("career-edit-talent_pool_cta");
+  await pool.locator("summary").click();
+  for (const [field, text, limit] of [
+    ["headline", "Stay in touch", "120"],
+    ["description", "Send us your resume.", "300"],
+    ["button", "Send resume", "40"],
+  ] as const) {
+    const input = pool.getByLabel(translate(appLocale, `jobs.careerSite.fields.${field}`), { exact: true });
+    await expect(input).toHaveAttribute("maxlength", limit);
+    await expect(input).toHaveAttribute("required", "");
+    await input.fill(text);
+  }
+  expect(await saved()).toMatchObject([
+    { headline: "Stay in touch", description: "Send us your resume.", button_label: "Send resume" },
+  ]);
+
+  await page.getByTestId("career-edit-document").click();
+  await page.getByTestId("career-remove-talent_pool_cta").click();
+  await expect(pool).toHaveCount(0);
+  await expect(page.getByTestId("career-add-talent_pool_cta")).toHaveCount(0);
+  expect(await saved()).toEqual([]);
+});
+
 async function generateAndEdit(page: Page, locale: AppOptions["appLocale"]) {
   await page.getByTestId("career-prompt").fill("Create our career site.");
   await page.getByTestId("career-generate").click();

@@ -438,6 +438,11 @@ export async function serveAppShell(page: Page) {
 export async function useCareerSiteFixture(page: Page, options?: FixtureOptions) {
   await serveAppShell(page);
   const fetchCareerSite = careerSiteFixture(options);
+  // The builder's first screen asks for these; unmocked, the real API would refuse the mocked session.
+  await page.route(
+    ({ pathname }) => pathname === "/v1/career-site/inspirations",
+    (route) => route.fulfill({ json: { items: [] } }),
+  );
   await page.route(
     ({ pathname }) =>
       pathname === unitPath ||

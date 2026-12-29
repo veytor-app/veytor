@@ -22,9 +22,9 @@ use crate::candidates::identity::{
 };
 use crate::candidates::valid_full_name;
 use crate::country_packs::privacy::{NoticeLocale, Purpose};
-use crate::country_packs::{CountryCode, TaxIdError};
+use crate::country_packs::{CountryCode, TaxIdError, TaxIdKind};
 use crate::db::DbError;
-use crate::fast_apply::form::{self, ApplicationForm, MAX_RESUME_BYTES};
+use crate::fast_apply::form::{self, FormNotice, MAX_RESUME_BYTES};
 use crate::fast_apply::intake::{self, IntakeError, NewSubmission, Outcome};
 use crate::fast_apply::upload::{self, Admission, UploadError};
 use crate::fast_apply::{
@@ -200,9 +200,60 @@ pub async fn submit(
         PublicError::NotFound => ApplyError::NotFound,
         PublicError::Db(error) => ApplyError::Db(error),
     })?;
+    let offered = Offered {
+        organization_id: form.organization_id,
+        business_unit_id: form.business_unit_id,
+        job_id: Some(target.job_id),
+        unit_country: form.unit_country,
+        tax_id: form.tax_id.map(|kind| (form.job_country, kind)),
+        contact_keys: if target.phone_form {
+            ContactKeys::EmailOrPhone
+        } else {
+            ContactKeys::NoCodeChannel
+        },
+        privacy_pack: form.privacy_pack,
+        privacy_notice: &form.privacy_notice,
+        purposes: &form.purposes,
+    };
+    accept(intake, &offered, target.ip, application, resume, now).await
+}
+
+/// Which members of the contact can be the key of a submission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ContactKeys {
+    EmailOrPhone,
+    /// The organization has no code channel.
+    NoCodeChannel,
+    /// A talent pool submission (career-builder-v2 §5.4).
+    EmailOnly,
+}
+
+/// What a form offered, which a submission of it is checked against.
+pub(super) struct Offered<'a> {
+    pub organization_id: OrganizationId,
+    pub business_unit_id: crate::ids::BusinessUnitId,
+    pub job_id: Option<JobId>,
+    pub unit_country: CountryCode,
+    /// The job's country and the tax ID it asks for.
+    pub tax_id: Option<(CountryCode, TaxIdKind)>,
+    pub contact_keys: ContactKeys,
+    pub privacy_pack: &'static str,
+    pub privacy_notice: &'a FormNotice,
+    pub purposes: &'a [(Purpose, FormNotice)],
+}
+
+/// Validates what was sent against what was offered, then stores it.
+pub(super) async fn accept(
+    intake: &Intake,
+    offered: &Offered<'_>,
+    ip: IpAddr,
+    application: Application,
+    resume: Resume,
+    now: Timestamp,
+) -> Result<Receipt, ApplyError> {
     let kind = content_kind(&resume.bytes)?;
-    let valid = validate(&intake.keys, &form, target.phone_form, &application)?;
-    let pending_consents = consents(&form, &application)?;
+    let valid = validate(&intake.keys, offered, &application)?;
+    let pending_consents = consents(offered, &application)?;
 
     let reference = reference();
     let by_phone = valid.contact_key_kind == ContactKeyKind::Phone;
@@ -218,7 +269,7 @@ pub async fn submit(
     // Waits for the permit of an application ahead of it, holding no database connection.
     let Some(permit) = intake
         .admission
-        .acquire(form.organization_id, upload::UPLOAD_WAIT)
+        .acquire(offered.organization_id, upload::UPLOAD_WAIT)
         .await
     else {
         return Err(ApplyError::Busy);
@@ -226,25 +277,25 @@ pub async fn submit(
 
     let task = Stored {
         intake: intake.clone(),
-        organization: form.organization_id,
-        ip: target.ip,
+        organization: offered.organization_id,
+        ip,
         now,
         file_name: resume.file_name.as_deref().and_then(clean_file_name),
         bytes: resume.bytes,
         kind,
         receipt,
         submission: Pending {
-            business_unit_id: form.business_unit_id,
-            job_id: target.job_id,
+            business_unit_id: offered.business_unit_id,
+            job_id: offered.job_id,
             reference,
             valid,
             form_revision: application.form_revision,
             answers: application.answers,
             privacy_notice: ShownPrivacyNotice {
-                pack: form.privacy_pack.to_owned(),
-                version: form.privacy_notice.version,
+                pack: offered.privacy_pack.to_owned(),
+                version: offered.privacy_notice.version,
                 locale: application.locale,
-                sha256: form.privacy_notice.sha256.clone(),
+                sha256: offered.privacy_notice.sha256.clone(),
             },
             utm_source: application.utm_source,
             referral_code: application.referral_code,
@@ -270,7 +321,7 @@ struct Valid {
 
 struct Pending {
     business_unit_id: crate::ids::BusinessUnitId,
-    job_id: JobId,
+    job_id: Option<JobId>,
     reference: String,
     valid: Valid,
     form_revision: String,
@@ -382,7 +433,11 @@ impl Stored {
     }
 }
 
-fn invalid(pointer: &'static str, code: &'static str, message: &'static str) -> ApplyError {
+pub(super) fn invalid(
+    pointer: &'static str,
+    code: &'static str,
+    message: &'static str,
+) -> ApplyError {
     ApplyError::Invalid(vec![Issue {
         pointer,
         code,
@@ -410,8 +465,7 @@ pub fn document_kind(kind: ContentKind) -> Result<DocumentContentKind, ApplyErro
 /// Every invalid member of the contact, or the normalized values.
 fn validate(
     keys: &DigestKeys,
-    form: &ApplicationForm,
-    phone_form: bool,
+    offered: &Offered<'_>,
     application: &Application,
 ) -> Result<Valid, ApplyError> {
     let mut issues = Vec::new();
@@ -459,7 +513,7 @@ fn validate(
     };
     let phone_given = given(&application.phone);
     let phone = phone_given.as_deref().and_then(|phone| {
-        normalize_phone(phone, Some(phone_country.unwrap_or(form.unit_country)))
+        normalize_phone(phone, Some(phone_country.unwrap_or(offered.unit_country)))
             .map_err(|error| {
                 issue(
                     "/phone",
@@ -481,14 +535,14 @@ fn validate(
             .ok()
     });
     let tax_id = given(&application.tax_id).and_then(|value| {
-        let valid = match form.tax_id {
-            Some(kind) => normalize_person_tax_id(form.job_country, kind.as_str(), &value),
+        let valid = match offered.tax_id {
+            Some((country, kind)) => normalize_person_tax_id(country, kind.as_str(), &value),
             None => Err(TaxIdError::UnsupportedKind),
         };
         match valid {
             Ok(valid) => {
                 let digest = keys.tax_id_digest(
-                    form.organization_id,
+                    offered.organization_id,
                     valid.kind().as_str(),
                     valid.normalized(),
                 );
@@ -508,13 +562,17 @@ fn validate(
     });
 
     // The email when given, else the phone, and the phone only where a code can reach it.
-    let contact_key = match (&email_given, &phone_given) {
-        (Some(_), _) => email
+    let contact_key = match (&email_given, &phone_given, offered.contact_keys) {
+        (Some(_), _, _) => email
             .clone()
             .map(|email| (ContactKeyKind::Email, ProofKind::Email, email)),
-        (None, Some(_)) if phone_form => phone
+        (None, Some(_), ContactKeys::EmailOrPhone) => phone
             .clone()
             .map(|phone| (ContactKeyKind::Phone, ProofKind::Phone, phone)),
+        (None, _, ContactKeys::EmailOnly) => {
+            issue("/email", "email.required", "Enter an email address.");
+            None
+        }
         _ => {
             issue(
                 "/email",
@@ -526,7 +584,7 @@ fn validate(
     };
     match contact_key {
         Some((contact_key_kind, proof, value)) if issues.is_empty() => {
-            let digest = keys.proof_key_digest(form.organization_id, proof, &value);
+            let digest = keys.proof_key_digest(offered.organization_id, proof, &value);
             Ok(Valid {
                 contact_key_kind,
                 contact_key_digest: digest.to_array(),
@@ -551,17 +609,17 @@ fn validate(
 /// The ticked purposes to grant at confirmation. The notice and every consent must name the
 /// current texts.
 fn consents(
-    form: &ApplicationForm,
+    offered: &Offered<'_>,
     application: &Application,
 ) -> Result<Vec<PendingConsent>, ApplyError> {
-    if application.notice_version != form.privacy_notice.version
-        || application.notice_sha256 != form.privacy_notice.sha256
+    if application.notice_version != offered.privacy_notice.version
+        || application.notice_sha256 != offered.privacy_notice.sha256
     {
         return Err(ApplyError::NoticeChanged);
     }
     let mut pending: Vec<PendingConsent> = Vec::new();
     for ticked in &application.consents {
-        let Some((_, notice)) = form
+        let Some((_, notice)) = offered
             .purposes
             .iter()
             .find(|(purpose, _)| *purpose == ticked.purpose)
@@ -584,7 +642,7 @@ fn consents(
         }
         pending.push(PendingConsent {
             purpose: ticked.purpose,
-            notice_pack_id: form.privacy_pack.to_owned(),
+            notice_pack_id: offered.privacy_pack.to_owned(),
             notice_version: notice.version,
             notice_sha256: notice.sha256.clone(),
             locale: application.locale,

@@ -178,6 +178,28 @@ impl PublicIntakeTx {
         Ok(())
     }
 
+    pub(super) async fn audit_talent_pool_limit_drop(
+        &mut self,
+        unit: BusinessUnitId,
+        now: Timestamp,
+    ) -> Result<(), DbError> {
+        repo::audit_logs::append(
+            &mut self.tx,
+            &NewAuditEntry {
+                business_unit_id: Some(unit),
+                actor: Actor::System,
+                subject: Subject::BusinessUnit(unit),
+                event: AuditEvent::TalentPoolSubmissionDropped {
+                    reason: IntakeDropReason::Limit.as_str(),
+                },
+                trace_id: None,
+                occurred_at: now,
+            },
+        )
+        .await?;
+        Ok(())
+    }
+
     pub(super) async fn referral(
         &mut self,
         unit: BusinessUnitId,
@@ -197,7 +219,7 @@ impl PublicIntakeTx {
             .bind(self.tx.organization_id().as_uuid())
             .bind(new.id.as_uuid())
             .bind(new.business_unit_id.as_uuid())
-            .bind(new.job_id.as_uuid())
+            .bind(new.job_id.map(JobId::as_uuid))
             .bind(&new.reference)
             .bind(new.contact_key_kind.as_str())
             .bind(&new.contact_key_digest[..])

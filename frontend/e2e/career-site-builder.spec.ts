@@ -1,9 +1,12 @@
+import type { components } from "../src/lib/api-types.gen";
 import { STORAGE_KEYS } from "../src/lib/preferences";
 import type { Me } from "../src/lib/session";
 import { expect, test } from "./support/app-test";
 import { findContrastFailures } from "./support/audits";
 import { OwnerApi } from "./support/team-api";
 import { randomUUID } from "node:crypto";
+
+const v2Sections = ["hiring_process", "problem_spaces", "work_model_highlight"] as const;
 
 test("a generated career site becomes public only when published, and can be rolled back", async ({
   app,
@@ -87,6 +90,63 @@ test("a generated career site becomes public only when published, and can be rol
     await page.getByTestId("career-publish").click();
     await page.getByTestId("career-confirm-publish").click();
     await expect(page.getByTestId("career-publish")).toBeDisabled();
+    await test.step("edits show in the preview before a save, and added, moved and removed sections persist", async () => {
+      await app.open("/settings/career-site");
+      await page.getByTestId("career-edit-document").click();
+      const preview = page.getByTestId("career-preview");
+      const shown = preview.getByTestId(/^career-block-/);
+      const order = () => shown.evaluateAll((all) => all.map((block) => block.getAttribute("data-testid")));
+      const hero = page.getByTestId("career-edit-hero");
+      await hero.locator("summary").click();
+      await hero.getByLabel(app.t("jobs.careerSite.fields.headline"), { exact: true }).fill("Edited, not saved");
+      await expect(preview.getByTestId("career-block-hero")).toContainText("Edited, not saved");
+      await expect(page.getByTestId("career-unsaved")).toBeVisible();
+      await expect(page.getByTestId("career-publish")).toBeDisabled();
+      // The preview takes the new color at once. A later step needs #123456 to be a change, so not that one.
+      await page.getByTestId("career-brand-color").fill("#234567");
+      await expect(preview.getByTestId("career-site-renderer")).toHaveAttribute("style", /--career-primary: ?#234567/);
+      // The hero and the roles board cannot be removed.
+      await expect(page.getByTestId("career-remove-hero")).toHaveCount(0);
+      await expect(page.getByTestId("career-remove-open_roles_board")).toHaveCount(0);
+      // The required texts of each v2 section are all filled, so that the server accepts the save.
+      for (const type of v2Sections) {
+        const present = page.getByTestId(`career-remove-${type}`);
+        if (await present.count()) await present.click();
+        await page.getByTestId(`career-add-${type}`).click();
+        const fields = page.getByTestId(`career-edit-${type}`).locator("input[required], textarea[required]");
+        const texts = (await fields.all()).map((input, index) => ({ input, text: `${type} ${index + 1}` }));
+        expect(texts.length).toBeGreaterThan(1);
+        for (const { input, text } of texts) await input.fill(text);
+        for (const { text } of texts) await expect(preview.getByTestId(`career-block-${type}`)).toContainText(text);
+      }
+      // Start without a call to action, whether or not the model wrote one.
+      const banner = page.getByTestId("career-remove-cta_banner");
+      if (await banner.count()) await banner.click();
+      await page.getByTestId("career-add-cta_banner").click();
+      const added = page.getByTestId("career-edit-cta_banner");
+      await added.getByLabel(app.t("jobs.careerSite.fields.headline"), { exact: true }).fill("Join the team");
+      await added.getByLabel(app.t("jobs.careerSite.fields.button"), { exact: true }).fill("See open roles");
+      await page.getByTestId("career-up-cta_banner").click();
+      const before = await order();
+      expect(before.at(-2)).toBe("career-block-cta_banner");
+      await page.screenshot({ path: testInfo.outputPath("edited-unsaved.png"), fullPage: true });
+      await page.getByTestId("career-save").click();
+      await expect(page.getByTestId("career-unsaved")).toHaveCount(0);
+      await page.reload();
+      await expect(preview.getByTestId("career-block-cta_banner")).toContainText("Join the team");
+      for (const type of v2Sections) {
+        await expect(preview.getByTestId(`career-block-${type}`)).toContainText(`${type} 1`);
+      }
+      expect(await order()).toEqual(before);
+      await page.getByTestId("career-edit-document").click();
+      await page.getByTestId("career-remove-cta_banner").click();
+      await expect(preview.getByTestId("career-block-cta_banner")).toHaveCount(0);
+      await page.getByTestId("career-save").click();
+      await expect(page.getByTestId("career-unsaved")).toHaveCount(0);
+      await page.reload();
+      await expect(preview.getByTestId("career-block-hero")).toContainText("Edited, not saved");
+      await expect(preview.getByTestId("career-block-cta_banner")).toHaveCount(0);
+    });
     await test.step("leaving asks first, and only while manual edits are unsaved", async () => {
       // The browser asks on a reload or a close exactly when the page cancels this event.
       const asksOnClose = () =>
@@ -187,6 +247,92 @@ test("a generated career site becomes public only when published, and can be rol
     });
   } finally {
     await visitor.close();
+    await owner.dispose();
+  }
+});
+
+test("an inspiration of the unit's vertical becomes the first revision, and another can replace it", async ({
+  app,
+  page,
+  account,
+}, testInfo) => {
+  const origin = app.monitor.appOrigin;
+  const owner = await OwnerApi.signIn(origin, account);
+  try {
+    await app.signIn();
+    const unitId = await owner.createUnit(`Clinic ${randomUUID().slice(0, 8)}`, { countryCode: "US" });
+    await app.open("/jobs");
+    const me = await page.request.get(new URL("v1/me", app.monitor.apiBase).toString());
+    const identity: Me = await me.json();
+    const patched = await page.request.patch(new URL(`v1/business-units/${unitId}`, app.monitor.apiBase).toString(), {
+      headers: { Origin: origin },
+      data: { industry_vertical: "healthcare" },
+    });
+    expect(patched.status()).toBe(200);
+    await page.evaluate(({ key, value }) => localStorage.setItem(key, value), {
+      key: `${STORAGE_KEYS.activeBusinessUnit}.${identity.user?.id}`,
+      value: unitId,
+    });
+    const presets = async (vertical: string): Promise<components["schemas"]["CareerSiteInspirationList"]> => {
+      const url = new URL(
+        `v1/career-site/inspirations?vertical=${vertical}&language=${app.locale}`,
+        app.monitor.apiBase,
+      );
+      return (await page.request.get(url.toString())).json();
+    };
+    const preview = page.getByTestId("career-preview");
+    const shows = async (preset: components["schemas"]["CareerSiteInspirationItem"]) => {
+      await expect
+        .poll(() =>
+          preview
+            .getByTestId(/^career-block-/)
+            .evaluateAll((all) => all.map((block) => block.getAttribute("data-testid"))),
+        )
+        .toEqual(preset.skeleton_blocks.map((block) => `career-block-${block.type}`));
+      await expect(preview.getByTestId("career-site-renderer")).toHaveAttribute(
+        "style",
+        new RegExp(`--career-primary: ?${preset.palette.primary}`, "i"),
+      );
+    };
+
+    await app.open("/settings/career-site");
+    const vertical = page.getByTestId("career-inspiration-vertical");
+    await expect(vertical).toHaveValue("healthcare");
+    const [first] = (await presets("healthcare")).items;
+    if (!first) throw new Error("The healthcare presets are missing.");
+    const card = page.getByTestId(`career-inspiration-${first.id}`);
+    await expect(card).toContainText(
+      app.t("jobs.careerSite.gallery.inspiredBy", { brands: first.reference_brands.join(", ") }),
+    );
+    await expect(card).toContainText(first.why_it_converts);
+    await page.screenshot({ path: testInfo.outputPath("gallery-first.png"), fullPage: true });
+    await page.getByTestId(`career-use-${first.id}`).click();
+    await shows(first);
+    await page.reload();
+    await shows(first);
+
+    await page.getByTestId("career-explore").click();
+    await vertical.selectOption("tech_startup");
+    const other = (await presets("tech_startup")).items[1];
+    if (!other) throw new Error("The technology presets are missing.");
+    await expect(page.getByTestId(`career-inspiration-${other.id}`)).toBeVisible();
+    for (const width of [1440, 1024, 768, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.screenshot({ path: testInfo.outputPath(`gallery-dialog-${width}.png`) });
+    }
+    await page.getByTestId("career-explore-close").click();
+    await expect(page.getByTestId("career-inspirations")).toHaveCount(0);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.getByTestId("career-explore").click();
+    await vertical.selectOption("tech_startup");
+    await page.screenshot({ path: testInfo.outputPath("gallery-dialog.png") });
+    await page.getByTestId(`career-use-${other.id}`).click();
+    await expect(page.getByTestId("career-inspirations")).toHaveCount(0);
+    await shows(other);
+    await expect(page.getByTestId(/^career-revision-[a-f0-9-]+$/)).toHaveCount(2);
+    await expect(page.getByTestId("career-public-link")).toHaveCount(0);
+  } finally {
     await owner.dispose();
   }
 });

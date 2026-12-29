@@ -1,6 +1,7 @@
 //! The confirmation email of a Fast Apply submission (career-site-and-fast-apply §7.6): one
-//! message for every case, holding the job, the unit, this submission's reference, the purposes
-//! ticked on it, and one link. It holds no other submitted value and nothing from a record.
+//! message for every case, holding the job (none for the talent pool), the unit, this
+//! submission's reference, the purposes ticked on it, and one link. It holds no other submitted value
+//! and nothing from a record.
 
 use jiff::Timestamp;
 
@@ -18,7 +19,8 @@ pub struct ConfirmationEmail<'a> {
     pub submission_id: ApplicationSubmissionId,
     pub to: &'a str,
     pub locale: NoticeLocale,
-    pub job_title: &'a str,
+    /// `None` for a talent pool submission, which has its own text.
+    pub job_title: Option<&'a str>,
     pub unit_name: &'a str,
     pub reference: &'a str,
     /// The purposes ticked on this submission.
@@ -104,12 +106,18 @@ fn html(body: &str, link: &str) -> String {
 
 /// Builds the message. The idempotency key is the submission's: one submission, one email.
 pub fn build(email: &ConfirmationEmail<'_>) -> Result<OutboundEmail, EmailError> {
-    let template = match email.locale {
-        NoticeLocale::EnUs => {
+    let template = match (email.job_title, email.locale) {
+        (Some(_), NoticeLocale::EnUs) => {
             include_str!("../country_packs/generic/emails/application_confirmation.en-US.txt")
         }
-        NoticeLocale::PtBr => {
+        (Some(_), NoticeLocale::PtBr) => {
             include_str!("../country_packs/generic/emails/application_confirmation.pt-BR.txt")
+        }
+        (None, NoticeLocale::EnUs) => {
+            include_str!("../country_packs/generic/emails/talent_pool_confirmation.en-US.txt")
+        }
+        (None, NoticeLocale::PtBr) => {
+            include_str!("../country_packs/generic/emails/talent_pool_confirmation.pt-BR.txt")
         }
     };
     let (subject, body) = template
@@ -122,7 +130,7 @@ pub fn build(email: &ConfirmationEmail<'_>) -> Result<OutboundEmail, EmailError>
     let purposes = purposes_sentence(email.locale, email.purposes);
     let expires = email.expires_at.strftime("%Y-%m-%d %H:%M").to_string();
     let values = [
-        ("{job_title}", email.job_title),
+        ("{job_title}", email.job_title.unwrap_or_default()),
         ("{unit_name}", email.unit_name),
         ("{reference}", email.reference),
         ("{purposes}", purposes.as_str()),
@@ -151,7 +159,7 @@ mod tests {
             submission_id: ApplicationSubmissionId::new(),
             to: "ana@example.com",
             locale,
-            job_title,
+            job_title: Some(job_title),
             unit_name: "Acme Brasil",
             reference: "0123ABCD",
             purposes,
@@ -208,6 +216,36 @@ mod tests {
                 .text_body()
                 .contains("Você não marcou nenhuma finalidade de consentimento.")
         );
+    }
+
+    #[test]
+    fn a_talent_pool_email_names_the_unit_and_no_job_in_both_locales() {
+        for locale in NoticeLocale::ALL {
+            let email = build(&ConfirmationEmail {
+                submission_id: ApplicationSubmissionId::new(),
+                to: "ana@example.com",
+                locale,
+                job_title: None,
+                unit_name: "Acme Brasil",
+                reference: "0123ABCD",
+                purposes: &[Purpose::TalentPool],
+                public_origin: "https://ats.example.com/",
+                organization_slug: "acme",
+                token: &LinkToken::from_bytes([0; 32]),
+                expires_at: "2026-12-02T10:00:00Z".parse().unwrap(),
+                message_id: "abc@ats.example.com",
+            })
+            .unwrap();
+            for text in [
+                email.text_body(),
+                email.subject(),
+                email.html_body().unwrap(),
+            ] {
+                assert!(!text.contains('{'), "{locale}: {text}");
+                assert!(text.contains("Acme Brasil"), "{locale}: {text}");
+            }
+            assert!(email.text_body().contains("#token="), "{locale}");
+        }
     }
 
     #[test]
