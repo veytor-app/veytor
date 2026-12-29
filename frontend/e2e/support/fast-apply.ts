@@ -101,6 +101,8 @@ export type FastApplyFixtureOptions = {
   jobClosed?: boolean;
   /** Confirming a submission answers that it is gone, as after 48 hours. */
   expired?: boolean;
+  /** The waiting submission is a talent pool request: it has no job. */
+  talentPoolEntry?: boolean;
   /** The `consent` outcome the phone code answers with. */
   codeConsent?: Schema["ApplicationConsentOutcome"];
   /** The first submission answers with this problem; later ones are accepted. */
@@ -121,6 +123,7 @@ export function fastApplyFixture({
   jobClosed = false,
   expired = false,
   codeConsent = "none_ticked",
+  talentPoolEntry = false,
 }: FastApplyFixtureOptions = {}) {
   let refusal = submitProblem;
   let confirmed: Schema["ApplicationConfirmation"] | undefined;
@@ -141,7 +144,7 @@ export function fastApplyFixture({
           {
             id: ids.submission,
             reference: "0123ABCD",
-            job: { id: ids.job, title },
+            job: talentPoolEntry ? null : { id: ids.job, title },
             created_at: at,
             document: { file_name: "resume.pdf", content_kind: "pdf" },
             knockout_answers: [{ question: "Can you work in this country?", answer: "yes" }],

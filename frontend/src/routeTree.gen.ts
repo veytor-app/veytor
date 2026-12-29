@@ -60,6 +60,7 @@ import { Route as AppCandidatesImportImportIdRouteImport } from './routes/_app/c
 import { Route as AppCandidatesImportNewRouteImport } from './routes/_app/candidates/import/new'
 import { Route as AppJobsJobIdMatchesRouteImport } from './routes/_app/jobs/$jobId_.matches'
 import { Route as AppJobsJobIdPipelineRouteImport } from './routes/_app/jobs/$jobId_.pipeline'
+import { Route as CareersOrganizationSlugCareerSiteSlugTalentPoolRouteImport } from './routes/careers/$organizationSlug/$careerSiteSlug_.talent-pool'
 import { Route as CareersOrganizationSlugJobsJobIdRouteImport } from './routes/careers/$organizationSlug/jobs/$jobId'
 import { Route as PrivacyOrganizationSlugReceiptsConsentIdRouteImport } from './routes/privacy/$organizationSlug/receipts/$consentId'
 import { Route as PrivacyOrganizationSlugRequestsRequestIdRouteImport } from './routes/privacy/$organizationSlug/requests/$requestId'
@@ -335,6 +336,12 @@ const AppJobsJobIdPipelineRoute = AppJobsJobIdPipelineRouteImport.update({
   path: '/jobs/$jobId/pipeline',
   getParentRoute: () => AppRoute,
 } as any)
+const CareersOrganizationSlugCareerSiteSlugTalentPoolRoute =
+  CareersOrganizationSlugCareerSiteSlugTalentPoolRouteImport.update({
+    id: '/$careerSiteSlug_/talent-pool',
+    path: '/$careerSiteSlug/talent-pool',
+    getParentRoute: () => CareersOrganizationSlugRoute,
+  } as any)
 const CareersOrganizationSlugJobsJobIdRoute =
   CareersOrganizationSlugJobsJobIdRouteImport.update({
     id: '/jobs/$jobId',
@@ -422,6 +429,7 @@ export interface FileRoutesByFullPath {
   '/candidates/import/new': typeof AppCandidatesImportNewRoute
   '/jobs/$jobId/matches': typeof AppJobsJobIdMatchesRoute
   '/jobs/$jobId/pipeline': typeof AppJobsJobIdPipelineRoute
+  '/careers/$organizationSlug/$careerSiteSlug/talent-pool': typeof CareersOrganizationSlugCareerSiteSlugTalentPoolRoute
   '/careers/$organizationSlug/jobs/$jobId': typeof CareersOrganizationSlugJobsJobIdRoute
   '/privacy/$organizationSlug/receipts/$consentId': typeof PrivacyOrganizationSlugReceiptsConsentIdRoute
   '/privacy/$organizationSlug/requests/$requestId': typeof PrivacyOrganizationSlugRequestsRequestIdRoute
@@ -476,6 +484,7 @@ export interface FileRoutesByTo {
   '/candidates/import/new': typeof AppCandidatesImportNewRoute
   '/jobs/$jobId/matches': typeof AppJobsJobIdMatchesRoute
   '/jobs/$jobId/pipeline': typeof AppJobsJobIdPipelineRoute
+  '/careers/$organizationSlug/$careerSiteSlug/talent-pool': typeof CareersOrganizationSlugCareerSiteSlugTalentPoolRoute
   '/careers/$organizationSlug/jobs/$jobId': typeof CareersOrganizationSlugJobsJobIdRoute
   '/privacy/$organizationSlug/receipts/$consentId': typeof PrivacyOrganizationSlugReceiptsConsentIdRoute
   '/privacy/$organizationSlug/requests/$requestId': typeof PrivacyOrganizationSlugRequestsRequestIdRoute
@@ -536,6 +545,7 @@ export interface FileRoutesById {
   '/_app/candidates/import/new': typeof AppCandidatesImportNewRoute
   '/_app/jobs/$jobId_/matches': typeof AppJobsJobIdMatchesRoute
   '/_app/jobs/$jobId_/pipeline': typeof AppJobsJobIdPipelineRoute
+  '/careers/$organizationSlug/$careerSiteSlug_/talent-pool': typeof CareersOrganizationSlugCareerSiteSlugTalentPoolRoute
   '/careers/$organizationSlug/jobs/$jobId': typeof CareersOrganizationSlugJobsJobIdRoute
   '/privacy/$organizationSlug/receipts/$consentId': typeof PrivacyOrganizationSlugReceiptsConsentIdRoute
   '/privacy/$organizationSlug/requests/$requestId': typeof PrivacyOrganizationSlugRequestsRequestIdRoute
@@ -596,6 +606,7 @@ export interface FileRouteTypes {
     | '/candidates/import/new'
     | '/jobs/$jobId/matches'
     | '/jobs/$jobId/pipeline'
+    | '/careers/$organizationSlug/$careerSiteSlug/talent-pool'
     | '/careers/$organizationSlug/jobs/$jobId'
     | '/privacy/$organizationSlug/receipts/$consentId'
     | '/privacy/$organizationSlug/requests/$requestId'
@@ -650,6 +661,7 @@ export interface FileRouteTypes {
     | '/candidates/import/new'
     | '/jobs/$jobId/matches'
     | '/jobs/$jobId/pipeline'
+    | '/careers/$organizationSlug/$careerSiteSlug/talent-pool'
     | '/careers/$organizationSlug/jobs/$jobId'
     | '/privacy/$organizationSlug/receipts/$consentId'
     | '/privacy/$organizationSlug/requests/$requestId'
@@ -709,6 +721,7 @@ export interface FileRouteTypes {
     | '/_app/candidates/import/new'
     | '/_app/jobs/$jobId_/matches'
     | '/_app/jobs/$jobId_/pipeline'
+    | '/careers/$organizationSlug/$careerSiteSlug_/talent-pool'
     | '/careers/$organizationSlug/jobs/$jobId'
     | '/privacy/$organizationSlug/receipts/$consentId'
     | '/privacy/$organizationSlug/requests/$requestId'
@@ -1087,6 +1100,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppJobsJobIdPipelineRouteImport
       parentRoute: typeof AppRoute
     }
+    '/careers/$organizationSlug/$careerSiteSlug_/talent-pool': {
+      id: '/careers/$organizationSlug/$careerSiteSlug_/talent-pool'
+      path: '/$careerSiteSlug/talent-pool'
+      fullPath: '/careers/$organizationSlug/$careerSiteSlug/talent-pool'
+      preLoaderRoute: typeof CareersOrganizationSlugCareerSiteSlugTalentPoolRouteImport
+      parentRoute: typeof CareersOrganizationSlugRoute
+    }
     '/careers/$organizationSlug/jobs/$jobId': {
       id: '/careers/$organizationSlug/jobs/$jobId'
       path: '/jobs/$jobId'
@@ -1236,6 +1256,7 @@ const AuthRouteWithChildren = AuthRoute._addFileChildren(AuthRouteChildren)
 interface CareersOrganizationSlugRouteChildren {
   CareersOrganizationSlugCareerSiteSlugRoute: typeof CareersOrganizationSlugCareerSiteSlugRoute
   CareersOrganizationSlugIndexRoute: typeof CareersOrganizationSlugIndexRoute
+  CareersOrganizationSlugCareerSiteSlugTalentPoolRoute: typeof CareersOrganizationSlugCareerSiteSlugTalentPoolRoute
   CareersOrganizationSlugJobsJobIdRoute: typeof CareersOrganizationSlugJobsJobIdRoute
   CareersOrganizationSlugJobsJobIdApplyRoute: typeof CareersOrganizationSlugJobsJobIdApplyRoute
 }
@@ -1245,6 +1266,8 @@ const CareersOrganizationSlugRouteChildren: CareersOrganizationSlugRouteChildren
     CareersOrganizationSlugCareerSiteSlugRoute:
       CareersOrganizationSlugCareerSiteSlugRoute,
     CareersOrganizationSlugIndexRoute: CareersOrganizationSlugIndexRoute,
+    CareersOrganizationSlugCareerSiteSlugTalentPoolRoute:
+      CareersOrganizationSlugCareerSiteSlugTalentPoolRoute,
     CareersOrganizationSlugJobsJobIdRoute:
       CareersOrganizationSlugJobsJobIdRoute,
     CareersOrganizationSlugJobsJobIdApplyRoute:

@@ -1042,7 +1042,8 @@
         "csrf": "A página não conseguiu enviar a candidatura. Recarregue e tente de novo.",
         "unavailable": "Sua candidatura não foi enviada. Tente novamente em alguns minutos.",
         "offline": "Você está offline, por isso sua candidatura não foi enviada. Envie novamente quando estiver online.",
-        "unknownOutcome": "Não sabemos se sua candidatura foi enviada. Verifique se a mensagem de confirmação chegou antes de enviar novamente."
+        "unknownOutcome": "Não sabemos se sua candidatura foi enviada. Verifique se a mensagem de confirmação chegou antes de enviar novamente.",
+        "consentRequired": "Marque este consentimento para entrar no banco de talentos."
       },
       "receipt": {
         "emailTitle": "Verifique seu e-mail",
@@ -1079,10 +1080,10 @@
         "portal_only": "Sua candidatura está confirmada. Não é possível consentir apenas com este telefone. Para consentir, peça a {{organization}} que verifique sua identidade, ou entre no portal de privacidade com um link enviado a um e-mail que a organização tenha de você."
       },
       "toConfirm": {
-        "title": "Candidaturas a confirmar",
-        "description": "Uma candidatura só chega ao empregador depois que você a confirma. Confirme apenas as que você fez: confira a referência.",
-        "loading": "Carregando suas candidaturas",
-        "loadFailed": "Não foi possível carregar suas candidaturas.",
+        "title": "Candidaturas e pedidos a confirmar",
+        "description": "Uma candidatura ou um pedido de entrada no banco de talentos só chega ao empregador depois que você confirma. Confirme apenas o que você enviou: confira a referência.",
+        "loading": "Carregando suas candidaturas e pedidos",
+        "loadFailed": "Não foi possível carregar suas candidaturas e pedidos.",
         "retry": "Tentar novamente",
         "empty": "Não há mais nada para confirmar.",
         "linked": "Do link que você abriu",
@@ -1097,7 +1098,7 @@
         "confirming": "Confirmando…",
         "failed": "Não deu certo. Tente novamente em alguns minutos.",
         "invalidTitle": "Este link não pode ser usado",
-        "invalid": "Um link de confirmação funciona uma vez e por tempo limitado. Se você já confirmou sua candidatura, não precisa fazer nada. Se não, abra o link de outro e-mail de confirmação ou candidate-se novamente. O portal de privacidade só ajuda se esta organização já tiver uma candidatura confirmada sua.",
+        "invalid": "Um link de confirmação funciona uma vez e por tempo limitado. Se você já fez a confirmação, não precisa fazer nada. Se não, abra o link de outro e-mail de confirmação ou envie sua candidatura ou pedido novamente. O portal de privacidade só ajuda se esta organização já tiver uma candidatura ou um pedido seu já confirmado.",
         "toPortal": "Ir para o portal de privacidade",
         "signOut": "Sair",
         "signOutFailed": "Não foi possível sair. Tente novamente.",
@@ -1105,6 +1106,7 @@
         "openFailed": "Não foi possível abrir o link. Tente novamente.",
         "theOrganization": "a organização",
         "unconfirmed": "Não foi possível confirmar sua candidatura. Ela pode já ter sido enviada. Tente novamente em alguns minutos.",
+        "unconfirmedTalentPool": "Não foi possível confirmar seu pedido. Ele pode já ter sido enviado. Tente novamente em alguns minutos.",
         "talentPool": "Banco de talentos",
         "confirmTalentPool": "Confirmar pedido"
       },
@@ -1322,6 +1324,33 @@
       "title": "Período de divulgação",
       "save": "Salvar data",
       "conflict": "Esta vaga não está mais aberta e a data não pode ser alterada."
+    },
+    "poolForm": {
+      "back": "Voltar ao site de carreiras",
+      "title": "Entre para o nosso banco de talentos",
+      "intro": "Deixe seus dados e seu currículo, e esta organização poderá considerar você para vagas futuras.",
+      "purposes": {
+        "talent_pool": "Quero ficar no banco de talentos para vagas futuras",
+        "ai_scoring": "Avaliação do meu perfil com apoio de IA"
+      },
+      "consentHint": "O consentimento para o banco de talentos é obrigatório. A avaliação com apoio de IA é opcional.",
+      "loading": "Carregando o formulário do banco de talentos",
+      "loadFailed": "Não foi possível carregar o formulário do banco de talentos.",
+      "submit": "Entrar no banco de talentos",
+      "receipt": {
+        "emailTitle": "Verifique seu e-mail",
+        "email": "Um link de confirmação está a caminho. Você só entra no banco de talentos depois de confirmar.",
+        "emailFallback": "Se nenhum e-mail chegar em uma hora, envie o formulário novamente depois de 24 horas ou fale com a organização."
+      },
+      "errors": {
+        "rateLimited": "Muitos envios a partir desta conexão. Tente novamente mais tarde.",
+        "closed": "Este banco de talentos não aceita mais envios.",
+        "formChanged": "O formulário mudou. Escolha seus consentimentos novamente e envie.",
+        "csrf": "A página não conseguiu enviar seus dados. Recarregue-a e tente novamente.",
+        "unavailable": "Seus dados não foram enviados. Tente novamente em alguns minutos.",
+        "offline": "Você está sem conexão, por isso seus dados não foram enviados. Envie-os novamente quando a conexão voltar.",
+        "unknownOutcome": "Não sabemos se seus dados foram enviados. Procure a mensagem de confirmação antes de enviar novamente."
+      }
     }
   },
   "candidates": {
