@@ -416,12 +416,14 @@ mod tests {
     fn a_bounded_read_rejects_a_larger_file() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("note");
-        fs::write(&path, b"OggS012345").unwrap();
+        let bytes = crate::ai::ogg::opus_fixture(1, &[]);
+        fs::write(&path, &bytes).unwrap();
+        let limit = bytes.len() as u64;
         assert_eq!(
-            read_bounded(&path, key(), 9),
-            Err(StorageError::TooLarge { limit: 9 })
+            read_bounded(&path, key(), limit - 1),
+            Err(StorageError::TooLarge { limit: limit - 1 })
         );
-        assert_eq!(read_bounded(&path, key(), 10).unwrap().bytes, b"OggS012345");
+        assert_eq!(read_bounded(&path, key(), limit).unwrap().bytes, bytes);
     }
 
     #[test]
