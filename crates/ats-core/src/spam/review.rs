@@ -98,7 +98,9 @@ pub async fn review(
     // row's application key again and locks that application. Taken after the cluster, that
     // lock would invert the order. Read without locks: the revision check below refuses any
     // change of the members.
-    let members = repo::member_ids(tx, unit, input.cluster).await?;
+    let snapshot = repo::members_at_revision(tx, unit, input.cluster).await?;
+    let read_revision = snapshot.first().map(|&(_, revision)| revision);
+    let members: Vec<_> = snapshot.into_iter().map(|(id, _)| id).collect();
     let locked = if members.is_empty() {
         None
     } else {
@@ -115,7 +117,7 @@ pub async fn review(
     if cluster.status != ClusterStatus::Open.as_str() {
         return Err(ReviewError::Reviewed);
     }
-    if cluster.revision != input.revision {
+    if cluster.revision != input.revision || read_revision != Some(cluster.revision) {
         return Err(ReviewError::Changed {
             revision: cluster.revision,
         });
@@ -125,6 +127,18 @@ pub async fn review(
         return Err(ReviewError::NotAMember);
     }
 
+    // A colleague's rejection since the page loaded is stale too. Check every selection
+    // before excluding members already rejected at the stage and revision the reviewer saw.
+    if let Some(locked) = &locked {
+        let stale = locked.stale_selections(|id| {
+            selected
+                .get(&id)
+                .map(|item| (item.from_stage, item.expected_revision))
+        });
+        if !stale.is_empty() {
+            return Err(ApplicationError::Stale(stale).into());
+        }
+    }
     // A member already rejected is recorded so, without a move.
     let standing: BTreeSet<_> = repo::standing_rejected(tx, unit, &ids)
         .await?

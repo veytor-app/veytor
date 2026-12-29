@@ -34,6 +34,37 @@ pub struct LockedApplications {
     rows: Vec<MoveRow>,
 }
 
+/// Report the current stage and revision for each selection that no longer matches.
+/// A move also refuses an item already at its destination.
+fn stale_items<'a>(
+    rows: impl Iterator<Item = &'a MoveRow>,
+    expected: impl Fn(Uuid) -> Option<(PipelineStageId, i64, Option<PipelineStageId>)>,
+) -> Vec<StaleMove> {
+    rows.filter_map(|row| {
+        let (stage, revision, target) = expected(row.id)?;
+        let stale = (stage.as_uuid(), revision) != (row.current_stage_id, row.revision)
+            || target.is_some_and(|to| to.as_uuid() == row.current_stage_id);
+        stale.then_some(StaleMove {
+            application: ApplicationId::from_uuid(row.id),
+            current_stage: PipelineStageId::from_uuid(row.current_stage_id),
+            revision: row.revision,
+        })
+    })
+    .collect()
+}
+
+impl LockedApplications {
+    /// Compare the selection with the application locks, even for items that need no move.
+    pub(crate) fn stale_selections(
+        &self,
+        expected: impl Fn(Uuid) -> Option<(PipelineStageId, i64)>,
+    ) -> Vec<StaleMove> {
+        stale_items(self.rows.iter(), |id| {
+            expected(id).map(|(stage, revision)| (stage, revision, None))
+        })
+    }
+}
+
 pub struct BulkItem {
     pub application: ApplicationId,
     pub from_stage: PipelineStageId,
@@ -227,20 +258,10 @@ pub(super) async fn apply(
             .collect(),
         ..RefusedItems::default()
     };
-    refused.stale = rows
-        .iter()
-        .filter(|row| {
-            let item = expected[&row.id];
-            (item.from_stage.as_uuid(), item.expected_revision)
-                != (row.current_stage_id, row.revision)
-                || row.current_stage_id == item.to_stage.as_uuid()
-        })
-        .map(|row| StaleMove {
-            application: ApplicationId::from_uuid(row.id),
-            current_stage: PipelineStageId::from_uuid(row.current_stage_id),
-            revision: row.revision,
-        })
-        .collect();
+    refused.stale = stale_items(rows.iter().copied(), |id| {
+        let item = expected[&id];
+        Some((item.from_stage, item.expected_revision, Some(item.to_stage)))
+    });
     // Read under the application locks and before the stage lock (offers spec §7.15).
     let targets: BTreeSet<_> = movement
         .items
