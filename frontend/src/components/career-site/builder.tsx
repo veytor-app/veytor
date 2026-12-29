@@ -21,11 +21,14 @@ import { useMe } from "@/lib/access";
 import { isApiError } from "@/lib/api-client";
 import type { components } from "@/lib/api-types.gen";
 import { businessUnitQueryOptions } from "@/lib/business-units";
+import { withPlaceholders } from "@/lib/career-blocks";
+import { resolvePalette } from "@/lib/career-palette";
 import {
   type CareerDocument,
   type CareerLanguage,
   type CareerRevision,
   type CareerSettings,
+  type CareerVertical,
   careerHistory,
   careerKey,
   careerRevision,
@@ -42,12 +45,14 @@ import { bindToIdentity, getIdentityEpoch } from "@/lib/session";
 
 import { DocumentEditor } from "./editor";
 import { GenerateError } from "./generate-error";
+import { InspirationGallery } from "./inspiration-gallery";
 import { RolesBoard, SiteRenderer } from "./site-renderer";
+import { useTemplateTexts } from "./use-template-texts";
 
 type Target = { id: string; expected: string | null };
 type ActionInput =
   | { kind: "generate"; prompt: string; language: CareerLanguage; parent: string | null }
-  | { kind: "save"; document: CareerDocument; language: CareerLanguage; parent: string }
+  | { kind: "save"; document: CareerDocument; language: CareerLanguage; parent: string | null }
   | { kind: "publish"; target: Target; slug?: string };
 
 type Action = ActionInput & { epoch: number };
@@ -87,6 +92,7 @@ export function CareerSiteBuilder({ unitId, onUnsavedChange, unitSwitch }: Build
       unitId={unitId}
       onUnsavedChange={onUnsavedChange}
       unitSwitch={unitSwitch}
+      vertical={unit.data.industry_vertical ?? null}
       name={unit.data.branding_config.display_name ?? me?.organization.name ?? unit.data.name}
       organizationSlug={me?.organization.slug ?? ""}
       settings={settings.data}
@@ -97,12 +103,14 @@ export function CareerSiteBuilder({ unitId, onUnsavedChange, unitSwitch }: Build
 function Builder({
   unitId,
   name,
+  vertical,
   organizationSlug,
   settings,
   onUnsavedChange,
   unitSwitch,
 }: BuilderProps & {
   name: string;
+  vertical: CareerVertical | null;
   organizationSlug: string;
   settings: CareerSettings;
 }) {
@@ -115,9 +123,10 @@ function Builder({
   const [slug, setSlug] = useState(settings.career_site_slug ?? "");
   const [conflict, setConflict] = useState<"published" | "slugFixed" | "needsSlug" | null>(null);
   const [notice, setNotice] = useState(false);
-  // The revision that unsaved edits started from. It outlives a newer revision made elsewhere.
-  const [editedRevision, setEditedRevision] = useState<CareerRevision | null>(null);
-  const unsaved = editedRevision !== null;
+  const [exploring, setExploring] = useState(false);
+  // The unsaved edits and the revision they started from, which outlives a newer revision made elsewhere.
+  const [draft, setDraft] = useState<{ revision: CareerRevision; document: CareerDocument } | null>(null);
+  const unsaved = draft !== null;
   // Leaving would drop them.
   const { blocker: leaving, openedBy } = useLeaveGuard(unsaved);
   useReportUnsaved(unsaved, unitId, openedBy, onUnsavedChange);
@@ -132,6 +141,7 @@ function Builder({
   });
   const language = chosenLanguage ?? revision.data?.language ?? (i18n.language === "pt-BR" ? "pt-BR" : "en-US");
   const history = useQuery(careerHistory(unitId));
+  const templateTexts = useTemplateTexts(unitId, target?.id);
   // One per kind: the unknown outcome of one kind of write says nothing about another that was never sent.
   const [writes] = useState(() => ({
     generate: onlineWrites(isCareerWriteOutcomeUnknown),
@@ -162,9 +172,10 @@ function Builder({
       if (action.epoch !== getIdentityEpoch()) return;
       if (action.kind === "generate") setPrompt("");
       setTarget(null);
+      setExploring(false);
       setNotice(true);
       await client.invalidateQueries({ queryKey: careerKey(unitId) });
-      if (action.kind === "save") setEditedRevision(null);
+      if (action.kind === "save") setDraft(null);
     },
     onError: async (error, action) => {
       if (action.epoch !== getIdentityEpoch()) return;
@@ -197,8 +208,24 @@ function Builder({
     setSlug(settings.career_site_slug ?? "");
   }
   const published = history.data?.find((item) => item.id === settings.published_revision_id);
-  const editing = editedRevision ?? revision.data;
-  const outdated = unsaved && editedRevision.id !== settings.latest_revision_id && !busy;
+  const editing = draft?.revision ?? revision.data;
+  const outdated = unsaved && draft.revision.id !== settings.latest_revision_id && !busy;
+  function edit(from: CareerRevision, next: CareerDocument) {
+    const same = JSON.stringify(next) === JSON.stringify(from.document);
+    setDraft(same ? null : { revision: from, document: next });
+  }
+  const gallery = (
+    <InspirationGallery
+      unitVertical={vertical}
+      language={language}
+      surfaces={settings.surfaces}
+      name={name}
+      logoUrl={editing?.document.theme.logo_url ?? null}
+      busy={busy || (!!settings.latest_revision_id && !revision.data)}
+      unsaved={unsaved}
+      onUse={(document) => submit({ kind: "save", document, language, parent: settings.latest_revision_id })}
+    />
+  );
   const address = settings.public_url ?? `${window.location.origin}/careers/${organizationSlug}/${slug}`;
   return (
     <div className="grid gap-5" data-testid="career-site-builder">
@@ -210,6 +237,11 @@ function Builder({
         <a href="#career-preview" className="text-sm underline underline-offset-4 xl:hidden">
           {t("jobs.careerSite.preview")}
         </a>
+        {settings.latest_revision_id && (
+          <Button variant="outline" onClick={() => setExploring(true)} data-testid="career-explore">
+            {t("jobs.careerSite.gallery.explore")}
+          </Button>
+        )}
         <Button
           disabled={busy || unsaved || !revision.data || revision.data.id === settings.published_revision_id}
           onClick={() => revision.data && confirm(revision.data.id)}
@@ -253,6 +285,14 @@ function Builder({
         <p role="status" className="text-foreground text-sm">
           {t("jobs.careerSite.saved")}
         </p>
+      )}
+      {!settings.latest_revision_id && (
+        <section className="grid min-w-0 gap-3" aria-labelledby="career-gallery-title">
+          <h2 id="career-gallery-title" className="font-display text-lg font-semibold">
+            {t("jobs.careerSite.gallery.title")}
+          </h2>
+          {gallery}
+        </section>
       )}
       <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(260px,1fr)_minmax(0,2fr)]">
         <div className="bg-card grid content-start gap-4 shadow-card rounded-xl border p-5">
@@ -314,8 +354,10 @@ function Builder({
             <ManualEditor
               key={editing.id}
               revision={editing}
+              document={draft?.document ?? editing.document}
+              dirty={unsaved}
               busy={busy}
-              onDirty={(dirty) => setEditedRevision(dirty ? editing : null)}
+              onChange={(next) => edit(editing, next)}
               save={(document) => submit({ kind: "save", document, parent: editing.id, language: editing.language })}
             />
           )}
@@ -323,6 +365,15 @@ function Builder({
         <div id="career-preview" className="bg-card min-w-0 shadow-card rounded-xl border">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b p-3">
             <h2 className="font-display font-semibold">{t("jobs.careerSite.preview")}</h2>
+            {unsaved && (
+              <p
+                role="status"
+                className="bg-warning-subtle me-auto rounded-md border px-2 py-1 text-sm"
+                data-testid="career-unsaved"
+              >
+                {t("jobs.careerSite.unsaved")}
+              </p>
+            )}
             <div className="flex gap-1">
               <Button
                 size="sm"
@@ -347,7 +398,7 @@ function Builder({
             </div>
           </div>
           <div className="overflow-auto p-3" data-testid="career-preview">
-            {revision.data ? (
+            {editing ? (
               <div
                 className={
                   mobile
@@ -356,23 +407,13 @@ function Builder({
                 }
                 data-testid="career-preview-frame"
               >
-                <SiteRenderer
-                  blocks={revision.data.document.blocks}
-                  theme={{
-                    ...revision.data.document.theme,
-                    palette: revision.data.palette,
-                    surfaces: settings.surfaces,
-                  }}
-                  language={revision.data.language}
+                <Preview
+                  revision={editing}
+                  document={draft?.document ?? editing.document}
+                  surfaces={settings.surfaces}
                   name={name}
-                  roles={(filters) => (
-                    <PreviewRoles
-                      unitId={unitId}
-                      organizationSlug={organizationSlug}
-                      filters={filters}
-                      language={revision.data.language}
-                    />
-                  )}
+                  unitId={unitId}
+                  organizationSlug={organizationSlug}
                 />
               </div>
             ) : settings.latest_revision_id ? (
@@ -436,6 +477,29 @@ function Builder({
           </ul>
         )}
       </section>
+      <Dialog open={exploring} onOpenChange={(open) => !busy && setExploring(open)}>
+        {exploring && (
+          <DialogContent className="top-1/2 max-h-[90dvh] -translate-y-1/2 overflow-auto p-5 sm:max-w-5xl">
+            <DialogTitle>{t("jobs.careerSite.gallery.title")}</DialogTitle>
+            <DialogDescription>{t("jobs.careerSite.gallery.description")}</DialogDescription>
+            {mutation.isError && (
+              <p role="alert" className="text-destructive text-sm">
+                {writeError}
+              </p>
+            )}
+            {gallery}
+            <Button
+              variant="outline"
+              className="justify-self-end"
+              disabled={busy}
+              onClick={() => setExploring(false)}
+              data-testid="career-explore-close"
+            >
+              {t("jobs.careerSite.cancel")}
+            </Button>
+          </DialogContent>
+        )}
+      </Dialog>
       <LeaveDialog
         open={leaving.status === "blocked" || !!unitSwitch}
         onStay={stay}
@@ -459,6 +523,28 @@ function Builder({
             {mutation.isError && (
               <p role="alert" className="text-destructive text-sm" data-testid="career-publish-error">
                 {writeError}
+              </p>
+            )}
+            {templateTexts.status === "checked" && templateTexts.sections.length > 0 && (
+              <p
+                role="status"
+                className="bg-warning-subtle my-3 rounded-md border p-3 text-sm"
+                data-testid="career-template-texts"
+              >
+                {t("jobs.careerSite.templateTexts.unchanged", {
+                  sections: new Intl.ListFormat(i18n.language).format(
+                    templateTexts.sections.map((type) => t(`jobs.careerSite.blockTypes.${type}`)),
+                  ),
+                })}
+              </p>
+            )}
+            {templateTexts.status === "failed" && (
+              <p
+                role="status"
+                className="bg-warning-subtle my-3 rounded-md border p-3 text-sm"
+                data-testid="career-template-texts-unchecked"
+              >
+                {t("jobs.careerSite.templateTexts.unchecked")}
               </p>
             )}
             <form
@@ -491,7 +577,11 @@ function Builder({
                 <Button variant="outline" type="button" disabled={busy} onClick={() => setTarget(null)}>
                   {t("jobs.careerSite.cancel")}
                 </Button>
-                <Button disabled={busy || slug === "jobs"} type="submit" data-testid="career-confirm-publish">
+                <Button
+                  disabled={busy || slug === "jobs" || templateTexts.status === "checking"}
+                  type="submit"
+                  data-testid="career-confirm-publish"
+                >
                   {t("jobs.careerSite.publish")}
                 </Button>
               </div>
@@ -508,24 +598,64 @@ function failureKey(error: unknown) {
   return isCareerWriteOutcomeUnknown(error) ? "jobs.careerSite.unconfirmed" : "jobs.careerSite.writeFailed";
 }
 
-function ManualEditor({
+/** The site as the edits would show it, before anything is saved. */
+function Preview({
   revision,
-  busy,
-  save,
-  onDirty,
+  document,
+  surfaces,
+  name,
+  unitId,
+  organizationSlug,
 }: {
   revision: CareerRevision;
+  document: CareerDocument;
+  surfaces: CareerSettings["surfaces"];
+  name: string;
+  unitId: string;
+  organizationSlug: string;
+}) {
+  const { t } = useTranslation(undefined, { lng: revision.language });
+  const { theme } = document;
+  const stored = revision.document.theme;
+  const recolored = theme.brand_primary_color !== stored.brand_primary_color || theme.theme_mode !== stored.theme_mode;
+  // A half typed color keeps the stored one.
+  const palette =
+    (recolored && resolvePalette(theme.brand_primary_color, theme.theme_mode, surfaces[theme.theme_mode].surface)) ||
+    revision.palette;
+  return (
+    <SiteRenderer
+      blocks={withPlaceholders(document.blocks, (field) => t(`jobs.careerSite.fields.${field}`))}
+      theme={{ ...theme, palette, surfaces }}
+      language={revision.language}
+      name={name}
+      roles={(filters) => (
+        <PreviewRoles
+          unitId={unitId}
+          organizationSlug={organizationSlug}
+          filters={filters}
+          language={revision.language}
+        />
+      )}
+    />
+  );
+}
+
+function ManualEditor({
+  revision,
+  document,
+  dirty,
+  busy,
+  save,
+  onChange,
+}: {
+  revision: CareerRevision;
+  document: CareerDocument;
+  dirty: boolean;
   busy: boolean;
   save: (document: CareerDocument) => void;
-  onDirty: (dirty: boolean) => void;
+  onChange: (document: CareerDocument) => void;
 }) {
   const { t } = useTranslation();
-  const [document, setDocument] = useState(revision.document);
-  const dirty = JSON.stringify(document) !== JSON.stringify(revision.document);
-  function change(next: CareerDocument) {
-    setDocument(next);
-    onDirty(JSON.stringify(next) !== JSON.stringify(revision.document));
-  }
   return (
     <div className="border-t pt-3">
       <h2 className="font-display font-semibold">{t("jobs.careerSite.manual")}</h2>
@@ -551,7 +681,7 @@ function ManualEditor({
             save(document);
           }}
         >
-          <DocumentEditor document={document} onChange={change} disabled={busy} />
+          <DocumentEditor document={document} onChange={onChange} disabled={busy} />
           <Button type="submit" disabled={busy || !dirty} data-testid="career-save">
             {t("jobs.careerSite.saveRevision")}
           </Button>
@@ -560,7 +690,7 @@ function ManualEditor({
               variant="outline"
               type="button"
               disabled={busy}
-              onClick={() => change(revision.document)}
+              onClick={() => onChange(revision.document)}
               data-testid="career-discard"
             >
               {t("jobs.careerSite.discard")}

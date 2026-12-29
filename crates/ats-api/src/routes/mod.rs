@@ -59,6 +59,7 @@ pub mod screening_sessions;
 pub mod screening_webhooks;
 pub mod sso;
 pub mod ssr_careers;
+mod ssr_discovery;
 pub mod staff_intake;
 pub mod submission_erasure;
 pub mod talent_pool;

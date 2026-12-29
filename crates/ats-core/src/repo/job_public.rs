@@ -45,6 +45,21 @@ macro_rules! summary_columns {
        (extract(epoch FROM j.opened_at) * 1000000)::bigint AS opened_at"
     };
 }
+pub(super) use summary_columns;
+
+/// The criteria of the job, in order, with the public members only.
+macro_rules! requirements_column {
+    () => {
+        "ARRAY(SELECT jsonb_build_object(
+           'name', criterion -> 'name',
+           'description', coalesce(criterion -> 'description', '\"\"'::jsonb),
+           'must_have', coalesce(criterion -> 'must_have', 'false'::jsonb)
+       )
+       FROM jsonb_array_elements(j.requirements_json -> 'criteria')
+           WITH ORDINALITY AS requirements(criterion, position)
+       ORDER BY position) AS requirements"
+    };
+}
 
 const LIST_OPEN: &str = concat!(
     "SELECT ",
@@ -67,7 +82,10 @@ LIMIT $4"
 const FEED: &str = concat!(
     "SELECT ",
     summary_columns!(),
-    ", j.description, o.slug AS organization_slug, ",
+    ", j.description, o.slug AS organization_slug,
+       ",
+    requirements_column!(),
+    ", ",
     posting_columns!(),
     "
 FROM jobs j
@@ -76,8 +94,10 @@ JOIN organizations o ON o.id = j.organization_id
 WHERE /*tenant*/j.organization_id = $1 AND j.status = 'open'
   AND b.archived_at IS NULL
   AND ($2::text IS NULL OR b.career_site_slug = $2)
+  AND (j.valid_through IS NULL
+       OR j.valid_through > timestamptz 'epoch' + $3::bigint * interval '1 microsecond')
 ORDER BY j.opened_at DESC, j.id DESC
-LIMIT $3"
+LIMIT $4"
 );
 
 const ORGANIZATION_WITH_OPEN_JOBS: &str = "
@@ -98,15 +118,9 @@ const GET_OPEN: &str = concat!(
           FROM career_site_revisions r
          WHERE r.organization_id = j.organization_id
            AND r.business_unit_id = j.business_unit_id AND r.status = 'published'
-       ) AS logo_url,
-       ARRAY(SELECT jsonb_build_object(
-           'name', criterion -> 'name',
-           'description', coalesce(criterion -> 'description', '\"\"'::jsonb),
-           'must_have', coalesce(criterion -> 'must_have', 'false'::jsonb)
-       )
-       FROM jsonb_array_elements(j.requirements_json -> 'criteria')
-           WITH ORDINALITY AS requirements(criterion, position)
-       ORDER BY position) AS requirements, ",
+       ) AS logo_url, ",
+    requirements_column!(),
+    ", ",
     posting_columns!(),
     "
 FROM jobs j
@@ -312,7 +326,12 @@ fn unknown(column: &'static str) -> DbError {
     DbError::Query(Box::new(UnknownValue(column)))
 }
 
-fn read_summary(row: &PgRow) -> Result<PublicSummaryRow, DbError> {
+fn read_requirements(row: &PgRow) -> Result<Vec<PublicRequirementRow>, DbError> {
+    let requirements: Vec<sqlx::types::Json<PublicRequirementRow>> = row.try_get("requirements")?;
+    Ok(requirements.into_iter().map(|item| item.0).collect())
+}
+
+pub(super) fn read_summary(row: &PgRow) -> Result<PublicSummaryRow, DbError> {
     let text = |column: &'static str| -> Result<String, DbError> { Ok(row.try_get(column)?) };
     let min: Option<i64> = row.try_get("salary_min_cents")?;
     let max: Option<i64> = row.try_get("salary_max_cents")?;
@@ -377,6 +396,7 @@ pub struct FeedRow {
     pub posting: PostingRow,
     pub organization_slug: String,
     pub description: String,
+    pub requirements: Vec<PublicRequirementRow>,
 }
 
 /// Up to `limit` open jobs of the transaction's organization, or of the unit with the career
@@ -384,12 +404,14 @@ pub struct FeedRow {
 pub async fn feed(
     tx: &mut PublicReadTx,
     site: Option<&str>,
+    now: Timestamp,
     limit: u32,
 ) -> Result<Vec<FeedRow>, DbError> {
     let organization_id = tx.organization_id();
     let rows = sqlx::query(&tenant_sql(FEED))
         .bind(organization_id.as_uuid())
         .bind(site)
+        .bind(micros(now))
         .bind(i64::from(limit))
         .fetch_all(tx.conn())
         .await?;
@@ -400,6 +422,7 @@ pub async fn feed(
                 posting: read_posting(row)?,
                 organization_slug: row.try_get("organization_slug")?,
                 description: row.try_get("description")?,
+                requirements: read_requirements(row)?,
             })
         })
         .collect()
@@ -449,14 +472,13 @@ pub async fn get_open(tx: &mut PublicReadTx, id: JobId) -> Result<Option<PublicJ
     let Some(row) = row else {
         return Ok(None);
     };
-    let requirements: Vec<sqlx::types::Json<PublicRequirementRow>> = row.try_get("requirements")?;
     Ok(Some(PublicJobRow {
         organization_slug: row.try_get("organization_slug")?,
         logo_url: row.try_get("logo_url")?,
         summary: read_summary(&row)?,
         posting: read_posting(&row)?,
         description: row.try_get("description")?,
-        requirements: requirements.into_iter().map(|item| item.0).collect(),
+        requirements: read_requirements(&row)?,
     }))
 }
 

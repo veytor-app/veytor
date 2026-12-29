@@ -1,0 +1,12 @@
+Confirm that you want to join the talent pool of {unit_name}
+---
+Hello,
+
+We received a request to join the talent pool of {unit_name}. Its reference is {reference}.
+
+{purposes}
+
+Open this link to see the request and confirm it:
+{link}
+
+Nothing is submitted and no consent is recorded until you confirm. This link works once and expires on {expires} (UTC). If you did not send this request, you can ignore this email.

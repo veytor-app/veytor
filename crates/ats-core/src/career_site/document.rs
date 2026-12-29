@@ -434,13 +434,6 @@ pub fn generation_schema() -> Result<crate::ai::JsonSchema, crate::ai::schema::I
         .as_array_mut()
         .expect("required theme properties")
         .retain(|item| item != "logo_url");
-    // No talent pool intake exists yet, so the model is not offered the block.
-    components
-        .get_mut(CareerSiteBlock::name().as_ref())
-        .expect("block schema")["oneOf"]
-        .as_array_mut()
-        .expect("block variants")
-        .retain(|variant| variant["properties"]["type"]["enum"][0] != "talent_pool_cta");
     let mut schema =
         serde_json::to_value(CareerSiteDocument::schema()).expect("serializable document schema");
     inline_components(&mut schema, &components);

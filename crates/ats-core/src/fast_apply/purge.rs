@@ -192,28 +192,44 @@ async fn batch(
     let mut dropped = Vec::with_capacity(rows.len());
     for row in &rows {
         let unit = BusinessUnitId::from_uuid(row.try_get("business_unit_id")?);
-        let job = JobId::from_uuid(row.try_get("job_id")?);
+        let job = row
+            .try_get::<Option<Uuid>, _>("job_id")?
+            .map(JobId::from_uuid);
         dispose::unconfirmed(&mut tx, row.try_get("id")?, now).await?;
         dropped.push((unit, job));
     }
     // Every counter in job order, then the audit rows: two replicas lock the counters they share
     // in one order, and none waits for one while it holds the audit chain.
-    let mut counters = dropped.clone();
+    let mut counters: Vec<_> = dropped
+        .iter()
+        .filter_map(|&(unit, job)| job.map(|job| (unit, job)))
+        .collect();
     counters.sort_by_key(|(_, job)| job.as_uuid());
     for (unit, job) in counters {
         count_drop(&mut tx, unit, job, IntakeDropReason::Expired, now).await?;
     }
     for &(unit, job) in &dropped {
+        let reason = IntakeDropReason::Expired.as_str();
+        let (subject, event) = match job {
+            Some(job) => (
+                Subject::Job(job),
+                AuditEvent::ApplicationSubmissionDropped {
+                    job_id: job,
+                    reason,
+                },
+            ),
+            None => (
+                Subject::BusinessUnit(unit),
+                AuditEvent::TalentPoolSubmissionDropped { reason },
+            ),
+        };
         repo::audit_logs::append(
             &mut tx,
             &NewAuditEntry {
                 business_unit_id: Some(unit),
                 actor: Actor::System,
-                subject: Subject::Job(job),
-                event: AuditEvent::ApplicationSubmissionDropped {
-                    job_id: job,
-                    reason: IntakeDropReason::Expired.as_str(),
-                },
+                subject,
+                event,
                 trace_id: None,
                 occurred_at: now,
             },

@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
+use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -12,34 +13,32 @@ use super::shell::Head;
 use crate::career_site::document::{CareerSiteBlock, CareerSiteFeature};
 use crate::career_site::public::PublicSite;
 use crate::country_packs::Currency;
-use crate::jobs::distribution::{description_html, job_posting, major_units};
+use crate::jobs::distribution::{job_body_html, job_posting, major_units};
 use crate::jobs::public::{PublicJob, PublicJobSummary};
 use crate::jobs::{JobLanguage, SalaryPeriod, WorkplaceType};
 
 /// The fixed texts of one language.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Texts {
-    requirements: String,
-    optional_requirement: String,
-    apply: String,
-    location: String,
-    workplace: String,
-    contract: String,
-    salary: String,
-    department: String,
-    open_positions: String,
-    career_sites: String,
-    closed_title: String,
-    closed_body: String,
-    see_open_jobs: String,
-    workplace_types: BTreeMap<String, String>,
-    periods: BTreeMap<String, String>,
+pub(super) struct Texts {
+    pub(super) apply: String,
+    pub(super) location: String,
+    pub(super) workplace: String,
+    pub(super) contract: String,
+    pub(super) salary: String,
+    pub(super) department: String,
+    pub(super) open_positions: String,
+    pub(super) career_sites: String,
+    pub(super) closed_title: String,
+    pub(super) closed_body: String,
+    pub(super) see_open_jobs: String,
+    pub(super) workplace_types: BTreeMap<String, String>,
+    pub(super) periods: BTreeMap<String, String>,
     /// By contract type ID; a type without one shows its pack's label.
-    contract_types: BTreeMap<String, String>,
+    pub(super) contract_types: BTreeMap<String, String>,
 }
 
-fn texts(language: JobLanguage) -> &'static Texts {
+pub(super) fn texts(language: JobLanguage) -> &'static Texts {
     fn parse(json: &str) -> Texts {
         serde_json::from_str(json).expect("the committed texts of the public pages are valid")
     }
@@ -126,7 +125,7 @@ fn term(html: &mut String, name: &str, value: &str) {
     element(html, "dd", value);
 }
 
-fn place(job: &PublicJobSummary) -> String {
+pub(super) fn place(job: &PublicJobSummary) -> String {
     let location = &job.location;
     let subdivision = location.subdivision_code.as_deref().map(|code| {
         code.split_once('-')
@@ -143,11 +142,11 @@ fn place(job: &PublicJobSummary) -> String {
     .join(", ")
 }
 
-fn workplace(texts: &Texts, kind: WorkplaceType) -> &str {
+pub(super) fn workplace(texts: &Texts, kind: WorkplaceType) -> &str {
     &texts.workplace_types[kind.as_str()]
 }
 
-fn salary(texts: &Texts, job: &PublicJobSummary) -> Option<String> {
+pub(super) fn salary(texts: &Texts, job: &PublicJobSummary) -> Option<String> {
     let salary = job.salary.as_ref()?;
     let exponent = Currency::parse(&salary.currency)?.minor_unit_exponent();
     let period: SalaryPeriod = salary.period;
@@ -180,8 +179,9 @@ fn job_list(html: &mut String, organization: &str, jobs: &[PublicJobSummary]) {
     html.push_str("</ul>");
 }
 
-/// The page of an open job, with its `JobPosting` when the public origin is configured.
-pub fn job_page(job: &PublicJob, origin: Option<&str>) -> Page {
+/// The page of an open job, with its `JobPosting` when the public origin is configured and the
+/// job is still [offered](crate::jobs::distribution::is_offered) at `now`.
+pub fn job_page(job: &PublicJob, origin: Option<&str>, now: Timestamp) -> Page {
     let summary = &job.summary;
     let texts = texts(summary.language);
     let organization = &job.organization_slug;
@@ -211,25 +211,7 @@ pub fn job_page(job: &PublicJob, origin: Option<&str>) -> Page {
         term(&mut html, &texts.department, department);
     }
     html.push_str("</dl>");
-    html.push_str(&description_html(&job.description));
-    if !job.requirements.is_empty() {
-        element(&mut html, "h2", &texts.requirements);
-        html.push_str("<ul>");
-        for requirement in &job.requirements {
-            html.push_str("<li><strong>");
-            html.push_str(&html_text(&requirement.name));
-            html.push_str("</strong>");
-            if !requirement.must_have {
-                html.push_str(&html_text(&format!(" ({})", texts.optional_requirement)));
-            }
-            if !requirement.description.is_empty() {
-                html.push_str(": ");
-                html.push_str(&html_text(&requirement.description));
-            }
-            html.push_str("</li>");
-        }
-        html.push_str("</ul>");
-    }
+    html.push_str(&job_body_html(job));
     html.push_str("<p>");
     link(
         &mut html,
@@ -237,8 +219,8 @@ pub fn job_page(job: &PublicJob, origin: Option<&str>) -> Page {
         &texts.apply,
     );
     html.push_str("</p></main>");
-    if let Some(origin) = origin {
-        script(&mut html, &job_posting(job, origin));
+    if let Some(json_ld) = origin.and_then(|origin| job_posting(job, origin, now)) {
+        script(&mut html, &json_ld);
     }
     Page {
         head: Head {
@@ -347,10 +329,18 @@ pub fn site_page(
             CareerSiteBlock::TalentPoolCta {
                 headline,
                 description,
+                button_label,
                 ..
             } => {
                 element(&mut html, "h2", headline);
                 element(&mut html, "p", description);
+                html.push_str("<p>");
+                let address = format!(
+                    "/careers/{organization}/{}/talent-pool",
+                    site.career_site_slug
+                );
+                link(&mut html, &address, button_label);
+                html.push_str("</p>");
             }
             CareerSiteBlock::WorkModelHighlight {
                 title,

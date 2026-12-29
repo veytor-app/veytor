@@ -252,6 +252,18 @@ async fn the_public_list_holds_only_the_organizations_published_sites() {
         Err(PublicError::NotFound)
     ));
 
+    // Its revision is a draft, so it has no talent pool form either.
+    let intake = ats_core::fast_apply::talent_pool::form(
+        &pool,
+        &testing::digest_keys(),
+        "https://ats.example.com",
+        "org-b",
+        "site-b",
+        ats_core::country_packs::privacy::NoticeLocale::EnUs,
+    )
+    .await;
+    assert!(matches!(intake, Err(PublicError::NotFound)));
+
     let ran = testing::recorded_queries();
     for query in career_site_public::QUERIES {
         assert!(ran.contains(query), "not exercised by this test:\n{query}");

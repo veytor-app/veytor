@@ -7,6 +7,7 @@ import { ArrowLeft } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { SiteShell } from "@/components/career-site/site-shell";
+import { CareersLanguage } from "@/components/careers/careers-language";
 import { LocaleSwitcher } from "@/components/shell/locale-switcher";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
@@ -103,15 +104,24 @@ export function CareersList({ organizationSlug }: { organizationSlug: string }) 
   );
 }
 
-export function CareersJob({
-  organizationSlug,
-  jobId,
-  attribution,
-}: {
+type CareersJobProps = {
   organizationSlug: string;
   jobId: string;
   attribution: { ref?: string; utm_source?: string };
-}) {
+};
+
+/** The job page, in the job's language. */
+export function CareersJob(props: CareersJobProps) {
+  const { data } = useQuery(publicJobQueryOptions(props.organizationSlug, props.jobId));
+  // Keyed by the job: the next one never starts in this one's language.
+  return (
+    <CareersLanguage key={props.jobId} language={data?.language}>
+      <JobPage {...props} />
+    </CareersLanguage>
+  );
+}
+
+function JobPage({ organizationSlug, jobId, attribution }: CareersJobProps) {
   const { t } = useTranslation();
   const query = useQuery(publicJobQueryOptions(organizationSlug, jobId));
   const careerSiteSlug = query.data?.career_site_slug ?? null;

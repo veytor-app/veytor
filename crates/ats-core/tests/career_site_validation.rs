@@ -378,16 +378,30 @@ fn hiring_steps_are_two_to_six_and_numbered_in_order() {
 }
 
 #[test]
-fn the_talent_pool_block_is_in_the_type_but_not_available() {
-    let found = codes_with(
-        "/blocks/7",
-        json!({ "type": "talent_pool_cta", "headline": "h", "description": "d",
-                "button_label": "b" }),
-    );
+fn the_talent_pool_block_is_held_to_its_text_lengths() {
+    let block = |headline: &str, description: &str, button_label: &str| {
+        codes_with(
+            "/blocks/7",
+            json!({ "type": "talent_pool_cta", "headline": headline,
+                    "description": description, "button_label": button_label }),
+        )
+    };
+    assert_eq!(block("h", "d", "b"), []);
     assert_eq!(
-        found,
-        [("/blocks/7/type".to_owned(), "career_site.block_unavailable")]
+        block(&"é".repeat(120), &"é".repeat(300), &"é".repeat(40)),
+        []
     );
+    for (found, member) in [
+        (block("", "d", "b"), "headline"),
+        (block("h", "", "b"), "description"),
+        (block("h", "d", ""), "button_label"),
+        (block(&"é".repeat(121), "d", "b"), "headline"),
+        (block("h", &"é".repeat(301), "b"), "description"),
+        (block("h", "d", &"é".repeat(41)), "button_label"),
+    ] {
+        let pointers: Vec<_> = found.into_iter().map(|(pointer, _)| pointer).collect();
+        assert_eq!(pointers, [format!("/blocks/7/{member}")]);
+    }
 }
 
 #[test]
@@ -429,7 +443,7 @@ fn new_members_stay_closed_and_versions_one_and_two_are_accepted() {
 }
 
 #[test]
-fn the_model_must_choose_every_theme_member_and_is_not_offered_the_talent_pool() {
+fn the_model_must_choose_every_theme_member_and_is_offered_the_talent_pool() {
     let schema = ats_core::career_site::document::generation_schema().unwrap();
     let theme = &schema.value()["properties"]["theme"];
     for member in [
@@ -448,6 +462,6 @@ fn the_model_must_choose_every_theme_member_and_is_not_offered_the_talent_pool()
         );
     }
     let text = schema.value().to_string();
-    assert!(!text.contains("talent_pool_cta"));
+    assert!(text.contains("talent_pool_cta"));
     assert!(text.contains("work_model_highlight"));
 }

@@ -16,14 +16,16 @@ use ats_core::public_pages::shell::Shell;
 use axum::Router;
 use axum::extract::State;
 use axum::http::header::{
-    CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS,
+    CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, REFERRER_POLICY, VARY,
+    X_CONTENT_TYPE_OPTIONS,
 };
-use axum::http::{HeaderName, HeaderValue, StatusCode, Uri};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 
 use crate::app::AppState;
 use crate::error::{ApiError, FixedInstance, PageResponse};
+use crate::routes::ssr_discovery::{self, OrganizationFile};
 
 const ROBOTS_TAG: HeaderName = HeaderName::from_static("x-robots-tag");
 
@@ -32,14 +34,18 @@ pub fn routes() -> Router<AppState> {
         .route("/careers", get(careers))
         .route("/careers/", get(careers))
         .route("/careers/{*path}", get(careers))
+        .merge(ssr_discovery::root_routes())
 }
 
 /// What an address under `/careers` asks for.
 #[derive(Debug, PartialEq, Eq)]
 enum Address<'a> {
     Organization(&'a str),
+    File(&'a str, OrganizationFile),
     Site(&'a str, &'a str),
     Job(&'a str, &'a str),
+    /// The Markdown page of a job, `{jobId}.md`.
+    JobMarkdown(&'a str, &'a str),
     /// A page of the web app, such as the application form.
     Application,
 }
@@ -52,24 +58,43 @@ fn address(path: &str) -> Address<'_> {
     let segments: Vec<&str> = path.split('/').collect();
     match segments[..] {
         [organization] if !organization.is_empty() => Address::Organization(organization),
+        [organization, "sitemap.xml"] => Address::File(organization, OrganizationFile::Sitemap),
+        [organization, "llms.txt"] => Address::File(organization, OrganizationFile::Llms),
+        [organization, "llms-full.txt"] => Address::File(organization, OrganizationFile::LlmsFull),
         [organization, site] if site != "jobs" => Address::Site(organization, site),
-        [organization, "jobs", job] => Address::Job(organization, job),
+        [organization, "jobs", job] => match job.strip_suffix(".md") {
+            Some(job) => Address::JobMarkdown(organization, job),
+            None => Address::Job(organization, job),
+        },
         _ => Address::Application,
     }
 }
 
-async fn careers(State(state): State<AppState>, uri: Uri) -> Response {
+async fn careers(State(state): State<AppState>, headers: HeaderMap, uri: Uri) -> Response {
     let shell = match &state.careers_shell {
         Some(file) => Some(file.current().await),
         None => None,
     };
-    let found = match address(uri.path()) {
+    let address = address(uri.path());
+    // The job's address answers in the form that is asked for.
+    let negotiated = matches!(address, Address::Job(..) | Address::JobMarkdown(..));
+    let found = match address {
         Address::Application => return application(shell),
+        Address::File(organization, file) => {
+            return ssr_discovery::organization_file(&state, organization, file)
+                .await
+                .unwrap_or_else(|| not_found(shell));
+        }
         Address::Organization(organization) => organization_page(&state, organization).await,
         Address::Site(organization, site) => site_page(&state, organization, site).await,
-        Address::Job(organization, job) => job_page(&state, organization, job).await,
+        Address::Job(organization, job) if !ssr_discovery::prefers_markdown(&headers) => {
+            job_page(&state, organization, job).await
+        }
+        Address::Job(organization, job) | Address::JobMarkdown(organization, job) => {
+            ssr_discovery::job_markdown(&state, organization, job).await
+        }
     };
-    match found {
+    let mut response = match found {
         Ok(Found::Page(found)) => {
             let shell = shell.unwrap_or_else(|| Arc::new(Shell::plain()));
             let body = shell.render(&found.head, &found.content);
@@ -81,6 +106,7 @@ async fn careers(State(state): State<AppState>, uri: Uri) -> Response {
             let body = plain.render(&closed.head, &closed.content);
             page(StatusCode::GONE, &plain, body)
         }
+        Ok(Found::Markdown(status, body)) => ssr_discovery::markdown_page(status, body),
         Ok(Found::Nothing) => not_found(shell),
         Err(error) => {
             let mut response = ApiError::from(error).into_response();
@@ -89,13 +115,22 @@ async fn careers(State(state): State<AppState>, uri: Uri) -> Response {
             set(&mut response, CACHE_CONTROL, "no-store");
             response
         }
+    };
+    // A `404` has it already.
+    if negotiated && response.status() != StatusCode::NOT_FOUND {
+        response
+            .headers_mut()
+            .append(VARY, HeaderValue::from_static("accept"));
     }
+    response
 }
 
 /// What a rendered address leads to.
-enum Found {
+pub(super) enum Found {
     Page(Page),
     Closed(Page),
+    /// The Markdown page of a job, with its status.
+    Markdown(StatusCode, String),
     Nothing,
 }
 
@@ -116,7 +151,7 @@ async fn job_page(
     let origin = state.auth.public_origin.as_deref();
     let found = jobs_public::lookup(&state.pool, &state.digest_keys, organization, job).await?;
     Ok(match found {
-        JobLookup::Open(open) => Found::Page(pages::job_page(&open, origin)),
+        JobLookup::Open(open) => Found::Page(pages::job_page(&open, origin, state.clock.now())),
         JobLookup::Closed {
             language,
             has_open_pages,
@@ -226,6 +261,8 @@ fn not_found(shell: Option<Arc<Shell>>) -> Response {
     let shell = shell.unwrap_or_else(|| Arc::new(Shell::plain()));
     let mut response = page(StatusCode::NOT_FOUND, &shell, shell.original().to_owned());
     set(&mut response, ROBOTS_TAG, "noindex");
+    // A job's address answers in the form that is asked for, and every `404` is the same.
+    set(&mut response, VARY, "accept");
     response
 }
 
