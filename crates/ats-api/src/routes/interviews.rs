@@ -8,7 +8,7 @@ use axum::http::StatusCode;
 use crate::auth::BusinessUnitScope;
 use crate::error::{ApiError, ProblemDetails};
 use crate::interview_contract::{
-    CopilotInterviewUpload, Interview, InterviewList, SpeakersInput, Transcript,
+    CopilotInterviewUpload, Interview, InterviewList, RecordingBytes, SpeakersInput, Transcript,
 };
 use crate::routes::team::path_id;
 
@@ -186,7 +186,7 @@ pub async fn get_interview_transcript(
     put, path = "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/recording", tag = "recorded-interviews",
     operation_id = "putInterviewRecording",
     params(("business_unit_id" = String, Path, format = "uuid"), ("interview_id" = String, Path, format = "uuid")),
-    request_body(content = Vec<u8>, content_type = "application/octet-stream"),
+    request_body(content = RecordingBytes, content_type = "application/octet-stream"),
     responses(
         (status = 200, description = "The interview.", body = Interview),
         (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -243,8 +243,8 @@ pub async fn delete_interview_recording(
     operation_id = "getInterviewRecording",
     params(("business_unit_id" = String, Path, format = "uuid"), ("interview_id" = String, Path, format = "uuid"), ("Range" = Option<String>, Header, description = "One byte range.")),
     responses(
-        (status = 200, description = "The whole file.", body = Vec<u8>, content_type = "application/octet-stream"),
-        (status = 206, description = "The requested range.", body = Vec<u8>, content_type = "application/octet-stream"),
+        (status = 200, description = "The whole file.", body = RecordingBytes, content_type = "application/octet-stream"),
+        (status = 206, description = "The requested range.", body = RecordingBytes, content_type = "application/octet-stream"),
         (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found.", body = ProblemDetails, content_type = "application/problem+json"),
