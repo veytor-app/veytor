@@ -23,7 +23,7 @@ use super::search::{
     self, Filters, PayCeiling, QueryVector, RRF_K, RankedCandidate, SearchQuery, SortKey,
 };
 use super::settings::SearchSettings;
-use super::skills::{skill_key, skill_keys_of};
+use super::skills::{chip_keys, skill_keys_of};
 use crate::ai::clock::{self, Clock};
 use crate::auth::password_reset::take_window;
 use crate::country_packs::{CountryCode, DistanceUnit, Purpose};
@@ -942,11 +942,14 @@ fn matched_skills(chips: &[String], profile: &ParsedProfile, received: Month) ->
     chips
         .iter()
         .filter_map(|chip| {
-            let key = skill_key(chip)?;
-            let skill = profile
-                .skills
-                .iter()
-                .find(|skill| skill_keys_of(&skill.name).contains(&key))?;
+            let asked = chip_keys(chip);
+            if asked.is_empty() {
+                return None;
+            }
+            let skill = profile.skills.iter().find(|skill| {
+                let held = skill_keys_of(&skill.name);
+                asked.iter().all(|key| held.contains(key))
+            })?;
             Some(MatchedSkill {
                 chip: chip.clone(),
                 skill: skill.name.clone(),
@@ -1034,4 +1037,30 @@ async fn record(
         .collect();
     ai_audit::append_computed_many(tx, &entries, now).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A job criterion, unlike a search chip, is often a whole phrase.
+    #[test]
+    fn a_criterion_of_five_words_names_the_one_skill_that_holds_it() {
+        let profile: ParsedProfile = serde_json::from_value(json!({
+            "version": 1,
+            "positions": [],
+            "skills": [
+                { "name": "SQL e modelagem de processos" },
+                { "name": "SQL e modelagem de dados" },
+            ],
+            "languages": [],
+        }))
+        .expect("a profile");
+        let received = Month::parse("2026-01").expect("a month");
+
+        let matched = matched_skills(&["SQL e modelagem de dados".to_owned()], &profile, received);
+
+        let skills: Vec<&str> = matched.iter().map(|m| m.skill.as_str()).collect();
+        assert_eq!(skills, ["SQL e modelagem de dados"]);
+    }
 }

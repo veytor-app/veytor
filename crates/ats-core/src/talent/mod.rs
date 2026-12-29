@@ -28,7 +28,7 @@ mod text;
 pub use embedding_config::{EmbeddingConfiguration, embedding_config_digest};
 pub use identity_runs::{IdentityRun, identity_runs};
 pub use queue::{enqueue_purge, enqueue_refresh};
-pub use skills::{MAX_PROFILE_SKILL_KEYS, skill_key, skill_keys_of};
+pub use skills::{MAX_PROFILE_SKILL_KEYS, chip_keys, skill_keys_of};
 pub use text::{canonical_text, number_runs};
 
 use jiff::Timestamp;

@@ -25,6 +25,7 @@ use ats_core::talent::page::{
 use ats_core::talent::query::screen;
 use ats_core::talent::query_embedding::QueryEmbeddings;
 use ats_core::talent::settings::SearchSettings;
+use ats_core::talent::skill_keys_of;
 use serde_json::Value;
 use sqlx::Row;
 use talent_world::{Profile, World, now, world};
@@ -780,4 +781,34 @@ async fn a_stated_sex_adds_nothing_to_the_text_score() {
             "{query}: {scores:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_skill_chip_of_five_words_finds_the_candidate_who_has_that_skill() {
+    const SKILL: &str = "SQL e modelagem de dados";
+    let w = world().await;
+    engineers(&w, 1).await;
+    let keys: Vec<&'static str> = skill_keys_of(SKILL)
+        .into_iter()
+        .map(|key| &*key.leak())
+        .collect();
+    let holder = w
+        .profile(Profile {
+            words: "data analyst SQL e modelagem de dados",
+            parsed: PARSED,
+            skill_keys: keys.leak(),
+            ..Profile::default()
+        })
+        .await;
+
+    let filter = SearchFilter {
+        skills: vec![SKILL.to_owned()],
+        ..SearchFilter::default()
+    };
+    let page = search(&w)
+        .search(request(&w, "", &filter, None, 20))
+        .await
+        .expect("a page");
+
+    assert_eq!(shown(&page), [holder]);
 }

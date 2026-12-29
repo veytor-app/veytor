@@ -20,10 +20,17 @@ fn tokens(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The key of a skill chip; `None` when nothing of it is left.
-pub fn skill_key(text: &str) -> Option<String> {
+/// The keys a profile must all hold to match a skill chip: the chip itself, or every run of
+/// 4 tokens of a longer one, which no profile holds whole. Empty when nothing of it is left.
+pub fn chip_keys(text: &str) -> Vec<String> {
     let tokens = tokens(text);
-    (!tokens.is_empty()).then(|| tokens.join(" "))
+    if tokens.is_empty() {
+        return Vec::new();
+    }
+    tokens
+        .windows(tokens.len().min(MAX_KEY_TOKENS))
+        .map(|run| run.join(" "))
+        .collect()
 }
 
 /// Every contiguous run of 1 to 4 tokens of a skill name.
@@ -60,28 +67,39 @@ mod tests {
             ("go", "Go", true),
             ("go", "Google Cloud", false),
             ("java 17", "Java 21", true),
+            ("SQL e modelagem de dados", "SQL e modelagem de dados", true),
+            ("SQL e modelagem de dados", "modelagem de dados", false),
+            (
+                "SQL e modelagem de dados",
+                "SQL e modelagem de processos",
+                false,
+            ),
         ] {
-            let key = skill_key(chip).expect("a key");
+            let held = skill_keys_of(skill);
+            let asked = chip_keys(chip);
+            assert!(!asked.is_empty(), "{chip}");
             assert_eq!(
-                skill_keys_of(skill).contains(&key),
+                asked.iter().all(|key| held.contains(key)),
                 matches,
                 "{chip} / {skill}"
             );
         }
-        assert_eq!(skill_key(" 2024 "), None);
+        assert!(chip_keys(" 2024 ").is_empty());
     }
 
     proptest! {
         #[test]
         fn a_chip_of_the_same_tokens_matches(
-            tokens in prop::collection::vec("[a-z+#.]{1,6}", 1..6),
-            from in 0_usize..6,
-            length in 1_usize..=4,
+            tokens in prop::collection::vec("[a-z+#.]{1,6}", 1..12),
+            from in 0_usize..12,
+            length in 1_usize..=11,
         ) {
             let from = from % tokens.len();
             let to = tokens.len().min(from + length);
-            let chip = skill_key(&tokens[from..to].join(" ")).expect("a key");
-            prop_assert!(skill_keys_of(&tokens.join(" / ")).contains(&chip));
+            let asked = chip_keys(&tokens[from..to].join(" "));
+            let held = skill_keys_of(&tokens.join(" / "));
+            prop_assert!(!asked.is_empty());
+            prop_assert!(asked.iter().all(|key| held.contains(key)));
         }
     }
 }

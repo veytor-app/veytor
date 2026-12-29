@@ -150,7 +150,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::talent::skills::skill_key;
+    use crate::talent::skills::chip_keys;
 
     fn found(text: &str) -> Vec<(String, RuleCategory)> {
         protected_terms(text)
@@ -316,7 +316,8 @@ mod tests {
             ),
         ) {
             let chip = parts.concat();
-            if !only_protected_terms(&chip) && let Some(key) = skill_key(&chip) {
+            if !only_protected_terms(&chip) && !chip_keys(&chip).is_empty() {
+                let key = chip_keys(&chip).join(" ");
                 let words: Vec<&str> = key
                     .split(|c: char| !c.is_alphanumeric())
                     .filter(|word| !word.chars().all(char::is_numeric))

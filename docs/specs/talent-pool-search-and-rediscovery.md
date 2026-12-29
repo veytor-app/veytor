@@ -192,7 +192,9 @@ A profile is **eligible** for a search when every condition holds, all evaluated
 
 ### 6.4 Skill keys (CE, S1)
 
-`ats_core::talent::skill_key(text) -> Option<String>`: rule (b) of the sanitized profile (§6.2, every run of two or more digits removed), then ATS-006 §6.6 normalization (NFKC, lowercase, whitespace collapsed), then tokens split on whitespace and `,` `/` `(` `)` `;` `|`, joined by one space. `+`, `#`, `.`, and `-` stay inside a token. The profile's `skill_keys` are every contiguous run of 1 to 4 tokens of each skill name (C9).
+`ats_core::talent::chip_keys(text) -> Vec<String>` gives the keys of a chip. The text goes through rule (b) of the sanitized profile (§6.2, every run of two or more digits removed), then ATS-006 §6.6 normalization (NFKC, lowercase, whitespace collapsed), then tokens split on whitespace and `,` `/` `(` `)` `;` `|`, joined by one space. `+`, `#`, `.`, and `-` stay inside a token. The profile's `skill_keys` are every contiguous run of 1 to 4 tokens of each skill name (C9).
+
+A chip of 1 to 4 tokens has one key, its tokens joined by one space. A longer chip has one key for every contiguous run of 4 of its tokens, and matches only a profile that holds all of them, so that stored profiles need no new index. A chip with nothing left has no key and matches no profile. The filter looks for the keys anywhere in the profile, so the runs of a long chip may come from different skill names. `matched_skills` (§6.5) names a skill only when that one skill holds every key of the chip or criterion.
 
 **Test vectors (committed):** chip `java` matches skill `Java 17` and not `JavaScript`; `c++` matches `C++ (Modern)`; `c#` matches `C# / .NET`; `.net` matches `C# / .NET`; `machine learning` matches `Applied Machine Learning` and not `Machine-Learning Ops`; `go` matches `Go` and not `Google Cloud`; `java 17` matches `Java 21` (revision 2: numbers of two or more digits are removed on both sides, §6.2).
 
@@ -214,7 +216,7 @@ One SQL statement (C3) computes, over the eligible profiles:
 MatchJustification = {
   semantic: { rank, similarity } | null,        // similarity per mille = round(cosine × 1000), clamped 0..1000
   text: { rank } | null,
-  matched_skills: [ { chip, skill, last_used } ],   // each skill chip (search) or job criterion (rediscovery) whose key is in skill_keys, with the profile skill it matched
+  matched_skills: [ { chip, skill, last_used } ],   // each skill chip (search) or job criterion (rediscovery) whose keys one profile skill holds, with that skill
   experience_years,                             // floor(experience_months / 12)
   distance: { value, unit } | null,             // when a radius filter or a job location applies
   preferences: { pay: "match" | "not_stated", contract_type: "match" | "not_stated" }

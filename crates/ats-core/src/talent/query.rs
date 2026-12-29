@@ -11,7 +11,7 @@ use super::identity_runs::{IdentityRun, identity_runs};
 use super::protected::{
     ProtectedTerm, chip_terms, only_protected_terms, protected_terms, without_protected_terms,
 };
-use super::skills::skill_key;
+use super::skills::chip_keys;
 use super::text::{canonical_text, number_runs, without};
 
 /// One identity key in the query: where it is, never what it says.
@@ -208,7 +208,14 @@ pub fn screen(
         text_query: (!words.is_empty()).then_some(words),
         chip_keys: kept_chips
             .iter()
-            .map(|chip| skill_key(chip).unwrap_or_default())
+            .flat_map(|chip| {
+                let mut keys = chip_keys(chip);
+                // A chip with nothing left asks for the empty key, which no profile holds.
+                if keys.is_empty() {
+                    keys.push(String::new());
+                }
+                keys
+            })
             .collect(),
         warnings: findings,
         protected,
