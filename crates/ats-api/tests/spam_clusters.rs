@@ -570,7 +570,7 @@ async fn of_two_reviews_at_once_exactly_one_commits() {
 
 #[tokio::test]
 async fn only_a_person_with_spam_review_reaches_the_clusters() {
-    let world = World::new().await;
+    let mut world = World::new().await;
     let member = world.apply(0, 1).await;
     let cluster = world.cluster(&[&member]).await;
     let key = call(
@@ -626,8 +626,52 @@ async fn only_a_person_with_spam_review_reaches_the_clusters() {
     }
     assert_eq!(world.status(cluster).await["status"], "open");
 
-    // The banner needs `applications.read` only, and says whether the caller may review.
+    // The banner needs `applications.manage`, and says whether the caller may review.
     let summary = format!("{}/jobs/{}/spam-summary", world.scope, world.jobs[0]);
     let seen = call(&world.app.router, "GET", &summary, &manager, None).await;
     assert_eq!(seen.json()["can_review"], false, "{}", seen.text);
+    // A license makes reviewer memberships active: without one the unit does not exist for them.
+    world.app.license_white_label();
+    let client = testing::insert_user(
+        &world.app.pool,
+        world.org,
+        "client@example.com",
+        OrgRole::Member,
+        None,
+    )
+    .await;
+    testing::insert_membership(
+        &world.app.pool,
+        world.org,
+        client,
+        world.unit,
+        BusinessUnitRole::ClientReviewer,
+    )
+    .await;
+    let client = common::session_for(&world.app.pool, world.org, client).await;
+    let hidden = call(&world.app.router, "GET", &summary, &client, None).await;
+    assert_problem(&hidden, 403, "forbidden");
+}
+
+#[tokio::test]
+async fn a_review_of_a_cluster_merged_away_is_not_found() {
+    let world = World::new().await;
+    let first = world.apply(0, 1).await;
+    let second = world.apply(0, 2).await;
+    let absorbed = world.cluster(&[&first]).await;
+    let absorbing = world.cluster(&[&second]).await;
+    for statement in [
+        format!("UPDATE spam_cluster_members SET cluster_id = '{absorbing}' WHERE cluster_id = '{absorbed}'"),
+        format!(
+            "UPDATE spam_clusters SET status = 'merged', is_open = false, merged_into_id = '{absorbing}',
+                member_count = 0, candidate_count = 0, job_count = 0, revision = revision + 1
+             WHERE id = '{absorbed}'"
+        ),
+    ] {
+        testing::system_execute(&world.app.pool, &statement).await;
+    }
+
+    let response = world.review(absorbed, 1, &[&first]).await;
+    assert_problem(&response, 404, "not-found");
+    assert_eq!(world.stage_of(&first).await, first.stage);
 }

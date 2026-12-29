@@ -423,7 +423,7 @@ pub async fn review_spam_cluster(
 
 /// How many open clusters touch a job, for the board's banner.
 ///
-/// Requires `applications.read`.
+/// Requires `applications.manage`, so an external client never learns of it.
 #[utoipa::path(
     get, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/spam-summary", tag = "spam",
     operation_id = "getJobSpamSummary",
@@ -442,7 +442,7 @@ pub async fn get_job_spam_summary(
     let unit = scope.business_unit.id;
     scope
         .ctx
-        .require_in(unit, UnitPermission::ApplicationsRead)?;
+        .require_in(unit, UnitPermission::ApplicationsManage)?;
     let job = Uuid::parse_str(&raw_job)
         .map(JobId::from_uuid)
         .map_err(|_| ApiError::NotFound)?;

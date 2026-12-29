@@ -209,7 +209,7 @@ Every other number on a dashboard is a count, a share (a rate of §6.2), or a me
 
 - The Talent Pool & Privacy Health dashboard (§7.8) needs the existing organization permission `privacy.read` instead of `analytics.read`.
 - The drill-down (§7.9) needs `analytics.read` and the existing `applications.read` in each unit it lists.
-- The spam banner summary (§8.7) needs `applications.read`. A review that rejects needs `applications.manage` as well as `spam.review` (§8.6).
+- The spam banner summary (§8.7) needs `applications.manage`, so a `client_reviewer` never sees it. A review that rejects needs `applications.manage` as well as `spam.review` (§8.6).
 - S1 adds `analytics.read` and S3 adds `spam.review`, each to the role matrix in `ats-core`, the multi-tenant spec's §6.2 table, `GET /v1/roles`, and its snapshot; the permission-matrix property test asserts that no API key gets `spam.review`. `interviewer` and `client_reviewer` get neither.
 
 ### 7.2 Dashboard API (CE; S1, S2)
@@ -366,7 +366,7 @@ Clusters are deterministic: the same applications in the same order give the sam
 
 | Operation | Permission | Request | Success | Errors |
 | :--- | :--- | :--- | :--- | :--- |
-| `POST …/spam-clusters/{cluster_id}/review` | `spam.review`, plus `applications.manage` when `reject` is not empty; users only | `{ decision: "confirm_spam" \| "dismiss", revision, reject: [ { application_id, from_stage_id, expected_revision } ] }` (empty for `dismiss`; 1 to 500 members of the cluster for `confirm_spam`; `from_stage_id` and `expected_revision` are the `current_stage.id` and the `revision` the reviewer saw) | `200 { cluster, rejected: [ application_id ], kept: [ application_id ], bulk_move_ids }` | `403` (also an API key), `404`, `409 spam-cluster-changed`, `409 spam-cluster-reviewed`, `409 stage-conflict`, `409 offer-live`, `422` (an ID that is not a member) |
+| `POST …/spam-clusters/{cluster_id}/review` | `spam.review`, plus `applications.manage` when `reject` is not empty; users only | `{ decision: "confirm_spam" \| "dismiss", revision, reject: [ { application_id, from_stage_id, expected_revision } ] }` (empty for `dismiss`; 1 to 500 members of the cluster for `confirm_spam`; `from_stage_id` and `expected_revision` are the `current_stage.id` and the `revision` the reviewer saw) | `200 { cluster, rejected: [ application_id ], kept: [ application_id ], bulk_move_ids }` | `403` (also an API key), `404` (also a cluster merged into another, which has no member left), `409 spam-cluster-changed`, `409 spam-cluster-reviewed`, `409 stage-conflict`, `409 offer-live`, `422` (an ID that is not a member) |
 
 - **A person decides, in one request.** The page preselects nothing. The reviewer selects members that are shown on the screen (one at a time, or with "select all shown"); the page enforces this (members not loaded on it cannot be selected); the API takes the caller's list as sent, and a caller who holds `applications.manage` could already move those applications one by one. The request carries exactly the selected items. `confirm_spam` **rejects** the selected members; every other member, loaded or not, is `kept` and not moved. `dismiss` keeps every member.
 - **Expected stage and revision per member.** Each selection carries the `from_stage_id` and the `expected_revision` the reviewer saw, and both are required, as on the pipeline's bulk move (ATS-015 §7.15). Under the application lock the move function compares both with the application's own. A member whose stage differs (a colleague moved it first, which does not change the cluster's `revision`), or whose application `revision` differs (an accepted offer that moved it to `hired` or left it there, or a move there and back, A→B→A), refuses the whole review with `409 stage-conflict` carrying each stale member's `current_stage_id` and `revision`; nothing is moved, no outbound work is queued, and the cluster stays `open`.
@@ -378,7 +378,7 @@ Clusters are deterministic: the same applications in the same order give the sam
 
 | Operation | Permission | Request | Success | Errors |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET …/jobs/{job_id}/spam-summary` | `applications.read` | — | `200 { open_clusters, applications_in_open_clusters, can_review }` | `403`, `404` |
+| `GET …/jobs/{job_id}/spam-summary` | `applications.manage` | — | `200 { open_clusters, applications_in_open_clusters, can_review }` | `403`, `404` |
 
 `open_clusters` counts open clusters with at least one member in the job; `applications_in_open_clusters` counts that job's members of those clusters; `can_review` is true when the caller holds `spam.review`. The board shows the banner when `open_clusters > 0` (§9, S5).
 
