@@ -220,6 +220,8 @@ pub enum AuditAction {
     SchedulingCalendarNeedsReconnect,
     /// `scheduling.booked` (interview scheduling spec §7.6): IDs only.
     SchedulingBooked,
+    InterviewCreated,
+    InterviewSpeakersSet,
     SchedulingRescheduled,
     SchedulingLinkCreated,
     SchedulingLinkResent,
@@ -372,6 +374,8 @@ impl AuditAction {
         Self::SchedulingCalendarDisconnected,
         Self::SchedulingCalendarNeedsReconnect,
         Self::SchedulingBooked,
+        Self::InterviewCreated,
+        Self::InterviewSpeakersSet,
         Self::SchedulingRescheduled,
         Self::SchedulingLinkCreated,
         Self::SchedulingLinkResent,
@@ -522,6 +526,8 @@ impl AuditAction {
             Self::SchedulingCalendarDisconnected => "scheduling.calendar_disconnected",
             Self::SchedulingCalendarNeedsReconnect => "scheduling.calendar_needs_reconnect",
             Self::SchedulingBooked => "scheduling.booked",
+            Self::InterviewCreated => "interview.created",
+            Self::InterviewSpeakersSet => "interview.speakers_set",
             Self::SchedulingRescheduled => "scheduling.rescheduled",
             Self::SchedulingLinkCreated => "scheduling.link_created",
             Self::SchedulingLinkResent => "scheduling.link_resent",
@@ -1580,6 +1586,12 @@ pub enum AuditEvent {
         connection_id: crate::ids::CalendarConnectionId,
         reason: ReconnectReason,
     },
+    InterviewCreated {
+        interview_id: crate::ids::InterviewId,
+    },
+    InterviewSpeakersSet {
+        interview_id: crate::ids::InterviewId,
+    },
     SchedulingBooked {
         event_id: crate::ids::ScheduledEventId,
         link_id: crate::ids::SchedulingLinkId,
@@ -1684,6 +1696,8 @@ impl AuditEvent {
                 AuditAction::SchedulingCalendarNeedsReconnect
             }
             Self::SchedulingBooked { .. } => AuditAction::SchedulingBooked,
+            Self::InterviewCreated { .. } => AuditAction::InterviewCreated,
+            Self::InterviewSpeakersSet { .. } => AuditAction::InterviewSpeakersSet,
             Self::SchedulingRescheduled { .. } => AuditAction::SchedulingRescheduled,
             Self::SchedulingLinkCreated { .. } => AuditAction::SchedulingLinkCreated,
             Self::SchedulingLinkResent { .. } => AuditAction::SchedulingLinkResent,
@@ -2215,6 +2229,10 @@ impl AuditEvent {
             }
             Self::OfferWithdrawn { offer_id, reason } => {
                 json!({ "offer_id": offer_id, "reason": reason })
+            }
+            Self::InterviewCreated { interview_id }
+            | Self::InterviewSpeakersSet { interview_id } => {
+                json!({ "interview_id": interview_id })
             }
             Self::SchedulingBooked {
                 event_id,

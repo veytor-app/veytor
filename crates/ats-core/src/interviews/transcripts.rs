@@ -1,0 +1,381 @@
+//! Human interview uploads and corrections, in the caller's guarded tenant transaction.
+
+use jiff::Timestamp;
+use serde::Serialize;
+use sqlx::types::Json;
+use uuid::Uuid;
+
+use super::{Segment, Speaker, SpeakerRole, search, speakers, webvtt::Cue};
+use crate::country_packs::{NoticeLocale, Purpose};
+use crate::db::DbError;
+use crate::ids::{
+    ApplicationId, BusinessUnitId, CandidateId, InterviewId, JobId, PipelineStageId, UserId,
+};
+use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
+use crate::privacy::guard::{ConsentError, require_active_consent_at};
+use crate::repo::{self, tenant_sql};
+use crate::tenancy::TenantTx;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("interview not found")]
+    NotFound,
+    #[error("forbidden")]
+    Forbidden,
+    #[error("interview-state-conflict")]
+    State,
+    #[error(transparent)]
+    Consent(#[from] ConsentError),
+    #[error(transparent)]
+    Speakers(#[from] speakers::Error),
+    #[error(transparent)]
+    Search(#[from] search::Error),
+    #[error(transparent)]
+    Database(#[from] DbError),
+}
+
+impl From<sqlx::Error> for Error {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database(error.into())
+    }
+}
+
+/// Permissions of an authenticated staff member in this unit. A panelist needs a
+/// current row for the exact application and stage, checked inside the transaction.
+#[derive(Clone, Copy)]
+pub struct Access {
+    pub unit: BusinessUnitId,
+    pub user: UserId,
+    pub read: bool,
+    pub manage: bool,
+}
+
+pub struct Upload {
+    pub application: ApplicationId,
+    pub stage: PipelineStageId,
+    pub interviewer: UserId,
+    pub locale: NoticeLocale,
+    pub cues: Vec<Cue>,
+}
+
+const PANEL: &str = "
+SELECT EXISTS (
+    SELECT 1 FROM scorecard_submissions
+    WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
+      AND application_id = $3 AND stage_id = $4 AND interviewer_user_id = $5
+)";
+
+async fn authorize(
+    tx: &mut TenantTx,
+    access: Access,
+    application: Uuid,
+    stage: Uuid,
+    interviewer: Option<Uuid>,
+    write: bool,
+) -> Result<(), Error> {
+    if access.manage || (!write && access.read) {
+        return Ok(());
+    }
+    let own = interviewer == Some(access.user.as_uuid());
+    if own
+        && sqlx::query_scalar::<_, bool>(&tenant_sql(PANEL))
+            .bind(tx.organization_id().as_uuid())
+            .bind(access.unit.as_uuid())
+            .bind(application)
+            .bind(stage)
+            .bind(access.user.as_uuid())
+            .fetch_one(tx.conn())
+            .await?
+    {
+        return Ok(());
+    }
+    Err(if write || own {
+        Error::Forbidden
+    } else {
+        Error::NotFound
+    })
+}
+
+async fn guard_write(
+    tx: &mut TenantTx,
+    access: Access,
+    application: Uuid,
+    clock: &(dyn Fn() -> Timestamp + Sync),
+) -> Result<(CandidateId, JobId), Error> {
+    let candidate = repo::applications::candidate_of(tx, access.unit, application)
+        .await?
+        .ok_or(Error::NotFound)?;
+    require_active_consent_at(
+        tx,
+        access.unit,
+        candidate,
+        Purpose::InterviewRecording,
+        clock,
+    )
+    .await?;
+    // Panel changes lock the same application after the candidate.
+    let row = repo::applications::move_rows(tx, access.unit, &[application], true)
+        .await?
+        .pop()
+        .ok_or(Error::NotFound)?;
+    if row.candidate_id != candidate.as_uuid() {
+        return Err(Error::NotFound);
+    }
+    Ok((candidate, JobId::from_uuid(row.job_id)))
+}
+
+async fn audit(
+    tx: &mut TenantTx,
+    access: Access,
+    candidate: CandidateId,
+    event: AuditEvent,
+    at: Timestamp,
+) -> Result<(), Error> {
+    repo::audit_logs::append(
+        tx,
+        &NewAuditEntry {
+            business_unit_id: Some(access.unit),
+            actor: Actor::User(access.user),
+            subject: Subject::Candidate(candidate),
+            event,
+            trace_id: None,
+            occurred_at: at,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+pub async fn create(
+    tx: &mut TenantTx,
+    access: Access,
+    upload: &Upload,
+    clock: &(dyn Fn() -> Timestamp + Sync),
+) -> Result<InterviewId, Error> {
+    let application = upload.application.as_uuid();
+    let stage = upload.stage.as_uuid();
+    let interviewer = upload.interviewer.as_uuid();
+    authorize(tx, access, application, stage, Some(interviewer), true).await?;
+    let (candidate, job) = guard_write(tx, access, application, clock).await?;
+    authorize(tx, access, application, stage, Some(interviewer), true).await?;
+    if repo::pipeline::get_stage(tx, access.unit, job, stage)
+        .await?
+        .is_none()
+        || repo::users::get(tx, upload.interviewer).await?.is_none()
+    {
+        return Err(Error::NotFound);
+    }
+    let id = InterviewId::new();
+    let now = clock();
+    let duration = upload
+        .cues
+        .iter()
+        .map(|cue| cue.end_ms)
+        .max()
+        .ok_or(Error::State)?;
+    sqlx::query(
+        "INSERT INTO interviews
+        (organization_id, business_unit_id, id, job_id, application_id, candidate_id, stage_id,
+         kind, status, locale, interviewer_user_id, created_by, uploaded_cues_json,
+         duration_ms, created_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, 'human_with_ai_copilot', 'awaiting_speakers',
+                $8, $9, $10, $11, $12, to_timestamp($13::float8 / 1000000))",
+    )
+    .bind(tx.organization_id().as_uuid())
+    .bind(access.unit.as_uuid())
+    .bind(id.as_uuid())
+    .bind(job.as_uuid())
+    .bind(application)
+    .bind(candidate.as_uuid())
+    .bind(stage)
+    .bind(upload.locale.as_str())
+    .bind(interviewer)
+    .bind(access.user.as_uuid())
+    .bind(Json(&upload.cues))
+    .bind(duration as i32)
+    .bind(repo::micros(now))
+    .execute(tx.conn())
+    .await?;
+    audit(
+        tx,
+        access,
+        candidate,
+        AuditEvent::InterviewCreated { interview_id: id },
+        now,
+    )
+    .await?;
+    Ok(id)
+}
+
+#[derive(sqlx::FromRow)]
+struct InterviewRow {
+    application_id: Uuid,
+    stage_id: Uuid,
+    interviewer_user_id: Option<Uuid>,
+    transcript_segments_json: Option<Json<Vec<Segment>>>,
+}
+
+const INTERVIEW: &str = "
+SELECT application_id, stage_id, interviewer_user_id, transcript_segments_json
+FROM interviews
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+  AND status <> 'purged'";
+
+async fn load(
+    tx: &mut TenantTx,
+    access: Access,
+    id: InterviewId,
+    write: bool,
+) -> Result<InterviewRow, Error> {
+    let row: InterviewRow = sqlx::query_as(&tenant_sql(INTERVIEW))
+        .bind(tx.organization_id().as_uuid())
+        .bind(access.unit.as_uuid())
+        .bind(id.as_uuid())
+        .fetch_optional(tx.conn())
+        .await?
+        .ok_or(Error::NotFound)?;
+    authorize(
+        tx,
+        access,
+        row.application_id,
+        row.stage_id,
+        row.interviewer_user_id,
+        write,
+    )
+    .await?;
+    Ok(row)
+}
+
+#[derive(Serialize)]
+struct Assignment<'a> {
+    label: &'a str,
+    role: SpeakerRole,
+}
+
+const LOCK_CUES: &str = "
+SELECT uploaded_cues_json FROM interviews
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+  AND status IN ('awaiting_speakers', 'ready')
+FOR UPDATE";
+
+const SET_ROLES: &str = "
+UPDATE interviews SET speaker_roles = $4, transcript_segments_json = $5,
+    transcript_source = 'webvtt', status = 'ready'
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
+
+const REPLACE_INDEX: &str = "
+INSERT INTO interview_transcript_segments
+    (organization_id, business_unit_id, interview_id, segment_id, speaker, start_ms, end_ms, text, search_vector)
+SELECT $1, $2, $3, s.segment_id, s.speaker, s.start_ms, s.end_ms, s.text, array_to_tsvector(s.words)
+FROM jsonb_to_recordset($4) AS s(segment_id integer, speaker text, start_ms integer,
+    end_ms integer, text text, words text[])
+ON CONFLICT (interview_id, segment_id) DO UPDATE
+SET speaker = EXCLUDED.speaker, start_ms = EXCLUDED.start_ms, end_ms = EXCLUDED.end_ms,
+    text = EXCLUDED.text, search_vector = EXCLUDED.search_vector
+WHERE /*tenant*/interview_transcript_segments.organization_id = $1
+  AND interview_transcript_segments.business_unit_id = $2";
+
+#[derive(Serialize)]
+struct IndexedSegment<'a> {
+    segment_id: u32,
+    speaker: Speaker,
+    start_ms: u32,
+    end_ms: u32,
+    text: &'a str,
+    words: Vec<String>,
+}
+
+pub async fn set_roles(
+    tx: &mut TenantTx,
+    access: Access,
+    id: InterviewId,
+    roles: &[(&str, SpeakerRole)],
+    clock: &(dyn Fn() -> Timestamp + Sync),
+) -> Result<(), Error> {
+    let row = load(tx, access, id, true).await?;
+    let (candidate, _) = guard_write(tx, access, row.application_id, clock).await?;
+    authorize(
+        tx,
+        access,
+        row.application_id,
+        row.stage_id,
+        row.interviewer_user_id,
+        true,
+    )
+    .await?;
+    let Json(cues): Json<Vec<Cue>> = sqlx::query_scalar(&tenant_sql(LOCK_CUES))
+        .bind(tx.organization_id().as_uuid())
+        .bind(access.unit.as_uuid())
+        .bind(id.as_uuid())
+        .fetch_optional(tx.conn())
+        .await?
+        .ok_or(Error::State)?;
+    let segments = speakers::assign(&cues, roles)?;
+    let assignments: Vec<_> = roles
+        .iter()
+        .map(|&(label, role)| Assignment { label, role })
+        .collect();
+    sqlx::query(&tenant_sql(SET_ROLES))
+        .bind(tx.organization_id().as_uuid())
+        .bind(access.unit.as_uuid())
+        .bind(id.as_uuid())
+        .bind(Json(assignments))
+        .bind(Json(&segments))
+        .execute(tx.conn())
+        .await?;
+    // The original cues are immutable. A correction rewrites exactly the same segment IDs.
+    let indexed: Vec<_> = segments
+        .iter()
+        .map(|segment| IndexedSegment {
+            segment_id: segment.segment_id,
+            speaker: segment.speaker,
+            start_ms: segment.start_ms,
+            end_ms: segment.end_ms,
+            text: &segment.text,
+            words: search::index_words(&segment.text),
+        })
+        .collect();
+    sqlx::query(&tenant_sql(REPLACE_INDEX))
+        .bind(tx.organization_id().as_uuid())
+        .bind(access.unit.as_uuid())
+        .bind(id.as_uuid())
+        .bind(Json(indexed))
+        .execute(tx.conn())
+        .await?;
+    audit(
+        tx,
+        access,
+        candidate,
+        AuditEvent::InterviewSpeakersSet { interview_id: id },
+        clock(),
+    )
+    .await
+}
+
+const MATCHES: &str = "
+SELECT segment_id FROM interview_transcript_segments
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND interview_id = $3
+  AND search_vector @@ $4::tsquery
+ORDER BY start_ms, segment_id";
+
+/// Read under a single snapshot so the index and the JSON are from the same revision.
+pub async fn read(
+    tx: &mut TenantTx,
+    access: Access,
+    id: InterviewId,
+    query: Option<&str>,
+) -> Result<(Vec<Segment>, Vec<u32>), Error> {
+    let row = load(tx, access, id, false).await?;
+    let segments = row.transcript_segments_json.ok_or(Error::State)?.0;
+    let Some(query) = query else {
+        return Ok((segments, Vec::new()));
+    };
+    let matches: Vec<i32> = sqlx::query_scalar(&tenant_sql(MATCHES))
+        .bind(tx.organization_id().as_uuid())
+        .bind(access.unit.as_uuid())
+        .bind(id.as_uuid())
+        .bind(search::query(query)?)
+        .fetch_all(tx.conn())
+        .await?;
+    Ok((segments, matches.into_iter().map(|id| id as u32).collect()))
+}

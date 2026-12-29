@@ -10,12 +10,33 @@ const MAX_SPEAKERS: usize = 10;
 const MAX_MS: u32 = 4 * 60 * 60 * 1000;
 
 /// A cue before staff assign roles. A leading cue may have no preceding speaker.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Cue {
     pub start_ms: u32,
     pub end_ms: u32,
+    #[serde(default, with = "label")]
     pub label: Option<Arc<str>>,
     pub text: String,
+}
+
+// Keep inherited labels shared in memory while storing plain strings in JSON.
+mod label {
+    use super::Arc;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(
+        label: &Option<Arc<str>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        label.as_deref().serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Arc<str>>, D::Error> {
+        Ok(Option::<String>::deserialize(deserializer)?.map(Arc::from))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
