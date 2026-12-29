@@ -35,7 +35,7 @@ fn crate_sources(relative: &str) -> Vec<PathBuf> {
 }
 
 #[test]
-fn the_spam_module_moves_nothing_and_writes_only_its_own_tables() {
+fn only_review_moves_applications_and_spam_writes_only_its_own_tables() {
     let mut files = crate_sources("src/spam");
     files.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/repo/spam_clusters.rs"));
     let written = [
@@ -59,7 +59,18 @@ fn the_spam_module_moves_nothing_and_writes_only_its_own_tables() {
                 );
             }
         }
-        // No move function, under any of its names.
+        // The review alone may use the pipeline's multi-job entry point (ADR 0021 A4).
+        // The detector and all other spam code must stay away from every move function.
+        if file.ends_with("spam/review.rs") {
+            assert_eq!(source.matches("pipeline::applications").count(), 1);
+            assert!(source.contains("use crate::pipeline::applications::ApplicationError;"));
+            assert_eq!(source.matches("move_locked").count(), 1);
+            assert!(source.contains("bulk::move_locked("));
+            for call in ["move_application", "bulk_move(", "move_stage"] {
+                assert!(!source.contains(call), "{}: {call}", file.display());
+            }
+            continue;
+        }
         for call in [
             "pipeline::applications",
             "move_application",
