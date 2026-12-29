@@ -1,0 +1,76 @@
+# The public holidays of 2026 to 2030, taken from the sources below and not from holidays.tsv.
+# A year no official body has published yet is derived from the statute. Read 2026-12-29.
+#
+# BR
+#   Lei 662/1949 as amended by Lei 10.607/2002: https://www.planalto.gov.br/ccivil_03/leis/l0662.htm , https://www.planalto.gov.br/ccivil_03/leis/2002/l10607.htm
+#   Lei 6.802/1980 (12 Oct): https://www.planalto.gov.br/ccivil_03/leis/l6802.htm
+#   Lei 14.759/2023 (20 Nov): https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2023/lei/l14759.htm
+#   Lei 9.093/1995 (religious holidays are municipal): https://www.planalto.gov.br/ccivil_03/leis/l9093.htm
+#   Federal calendar 2026: https://www.gov.br/gestao/pt-br/assuntos/noticias/2025/dezembro/confira-o-calendario-oficial-de-feriados-nacionais-e-pontos-facultativos-em-2026
+#   Official years: 2026. Derived: 2027-2030. No federal 2027 portaria was published by the access date. Dates for 2027-2029 agree with search excerpts of the ANBIMA (market association) calendar.
+# Columns: country, date, name. One tab between columns.
+BR	2026-01-01	New Year's Day
+BR	2026-02-16	Carnival Monday
+BR	2026-02-17	Carnival Tuesday
+BR	2026-04-03	Good Friday
+BR	2026-04-21	Tiradentes Day
+BR	2026-05-01	Labour Day
+BR	2026-06-04	Corpus Christi
+BR	2026-09-07	Independence Day
+BR	2026-10-12	Our Lady of Aparecida
+BR	2026-11-02	All Souls' Day
+BR	2026-11-15	Proclamation of the Republic
+BR	2026-11-20	National Zumbi and Black Consciousness Day
+BR	2026-12-25	Christmas Day
+BR	2027-01-01	New Year's Day
+BR	2027-02-08	Carnival Monday
+BR	2027-02-09	Carnival Tuesday
+BR	2027-03-26	Good Friday
+BR	2027-04-21	Tiradentes Day
+BR	2027-05-01	Labour Day
+BR	2027-05-27	Corpus Christi
+BR	2027-09-07	Independence Day
+BR	2027-10-12	Our Lady of Aparecida
+BR	2027-11-02	All Souls' Day
+BR	2027-11-15	Proclamation of the Republic
+BR	2027-11-20	National Zumbi and Black Consciousness Day
+BR	2027-12-25	Christmas Day
+BR	2028-01-01	New Year's Day
+BR	2028-02-28	Carnival Monday
+BR	2028-02-29	Carnival Tuesday
+BR	2028-04-14	Good Friday
+BR	2028-04-21	Tiradentes Day
+BR	2028-05-01	Labour Day
+BR	2028-06-15	Corpus Christi
+BR	2028-09-07	Independence Day
+BR	2028-10-12	Our Lady of Aparecida
+BR	2028-11-02	All Souls' Day
+BR	2028-11-15	Proclamation of the Republic
+BR	2028-11-20	National Zumbi and Black Consciousness Day
+BR	2028-12-25	Christmas Day
+BR	2029-01-01	New Year's Day
+BR	2029-02-12	Carnival Monday
+BR	2029-02-13	Carnival Tuesday
+BR	2029-03-30	Good Friday
+BR	2029-04-21	Tiradentes Day
+BR	2029-05-01	Labour Day
+BR	2029-05-31	Corpus Christi
+BR	2029-09-07	Independence Day
+BR	2029-10-12	Our Lady of Aparecida
+BR	2029-11-02	All Souls' Day
+BR	2029-11-15	Proclamation of the Republic
+BR	2029-11-20	National Zumbi and Black Consciousness Day
+BR	2029-12-25	Christmas Day
+BR	2030-01-01	New Year's Day
+BR	2030-03-04	Carnival Monday
+BR	2030-03-05	Carnival Tuesday
+BR	2030-04-19	Good Friday
+BR	2030-04-21	Tiradentes Day
+BR	2030-05-01	Labour Day
+BR	2030-06-20	Corpus Christi
+BR	2030-09-07	Independence Day
+BR	2030-10-12	Our Lady of Aparecida
+BR	2030-11-02	All Souls' Day
+BR	2030-11-15	Proclamation of the Republic
+BR	2030-11-20	National Zumbi and Black Consciousness Day
+BR	2030-12-25	Christmas Day
