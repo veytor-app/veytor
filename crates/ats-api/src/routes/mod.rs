@@ -5,6 +5,7 @@ pub mod analytics;
 pub mod api_keys;
 pub mod application_submissions;
 pub mod assessment_runner;
+pub mod assessment_submissions;
 pub mod assessments;
 pub mod audit_logs;
 pub mod auth;

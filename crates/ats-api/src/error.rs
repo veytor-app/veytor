@@ -199,6 +199,16 @@ pub enum ApiError {
     PipelineNotReady,
     #[error("application exists")]
     ApplicationExists { application_id: uuid::Uuid },
+    #[error("assessment already sent")]
+    AssessmentAlreadySent { submission_id: uuid::Uuid },
+    #[error("assessment finalized")]
+    AssessmentFinalized,
+    #[error("assessment not final")]
+    AssessmentNotFinal,
+    #[error("assessment not started")]
+    AssessmentNotStarted,
+    #[error("assessment time over")]
+    AssessmentTimeOver,
     /// A rediscovery add whose confirmed plan is no longer what the add would do.
     #[error("add plan changed")]
     AddPlanChanged {
@@ -530,6 +540,11 @@ impl ApiError {
             Self::ScorecardAlreadySubmitted => &SCORECARD_ALREADY_SUBMITTED,
             Self::PipelineNotReady => &PIPELINE_NOT_READY,
             Self::ApplicationExists { .. } => &APPLICATION_EXISTS,
+            Self::AssessmentAlreadySent { .. } => &ASSESSMENT_ALREADY_SENT,
+            Self::AssessmentFinalized => &ASSESSMENT_FINALIZED,
+            Self::AssessmentNotFinal => &ASSESSMENT_NOT_FINAL,
+            Self::AssessmentNotStarted => &ASSESSMENT_NOT_STARTED,
+            Self::AssessmentTimeOver => &ASSESSMENT_TIME_OVER,
             Self::AddPlanChanged { .. } => &ADD_PLAN_CHANGED,
             Self::StageConflict { .. } | Self::BulkStageConflict { .. } => &STAGE_CONFLICT,
             Self::CareerSiteConflict { .. } => &CAREER_SITE_CONFLICT,
@@ -921,6 +936,16 @@ kinds! {
         "The request conflicts with the current state of the pipeline.";
     PIPELINE_NOT_READY: "pipeline-not-ready", CONFLICT, "Pipeline Not Ready",
         "This job has no active stage.";
+    ASSESSMENT_ALREADY_SENT: "assessment-already-sent", CONFLICT, "Assessment Already Sent",
+        "This template already has a submission for this application.";
+    ASSESSMENT_FINALIZED: "assessment-finalized", CONFLICT, "Assessment Finalized",
+        "This submission is final.";
+    ASSESSMENT_NOT_FINAL: "assessment-not-final", CONFLICT, "Assessment Not Final",
+        "Cancel the open submission instead.";
+    ASSESSMENT_NOT_STARTED: "assessment-not-started", CONFLICT, "Assessment Not Started",
+        "Start the assessment before answering.";
+    ASSESSMENT_TIME_OVER: "assessment-time-over", CONFLICT, "Assessment Time Over",
+        "The deadline and network tolerance have passed.";
     APPLICATION_EXISTS: "application-exists", CONFLICT, "Application Exists",
         "This candidate already has an application for this job.";
     ADD_PLAN_CHANGED: "add-plan-changed", CONFLICT, "Add Plan Changed",
@@ -1134,6 +1159,12 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
             serde_json::to_vec(&crate::pipeline_contract::PipelineIntakeConflict {
                 problem: body,
                 application_id: Some(*application_id),
+            })
+        }
+        ApiError::AssessmentAlreadySent { submission_id } => {
+            serde_json::to_vec(&crate::routes::assessment_submissions::AlreadySent {
+                problem: body,
+                submission_id: *submission_id,
             })
         }
         ApiError::AddPlanChanged { plan } => {

@@ -438,6 +438,10 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(screening_page::get_current_screening))
         .routes(routes!(assessment_runner::current))
         .routes(routes!(assessment_runner::submit_status))
+        .routes(routes!(
+            crate::routes::assessment_submissions::list,
+            crate::routes::assessment_submissions::send
+        ))
         .routes(routes!(screening_sessions::list_screening_channels))
         .routes(routes!(
             screening_sessions::start_screening,

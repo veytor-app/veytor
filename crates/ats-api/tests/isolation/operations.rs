@@ -416,6 +416,24 @@ fn pipeline_plans(
             None,
             UnitPermission::JobsRead,
         ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/assessments",
+        ) => (
+            "GET",
+            format!("/applications/{application}/assessments"),
+            None,
+            UnitPermission::AssessmentsRead,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/assessments",
+        ) => (
+            "POST",
+            format!("/applications/{application}/assessments"),
+            Some(json!({"template_id": job})),
+            UnitPermission::AssessmentsManage,
+        ),
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages") => (
             "POST",
             format!("/jobs/{job}/stages"),

@@ -323,6 +323,24 @@ fn requirement(
             "/v1/business-units/{u}/assessment-templates",
             None,
         ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/assessments",
+        ) => (
+            Unit(UnitPermission::AssessmentsRead),
+            "GET",
+            "/v1/business-units/{u}/applications/00000000-0000-0000-0000-000000000000/assessments",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/assessments",
+        ) => (
+            Unit(UnitPermission::AssessmentsManage),
+            "POST",
+            "/v1/business-units/{u}/applications/00000000-0000-0000-0000-000000000000/assessments",
+            Some(json!({"template_id":"00000000-0000-0000-0000-000000000000"})),
+        ),
         ("post", "/v1/business-units/{business_unit_id}/assessment-templates") => (
             Unit(UnitPermission::AssessmentsManage),
             "POST",
@@ -2419,6 +2437,8 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                                 "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links",
                             ) if archived => 409,
                             // The matrix names no stored assessment template.
+                            ("POST", path) if path.ends_with("/assessments") => 503,
+                            ("GET", path) if path.ends_with("/assessments") => 404,
                             (_, path) if path.contains("/assessment-templates/{template_id}") => {
                                 404
                             }

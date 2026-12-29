@@ -256,7 +256,7 @@ impl From<DiscVector> for DiscVectorBody {
     }
 }
 
-fn unit_country(scope: &BusinessUnitScope) -> Result<CountryCode, ApiError> {
+pub(super) fn unit_country(scope: &BusinessUnitScope) -> Result<CountryCode, ApiError> {
     CountryCode::parse(&scope.business_unit.country_code)
         .ok_or_else(|| ApiError::internal("a business unit holds an unknown country code"))
 }
@@ -343,7 +343,7 @@ fn question(q: AssessmentQuestionRequest) -> QuestionInput {
     }
 }
 
-fn template_error(error: TemplateError, state: &AppState) -> ApiError {
+pub(super) fn template_error(error: TemplateError, state: &AppState) -> ApiError {
     match error {
         TemplateError::Database(error) => database_error(error, state.lock_timeout),
         TemplateError::NotFound => ApiError::NotFound,

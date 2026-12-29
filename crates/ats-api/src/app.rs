@@ -684,6 +684,7 @@ pub struct AppState {
     pub screening: Option<ScreeningConfig>,
     screening_queues: Arc<OnceCell<ScreeningQueues>>,
     offer_emails: Arc<OnceCell<OfferEmailProducer>>,
+    assessment_jobs: Arc<OnceCell<ats_core::assessments::jobs::Producer>>,
     invitation_emails: Arc<OnceCell<InvitationProducer>>,
     /// Queues `scheduling.calendar_sync`, the provider write of an interview.
     pub calendar_sync_queue: Arc<dyn CalendarSyncQueue>,
@@ -811,6 +812,7 @@ impl AppState {
             screening: None,
             screening_queues: Arc::new(OnceCell::new()),
             offer_emails: Arc::new(OnceCell::new()),
+            assessment_jobs: Arc::new(OnceCell::new()),
             // As the cursor key above: the configuration replaces it.
             offer_link_key: OfferLinkKey::new([0x42; 32]),
             assessment_link_key: None,
@@ -1032,6 +1034,18 @@ impl AppState {
         self.invitation_emails
             .get_or_try_init(|| async {
                 InvitationProducer::build(self.pool.clone())
+                    .await
+                    .map_err(ApiError::internal)
+            })
+            .await
+    }
+
+    pub(crate) async fn assessment_jobs(
+        &self,
+    ) -> Result<&ats_core::assessments::jobs::Producer, ApiError> {
+        self.assessment_jobs
+            .get_or_try_init(|| async {
+                ats_core::assessments::jobs::Producer::build(self.pool.clone())
                     .await
                     .map_err(ApiError::internal)
             })
