@@ -2439,6 +2439,9 @@
         },
         "mcp_keys": {
           "manage_own": "Manage own MCP keys"
+        },
+        "spam": {
+          "review": "Review suspected spam"
         }
       },
       "inactive": "Inactive",
@@ -5123,6 +5126,110 @@
     "skip": {
       "already_imported": "Already in Veytor, or on an earlier line of this file. Nothing to do.",
       "no_change": "This candidate already has everything in this row. Nothing to do."
+    }
+  },
+  "spam": {
+    "title": "Spam review",
+    "loading": "Loading suspected spam…",
+    "retry": "Try again",
+    "applications_one": "{{count}} application",
+    "applications_other": "{{count}} applications",
+    "candidates_one": "{{count}} candidate",
+    "candidates_other": "{{count}} candidates",
+    "banner": {
+      "message_one": "{{count}} application in {{clusters}} needs review.",
+      "message_other": "{{count}} applications in {{clusters}} need review.",
+      "clusters_one": "{{count}} suspected spam cluster",
+      "clusters_other": "{{count}} suspected spam clusters",
+      "review": "Review",
+      "ask": "Ask a recruiter to review them."
+    },
+    "reasons": {
+      "near_duplicate_resume": "Near-duplicate resume",
+      "network_burst": "Same network, minutes apart",
+      "application_burst": "Many applications at once",
+      "matches_confirmed_spam": "Matches confirmed spam"
+    },
+    "statuses": {
+      "open": "Open",
+      "confirmed_spam": "Confirmed spam",
+      "dismissed": "Not spam",
+      "merged": "Merged"
+    },
+    "outcomes": {
+      "rejected": "Rejected",
+      "kept": "Kept"
+    },
+    "columns": {
+      "select": "Select",
+      "candidate": "Candidate",
+      "job": "Job",
+      "stage": "Stage",
+      "applied": "Applied",
+      "reasons": "Reasons",
+      "similarity": "Similarity",
+      "outcome": "Outcome"
+    },
+    "list": {
+      "description": "Applications that look alike or arrived together. A person decides; nothing is rejected on its own.",
+      "group": "Group",
+      "jobs": "Jobs",
+      "latest": "Latest application",
+      "status": "Status",
+      "more": "Load more",
+      "moreJobs_one": "and {{count}} more job",
+      "moreJobs_other": "and {{count}} more jobs",
+      "oneJob": "Showing groups with applications to one job.",
+      "allJobs": "Show all jobs",
+      "empty": {
+        "open": "Nothing to review",
+        "confirmed_spam": "No confirmed spam",
+        "dismissed": "Nothing marked as not spam"
+      },
+      "emptyDescription": "Groups of suspected spam appear here when applications look alike or arrive together."
+    },
+    "cluster": {
+      "title": "Suspected spam cluster",
+      "description": "Read the applications, then select the ones that are spam.",
+      "back": "All groups",
+      "dismiss": "Not spam",
+      "reject": "Reject selected as spam",
+      "selected": "{{selected}} of {{count}} selected",
+      "selectAll": "Select all shown",
+      "selectNone": "Select none",
+      "select": "Select the application of {{name}}",
+      "more": "Load more applications",
+      "noSimilarity": "Not compared",
+      "tooMany": "One review rejects at most {{max}} applications. Select fewer.",
+      "gone": {
+        "title": "This group is no longer there",
+        "description": "It was merged into another group, or its candidates were erased."
+      }
+    },
+    "confirm": {
+      "rejectTitle_one": "Reject {{count}} application as spam?",
+      "rejectTitle_other": "Reject {{count}} applications as spam?",
+      "rejectDescription": "Each selected application moves to the rejected stage of its job, and your team's rejection emails are sent. Every other application in this group is kept, and the group is closed.",
+      "dismissTitle": "Mark this group as not spam?",
+      "dismissDescription": "Every application stays where it is, and the group is closed.",
+      "cancel": "Cancel"
+    },
+    "done": {
+      "rejected_one": "{{count}} application rejected.",
+      "rejected_other": "{{count}} applications rejected.",
+      "kept_one": "{{count}} kept.",
+      "kept_other": "{{count}} kept."
+    },
+    "errors": {
+      "load": "The suspected spam could not be loaded.",
+      "review": "The decision was not saved. Try again.",
+      "unconfirmed": "The decision could not be confirmed. Check the group below before you try again.",
+      "changed": "Applications joined or left this group. Nothing was rejected. Read it again and select once more.",
+      "reviewed": "Someone already reviewed this group.",
+      "stageConflict": "Nothing was rejected, because these applications changed since you opened them:",
+      "offerLive": "Nothing was rejected, because these applications have a live offer:",
+      "anonymized": "A candidate in this group was erased. Nothing was rejected. Select once more.",
+      "forbidden": "You are not allowed to make this decision."
     }
   }
 }

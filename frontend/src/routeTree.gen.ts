@@ -48,6 +48,8 @@ import { Route as AppSettingsPrivacyRouteImport } from './routes/_app/settings/p
 import { Route as AppSettingsRolesRouteImport } from './routes/_app/settings/roles'
 import { Route as AppSettingsSsoRouteImport } from './routes/_app/settings/sso'
 import { Route as AppSettingsTeamRouteImport } from './routes/_app/settings/team'
+import { Route as AppSpamReviewIndexRouteImport } from './routes/_app/spam-review/index'
+import { Route as AppSpamReviewClusterIdRouteImport } from './routes/_app/spam-review/$clusterId'
 import { Route as CareersOrganizationSlugIndexRouteImport } from './routes/careers/$organizationSlug/index'
 import { Route as CareersOrganizationSlugCareerSiteSlugRouteImport } from './routes/careers/$organizationSlug/$careerSiteSlug'
 import { Route as PrivacyOrganizationSlugIndexRouteImport } from './routes/privacy/$organizationSlug/index'
@@ -267,6 +269,16 @@ const AppSettingsTeamRoute = AppSettingsTeamRouteImport.update({
   path: '/team',
   getParentRoute: () => AppSettingsRouteRoute,
 } as any)
+const AppSpamReviewIndexRoute = AppSpamReviewIndexRouteImport.update({
+  id: '/spam-review/',
+  path: '/spam-review/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppSpamReviewClusterIdRoute = AppSpamReviewClusterIdRouteImport.update({
+  id: '/spam-review/$clusterId',
+  path: '/spam-review/$clusterId',
+  getParentRoute: () => AppRoute,
+} as any)
 const CareersOrganizationSlugIndexRoute =
   CareersOrganizationSlugIndexRouteImport.update({
     id: '/',
@@ -415,6 +427,7 @@ export interface FileRoutesByFullPath {
   '/settings/roles': typeof AppSettingsRolesRoute
   '/settings/sso': typeof AppSettingsSsoRoute
   '/settings/team': typeof AppSettingsTeamRoute
+  '/spam-review/$clusterId': typeof AppSpamReviewClusterIdRoute
   '/careers/$organizationSlug/$careerSiteSlug': typeof CareersOrganizationSlugCareerSiteSlugRoute
   '/privacy/$organizationSlug/confirm': typeof PrivacyOrganizationSlugConfirmRoute
   '/privacy/$organizationSlug/erase': typeof PrivacyOrganizationSlugEraseRoute
@@ -423,6 +436,7 @@ export interface FileRoutesByFullPath {
   '/candidates/': typeof AppCandidatesIndexRoute
   '/jobs/': typeof AppJobsIndexRoute
   '/settings/': typeof AppSettingsIndexRoute
+  '/spam-review/': typeof AppSpamReviewIndexRoute
   '/careers/$organizationSlug/': typeof CareersOrganizationSlugIndexRoute
   '/privacy/$organizationSlug/': typeof PrivacyOrganizationSlugIndexRoute
   '/candidates/import/$importId': typeof AppCandidatesImportImportIdRoute
@@ -470,6 +484,7 @@ export interface FileRoutesByTo {
   '/settings/roles': typeof AppSettingsRolesRoute
   '/settings/sso': typeof AppSettingsSsoRoute
   '/settings/team': typeof AppSettingsTeamRoute
+  '/spam-review/$clusterId': typeof AppSpamReviewClusterIdRoute
   '/careers/$organizationSlug/$careerSiteSlug': typeof CareersOrganizationSlugCareerSiteSlugRoute
   '/privacy/$organizationSlug/confirm': typeof PrivacyOrganizationSlugConfirmRoute
   '/privacy/$organizationSlug/erase': typeof PrivacyOrganizationSlugEraseRoute
@@ -478,6 +493,7 @@ export interface FileRoutesByTo {
   '/candidates': typeof AppCandidatesIndexRoute
   '/jobs': typeof AppJobsIndexRoute
   '/settings': typeof AppSettingsIndexRoute
+  '/spam-review': typeof AppSpamReviewIndexRoute
   '/careers/$organizationSlug': typeof CareersOrganizationSlugIndexRoute
   '/privacy/$organizationSlug': typeof PrivacyOrganizationSlugIndexRoute
   '/candidates/import/$importId': typeof AppCandidatesImportImportIdRoute
@@ -531,6 +547,7 @@ export interface FileRoutesById {
   '/_app/settings/roles': typeof AppSettingsRolesRoute
   '/_app/settings/sso': typeof AppSettingsSsoRoute
   '/_app/settings/team': typeof AppSettingsTeamRoute
+  '/_app/spam-review/$clusterId': typeof AppSpamReviewClusterIdRoute
   '/careers/$organizationSlug/$careerSiteSlug': typeof CareersOrganizationSlugCareerSiteSlugRoute
   '/privacy/$organizationSlug/confirm': typeof PrivacyOrganizationSlugConfirmRoute
   '/privacy/$organizationSlug/erase': typeof PrivacyOrganizationSlugEraseRoute
@@ -539,6 +556,7 @@ export interface FileRoutesById {
   '/_app/candidates/': typeof AppCandidatesIndexRoute
   '/_app/jobs/': typeof AppJobsIndexRoute
   '/_app/settings/': typeof AppSettingsIndexRoute
+  '/_app/spam-review/': typeof AppSpamReviewIndexRoute
   '/careers/$organizationSlug/': typeof CareersOrganizationSlugIndexRoute
   '/privacy/$organizationSlug/': typeof PrivacyOrganizationSlugIndexRoute
   '/_app/candidates/import/$importId': typeof AppCandidatesImportImportIdRoute
@@ -592,6 +610,7 @@ export interface FileRouteTypes {
     | '/settings/roles'
     | '/settings/sso'
     | '/settings/team'
+    | '/spam-review/$clusterId'
     | '/careers/$organizationSlug/$careerSiteSlug'
     | '/privacy/$organizationSlug/confirm'
     | '/privacy/$organizationSlug/erase'
@@ -600,6 +619,7 @@ export interface FileRouteTypes {
     | '/candidates/'
     | '/jobs/'
     | '/settings/'
+    | '/spam-review/'
     | '/careers/$organizationSlug/'
     | '/privacy/$organizationSlug/'
     | '/candidates/import/$importId'
@@ -647,6 +667,7 @@ export interface FileRouteTypes {
     | '/settings/roles'
     | '/settings/sso'
     | '/settings/team'
+    | '/spam-review/$clusterId'
     | '/careers/$organizationSlug/$careerSiteSlug'
     | '/privacy/$organizationSlug/confirm'
     | '/privacy/$organizationSlug/erase'
@@ -655,6 +676,7 @@ export interface FileRouteTypes {
     | '/candidates'
     | '/jobs'
     | '/settings'
+    | '/spam-review'
     | '/careers/$organizationSlug'
     | '/privacy/$organizationSlug'
     | '/candidates/import/$importId'
@@ -707,6 +729,7 @@ export interface FileRouteTypes {
     | '/_app/settings/roles'
     | '/_app/settings/sso'
     | '/_app/settings/team'
+    | '/_app/spam-review/$clusterId'
     | '/careers/$organizationSlug/$careerSiteSlug'
     | '/privacy/$organizationSlug/confirm'
     | '/privacy/$organizationSlug/erase'
@@ -715,6 +738,7 @@ export interface FileRouteTypes {
     | '/_app/candidates/'
     | '/_app/jobs/'
     | '/_app/settings/'
+    | '/_app/spam-review/'
     | '/careers/$organizationSlug/'
     | '/privacy/$organizationSlug/'
     | '/_app/candidates/import/$importId'
@@ -1016,6 +1040,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsTeamRouteImport
       parentRoute: typeof AppSettingsRouteRoute
     }
+    '/_app/spam-review/': {
+      id: '/_app/spam-review/'
+      path: '/spam-review'
+      fullPath: '/spam-review/'
+      preLoaderRoute: typeof AppSpamReviewIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/spam-review/$clusterId': {
+      id: '/_app/spam-review/$clusterId'
+      path: '/spam-review/$clusterId'
+      fullPath: '/spam-review/$clusterId'
+      preLoaderRoute: typeof AppSpamReviewClusterIdRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/careers/$organizationSlug/': {
       id: '/careers/$organizationSlug/'
       path: '/'
@@ -1200,8 +1238,10 @@ interface AppRouteChildren {
   AppBusinessUnitsBusinessUnitIdRoute: typeof AppBusinessUnitsBusinessUnitIdRoute
   AppCandidatesCandidateIdRoute: typeof AppCandidatesCandidateIdRoute
   AppJobsJobIdRoute: typeof AppJobsJobIdRoute
+  AppSpamReviewClusterIdRoute: typeof AppSpamReviewClusterIdRoute
   AppCandidatesIndexRoute: typeof AppCandidatesIndexRoute
   AppJobsIndexRoute: typeof AppJobsIndexRoute
+  AppSpamReviewIndexRoute: typeof AppSpamReviewIndexRoute
   AppCandidatesImportImportIdRoute: typeof AppCandidatesImportImportIdRoute
   AppCandidatesImportNewRoute: typeof AppCandidatesImportNewRoute
   AppJobsJobIdMatchesRoute: typeof AppJobsJobIdMatchesRoute
@@ -1223,8 +1263,10 @@ const AppRouteChildren: AppRouteChildren = {
   AppBusinessUnitsBusinessUnitIdRoute: AppBusinessUnitsBusinessUnitIdRoute,
   AppCandidatesCandidateIdRoute: AppCandidatesCandidateIdRoute,
   AppJobsJobIdRoute: AppJobsJobIdRoute,
+  AppSpamReviewClusterIdRoute: AppSpamReviewClusterIdRoute,
   AppCandidatesIndexRoute: AppCandidatesIndexRoute,
   AppJobsIndexRoute: AppJobsIndexRoute,
+  AppSpamReviewIndexRoute: AppSpamReviewIndexRoute,
   AppCandidatesImportImportIdRoute: AppCandidatesImportImportIdRoute,
   AppCandidatesImportNewRoute: AppCandidatesImportNewRoute,
   AppJobsJobIdMatchesRoute: AppJobsJobIdMatchesRoute,
