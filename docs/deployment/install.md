@@ -282,8 +282,8 @@ name your organizations. A proxy that forwards `/careers/*` to a server without
 If you return to 1.0.0, people who signed in since the update sign in again, and the theme, the
 language, and the active unit go back to their defaults. Returning is more than a change of build:
 restore the backup that you took before the update and run it with the old build, as
-[Back to an earlier version](backup.md#back-to-an-earlier-version) describes. Also remove the paths above from the proxy, or the public job pages and application forms
-answer `404`.
+[Back to an earlier version](backup.md#back-to-an-earlier-version) describes. Also remove the
+paths above from the proxy, or the public job pages and application forms answer `404`.
 
 ## 7. Check it
 
