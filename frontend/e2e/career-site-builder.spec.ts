@@ -430,6 +430,27 @@ test("publishing warns about template texts that were not changed", async ({ app
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.getByRole("button", { name: app.t("jobs.careerSite.cancel") }).click();
 
+    // While one catalogue read is still open, nothing can be published and nothing is claimed yet.
+    const catalogue = api(`career-site/inspirations?vertical=other&language=${app.locale}`);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(catalogue, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.reload();
+    await page.getByTestId("career-publish").click();
+    await expect(confirm).toBeDisabled();
+    await expect(warning).toHaveCount(0);
+    await expect(unchecked).toHaveCount(0);
+    release();
+    await expect(confirm).toBeEnabled();
+    await expect(warning).toContainText(section("hero"));
+    await page.unroute(catalogue);
+    await page.getByRole("button", { name: app.t("jobs.careerSite.cancel") }).click();
+
     const site = `business-units/${unitId}/career-site`;
     const baseRevision: components["schemas"]["CareerSiteRevision"] = await (
       await page.request.get(api(`${site}/revisions/${base}`))
@@ -474,9 +495,8 @@ test("publishing warns about template texts that were not changed", async ({ app
     await expect(warning).toHaveText(app.t("jobs.careerSite.templateTexts.unchanged", { sections: section("hero") }));
 
     // A catalogue that cannot be read is said, and does not stop the publish.
-    const failing = api(`career-site/inspirations?vertical=other&language=${app.locale}`);
-    await page.route(failing, (route) => route.fulfill({ status: 503 }));
-    app.monitor.expectErrorResponse({ url: failing, status: 503 });
+    await page.route(catalogue, (route) => route.fulfill({ status: 503 }));
+    app.monitor.expectErrorResponse({ url: catalogue, status: 503 });
     await page.reload();
     await page.getByTestId("career-publish").click();
     await expect(unchecked).toBeVisible();
