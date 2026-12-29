@@ -20,6 +20,7 @@ use crate::country_packs::{CountryCode, NoticeLocale};
 use crate::db::DbError;
 use crate::email::{EmailError, EmailSender, IdempotencyKey, Mailbox, OutboundEmail};
 use crate::ids::{BusinessUnitId, CandidateId, JobId, OrganizationId, SchedulingLinkId};
+use crate::messaging::delivery::record_send;
 use crate::messaging::{ChannelKind, SendFailure};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use crate::queue::SchedulingInvitationInput;
@@ -262,33 +263,39 @@ pub async fn deliver_after_claim(
 
     // The audit row of a send is written first, so it holds even when the fenced write does not.
     if sent.is_ok() {
-        let mut tx = TenantTx::begin_guarded(pool, &scope, settings.lock_timeout).await?;
-        let entry = NewAuditEntry {
-            business_unit_id: Some(claimed.unit),
-            actor: Actor::System,
-            subject: Subject::Candidate(claimed.candidate),
-            event: AuditEvent::SchedulingInvitationSent {
-                link_id: id,
-                link_version: claimed.link_version,
-                channel: claimed.ready.channel(),
-            },
-            trace_id: None,
-            occurred_at: repo::messaging_sessions::database_now(&mut tx).await?,
-        };
-        repo::audit_logs::append(&mut tx, &entry).await?;
-        tx.commit().await?;
-    }
-    let mut tx = TenantTx::begin_guarded(pool, &scope, settings.lock_timeout).await?;
-    let organization_id = tx.organization_id();
-    sqlx::query(&tenant_sql(RECORD))
-        .bind(organization_id.as_uuid())
-        .bind(id.as_uuid())
-        .bind(claimed.token)
-        .bind(delivery)
-        .bind(sent.is_ok().then_some(claimed.recipient_digest.as_slice()))
-        .execute(tx.conn())
+        record_send(true, async || {
+            let mut tx = TenantTx::begin_guarded(pool, &scope, settings.lock_timeout).await?;
+            let entry = NewAuditEntry {
+                business_unit_id: Some(claimed.unit),
+                actor: Actor::System,
+                subject: Subject::Candidate(claimed.candidate),
+                event: AuditEvent::SchedulingInvitationSent {
+                    link_id: id,
+                    link_version: claimed.link_version,
+                    channel: claimed.ready.channel(),
+                },
+                trace_id: None,
+                occurred_at: repo::messaging_sessions::database_now(&mut tx).await?,
+            };
+            repo::audit_logs::append(&mut tx, &entry).await?;
+            tx.commit().await
+        })
         .await?;
-    tx.commit().await?;
+    }
+    record_send(sent.is_ok(), async || {
+        let mut tx = TenantTx::begin_guarded(pool, &scope, settings.lock_timeout).await?;
+        let organization_id = tx.organization_id();
+        sqlx::query(&tenant_sql(RECORD))
+            .bind(organization_id.as_uuid())
+            .bind(id.as_uuid())
+            .bind(claimed.token)
+            .bind(delivery)
+            .bind(sent.is_ok().then_some(claimed.recipient_digest.as_slice()))
+            .execute(tx.conn())
+            .await?;
+        tx.commit().await
+    })
+    .await?;
     Ok(outcome)
 }
 

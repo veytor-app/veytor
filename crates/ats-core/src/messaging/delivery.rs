@@ -45,6 +45,21 @@ const RECORD_RETRY_PAUSES: [Duration; 3] = [
     Duration::from_secs(2),
 ];
 
+/// Writes the record of a send. When `retry` is set, a write that fails is
+/// tried again after each of [`RECORD_RETRY_PAUSES`].
+pub(crate) async fn record_send<T, E>(
+    retry: bool,
+    mut write: impl AsyncFnMut() -> Result<T, E>,
+) -> Result<T, E> {
+    let mut pauses = RECORD_RETRY_PAUSES.iter().filter(|_| retry);
+    loop {
+        match (write().await, pauses.next()) {
+            (Err(_), Some(pause)) => tokio::time::sleep(*pause).await,
+            (written, _) => return written,
+        }
+    }
+}
+
 /// What a delivery needs besides the database.
 pub struct Settings<'a> {
     pub session: Services<'a>,
@@ -123,29 +138,20 @@ pub async fn deliver(
         .unwrap_or(Err(SendFailure::Retryable));
 
     // A retryable failure sends again anyway, so only the other results are worth another try.
-    let mut pauses = RECORD_RETRY_PAUSES
-        .iter()
-        .filter(|_| !matches!(result, Err(SendFailure::Retryable)));
-    loop {
-        let written = async {
-            let mut tx = TenantTx::begin_guarded(pool, &scope, settings.lock_timeout).await?;
-            let outcome = record(
-                &mut tx,
-                settings,
-                input.message_id,
-                &claimed,
-                result.as_ref(),
-            )
-            .await?;
-            tx.commit().await?;
-            Ok::<_, DbError>(outcome)
-        }
-        .await;
-        match (written, pauses.next()) {
-            (Err(_), Some(pause)) => tokio::time::sleep(*pause).await,
-            (written, _) => return written,
-        }
-    }
+    record_send(!matches!(result, Err(SendFailure::Retryable)), async || {
+        let mut tx = TenantTx::begin_guarded(pool, &scope, settings.lock_timeout).await?;
+        let outcome = record(
+            &mut tx,
+            settings,
+            input.message_id,
+            &claimed,
+            result.as_ref(),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(outcome)
+    })
+    .await
 }
 
 fn invalid(what: &'static str) -> DbError {

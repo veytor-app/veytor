@@ -32,6 +32,7 @@ use crate::ids::{
 };
 use crate::jobs::JobLanguage;
 use crate::messaging::SendFailure;
+use crate::messaging::delivery::record_send;
 use crate::offers::letter::format_date;
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use crate::queue::{SchedulingMessage, SchedulingMessageInput};
@@ -469,18 +470,24 @@ async fn confirmation(
     };
     // The audit row of a send is written first, so it holds even when the fenced write does not.
     if sent.is_ok() {
-        audit(pool, settings, input, &event, way.channel()).await?;
+        record_send(true, async || {
+            audit(pool, settings, input, &event, way.channel()).await
+        })
+        .await?;
     }
     stopped(pool, settings, input, &event, &way, &sent).await?;
-    let mut tx = begin(pool, settings, input).await?;
-    if lock(&mut tx, id)
-        .await?
-        .is_some_and(|current| current.claim_token == Some(token))
-    {
-        let channel = (delivery == ConfirmationDelivery::Sent).then_some(way.channel());
-        end(&mut tx, id, delivery, channel).await?;
-    }
-    tx.commit().await?;
+    record_send(sent.is_ok(), async || {
+        let mut tx = begin(pool, settings, input).await?;
+        if lock(&mut tx, id)
+            .await?
+            .is_some_and(|current| current.claim_token == Some(token))
+        {
+            let channel = (delivery == ConfirmationDelivery::Sent).then_some(way.channel());
+            end(&mut tx, id, delivery, channel).await?;
+        }
+        tx.commit().await
+    })
+    .await?;
     Ok(outcome)
 }
 
@@ -535,7 +542,7 @@ async fn change(
     };
     let Some(way) = way else {
         if input.message == SchedulingMessage::CancelledByTeam {
-            not_notified(&mut tx, &event, id).await?;
+            repo::booking::set_notified(&mut tx, event.unit, id, false).await?;
             tx.commit().await?;
         }
         return Ok(Outcome::Done);
@@ -563,30 +570,49 @@ async fn change(
     };
     let sent = send(settings, ready).await;
     stopped(pool, settings, input, &event, &way, &sent).await?;
+    let by_message = matches!(way, Way::Message(_));
+    if sent.is_ok() {
+        let audited = record_send(true, async || {
+            audit(pool, settings, input, &event, way.channel()).await
+        })
+        .await;
+        if !by_message {
+            // A repeat sends nothing twice: the email has its idempotency key.
+            audited?;
+            return Ok(Outcome::Done);
+        }
+        let told = record_send(true, async || {
+            notified(pool, settings, input, &event, true).await
+        })
+        .await;
+        // A message has no idempotency key, so this task never runs again once it was accepted.
+        if let Err(error) = audited.and(told) {
+            tracing::error!(%error, event_id = %input.event_id, "a sent cancellation is not recorded");
+        }
+        return Ok(Outcome::Done);
+    }
+    // Staff see that nobody has told the candidate, however the task ends.
+    if by_message {
+        notified(pool, settings, input, &event, false).await?;
+    }
     match sent {
-        Ok(()) => {
-            audit(pool, settings, input, &event, way.channel()).await?;
-            Ok(Outcome::Done)
-        }
         Err(Failure::Retry) => Ok(Outcome::Retry),
-        Err(_) => {
-            // Nothing can carry it: staff see that nobody told the candidate.
-            if matches!(way, Way::Message(_)) {
-                let mut tx = begin(pool, settings, input).await?;
-                not_notified(&mut tx, &event, id).await?;
-                tx.commit().await?;
-            }
-            Ok(Outcome::Done)
-        }
+        _ => Ok(Outcome::Done),
     }
 }
 
-async fn not_notified(
-    tx: &mut TenantTx,
+/// Records whether a message told the candidate of a cancellation.
+async fn notified(
+    pool: &PgPool,
+    settings: &Settings,
+    input: SchedulingMessageInput,
     event: &Event,
-    id: ScheduledEventId,
+    told: bool,
 ) -> Result<(), DbError> {
-    repo::booking::not_notified(tx, event.unit, id).await
+    let mut tx = begin(pool, settings, input).await?;
+    let id = ScheduledEventId::from_uuid(input.event_id);
+    repo::booking::set_notified(&mut tx, event.unit, id, told).await?;
+    tx.commit().await
 }
 
 /// Why a send did not go.

@@ -557,7 +557,7 @@ pub async fn list_application_interviews(
 
 /// Cancel an interview.
 ///
-/// Requires `scheduling.manage`. The candidate is told by email, or `candidate_notified` is
+/// Requires `scheduling.manage`. The candidate is told by email or message, or `candidate_notified` is
 /// false. With `reopen_link` the candidate may book again with the same link.
 #[utoipa::path(
     post, path = "/v1/business-units/{business_unit_id}/interviews/{event_id}/cancel", tag = "scheduling",

@@ -243,7 +243,7 @@ pub(super) async fn end_by_team(
         )
         .await?;
     } else {
-        repo::booking::not_notified(tx, unit, event).await?;
+        repo::booking::set_notified(tx, unit, event, false).await?;
     }
     let audit = AuditEvent::SchedulingCancelled {
         event_id: event,

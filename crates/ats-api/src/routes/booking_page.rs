@@ -232,11 +232,11 @@ pub async fn book_scheduling_slot(
         SchedulingReminderChannel::Whatsapp => ReminderChannel::Whatsapp,
         SchedulingReminderChannel::Sms => ReminderChannel::Sms,
     };
-    let offered = matches!(
+    let needs_no_offer = matches!(
         reminder_channel,
         ReminderChannel::Email | ReminderChannel::None
     );
-    if offered == request.reminder_offer.is_some() {
+    if needs_no_offer == request.reminder_offer.is_some() {
         return Err(invalid(
             "/reminder_offer",
             "scheduling.reminder_offer_refused",

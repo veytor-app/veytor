@@ -20,6 +20,9 @@ use ats_core::testing::scheduling_messages::RecordingSchedulingMessageQueue;
 
 use super::*;
 
+use ats_core::ids::ApplicationId;
+use std::sync::Mutex;
+
 pub(super) const NUMBER: &str = "+5511999990042";
 /// Another number with the same last two digits.
 const SAME_HINT: &str = "+5511999980042";
@@ -178,7 +181,11 @@ impl Booked {
         let ana = world.interviewer("ana").await;
         let link = world.link(Who::One(ana.interviewer)).await;
         world.reachable(&link).await;
-        let request = chosen(at(START), &ana, &link, ReminderChannel::Whatsapp);
+        Self::book(world, link, &ana).await
+    }
+
+    async fn book(world: Arc<World>, link: Link, ana: &EligibleInterviewer) -> Self {
+        let request = chosen(at(START), ana, &link, ReminderChannel::Whatsapp);
         let booked = world
             .book_with(&Clock::at(NOW), &world.queue, &link, &request)
             .await
@@ -895,4 +902,340 @@ async fn an_erased_candidate_gets_no_message() {
     assert!(booked.world.whatsapp.sends().is_empty());
     booked.message(SchedulingMessage::Confirmation).await;
     assert!(booked.world.whatsapp.sends().is_empty());
+}
+
+/// Makes the writes `event` of `table` fail: only the first one, or every one. A sequence is not
+/// rolled back, so the second try of the first write finds it already used.
+async fn break_writes(world: &World, event: &str, table: &str, only_first: bool) {
+    let condition = if only_first {
+        "nextval('broken_writes') = 1"
+    } else {
+        "true"
+    };
+    world
+        .sql("CREATE SEQUENCE IF NOT EXISTS broken_writes")
+        .await;
+    world
+        .sql("GRANT USAGE ON SEQUENCE broken_writes TO PUBLIC")
+        .await;
+    world
+        .sql(&format!(
+            "CREATE FUNCTION break_write() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN
+                 IF {condition} THEN RAISE EXCEPTION 'broken write'; END IF;
+                 RETURN NEW;
+             END $$"
+        ))
+        .await;
+    world
+        .sql(&format!(
+            "CREATE TRIGGER broken BEFORE {event} ON {table}
+             FOR EACH ROW EXECUTE FUNCTION break_write()"
+        ))
+        .await;
+}
+
+#[tokio::test]
+async fn a_record_that_fails_once_after_an_accepted_reminder_is_written_again() {
+    for (event, table) in [
+        ("INSERT", "audit_logs"),
+        ("UPDATE OF sent_at", "scheduled_event_reminders"),
+    ] {
+        let booked = Booked::on_whatsapp().await;
+        break_writes(&booked.world, event, table, true).await;
+
+        let (id, outcome) = booked.remind().await;
+
+        assert_eq!(outcome, reminders::Outcome::Done, "{table}");
+        assert_eq!(booked.row(id).await, "sent/-", "{table}");
+        assert_eq!(booked.world.whatsapp.sends().len(), 1, "{table}");
+    }
+}
+
+#[tokio::test]
+async fn a_record_that_fails_once_after_a_confirmation_or_invitation_is_written_again() {
+    let booked = Booked::on_whatsapp().await;
+    booked.drop_email().await;
+    booked.written().await;
+    break_writes(&booked.world, "INSERT", "audit_logs", true).await;
+    booked.message(SchedulingMessage::Confirmation).await;
+    assert_eq!(
+        booked
+            .world
+            .value("SELECT confirmation_delivery FROM scheduled_events")
+            .await,
+        "sent"
+    );
+    assert_eq!(booked.world.whatsapp.sends().len(), 1);
+
+    let invited = Invited::new().await;
+    invited.resend().await;
+    break_writes(&invited.world, "INSERT", "audit_logs", true).await;
+    assert_eq!(invited.deliver().await, delivery::Outcome::Sent);
+    assert_eq!(invited.stored().await, "whatsapp/sent");
+    assert_eq!(invited.world.whatsapp.sends().len(), 1);
+}
+
+#[tokio::test]
+async fn an_accepted_cancellation_is_never_sent_twice_when_its_record_fails() {
+    for only_first in [true, false] {
+        let booked = Booked::on_whatsapp().await;
+        booked.drop_email().await;
+        booked.written().await;
+        booked.cancel_by_team().await;
+        break_writes(&booked.world, "INSERT", "audit_logs", only_first).await;
+
+        let outcome = booked.message(SchedulingMessage::CancelledByTeam).await;
+
+        assert_eq!(outcome, messages::Outcome::Done);
+        assert_eq!(booked.world.whatsapp.sends().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_cancellation_that_did_not_reach_the_phone_is_not_shown_as_told() {
+    let booked = Booked::on_whatsapp().await;
+    booked.drop_email().await;
+    booked.written().await;
+    booked.cancel_by_team().await;
+    let notified = "SELECT candidate_notified FROM scheduled_events";
+    booked.world.whatsapp.fail_next(5, SendFailure::Retryable);
+
+    for _ in 0..5 {
+        let outcome = booked.message(SchedulingMessage::CancelledByTeam).await;
+        assert_eq!(outcome, messages::Outcome::Retry);
+    }
+    assert_eq!(booked.world.value(notified).await, "false");
+
+    booked.message(SchedulingMessage::CancelledByTeam).await;
+    assert_eq!(booked.world.value(notified).await, "true");
+}
+
+/// Counts the invitation jobs a write asked for.
+#[derive(Default)]
+struct CountedInvitations(Mutex<usize>);
+
+impl SchedulingInvitationQueue for CountedInvitations {
+    fn enqueue<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        _input: &'a SchedulingInvitationInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        *self.0.lock().unwrap() += 1;
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// `channel/delivery` of a link created for a candidate without an email, after `change` of
+/// their phone, and the invitation jobs it asked for.
+async fn created_after(change: impl AsyncFnOnce(&World, &Link)) -> (String, usize) {
+    let world = World::new().await;
+    let ana = world.interviewer("ana").await;
+    let earlier = world.link(Who::One(ana.interviewer)).await;
+    world.reachable(&earlier).await;
+    world
+        .sql(&format!(
+            "UPDATE candidates SET email = NULL WHERE id = '{}'",
+            earlier.candidate
+        ))
+        .await;
+    change(&world, &earlier).await;
+    let candidate = CandidateId::from_uuid(earlier.candidate);
+    let application = insert_application(
+        &world.pool,
+        world.org,
+        world.unit,
+        candidate,
+        world.owner,
+        at(NOW),
+    )
+    .await;
+    world
+        .sql("UPDATE jobs SET location_country_code = 'BR'")
+        .await;
+    let queue = CountedInvitations::default();
+    let messaging = world.messaging();
+    let mut tx = testing::tenant_tx(&world.pool, world.org).await;
+    let (link, _) = links::create(
+        &mut tx,
+        world.unit,
+        ApplicationId::from_uuid(application.application_id),
+        links::ValidLink {
+            target: links::LinkTarget::Interviewer(ana.interviewer),
+            title: "Interview".to_owned(),
+            duration_minutes: 60,
+            min_notice_minutes: 60,
+            horizon_days: 14,
+            expires_in_days: 7,
+        },
+        &writer(&world),
+        &queue,
+        Some(&messaging),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let stored = format!(
+        "{}/{}",
+        link.invitation_channel.as_str(),
+        link.invitation_delivery.as_str()
+    );
+    let jobs = *queue.0.lock().unwrap();
+    (stored, jobs)
+}
+
+#[tokio::test]
+async fn a_new_link_reaches_an_enrolled_number_only_when_it_is_not_stopped() {
+    assert_eq!(
+        created_after(async |_, _| {}).await,
+        ("whatsapp/pending".to_owned(), 1)
+    );
+    assert_eq!(
+        created_after(async |world, _| world.stop(NUMBER).await).await,
+        ("none/no_channel".to_owned(), 0)
+    );
+    let never_enrolled = created_after(async |world, _| {
+        world
+            .sql("UPDATE candidates SET phone_enrolled_at = NULL, phone_enrollment_seq = NULL")
+            .await;
+    })
+    .await;
+    assert_eq!(never_enrolled, ("none/no_channel".to_owned(), 0));
+}
+
+#[tokio::test]
+async fn a_stopped_or_never_enrolled_number_gets_no_invitation_on_a_resend() {
+    let stopped = Invited::new().await;
+    stopped.world.stop(NUMBER).await;
+    assert_eq!(stopped.resend().await, "none/no_channel");
+
+    let never = Invited::new().await;
+    never
+        .world
+        .sql("UPDATE candidates SET phone_enrolled_at = NULL, phone_enrollment_seq = NULL")
+        .await;
+    assert_eq!(never.resend().await, "none/no_channel");
+}
+
+#[tokio::test]
+async fn a_us_job_confirms_and_tells_of_a_cancel_by_sms_text() {
+    let booked = Booked::on_whatsapp().await;
+    booked.drop_email().await;
+    booked.written().await;
+    booked
+        .world
+        .sql("UPDATE jobs SET location_country_code = 'US'")
+        .await;
+    booked.world.account("sms").await;
+
+    booked.message(SchedulingMessage::Confirmation).await;
+    booked.cancel_by_team().await;
+    booked.message(SchedulingMessage::CancelledByTeam).await;
+
+    let texts: Vec<String> = booked
+        .world
+        .sms
+        .sends()
+        .into_iter()
+        .map(|send| match send.body {
+            RecordedBody::Text(text) => text,
+            RecordedBody::Template { .. } => panic!("SMS takes text"),
+        })
+        .collect();
+    let [confirmation, cancellation] = texts.as_slice() else {
+        panic!("two messages: {texts:?}");
+    };
+    assert!(confirmation.contains("https://meet.example.test/x"));
+    assert!(cancellation.contains("Example job"), "{cancellation}");
+    assert_ne!(confirmation, cancellation);
+    assert!(!format!("{texts:?}").contains("/schedule/"));
+    assert!(booked.world.whatsapp.sends().is_empty());
+}
+
+#[tokio::test]
+async fn a_fallback_reminder_after_the_email_was_corrected_carries_no_link() {
+    let world = World::new().await;
+    let ana = world.interviewer("ana").await;
+    let link = world.link(Who::One(ana.interviewer)).await;
+    world.reachable(&link).await;
+    let invited = Invited { world, link };
+    assert_eq!(invited.deliver().await, delivery::Outcome::Sent);
+    assert_eq!(invited.stored().await, "email/sent");
+    let booked = Booked::book(invited.world, invited.link, &ana).await;
+    let candidate = booked.link.candidate;
+    booked
+        .world
+        .sql(&format!(
+            "UPDATE candidates SET email = 'corrected@example.test' WHERE id = '{candidate}'"
+        ))
+        .await;
+    booked
+        .world
+        .sql("UPDATE messaging_channel_accounts SET status = 'disabled'")
+        .await;
+
+    booked.remind().await;
+
+    let mail = booked.mail.sent();
+    let body = mail[0].email.text_body();
+    assert!(body.contains("contact the"), "{body}");
+    assert!(!body.contains("token="), "{body}");
+}
+
+#[derive(Clone, Default)]
+struct CapturedLogs(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for CapturedLogs {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn no_log_line_of_a_booking_or_a_delivery_holds_the_number_or_the_link() {
+    // `tracing` caches for the whole process whether a log call is enabled: a global
+    // subscriber that writes nowhere keeps every thread interested.
+    static EVERY_THREAD: std::sync::Once = std::sync::Once::new();
+    EVERY_THREAD.call_once(|| {
+        let nowhere = tracing_subscriber::fmt()
+            .with_writer(std::io::sink)
+            .with_max_level(tracing::Level::TRACE)
+            .finish();
+        let _ = tracing::subscriber::set_global_default(nowhere);
+    });
+    let logs = CapturedLogs::default();
+    let writer = logs.clone();
+    let _guard = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .with_max_level(tracing::Level::TRACE)
+            .finish(),
+    );
+
+    let booked = Booked::on_whatsapp().await;
+    booked.world.whatsapp.fail_next(1, SendFailure::Retryable);
+    booked.remind().await;
+    booked.remind().await;
+    let invited = Invited::new().await;
+    invited.resend().await;
+    invited.deliver().await;
+    let sends = sent(&invited.world);
+    let link = sends[0].1[2].clone();
+    let token = link.split("#token=").nth(1).expect("a booking link");
+
+    let logged = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    assert!(!logged.is_empty());
+    for secret in [NUMBER, &NUMBER[1..], token, "provider-token"] {
+        // The fixtures write the number into rows themselves, which sqlx logs.
+        let line = logged
+            .lines()
+            .find(|line| line.contains(secret) && !line.contains("sqlx::query"));
+        assert!(line.is_none(), "{line:?}");
+    }
 }

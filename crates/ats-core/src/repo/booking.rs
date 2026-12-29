@@ -416,8 +416,8 @@ const EVENT_OWNER: &str = "\
 SELECT link_id, candidate_id, application_id FROM scheduled_events
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
 
-const NOT_NOTIFIED: &str = "\
-UPDATE scheduled_events SET candidate_notified = false
+const SET_NOTIFIED: &str = "\
+UPDATE scheduled_events SET candidate_notified = $4
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
 
 const RESCHEDULE_LINK: &str = "\
@@ -518,16 +518,18 @@ pub(crate) async fn event_owner(
     }))
 }
 
-pub(crate) async fn not_notified(
+pub(crate) async fn set_notified(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     event: ScheduledEventId,
+    notified: bool,
 ) -> Result<(), DbError> {
     let organization_id = tx.organization_id();
-    sqlx::query(&tenant_sql(NOT_NOTIFIED))
+    sqlx::query(&tenant_sql(SET_NOTIFIED))
         .bind(organization_id.as_uuid())
         .bind(unit.as_uuid())
         .bind(event.as_uuid())
+        .bind(notified)
         .execute(tx.conn())
         .await?;
     Ok(())

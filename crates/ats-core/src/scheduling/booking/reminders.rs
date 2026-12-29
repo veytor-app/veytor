@@ -34,6 +34,7 @@ use crate::email::{EmailError, EmailSender, IdempotencyKey, Mailbox, OutboundEma
 use crate::ids::{
     BusinessUnitId, CandidateId, JobId, OrganizationId, ScheduledEventId, SchedulingLinkId, UserId,
 };
+use crate::messaging::delivery::record_send;
 use crate::messaging::{ChannelKind, SendFailure};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use crate::queue::{SchedulingReminderInput, SchedulingReminderQueue};
@@ -658,7 +659,10 @@ pub async fn deliver_after_claim(
     };
     // The audit row of a send is written first, so it holds even when the fenced write does not.
     if sent.is_ok() {
-        audit(pool, settings, input, &state, &chosen).await?;
+        record_send(true, async || {
+            audit(pool, settings, input, &state, &chosen).await
+        })
+        .await?;
     }
     // A stop holds even when this claim is lost; the next attempt then goes by email.
     if matches!(sent, Err(Failure::Stopped))
@@ -669,15 +673,18 @@ pub async fn deliver_after_claim(
         messaging::suppress(&mut tx, configured, state.unit, route, now).await?;
         tx.commit().await?;
     }
-    let mut tx = begin(pool, settings, input).await?;
-    if let Some(current) = lock(&mut tx, settings, id)
-        .await?
-        .filter(|current| current.claim_token == Some(token))
-    {
-        let sent_at = sent.is_ok().then_some(current.now);
-        end(&mut tx, id, status, failure, sent_at).await?;
-    }
-    tx.commit().await?;
+    record_send(sent.is_ok(), async || {
+        let mut tx = begin(pool, settings, input).await?;
+        if let Some(current) = lock(&mut tx, settings, id)
+            .await?
+            .filter(|current| current.claim_token == Some(token))
+        {
+            let sent_at = sent.is_ok().then_some(current.now);
+            end(&mut tx, id, status, failure, sent_at).await?;
+        }
+        tx.commit().await
+    })
+    .await?;
     Ok(outcome)
 }
 
