@@ -108,6 +108,12 @@ pub enum UnitPermission {
     /// Creates, edits, and archives assessment templates; sends, resends, and cancels
     /// assessments.
     AssessmentsManage,
+    /// Reads the unit's interviews, transcripts and recordings (interviews spec §7.1). Users
+    /// only, never an API key: interview content is for people.
+    InterviewsRead,
+    /// Uploads, changes and deletes the unit's interviews (interviews spec §7.1). Users only,
+    /// never an API key.
+    InterviewsManage,
 }
 
 impl OrgPermission {
@@ -196,6 +202,8 @@ impl UnitPermission {
         Self::ImportsManage,
         Self::AssessmentsRead,
         Self::AssessmentsManage,
+        Self::InterviewsRead,
+        Self::InterviewsManage,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -224,6 +232,8 @@ impl UnitPermission {
             Self::ImportsManage => "imports.manage",
             Self::AssessmentsRead => "assessments.read",
             Self::AssessmentsManage => "assessments.manage",
+            Self::InterviewsRead => "interviews.read",
+            Self::InterviewsManage => "interviews.manage",
         }
     }
 
@@ -241,6 +251,8 @@ impl UnitPermission {
                 | Self::CareerSiteManage
                 | Self::ReferralsCreate
                 | Self::ImportsManage
+                | Self::InterviewsRead
+                | Self::InterviewsManage
         )
     }
 }
@@ -475,6 +487,8 @@ pub const MATRIX: [MatrixRow; 40] = [
     unit(UnitPermission::ImportsManage, &[Recruiter]),
     unit(UnitPermission::AssessmentsRead, &[Recruiter, HiringManager]),
     unit(UnitPermission::AssessmentsManage, &[Recruiter]),
+    unit(UnitPermission::InterviewsRead, &[Recruiter, HiringManager]),
+    unit(UnitPermission::InterviewsManage, &[Recruiter]),
 ];
 
 fn row(permission: Permission) -> &'static MatrixRow {

@@ -1305,6 +1305,61 @@ fn scheduling_link_plans(
     Some(plans)
 }
 
+fn recorded_interview_plans(
+    method: &str,
+    path: &str,
+    own: &Tenant,
+    caller: &User,
+    target: &Tenant,
+) -> Option<Vec<Plan>> {
+    use ats_core::auth::permissions::{Permissions, UnitPermission};
+
+    let suffix = path.strip_prefix("/v1/business-units/{business_unit_id}/")?;
+    let verb = match (method, suffix) {
+        ("post", "applications/{application_id}/recorded-interviews/copilot") => "POST",
+        (
+            "get",
+            "applications/{application_id}/recorded-interviews"
+            | "recorded-interviews/{interview_id}"
+            | "recorded-interviews/{interview_id}/transcript"
+            | "recorded-interviews/{interview_id}/recording",
+        ) => "GET",
+        (
+            "delete",
+            "recorded-interviews/{interview_id}" | "recorded-interviews/{interview_id}/recording",
+        ) => "DELETE",
+        (
+            "put",
+            "recorded-interviews/{interview_id}/speakers"
+            | "recorded-interviews/{interview_id}/recording",
+        ) => "PUT",
+        _ => return None,
+    };
+    let uri = |unit: &str, tenant: &Tenant| {
+        let id = tenant.pipeline.application_id.to_string();
+        let route = suffix
+            .replace("{application_id}", &id)
+            .replace("{interview_id}", &id);
+        format!("/v1/business-units/{unit}/{route}")
+    };
+    let unit_id = readable_unit(own, caller).unwrap_or(own.units[0].id);
+    let unit = unit_id.to_string();
+    let mut plans: Vec<_> = foreign_ids(target)
+        .into_iter()
+        .map(|foreign| Plan::foreign(verb, uri(&foreign, target), None))
+        .collect();
+    let permission = if verb == "DELETE" {
+        UnitPermission::InterviewsManage
+    } else {
+        UnitPermission::InterviewsFeedbackWrite
+    };
+    let held = Permissions::for_user(caller.role, &caller.memberships).has_in(unit_id, permission);
+    let plan = if held { Plan::foreign } else { Plan::own };
+    plans.push(plan(verb, uri(&unit, target), None));
+    plans.push(Plan::own(verb, uri(&unit, own), None));
+    Some(plans)
+}
+
 /// The requests for one documented operation, or `None` when it has no builder. `own` is the
 /// caller's organization, for operations that take a foreign ID in the body or a deeper path
 /// segment next to an own ID in the path.
@@ -1316,6 +1371,9 @@ fn plans(
     target: &Tenant,
     n: u32,
 ) -> Option<Vec<Plan>> {
+    if let Some(plans) = recorded_interview_plans(method, path, own, caller, target) {
+        return Some(plans);
+    }
     if let Some(plans) = scheduling_plans(method, path, own, caller, target) {
         return Some(plans);
     }

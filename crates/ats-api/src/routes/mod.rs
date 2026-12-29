@@ -24,6 +24,7 @@ pub(crate) mod fit;
 pub mod gate_proposals;
 pub mod imports;
 pub mod inbound_email;
+pub mod interviews;
 pub mod invitations;
 pub mod job_workflow;
 pub mod jobs;

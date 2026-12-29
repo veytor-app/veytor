@@ -1673,6 +1673,81 @@ fn requirement(
             "/v1/business-units/{u}/applications/{pa}/interviews",
             None,
         ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/copilot",
+        ) => (
+            Unit(UnitPermission::InterviewsFeedbackWrite),
+            "POST",
+            "/v1/business-units/{u}/applications/{pa}/recorded-interviews/copilot",
+            None,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews",
+        ) => (
+            Unit(UnitPermission::InterviewsFeedbackWrite),
+            "GET",
+            "/v1/business-units/{u}/applications/{pa}/recorded-interviews",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}") => (
+            Unit(UnitPermission::InterviewsFeedbackWrite),
+            "GET",
+            "/v1/business-units/{u}/recorded-interviews/00000000-0000-4000-8000-000000000000",
+            None,
+        ),
+        ("delete", "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}") => (
+            Unit(UnitPermission::InterviewsManage),
+            "DELETE",
+            "/v1/business-units/{u}/recorded-interviews/00000000-0000-4000-8000-000000000000",
+            None,
+        ),
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/speakers",
+        ) => (
+            Unit(UnitPermission::InterviewsFeedbackWrite),
+            "PUT",
+            "/v1/business-units/{u}/recorded-interviews/00000000-0000-4000-8000-000000000000/speakers",
+            None,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/transcript",
+        ) => (
+            Unit(UnitPermission::InterviewsFeedbackWrite),
+            "GET",
+            "/v1/business-units/{u}/recorded-interviews/00000000-0000-4000-8000-000000000000/transcript",
+            None,
+        ),
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/recording",
+        ) => (
+            Unit(UnitPermission::InterviewsFeedbackWrite),
+            "PUT",
+            "/v1/business-units/{u}/recorded-interviews/00000000-0000-4000-8000-000000000000/recording",
+            None,
+        ),
+        (
+            "delete",
+            "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/recording",
+        ) => (
+            Unit(UnitPermission::InterviewsManage),
+            "DELETE",
+            "/v1/business-units/{u}/recorded-interviews/00000000-0000-4000-8000-000000000000/recording",
+            None,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/recording",
+        ) => (
+            Unit(UnitPermission::InterviewsFeedbackWrite),
+            "GET",
+            "/v1/business-units/{u}/recorded-interviews/00000000-0000-4000-8000-000000000000/recording",
+            None,
+        ),
         // The window is refused, so a caller who may read gets `422` without a provider call.
         (
             "get",
@@ -2401,6 +2476,8 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                                 | "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/share"
                                 | "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/cancel",
                             ) => 404,
+                            // No recorded interview or upload is present for these requests.
+                            (_, path) if path.contains("/recorded-interviews") => 404,
                             // Nor a booked interview.
                             (
                                 "POST",
