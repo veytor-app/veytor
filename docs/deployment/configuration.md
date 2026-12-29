@@ -463,7 +463,6 @@ engines and visitors without JavaScript can read them (ADR 0025). It puts them i
 - Forwarding `/sitemap.xml`, `/llms.txt` and `/llms-full.txt` publishes the name of every
   organization that has an open job or a published career site. If the installation has several
   organizations and must not list them together, leave these three paths out of the proxy.
-  <!-- #568 -->
 
 ## Screening hash key
 
