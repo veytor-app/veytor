@@ -96,6 +96,7 @@ missing or invalid value below stops the startup.
 ### Object storage
 
 `STORAGE_BACKEND` is `s3` (any S3-compatible service) or `local` (a directory).
+Candidate import needs object storage and has no setting of its own.
 
 | Variable | Required when | Value |
 | :--- | :--- | :--- |
@@ -459,6 +460,9 @@ engines and visitors without JavaScript can read them (ADR 0025). It puts them i
   for the pages that need the web app, such as the application form.
 - Canonical links and structured job data need `PUBLIC_ORIGIN`.
 - Other websites cannot show these pages in a frame.
+- Forwarding `/sitemap.xml`, `/llms.txt` and `/llms-full.txt` publishes the name of every
+  organization that has an open job or a published career site. If the installation has several
+  organizations and must not list them together, leave these three paths out of the proxy.
 
 ## Screening hash key
 
