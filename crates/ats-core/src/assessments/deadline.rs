@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use crate::ai::clock::add;
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     Invited,
@@ -19,6 +19,18 @@ pub enum Status {
 }
 
 impl Status {
+    pub fn from_db(value: &str) -> Option<Self> {
+        match value {
+            "invited" => Some(Self::Invited),
+            "started" => Some(Self::Started),
+            "submitted" => Some(Self::Submitted),
+            "timed_out" => Some(Self::TimedOut),
+            "cancelled" => Some(Self::Cancelled),
+            "expired" => Some(Self::Expired),
+            _ => None,
+        }
+    }
+
     pub fn accepts(self, now: Timestamp, expires: Timestamp, finalized: Option<Timestamp>) -> bool {
         match self {
             Self::Invited => now < expires,
@@ -35,6 +47,10 @@ impl Status {
 pub struct Deadline(Timestamp);
 
 impl Deadline {
+    pub fn stored(at: Timestamp) -> Self {
+        Self(at)
+    }
+
     pub fn at_start(start: Timestamp, expires: Timestamp, minutes: Option<u16>) -> Self {
         Self(minutes.map_or(expires, |limit| {
             add(start, Duration::from_secs(u64::from(limit) * 60))

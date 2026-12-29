@@ -3,28 +3,36 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 use super::disc::{self, DiscVector, INSTRUMENT_V1};
 use super::templates::{Question, QuestionType, TemplateKind};
 use crate::ids::{AssessmentOptionId, AssessmentQuestionId};
 
 /// The wire format also serves as the stored answer. Avoid logging free text.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Answer {
     SingleChoice {
+        #[schema(minimum = 1)]
         revision: u64,
+        #[schema(value_type = String, format = "uuid")]
         option_id: AssessmentOptionId,
     },
     MultipleChoice {
+        #[schema(minimum = 1)]
         revision: u64,
+        #[schema(value_type = Vec<String>, min_items = 1, max_items = 10)]
         option_ids: Vec<AssessmentOptionId>,
     },
     FreeText {
+        #[schema(minimum = 1)]
         revision: u64,
+        #[schema(max_length = 5000)]
         text: String,
     },
     Disc {
+        #[schema(minimum = 1)]
         revision: u64,
         most: String,
         least: String,
@@ -67,7 +75,7 @@ impl Answer {
 pub struct InvalidAnswer;
 
 /// The stored JSON object uses question UUIDs or the instrument's opaque block IDs.
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize, ToSchema)]
 #[serde(transparent)]
 pub struct Answers(BTreeMap<String, Answer>);
 

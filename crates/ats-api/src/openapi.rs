@@ -29,16 +29,16 @@ use utoipa_axum::router::UtoipaMethodRouterExt;
 use crate::error::{PROBLEM_JSON, ProblemDetails};
 use crate::health;
 use crate::routes::{
-    ai_audit_logs, analytics, api_keys, application_submissions, assessments, audit_logs, auth,
-    booking_page, business_units, calendar_connection, candidate_exports, candidates, career_site,
-    code_channel, compliance_exports, countries, erasure, fast_apply, files, fit, gate_proposals,
-    imports, inbound_email, invitations, job_workflow, jobs, license, llm_credentials,
-    match_settings, mcp_keys, messaging_accounts, offer_page, offers, organization, password_reset,
-    phone_enrollment, pipeline, portal, portal_applications, portal_codes, privacy_requests,
-    public_jobs, recorded_requests, recovery_code, rediscovery, referral_links, resumes, roles,
-    scheduling, scheduling_links, scorecards, screening_page, screening_questions,
-    screening_sessions, screening_webhooks, sso, staff_intake, submission_erasure, talent_pool,
-    users, webhooks,
+    ai_audit_logs, analytics, api_keys, application_submissions, assessment_runner, assessments,
+    audit_logs, auth, booking_page, business_units, calendar_connection, candidate_exports,
+    candidates, career_site, code_channel, compliance_exports, countries, erasure, fast_apply,
+    files, fit, gate_proposals, imports, inbound_email, invitations, job_workflow, jobs, license,
+    llm_credentials, match_settings, mcp_keys, messaging_accounts, offer_page, offers,
+    organization, password_reset, phone_enrollment, pipeline, portal, portal_applications,
+    portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, rediscovery,
+    referral_links, resumes, roles, scheduling, scheduling_links, scorecards, screening_page,
+    screening_questions, screening_sessions, screening_webhooks, sso, staff_intake,
+    submission_erasure, talent_pool, users, webhooks,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -436,6 +436,8 @@ fn documented_routes() -> OpenApiRouter<AppState> {
             screening_questions::put_screening_questions
         ))
         .routes(routes!(screening_page::get_current_screening))
+        .routes(routes!(assessment_runner::current))
+        .routes(routes!(assessment_runner::submit_status))
         .routes(routes!(screening_sessions::list_screening_channels))
         .routes(routes!(
             screening_sessions::start_screening,

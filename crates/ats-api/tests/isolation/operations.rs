@@ -2156,6 +2156,9 @@ fn plans(
         ("get", "/v1/screening/current") => {
             vec![Plan::own("GET", "/v1/screening/current", None)]
         }
+        ("get", "/v1/assessments/current" | "/v1/assessments/current/submit-status") => {
+            vec![Plan::own("GET", path, None)]
+        }
         ("post", "/v1/offers/current/accept") => vec![Plan::own(
             "POST",
             "/v1/offers/current/accept",
@@ -3137,6 +3140,7 @@ fn key_open(method: &str, path: &str) -> bool {
             // Its link token names the only session it reads: `screening_page.rs` covers a
             // second organization.
             | ("get", "/v1/screening/current")
+            | ("get", "/v1/assessments/current" | "/v1/assessments/current/submit-status")
     )
 }
 

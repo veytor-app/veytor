@@ -517,6 +517,13 @@ fn requirement(
             Some(json!({ "reopen_link": false })),
         ),
         ("get", "/v1/screening/current") => (Nothing, "GET", "/v1/screening/current", None),
+        ("get", "/v1/assessments/current") => (Nothing, "GET", "/v1/assessments/current", None),
+        ("get", "/v1/assessments/current/submit-status") => (
+            Nothing,
+            "GET",
+            "/v1/assessments/current/submit-status",
+            None,
+        ),
         ("post", "/v1/offers/current/accept") => (
             Nothing,
             "POST",

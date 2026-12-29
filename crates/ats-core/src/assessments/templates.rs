@@ -159,12 +159,14 @@ pub struct TemplatePatch {
 }
 
 /// A template's validated content.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Content {
     pub title: String,
     pub language: JobLanguage,
     pub instructions: String,
+    #[serde(default)]
     pub time_limit_minutes: Option<u16>,
+    #[serde(default)]
     pub questions: Vec<Question>,
 }
 
