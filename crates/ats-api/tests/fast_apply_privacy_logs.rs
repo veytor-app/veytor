@@ -50,7 +50,7 @@ fn assert_no_code(what: &str, text: &str, code: &str) {
 async fn an_application_leaves_no_personal_data_in_logs_jobs_or_problems() {
     let logs = CapturedLogs::default();
     let guard = logs.install();
-    let f = fixture().await;
+    let f = fixture_with_network().await;
     let mut input = f.input().await;
     input["full_name"] = json!(NAME);
     input["email"] = json!(EMAIL);

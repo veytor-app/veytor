@@ -373,7 +373,7 @@ fn erasure_of(email: &str) -> Value {
 
 #[tokio::test]
 async fn staff_erase_only_the_unconfirmed_submissions_of_the_email_they_name() {
-    let f = fixture().await;
+    let f = fixture_with_network().await;
     assert_eq!(f.apply(&f.input().await).await.status, 202);
     let mut other = f.input().await;
     other["email"] = json!("other@example.com");

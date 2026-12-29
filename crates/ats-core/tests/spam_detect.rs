@@ -120,7 +120,18 @@ impl World {
     async fn applicant(&self, text: &str) -> Applied {
         let candidate = self.candidate().await;
         let applied = self.apply(candidate, before(120)).await;
-        let (org, unit, application) = (self.org.as_uuid(), self.unit, applied.application);
+        self.attach_resume(self.org, self.unit, applied, text).await;
+        applied
+    }
+
+    async fn attach_resume(
+        &self,
+        org: OrganizationId,
+        unit: BusinessUnitId,
+        applied: Applied,
+        text: &str,
+    ) {
+        let (candidate, application) = (applied.candidate, applied.application);
         let document = Uuid::new_v4();
         self.execute(&format!(
             "INSERT INTO candidate_documents (id, organization_id, business_unit_id,
@@ -139,7 +150,6 @@ impl World {
                  now())"
         ))
         .await;
-        applied
     }
 
     /// The confirmed (or still pending) submission of `applied`, with a mark of network
@@ -429,6 +439,17 @@ async fn the_same_network_in_other_units_and_organizations_cannot_complete_a_bur
             .await
             .application_id;
             world
+                .attach_resume(
+                    org,
+                    unit,
+                    Applied {
+                        candidate,
+                        application,
+                    },
+                    "Example",
+                )
+                .await;
+            world
                 .submitted_in(
                     org,
                     unit,
@@ -696,7 +717,7 @@ async fn a_review_in_the_same_gap_counts_only_the_rejected_evidence() {
             world.review("confirmed_spam", &trio[..1]),
         )
         .await;
-    assert_eq!(world.text("SELECT count(*)::text FROM spam_cluster_members WHERE cluster_open AND reasons = ARRAY['matches_confirmed_spam']").await, "1");
+    assert_eq!(world.text("SELECT count(*)::text FROM spam_cluster_members WHERE cluster_open AND reasons = ARRAY['near_duplicate_resume','matches_confirmed_spam']").await, "1");
     assert_eq!(world.wrong_totals().await, "0");
 }
 
