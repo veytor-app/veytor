@@ -2195,6 +2195,19 @@ fn plans(
                 Plan::own("GET", "/v1/analytics/dashboards/executive", None),
                 Plan::own("GET", "/v1/analytics/dashboards/jobs_funnel", None),
                 Plan::own("GET", "/v1/analytics/dashboards/talent_privacy", None),
+                Plan::own("GET", "/v1/analytics/dashboards/sourcing", None),
+                Plan::own("GET", "/v1/analytics/dashboards/interviews", None),
+                Plan::own("GET", "/v1/analytics/dashboards/offers", None),
+                Plan::foreign(
+                    "GET",
+                    format!("/v1/analytics/dashboards/interviews?business_unit_id={unit}"),
+                    None,
+                ),
+                Plan::foreign(
+                    "GET",
+                    format!("/v1/analytics/dashboards/offers?business_unit_id={unit}"),
+                    None,
+                ),
                 Plan::foreign(
                     "GET",
                     format!("/v1/analytics/dashboards/executive?business_unit_id={unit}"),
@@ -2224,6 +2237,19 @@ fn plans(
             let query = "dashboard=executive&widget=funnel&bar=applied";
             let mut plans = vec![
                 Plan::own("GET", format!("/v1/analytics/drilldown?{query}"), None),
+                Plan::own(
+                    "GET",
+                    "/v1/analytics/drilldown?dashboard=offers&widget=offer_funnel&bar=created",
+                    None,
+                ),
+                Plan::foreign(
+                    "GET",
+                    format!(
+                        "/v1/analytics/drilldown?dashboard=offers&widget=offer_funnel\
+                         &bar=created&business_unit_id={unit}"
+                    ),
+                    None,
+                ),
                 Plan::foreign(
                     "GET",
                     format!("/v1/analytics/drilldown?{query}&business_unit_id={unit}"),

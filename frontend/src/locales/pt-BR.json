@@ -4353,6 +4353,8 @@
       "hires": "Contratações",
       "time_to_hire": "Tempo até a contratação",
       "time_to_fill": "Tempo de preenchimento",
+      "offer_acceptance_rate": "Aceitação de ofertas",
+      "job_boards": "Sites de vagas",
       "funnel": "Funil de contratação",
       "applications_per_week": "Candidaturas por semana",
       "hires_per_week": "Contratações por semana",
@@ -4398,7 +4400,8 @@
       "job_board": "Portal de vagas",
       "referral": "Indicação",
       "email": "E-mail",
-      "talent_rediscovery": "Redescoberta de talentos"
+      "talent_rediscovery": "Redescoberta de talentos",
+      "(unknown)": "Site não identificado"
     },
     "purposes": {
       "ai_scoring": "Avaliação por IA",

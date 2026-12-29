@@ -8,6 +8,8 @@
 mod dashboards;
 mod decimal;
 mod drilldown;
+mod interviews;
+mod offers;
 mod period;
 #[cfg(feature = "test-support")]
 pub mod reference;
@@ -17,7 +19,7 @@ mod sql;
 mod tests;
 mod widgets;
 
-pub use dashboards::{Dashboard, DashboardRequest, dashboard};
+pub use dashboards::{DEFAULT_FEEDBACK_SLA_HOURS, Dashboard, DashboardRequest, dashboard};
 pub use decimal::{Decimal2, InvalidDecimal};
 pub use drilldown::{
     DrilldownItem, DrilldownPage, DrilldownRequest, Measure, check_drilldown, decode_cursor,
