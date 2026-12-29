@@ -332,24 +332,27 @@ async fn an_api_key_starts_and_cancels_a_screening() {
     assert_eq!(cancelled.status, 200, "{}", cancelled.text);
 }
 
-#[tokio::test]
-async fn staff_play_verified_audio_and_lose_access_after_a_contact_correction() {
-    use ats_core::storage::{
-        ConfiguredStore, ContentKind, DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore, ObjectKey,
-        ObjectStore,
-    };
-    use http_body_util::BodyExt;
-    use sha2::{Digest, Sha256};
-    use tower::ServiceExt;
+async fn playable_answer(root: &std::path::Path) -> (World, Uuid, String, Vec<u8>) {
+    use ats_core::storage::{ConfiguredStore, DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore};
 
-    let root = tempfile::tempdir().unwrap();
     let store = Arc::new(LocalFsObjectStore::new(
-        root.path().to_owned(),
+        root.to_owned(),
         vec![1; 32].into(),
         DEFAULT_MAX_OBJECT_BYTES,
         Arc::new(ats_core::ai::SystemClock),
     ));
     let world = World::with_storage(Some(ConfiguredStore::Local(store.clone()))).await;
+    let (session, uri, bytes) = insert_audio_answer(&world, Some(&store)).await;
+    (world, session, uri, bytes)
+}
+
+async fn insert_audio_answer(
+    world: &World,
+    store: Option<&ats_core::storage::LocalFsObjectStore>,
+) -> (Uuid, String, Vec<u8>) {
+    use ats_core::storage::{ContentKind, ObjectKey, ObjectStore};
+    use sha2::{Digest, Sha256};
+
     world.questions().await;
     let started = world
         .start(&world.recruiter, json!({"channel":"email"}))
@@ -364,7 +367,9 @@ async fn staff_play_verified_audio_and_lose_access_after_a_contact_correction() 
     )
     .unwrap();
     let bytes = ats_core::ai::ogg::opus_fixture(3, &[]);
-    store.put(&key, &bytes, ContentKind::Ogg).await.unwrap();
+    if let Some(store) = store {
+        store.put(&key, &bytes, ContentKind::Ogg).await.unwrap();
+    }
     let mut tx = world.app.pool.begin().await.unwrap();
     sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
         .bind(world.org.as_uuid().to_string())
@@ -384,6 +389,97 @@ async fn staff_play_verified_audio_and_lose_access_after_a_contact_correction() 
     let uri = world.uri(&format!(
         "screening-sessions/{session}/messages/{message}/audio"
     ));
+    (session, uri, bytes)
+}
+
+#[tokio::test]
+async fn stalled_audio_reads_reserve_capacity_until_the_request_is_cancelled() {
+    use ats_core::storage::{ConfiguredStore, DEFAULT_MAX_OBJECT_BYTES, S3ObjectStore};
+    use tokio::net::TcpListener;
+    use tower::ServiceExt;
+
+    // Keep the connections open without sending a response. No request reaches the test bucket.
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let mut settings = testing::s3::settings_from_env();
+    settings.endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let store = S3ObjectStore::new(
+        settings,
+        DEFAULT_MAX_OBJECT_BYTES,
+        Arc::new(ats_core::ai::SystemClock),
+    )
+    .unwrap();
+    let world = World::with_storage(Some(ConfiguredStore::S3(Arc::new(store)))).await;
+    let (_, uri, _) = insert_audio_answer(&world, None).await;
+    let request = || common::session_request("GET", &uri, Some(&world.recruiter), None);
+    let mut first = Box::pin(world.router.clone().oneshot(request()));
+    let mut second = Box::pin(world.router.clone().oneshot(request()));
+    let connections = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::select! {
+            result = &mut first => panic!("first download finished early: {:?}", result.unwrap().status()),
+            result = &mut second => panic!("second download finished early: {:?}", result.unwrap().status()),
+            sockets = async { (listener.accept().await.unwrap(), listener.accept().await.unwrap()) } => sockets,
+        }
+    })
+    .await
+    .expect("both downloads reached storage");
+    let busy = tokio::time::timeout(
+        Duration::from_secs(10),
+        common::send(&world.router, request()),
+    )
+    .await
+    .expect("the third request returned without waiting for storage");
+    problem(&busy, 503, "screening-audio-busy");
+    drop(first);
+    let mut replacement = Box::pin(world.router.clone().oneshot(request()));
+    let reopened = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::select! {
+            result = &mut replacement => panic!("replacement finished early: {:?}", result.unwrap().status()),
+            socket = listener.accept() => socket.unwrap(),
+        }
+    })
+    .await
+    .expect("cancelling the first request freed its slot");
+    drop((second, replacement, connections, reopened));
+    let count: i64 = world
+        .scalar("SELECT count(*) FROM audit_logs WHERE action = 'screening.audio_accessed'")
+        .await;
+    assert_eq!(count, 0);
+}
+
+#[tokio::test]
+async fn stalled_audio_responses_leave_session_reads_available_and_reject_a_third_download() {
+    use tower::ServiceExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let (world, session, uri, _) = playable_answer(root.path()).await;
+    let request = || common::session_request("GET", &uri, Some(&world.recruiter), None);
+    let first = world.router.clone().oneshot(request()).await.unwrap();
+    let second = world.router.clone().oneshot(request()).await.unwrap();
+    assert_eq!(first.status(), 200);
+    assert_eq!(second.status(), 200);
+
+    let busy = common::send(&world.router, request()).await;
+    problem(&busy, 503, "screening-audio-busy");
+    let session_uri = world.uri(&format!("screening-sessions/{session}"));
+    assert_eq!(world.get(&world.recruiter, &session_uri).await.status, 200);
+    let count: i64 = world
+        .scalar("SELECT count(*) FROM audit_logs WHERE action = 'screening.audio_accessed'")
+        .await;
+    assert_eq!(count, 2);
+
+    drop(first);
+    let replacement = world.router.clone().oneshot(request()).await.unwrap();
+    assert_eq!(replacement.status(), 200);
+    drop((second, replacement));
+}
+
+#[tokio::test]
+async fn staff_play_verified_audio_and_lose_access_after_a_contact_correction() {
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let (world, _, uri, bytes) = playable_answer(root.path()).await;
     let request = || common::session_request("GET", &uri, Some(&world.recruiter), None);
     let response = world.router.clone().oneshot(request()).await.unwrap();
     assert_eq!(response.status(), 200);
