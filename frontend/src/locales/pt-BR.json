@@ -5138,6 +5138,8 @@
     "cancel": "Cancelar",
     "clear": "Remover perfil",
     "closed": "A vaga foi encerrada ou preenchida. Recarregue a página.",
+    "templateUnconfirmed": "Não foi possível confirmar a alteração. Feche o editor e confira a biblioteca de modelos antes de tentar novamente.",
+    "profileUnconfirmed": "Não foi possível confirmar a alteração. Confira o perfil DISC ideal da vaga antes de tentar novamente.",
     "failed": "Não foi possível salvar. Revise os campos e tente novamente.",
     "preview": "Prévia",
     "saved": "Salvo",

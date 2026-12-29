@@ -8,7 +8,7 @@ const directions = [
   [0, 1],
   [-1, 0],
 ] as const;
-const tones = ["stroke-primary fill-primary/10", "stroke-ember fill-ember/10"];
+const tones = ["stroke-primary fill-primary/10", "stroke-ember-foreground fill-ember/10"];
 
 function vertex(index: number, share: number) {
   const [x, y] = directions[index] ?? [0, 0];
