@@ -24,7 +24,11 @@ fn outreach_contract_keeps_notice_fields_out_of_client_writes() {
 
 mod common;
 
-use common::{AuthApp, call, fast_apply::open_job};
+#[path = "common/fast_apply.rs"]
+mod fast_apply;
+
+use common::{AuthApp, call};
+use fast_apply::open_job;
 use serde_json::json;
 
 #[tokio::test]
