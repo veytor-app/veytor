@@ -11,7 +11,7 @@ use crate::ids::{BusinessUnitId, CandidateId};
 use crate::storage::ObjectKey;
 use crate::tenancy::TenantTx;
 
-#[derive(FromRow, PartialEq, Eq)]
+#[derive(FromRow)]
 pub(crate) struct Audio {
     pub media_ref: Option<Vec<u8>>,
     pub media_object_key: Option<String>,

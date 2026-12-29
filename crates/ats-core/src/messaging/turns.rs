@@ -249,7 +249,7 @@ pub async fn sweep_all(
             let now = sessions::database_now(&mut tx).await?;
             tx.commit().await?;
             let swept = sweep(pool, services, lock_timeout, organization, now).await?;
-            super::audio::sweep(pool, &scope, lock_timeout, now, upload).await?;
+            sweep_audio(pool, lock_timeout, organization, now, upload).await?;
             Ok(swept)
         }
         .await;
@@ -265,6 +265,24 @@ pub async fn sweep_all(
         }
     }
     first_error.map_or(Ok(total), Err)
+}
+
+/// Reconcile abandoned uploads and expire attempts for one organization at the sweep clock.
+pub async fn sweep_audio(
+    pool: &PgPool,
+    lock_timeout: Duration,
+    organization: OrganizationId,
+    now: Timestamp,
+    upload: super::audio::UploadSettings,
+) -> Result<(), DbError> {
+    super::audio::sweep(
+        pool,
+        &TenantScope::new(organization),
+        lock_timeout,
+        now,
+        upload,
+    )
+    .await
 }
 
 /// Maintains one organization's sessions at `now`: expires the silent ones and those of disabled

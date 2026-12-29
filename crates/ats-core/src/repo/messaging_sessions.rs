@@ -88,6 +88,11 @@ ORDER BY m.session_id, m.turn, m.created_at, m.id";
         .await?)
 }
 
+pub(crate) struct Erased {
+    pub ended: Vec<(Uuid, String)>,
+    pub objects: Vec<crate::storage::ObjectKey>,
+}
+
 /// Ends the candidate's open sessions and removes the recipient, the bodies, and the provider
 /// hashes of all of them; a delivery not yet sent is skipped (spec §7.14). The rows stay for the
 /// funnel counts. The caller holds the candidate lock.
@@ -96,7 +101,7 @@ pub(crate) async fn erase(
     unit: BusinessUnitId,
     candidate: CandidateId,
     now: Timestamp,
-) -> Result<(Vec<(Uuid, String)>, Vec<crate::storage::ObjectKey>), DbError> {
+) -> Result<Erased, DbError> {
     const OPEN: &str = "SELECT id, status FROM messaging_sessions
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
     AND ended_at IS NULL
@@ -139,7 +144,7 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id 
             .execute(tx.conn())
             .await?;
     }
-    Ok((ended, objects))
+    Ok(Erased { ended, objects })
 }
 
 /// What routing reads about an application.

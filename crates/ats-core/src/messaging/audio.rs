@@ -633,11 +633,21 @@ pub(super) async fn sweep(
 }
 
 /// A confirmed reference captured under the candidate and session locks.
-#[derive(PartialEq, Eq)]
 pub struct Playback {
     candidate: crate::ids::CandidateId,
     row: rows::Audio,
 }
+
+impl PartialEq for Playback {
+    fn eq(&self, other: &Self) -> bool {
+        self.candidate == other.candidate
+            && self.row.media_object_key == other.row.media_object_key
+            && self.row.media_bytes == other.row.media_bytes
+            && self.row.media_sha256 == other.row.media_sha256
+    }
+}
+
+impl Eq for Playback {}
 
 impl Playback {
     pub async fn read(

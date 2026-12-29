@@ -34,6 +34,10 @@ struct World {
 
 impl World {
     async fn new() -> Self {
+        Self::with_storage(None).await
+    }
+
+    async fn with_storage(storage: Option<ats_core::storage::ConfiguredStore>) -> Self {
         let app = AuthApp::new().await;
         let pool = &app.pool;
         let (org, unit) = testing::create_organization(pool, "screening-api").await;
@@ -70,6 +74,7 @@ impl World {
                 sessions: SessionSettings::default(),
                 trusted_proxies: Vec::new(),
             });
+        state.storage = storage;
         state.email = Some(Arc::new(ats_core::email::RecordingEmailSender::default()));
         state.screening_hash_key = Some(testing::screening_hash_key());
         let key = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
@@ -325,4 +330,104 @@ async fn an_api_key_starts_and_cancels_a_screening() {
     let cancel = world.uri(&format!("screening-sessions/{id}/cancel"));
     let cancelled = world.with_key(&key, "POST", &cancel, None).await;
     assert_eq!(cancelled.status, 200, "{}", cancelled.text);
+}
+
+#[tokio::test]
+async fn staff_play_verified_audio_and_lose_access_after_a_contact_correction() {
+    use ats_core::storage::{
+        ConfiguredStore, ContentKind, DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore, ObjectKey,
+        ObjectStore,
+    };
+    use http_body_util::BodyExt;
+    use sha2::{Digest, Sha256};
+    use tower::ServiceExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let store = Arc::new(LocalFsObjectStore::new(
+        root.path().to_owned(),
+        vec![1; 32].into(),
+        DEFAULT_MAX_OBJECT_BYTES,
+        Arc::new(ats_core::ai::SystemClock),
+    ));
+    let world = World::with_storage(Some(ConfiguredStore::Local(store.clone()))).await;
+    world.questions().await;
+    let started = world
+        .start(&world.recruiter, json!({"channel":"email"}))
+        .await;
+    assert_eq!(started.status, 201);
+    let session = Uuid::parse_str(started.json()["id"].as_str().unwrap()).unwrap();
+    let message = Uuid::new_v4();
+    let key = ObjectKey::for_organization(
+        world.org.as_uuid(),
+        "screening",
+        &format!("{session}/{message}.ogg"),
+    )
+    .unwrap();
+    let bytes = ats_core::ai::ogg::opus_fixture(3, &[]);
+    store.put(&key, &bytes, ContentKind::Ogg).await.unwrap();
+    let mut tx = world.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(world.org.as_uuid().to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO messaging_messages
+        (id, organization_id, business_unit_id, session_id, candidate_id, channel, direction, role,
+         turn, content_kind, counted, received_at, created_at, updated_at, media_object_key,
+         media_upload_state, media_bytes, media_seconds, media_sha256, transcript_status)
+        SELECT $2, organization_id, business_unit_id, id, candidate_id, 'whatsapp', 'inbound', 'answer',
+         2, 'audio', true, now(), now(), now(), $3, 'confirmed', $4, 3, $5, 'skipped_no_consent'
+        FROM messaging_sessions WHERE organization_id = $1 AND id = $6")
+        .bind(world.org.as_uuid()).bind(message).bind(key.as_str()).bind(bytes.len() as i32)
+        .bind(Sha256::digest(&bytes).to_vec()).bind(session).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    let uri = world.uri(&format!(
+        "screening-sessions/{session}/messages/{message}/audio"
+    ));
+    let request = || common::session_request("GET", &uri, Some(&world.recruiter), None);
+    let response = world.router.clone().oneshot(request()).await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["content-type"], "audio/ogg");
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    assert_eq!(response.headers()["referrer-policy"], "no-referrer");
+    assert_eq!(
+        response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .as_ref(),
+        bytes.as_slice()
+    );
+    let mut tx = world.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(world.org.as_uuid().to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE messaging_sessions SET recipient_unverified_at = now()
+        WHERE organization_id = $1 AND id = $2",
+    )
+    .bind(world.org.as_uuid())
+    .bind(session)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        world
+            .router
+            .clone()
+            .oneshot(request())
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    let count: i64 = world
+        .scalar("SELECT count(*) FROM audit_logs WHERE action = 'screening.audio_accessed'")
+        .await;
+    assert_eq!(count, 1);
 }

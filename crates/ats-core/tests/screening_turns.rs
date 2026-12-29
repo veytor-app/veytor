@@ -631,3 +631,69 @@ async fn a_stop_during_an_upload_leaves_a_deletion_and_no_playable_audio() {
         1
     );
 }
+
+#[tokio::test]
+async fn a_lost_upload_survives_stop_until_both_cleanup_deadlines_pass() {
+    let world = World::in_loop().await;
+    world
+        .send(
+            "voice",
+            Content::Audio(Secret::new("voice".to_owned())),
+            None,
+        )
+        .await;
+    let message = world.job(0).trigger_message_id;
+    let key = format!(
+        "orgs/{}/screening/{}/{}.ogg",
+        world.fixture.org.as_uuid(),
+        world.session,
+        message
+    );
+    world.fixture.run(&format!("UPDATE messaging_messages SET media_object_key = '{key}',
+        media_upload_state = 'pending', media_upload_start_by = clock_timestamp() + interval '60 seconds',
+        media_sha256 = decode(repeat('01', 32), 'hex'), media_bytes = 100, media_seconds = 4,
+        updated_at = clock_timestamp() WHERE content_kind = 'audio'")).await;
+    world.reply("stop", "STOP", None).await;
+    let now = Timestamp::now();
+    let mut tx = tenant_tx(&world.fixture.pool, world.fixture.org).await;
+    let pending =
+        ats_core::messaging::audio::playback(&mut tx, world.fixture.unit, world.session, message)
+            .await
+            .unwrap();
+    assert!(pending.is_none());
+    tx.commit().await.unwrap();
+    assert_eq!(
+        world
+            .fixture
+            .count("SELECT count(*) FROM messaging_messages WHERE media_upload_state = 'pending'")
+            .await,
+        1
+    );
+    let before = now.checked_add(SignedDuration::from_mins(10)).unwrap();
+    let after = now.checked_add(SignedDuration::from_mins(31)).unwrap();
+    for (time, expected) in [(before, 0), (after, 2), (after, 2)] {
+        ats_core::messaging::turns::sweep_audio(
+            &world.fixture.pool,
+            LOCK,
+            world.fixture.org,
+            time,
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            world
+                .fixture
+                .count("SELECT count(*) FROM object_deletions WHERE reason = 'upload_reconcile'")
+                .await,
+            expected
+        );
+    }
+    assert_eq!(
+        world
+            .fixture
+            .count("SELECT count(*) FROM messaging_messages WHERE media_object_key IS NOT NULL")
+            .await,
+        0
+    );
+}
