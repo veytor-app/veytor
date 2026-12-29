@@ -2385,6 +2385,8 @@
           }
         },
         "interviews": {
+          "read": "Ver entrevistas gravadas",
+          "manage": "Gerenciar entrevistas gravadas",
           "feedback": {
             "write": "Registrar avaliação de entrevista"
           }

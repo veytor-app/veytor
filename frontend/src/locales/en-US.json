@@ -2385,6 +2385,8 @@
           }
         },
         "interviews": {
+          "read": "View recorded interviews",
+          "manage": "Manage recorded interviews",
           "feedback": {
             "write": "Write interview feedback"
           }
