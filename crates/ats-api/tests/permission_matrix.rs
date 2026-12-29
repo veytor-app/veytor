@@ -843,7 +843,7 @@ fn requirement(
             Some(json!({"decision":"dismiss","revision":1,"reject":[]})),
         ),
         ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/spam-summary") => (
-            Unit(UnitPermission::ApplicationsRead),
+            Unit(UnitPermission::ApplicationsManage),
             "GET",
             "/v1/business-units/{u}/jobs/{pj}/spam-summary",
             None,

@@ -219,7 +219,7 @@ The migration adds a foreign key to `organizations(id)` on `organization_id` in 
 | `scorecards.read_all` | unit | owner, admin, recruiter, hiring_manager (users only) |
 | `career_site.manage` | unit | owner, admin, recruiter (users only, never a key; career site spec §7.1) |
 | `analytics.read` | unit | owner, admin, recruiter, hiring_manager |
-| `spam.review` | unit | owner, admin, recruiter |
+| `spam.review` | unit | owner, admin, recruiter (users only, never a key) |
 | `referrals.create` | unit | owner, admin, recruiter, hiring_manager, interviewer (users only, never a key; career site spec §7.1) |
 | `scheduling.read` | unit | owner, admin, recruiter, hiring_manager (interview scheduling spec §7.1) |
 | `scheduling.manage` | unit | owner, admin, recruiter, hiring_manager (interview scheduling spec §7.1) |

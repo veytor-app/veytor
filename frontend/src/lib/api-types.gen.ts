@@ -1987,7 +1987,7 @@ export interface paths {
         };
         /**
          * How many open clusters touch a job, for the board's banner.
-         * @description Requires `applications.read`.
+         * @description Requires `applications.manage`, so an external client never learns of it.
          */
         get: operations["getJobSpamSummary"];
         put?: never;
