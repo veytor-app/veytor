@@ -2422,6 +2422,10 @@
         "analytics": {
           "read": "Ver painéis de recrutamento"
         },
+        "outreach": {
+          "read": "Ver candidatos em potencial e sequências de contato",
+          "manage": "Gerenciar candidatos em potencial e sequências de contato"
+        },
         "screening": {
           "read": "Ver sessões de triagem",
           "manage": "Confirmar destinatários de triagem"
