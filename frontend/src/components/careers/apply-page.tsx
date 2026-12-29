@@ -11,6 +11,7 @@ import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
 import { isApiError } from "@/lib/api-client";
 import type { Attribution } from "@/lib/attribution";
+import { useHasChosenLocale } from "@/lib/content-language";
 import {
   type ApplicationForm,
   type ApplicationReceipt,
@@ -26,6 +27,7 @@ import {
   submitFailure,
   validateApplication,
 } from "@/lib/fast-apply";
+import { publicJobQueryOptions } from "@/lib/jobs/careers";
 import { onlineWrites } from "@/lib/not-sent";
 import { portalCodes } from "@/lib/portal-code";
 
@@ -40,16 +42,26 @@ import {
   TextField,
 } from "./application-parts";
 import { ApplyReceipt } from "./apply-receipt";
+import { CareersFormPage, FormNotFound } from "./careers-form-page";
 
-export function ApplyPage({
-  organizationSlug,
-  jobId,
-  attribution,
-}: {
+type ApplyPageProps = {
   organizationSlug: string;
   jobId: string;
   attribution: Attribution;
-}) {
+};
+
+/** The application form, in the job's language. */
+export function ApplyPage(props: ApplyPageProps) {
+  const chosen = useHasChosenLocale();
+  const job = useQuery({ ...publicJobQueryOptions(props.organizationSlug, props.jobId), enabled: !chosen });
+  return (
+    <CareersFormPage content={job} testId="apply" copy="jobs.fastApply">
+      <Application {...props} />
+    </CareersFormPage>
+  );
+}
+
+function Application({ organizationSlug, jobId, attribution }: ApplyPageProps) {
   const { t, i18n } = useTranslation();
   const locale: FormLocale = i18n.resolvedLanguage === "pt-BR" ? "pt-BR" : "en-US";
   // Changing the language keeps what is typed while the other locale's notices load.
@@ -104,12 +116,7 @@ export function ApplyPage({
   }
   if (form.isPending) return <QueryLoading testId="apply-loading" label={t("jobs.fastApply.loading")} />;
   if (gone) {
-    return (
-      <div className="bg-card grid gap-2 shadow-card rounded-xl border p-5" data-testid="apply-not-found">
-        <h1 className="font-display text-2xl font-semibold">{t("jobs.careers.notFoundTitle")}</h1>
-        <p className="text-muted-foreground">{t("jobs.careers.notFoundDescription")}</p>
-      </div>
-    );
+    return <FormNotFound testId="apply" />;
   }
   return (
     <QueryError

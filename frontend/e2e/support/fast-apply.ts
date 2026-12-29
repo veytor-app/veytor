@@ -158,6 +158,9 @@ export function fastApplyFixture({
     const { pathname } = new URL(request.url);
     const route = `${request.method} ${pathname}`;
     switch (route) {
+      // The form pages read the job for its language before they ask for the form.
+      case `GET ${jobPath}`:
+        return Response.json({ language: fastApplyForm.job.language });
       case `GET ${jobPath}/application-form`:
         return Response.json(fastApplyForm);
       case `POST ${jobPath}/applications`: {
@@ -268,6 +271,7 @@ export const fastApplyStaffPaths = { documents: documentsPath, drops: dropsPath 
 export async function installFastApplyFixture(page: Page, options?: FastApplyFixtureOptions) {
   const fetchFastApply = fastApplyFixture(options);
   const paths = [
+    jobPath,
     `${jobPath}/application-form`,
     `${jobPath}/applications`,
     codesPath,
