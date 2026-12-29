@@ -7,7 +7,8 @@ use uuid::Uuid;
 
 /// The opaque bytes of a recording, sent as an octet stream.
 #[derive(ToSchema)]
-pub struct RecordingBytes(#[schema(value_type = String, format = Binary)] pub Vec<u8>);
+#[schema(value_type = String, format = Binary)]
+pub struct RecordingBytes(pub Vec<u8>);
 
 /// The multipart body of a transcript upload.
 #[derive(ToSchema)]
