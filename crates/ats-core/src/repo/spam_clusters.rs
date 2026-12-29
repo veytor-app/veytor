@@ -260,11 +260,6 @@ pub async fn job_summary(
         .await?)
 }
 
-const MEMBERS_AMONG: &str = "\
-SELECT application_id FROM spam_cluster_members
-WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND cluster_id = $3
-    AND application_id = ANY($4)";
-
 const MEMBER_IDS: &str = "\
 SELECT application_id FROM spam_cluster_members
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND cluster_id = $3
@@ -303,23 +298,6 @@ const INSERT_REVIEW: &str = "\
 INSERT INTO spam_cluster_reviews (id, cluster_id, organization_id, business_unit_id, decision,
     revision, reviewed_by, rejected_count, kept_count, bulk_move_ids, reviewed_at)
 VALUES ($3, $4, $1, $2, $5, $6, $7, $8, $9, $10, to_timestamp($11::float8 / 1000000))";
-
-/// Those of `applications` that are members of `cluster`.
-pub(crate) async fn members_among(
-    tx: &mut TenantTx,
-    unit: BusinessUnitId,
-    cluster: SpamClusterId,
-    applications: &[Uuid],
-) -> Result<Vec<Uuid>, DbError> {
-    let organization = tx.organization_id().as_uuid();
-    Ok(sqlx::query_scalar(&tenant_sql(MEMBERS_AMONG))
-        .bind(organization)
-        .bind(unit.as_uuid())
-        .bind(cluster.as_uuid())
-        .bind(applications)
-        .fetch_all(tx.conn())
-        .await?)
-}
 
 /// Every member of `cluster`, in the order they joined.
 pub(crate) async fn member_ids(

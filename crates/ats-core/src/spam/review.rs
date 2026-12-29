@@ -71,7 +71,7 @@ impl From<ApplicationError> for ReviewError {
 
 /// Reviews a cluster in the caller's transaction, which it must roll back on any error.
 ///
-/// Locks: the selected candidates, their applications, the cluster, then the target stages
+/// Locks: the members' candidates, their applications, the cluster, then the target stages
 /// (ADR 0021 A3).
 pub async fn review(
     tx: &mut TenantTx,
@@ -93,13 +93,21 @@ pub async fn review(
     }
     let ids: Vec<_> = selected.keys().copied().collect();
 
-    // Resolved without locks; membership is checked again under the cluster lock.
-    let found = repo::members_among(tx, unit, input.cluster, &ids).await?;
-    let locked = if found.is_empty() {
+    // Every member is locked, not only the selection: the review writes each member's row a
+    // second time in one transaction (its status, then its outcome), so PostgreSQL checks the
+    // row's application key again and locks that application. Taken after the cluster, that
+    // lock would invert the order. Read without locks: the revision check below refuses any
+    // change of the members.
+    let members = repo::member_ids(tx, unit, input.cluster).await?;
+    let locked = if members.is_empty() {
         None
     } else {
-        let found: Vec<_> = found.into_iter().map(ApplicationId::from_uuid).collect();
-        Some(bulk::lock(tx, unit, &found).await?)
+        let members: Vec<_> = members
+            .iter()
+            .copied()
+            .map(ApplicationId::from_uuid)
+            .collect();
+        Some(bulk::lock(tx, unit, &members).await?)
     };
     let cluster = repo::lock(tx, unit, input.cluster)
         .await?
@@ -112,11 +120,8 @@ pub async fn review(
             revision: cluster.revision,
         });
     }
-    if repo::members_among(tx, unit, input.cluster, &ids)
-        .await?
-        .len()
-        != ids.len()
-    {
+    let member_set: BTreeSet<_> = members.iter().copied().collect();
+    if ids.iter().any(|id| !member_set.contains(id)) {
         return Err(ReviewError::NotAMember);
     }
 
@@ -161,8 +166,7 @@ pub async fn review(
             .bulk_move_ids;
     }
 
-    let kept: Vec<_> = repo::member_ids(tx, unit, input.cluster)
-        .await?
+    let kept: Vec<_> = members
         .into_iter()
         .filter(|id| !selected.contains_key(id))
         .collect();
