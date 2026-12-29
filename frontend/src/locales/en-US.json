@@ -4370,8 +4370,6 @@
       "anonymized": "Candidates anonymized",
       "retention_backlog": "Past retention date",
       "object_deletion_backlog": "Files waiting for deletion",
-      "offer_acceptance_rate": "Offer acceptance rate",
-      "job_boards": "Job boards",
       "interviews_booked": "Interviews booked",
       "interviews_held": "Interviews held",
       "interviews_cancelled": "Cancelled interviews",
