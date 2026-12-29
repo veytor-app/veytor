@@ -26,6 +26,9 @@ export function Feedback({ issues, value }: { issues?: Issue[]; value?: string }
   const { t } = useTranslation();
   return issues?.map((issue) => {
     const { start, end, legal_reference: reference } = issue;
+    // The server checks trimmed text and returns UTF-16 offsets in that text.
+    const checked = value?.trimStart();
+    const offset = value && checked ? value.length - checked.length : 0;
     const warning = issue.severity === "warn";
     const key = issue.code?.startsWith("assessment.compliance.") ? "compliance" : issue.code?.split(".")[1];
     return (
@@ -37,13 +40,21 @@ export function Feedback({ issues, value }: { issues?: Issue[]; value?: string }
         <p>
           {t(`assessments.errors.${key}`, { defaultValue: t("assessments.errors.invalid") })} {reference}
         </p>
-        {value && start !== undefined && end !== undefined && start >= 0 && end > start && end <= value.length && (
-          <p className="text-foreground break-words whitespace-pre-wrap">
-            {value.slice(0, start)}
-            <mark className="bg-warning-subtle text-foreground underline">{value.slice(start, end)}</mark>
-            {value.slice(end)}
-          </p>
-        )}
+        {value &&
+          checked &&
+          start !== undefined &&
+          end !== undefined &&
+          start >= 0 &&
+          end > start &&
+          end <= checked.trimEnd().length && (
+            <p className="text-foreground break-words whitespace-pre-wrap">
+              {value.slice(0, offset + start)}
+              <mark className="bg-warning-subtle text-foreground underline">
+                {value.slice(offset + start, offset + end)}
+              </mark>
+              {value.slice(offset + end)}
+            </p>
+          )}
       </div>
     );
   });

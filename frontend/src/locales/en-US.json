@@ -5202,6 +5202,8 @@
     "cancel": "Cancel",
     "clear": "Clear profile",
     "closed": "This job is closed or filled. Reload the page.",
+    "templateUnconfirmed": "We could not confirm the change. Close this editor and check the template library before trying again.",
+    "profileUnconfirmed": "We could not confirm the change. Check the job’s ideal DISC profile before trying again.",
     "failed": "Could not save. Review the fields and try again.",
     "preview": "Preview",
     "saved": "Saved",
