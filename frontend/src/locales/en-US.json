@@ -1333,7 +1333,7 @@
         "talent_pool": "Keep me in the talent pool for future roles",
         "ai_scoring": "AI-assisted evaluation of my profile"
       },
-      "consentHint": "The talent pool consent is required. AI-assisted evaluation is optional.",
+      "consentHint": "The talent pool consent is required. AI-assisted evaluation is optional. Without it, recruiters can still open your record, but you do not appear in talent pool searches or in suggestions for new jobs.",
       "loading": "Loading the talent pool form",
       "loadFailed": "The talent pool form could not be loaded.",
       "submit": "Join the talent pool",

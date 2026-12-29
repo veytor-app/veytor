@@ -329,10 +329,18 @@ pub fn site_page(
             CareerSiteBlock::TalentPoolCta {
                 headline,
                 description,
+                button_label,
                 ..
             } => {
                 element(&mut html, "h2", headline);
                 element(&mut html, "p", description);
+                html.push_str("<p>");
+                let address = format!(
+                    "/careers/{organization}/{}/talent-pool",
+                    site.career_site_slug
+                );
+                link(&mut html, &address, button_label);
+                html.push_str("</p>");
             }
             CareerSiteBlock::WorkModelHighlight {
                 title,

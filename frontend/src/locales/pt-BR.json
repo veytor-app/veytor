@@ -1333,7 +1333,7 @@
         "talent_pool": "Quero ficar no banco de talentos para vagas futuras",
         "ai_scoring": "Avaliação do meu perfil com apoio de IA"
       },
-      "consentHint": "O consentimento para o banco de talentos é obrigatório. A avaliação com apoio de IA é opcional.",
+      "consentHint": "O consentimento para o banco de talentos é obrigatório. A avaliação com apoio de IA é opcional. Sem ela, os recrutadores ainda podem abrir seu cadastro, mas você não aparece nas buscas do banco de talentos nem nas sugestões para novas vagas.",
       "loading": "Carregando o formulário do banco de talentos",
       "loadFailed": "Não foi possível carregar o formulário do banco de talentos.",
       "submit": "Entrar no banco de talentos",
