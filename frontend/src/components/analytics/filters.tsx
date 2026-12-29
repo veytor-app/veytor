@@ -257,7 +257,7 @@ export function FeedbackSlaFilter({ search, change }: { search: AnalyticsSearch;
         onChange={(event) => setHours(event.target.value)}
         aria-invalid={invalid}
         aria-describedby={invalid ? "analytics-sla-error" : undefined}
-        className="w-24 font-mono"
+        className="w-24 tabular-nums"
         data-testid="analytics-sla"
       />
       <Button type="submit" variant="outline" size="sm" data-testid="analytics-sla-apply">
