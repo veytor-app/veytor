@@ -145,3 +145,90 @@ fn the_instrument_has_24_blocks_with_one_statement_of_each_dimension() {
         assert_ne!(pair[0].dimensions, pair[1].dimensions, "{}", pair[1].id);
     }
 }
+
+#[test]
+fn every_statement_has_a_text_in_both_bundles_and_none_names_a_dimension() {
+    // Stems of the dimension names, in both languages.
+    let named = [
+        "dominan",
+        "dominân",
+        "influen",
+        "influên",
+        "steadi",
+        "steady",
+        "estabilidade",
+        "estável",
+        "conscien",
+        "complian",
+        "conformidade",
+    ];
+    let ids: HashSet<_> = INSTRUMENT_V1
+        .blocks
+        .iter()
+        .flat_map(|b| b.statement_ids)
+        .collect();
+    for bundle in [
+        include_str!("../../../frontend/src/locales/en-US.json"),
+        include_str!("../../../frontend/src/locales/pt-BR.json"),
+    ] {
+        let bundle: serde_json::Value = serde_json::from_str(bundle).expect("a JSON bundle");
+        let texts = bundle["assessments"]["disc"]["v1"]
+            .as_object()
+            .expect("the statement texts");
+        let keys: HashSet<_> = texts.keys().map(String::as_str).collect();
+        assert_eq!(keys, ids);
+        for (id, text) in texts {
+            let text = text.as_str().expect("a text").to_lowercase();
+            assert!(!text.trim().is_empty(), "{id}");
+            assert!(
+                !named.iter().any(|stem| text.contains(stem)),
+                "{id}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_reference_sheet_is_reproduced() {
+    let mut sheet =
+        csv::Reader::from_reader(include_str!("fixtures/disc_reference_v1.csv").as_bytes());
+    let mut rows = 0;
+    for record in sheet.records() {
+        let record = record.expect("a CSV row");
+        let number = |column: usize| record[column].parse::<u32>().expect("a number");
+        let answers: Vec<BlockAnswer> = record[1]
+            .split(' ')
+            .enumerate()
+            .map(|(n, pair)| {
+                let (most, least) = pair.split_once(':').expect("most:least");
+                INSTRUMENT_V1
+                    .answer(INSTRUMENT_V1.blocks[n].id, most, least)
+                    .expect("a valid answer")
+            })
+            .collect();
+        let answers: [BlockAnswer; BLOCK_COUNT] = answers.try_into().expect("24 answers");
+        let ideal = [2, 3, 4, 5].map(number);
+        let ideal = normalize(ideal).expect("valid ideal");
+        assert_eq!(
+            values(ideal),
+            [2, 3, 4, 5].map(number),
+            "row {}",
+            &record[0]
+        );
+        let vector = calculate(&answers);
+        assert_eq!(
+            values(vector),
+            [6, 7, 8, 9].map(number),
+            "row {}",
+            &record[0]
+        );
+        assert_eq!(
+            u32::from(distance(vector, ideal)),
+            number(10),
+            "row {}",
+            &record[0]
+        );
+        rows += 1;
+    }
+    assert_eq!(rows, 100);
+}
