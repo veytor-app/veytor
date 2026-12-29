@@ -835,8 +835,10 @@ scenario("an offline dismiss and an offline add say that nothing was sent", asyn
 for (const [status, type, message] of [
   [409, "conflict", "pipeline.rediscovery.error.decided"],
   [404, "not-found", "pipeline.rediscovery.error.gone"],
+  [409, "consent-required", "pipeline.rediscovery.error.consent"],
+  [410, "candidate-anonymized", "pipeline.error.anonymized"],
 ] as const) {
-  scenario(`after a ${status} add the drawer closes and offers nothing`, async ({ page }) => {
+  scenario(`after a ${type} add the drawer closes and offers nothing`, async ({ page }) => {
     await openSuggestion(page);
     await page.route("**/rediscovery-suggestions/*/add", (route) => route.fulfill(problem(status, type)));
     await page.getByTestId("rediscovery-add").click();
@@ -847,13 +849,36 @@ for (const [status, type, message] of [
     await expect(page.getByRole("heading", { name: translate("en-US", "pipeline.rediscovery.title") })).toBeFocused();
   });
 
-  scenario(`after a ${status} dismiss the drawer offers no add or dismiss`, async ({ page }) => {
+  scenario(`after a ${type} dismiss the drawer offers no add or dismiss`, async ({ page }) => {
     await openSuggestion(page);
     await page.route("**/rediscovery-suggestions/*/dismiss", (route) => route.fulfill(problem(status, type)));
     await page.getByTestId("rediscovery-dismiss").click();
     await expect(page.getByTestId("rediscovery-dismiss-error")).toHaveText(translate("en-US", message));
     await expect(page.getByTestId("rediscovery-add")).toHaveCount(0);
     await expect(page.getByTestId("rediscovery-dismiss")).toHaveCount(0);
+  });
+}
+
+for (const [status, type, message] of [
+  [409, "job-state-conflict", "pipeline.error.jobConflict"],
+  [409, "pipeline-not-ready", "pipeline.error.notReady"],
+  [409, "conflict", "pipeline.rediscovery.error.decided"],
+  [404, "not-found", "pipeline.rediscovery.error.gone"],
+  [410, "candidate-anonymized", "pipeline.error.anonymized"],
+] as const) {
+  const kept = type === "job-state-conflict" || type === "pipeline-not-ready";
+  scenario(`closing after a ${type} add plan ${kept ? "keeps" : "closes"} the drawer`, async ({ page }) => {
+    await openSuggestion(page);
+    await page.route("**/add-plan", (route) => route.fulfill(problem(status, type)));
+    await page.getByTestId("rediscovery-add").click();
+    await expect(page.getByTestId("rediscovery-add-error")).toHaveText(translate("en-US", message));
+    await expect(page.getByTestId("rediscovery-add-confirm")).toHaveCount(0);
+    await page.getByTestId("rediscovery-add-cancel").click();
+    await expect(page.getByTestId("rediscovery-add-dialog")).toHaveCount(0);
+    if (!kept) return expect(page.getByTestId("rediscovery-sheet")).toHaveCount(0);
+    // A closing drawer still shows its buttons while it slides out: its state says that it stays.
+    await expect(page.getByTestId("rediscovery-sheet")).toHaveAttribute("data-state", "open");
+    await expect(page.getByTestId("rediscovery-dismiss")).toBeEnabled();
   });
 }
 

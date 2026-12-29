@@ -20,12 +20,15 @@ export const isRefusedViewer = (error: unknown) => isApiError(error) && [401, 40
 export const awaitsRun = (status: string | undefined, error: unknown) =>
   status === "pending" && !isRefusedViewer(error);
 
-/** A plan read that no retry can pass: the suggestion is gone, or a colleague has decided it. */
-export const endsAdd = (error: unknown) => isApiError(error) && (error.status === 404 || error.status === 409);
+/** The refusals after which the column no longer lists the suggestion (spec §7.5). */
+const UNLISTING = ["conflict", "consent-required", "candidate-anonymized"].map((type) => `urn:talvoro:problem:${type}`);
 
-/** A refused write that leaves nothing to do with the suggestion: it is gone or already decided. */
+/** A refusal that leaves nothing to do with the suggestion: it is gone or already decided. */
 export const isDecidedOrGone = (error: unknown) =>
-  isApiError(error) && (error.status === 404 || error.type === "urn:talvoro:problem:conflict");
+  isApiError(error) && (error.status === 404 || UNLISTING.includes(error.type));
+
+/** A plan read that no retry can pass: the suggestion is gone, or the job cannot take it now. */
+export const endsAdd = (error: unknown) => isDecidedOrGone(error) || (isApiError(error) && error.status === 409);
 
 export const rediscoveryKey = (unit: string, job: string) => [...pipelineKey(unit), "rediscovery", job] as const;
 

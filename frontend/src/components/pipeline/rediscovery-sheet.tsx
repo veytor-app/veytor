@@ -194,9 +194,9 @@ function Details({
           suggestion={id}
           name={name}
           write={write}
-          cancel={(ended) => {
+          cancel={(over) => {
             setConfirming(false);
-            if (!ended) return;
+            if (!over) return;
             decided();
             close();
           }}
@@ -236,8 +236,8 @@ function AddDialog({
   suggestion: string;
   name: string;
   write: ReturnType<typeof onlineWrites>;
-  /** `ended`: the suggestion is gone or already decided, so the drawer closes too. */
-  cancel: (ended: boolean) => void;
+  /** `over`: the suggestion is gone or already decided, so the drawer closes too. */
+  cancel: (over: boolean) => void;
   failed: () => void;
   added: () => void;
   showApplication: (id: string) => void;
@@ -275,7 +275,7 @@ function AddDialog({
     <AlertDialog
       open
       onOpenChange={(open) => {
-        if (!open && !add.isPending) cancel(ended || isDecidedOrGone(add.error));
+        if (!open && !add.isPending) cancel(isDecidedOrGone(add.error) || (!plan && isDecidedOrGone(read.error)));
       }}
     >
       <AlertDialogContent data-testid="rediscovery-add-dialog">
