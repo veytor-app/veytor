@@ -2,6 +2,7 @@
 //! DISC instrument, and a job's ideal DISC profile.
 
 pub mod credential;
+pub mod deadline;
 pub mod disc;
 pub mod ideal;
 pub mod runner_items;
