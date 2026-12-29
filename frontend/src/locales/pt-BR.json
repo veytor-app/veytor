@@ -2406,6 +2406,9 @@
         "scorecards": {
           "read_all": "Ver todos os scorecards"
         },
+        "spam": {
+          "review": "Revisar grupos de suspeita de spam"
+        },
         "scheduling": {
           "read": "Ver o agendamento de entrevistas",
           "manage": "Gerenciar grupos de entrevistadores"
