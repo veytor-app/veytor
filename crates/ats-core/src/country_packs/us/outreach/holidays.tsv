@@ -1,0 +1,19 @@
+# The federal holidays of the United States.
+# Columns: country, rule, observance shift (`-` for none). One tab between columns.
+# Rules: `fixed MM-DD`; `nth <n> <weekday> <month>` (n = -1: the last); `easter <+-days>` (Western);
+# `orthodox_easter <+-days>`; `first_monday_or_friday_first <month>` (the 1st when it is a Friday,
+# else the first Monday); `once YYYY-MM-DD`; a rule may end in `except <year>`.
+# Shifts: `us_observed` (Saturday to Friday, Sunday to Monday); `next_workday` (a weekend holiday
+# also closes the first following day that is neither a weekend day nor a holiday).
+# Sources: see holiday_vectors.tsv.
+US	fixed 01-01	us_observed
+US	nth 3 monday 1	us_observed
+US	nth 3 monday 2	us_observed
+US	nth -1 monday 5	us_observed
+US	fixed 06-19	us_observed
+US	fixed 07-04	us_observed
+US	nth 1 monday 9	us_observed
+US	nth 2 monday 10	us_observed
+US	fixed 11-11	us_observed
+US	nth 4 thursday 11	us_observed
+US	fixed 12-25	us_observed
