@@ -5856,9 +5856,9 @@ export interface components {
          * @description Why an application is in a cluster. The order is the order stored.
          * @enum {string}
          */
-        ClusterReason: "NearDuplicateResume" | "NetworkBurst" | "ApplicationBurst" | "MatchesConfirmedSpam";
+        ClusterReason: "near_duplicate_resume" | "network_burst" | "application_burst" | "matches_confirmed_spam";
         /** @enum {string} */
-        ClusterStatus: "Open" | "ConfirmedSpam" | "Dismissed" | "Merged";
+        ClusterStatus: "open" | "confirmed_spam" | "dismissed" | "merged";
         /** @description The four lanes of the day. */
         CodeChannelLanes: {
             confirm: components["schemas"]["LaneUsage"];
@@ -8277,7 +8277,7 @@ export interface components {
          * @description What the review decided about a member.
          * @enum {string}
          */
-        MemberOutcome: "Rejected" | "Kept";
+        MemberOutcome: "rejected" | "kept";
         /** @description One business unit role in one unit. */
         MembershipBody: {
             /** Format: uuid */

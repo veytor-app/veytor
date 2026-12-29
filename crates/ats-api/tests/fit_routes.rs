@@ -22,7 +22,7 @@ use ats_core::ids::{BusinessUnitId, CandidateId};
 use ats_core::privacy::consents::ConsentAction;
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::sweep::sweep_organization;
-use ats_core::queue::{EvaluateFitInput, ExplainFitInput, ResumeQueue};
+use ats_core::queue::{EVALUATE_FIT_QUEUE, EvaluateFitInput, ExplainFitInput, ResumeQueue};
 use ats_core::secret::Secret;
 use ats_core::testing::resumes::RecordingResumeQueue;
 use ats_core::testing::{self, ai_feature::append_consent};
@@ -313,7 +313,8 @@ impl Fixture {
 
     async fn tasks(&self) -> i64 {
         self.count(&format!(
-            "underway.task WHERE input -> 'step_input' ->> 'application_id' = '{}'",
+            "underway.task WHERE task_queue_name = '{EVALUATE_FIT_QUEUE}'
+             AND input -> 'step_input' ->> 'application_id' = '{}'",
             self.application
         ))
         .await

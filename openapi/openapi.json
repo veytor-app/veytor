@@ -3963,19 +3963,19 @@
       "ClusterReason": {
         "description": "Why an application is in a cluster. The order is the order stored.",
         "enum": [
-          "NearDuplicateResume",
-          "NetworkBurst",
-          "ApplicationBurst",
-          "MatchesConfirmedSpam"
+          "near_duplicate_resume",
+          "network_burst",
+          "application_burst",
+          "matches_confirmed_spam"
         ],
         "type": "string"
       },
       "ClusterStatus": {
         "enum": [
-          "Open",
-          "ConfirmedSpam",
-          "Dismissed",
-          "Merged"
+          "open",
+          "confirmed_spam",
+          "dismissed",
+          "merged"
         ],
         "type": "string"
       },
@@ -11433,8 +11433,8 @@
       "MemberOutcome": {
         "description": "What the review decided about a member.",
         "enum": [
-          "Rejected",
-          "Kept"
+          "rejected",
+          "kept"
         ],
         "type": "string"
       },
