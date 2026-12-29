@@ -18,8 +18,11 @@ import { useMe } from "@/lib/access";
 import {
   type AnalyticsSearch,
   analyticsUnitIds,
+  DEFAULT_FEEDBACK_SLA_HOURS,
   DEFAULT_PERIOD,
+  feedbackSlaSchema,
   hasCustomRange,
+  MAX_FEEDBACK_SLA_HOURS,
   PERIOD_PRESETS,
   periodProblem,
   periodRange,
@@ -219,5 +222,57 @@ export function JobFilter({
         ))}
       </SelectContent>
     </Select>
+  );
+}
+
+/** The hours within which feedback counts as on time, on Interviews & SLA only (spec §7.6). */
+export function FeedbackSlaFilter({ search, change }: { search: AnalyticsSearch; change: Change }) {
+  const { t } = useTranslation();
+  const applied = String(search.feedback_sla_hours ?? DEFAULT_FEEDBACK_SLA_HOURS);
+  const [hours, setHours] = useState(applied);
+  const [invalid, setInvalid] = useState(false);
+  // A new value from the URL resets the field. A remount would drop the focus.
+  const [shown, setShown] = useState(applied);
+  if (applied !== shown) {
+    setShown(applied);
+    setHours(applied);
+    setInvalid(false);
+  }
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    const parsed = feedbackSlaSchema.safeParse(Number(hours));
+    setInvalid(!parsed.success);
+    if (parsed.success) change({ ...search, feedback_sla_hours: parsed.data });
+  }
+  return (
+    <form onSubmit={submit} className="flex flex-wrap items-center gap-2" noValidate>
+      <Label htmlFor="analytics-sla">{t("analytics.feedbackSla")}</Label>
+      <Input
+        id="analytics-sla"
+        type="number"
+        inputMode="numeric"
+        min={1}
+        max={MAX_FEEDBACK_SLA_HOURS}
+        value={hours}
+        onChange={(event) => setHours(event.target.value)}
+        aria-invalid={invalid}
+        aria-describedby={invalid ? "analytics-sla-error" : undefined}
+        className="w-24 font-mono"
+        data-testid="analytics-sla"
+      />
+      <Button type="submit" variant="outline" size="sm" data-testid="analytics-sla-apply">
+        {t("analytics.apply")}
+      </Button>
+      {invalid ? (
+        <p
+          id="analytics-sla-error"
+          role="alert"
+          data-testid="analytics-sla-error"
+          className="text-destructive w-full text-sm"
+        >
+          {t("analytics.feedbackSlaProblem", { max: MAX_FEEDBACK_SLA_HOURS })}
+        </p>
+      ) : null}
+    </form>
   );
 }

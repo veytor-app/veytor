@@ -17,18 +17,23 @@ export type WidgetOf<Kind extends Widget["kind"]> = Extract<Widget, { kind: Kind
 export type MetricValue = components["schemas"]["MetricValue"];
 export type DrilldownApplication = components["schemas"]["DrilldownApplication"];
 
-export const DASHBOARDS = ["executive", "jobs_funnel", "sourcing", "talent_privacy"] as const;
+export const DASHBOARDS = ["executive", "jobs_funnel", "sourcing", "interviews", "offers", "talent_privacy"] as const;
 export type DashboardId = (typeof DASHBOARDS)[number];
 
 export const PERIOD_PRESETS = [30, 90, 365] as const;
 export const DEFAULT_PERIOD: (typeof PERIOD_PRESETS)[number] = 90;
 export const MAX_PERIOD_DAYS = 366;
 export const REFRESH_INTERVAL_MS = 60_000;
+/** The hours within which feedback is on time, when the URL names none (spec §7.6). */
+export const DEFAULT_FEEDBACK_SLA_HOURS = 48;
+export const MAX_FEEDBACK_SLA_HOURS = 336;
 
 /** The columns of a breakdown that list their applications (spec §7.4, §7.5). */
 export const DRILLABLE_COLUMNS: readonly string[] = ["applications", "reached_interview", "hires"];
 
 const day = z.iso.date().optional().catch(undefined);
+
+export const feedbackSlaSchema = z.number().int().min(1).max(MAX_FEEDBACK_SLA_HOURS);
 
 export const analyticsSearchSchema = z.object({
   tab: z.enum(DASHBOARDS).optional().catch(undefined),
@@ -40,6 +45,7 @@ export const analyticsSearchSchema = z.object({
   to: day,
   unit: z.array(z.uuid()).optional().catch(undefined),
   job: z.uuid().optional().catch(undefined),
+  feedback_sla_hours: feedbackSlaSchema.optional().catch(undefined),
 });
 export type AnalyticsSearch = z.infer<typeof analyticsSearchSchema>;
 
@@ -101,6 +107,9 @@ export function dashboardFilters(dashboard: DashboardId, search: AnalyticsSearch
   return {
     ...(dashboard !== "talent_privacy" && search.unit?.length ? { business_unit_id: search.unit } : {}),
     ...(dashboard === "jobs_funnel" && search.job ? { job_id: search.job } : {}),
+    ...(dashboard === "interviews" && search.feedback_sla_hours
+      ? { feedback_sla_hours: search.feedback_sla_hours }
+      : {}),
   };
 }
 

@@ -395,7 +395,7 @@ A provider of the candidate data registry (ATS-002 S7) claims `resume_fingerprin
 
 ## 9. Slices and acceptance criteria
 
-Each slice is one ticket and one pull request. Order: **S1 → (S3, S4) → S5**, and **S2 after S4**; S2 is scheduled after v1. Backend engineers take S1 and S3; the frontend engineer takes S4 as soon as S1 is merged (S1 delivers the dashboard contract and four dashboards, which are all S4 ships), and S5 after S3. S2 adds its two dashboards as an additive contract change, with their pages.
+Each slice is one ticket and one pull request. Order: **S1 → (S3, S4) → S5**, and **S2 after S4**. Backend engineers take S1 and S3; the frontend engineer takes S4 as soon as S1 is merged (S1 delivers the dashboard contract and four dashboards, which are all S4 ships), and S5 after S3. S2 adds its two dashboards as an additive contract change, with their pages.
 
 "Backend" below means the slice adds no page; S2 has a backend part and a UI part. Every slice that adds or changes an API operation regenerates `openapi/openapi.json` and `frontend/src/lib/api-types.gen.ts`, so it changes `frontend/` and passes the full gate, existing E2E suite included (§10).
 
