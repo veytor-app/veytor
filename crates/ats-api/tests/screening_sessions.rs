@@ -479,7 +479,7 @@ async fn staff_play_verified_audio_and_lose_access_after_a_contact_correction() 
     use tower::ServiceExt;
 
     let root = tempfile::tempdir().unwrap();
-    let (world, _, uri, bytes) = playable_answer(root.path()).await;
+    let (world, session, uri, bytes) = playable_answer(root.path()).await;
     let request = || common::session_request("GET", &uri, Some(&world.recruiter), None);
     let response = world.router.clone().oneshot(request()).await.unwrap();
     assert_eq!(response.status(), 200);
