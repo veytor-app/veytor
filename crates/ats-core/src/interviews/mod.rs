@@ -69,4 +69,5 @@ pub struct Segment {
 }
 
 pub mod search;
+pub mod speakers;
 pub mod webvtt;
