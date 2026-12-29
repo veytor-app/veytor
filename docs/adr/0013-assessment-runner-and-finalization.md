@@ -6,6 +6,73 @@ status: proposed
 
 The [ATS-011 specification](../specs/assessments-and-disc.md) defines the assessment journeys and API behavior. This ADR resolves the implementation decisions in §11.2. The assessment runner, queue jobs, and scoring live in Community Edition and use the same OpenAPI contract in both editions.
 
+## Scope in 1.1.0
+
+Version 1.1.0 ships the assessment runner without the signing registry, the
+maintenance gate, and the release protocol. One key signs the links, and an
+update stops the server. This section wins over A1 to A4 of this ADR, over the
+[database runbook](../deployment/database.md#assessment-signing-registry-and-maintenance-gate),
+and over the specification wherever they differ. Everything it does not name
+stays as written.
+
+**Why.** The left-out parts let an operator rotate the key or update a serving
+fleet without interrupting an attempt. They bring five database roles, two
+schemas, and a separate validator and release service, and they restrict the
+runner to the protected role layout. An installation with one or two database
+roles could then not use assessments at all. The authorization of a request
+does not depend on them: the MAC, the link version, the recipient digest, and
+the submission state decide it, under row locks in PostgreSQL.
+
+**Left out of 1.1.0**
+
+- The signing registry with its roles and routines, key fingerprints, operator
+  rotation, and retired origins with their static page and edge cutover.
+- The maintenance gate and its fence, incidents, planned drains, emergency
+  closure, delivery worker registration, drain evidence, the validator, and the
+  release service.
+- The cancel reason `maintenance_interrupted` and the invitation state
+  `link_revoked`. Nothing writes them, so the schema and the API do not name them.
+- The dispatch rules that depend on a worker's signing capability.
+- `ASSESSMENT_RUNNER_ENABLED`, `ASSESSMENT_LINK_GENERATION`, and
+  `ASSESSMENT_RUNNER_ORIGIN`. These settings do not exist.
+
+**What applies instead**
+
+1. **One setting.** `ASSESSMENT_LINK_KEY` is 32 random bytes in base64url,
+   without padding, and has the same value on every instance. It is optional. An
+   invalid value refuses the start.
+2. **Without the key the runner is off.** The server starts. The runner API,
+   and staff send, resend, and share, answer the `503 service-unavailable` of
+   A1 and change nothing. Templates, staff reads, cancellation, and voiding keep
+   working. A `send_assessment` run and a queued invitation stay pending and are
+   charged no attempt; the existing sweeps offer them again.
+3. **Any role layout.** The runner works with one role, with two roles, and in
+   the protected layout. It needs no role or grant of its own.
+4. **The credential.** The token keeps the format of A1. `signing_generation`
+   stays in the table and in the MAC and is always 1, so a later registry can
+   start from it without a new token format. Links use the public origin of the
+   installation, as the other candidate links do.
+5. **Lock order.** There is no fence and no signing-generation lock. A runner
+   write takes cutoff admission, then the save-ordering lock, then the row locks
+   of A3. Every other assessment operation starts with the row locks of A3. All
+   runner transactions share one first step in the code, where a gate can be
+   added later.
+6. **The overdue monitor of A2 stays,** without its maintenance cases.
+
+**Two limits, which the release notes state**
+
+- **The timer runs during an update.** `deadline_at` does not move while the
+  server is stopped. An attempt whose cutoff passes meanwhile is finalized as
+  `timed_out` with the answers saved before the stop. To let the candidate try
+  again, staff void that result and send the assessment again.
+- **A changed key ends every open link.** Each one answers
+  `401 invalid-token` from the next start on. The staff view cannot show it: it
+  keeps the last delivery state. Staff resend or share the link of each open
+  assessment. A started deadline does not move.
+
+No page lists the attempts in progress across an installation, so operators
+plan updates and key changes for a quiet hour.
+
 ## A1. A credential for one submission
 
 ### Runner enablement
