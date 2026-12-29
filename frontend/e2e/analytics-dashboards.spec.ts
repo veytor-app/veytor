@@ -69,8 +69,11 @@ async function recordNavigation(page: Page, info: TestInfo) {
   } finally {
     await session.detach();
   }
-  expect(frames.length).toBeGreaterThan(0);
-  const start = frames[0].timestamp;
+  const firstFrame = frames[0];
+  if (!firstFrame) {
+    throw new Error("No frames captured during navigation to Analytics");
+  }
+  const start = firstFrame.timestamp;
   for (const [index, frame] of frames.entries()) {
     const elapsed = Math.round((frame.timestamp - start) * 1000);
     await writeFile(info.outputPath(`analytics-nav-${index}-${elapsed}ms.png`), Buffer.from(frame.data, "base64"));
