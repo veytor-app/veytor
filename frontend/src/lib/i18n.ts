@@ -6,6 +6,7 @@ import ptBR from "@/locales/pt-BR.json";
 
 import {
   DEFAULT_LOCALE,
+  isLocale,
   LOCALES,
   type Locale,
   readPreference,
@@ -43,7 +44,17 @@ export function createI18n(initialLocale: Locale) {
 
 export const i18n = createI18n(resolveLocale(readPreference(STORAGE_KEYS.locale)));
 
+// Kept here as well as in storage, so a choice also holds where storage is blocked.
+let localeChosen = isLocale(readPreference(STORAGE_KEYS.locale));
+
+/** Whether the visitor has chosen a language, now or on an earlier visit. */
+export function hasChosenLocale(): boolean {
+  return localeChosen;
+}
+
+// Only the language menu changes the app's language, so every change is the visitor's choice.
 i18n.on("languageChanged", (language) => {
+  localeChosen = true;
   if (typeof document !== "undefined") {
     document.documentElement.lang = language;
   }
