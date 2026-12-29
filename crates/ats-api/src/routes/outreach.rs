@@ -343,7 +343,7 @@ fn check_profile(facts: &Facts) -> Result<(), ApiError> {
     if facts
         .timezone
         .as_ref()
-        .is_some_and(|s| jiff::tz::TimeZone::get(s).is_err())
+        .is_some_and(|s| ats_core::scheduling::tz::zone(s).is_err())
     {
         return Err(invalid("/timezone"));
     }

@@ -1,4 +1,7 @@
-//! Sourced prospects and sequences belong to one business unit.
+//! Outbound sourcing sequences (`docs/specs/outbound-sourcing-sequences.md`).
+
+pub mod calendar;
+
 pub mod keys;
 pub mod render;
 use serde::{Deserialize, Serialize};

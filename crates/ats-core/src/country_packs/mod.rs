@@ -21,6 +21,7 @@
 pub(crate) const PROTECTED_SEARCH_TERMS: &str = include_str!("generic/protected_search_terms.tsv");
 
 mod br;
+mod business_calendar;
 mod currencies;
 mod disclosures;
 mod eu;
@@ -37,6 +38,7 @@ mod tax_id;
 mod test_support;
 mod us;
 
+pub use business_calendar::BusinessCalendar;
 pub use currencies::Currency;
 pub(crate) use disclosures::disclosure_version;
 pub use disclosures::{Disclosure, current_disclosure, disclosure};
@@ -64,6 +66,9 @@ pub const MAX_POSTAL_CODE_CHARS: usize = 16;
 
 /// The committed table: code, currency, distance unit.
 const COUNTRIES: &str = include_str!("countries.tsv");
+
+/// The default time zone of each country.
+const COUNTRY_TIMEZONES: &str = include_str!("country_timezones.tsv");
 
 /// A distance unit shown to users of a business unit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -295,6 +300,11 @@ pub trait CountryPack: Send + Sync {
     /// `offers` directory.
     fn offer_disclosures(&self) -> &'static [Disclosure];
 
+    /// The business days of `country` (outbound sourcing spec §6.3), from the pack's
+    /// `outreach/holidays.tsv`: weekends only for a country without holidays there, and for one
+    /// this pack does not cover.
+    fn business_calendar(&self, country: CountryCode) -> &'static BusinessCalendar;
+
     /// The pack's screening messages and stop keywords (async screening spec §6.3).
     fn messaging_files(&self) -> &'static MessageFiles;
 
@@ -342,6 +352,19 @@ impl CountryPackRegistry {
     /// The stored form of a postal code of `country`, from its pack.
     pub fn normalize_postal_code(country: CountryCode, input: &str) -> Option<String> {
         Self::for_country(country).normalize_postal_code(country, input)
+    }
+
+    /// The default IANA time zone of `country`, for a recipient who has none of their own.
+    pub fn default_time_zone(country: CountryCode) -> &'static str {
+        TIMEZONES
+            .get(country.as_str())
+            .copied()
+            .expect("country_timezones.tsv names every country of countries.tsv")
+    }
+
+    /// The business days of `country`, from its pack.
+    pub fn business_calendar(country: CountryCode) -> &'static BusinessCalendar {
+        Self::for_country(country).business_calendar(country)
     }
 
     /// The phone plan of `country`, from its pack.
@@ -484,6 +507,18 @@ static ALPHA3: LazyLock<BTreeMap<&'static str, &'static str>> = LazyLock::new(||
         .map(|line| {
             line.split_once('\t')
                 .unwrap_or_else(|| panic!("countries_alpha3.tsv: malformed line {line:?}"))
+        })
+        .collect()
+});
+
+/// Alpha-2 to the default time zone.
+static TIMEZONES: LazyLock<BTreeMap<&'static str, &'static str>> = LazyLock::new(|| {
+    COUNTRY_TIMEZONES
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            line.split_once('\t')
+                .unwrap_or_else(|| panic!("country_timezones.tsv: malformed line {line:?}"))
         })
         .collect()
 });
