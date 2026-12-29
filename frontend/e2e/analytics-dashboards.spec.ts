@@ -23,7 +23,7 @@ const test = base.extend({
 // West of UTC, so a date shown in local time would be the day before.
 test.use({ timezoneId: "America/Sao_Paulo" });
 
-const WIDTHS = [1440, 1024, 768, 390];
+const WIDTHS = [1440, 1280, 1024, 768, 390];
 
 async function expectText(page: Page, expected: Record<string, string>) {
   for (const [testId, text] of Object.entries(expected)) {
@@ -416,14 +416,17 @@ test("dashboards show the exact numbers of a known history, list the application
     await page.getByTestId("analytics-stale-retry").click();
     await expect(page.getByTestId("analytics-stale")).toBeHidden();
 
-    for (const width of WIDTHS) {
-      await page.setViewportSize({ width, height: 900 });
-      await animationsFinished(page);
-      expect(await findContrastFailures(page), `contrast at ${width} in ${appTheme}`).toEqual([]);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await page.screenshot({ path: info.outputPath(`analytics-executive-${width}.png`), fullPage: true });
-    }
-    await page.setViewportSize({ width: 1280, height: 900 });
+    const inspect = async (name: string) => {
+      for (const width of WIDTHS) {
+        await page.setViewportSize({ width, height: width === 1280 ? 720 : 900 });
+        await animationsFinished(page);
+        expect(await findContrastFailures(page), `${name} contrast at ${width} in ${appTheme}`).toEqual([]);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        await page.screenshot({ path: info.outputPath(`analytics-${name}-${width}.png`), fullPage: true });
+      }
+      await page.setViewportSize({ width: 1280, height: 900 });
+    };
+    await inspect("executive");
 
     // Jobs and funnel: the table, then one job's own funnel.
     await page.getByTestId("analytics-tab-jobs_funnel").click();
@@ -534,7 +537,7 @@ test("dashboards show the exact numbers of a known history, list the application
     await listed(["caio", "dora"]);
     await page.getByTestId("analytics-drilldown-close").click();
     await expectDrilldownMarks(page, referrals);
-    await page.screenshot({ path: info.outputPath("analytics-sourcing.png"), fullPage: true });
+    await inspect("sourcing");
 
     // A list that is refused closes, while its dashboard still answers.
     await referrals.click();
@@ -567,16 +570,6 @@ test("dashboards show the exact numbers of a known history, list the application
         await expect(page.getByTestId(`analytics-mean-${key}`), key).toContainText(number(mean));
         await expect(page.getByTestId(`analytics-count-${key}`), key).toHaveText(count);
       }
-    };
-    const inspect = async (name: string) => {
-      for (const width of WIDTHS) {
-        await page.setViewportSize({ width, height: 900 });
-        await animationsFinished(page);
-        expect(await findContrastFailures(page), `${name} contrast at ${width} in ${appTheme}`).toEqual([]);
-        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-        await page.screenshot({ path: info.outputPath(`analytics-${name}-${width}.png`), fullPage: true });
-      }
-      await page.setViewportSize({ width: 1280, height: 900 });
     };
     await page.getByTestId("analytics-tab-interviews").click();
     await expectText(page, {
