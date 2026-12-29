@@ -28,7 +28,7 @@ import { readInBackground, refreshActive } from "@/lib/background-reads";
 import { cn } from "@/lib/utils";
 
 import { DrilldownDialog, type OpenDrilldown } from "./drilldown-dialog";
-import { JobFilter, PeriodPicker, UnitFilter } from "./filters";
+import { FeedbackSlaFilter, JobFilter, PeriodPicker, UnitFilter } from "./filters";
 import { analyticsLabel } from "./labels";
 import { BreakdownCard, type Drill, DurationCard, FunnelCard, KpiCard, SeriesCard } from "./widgets";
 
@@ -142,6 +142,7 @@ function DashboardView({
           <UnitFilter search={search} change={change} />
         )}
         {dashboard === "jobs_funnel" && jobs ? <JobFilter search={search} change={change} jobs={jobs.rows} /> : null}
+        {dashboard === "interviews" ? <FeedbackSlaFilter search={search} change={change} /> : null}
         {query.isPlaceholderData ? (
           <p role="status" className="text-muted-foreground ml-auto py-1 text-xs" data-testid="analytics-updating">
             {t("analytics.loading")}
