@@ -26,6 +26,8 @@ export type ApplicationReceipt = components["schemas"]["ApplicationReceipt"];
 export type ApplicationConfirmation = components["schemas"]["ApplicationConfirmation"];
 export type UnconfirmedSubmission = components["schemas"]["UnconfirmedSubmission"];
 export type FormLocale = components["schemas"]["JobLanguageName"];
+export type TalentPoolForm = components["schemas"]["TalentPoolForm"];
+export type TalentPoolInput = components["schemas"]["TalentPoolInput"];
 
 const PROBLEM = "urn:talvoro:problem:";
 
@@ -70,6 +72,47 @@ export async function submitApplication(
   });
 }
 
+export function talentPoolFormQueryOptions(
+  organizationSlug: string,
+  careerSiteSlug: string,
+  locale: FormLocale,
+  client: ApiClient = publicClient,
+) {
+  return queryOptions({
+    queryKey: ["fast-apply", "talent-pool-form", organizationSlug, careerSiteSlug, locale],
+    queryFn: ({ signal }) =>
+      client.GET("/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}/talent-pool-form", {
+        params: {
+          path: { organization_slug: organizationSlug, career_site_slug: careerSiteSlug },
+          query: { locale },
+        },
+        signal,
+      }),
+    gcTime: 0,
+    // A refetch behind the person's back would swap the notices they are choosing on.
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+}
+
+export async function submitToTalentPool(
+  organizationSlug: string,
+  careerSiteSlug: string,
+  application: TalentPoolInput,
+  resume: File,
+  client: ApiClient = publicClient,
+) {
+  assertOnline();
+  return client.POST(
+    "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}/talent-pool-submissions",
+    {
+      params: { path: { organization_slug: organizationSlug, career_site_slug: careerSiteSlug } },
+      // The generated type of a binary part is `string`; the serializer sends the file itself.
+      body: { application, resume: "" },
+      bodySerializer: () => applicationBody(application, resume),
+    },
+  );
+}
+
 /**
  * The unconfirmed submissions a confirmation session, or an email-link portal session, may confirm.
  * It uses the portal's client: a portal `401` never ends a staff session in the same browser.
@@ -95,7 +138,7 @@ export function confirmSubmission(submissionId: string, client: ApiClient = port
   });
 }
 
-export function applicationBody(application: ApplicationInput, resume: File): FormData {
+export function applicationBody(application: ApplicationInput | TalentPoolInput, resume: File): FormData {
   const body = new FormData();
   body.append("application", new Blob([JSON.stringify(application)], { type: "application/json" }));
   body.append("resume", resume, resume.name);
@@ -156,6 +199,7 @@ export type ApplyErrorKey =
   | "resumeType"
   | "resumeSize"
   | "answer"
+  | "consentRequired"
   | "formChanged"
   | "noticeChanged"
   | "rateLimited"
@@ -183,7 +227,11 @@ export function resumeError(file: File | null, maxBytes: number): ApplyErrorKey 
   if (file.size > maxBytes) return "resumeSize";
 }
 
-export function validateApplication(fields: ApplyFields, resume: File | null, form: ApplicationForm): ApplyErrors {
+export function validateApplication(
+  fields: ApplyFields,
+  resume: File | null,
+  form: Pick<ApplicationForm, "files" | "knockout_questions">,
+): ApplyErrors {
   const errors: ApplyErrors = {};
   const name = fields.fullName.trim();
   if (!name) errors.full_name = "nameRequired";
@@ -247,7 +295,11 @@ export type ShownText = {
 };
 
 /** Adds a freshly loaded form to what was shown, and says what changed since. */
-export function readShownText(shown: ShownText | null, form: ApplicationForm, locale: FormLocale) {
+export function readShownText(
+  shown: ShownText | null,
+  form: Pick<ApplicationForm, "privacy" | "form_revision">,
+  locale: FormLocale,
+) {
   const { privacy_notice: privacy, purposes } = form.privacy;
   const notices = [
     { key: "privacy", version: `${privacy.pack}:${privacy.version}`, sha256: privacy.sha256 },

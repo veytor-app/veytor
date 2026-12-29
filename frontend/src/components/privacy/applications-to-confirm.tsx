@@ -229,7 +229,9 @@ function Submission({
             isNotSent(confirm.error)
               ? "errors.notSent"
               : isCandidateWriteOutcomeUnknown(confirm.error)
-                ? "jobs.fastApply.toConfirm.unconfirmed"
+                ? job
+                  ? "jobs.fastApply.toConfirm.unconfirmed"
+                  : "jobs.fastApply.toConfirm.unconfirmedTalentPool"
                 : "jobs.fastApply.toConfirm.failed",
           )}
         </p>

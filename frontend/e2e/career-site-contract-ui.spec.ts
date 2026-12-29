@@ -496,6 +496,32 @@ scenario("drops the empty author role and keeps headings in the site font", asyn
   for (const heading of await headings.all()) await expect(heading).toHaveCSS("font-family", "Georgia, serif");
 });
 
+scenario("shows the talent pool button in the preview without a link", async ({ page, appLocale, appTheme }) => {
+  await prepare(page, appLocale, appTheme);
+  await page.goto("/settings/career-site");
+  await page.getByTestId("career-prompt").fill("Create our career site.");
+  await page.getByTestId("career-generate").click();
+  await expect(page.getByTestId(board)).toBeVisible();
+  await page.evaluate(async (base) => {
+    const read = async (path: string) => (await fetch(`${base}${path}`)).json();
+    const latest = await read(`/revisions/${(await read("")).latest_revision_id}`);
+    latest.document.blocks.push({
+      type: "talent_pool_cta",
+      headline: "Stay in touch",
+      description: "",
+      button_label: "Join",
+    });
+    await fetch(`${base}/revisions`, {
+      method: "POST",
+      body: JSON.stringify({ language: latest.language, document: latest.document, parent_revision_id: latest.id }),
+    });
+  }, unitSite);
+  await page.reload();
+  const button = page.getByTestId("career-preview-frame").getByTestId("career-talent-pool");
+  await expect(button).toBeVisible();
+  await expect(button).toHaveJSProperty("tagName", "SPAN");
+});
+
 scenario("keeps the public page while it refetches on focus", async ({ page, appLocale, appTheme }) => {
   await page.clock.install();
   await prepare(page, appLocale, appTheme);
