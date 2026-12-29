@@ -2537,6 +2537,13 @@
             },
             "type": "array"
           },
+          "recorded_interviews": {
+            "description": "Recorded interviews, with speaker roles and no original labels or storage paths.",
+            "items": {
+              "$ref": "#/components/schemas/ExportRecordedInterview"
+            },
+            "type": "array"
+          },
           "requests": {
             "items": {
               "$ref": "#/components/schemas/ExportRequest"
@@ -2594,6 +2601,7 @@
           "application_submissions",
           "import_rows",
           "interviews",
+          "recorded_interviews",
           "status",
           "omitted"
         ],
@@ -6976,6 +6984,40 @@
         ],
         "type": "object"
       },
+      "ExportInterviewAttempt": {
+        "properties": {
+          "ended_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mode": {
+            "type": "string"
+          },
+          "number": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "number",
+          "status",
+          "started_at",
+          "ended_at"
+        ],
+        "type": "object"
+      },
       "ExportInterviewLink": {
         "description": "One scheduling link and the interviews booked through it.",
         "properties": {
@@ -7030,6 +7072,36 @@
           "invitation_channel",
           "created_at",
           "events"
+        ],
+        "type": "object"
+      },
+      "ExportInterviewRecording": {
+        "properties": {
+          "content_type": {
+            "type": "string"
+          },
+          "duration_ms": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "content_type",
+          "size_bytes",
+          "duration_ms",
+          "sha256"
         ],
         "type": "object"
       },
@@ -7166,6 +7238,67 @@
           "from",
           "to",
           "business_unit_id"
+        ],
+        "type": "object"
+      },
+      "ExportRecordedInterview": {
+        "properties": {
+          "attempts": {
+            "items": {
+              "$ref": "#/components/schemas/ExportInterviewAttempt"
+            },
+            "type": "array"
+          },
+          "completed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/InterviewKind"
+          },
+          "recording": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ExportInterviewRecording"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/InterviewStatus"
+          },
+          "transcript": {
+            "items": {
+              "$ref": "#/components/schemas/Segment"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "created_at",
+          "completed_at",
+          "transcript",
+          "recording",
+          "attempts"
         ],
         "type": "object"
       },

@@ -5640,6 +5640,8 @@ export interface components {
             offers_note?: string;
             offers_status: components["schemas"]["ExportOffersStatus"];
             omitted: components["schemas"]["ExportOmission"][];
+            /** @description Recorded interviews, with speaker roles and no original labels or storage paths. */
+            recorded_interviews: components["schemas"]["ExportRecordedInterview"][];
             requests: components["schemas"]["ExportRequest"][];
             resume_parses: components["schemas"]["ExportResumeParse"][];
             scorecards: components["schemas"]["ScorecardExport"];
@@ -7060,6 +7062,16 @@ export interface components {
             /** @description The zone the candidate chose. */
             time_zone: string | null;
         };
+        ExportInterviewAttempt: {
+            /** Format: date-time */
+            ended_at: string | null;
+            mode: string;
+            /** Format: int32 */
+            number: number;
+            /** Format: date-time */
+            started_at: string;
+            status: string;
+        };
         /** @description One scheduling link and the interviews booked through it. */
         ExportInterviewLink: {
             cancelled_by: null | components["schemas"]["SchedulingLinkCancelReason"];
@@ -7073,6 +7085,14 @@ export interface components {
             status: components["schemas"]["SchedulingLinkStatus"];
             /** @description Null after erasure. */
             title: string | null;
+        };
+        ExportInterviewRecording: {
+            content_type: string;
+            /** Format: int32 */
+            duration_ms: number | null;
+            sha256: string;
+            /** Format: int64 */
+            size_bytes: number;
         };
         ExportMetadata: {
             /** Format: int32 */
@@ -7119,6 +7139,19 @@ export interface components {
             from: string;
             /** Format: date-time */
             to: string;
+        };
+        ExportRecordedInterview: {
+            attempts: components["schemas"]["ExportInterviewAttempt"][];
+            /** Format: date-time */
+            completed_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["InterviewKind"];
+            recording: null | components["schemas"]["ExportInterviewRecording"];
+            status: components["schemas"]["InterviewStatus"];
+            transcript: components["schemas"]["Segment"][] | null;
         };
         ExportRediscoverySuggestion: {
             /** Format: date-time */
