@@ -354,7 +354,7 @@ function ConfirmReview({
       }}
     >
       {/* A quick reopen during the exit animation can mount the overlay after the content. */}
-      <AlertDialogContent className="z-60" data-testid="spam-confirm">
+      <AlertDialogContent className="z-[51]" data-testid="spam-confirm">
         <AlertDialogHeader>
           <AlertDialogTitle>
             {reject ? t("spam.confirm.rejectTitle", { count: review.reject.length }) : t("spam.confirm.dismissTitle")}

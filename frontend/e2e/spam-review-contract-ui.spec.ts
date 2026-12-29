@@ -123,6 +123,12 @@ test("the spam pages keep the reviewer's place through every refusal", async ({ 
     await page.getByTestId("spam-select-none").click();
     await expect(checked).toHaveCount(0);
 
+    const dismiss = page.getByTestId("spam-dismiss");
+    await dismiss.click();
+    await page.getByTestId("spam-confirm-cancel").click();
+    await expect(dismiss).toBeFocused();
+    expect(reviews).toHaveLength(0);
+
     const confirm = async () => {
       await expect(page.getByTestId("spam-confirm")).toBeVisible();
       await animationsFinished(page);
@@ -159,9 +165,10 @@ test("the spam pages keep the reviewer's place through every refusal", async ({ 
     app.monitor.expectErrorResponse({ url: `${detail}/review`, status: 404 });
     app.monitor.expectErrorResponse({ url: detail, status: 404 });
     answer = { status: 404, body: { type: "urn:talvoro:problem:not-found" } };
-    await page.getByTestId("spam-dismiss").click();
+    await dismiss.click();
     await confirm();
     await expect(page.getByTestId("spam-cluster-gone")).toContainText(app.t("spam.cluster.gone.title"));
+    expect(reviews).toHaveLength(5);
     expect(reviews.at(-1)).toEqual({ decision: "dismiss", revision: 4, reject: [] });
   } finally {
     await owner.dispose();
