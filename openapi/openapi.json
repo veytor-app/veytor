@@ -2550,6 +2550,9 @@
             },
             "type": "array"
           },
+          "outreach": {
+            "$ref": "#/components/schemas/ExportOutreach"
+          },
           "requests": {
             "items": {
               "$ref": "#/components/schemas/ExportRequest"
@@ -2604,6 +2607,7 @@
           "application_fit_evaluations",
           "fit_explanations",
           "talent_pool",
+          "outreach",
           "application_submissions",
           "import_rows",
           "interviews",
@@ -7174,6 +7178,74 @@
         ],
         "type": "object"
       },
+      "ExportOutreach": {
+        "description": "Sourcing facts and the jobs for which the person was sourced.",
+        "properties": {
+          "lawful_basis": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LawfulBasis"
+              }
+            ]
+          },
+          "privacy_notice_due_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "privacy_notice_given_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "privacy_notice_version": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "privacy_notice_via": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prospects": {
+            "items": {
+              "$ref": "#/components/schemas/ExportProspect"
+            },
+            "type": "array"
+          },
+          "sourcing_profile": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SourcingFacts"
+              }
+            ]
+          }
+        },
+        "required": [
+          "sourcing_profile",
+          "lawful_basis",
+          "privacy_notice_due_at",
+          "privacy_notice_given_at",
+          "privacy_notice_via",
+          "privacy_notice_version",
+          "prospects"
+        ],
+        "type": "object"
+      },
       "ExportPeriod": {
         "properties": {
           "business_unit_id": {
@@ -7196,6 +7268,31 @@
           "from",
           "to",
           "business_unit_id"
+        ],
+        "type": "object"
+      },
+      "ExportProspect": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "job_title": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProspectStatus"
+          }
+        },
+        "required": [
+          "job_id",
+          "job_title",
+          "status",
+          "created_at"
         ],
         "type": "object"
       },

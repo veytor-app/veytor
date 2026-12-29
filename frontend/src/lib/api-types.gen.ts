@@ -5669,6 +5669,7 @@ export interface components {
             offers_note?: string;
             offers_status: components["schemas"]["ExportOffersStatus"];
             omitted: components["schemas"]["ExportOmission"][];
+            outreach: components["schemas"]["ExportOutreach"];
             requests: components["schemas"]["ExportRequest"][];
             resume_parses: components["schemas"]["ExportResumeParse"][];
             scorecards: components["schemas"]["ScorecardExport"];
@@ -7139,6 +7140,19 @@ export interface components {
              */
             section: string;
         };
+        /** @description Sourcing facts and the jobs for which the person was sourced. */
+        ExportOutreach: {
+            lawful_basis: null | components["schemas"]["LawfulBasis"];
+            /** Format: date-time */
+            privacy_notice_due_at: string | null;
+            /** Format: date-time */
+            privacy_notice_given_at: string | null;
+            /** Format: int32 */
+            privacy_notice_version: number | null;
+            privacy_notice_via: string | null;
+            prospects: components["schemas"]["ExportProspect"][];
+            sourcing_profile: null | components["schemas"]["SourcingFacts"];
+        };
         ExportPeriod: {
             /** Format: uuid */
             business_unit_id: string | null;
@@ -7146,6 +7160,14 @@ export interface components {
             from: string;
             /** Format: date-time */
             to: string;
+        };
+        ExportProspect: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            job_id: string;
+            job_title: string;
+            status: components["schemas"]["ProspectStatus"];
         };
         ExportRediscoverySuggestion: {
             /** Format: date-time */
