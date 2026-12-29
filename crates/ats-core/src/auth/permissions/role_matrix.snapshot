@@ -38,3 +38,5 @@ referrals.create | business_unit | owner, admin | recruiter, hiring_manager, int
 scheduling.read | business_unit | owner, admin | recruiter, hiring_manager | admin, recruiter, hiring_manager
 scheduling.manage | business_unit | owner, admin | recruiter, hiring_manager | admin, recruiter, hiring_manager
 imports.manage | business_unit | owner, admin | recruiter | -
+interviews.read | business_unit | owner, admin | recruiter, hiring_manager | -
+interviews.manage | business_unit | owner, admin | recruiter | -

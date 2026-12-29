@@ -102,6 +102,12 @@ pub enum UnitPermission {
     /// Upload, map, preview, commit and stop imports (migration importer spec §7.2). Users
     /// only, never an API key or an MCP key.
     ImportsManage,
+    /// Reads the unit's interviews, transcripts and recordings (interviews spec §7.1). Users
+    /// only, never an API key: interview content is for people.
+    InterviewsRead,
+    /// Uploads, changes and deletes the unit's interviews (interviews spec §7.1). Users only,
+    /// never an API key.
+    InterviewsManage,
 }
 
 impl OrgPermission {
@@ -165,7 +171,7 @@ impl OrgPermission {
 }
 
 impl UnitPermission {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 24] = [
         Self::BusinessUnitRead,
         Self::JobsRead,
         Self::JobsManage,
@@ -188,6 +194,8 @@ impl UnitPermission {
         Self::SchedulingRead,
         Self::SchedulingManage,
         Self::ImportsManage,
+        Self::InterviewsRead,
+        Self::InterviewsManage,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -214,6 +222,8 @@ impl UnitPermission {
             Self::SchedulingRead => "scheduling.read",
             Self::SchedulingManage => "scheduling.manage",
             Self::ImportsManage => "imports.manage",
+            Self::InterviewsRead => "interviews.read",
+            Self::InterviewsManage => "interviews.manage",
         }
     }
 
@@ -231,6 +241,8 @@ impl UnitPermission {
                 | Self::CareerSiteManage
                 | Self::ReferralsCreate
                 | Self::ImportsManage
+                | Self::InterviewsRead
+                | Self::InterviewsManage
         )
     }
 }
@@ -376,7 +388,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 38] = [
+pub const MATRIX: [MatrixRow; 40] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -463,6 +475,8 @@ pub const MATRIX: [MatrixRow; 38] = [
         &[Recruiter, HiringManager],
     ),
     unit(UnitPermission::ImportsManage, &[Recruiter]),
+    unit(UnitPermission::InterviewsRead, &[Recruiter, HiringManager]),
+    unit(UnitPermission::InterviewsManage, &[Recruiter]),
 ];
 
 fn row(permission: Permission) -> &'static MatrixRow {

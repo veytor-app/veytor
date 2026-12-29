@@ -154,6 +154,8 @@ async fn me_describes_the_owner_and_requires_a_session() {
                         "scheduling.read",
                         "scheduling.manage",
                         "imports.manage",
+                        "interviews.read",
+                        "interviews.manage",
                     ],
                 },
             },
