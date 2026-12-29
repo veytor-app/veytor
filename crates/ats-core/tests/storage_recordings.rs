@@ -24,7 +24,12 @@ async fn split_signature_and_inclusive_range(backend: Backend) {
 
     assert_eq!(stored.size_bytes, MP4.len() as u64);
     assert_eq!(stored.sha256, sha256_hex(MP4));
+    assert_eq!(store.get_range(&key, 0, 0).await.unwrap(), [0]);
     assert_eq!(store.get_range(&key, 4, 7).await.unwrap(), b"ftyp");
+    assert_eq!(store.get_range(&key, 12, 15).await.unwrap(), &MP4[12..]);
+    assert_eq!(store.get_range(&key, 8, u64::MAX).await.unwrap(), &MP4[8..]);
+    assert!(store.get_range(&key, 16, 16).await.is_err());
+    assert!(store.get_range(&key, 8, 7).await.is_err());
 }
 
 #[tokio::test]
