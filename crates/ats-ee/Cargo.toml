@@ -1,6 +1,6 @@
 [package]
 name = "ats-ee"
-version = "1.0.0"
+version = "1.1.0"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
@@ -13,8 +13,8 @@ default = []
 enterprise = []
 
 [dependencies]
-ats-api = { path = "../ats-api", version = "1.0.0" }
-ats-core = { path = "../ats-core", version = "1.0.0" }
+ats-api = { path = "../ats-api", version = "1.1.0" }
+ats-core = { path = "../ats-core", version = "1.1.0" }
 # The license key segments, at the version the workspace declares.
 base64 = "0.22"
 # Ed25519 license signatures; already in the tree through ats-core and rustls.
@@ -40,8 +40,8 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 # The edition parity scenario and transcript (spec §9.3).
-ats-diff-oracle = { path = "../ats-diff-oracle", version = "1.0.0" }
-ats-core = { path = "../ats-core", version = "1.0.0", features = ["test-support"] }
+ats-diff-oracle = { path = "../ats-diff-oracle", version = "1.1.0" }
+ats-core = { path = "../ats-core", version = "1.1.0", features = ["test-support"] }
 axum = { workspace = true, features = ["form"] }
 http-body-util = { workspace = true }
 proptest = { workspace = true }

@@ -1,6 +1,6 @@
 [package]
 name = "ats-core"
-version = "1.0.0"
+version = "1.1.0"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
@@ -67,9 +67,9 @@ utoipa = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
-ats-core = { path = ".", version = "1.0.0", features = ["test-support"] }
+ats-core = { path = ".", version = "1.1.0", features = ["test-support"] }
 # The reference searcher of the talent search proofs.
-ats-diff-oracle = { path = "../ats-diff-oracle", version = "1.0.0" }
+ats-diff-oracle = { path = "../ats-diff-oracle", version = "1.1.0" }
 # The loopback mock provider server in the contract tests.
 axum = { workspace = true }
 proptest = { workspace = true }

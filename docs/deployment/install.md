@@ -5,7 +5,8 @@ the web app, a reverse proxy with HTTPS, and a PostgreSQL database. Run the comm
 of the page, from the root of the checkout unless a step says otherwise. Commands marked
 **(superuser)** need a PostgreSQL superuser.
 
-Read the [v1 release notes](../releases/v1.md) first.
+Read the [v1 release notes](../releases/v1.md) and the [1.1.0 release notes](../releases/v1.1.md),
+which build on them, first.
 
 ## 1. What you need
 
