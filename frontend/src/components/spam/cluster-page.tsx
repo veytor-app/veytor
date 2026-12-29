@@ -274,14 +274,16 @@ function Cluster({ unit, id }: { unit: string; id: string }) {
                   <TableCell className="min-w-48 whitespace-normal">
                     <span className="flex items-center gap-3">
                       <PersonAvatar id={member.candidate.id} name={member.candidate.display_name} />
-                      <Button asChild variant="link" className="h-auto p-0 text-start whitespace-normal">
+                      <Button asChild variant="link" className="h-auto min-w-0 shrink p-0 text-start whitespace-normal">
                         <Link
                           to="/jobs/$jobId/pipeline"
                           params={{ jobId: member.job.id }}
                           search={{ application: member.application_id }}
                           data-testid={`spam-open-${member.application_id}`}
                         >
-                          <bdi {...USER_CONTENT}>{name}</bdi>
+                          <bdi className="min-w-0 wrap-anywhere" {...USER_CONTENT}>
+                            {name}
+                          </bdi>
                         </Link>
                       </Button>
                     </span>

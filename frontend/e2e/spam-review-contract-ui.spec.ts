@@ -75,6 +75,7 @@ test("the spam pages keep the reviewer's place through every refusal", async ({ 
     let gone = false;
     const reviews: Schema["ReviewSpamCluster"][] = [];
     const base = `**/v1/business-units/${unit}`;
+    const detail = new URL(`v1/business-units/${unit}/spam-clusters/${CLUSTER}`, app.monitor.apiBase).href;
     await page.route(`${base}/jobs/${job.id}/spam-summary`, (route) =>
       route.fulfill({ json: { open_clusters: 1, applications_in_open_clusters: 3, can_review: true } }),
     );
@@ -108,6 +109,10 @@ test("the spam pages keep the reviewer's place through every refusal", async ({ 
     await expect(page.getByTestId("spam-reject")).toBeDisabled();
     await fits(page, "cluster", (file) => info.outputPath(file));
     expect(await findContrastFailures(page)).toEqual([]);
+    const firstRow = page.getByTestId(`spam-member-${id(1)}`);
+    const name = await firstRow.getByTestId(`spam-open-${id(1)}`).boundingBox();
+    const jobCell = await firstRow.getByRole("cell").nth(2).boundingBox();
+    expect(name && jobCell && name.x + name.width <= jobCell.x).toBe(true);
 
     const checked = page.getByTestId("spam-members").getByRole("checkbox", { checked: true });
     await page.getByTestId("spam-select-all").click();
@@ -118,11 +123,17 @@ test("the spam pages keep the reviewer's place through every refusal", async ({ 
     await page.getByTestId("spam-select-none").click();
     await expect(checked).toHaveCount(0);
 
+    const confirm = async () => {
+      await expect(page.getByTestId("spam-confirm")).toBeVisible();
+      await animationsFinished(page);
+      await page.getByTestId("spam-confirm-accept").click();
+    };
     const refuse = async (status: number, body: Record<string, unknown>, message: string) => {
       answer = { status, body };
+      app.monitor.expectErrorResponse({ url: `${detail}/review`, status });
       await page.getByTestId("spam-select-all").click();
       await page.getByTestId("spam-reject").click();
-      await page.getByTestId("spam-confirm-accept").click();
+      await confirm();
       await expect(page.getByTestId("spam-review-error")).toContainText(message);
       await expect(page.getByTestId("spam-members").getByRole("checkbox", { checked: true })).toHaveCount(0);
     };
@@ -145,9 +156,11 @@ test("the spam pages keep the reviewer's place through every refusal", async ({ 
     expect(reviews[0]?.reject).toHaveLength(3);
 
     gone = true;
+    app.monitor.expectErrorResponse({ url: `${detail}/review`, status: 404 });
+    app.monitor.expectErrorResponse({ url: detail, status: 404 });
     answer = { status: 404, body: { type: "urn:talvoro:problem:not-found" } };
     await page.getByTestId("spam-dismiss").click();
-    await page.getByTestId("spam-confirm-accept").click();
+    await confirm();
     await expect(page.getByTestId("spam-cluster-gone")).toContainText(app.t("spam.cluster.gone.title"));
     expect(reviews.at(-1)).toEqual({ decision: "dismiss", revision: 4, reject: [] });
   } finally {
