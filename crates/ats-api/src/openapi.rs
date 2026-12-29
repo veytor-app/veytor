@@ -33,7 +33,7 @@ use crate::routes::{
     business_units, calendar_connection, candidate_exports, candidates, career_site, code_channel,
     compliance_exports, countries, erasure, fast_apply, files, fit, gate_proposals, imports,
     inbound_email, invitations, job_workflow, jobs, license, llm_credentials, match_settings,
-    mcp_keys, messaging_accounts, offer_page, offers, organization, password_reset,
+    mcp_keys, messaging_accounts, offer_page, offers, organization, outreach, password_reset,
     phone_enrollment, pipeline, portal, portal_applications, portal_codes, privacy_requests,
     public_jobs, recorded_requests, recovery_code, rediscovery, referral_links, resumes, roles,
     scheduling, scheduling_links, scorecards, screening_page, screening_questions,
@@ -149,6 +149,19 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(candidates::record_privacy_notice))
         .routes(routes!(phone_enrollment::enroll_candidate_phone))
         .routes(routes!(recovery_code::send_candidate_recovery_code))
+        .routes(routes!(outreach::import_profile))
+        .routes(routes!(outreach::add_prospect))
+        .routes(routes!(outreach::list_prospects))
+        .routes(routes!(outreach::dismiss_prospect))
+        .routes(routes!(outreach::get_sourcing_profile))
+        .routes(routes!(outreach::put_sourcing_profile))
+        .routes(routes!(outreach::list_sequences))
+        .routes(routes!(outreach::create_sequence))
+        .routes(routes!(outreach::get_sequence))
+        .routes(routes!(outreach::update_sequence))
+        .routes(routes!(outreach::activate_sequence))
+        .routes(routes!(outreach::archive_sequence))
+        .routes(routes!(outreach::preview_sequence))
         .routes(routes!(analytics::get_analytics_dashboard))
         .routes(routes!(analytics::get_analytics_drilldown))
         .routes(routes!(jobs::list_jobs, jobs::create_job))

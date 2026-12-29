@@ -1280,6 +1280,17 @@ fn plans(
     let per_foreign = |method: &'static str, suffix: &str, body: Option<Value>| {
         under("/v1/business-units", method, suffix, body)
     };
+    let outreach_foreign = |method: &'static str, suffix: &str, body: Option<Value>| {
+        let mut plans = per_foreign(method, suffix, body.clone());
+        if let Some(unit) = readable_unit(own, caller) {
+            plans.push(Plan::foreign(
+                method,
+                format!("/v1/business-units/{unit}{suffix}"),
+                body,
+            ));
+        }
+        plans
+    };
     // Every foreign ID as the unit of a membership in a body.
     let foreign_memberships = || {
         foreign_ids(target)
@@ -1555,6 +1566,104 @@ fn plans(
             "POST",
             "/rediscovery-suggestions/00000000-0000-0000-0000-000000000000/dismiss",
             None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/crm/import-profile") => outreach_foreign(
+            "POST",
+            &"/crm/import-profile"
+                .replace("{prospect_id}", &target.id.to_string())
+                .replace("{sequence_id}", &target.id.to_string()),
+            Some(
+                json!({"job_id":target.open_job.id.to_string(),"full_name":"Matrix Prospect","email":"matrix-prospect@example.test"}),
+            ),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/prospects") => per_job(
+            "POST",
+            "/prospects",
+            Some(json!({"candidate_id":target.id.to_string()})),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/prospects") => {
+            per_job("GET", "/prospects", None)
+        }
+        ("post", "/v1/business-units/{business_unit_id}/prospects/{prospect_id}/dismiss") => {
+            outreach_foreign(
+                "POST",
+                &"/prospects/{prospect_id}/dismiss"
+                    .replace("{prospect_id}", &target.id.to_string())
+                    .replace("{sequence_id}", &target.id.to_string()),
+                None,
+            )
+        }
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/sourcing-profile",
+        ) => per_candidate("GET", "/sourcing-profile", None),
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/sourcing-profile",
+        ) => per_candidate(
+            "PUT",
+            "/sourcing-profile",
+            Some(json!({"headline":"Engineer"})),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/outreach-sequences") => {
+            per_job("GET", "/outreach-sequences", None)
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/outreach-sequences") => {
+            per_job(
+                "POST",
+                "/outreach-sequences",
+                Some(
+                    json!({"name":"Hello","locale":"en-US","steps":[{"channel":"email","wait_days":0,"subject":"Hello","body":"Hello"}]}),
+                ),
+            )
+        }
+        ("get", "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}") => {
+            outreach_foreign(
+                "GET",
+                &"/outreach-sequences/{sequence_id}"
+                    .replace("{prospect_id}", &target.id.to_string())
+                    .replace("{sequence_id}", &target.id.to_string()),
+                None,
+            )
+        }
+        ("patch", "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}") => {
+            outreach_foreign(
+                "PATCH",
+                &"/outreach-sequences/{sequence_id}"
+                    .replace("{prospect_id}", &target.id.to_string())
+                    .replace("{sequence_id}", &target.id.to_string()),
+                Some(json!({"name":"Updated"})),
+            )
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}/activate",
+        ) => outreach_foreign(
+            "POST",
+            &"/outreach-sequences/{sequence_id}/activate"
+                .replace("{prospect_id}", &target.id.to_string())
+                .replace("{sequence_id}", &target.id.to_string()),
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}/archive",
+        ) => outreach_foreign(
+            "POST",
+            &"/outreach-sequences/{sequence_id}/archive"
+                .replace("{prospect_id}", &target.id.to_string())
+                .replace("{sequence_id}", &target.id.to_string()),
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}/preview",
+        ) => outreach_foreign(
+            "POST",
+            &"/outreach-sequences/{sequence_id}/preview"
+                .replace("{prospect_id}", &target.id.to_string())
+                .replace("{sequence_id}", &target.id.to_string()),
+            Some(json!({"prospect_id":target.id.to_string()})),
         ),
         ("post", "/v1/business-units/{business_unit_id}/talent-pool/lookup") => {
             per_foreign("POST", "/talent-pool/lookup", Some(json!({ "key": email })))
@@ -2982,6 +3091,32 @@ async fn run_case(
                             && !Permissions::for_user(caller.role, &caller.memberships)
                                 .has_in(unit, UnitPermission::CandidatesPiiRead)
                     });
+            let outreach = path.contains("/outreach-sequences")
+                || path.ends_with("/sourcing-profile")
+                || path.contains("/prospects")
+                || path.ends_with("/crm/import-profile");
+            let unmanaged = unmanaged
+                || outreach
+                    && readable_unit(own, caller).is_some_and(|unit| {
+                        use ats_core::auth::permissions::{
+                            BusinessUnitRole, Permissions, UnitPermission,
+                        };
+                        let permissions = Permissions::for_user(caller.role, &caller.memberships);
+                        let permission = if path.ends_with("/sourcing-profile") && method == "get" {
+                            UnitPermission::CandidatesRead
+                        } else if method == "get" || path.ends_with("/preview") {
+                            UnitPermission::OutreachRead
+                        } else {
+                            UnitPermission::OutreachManage
+                        };
+                        plan.uri.starts_with(&format!("/v1/business-units/{unit}/"))
+                            && caller.memberships.get(&unit)
+                                != Some(&BusinessUnitRole::ClientReviewer)
+                            && (!permissions.has_in(unit, permission)
+                                || (path.ends_with("/preview")
+                                    || path.ends_with("/sourcing-profile") && method == "get")
+                                    && !permissions.has_in(unit, UnitPermission::CandidatesPiiRead))
+                    });
             if plan.foreign && unmanaged {
                 assert_eq!(response.status, 403, "{what}");
                 assert_eq!(
@@ -3812,6 +3947,10 @@ fn check(seed: u64, cases: u32) {
     });
     let tables = digest.tables();
     for table in [
+        "candidate_sourcing_profiles",
+        "job_prospects",
+        "outreach_sequences",
+        "outreach_link_key_revocations",
         "ai_audit_chain_heads",
         "ai_audit_payloads",
         "ai_scoring_audit_logs",

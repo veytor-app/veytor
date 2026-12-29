@@ -384,6 +384,8 @@ pub enum ApiError {
     /// is not a draft (job requisitions spec §4). `detail` names the status.
     #[error("job state conflict")]
     JobStateConflict { status: ats_core::jobs::JobStatus },
+    #[error("outreach sequence state conflict")]
+    OutreachSequenceState,
     /// A confirmation for a job that takes no application while its status says it could: its
     /// unit is archived, which nothing public says.
     #[error("job state conflict")]
@@ -558,6 +560,7 @@ impl ApiError {
             Self::IdentityCheckRequired => &IDENTITY_CHECK_REQUIRED,
             Self::RecentSignInRequired => &RECENT_SIGN_IN_REQUIRED,
             Self::SubmissionCap => &SUBMISSION_CAP,
+            Self::OutreachSequenceState => &OUTREACH_SEQUENCE_STATE,
             Self::JobStateConflict { .. }
             | Self::JobNotAccepting
             | Self::JobTransitionConflict { .. }
@@ -613,6 +616,7 @@ impl ApiError {
             Self::OfferHoldsOpening => "An offer holds the opening. Withdraw the offer first.",
             Self::OfferNamesOpening => "An offer names the opening, so it cannot be removed.",
             Self::JobStateConflict { status } => job_state_detail(*status),
+            Self::OutreachSequenceState => "The sequence status does not allow this operation.",
             Self::JobNotAccepting => "The job does not accept applications.",
             Self::ResumeTooLarge => "A resume file can be at most 10 MiB.",
             Self::UnsupportedImportFile { .. } => {
@@ -972,6 +976,8 @@ kinds! {
         "A phone sign-in cannot export or erase data directly. File a request instead.";
     RECENT_SIGN_IN_REQUIRED: "recent-sign-in-required", FORBIDDEN, "Recent Sign-In Required",
         "Erasing your data needs a sign-in from the last 15 minutes. Request a new link and try again.";
+    OUTREACH_SEQUENCE_STATE: "outreach-sequence-state", CONFLICT, "Outreach Sequence State",
+        "The sequence status does not allow this operation.";
     JOB_STATE_CONFLICT: "job-state-conflict", CONFLICT, "Job State Conflict",
         "The operation is not allowed in the job's current status.";
     SUBMISSION_CAP: "submission-cap", CONFLICT, "Submission Cap",

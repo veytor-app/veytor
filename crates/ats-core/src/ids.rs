@@ -133,6 +133,12 @@ typed_ids! {
     PortalSessionId;
     /// A job (requisition), owned by one business unit.
     JobId;
+    /// A candidate on a job's Sourced list.
+    JobProspectId;
+    /// A job's outreach sequence.
+    OutreachSequenceId;
+    /// A step within a sequence.
+    OutreachStepId;
     /// One opening (an approved head) of a job.
     JobOpeningId;
     /// A messaging channel account of one organization (a WhatsApp or SMS provider account).

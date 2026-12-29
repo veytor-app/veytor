@@ -1,0 +1,166 @@
+use ats_api::openapi;
+use serde_json::Value;
+
+#[test]
+fn outreach_contract_keeps_notice_fields_out_of_client_writes() {
+    let doc: Value = serde_json::from_str(&openapi::to_json()).unwrap();
+    let paths = &doc["paths"];
+    let unit = "/v1/business-units/{business_unit_id}";
+    for (path, method) in [
+        ("/crm/import-profile", "post"),
+        ("/candidates/{candidate_id}/sourcing-profile", "put"),
+    ] {
+        let operation = &paths[format!("{unit}{path}")][method];
+        let schema = &operation["requestBody"]["content"]["application/json"]["schema"];
+        let reference = schema["$ref"].as_str().expect("documented request body");
+        let body = doc.pointer(&reference[1..]).unwrap();
+        assert_eq!(body["additionalProperties"], false);
+        let fields = body["properties"].as_object().unwrap();
+        assert!(fields.contains_key("headline"));
+        assert!(!fields.contains_key("lawful_basis"));
+        assert!(fields.keys().all(|key| !key.starts_with("privacy_notice_")));
+    }
+}
+
+mod common;
+
+use common::{AuthApp, call, fast_apply::open_job};
+use serde_json::json;
+
+#[tokio::test]
+async fn outreach_import_preserves_the_person_and_notice_on_a_repeat() {
+    let app = AuthApp::new().await;
+    let opened = open_job(&app, "sourcing").await;
+    let root = format!("/v1/business-units/{}", opened.unit);
+    let uri = format!("{root}/crm/import-profile");
+    let first = call(
+        &app.router,
+        "POST",
+        &uri,
+        &opened.owner,
+        Some(json!({
+            "job_id": opened.job, "full_name": "Ada Lovelace", "email": "ada@example.com",
+            "phone": "+14155550123", "headline": "Engineer", "skills": ["Rust", "rust"]
+        })),
+    )
+    .await;
+    assert_eq!(first.status, 201, "{}", first.text);
+    let first = first.json();
+    let second = call(
+        &app.router,
+        "POST",
+        &uri,
+        &opened.owner,
+        Some(json!({
+            "job_id": opened.job, "full_name": "Different name", "email": " ADA@EXAMPLE.COM ",
+            "phone": "+14155550199", "headline": null
+        })),
+    )
+    .await;
+    assert_eq!(second.status, 200, "{}", second.text);
+    let second = second.json();
+    assert_eq!(first["candidate_id"], second["candidate_id"]);
+    assert_eq!(first["prospect"]["id"], second["prospect"]["id"]);
+    let candidate = &second["prospect"]["candidate"];
+    assert_eq!(candidate["full_name"], "Ada Lovelace");
+    assert_eq!(candidate["phone"], "+14155550123");
+    assert_eq!(candidate["privacy_notice"]["status"], "pending");
+    assert_eq!(
+        candidate["privacy_notice"]["due_at"],
+        first["prospect"]["candidate"]["privacy_notice"]["due_at"]
+    );
+    assert_eq!(
+        second["prospect"]["sourcing_profile"]["skills"],
+        json!(["Rust"])
+    );
+    assert!(second["prospect"]["sourcing_profile"]["headline"].is_null());
+
+    let profile = format!(
+        "{root}/candidates/{}/sourcing-profile",
+        first["candidate_id"].as_str().unwrap()
+    );
+    for key in [
+        "lawful_basis",
+        "privacy_notice_due_at",
+        "privacy_notice_given_at",
+        "privacy_notice_via",
+        "privacy_notice_version",
+        "privacy_notice_message_id",
+        "privacy_notice_address_kind",
+        "privacy_notice_address_hash",
+        "privacy_notice_backstop",
+    ] {
+        let denied = call(
+            &app.router,
+            "PUT",
+            &profile,
+            &opened.owner,
+            Some(json!({(key): null})),
+        )
+        .await;
+        assert_eq!(denied.status, 422, "{key}: {}", denied.text);
+        assert_eq!(denied.json()["errors"][0]["pointer"], format!("/{key}"));
+    }
+    let got = call(&app.router, "GET", &profile, &opened.owner, None).await;
+    assert_eq!(got.status, 200, "{}", got.text);
+    assert_eq!(
+        got.json()["privacy_notice_due_at"],
+        candidate["privacy_notice"]["due_at"]
+    );
+}
+
+#[tokio::test]
+async fn outreach_sequences_reject_unknown_placeholders_and_preview_without_delivery() {
+    let app = AuthApp::new().await;
+    let opened = open_job(&app, "sequence").await;
+    let root = format!("/v1/business-units/{}", opened.unit);
+    let uri = format!("{root}/jobs/{}/outreach-sequences", opened.job);
+    let mut request = json!({
+        "name": "Introduction", "locale": "en-US",
+        "steps": [{"channel":"email","subject":"Hello {first_name}","body":"{unknown}","wait_days":0}]
+    });
+    let denied = call(
+        &app.router,
+        "POST",
+        &uri,
+        &opened.owner,
+        Some(request.clone()),
+    )
+    .await;
+    assert_eq!(denied.status, 422, "{}", denied.text);
+    assert_eq!(denied.json()["errors"][0]["pointer"], "/steps/0/body");
+    request["steps"][0]["body"] = json!("Hello from {current_company|our team}");
+    let created = call(&app.router, "POST", &uri, &opened.owner, Some(request)).await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    let created = created.json();
+    let id = created["id"].as_str().unwrap();
+    let prospect = call(
+        &app.router,
+        "POST",
+        &format!("{root}/crm/import-profile"),
+        &opened.owner,
+        Some(json!({"job_id":opened.job,"full_name":"Ada Lovelace","email":"ada@example.com"})),
+    )
+    .await;
+    assert_eq!(prospect.status, 201, "{}", prospect.text);
+    let preview = call(
+        &app.router,
+        "POST",
+        &format!("{root}/outreach-sequences/{id}/preview"),
+        &opened.owner,
+        Some(json!({"prospect_id":prospect.json()["prospect"]["id"]})),
+    )
+    .await;
+    assert_eq!(preview.status, 200, "{}", preview.text);
+    let preview = preview.json();
+    let step = &preview["steps"][0];
+    assert_eq!(step["subject"], "Hello Ada");
+    assert_eq!(step["facts_used"], json!(["first_name", "fallback"]));
+    assert!(
+        step["body"]
+            .as_str()
+            .unwrap()
+            .contains("https://example.invalid/notice")
+    );
+    assert_eq!(step["footer_included"], true);
+}

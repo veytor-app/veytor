@@ -35,6 +35,7 @@ pub mod messaging_accounts;
 pub mod offer_page;
 pub mod offers;
 pub mod organization;
+pub mod outreach;
 pub mod password_reset;
 pub(crate) mod patch;
 pub mod phone_enrollment;

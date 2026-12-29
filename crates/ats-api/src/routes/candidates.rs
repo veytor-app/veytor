@@ -375,7 +375,7 @@ pub struct ListCandidatesQuery {
     pub include_anonymized: Option<bool>,
 }
 
-fn validate(
+pub(super) fn validate(
     state: &AppState,
     scope: &BusinessUnitScope,
     controller_country: &str,
@@ -444,7 +444,7 @@ pub(crate) fn pii_field(key: KeyKind) -> PiiField {
 /// that key unmasked and has `candidates.read` in the unit (ADR 0010 section 3). The same list
 /// answers the read-then-write check and the unique-index backstop, so a masked caller learns
 /// from a conflict nothing it could not read from the candidate.
-fn visible_conflicts(
+pub(super) fn visible_conflicts(
     state: &AppState,
     scope: &BusinessUnitScope,
     holders: Vec<KeyHolder>,
@@ -472,7 +472,7 @@ fn visible_conflicts(
 }
 
 /// Who the shared candidate writes are made by, at `now`.
-fn writer<'a>(
+pub(super) fn writer<'a>(
     state: &'a AppState,
     scope: &BusinessUnitScope,
     request_id: &Option<Extension<RequestId>>,
@@ -495,7 +495,7 @@ fn writer<'a>(
 }
 
 /// The answer to a shared write that was refused. The write's transaction is already dropped.
-async fn refused(
+pub(super) async fn refused(
     state: &AppState,
     scope: &BusinessUnitScope,
     except: Option<CandidateId>,
@@ -542,7 +542,7 @@ async fn backstop_conflict(
 }
 
 /// A path ID that is not a UUID names no candidate: `404`.
-fn candidate_id(raw: &str) -> Result<CandidateId, ApiError> {
+pub(super) fn candidate_id(raw: &str) -> Result<CandidateId, ApiError> {
     Uuid::parse_str(raw)
         .map(CandidateId::from_uuid)
         .map_err(|_| ApiError::NotFound)
@@ -558,7 +558,7 @@ fn actor(ctx: &AuthContext) -> Actor {
 
 /// Sends the informational emails only after the key write commits. Old addresses are held
 /// in memory for this send and never stored in the job queue or the audit log.
-fn send_key_notices(
+pub(super) fn send_key_notices(
     state: &AppState,
     organization: ats_core::ids::OrganizationId,
     messages: Vec<(Uuid, OutboundEmail)>,

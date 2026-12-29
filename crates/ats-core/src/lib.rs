@@ -28,6 +28,7 @@ pub mod llm_credentials;
 pub mod messaging;
 pub mod offers;
 pub mod organizations;
+pub mod outreach;
 pub mod pipeline;
 pub mod portal;
 pub mod privacy;

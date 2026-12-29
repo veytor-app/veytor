@@ -88,6 +88,8 @@ pub fn unit_role_holds(role: BusinessUnitRole, permission: UnitPermission) -> bo
         UnitPermission::ScreeningManage => &[],
         UnitPermission::CareerSiteManage | UnitPermission::ImportsManage => &[Recruiter],
         UnitPermission::AnalyticsRead => &[Recruiter, HiringManager],
+        UnitPermission::OutreachManage => &[Recruiter],
+        UnitPermission::OutreachRead => &[Recruiter, HiringManager],
         UnitPermission::ReferralsCreate => &[Recruiter, HiringManager, Interviewer],
         // Interview scheduling spec §7.1.
         UnitPermission::SchedulingRead | UnitPermission::SchedulingManage => {

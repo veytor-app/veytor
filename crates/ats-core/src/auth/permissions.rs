@@ -91,6 +91,10 @@ pub enum UnitPermission {
     CareerSiteManage,
     /// Reads the recruiting dashboards of the unit (analytics spec §7.1).
     AnalyticsRead,
+    /// Import prospects and manage outreach sequences.
+    OutreachManage,
+    /// Read the unit's prospects and sequences.
+    OutreachRead,
     /// Create and list the caller's own referral links. Never an API key: a referral link
     /// belongs to a person (career site spec §7.1).
     ReferralsCreate,
@@ -165,7 +169,7 @@ impl OrgPermission {
 }
 
 impl UnitPermission {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 24] = [
         Self::BusinessUnitRead,
         Self::JobsRead,
         Self::JobsManage,
@@ -184,6 +188,8 @@ impl UnitPermission {
         Self::ScreeningManage,
         Self::CareerSiteManage,
         Self::AnalyticsRead,
+        Self::OutreachManage,
+        Self::OutreachRead,
         Self::ReferralsCreate,
         Self::SchedulingRead,
         Self::SchedulingManage,
@@ -210,6 +216,8 @@ impl UnitPermission {
             Self::ScreeningManage => "screening.manage",
             Self::CareerSiteManage => "career_site.manage",
             Self::AnalyticsRead => "analytics.read",
+            Self::OutreachManage => "outreach.manage",
+            Self::OutreachRead => "outreach.read",
             Self::ReferralsCreate => "referrals.create",
             Self::SchedulingRead => "scheduling.read",
             Self::SchedulingManage => "scheduling.manage",
@@ -376,7 +384,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 38] = [
+pub const MATRIX: [MatrixRow; 40] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -453,6 +461,8 @@ pub const MATRIX: [MatrixRow; 38] = [
     unit(UnitPermission::ScreeningManage, &[]),
     unit(UnitPermission::CareerSiteManage, &[Recruiter]),
     unit(UnitPermission::AnalyticsRead, &[Recruiter, HiringManager]),
+    unit(UnitPermission::OutreachManage, &[Recruiter]),
+    unit(UnitPermission::OutreachRead, &[Recruiter, HiringManager]),
     unit(
         UnitPermission::ReferralsCreate,
         &[Recruiter, HiringManager, Interviewer],

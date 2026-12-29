@@ -148,6 +148,7 @@ pub const PROVIDERS: &[&dyn CandidateDataProvider] = &[
     &crate::imports::privacy::PROVIDER,
     // Before the applications its rows refer to.
     &crate::fast_apply::privacy::PROVIDER,
+    &Outreach,
     &Applications,
     &crate::scorecards::PROVIDER,
 ];
@@ -288,6 +289,41 @@ impl CandidateDataProvider for Candidates {
                 reference.at,
             )
             .await?;
+            Ok(Vec::new())
+        })
+    }
+}
+
+struct Outreach;
+
+impl CandidateDataProvider for Outreach {
+    fn tables(&self) -> &'static [&'static str] {
+        &["candidate_sourcing_profiles", "job_prospects"]
+    }
+
+    fn export<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        reference: &'a CandidateRef,
+        _audience: &'a ExportAudience,
+        _current: &'a CurrentKeys,
+    ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
+        Box::pin(async move {
+            let data =
+                repo::outreach::export(tx, reference.business_unit_id, reference.candidate_id)
+                    .await?;
+            Ok(Map::from_iter([("outreach".into(), data)]))
+        })
+    }
+
+    fn erase<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        reference: &'a CandidateRef,
+        _current: &'a CurrentKeys,
+    ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>> {
+        Box::pin(async move {
+            repo::outreach::erase(tx, reference.business_unit_id, reference.candidate_id).await?;
             Ok(Vec::new())
         })
     }
