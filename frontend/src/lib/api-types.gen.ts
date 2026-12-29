@@ -6436,8 +6436,11 @@ export interface components {
             interviewer_user_id: string;
             /** Format: uuid */
             stage_id: string;
-            /** @description A WebVTT file, at most 5 MiB. */
-            transcript: number[];
+            /**
+             * Format: binary
+             * @description A WebVTT file, at most 5 MiB.
+             */
+            transcript: string;
         };
         /** @description One country's pack, regional defaults, and organization tax ID kind. */
         Country: {
@@ -10219,6 +10222,11 @@ export interface components {
             /** Format: int64 */
             size_bytes: number;
         };
+        /**
+         * Format: binary
+         * @description The opaque bytes of a recording, sent as an octet stream.
+         */
+        RecordingBytes: string;
         /** @description An add can return a changed plan, a duplicate application, or another conflict. */
         RediscoveryAddConflict: components["schemas"]["ProblemDetails"] & {
             /** @description The current plan, present for add-plan-changed. */
@@ -24132,7 +24140,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/octet-stream": number[];
+                    "application/octet-stream": components["schemas"]["RecordingBytes"];
                 };
             };
             /** @description The requested range. */
@@ -24141,7 +24149,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/octet-stream": number[];
+                    "application/octet-stream": components["schemas"]["RecordingBytes"];
                 };
             };
             /** @description Unauthenticated. */
@@ -24212,7 +24220,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/octet-stream": number[];
+                "application/octet-stream": components["schemas"]["RecordingBytes"];
             };
         };
         responses: {

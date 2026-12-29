@@ -4862,12 +4862,8 @@
           "transcript": {
             "contentMediaType": "text/vtt",
             "description": "A WebVTT file, at most 5 MiB.",
-            "items": {
-              "format": "binary",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "type": "array"
+            "format": "binary",
+            "type": "string"
           }
         },
         "required": [
@@ -16566,6 +16562,11 @@
           "size_bytes"
         ],
         "type": "object"
+      },
+      "RecordingBytes": {
+        "description": "The opaque bytes of a recording, sent as an octet stream.",
+        "format": "binary",
+        "type": "string"
       },
       "RediscoveryAddConflict": {
         "allOf": [
@@ -39349,12 +39350,7 @@
             "content": {
               "application/octet-stream": {
                 "schema": {
-                  "items": {
-                    "format": "int32",
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "type": "array"
+                  "$ref": "#/components/schemas/RecordingBytes"
                 }
               }
             },
@@ -39364,12 +39360,7 @@
             "content": {
               "application/octet-stream": {
                 "schema": {
-                  "items": {
-                    "format": "int32",
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "type": "array"
+                  "$ref": "#/components/schemas/RecordingBytes"
                 }
               }
             },
@@ -39468,12 +39459,7 @@
           "content": {
             "application/octet-stream": {
               "schema": {
-                "items": {
-                  "format": "int32",
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                "type": "array"
+                "$ref": "#/components/schemas/RecordingBytes"
               }
             }
           },
