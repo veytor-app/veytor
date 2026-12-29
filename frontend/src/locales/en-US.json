@@ -443,7 +443,10 @@
         "author": "Author name",
         "role": "Author role",
         "question": "Question",
-        "answer": "Answer"
+        "answer": "Answer",
+        "subtitle": "Subtitle",
+        "duration": "Duration (optional)",
+        "summary": "Summary"
       },
       "fonts": {
         "veytor": "Veytor fonts",
@@ -475,6 +478,19 @@
         "description": "Your manual edits are not saved. If you leave this page, they are lost.",
         "stay": "Stay on this page",
         "confirm": "Leave and lose edits"
+      },
+      "addSection": "Add a section",
+      "removeSection": "Remove section: {{section}}",
+      "unsaved": "Unsaved changes",
+      "gallery": {
+        "title": "Start from an inspiration",
+        "description": "A base replaces the theme and sections in a new revision. Nothing goes live until you publish.",
+        "explore": "Explore inspirations",
+        "vertical": "Industry",
+        "inspiredBy": "Inspired by the style of {{brands}}.",
+        "use": "Use as a base",
+        "unsaved": "Save or discard your edits before you use a base.",
+        "failed": "Could not load the inspirations."
       }
     },
     "workflow": {

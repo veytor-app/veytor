@@ -11,6 +11,15 @@ export type CareerSettings = Schema["CareerSiteSettings"];
 export type CareerTheme = Schema["PublicCareerSiteTheme"];
 export type CareerLanguage = Schema["JobLanguageName"];
 export type CareerHistoryItem = Schema["CareerSiteRevisionListItem"];
+export type CareerVertical = Schema["IndustryVertical"];
+export type CareerInspiration = Schema["CareerSiteInspirationItem"];
+
+export const careerInspirations = (vertical: CareerVertical, language: CareerLanguage) =>
+  queryOptions({
+    queryKey: ["career-inspirations", vertical, language],
+    queryFn: ({ signal }) =>
+      apiClient.GET("/v1/career-site/inspirations", { params: { query: { vertical, language } }, signal }),
+  });
 
 const path = "/v1/business-units/{business_unit_id}/career-site";
 const params = (unit: string) => ({ path: { business_unit_id: unit } });

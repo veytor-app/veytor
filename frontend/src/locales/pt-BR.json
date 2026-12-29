@@ -443,7 +443,10 @@
         "author": "Nome do autor",
         "role": "Cargo do autor",
         "question": "Pergunta",
-        "answer": "Resposta"
+        "answer": "Resposta",
+        "subtitle": "Subtítulo",
+        "duration": "Duração (opcional)",
+        "summary": "Resumo"
       },
       "fonts": {
         "veytor": "Fontes Veytor",
@@ -475,6 +478,19 @@
         "description": "Suas edições manuais não foram salvas. Se você sair desta página, elas serão perdidas.",
         "stay": "Ficar nesta página",
         "confirm": "Sair e perder as edições"
+      },
+      "addSection": "Adicionar uma seção",
+      "removeSection": "Remover seção: {{section}}",
+      "unsaved": "Alterações não salvas",
+      "gallery": {
+        "title": "Comece por uma inspiração",
+        "description": "A base substitui o tema e as seções em uma nova revisão. Nada vai ao ar até você publicar.",
+        "explore": "Explorar inspirações",
+        "vertical": "Setor",
+        "inspiredBy": "Inspirado no estilo de {{brands}}.",
+        "use": "Usar como base",
+        "unsaved": "Salve ou descarte suas edições antes de usar uma base.",
+        "failed": "Não foi possível carregar as inspirações."
       }
     },
     "workflow": {
