@@ -398,6 +398,10 @@
       "manual": "Edições manuais",
       "publishVersion": "Publicar esta versão",
       "rollback": "Restaurar versão",
+      "templateTexts": {
+        "unchanged": "As pessoas candidatas verão textos do modelo que não foram alterados, nas seções: {{sections}}.",
+        "unchecked": "Não foi possível verificar os textos do modelo. Revise a prévia antes de publicar."
+      },
       "confirmPublish": "Publicar esta versão?",
       "confirmDescription": "Esta revisão substituirá o site de carreiras no endereço abaixo.",
       "slug": "Identificador do endereço do site",

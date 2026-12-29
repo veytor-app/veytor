@@ -47,6 +47,7 @@ import { DocumentEditor } from "./editor";
 import { GenerateError } from "./generate-error";
 import { InspirationGallery } from "./inspiration-gallery";
 import { RolesBoard, SiteRenderer } from "./site-renderer";
+import { useTemplateTexts } from "./use-template-texts";
 
 type Target = { id: string; expected: string | null };
 type ActionInput =
@@ -140,6 +141,7 @@ function Builder({
   });
   const language = chosenLanguage ?? revision.data?.language ?? (i18n.language === "pt-BR" ? "pt-BR" : "en-US");
   const history = useQuery(careerHistory(unitId));
+  const templateTexts = useTemplateTexts(unitId, target?.id);
   // One per kind: the unknown outcome of one kind of write says nothing about another that was never sent.
   const [writes] = useState(() => ({
     generate: onlineWrites(isCareerWriteOutcomeUnknown),
@@ -523,6 +525,28 @@ function Builder({
                 {writeError}
               </p>
             )}
+            {templateTexts.status === "checked" && templateTexts.sections.length > 0 && (
+              <p
+                role="status"
+                className="bg-warning-subtle my-3 rounded-md border p-3 text-sm"
+                data-testid="career-template-texts"
+              >
+                {t("jobs.careerSite.templateTexts.unchanged", {
+                  sections: new Intl.ListFormat(i18n.language).format(
+                    templateTexts.sections.map((type) => t(`jobs.careerSite.blockTypes.${type}`)),
+                  ),
+                })}
+              </p>
+            )}
+            {templateTexts.status === "failed" && (
+              <p
+                role="status"
+                className="bg-warning-subtle my-3 rounded-md border p-3 text-sm"
+                data-testid="career-template-texts-unchecked"
+              >
+                {t("jobs.careerSite.templateTexts.unchecked")}
+              </p>
+            )}
             <form
               className="grid gap-3"
               onSubmit={(event) => {
@@ -553,7 +577,11 @@ function Builder({
                 <Button variant="outline" type="button" disabled={busy} onClick={() => setTarget(null)}>
                   {t("jobs.careerSite.cancel")}
                 </Button>
-                <Button disabled={busy || slug === "jobs"} type="submit" data-testid="career-confirm-publish">
+                <Button
+                  disabled={busy || slug === "jobs" || templateTexts.status === "checking"}
+                  type="submit"
+                  data-testid="career-confirm-publish"
+                >
                   {t("jobs.careerSite.publish")}
                 </Button>
               </div>
