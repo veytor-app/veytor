@@ -5925,12 +5925,20 @@
             "$ref": "#/components/schemas/DrilldownStage"
           },
           "event_at": {
-            "description": "The time the bar counts: the hire for hires, the creation otherwise.",
+            "description": "The time the bar counts: the hire for hires, the offer's step for the offer funnel,\nthe creation otherwise.",
             "format": "date-time",
             "type": "string"
           },
           "job": {
             "$ref": "#/components/schemas/DrilldownJob"
+          },
+          "offer_id": {
+            "description": "The offer the row counts, in the offer funnel only: an application can have more than one.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "source": {
             "type": "string"
@@ -21934,7 +21942,7 @@
         "operationId": "getAnalyticsDashboard",
         "parameters": [
           {
-            "description": "executive, jobs_funnel, sourcing, or talent_privacy",
+            "description": "executive, jobs_funnel, sourcing, talent_privacy, interviews, or offers",
             "in": "path",
             "name": "dashboard",
             "required": true,
@@ -21982,6 +21990,17 @@
             "schema": {
               "format": "uuid",
               "type": "string"
+            }
+          },
+          {
+            "description": "interviews only: the hours within which feedback is on time, 1 to 336, default 48.",
+            "in": "query",
+            "name": "feedback_sla_hours",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
             }
           }
         ],
@@ -22044,7 +22063,7 @@
                 }
               }
             },
-            "description": "analytics-period-invalid."
+            "description": "analytics-period-invalid, or feedback_sla_hours outside 1 to 336."
           },
           "500": {
             "content": {
@@ -22078,7 +22097,7 @@
         "operationId": "getAnalyticsDrilldown",
         "parameters": [
           {
-            "description": "executive, jobs_funnel, or sourcing",
+            "description": "executive, jobs_funnel, sourcing, or offers",
             "in": "query",
             "name": "dashboard",
             "required": true,
@@ -22087,7 +22106,7 @@
             }
           },
           {
-            "description": "The widget's key.",
+            "description": "The widget's key: a funnel (funnel, offer_funnel) or a drillable breakdown (jobs, sources, hires_by_source, job_boards).",
             "in": "query",
             "name": "widget",
             "required": true,
@@ -22096,7 +22115,7 @@
             }
           },
           {
-            "description": "The bar's or row's key.",
+            "description": "The bar's or row's key; offer_funnel: created, approved, sent, or accepted.",
             "in": "query",
             "name": "bar",
             "required": true,

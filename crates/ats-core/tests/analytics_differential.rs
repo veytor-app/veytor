@@ -413,6 +413,7 @@ fn requests(input: &FoldInput) -> Vec<DashboardRequest> {
             units: units(input),
             period,
             job: None,
+            feedback_sla_hours: ats_core::analytics::DEFAULT_FEEDBACK_SLA_HOURS,
         })
         .collect();
     requests.extend(input.jobs.iter().map(|job| DashboardRequest {
@@ -420,6 +421,7 @@ fn requests(input: &FoldInput) -> Vec<DashboardRequest> {
         units: units(input),
         period,
         job: Some(JobId::from_uuid(job.id)),
+        feedback_sla_hours: ats_core::analytics::DEFAULT_FEEDBACK_SLA_HOURS,
     }));
     // One unit alone, so the unit filter is part of what is compared.
     requests.push(DashboardRequest {
@@ -427,6 +429,7 @@ fn requests(input: &FoldInput) -> Vec<DashboardRequest> {
         units: units(input)[..1].to_vec(),
         period,
         job: None,
+        feedback_sla_hours: ats_core::analytics::DEFAULT_FEEDBACK_SLA_HOURS,
     });
     requests
 }

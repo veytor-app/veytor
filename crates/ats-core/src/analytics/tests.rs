@@ -66,6 +66,7 @@ async fn the_snapshot_refuses_writes_and_bounds_every_statement() {
         units: vec![unit],
         period: Period::resolve(None, None, read.as_of()).unwrap(),
         job: None,
+        feedback_sla_hours: super::DEFAULT_FEEDBACK_SLA_HOURS,
     };
     let error = dashboard(&mut read, &request).await.unwrap_err();
     assert!(

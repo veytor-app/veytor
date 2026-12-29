@@ -732,6 +732,7 @@ pub fn fold(input: &FoldInput, request: &DashboardRequest, as_of: Timestamp) -> 
         Dashboard::JobsFunnel => fold.jobs_funnel(request.job.map(|job| job.as_uuid())),
         Dashboard::Sourcing => fold.sourcing(),
         Dashboard::TalentPrivacy => fold.talent_privacy(),
+        Dashboard::Interviews | Dashboard::Offers => Vec::new(),
     }
 }
 

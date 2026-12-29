@@ -242,7 +242,7 @@ async fn units_periods_and_permissions_follow_the_spec() {
     }
     for path in [
         format!("{executive}?business_unit_id={}", Uuid::new_v4()),
-        "/v1/analytics/dashboards/offers".to_owned(),
+        "/v1/analytics/dashboards/salaries".to_owned(),
         format!(
             "/v1/analytics/dashboards/jobs_funnel?job_id={}",
             Uuid::new_v4()
@@ -525,4 +525,71 @@ async fn the_drilldown_masks_names_as_the_board_does_and_pages_through_ties() {
         assert!(item["candidate"]["display_name"].is_null(), "{item}");
     }
     assert!(!response.text.contains("Candidate "), "{}", response.text);
+}
+
+#[tokio::test]
+async fn the_interview_and_offer_dashboards_keep_their_shape() {
+    let world = World::new().await;
+    let shape = async |path: String| {
+        let response = world.get(&world.owner, &path).await;
+        assert_eq!(response.status, 200, "{}", response.text);
+        response.json()["widgets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|widget| {
+                let text = |name: &str| widget[name].as_str().unwrap_or_default().to_owned();
+                (text("key"), text("kind"), text("unit"))
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected = |widgets: &[(&str, &str, &str)]| {
+        widgets
+            .iter()
+            .map(|(key, kind, unit)| ((*key).to_owned(), (*kind).to_owned(), (*unit).to_owned()))
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        shape("/v1/analytics/dashboards/interviews?feedback_sla_hours=336".to_owned()).await,
+        expected(&[
+            ("interviews_booked", "kpi", "count"),
+            ("interviews_held", "kpi", "count"),
+            ("interviews_cancelled", "breakdown", ""),
+            ("link_to_booking", "duration", "hours"),
+            ("links_expired_rate", "kpi", "percent"),
+            ("feedback_requested", "kpi", "count"),
+            ("feedback_latency", "duration", "hours"),
+            ("feedback_within_sla_rate", "kpi", "percent"),
+            ("feedback_overdue", "kpi", "count"),
+            ("feedback_by_job", "breakdown", ""),
+        ])
+    );
+    assert_eq!(
+        shape("/v1/analytics/dashboards/offers".to_owned()).await,
+        expected(&[
+            ("offer_acceptance_rate", "kpi", "percent"),
+            ("offer_funnel", "funnel", ""),
+            ("offer_outcomes", "breakdown", ""),
+            ("decline_reasons", "breakdown", ""),
+            ("approval_time", "duration", "hours"),
+            ("time_to_answer", "duration", "days"),
+        ])
+    );
+    let executive = shape("/v1/analytics/dashboards/executive".to_owned()).await;
+    assert!(executive.contains(&expected(&[("offer_acceptance_rate", "kpi", "percent")])[0]));
+    let sourcing = shape("/v1/analytics/dashboards/sourcing".to_owned()).await;
+    assert!(sourcing.contains(&expected(&[("job_boards", "breakdown", "")])[0]));
+
+    for (query, status) in [
+        ("interviews?feedback_sla_hours=0", 422),
+        ("interviews?feedback_sla_hours=337", 422),
+        ("interviews?feedback_sla_hours=1.5", 400),
+        ("offers?feedback_sla_hours=48", 400),
+    ] {
+        let response = world
+            .get(&world.owner, &format!("/v1/analytics/dashboards/{query}"))
+            .await;
+        assert_eq!(response.status, status, "{query}: {}", response.text);
+    }
 }

@@ -1,4 +1,5 @@
-//! The four dashboards of S1 (spec §7.3 to §7.5 and §7.8), one statement per widget.
+//! The dashboards of spec §7.3 to §7.8, one statement per widget. Interviews & SLA and Offers have
+//! their own modules.
 
 use std::collections::BTreeMap;
 
@@ -16,27 +17,35 @@ use super::{
     AnalyticsError, AnalyticsSnapshot, BreakdownRow, Decimal2, FunnelBar, MeasureUnit, MetricValue,
     Period, SeriesPoint, Widget,
 };
+use super::{interviews, offers};
 use crate::ids::{BusinessUnitId, JobId};
 
 /// The keys of the organization funnel, in order (spec §6.5).
 pub(super) const ORGANIZATION_BARS: [&str; 5] =
     ["applied", "screening", "interview", "offer", "hired"];
 
-/// A dashboard of S1.
+/// The `feedback_sla_hours` of a request that names none (spec §7.6).
+pub const DEFAULT_FEEDBACK_SLA_HOURS: u16 = 48;
+
+/// A dashboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dashboard {
     Executive,
     JobsFunnel,
     Sourcing,
     TalentPrivacy,
+    Interviews,
+    Offers,
 }
 
 impl Dashboard {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 6] = [
         Self::Executive,
         Self::JobsFunnel,
         Self::Sourcing,
         Self::TalentPrivacy,
+        Self::Interviews,
+        Self::Offers,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -45,6 +54,8 @@ impl Dashboard {
             Self::JobsFunnel => "jobs_funnel",
             Self::Sourcing => "sourcing",
             Self::TalentPrivacy => "talent_privacy",
+            Self::Interviews => "interviews",
+            Self::Offers => "offers",
         }
     }
 
@@ -61,6 +72,8 @@ pub struct DashboardRequest {
     pub period: Period,
     /// `jobs_funnel` only: the job whose funnel is shown.
     pub job: Option<JobId>,
+    /// `interviews` only: the hours within which feedback is on time, 1 to 336.
+    pub feedback_sla_hours: u16,
 }
 
 /// The parameters every statement binds.
@@ -133,6 +146,8 @@ pub async fn dashboard(
         Dashboard::JobsFunnel => jobs_funnel(snapshot, &scope, request.job).await,
         Dashboard::Sourcing => sourcing(snapshot, &scope).await,
         Dashboard::TalentPrivacy => talent_privacy(snapshot, &scope).await,
+        Dashboard::Interviews => Ok(interviews::widgets()),
+        Dashboard::Offers => Ok(offers::widgets()),
     }
 }
 
@@ -437,6 +452,7 @@ async fn executive(
         kpi("hires", hires),
         time_to_hire,
         time_to_fill,
+        offers::acceptance_rate(),
         cohort.funnel,
         weekly("applications_per_week", period, &applied),
         weekly("hires_per_week", period, &hired),
@@ -617,6 +633,11 @@ async fn sourcing(
         Widget::Breakdown {
             key: "hires_by_source".to_owned(),
             rows: hired,
+            drillable: true,
+        },
+        Widget::Breakdown {
+            key: "job_boards".to_owned(),
+            rows: Vec::new(),
             drillable: true,
         },
     ])

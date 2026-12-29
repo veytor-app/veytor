@@ -91,6 +91,8 @@ fn encode_cursor(event_micros: i64, application: Uuid) -> String {
 #[derive(Debug, Clone)]
 pub struct DrilldownItem {
     pub application_id: Uuid,
+    /// The offer the offer funnel counts: an application can have more than one.
+    pub offer_id: Option<Uuid>,
     pub business_unit_id: Uuid,
     pub job_id: Uuid,
     pub job_title: String,
@@ -604,6 +606,7 @@ fn item(row: Row) -> Result<DrilldownItem, sqlx::Error> {
     };
     Ok(DrilldownItem {
         application_id: row.application_id,
+        offer_id: None,
         business_unit_id: row.business_unit_id,
         job_id: row.job_id,
         job_title: row.title,
