@@ -376,3 +376,109 @@ test("an inspiration of the unit's vertical becomes the first revision, and anot
     await owner.dispose();
   }
 });
+
+test("publishing warns about template texts that were not changed", async ({ app, page, account }, testInfo) => {
+  test.setTimeout(120_000);
+  const origin = app.monitor.appOrigin;
+  const owner = await OwnerApi.signIn(origin, account);
+  try {
+    await app.signIn();
+    const unitId = await owner.createUnit(`Clinic ${randomUUID().slice(0, 8)}`, { countryCode: "US" });
+    const api = (path: string) => new URL(`v1/${path}`, app.monitor.apiBase).toString();
+    const headers = { Origin: origin };
+    // The base below is of another vertical than this unit's.
+    const patched = await page.request.patch(api(`business-units/${unitId}`), {
+      headers,
+      data: { industry_vertical: "healthcare" },
+    });
+    expect(patched.status()).toBe(200);
+    await app.open("/jobs");
+    const identity: Me = await (await page.request.get(api("me"))).json();
+    await page.evaluate(({ key, value }) => localStorage.setItem(key, value), {
+      key: `${STORAGE_KEYS.activeBusinessUnit}.${identity.user?.id}`,
+      value: unitId,
+    });
+    const { items }: components["schemas"]["CareerSiteInspirationList"] = await (
+      await page.request.get(api(`career-site/inspirations?vertical=tech_startup&language=${app.locale}`))
+    ).json();
+    const [preset] = items;
+    if (!preset) throw new Error("The technology presets are missing.");
+
+    await app.open("/settings/career-site");
+    await page.getByTestId("career-inspiration-vertical").selectOption("tech_startup");
+    await page.getByTestId(`career-use-${preset.id}`).click();
+    const revisions = page.getByTestId(/^career-revision-[a-f0-9-]+$/);
+    await expect(revisions).toHaveCount(1);
+    const base = (await revisions.getAttribute("data-testid"))?.replace("career-revision-", "");
+    if (!base) throw new Error("The first revision is missing.");
+
+    const warning = page.getByTestId("career-template-texts");
+    const unchecked = page.getByTestId("career-template-texts-unchecked");
+    const confirm = page.getByTestId("career-confirm-publish");
+    const section = (type: string) => app.t(`jobs.careerSite.blockTypes.${type}`);
+    await page.getByTestId("career-publish").click();
+    await expect(warning).toContainText(section("hero"));
+    await expect(warning).not.toContainText(section("open_roles_board"));
+    await expect(confirm).toBeEnabled();
+    await page.screenshot({ path: testInfo.outputPath("publish-template-texts.png") });
+    await page.getByRole("button", { name: app.t("jobs.careerSite.cancel") }).click();
+
+    const site = `business-units/${unitId}/career-site`;
+    const baseRevision: components["schemas"]["CareerSiteRevision"] = await (
+      await page.request.get(api(`${site}/revisions/${base}`))
+    ).json();
+    // Every text to replace is replaced; titles, headlines, questions and button labels stay.
+    const toReplace = new Set(["subheadline", "description", "answer", "model_summary", "subtitle", "duration_hint"]);
+    const edited: typeof baseRevision.document = JSON.parse(
+      JSON.stringify(baseRevision.document, (key, value) => (toReplace.has(key) && value ? "Ours." : value)),
+    );
+    const save = async (document: typeof edited) => {
+      const settings = await (await page.request.get(api(site))).json();
+      const saved = await page.request.post(api(`${site}/revisions`), {
+        headers,
+        data: { language: app.locale, document, parent_revision_id: settings.latest_revision_id },
+      });
+      expect(saved.status()).toBe(201);
+      await page.reload();
+    };
+
+    await save(edited);
+    await page.getByTestId("career-publish").click();
+    await expect(confirm).toBeEnabled();
+    await expect(warning).toHaveCount(0);
+    await expect(unchecked).toHaveCount(0);
+    await page.getByTestId("career-slug").fill(`clinic-${randomUUID().slice(0, 8)}`);
+    await confirm.click();
+    await expect(page.getByTestId("career-public-link")).toBeVisible();
+
+    // An older revision is checked on its own content, and can still be published.
+    await page.getByTestId(`career-publish-${base}`).click();
+    await expect(warning).toContainText(section("hero"));
+    await confirm.click();
+    await expect(confirm).toHaveCount(0);
+
+    const oneLeft = structuredClone(edited);
+    const [hero] = oneLeft.blocks;
+    const [presetHero] = preset.skeleton_blocks;
+    if (hero?.type !== "hero" || presetHero?.type !== "hero") throw new Error("The preset starts with its hero.");
+    hero.subheadline = presetHero.subheadline;
+    await save(oneLeft);
+    await page.getByTestId("career-publish").click();
+    await expect(warning).toHaveText(app.t("jobs.careerSite.templateTexts.unchanged", { sections: section("hero") }));
+
+    // A catalogue that cannot be read is said, and does not stop the publish.
+    const failing = api(`career-site/inspirations?vertical=other&language=${app.locale}`);
+    await page.route(failing, (route) => route.fulfill({ status: 503 }));
+    app.monitor.expectErrorResponse({ url: failing, status: 503 });
+    await page.reload();
+    await page.getByTestId("career-publish").click();
+    await expect(unchecked).toBeVisible();
+    await expect(warning).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath("publish-texts-unchecked.png") });
+    await confirm.click();
+    await expect(confirm).toHaveCount(0);
+    await expect(page.getByTestId("career-publish")).toBeDisabled();
+  } finally {
+    await owner.dispose();
+  }
+});

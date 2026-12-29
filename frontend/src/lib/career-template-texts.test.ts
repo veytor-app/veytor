@@ -12,11 +12,12 @@ const benefits: CareerBlock = {
     { title: "Shifts", description: "Say how shifts work.", icon: "star" },
   ],
 };
+const step = { step_number: 1, title: "Apply", description: "Say what to send.", duration_hint: "Give the time." };
 const hiring: CareerBlock = {
   type: "hiring_process",
   title: "How we hire",
   subtitle: "Say what to expect.",
-  steps: [{ step_number: 1, title: "Apply", description: "Say what to send.", duration_hint: "Give the time." }],
+  steps: [step],
 };
 const faq: CareerBlock = {
   type: "faq_accordion",
@@ -38,7 +39,7 @@ const edited: CareerBlock[] = [
   {
     ...hiring,
     subtitle: "Two weeks.",
-    steps: [{ step_number: 1, title: "Apply", description: "A resume.", duration_hint: "" }],
+    steps: [{ ...step, description: "A resume.", duration_hint: "" }],
   },
   { ...faq, items: [{ question: "How?", answer: "Online." }] },
   pool,
@@ -62,7 +63,7 @@ describe("unchangedSections", () => {
   it("names only the section of one remaining text, wherever its item and section moved", () => {
     const moved: CareerBlock = {
       ...benefits,
-      items: [benefits.items[1]!, { ...benefits.items[0]!, description: "x" }],
+      items: benefits.items.map((item, at) => (at ? item : { ...item, description: "x" })).reverse(),
     };
     expect(unchangedSections([moved, ...edited.filter((block) => block.type !== "benefits_grid")], catalogue)).toEqual([
       "benefits_grid",
@@ -77,11 +78,7 @@ describe("unchangedSections", () => {
             ...hiring,
             subtitle: field === "subtitle" ? hiring.subtitle : "Ours.",
             steps: [
-              {
-                ...hiring.steps[0]!,
-                description: "Ours.",
-                duration_hint: field === "duration_hint" ? "Give the time." : "",
-              },
+              { ...step, description: "Ours.", duration_hint: field === "duration_hint" ? step.duration_hint : "" },
             ],
           };
     expect(unchangedSections([block], catalogue)).toEqual([block.type]);
