@@ -26,6 +26,45 @@ fn runner_requests_accept_only_the_documented_shapes() {
     }
 }
 
+#[test]
+fn progression_contract_preserves_the_send_target_and_all_staff_outcomes() {
+    use assessment_contract::SendAssessment;
+    use serde_json::json;
+    use uuid::Uuid;
+
+    let target = Uuid::new_v4();
+    let send: SendAssessment = serde_json::from_value(json!({
+        "template_id": Uuid::new_v4(),
+        "passing_score": 0,
+        "advance_to_stage_id": target
+    }))
+    .unwrap();
+    assert_eq!(send.passing_score, Some(0));
+    assert_eq!(send.advance_to_stage_id, Some(target));
+
+    let preview = serde_json::to_value(assessment_contract::document()).unwrap();
+    let schemas = &preview["components"]["schemas"];
+    assert_eq!(
+        schemas["AssessmentProgression"]["properties"]["outcome"]["$ref"],
+        "#/components/schemas/ProgressionOutcome"
+    );
+    assert_eq!(
+        schemas["ProgressionOutcome"]["enum"],
+        json!([
+            "advanced",
+            "incomplete",
+            "not_passed",
+            "knockout",
+            "stage_left",
+            "target_unavailable",
+            "job_not_open",
+            "held",
+            "erased",
+            "voided"
+        ])
+    );
+}
+
 #[tokio::test]
 async fn a_configured_key_does_not_mount_the_preview() {
     use ats_api::app::{AppState, LayerConfig, router};

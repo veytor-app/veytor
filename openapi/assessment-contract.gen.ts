@@ -233,7 +233,7 @@ export interface components {
             label: string;
         };
         AssessmentProgression: {
-            outcome: string;
+            outcome: components["schemas"]["ProgressionOutcome"];
             /** Format: uuid */
             transition_id: string | null;
         };
@@ -411,6 +411,11 @@ export interface components {
             /** @description A stable URI that identifies the problem type, such as `urn:talvoro:problem:not-found`. */
             type: string;
         };
+        /**
+         * @description Staff view of automatic progression, including results withheld after a void.
+         * @enum {string}
+         */
+        ProgressionOutcome: "advanced" | "incomplete" | "not_passed" | "knockout" | "stage_left" | "target_unavailable" | "job_not_open" | "held" | "erased" | "voided";
         ResendAssessment: {
             /** Format: int64 */
             expires_in_days?: number | null;
