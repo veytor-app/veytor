@@ -90,17 +90,17 @@ impl World {
     }
 
     async fn candidate(&self) -> CandidateId {
+        self.candidate_in(self.org, self.unit, self.user).await
+    }
+
+    async fn candidate_in(
+        &self,
+        org: OrganizationId,
+        unit: BusinessUnitId,
+        user: UserId,
+    ) -> CandidateId {
         let email = format!("{}@applicant.test", Uuid::new_v4().simple());
-        testing::insert_candidate(
-            &self.pool,
-            self.org,
-            self.unit,
-            self.user,
-            "Ada Example",
-            &email,
-            now(),
-        )
-        .await
+        testing::insert_candidate(&self.pool, org, unit, user, "Ada Example", &email, now()).await
     }
 
     /// An application of `candidate` to a job of its own, without a resume.
@@ -120,7 +120,18 @@ impl World {
     async fn applicant(&self, text: &str) -> Applied {
         let candidate = self.candidate().await;
         let applied = self.apply(candidate, before(120)).await;
-        let (org, unit, application) = (self.org.as_uuid(), self.unit, applied.application);
+        self.attach_resume(self.org, self.unit, applied, text).await;
+        applied
+    }
+
+    async fn attach_resume(
+        &self,
+        org: OrganizationId,
+        unit: BusinessUnitId,
+        applied: Applied,
+        text: &str,
+    ) {
+        let (candidate, application) = (applied.candidate, applied.application);
         let document = Uuid::new_v4();
         self.execute(&format!(
             "INSERT INTO candidate_documents (id, organization_id, business_unit_id,
@@ -139,13 +150,24 @@ impl World {
                  now())"
         ))
         .await;
-        applied
     }
 
     /// The confirmed (or still pending) submission of `applied`, with a mark of network
     /// `bucket` written at `at`.
     async fn submitted(&self, applied: Applied, bucket: u8, at: Timestamp, confirmed: bool) {
-        let (org, unit) = (self.org.as_uuid(), self.unit);
+        self.submitted_in(self.org, self.unit, applied, bucket, at, confirmed)
+            .await;
+    }
+
+    async fn submitted_in(
+        &self,
+        org: OrganizationId,
+        unit: BusinessUnitId,
+        applied: Applied,
+        bucket: u8,
+        at: Timestamp,
+        confirmed: bool,
+    ) {
         let submission = Uuid::new_v4();
         let confirmation = if confirmed {
             format!(
@@ -192,11 +214,21 @@ impl World {
 
     /// Detects `applied`, running `meanwhile` once between its reads and its locks.
     async fn detect_around(&self, applied: Applied, meanwhile: impl Future<Output = ()>) {
+        self.detect_at(applied, detect::ReadPoint::BeforeLocks, meanwhile)
+            .await;
+    }
+
+    async fn detect_at(
+        &self,
+        applied: Applied,
+        point: detect::ReadPoint,
+        meanwhile: impl Future<Output = ()>,
+    ) {
         let (barrier, reached) = (Barrier::new(2), AtomicBool::new(false));
-        let pause = || {
+        let pause = |at| {
             let (barrier, reached) = (&barrier, &reached);
             async move {
-                if !reached.swap(true, Ordering::SeqCst) {
+                if at == point && !reached.swap(true, Ordering::SeqCst) {
                     barrier.wait().await;
                     barrier.wait().await;
                 }
@@ -248,7 +280,8 @@ impl World {
         self.execute(&format!(
             "UPDATE spam_clusters SET status = '{status}', is_open = false,
                  reviewed_at = now(), reviewed_by = '{user}', revision = revision + 1
-             WHERE status = 'open'"
+             WHERE status = 'open';
+             UPDATE spam_cluster_members SET outcome = 'kept' WHERE NOT cluster_open"
         ))
         .await;
         for applied in evidence {
@@ -377,6 +410,65 @@ async fn five_candidates_of_one_network_form_a_cluster_once_each_submission_is_c
 }
 
 #[tokio::test]
+async fn the_same_network_in_other_units_and_organizations_cannot_complete_a_burst() {
+    let world = World::new().await;
+    let other_unit = testing::create_business_unit(&world.pool, world.org, "Other unit").await;
+    let (other_org, unit) = testing::create_organization(&world.pool, "other").await;
+    let user = testing::insert_user(
+        &world.pool,
+        other_org,
+        "owner@other.test",
+        OrgRole::Owner,
+        None,
+    )
+    .await;
+    let own = world.applicant(&resume(1)).await;
+    world.submitted(own, 7, now(), true).await;
+    // Even equal bucket bytes must stay isolated, independent of the key's unit binding.
+    for (org, unit, user) in [(world.org, other_unit, world.user), (other_org, unit, user)] {
+        for _ in 0..4 {
+            let candidate = world.candidate_in(org, unit, user).await;
+            let application = testing::pipeline::insert_application(
+                &world.pool,
+                org,
+                unit,
+                candidate,
+                user,
+                now(),
+            )
+            .await
+            .application_id;
+            world
+                .attach_resume(
+                    org,
+                    unit,
+                    Applied {
+                        candidate,
+                        application,
+                    },
+                    "Example",
+                )
+                .await;
+            world
+                .submitted_in(
+                    org,
+                    unit,
+                    Applied {
+                        candidate,
+                        application,
+                    },
+                    7,
+                    now(),
+                    true,
+                )
+                .await;
+        }
+        world.detect(own).await;
+        assert_eq!(world.clusters().await, "");
+    }
+}
+
+#[tokio::test]
 async fn a_mark_is_read_for_72_hours_and_then_swept() {
     let world = World::new().await;
     let old = now() - SignedDuration::from_hours(72);
@@ -483,25 +575,150 @@ async fn an_application_that_links_two_open_clusters_merges_them() {
     assert_eq!(world.wrong_totals().await, "0");
 }
 
+/// Add real applications for the same candidate at distinct jobs, outside the burst window.
+async fn add_applications(world: &World, original: Applied, count: usize) {
+    let id = original.application;
+    world
+        .execute(&format!(
+            "WITH jobs_added AS (
+            INSERT INTO jobs (id, organization_id, business_unit_id, title, location_country_code,
+                              currency, created_by, created_at, updated_at)
+            SELECT gen_random_uuid(), organization_id, business_unit_id, 'Example job', 'US', 'USD',
+                   created_by, created_at, updated_at
+            FROM applications CROSS JOIN generate_series(1, {count}) WHERE id = '{id}'
+            RETURNING *
+         ), stages AS (
+            INSERT INTO pipeline_stages (id, organization_id, business_unit_id, job_id, category,
+                                         default_key, position, created_at, updated_at)
+            SELECT gen_random_uuid(), organization_id, business_unit_id, id, 'active', 'applied',
+                   'C', created_at, updated_at FROM jobs_added RETURNING *
+         )
+         INSERT INTO applications (id, organization_id, business_unit_id, job_id, candidate_id,
+             current_stage_id, stage_entered_at, source, created_by, created_at, updated_at)
+         SELECT gen_random_uuid(), s.organization_id, s.business_unit_id, s.job_id, a.candidate_id,
+                s.id, a.created_at, 'staff', a.created_by, a.created_at, a.updated_at
+         FROM stages s CROSS JOIN applications a WHERE a.id = '{id}'"
+        ))
+        .await;
+}
+
+#[tokio::test]
+async fn a_qualifying_partner_after_500_matches_still_joins_the_overflow() {
+    let world = World::new().await;
+    let first = world.applicant(&resume(1)).await;
+    let second = world.applicant(&resume(1)).await;
+    let next = world.applicant(&resume(1)).await;
+    world.detect(first).await;
+    world.detect(second).await;
+    add_applications(&world, first, 499).await;
+    world.execute(&format!(
+        "UPDATE resume_fingerprints SET created_at = created_at + interval '1 day' WHERE application_id = '{}';
+         INSERT INTO resume_fingerprints
+         SELECT gen_random_uuid(), a.organization_id, a.business_unit_id, a.id, a.candidate_id,
+                f.document_id, f.simhash, f.band_0, f.band_1, f.band_2, f.band_3, f.detector_version, f.created_at
+         FROM applications a JOIN resume_fingerprints f ON f.candidate_id = a.candidate_id
+         WHERE f.application_id = '{}' AND a.id <> f.application_id",
+        second.application, first.application
+    )).await;
+    world.detect(next).await;
+    assert_eq!(world.text("SELECT string_agg(member_count::text, ',' ORDER BY member_count) FROM spam_clusters").await, "2,500");
+    assert_eq!(
+        world
+            .text(&format!(
+                "SELECT count(*)::text FROM spam_cluster_members WHERE application_id = '{}'",
+                second.application
+            ))
+            .await,
+        "1"
+    );
+    assert_eq!(world.wrong_totals().await, "0");
+}
+
 #[tokio::test]
 async fn clusters_that_would_pass_500_members_stay_apart_and_change_revision() {
     let world = World::new().await;
-    let (_, _, next) = two_open_clusters(&world).await;
-    // Each cluster says it holds 300, as after 297 more members each.
-    world
-        .execute("UPDATE spam_clusters SET member_count = 300")
+    let (first, second, next) = two_open_clusters(&world).await;
+    for original in [first[0], second[0]] {
+        add_applications(&world, original, 297).await;
+        world
+            .execute(&format!(
+                "INSERT INTO spam_cluster_members (cluster_id, organization_id, business_unit_id,
+                 application_id, candidate_id, job_id, cluster_open, reasons, similarity, added_at)
+             SELECT m.cluster_id, a.organization_id, a.business_unit_id, a.id, a.candidate_id,
+                    a.job_id, true, m.reasons, m.similarity, m.added_at
+             FROM applications a JOIN spam_cluster_members m ON m.candidate_id = a.candidate_id
+             WHERE m.application_id = '{}' AND a.id <> m.application_id;
+             UPDATE spam_clusters SET member_count = 300, job_count = 300
+             WHERE id = (SELECT cluster_id FROM spam_cluster_members WHERE application_id = '{}')",
+                original.application, original.application
+            ))
+            .await;
+    }
+    let snapshot = "SELECT string_agg(application_id::text || ':' || cluster_id::text, ',' ORDER BY application_id)
+                    FROM spam_cluster_members";
+    let original = world.text(snapshot).await;
+    let oldest = world
+        .text("SELECT id::text FROM spam_clusters ORDER BY created_at, id LIMIT 1")
         .await;
+    assert_eq!(world.wrong_totals().await, "0");
     world.detect(next).await;
     assert_eq!(
         world
-            .text(
-                "SELECT string_agg(status || ':' || member_count, ' ' ORDER BY member_count)
-                 FROM spam_clusters"
-            )
+            .text(&format!(
+                "{snapshot} WHERE application_id <> '{}'",
+                next.application
+            ))
             .await,
-        // Only the one that took the newcomer is recounted.
-        "open:4 open:300"
+        original
     );
+    assert_eq!(
+        world
+            .text(&format!(
+                "SELECT cluster_id::text FROM spam_cluster_members WHERE application_id = '{}'",
+                next.application
+            ))
+            .await,
+        oldest
+    );
+    assert_eq!(world.text("SELECT string_agg(status || ':' || member_count || ':r' || revision, ' ' ORDER BY created_at, id)
+                           FROM spam_clusters").await, "open:301:r2 open:300:r1");
+    assert_eq!(world.wrong_totals().await, "0");
+}
+
+#[tokio::test]
+async fn a_review_between_partner_and_membership_reads_excludes_dismissed_and_kept_members() {
+    for status in ["dismissed", "confirmed_spam"] {
+        let world = World::new().await;
+        world.trio(1).await;
+        let next = world.applicant(&copy(1)).await;
+        world
+            .detect_at(
+                next,
+                detect::ReadPoint::BeforeMemberships,
+                world.review(status, &[]),
+            )
+            .await;
+        assert_eq!(
+            world.clusters().await,
+            format!("{status}:3/3:r2:near_duplicate_resume")
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_review_in_the_same_gap_counts_only_the_rejected_evidence() {
+    let world = World::new().await;
+    let trio = world.trio(1).await;
+    let next = world.applicant(&copy(1)).await;
+    world
+        .detect_at(
+            next,
+            detect::ReadPoint::BeforeMemberships,
+            world.review("confirmed_spam", &trio[..1]),
+        )
+        .await;
+    assert_eq!(world.text("SELECT count(*)::text FROM spam_cluster_members WHERE cluster_open AND reasons = ARRAY['near_duplicate_resume','matches_confirmed_spam']").await, "1");
+    assert_eq!(world.wrong_totals().await, "0");
 }
 
 #[tokio::test]
@@ -547,6 +764,13 @@ async fn an_erasure_that_commits_first_leaves_the_erased_candidate_out() {
 async fn an_erasure_after_the_run_removes_what_it_wrote() {
     let world = World::new().await;
     let trio = world.trio(1).await;
+    world.submitted(trio[0], 7, now(), true).await;
+    assert_eq!(
+        world
+            .text("SELECT count(*)::text FROM intake_network_marks")
+            .await,
+        "1"
+    );
     world.erase(trio[0].candidate).await;
     assert_eq!(world.clusters().await, "open:2/2:r2:near_duplicate_resume");
     assert_eq!(world.wrong_totals().await, "0");
@@ -597,7 +821,10 @@ async fn a_merge_and_the_erasure_of_a_moved_member_keep_every_total_in_both_orde
 #[tokio::test]
 async fn the_run_changes_no_application() {
     let world = World::new().await;
-    let text = resume(1);
+    let text = format!(
+        "canary-private-resume canary@example.test +1-202-555-0198 {}",
+        resume(1)
+    );
     let applied = [
         world.applicant(&text).await,
         world.applicant(&text).await,
@@ -619,6 +846,26 @@ async fn the_run_changes_no_application() {
         world.detect(one).await;
     }
     assert_eq!(world.clusters().await, "open:3/3:r1:near_duplicate_resume");
+    for table in [
+        "resume_fingerprints",
+        "intake_network_marks",
+        "spam_clusters",
+        "spam_cluster_members",
+        "spam_cluster_reviews",
+    ] {
+        let rows = world
+            .text(&format!(
+                "SELECT coalesce(string_agg(t::text, ' '), '') FROM {table} t"
+            ))
+            .await;
+        for canary in [
+            "canary-private-resume",
+            "canary@example.test",
+            "202-555-0198",
+        ] {
+            assert!(!rows.contains(canary), "{table} holds {canary}");
+        }
+    }
     for (table, before) in tables.into_iter().zip(unchanged) {
         assert_eq!(
             testing::snapshot(&world.pool, table).await,

@@ -77,45 +77,61 @@ pub fn normalize(text: &str) -> String {
         .join(" ")
 }
 
-/// `chunk` (text without whitespace) with its email address or URL replaced.
+/// Commas and semicolons delimit adjacent addresses even without whitespace.
 fn replace_address(chunk: &str) -> String {
-    let start = ["http://", "https://", "www."]
-        .iter()
-        .filter_map(|prefix| chunk.find(prefix))
-        .min();
-    if let Some(start) = start {
-        return format!("{}{URL}", &chunk[..start]);
+    let mut out = String::with_capacity(chunk.len());
+    for piece in chunk.split_inclusive([',', ';']) {
+        let body = piece.trim_end_matches([',', ';']);
+        replace_in_piece(body, &mut out);
+        out.push_str(&piece[body.len()..]);
     }
-    if let Some(at) = chunk.find('@') {
-        let local = |c: char| c.is_alphanumeric() || "._%+-".contains(c);
-        let domain = |c: char| c.is_alphanumeric() || ".-".contains(c);
-        let start = chunk[..at]
-            .char_indices()
-            .rev()
-            .take_while(|(_, c)| local(*c))
-            .last()
-            .map(|(index, _)| index);
-        let end = chunk[at + 1..]
-            .find(|c| !domain(c))
-            .map_or(chunk.len(), |index| at + 1 + index);
-        // A full stop after the address ends the sentence, not the domain.
-        let end = at + 1 + chunk[at + 1..end].trim_end_matches('.').len();
-        if let Some(start) = start
-            && chunk[at + 1..end].contains('.')
-        {
-            return format!("{}{EMAIL}{}", &chunk[..start], &chunk[end..]);
+    out
+}
+
+fn replace_in_piece(piece: &str, out: &mut String) {
+    let local = |c: char| c.is_alphanumeric() || "._%+-".contains(c);
+    let domain = |c: char| c.is_alphanumeric() || ".-".contains(c);
+    let mut rest = piece;
+    while !rest.is_empty() {
+        if rest.starts_with("http://") || rest.starts_with("https://") || rest.starts_with("www.") {
+            out.push_str(URL);
+            return;
         }
+        let len = rest.find(|c| !local(c)).unwrap_or(rest.len());
+        if len == 0 {
+            let c = rest.chars().next().expect("the remaining text is nonempty");
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+            continue;
+        }
+        let (name, suffix) = rest.split_at(len);
+        if let Some(host) = suffix.strip_prefix('@') {
+            let end = host.find(|c| !domain(c)).unwrap_or(host.len());
+            let host = host[..end].trim_end_matches('.');
+            if host.contains('.') {
+                out.push_str(EMAIL);
+                rest = &suffix[1 + host.len()..];
+                continue;
+            }
+        }
+        if suffix.starts_with('/')
+            && let Some((host, top)) = name.rsplit_once('.')
+            && !host.is_empty()
+            && top.len() >= 2
+            && top.chars().all(char::is_alphabetic)
+        {
+            out.push_str(URL);
+            return;
+        }
+        // Preserve a word directly before a scheme, as in "see:https://example.test".
+        if let Some(start) = name.find("www.") {
+            out.push_str(&name[..start]);
+            out.push_str(URL);
+            return;
+        }
+        out.push_str(name);
+        rest = suffix;
     }
-    // A host with a path and no scheme, such as `example.com/in/someone`.
-    if let Some((host, _)) = chunk.split_once('/')
-        && let Some((name, top)) = host.rsplit_once('.')
-        && !name.is_empty()
-        && top.len() >= 2
-        && top.chars().all(char::is_alphabetic)
-    {
-        return URL.to_owned();
-    }
-    chunk.to_owned()
 }
 
 /// Replaces each run of [`LONG_NUMBER_DIGITS`] or more digits, which may hold spaces, dots,
@@ -130,8 +146,9 @@ fn replace_numbers(text: &str) -> String {
             first += 1;
         }
         if !chars.get(first).is_some_and(char::is_ascii_digit) {
-            out.push(chars[index]);
-            index += 1;
+            let end = first.max(index + 1);
+            out.extend(&chars[index..end]);
+            index = end;
             continue;
         }
         let (mut end, mut digits) = (first, 0);
@@ -253,9 +270,24 @@ mod tests {
             ("in 2019 with 12 people", "in 2019 with 12 people"),
             ("ＦＵＬＬ\n\n width", "full width"),
             ("ci/cd and @home", "ci/cd and @home"),
+            ("a@one.test,b@two.test", "xemailx , xemailx"),
+            ("https://one.test,project", "xurlx ,project"),
+            ("www.one.test;www.two.test", "xurlx ; xurlx"),
+            ("((++project", "((++project"),
         ] {
             assert_eq!(normalize(text), normalized, "{text}");
         }
+    }
+
+    #[test]
+    fn adjacent_addresses_leave_the_same_words_and_fingerprint_as_separate_addresses() {
+        let body = resume(80);
+        let joined = format!("a@one.test,b@two.test https://one.test,project {body}");
+        let separated = format!("c@three.test d@four.test https://two.test project {body}");
+        assert_eq!(fingerprint(&joined), fingerprint(&separated));
+        assert_ne!(fingerprint(&joined), None);
+        let punctuation = "(+".repeat(50_000);
+        assert_eq!(normalize(&punctuation), punctuation);
     }
 
     #[test]

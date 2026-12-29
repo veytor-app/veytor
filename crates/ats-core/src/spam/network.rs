@@ -20,7 +20,7 @@ use crate::secret::Secret;
 use crate::tenancy::{SystemTx, TenantTx};
 
 use super::rules::Applicant;
-use super::synthetic_detector::{CLUSTER_MAX_MEMBERS, NETWORK_BURST_WINDOW_MINUTES};
+use super::synthetic_detector::NETWORK_BURST_WINDOW_MINUTES;
 
 /// The variable that holds the key: at least 32 random bytes, base64.
 pub const KEY_VARIABLE: &str = "SPAM_NETWORK_KEY";
@@ -166,15 +166,7 @@ JOIN candidates c ON c.organization_id = a.organization_id
 WHERE /*tenant*/mine.organization_id = $1 AND mine.business_unit_id = $2
     AND s.application_id = $3 AND mine.created_at >= to_timestamp($5::float8 / 1000000)
     AND a.candidate_id <> $4 AND c.anonymized_at IS NULL
-    AND (NOT EXISTS (SELECT 1 FROM spam_cluster_members r
-            JOIN spam_clusters k ON k.organization_id = r.organization_id AND k.id = r.cluster_id
-            WHERE r.organization_id = $1 AND r.application_id = a.id
-                AND k.status IN ('dismissed', 'confirmed_spam'))
-        OR EXISTS (SELECT 1 FROM spam_cluster_members e
-            WHERE e.organization_id = $1 AND e.application_id = a.id
-                AND e.confirmed_spam_evidence))
-ORDER BY a.created_at, a.id
-LIMIT $7";
+ORDER BY a.created_at, a.id";
 
 /// The network partners of `own` at `now` (§8.4 rule 2).
 pub(crate) async fn partners(
@@ -191,7 +183,6 @@ pub(crate) async fn partners(
         .bind(own.candidate_id)
         .bind(micros(oldest(now)))
         .bind(i32::try_from(NETWORK_BURST_WINDOW_MINUTES).unwrap_or(i32::MAX))
-        .bind(i64::try_from(CLUSTER_MAX_MEMBERS).unwrap_or(i64::MAX))
         .fetch_all(tx.conn())
         .await?)
 }

@@ -606,23 +606,13 @@ async fn a_submission_leaves_a_keyed_mark_and_no_trace_of_its_address() {
         assert!(!stored.contains(&hex(&Sha256::digest(octets))));
     }
 
-    // A deleted submission takes its mark, on whichever path deletes it.
-    let mut tx = f.pool.begin().await.unwrap();
-    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
-        .execute(&mut *tx)
-        .await
-        .unwrap();
-    for table in [
-        "confirmation_email_outbox",
-        "portal_links",
-        "application_submissions",
-    ] {
-        sqlx::query(&format!("DELETE FROM {table}"))
-            .execute(&mut *tx)
+    let expired_at = now() + SignedDuration::from_hours(48);
+    assert_eq!(
+        ats_core::fast_apply::purge::expired(&f.pool, expired_at)
             .await
-            .unwrap();
-    }
-    tx.commit().await.unwrap();
+            .unwrap(),
+        1
+    );
     assert_eq!(
         f.count("SELECT count(*) FROM intake_network_marks").await,
         0
