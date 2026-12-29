@@ -89,6 +89,9 @@ export class ApiError extends Error implements ProblemDetails {
   readonly retryAfterSeconds?: number;
 
   readonly pipelineConflict?: PipelineConflict;
+  /** The applications a `409 stage-conflict` or `offer-live` refused, however many there are. */
+  readonly refusedApplications?: string[];
+
   /** The booking page's current state, on the `409`s that carry it. */
   readonly scheduling?: SchedulingState;
 
@@ -104,6 +107,7 @@ export class ApiError extends Error implements ProblemDetails {
       cause?: unknown;
       retryAfterSeconds?: number;
       pipelineConflict?: PipelineConflict;
+      refusedApplications?: string[] | undefined;
       interviewers?: IneligibleInterviewer[] | undefined;
       scheduling?: SchedulingState;
       addPlan?: AddPlan;
@@ -135,6 +139,7 @@ export class ApiError extends Error implements ProblemDetails {
     }
     if (options?.pipelineConflict) this.pipelineConflict = options.pipelineConflict;
     if (options?.importId) this.importId = options.importId;
+    if (options?.refusedApplications) this.refusedApplications = options.refusedApplications;
     if (options?.interviewers) this.interviewers = options.interviewers;
     if (options?.scheduling) this.scheduling = options.scheduling;
     if (options?.addPlan) this.addPlan = options.addPlan;
@@ -329,6 +334,21 @@ function readPipelineConflict(status: number, body: Record<string, unknown>): Pi
   }
 }
 
+function readRefusedApplications(status: number, body: Record<string, unknown>): string[] | undefined {
+  if (status !== 409) return;
+  const refused =
+    body.type === "urn:talvoro:problem:stage-conflict"
+      ? body.items
+      : body.type === "urn:talvoro:problem:offer-live"
+        ? body.offers
+        : undefined;
+  if (!Array.isArray(refused)) return;
+  return refused.flatMap((item: unknown) => {
+    const id = conflictId((item as { application_id?: unknown } | null)?.application_id);
+    return id ? [id] : [];
+  });
+}
+
 const SCHEDULING_STATE_PROBLEMS = [
   "urn:talvoro:problem:booking-changed",
   "urn:talvoro:problem:reminder-destination-changed",
@@ -408,6 +428,7 @@ async function toApiError(response: Response): Promise<ApiError> {
   const interviewers = ineligibleInterviewers(problem.interviewers);
   const scheduling = readSchedulingState(response.status, problem);
   const addPlan = readAddPlan(response.status, problem);
+  const refusedApplications = readRefusedApplications(response.status, problem);
   return new ApiError(
     {
       type: optionalString(problem.type) || HTTP_ERROR_TYPE,
@@ -425,6 +446,7 @@ async function toApiError(response: Response): Promise<ApiError> {
       ...options,
       interviewers,
       ...(pipelineConflict ? { pipelineConflict } : {}),
+      ...(refusedApplications ? { refusedApplications } : {}),
       ...(scheduling ? { scheduling } : {}),
       ...(addPlan ? { addPlan } : {}),
       ...(importId ? { importId } : {}),
