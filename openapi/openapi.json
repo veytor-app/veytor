@@ -30718,7 +30718,7 @@
     },
     "/v1/business-units/{business_unit_id}/interviews/{event_id}/cancel": {
       "post": {
-        "description": "Requires `scheduling.manage`. The candidate is told by email, or `candidate_notified` is\nfalse. With `reopen_link` the candidate may book again with the same link.",
+        "description": "Requires `scheduling.manage`. The candidate is told by email or message, or `candidate_notified` is\nfalse. With `reopen_link` the candidate may book again with the same link.",
         "operationId": "cancelInterview",
         "parameters": [
           {

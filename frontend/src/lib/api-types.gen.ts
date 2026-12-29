@@ -1395,7 +1395,7 @@ export interface paths {
         put?: never;
         /**
          * Cancel an interview.
-         * @description Requires `scheduling.manage`. The candidate is told by email, or `candidate_notified` is
+         * @description Requires `scheduling.manage`. The candidate is told by email or message, or `candidate_notified` is
          *     false. With `reopen_link` the candidate may book again with the same link.
          */
         post: operations["cancelInterview"];
