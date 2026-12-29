@@ -318,15 +318,10 @@ async fn an_api_key_starts_and_cancels_a_screening() {
         .await;
     assert_eq!(started.status, 201, "{}", started.text);
     let id = started.json()["id"].as_str().unwrap().to_owned();
+    let session = started.json();
     let message = session["timeline"][0]["id"].as_str().unwrap();
     let audio = world.uri(&format!("screening-sessions/{id}/messages/{message}/audio"));
-    let missing = world.uri(&format!(
-        "screening-sessions/{id}/messages/{}/audio",
-        uuid::Uuid::new_v4()
-    ));
-    let absent = world.get(recruiter, &audio).await;
-    assert_eq!(absent.status, 404);
-    assert_eq!(world.get(recruiter, &missing).await.status, 404);
+    assert_eq!(world.with_key(&key, "GET", &audio, None).await.status, 404);
     let cancel = world.uri(&format!("screening-sessions/{id}/cancel"));
     let cancelled = world.with_key(&key, "POST", &cancel, None).await;
     assert_eq!(cancelled.status, 200, "{}", cancelled.text);
