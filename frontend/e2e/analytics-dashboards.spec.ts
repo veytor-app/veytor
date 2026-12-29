@@ -1,4 +1,4 @@
-import type { Locator, Page, Request } from "@playwright/test";
+import type { Locator, Page, Request, TestInfo } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
 import { analyticsAccountFor } from "./support/accounts";
@@ -10,6 +10,7 @@ import { openJob } from "./support/pipeline-job";
 import { seedHistory, seedSources } from "./support/pipeline-seed";
 import { OwnerApi, uniqueEmail } from "./support/team-api";
 import { randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
 
 type Schema = components["schemas"];
 
@@ -24,6 +25,59 @@ const test = base.extend({
 test.use({ timezoneId: "America/Sao_Paulo" });
 
 const WIDTHS = [1440, 1280, 1024, 768, 390];
+
+async function settledAnalyticsLink(page: Page) {
+  const link = page.getByTestId("nav-analytics");
+  await expect(link).toHaveAttribute("aria-current", "page");
+  await link.evaluate(async (element) => {
+    await document.fonts.ready;
+    let previous = "";
+    for (;;) {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      const bounds = [element, ...element.children].map((part) => part.getBoundingClientRect());
+      const layout = JSON.stringify(bounds);
+      // The subtree includes the moving ::before and ::after. A resize can start
+      // their animations a frame after the viewport change.
+      const moving = element
+        .getAnimations({ subtree: true })
+        .some((animation) => animation.playState === "running" || animation.pending);
+      if (!moving && layout === previous) return;
+      previous = moving ? "" : layout;
+    }
+  });
+}
+
+async function recordNavigation(page: Page, info: TestInfo) {
+  await expect(page.getByTestId("nav-overview")).toHaveAttribute("aria-current", "page");
+  await animationsFinished(page);
+  const link = page.getByTestId("nav-analytics");
+  await expect(link).toBeVisible();
+  expect(await page.evaluate(() => matchMedia("(prefers-reduced-motion: no-preference)").matches)).toBe(true);
+
+  // Keep the ordinary video and collect lossless frames for pixel sampling.
+  const session = await page.context().newCDPSession(page);
+  const frames: { timestamp: number; data: string }[] = [];
+  session.on("Page.screencastFrame", ({ data, metadata, sessionId }) => {
+    if (metadata.timestamp !== undefined) frames.push({ timestamp: metadata.timestamp, data });
+    void session.send("Page.screencastFrameAck", { sessionId }).catch(() => undefined);
+  });
+  try {
+    await session.send("Page.startScreencast", { format: "png", everyNthFrame: 1 });
+    await link.click();
+    await settledAnalyticsLink(page);
+    await session.send("Page.stopScreencast");
+  } finally {
+    await session.detach();
+  }
+  expect(frames.length).toBeGreaterThan(0);
+  const start = frames[0].timestamp;
+  for (const [index, frame] of frames.entries()) {
+    const elapsed = Math.round((frame.timestamp - start) * 1000);
+    await writeFile(info.outputPath(`analytics-nav-${index}-${elapsed}ms.png`), Buffer.from(frame.data, "base64"));
+  }
+  expect(await findContrastFailures(page, '[data-testid="nav-analytics"]')).toEqual([]);
+  await page.screenshot({ path: info.outputPath("analytics-nav-settled.png") });
+}
 
 async function expectText(page: Page, expected: Record<string, string>) {
   for (const [testId, text] of Object.entries(expected)) {
@@ -267,6 +321,11 @@ test("dashboards show the exact numbers of a known history, list the application
     });
 
     await app.signIn();
+    if (appTheme === "light") {
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await app.open("/");
+      await recordNavigation(page, info);
+    }
     await page.clock.install();
     await app.open("/analytics");
 
@@ -421,6 +480,7 @@ test("dashboards show the exact numbers of a known history, list the application
       for (const width of WIDTHS) {
         await page.setViewportSize({ width, height: width === 1280 ? 720 : 900 });
         await animationsFinished(page);
+        if (name === "offers" && width === 1280) await settledAnalyticsLink(page);
         await expect(page.locator('[data-testid^="analytics-tab-"][aria-current="page"]')).toBeInViewport({ ratio: 1 });
         expect(await findContrastFailures(page), `${name} contrast at ${width} in ${appTheme}`).toEqual([]);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -646,6 +706,7 @@ test("dashboards show the exact numbers of a known history, list the application
     await offerRows(["caio"]);
     await page.screenshot({ path: info.outputPath("analytics-offer-drilldown.png") });
     await page.getByTestId("analytics-drilldown-close").click();
+    await expect(page.getByTestId("analytics-drilldown-close")).toBeHidden();
     await inspect("offers");
 
     await page.getByTestId("analytics-tab-talent_privacy").click();
