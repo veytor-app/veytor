@@ -38,16 +38,39 @@ fn every_preset_is_a_valid_document_with_accessible_colors() {
     }
 }
 
+/// A preset with a closing banner offers the pool right after the open roles, so each
+/// vertical has one that does.
 #[test]
-fn no_preset_offers_the_talent_pool() {
-    for preset in all(JobLanguage::EnUs) {
-        assert!(
-            !preset
-                .skeleton_blocks
+fn the_presets_with_a_closing_banner_offer_the_talent_pool_after_the_open_roles() {
+    for language in LANGUAGES {
+        for preset in all(language) {
+            let blocks = &preset.skeleton_blocks;
+            let pools: Vec<usize> = (0..blocks.len())
+                .filter(|&at| matches!(blocks[at], CareerSiteBlock::TalentPoolCta { .. }))
+                .collect();
+            if blocks
                 .iter()
+                .any(|block| matches!(block, CareerSiteBlock::CtaBanner { .. }))
+            {
+                assert_eq!(pools.len(), 1, "{}", preset.id);
+                assert!(
+                    matches!(blocks[pools[0] - 1], CareerSiteBlock::OpenRolesBoard { .. }),
+                    "{}",
+                    preset.id
+                );
+            } else {
+                assert!(pools.is_empty(), "{}", preset.id);
+            }
+        }
+    }
+    for vertical in IndustryVertical::ALL {
+        assert!(
+            for_vertical(vertical, JobLanguage::EnUs)
+                .iter()
+                .flat_map(|preset| &preset.skeleton_blocks)
                 .any(|block| matches!(block, CareerSiteBlock::TalentPoolCta { .. })),
             "{}",
-            preset.id
+            vertical.as_str()
         );
     }
 }

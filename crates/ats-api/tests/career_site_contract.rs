@@ -123,10 +123,6 @@ fn gateway_schema_projects_out_only_the_logo_and_keeps_strict_objects() {
         .as_array_mut()
         .unwrap()
         .retain(|field| field != "logo_url");
-    projection["properties"]["blocks"]["items"]["oneOf"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|variant| variant["properties"]["type"]["enum"][0] != "talent_pool_cta");
     assert_eq!(generated.value(), &projection);
 
     for (pointer, value) in [

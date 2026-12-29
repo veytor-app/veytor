@@ -204,7 +204,7 @@ scenario("edits and removes a talent pool section that is already there", async 
   await page.getByTestId("career-prompt").fill("Create our career site.");
   await page.getByTestId("career-generate").click();
   await expect(page.getByTestId("career-block-hero")).toBeVisible();
-  // Nothing in the builder adds this section, so the revision that holds it comes from elsewhere.
+  // A revision saved elsewhere already holds the section.
   await page.evaluate(async (base) => {
     const send = async (path: string, body?: unknown) =>
       (await fetch(`${base}${path}`, body ? { method: "POST", body: JSON.stringify(body) } : undefined)).json();
@@ -248,7 +248,7 @@ scenario("edits and removes a talent pool section that is already there", async 
   await page.getByTestId("career-edit-document").click();
   await page.getByTestId("career-remove-talent_pool_cta").click();
   await expect(pool).toHaveCount(0);
-  await expect(page.getByTestId("career-add-talent_pool_cta")).toHaveCount(0);
+  await expect(page.getByTestId("career-add-talent_pool_cta")).toBeVisible();
   expect(await saved()).toEqual([]);
 });
 

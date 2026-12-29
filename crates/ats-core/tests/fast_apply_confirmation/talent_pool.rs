@@ -413,3 +413,86 @@ async fn the_table_refuses_each_mix_a_talent_pool_row_cannot_hold() {
         assert_eq!(code.as_deref(), Some("23514"), "{set}");
     }
 }
+
+/// The first statement of a unit's country change. `BR` selects another privacy pack.
+const MOVE_UNIT: &str = "UPDATE business_units SET country_code = 'BR'";
+
+/// Its second one: `recompute_retention` then locks the unit's candidates.
+const LOCK_CANDIDATES: &str = "SELECT 1 FROM candidates FOR UPDATE";
+
+#[tokio::test]
+async fn a_country_change_that_commits_while_it_waits_stores_no_candidate() {
+    let fixture = fixture().await;
+    let before = fixture.candidate_data().await;
+    let submission = fixture.join_pool(EMAIL, 'a').await;
+    let proof = fixture.session(submission).await;
+    let (held, pid) = hold(&fixture, MOVE_UNIT).await;
+
+    let (result, ()) = tokio::join!(fixture.confirm(&proof, submission), async {
+        until_waiters_on(&fixture.pool, pid, 1).await;
+        held.commit().await.unwrap();
+    });
+
+    assert!(
+        matches!(result, Err(ConfirmError::NoticeChanged)),
+        "{result:?}"
+    );
+    assert_eq!(fixture.candidate_data().await, before);
+    fixture.assert_disposed().await;
+    assert_eq!(fixture.dropped_reasons().await, ["consent"]);
+}
+
+#[tokio::test]
+async fn a_country_change_that_locks_the_unit_first_passes_the_confirmation_of_a_holder() {
+    let fixture = fixture().await;
+    let before = fixture.candidate_data().await;
+    let submission = fixture.join_pool("existing@example.test", 'a').await;
+    let proof = fixture.session(submission).await;
+    let (mut held, pid) = hold(&fixture, MOVE_UNIT).await;
+
+    let (result, ()) = tokio::join!(fixture.confirm(&proof, submission), async {
+        until_waiters_on(&fixture.pool, pid, 1).await;
+        // A deadlock would fail here or in the confirmation.
+        sqlx::query(LOCK_CANDIDATES)
+            .execute(&mut *held)
+            .await
+            .unwrap();
+        held.commit().await.unwrap();
+    });
+
+    assert!(
+        matches!(result, Err(ConfirmError::NoticeChanged)),
+        "{result:?}"
+    );
+    assert_eq!(fixture.candidate_data().await, before);
+    fixture.assert_disposed().await;
+}
+
+#[tokio::test]
+async fn a_country_change_waits_for_the_confirmation_of_a_holder_without_deadlock() {
+    let fixture = fixture().await;
+    let submission = fixture.join_pool("existing@example.test", 'a').await;
+    let proof = fixture.session(submission).await;
+    // The documents are written after the unit and the candidate are locked.
+    let (held, pid) = hold(&fixture, "LOCK TABLE candidate_documents IN SHARE MODE").await;
+
+    let (result, (), ()) = tokio::join!(
+        fixture.confirm(&proof, submission),
+        async {
+            until_waiters_on(&fixture.pool, pid, 1).await;
+            let (mut change, _) = hold(&fixture, MOVE_UNIT).await;
+            sqlx::query(LOCK_CANDIDATES)
+                .execute(&mut *change)
+                .await
+                .unwrap();
+            change.commit().await.unwrap();
+        },
+        async {
+            until_waiters_on(&fixture.pool, pid, 2).await;
+            held.commit().await.unwrap();
+        }
+    );
+
+    assert_eq!(result.unwrap().granted, [Purpose::TalentPool]);
+    assert_eq!(fixture.count("privacy_consents").await, 1);
+}

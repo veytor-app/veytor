@@ -266,14 +266,12 @@ fn validate_block(found: &mut Violations, at: &str, block: &CareerSiteBlock) {
                 found.feature(&format!("{at}/items/{i}"), item);
             }
         }
-        // Refused until the job-free intake exists: no button without a destination (§5.4).
         CareerSiteBlock::TalentPoolCta {
             headline,
             description,
             button_label,
             ..
         } => {
-            found.push(format!("{at}/type"), "career_site.block_unavailable");
             found.line(format!("{at}/headline"), headline, 1, 120);
             found.line(format!("{at}/description"), description, 1, 300);
             found.line(format!("{at}/button_label"), button_label, 1, 40);

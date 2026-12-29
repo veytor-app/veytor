@@ -13,9 +13,10 @@ export const optionalBlockTypes = [
   "hiring_process",
   "problem_spaces",
   "work_model_highlight",
+  "talent_pool_cta",
 ] as const satisfies CareerBlockType[];
 
-/** Also true of a section nobody can add by hand, such as the talent pool: what is in the document can be taken off. */
+/** Also true of a section that is not in the list above: what is in the document can be taken off. */
 export const isRemovableBlock = (type: CareerBlockType) => type !== "hero" && type !== "open_roles_board";
 
 /** A new section with the fewest items the document allows. Its text is empty: nothing is invented for the company. */
@@ -50,6 +51,8 @@ export function emptyBlock(type: (typeof optionalBlockTypes)[number]): CareerBlo
       return { type, title: "", items: [question] };
     case "cta_banner":
       return { type, headline: "", button_label: "" };
+    case "talent_pool_cta":
+      return { type, headline: "", description: "", button_label: "" };
     case "hiring_process": {
       const step = { title: "", description: "", duration_hint: "" };
       return {

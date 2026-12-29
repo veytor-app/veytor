@@ -3,15 +3,20 @@ import { describe, expect, it } from "vitest";
 import { emptyBlock, isRemovableBlock, optionalBlockTypes, withPlaceholders } from "../src/lib/career-blocks";
 
 describe("career blocks", () => {
-  it("never removes the hero or the roles board, and does not offer the talent pool", () => {
+  it("never removes the hero or the roles board", () => {
     expect(isRemovableBlock("hero")).toBe(false);
     expect(isRemovableBlock("open_roles_board")).toBe(false);
-    expect(optionalBlockTypes).not.toContain("talent_pool_cta");
   });
 
-  it("removes a talent pool section that is already there, without offering to add one", () => {
+  it("offers the talent pool, with three empty texts, and removes it", () => {
     expect(isRemovableBlock("talent_pool_cta")).toBe(true);
-    expect(optionalBlockTypes).not.toContain("talent_pool_cta");
+    expect(optionalBlockTypes).toContain("talent_pool_cta");
+    expect(emptyBlock("talent_pool_cta")).toEqual({
+      type: "talent_pool_cta",
+      headline: "",
+      description: "",
+      button_label: "",
+    });
   });
 
   it("numbers the steps of a new hiring process from 1", () => {
