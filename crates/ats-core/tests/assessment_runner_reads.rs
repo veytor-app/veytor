@@ -128,4 +128,50 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
         status(&replacement).await,
         Err(RunnerError::Invalid)
     ));
+
+    let provider = ats_core::privacy::registry::PROVIDERS
+        .iter()
+        .find(|provider| provider.tables().contains(&"assessment_submissions"))
+        .unwrap();
+    let reference = ats_core::privacy::registry::CandidateRef {
+        business_unit_id: unit,
+        candidate_id: candidate,
+        at,
+    };
+    let keys = ats_core::privacy::registry::CurrentKeys::default();
+    let (foreign, _) = testing::create_organization(&pool, "runner-foreign").await;
+    let mut tx = testing::tenant_tx(&pool, foreign).await;
+    provider.erase(&mut tx, &reference, &keys).await.unwrap();
+    tx.commit().await.unwrap();
+    update("UPDATE assessment_submissions SET recipient_email_sha256=NULL, invitation_email='shared',
+        shared_at=now(), answers=jsonb_build_object(template_snapshot #>> '{questions,0,id}',
+            jsonb_build_object('revision',1,'option_id',template_snapshot #>> '{questions,0,options,0,id}')),
+        answers_saved_at=now() WHERE organization_id=$1 AND id=$2").await;
+    assert!(current(&replacement).await.is_ok());
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    provider.erase(&mut tx, &reference, &keys).await.unwrap();
+    tx.commit().await.unwrap();
+    assert!(matches!(
+        current(&replacement).await,
+        Err(RunnerError::Invalid)
+    ));
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(org.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let erased: bool = sqlx::query_scalar(
+        "SELECT status='cancelled' AND cancel_reason='candidate_erased'
+        AND answers='{}' AND answers_saved_at IS NULL AND results_erased_at IS NOT NULL
+        FROM assessment_submissions WHERE organization_id=$1 AND business_unit_id=$2 AND id=$3",
+    )
+    .bind(org.as_uuid())
+    .bind(unit.as_uuid())
+    .bind(submission)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert!(erased);
+    tx.rollback().await.unwrap();
 }
