@@ -41,6 +41,8 @@ Build and test tooling (not shipped):
 
 - **Unicode CLDR 49.1 subdivision names** — Unicode-3.0 (https://github.com/unicode-org/cldr/tree/release-49-1/common/subdivisions). The English and Portuguese names in `frontend/src/locales/subdivision-names/`, shipped in the browser bundle. Copyright © 1991-2026 Unicode, Inc. (the data files); the notice below is the one in the `LICENSE` of that release.
 
+- **Unicode CLDR 48.0 English territory names** — Unicode-3.0 (https://github.com/unicode-org/cldr/tree/release-48). The country names in `crates/ats-core/src/country_packs/country_names.en-US.tsv`, compiled into the server binary. Copyright © Unicode, Inc.; the license below applies.
+
 ```text
 UNICODE LICENSE V3
 

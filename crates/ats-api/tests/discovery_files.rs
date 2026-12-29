@@ -154,7 +154,7 @@ async fn the_files_of_an_organization_list_its_open_jobs_only() {
     for line in [
         "## Open job",
         "Build the services.",
-        "- Rust: Production services.",
+        "- Rust (Must have): Production services.",
     ] {
         assert!(full.contains(line), "{line}: {full}");
     }

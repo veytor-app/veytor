@@ -257,6 +257,40 @@ async fn an_open_job_is_served_with_its_head_content_and_posting() {
     assert_eq!((head.status.as_u16(), head.text.as_str()), (200, ""));
 }
 
+/// Career builder v2 §8.1: a passed date takes the job out of the search engines, and its page
+/// stays up.
+#[tokio::test]
+async fn a_job_past_its_valid_through_is_served_without_a_posting() {
+    let app = app().await;
+    let acme = org(&app, "acme").await;
+    let job = acme.open(&app, "Nurse").await;
+    acme.ok(
+        &app,
+        "PUT",
+        &format!("/jobs/{}/valid-through", id(&job)),
+        Some(json!({ "valid_through": "2030-03-01T12:00:00Z" })),
+    )
+    .await;
+    let address = format!("/careers/acme/jobs/{}", id(&job));
+    let script = r#"<script type="application/ld+json">"#;
+
+    app.clock.set("2030-03-01T11:59:59Z".parse().unwrap());
+    let offered = get(&app, &address).await;
+    assert_eq!(offered.status, 200, "{}", offered.text);
+    assert!(offered.text.contains(script), "{}", offered.text);
+    assert!(
+        offered
+            .text
+            .contains(r#""validThrough":"2030-03-01T12:00:00Z""#)
+    );
+
+    app.clock.set("2030-03-01T12:00:00Z".parse().unwrap());
+    let expired = get(&app, &address).await;
+    assert_eq!(expired.status, 200, "{}", expired.text);
+    assert!(!expired.text.contains(script), "{}", expired.text);
+    assert!(expired.text.contains("<h1>Nurse</h1>"), "{}", expired.text);
+}
+
 #[tokio::test]
 async fn the_policy_allows_each_inline_script_of_the_real_shell() {
     let app = app().await;

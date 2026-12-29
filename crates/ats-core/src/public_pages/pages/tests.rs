@@ -81,19 +81,23 @@ fn hostile_job() -> PublicJob {
 
 #[test]
 fn no_stored_value_of_a_job_becomes_markup() {
-    let page = job_page(&hostile_job(), Some("https://ats.example.com"));
+    let page = job_page(
+        &hostile_job(),
+        Some("https://ats.example.com"),
+        jiff::Timestamp::UNIX_EPOCH,
+    );
     let html = super::super::shell::Shell::plain().render(&page.head, &page.content);
 
     assert!(!html.contains("<img"), "{html}");
     assert_eq!(html.matches("</title>").count(), 1);
     assert_eq!(html.matches("</script>").count(), 1);
-    assert!(html.contains("Requisitos"));
-    assert!(html.contains("Desejável"));
+    // The one body the posting and the feed show too.
+    assert!(html.contains(&job_body_html(&hostile_job())));
 }
 
 #[test]
 fn a_job_page_without_a_public_origin_has_no_posting_and_no_canonical_link() {
-    let page = job_page(&hostile_job(), None);
+    let page = job_page(&hostile_job(), None, jiff::Timestamp::UNIX_EPOCH);
 
     assert!(!page.content.contains("ld+json"));
     assert_eq!(page.head.canonical, None);

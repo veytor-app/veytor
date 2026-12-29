@@ -13,6 +13,7 @@ use serde::Deserialize;
 use super::escape::{markdown_block, markdown_text, yaml_string};
 use super::pages::{place, salary, texts, workplace};
 use crate::business_units::IndustryVertical;
+use crate::jobs::distribution::texts as body_texts;
 use crate::jobs::public::PublicJobSummary;
 use crate::jobs::public::discovery::{JobText, Listing};
 use crate::jobs::{JobLanguage, WorkplaceType};
@@ -305,13 +306,14 @@ fn job_section(origin: &str, organization: &str, job: &JobText) -> String {
     if !description.is_empty() {
         section.push_str(&format!("\n### {}\n\n{description}\n", own.description));
     }
+    let body = body_texts(summary.language);
     if !job.requirements.is_empty() {
-        section.push_str(&format!("\n### {}\n\n", texts.requirements));
+        section.push_str(&format!("\n### {}\n\n", body.requirements_heading));
     }
     for requirement in &job.requirements {
         section.push_str(&format!("- {}", markdown_text(&requirement.name)));
-        if !requirement.must_have {
-            section.push_str(&format!(" ({})", texts.optional_requirement));
+        if requirement.must_have {
+            section.push_str(&format!(" ({})", body.must_have));
         }
         let description = markdown_text(&requirement.description);
         if !description.is_empty() {

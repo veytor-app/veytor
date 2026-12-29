@@ -140,9 +140,32 @@ fn the_full_text_uses_the_language_of_the_job() {
         "- Modelo de trabalho: Híbrido",
         "### Descrição",
         "### Requisitos",
-        "- Rust: Production services.",
+        "- Rust (Obrigatório): Production services.",
     ] {
         assert!(text.contains(line), "{line}: {text}");
+    }
+}
+
+/// Every public text of a job marks the required items and leaves the optional ones unmarked.
+#[test]
+fn the_markdown_of_a_job_marks_only_its_required_items() {
+    for (language, heading, mark) in [
+        (JobLanguage::EnUs, "Requirements", "Must have"),
+        (JobLanguage::PtBr, "Requisitos", "Obrigatório"),
+    ] {
+        let mut two = job("Engineer", "Build.");
+        two.summary.language = language;
+        two.requirements.push(PublicRequirement {
+            name: "Go".to_owned(),
+            description: String::new(),
+            must_have: false,
+        });
+        let mut full = FullText::new(ORIGIN, "acme", MAX_FULL_TEXT);
+        assert!(full.push(&two));
+        for text in [job_markdown(ORIGIN, "acme", &two), full.finish("Acme")] {
+            let section = format!("### {heading}\n\n- Rust ({mark}): Production services.\n- Go\n");
+            assert!(text.contains(&section), "{section}: {text}");
+        }
     }
 }
 
