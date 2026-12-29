@@ -81,11 +81,17 @@ test("the spam pages keep the reviewer's place through every refusal", async ({ 
     await page.route(`${base}/spam-clusters?**`, (route) =>
       route.fulfill({ json: { items: [cluster(entry)], next_cursor: null } }),
     );
-    await page.route(`${base}/spam-clusters/${CLUSTER}`, (route) =>
-      gone
-        ? problem(route, 404, { type: "urn:talvoro:problem:not-found" })
-        : route.fulfill({ json: { cluster: cluster(entry), members: members(entry), next_cursor: null } }),
-    );
+    await page.route(`${base}/spam-clusters/${CLUSTER}**`, (route) => {
+      if (gone) return problem(route, 404, { type: "urn:talvoro:problem:not-found" });
+      const next = new URL(route.request().url()).searchParams.has("cursor");
+      return route.fulfill({
+        json: {
+          cluster: cluster(entry),
+          members: next ? members(entry).slice(2) : members(entry).slice(0, 2),
+          next_cursor: next ? null : "second-page",
+        },
+      });
+    });
     await page.route(`${base}/spam-clusters/${CLUSTER}/review`, (route) => {
       reviews.push(route.request().postDataJSON());
       return problem(route, answer.status, answer.body);
@@ -102,6 +108,15 @@ test("the spam pages keep the reviewer's place through every refusal", async ({ 
     await expect(page.getByTestId("spam-reject")).toBeDisabled();
     await fits(page, "cluster", (file) => info.outputPath(file));
     expect(await findContrastFailures(page)).toEqual([]);
+
+    const checked = page.getByTestId("spam-members").getByRole("checkbox", { checked: true });
+    await page.getByTestId("spam-select-all").click();
+    await expect(checked).toHaveCount(2);
+    await page.getByTestId("spam-members-more").click();
+    await expect(page.getByTestId(`spam-select-${id(3)}`)).toHaveAttribute("aria-checked", "false");
+    await expect(checked).toHaveCount(2);
+    await page.getByTestId("spam-select-none").click();
+    await expect(checked).toHaveCount(0);
 
     const refuse = async (status: number, body: Record<string, unknown>, message: string) => {
       answer = { status, body };
