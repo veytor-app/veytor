@@ -97,13 +97,15 @@ function Library({ unit, manage }: { unit: string; manage: boolean }) {
             ))}
           </SelectContent>
         </Select>
-        <Checkbox
-          id="templates-archived"
-          data-testid="templates-archived"
-          checked={archived ?? false}
-          onCheckedChange={(checked) => navigate({ search: { kind, archived: checked === true } })}
-        />
-        <Label htmlFor="templates-archived">{t("assessments.showArchived")}</Label>
+        <div className="flex items-center gap-2">
+          <Checkbox
+            id="templates-archived"
+            data-testid="templates-archived"
+            checked={archived ?? false}
+            onCheckedChange={(checked) => navigate({ search: { kind, archived: checked === true } })}
+          />
+          <Label htmlFor="templates-archived">{t("assessments.showArchived")}</Label>
+        </div>
       </div>
       {!templates.data ? (
         <QueryLoading testId="templates-loading" label={t("nav.settingsAssessments")} />
