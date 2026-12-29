@@ -647,6 +647,7 @@ impl Confirming<'_> {
                 )
             }
         };
+        crate::spam::detect::enqueue(tx, unit, application).await?;
 
         let (document, object_key) = write_document(
             tx,

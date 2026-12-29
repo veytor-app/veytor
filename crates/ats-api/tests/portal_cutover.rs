@@ -294,6 +294,7 @@ async fn the_cutover_with_the_deployed_role_split_revokes_legacy_credentials() {
         "IDENTITY_DIGEST_KEY" => Some(testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
+        "SPAM_NETWORK_KEY" => Some(testing::TEST_SPAM_NETWORK_KEY.to_owned()),
         "SCHEDULING_LINK_KEY" => Some(ats_core::testing::TEST_SCHEDULING_LINK_KEY.to_owned()),
         "TALENT_SEARCH_CURSOR_KEY" => {
             Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())

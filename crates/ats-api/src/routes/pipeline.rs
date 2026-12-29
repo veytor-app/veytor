@@ -762,6 +762,7 @@ pub async fn create_pipeline_application(
     let application = applications::create(&mut tx, unit, input, queue)
         .await
         .map_err(|error| application_error(error, state.lock_timeout))?;
+    ats_core::spam::detect::enqueue(&mut tx, unit, application).await?;
     let body = application_body(&mut tx, &state, &scope, application).await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
     state.live.notify_poll();

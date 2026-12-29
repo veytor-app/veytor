@@ -242,6 +242,7 @@ pub enum AuditAction {
     ImportFinished,
     ImportConfirmed,
     SpamClusterReviewed,
+    SpamClusterDetected,
 }
 
 impl AuditAction {
@@ -388,6 +389,7 @@ impl AuditAction {
         Self::ImportFinished,
         Self::ImportConfirmed,
         Self::SpamClusterReviewed,
+        Self::SpamClusterDetected,
     ];
 
     /// The stable name, such as `consent.granted`.
@@ -535,6 +537,7 @@ impl AuditAction {
             Self::ImportFinished => "import.finished",
             Self::ImportConfirmed => "import.confirmed",
             Self::SpamClusterReviewed => "spam_cluster.reviewed",
+            Self::SpamClusterDetected => "spam_cluster.detected",
         }
     }
 
@@ -644,6 +647,8 @@ pub enum Subject {
     User(UserId),
     /// A batch of the migration importer.
     Import(crate::ids::ImportBatchId),
+    /// A suspected spam cluster.
+    SpamCluster(crate::ids::SpamClusterId),
 }
 
 impl Subject {
@@ -657,6 +662,7 @@ impl Subject {
             Self::MessagingAccount(_) => "messaging_account",
             Self::User(_) => "user",
             Self::Import(_) => "import",
+            Self::SpamCluster(_) => "spam_cluster",
         }
     }
 
@@ -670,6 +676,7 @@ impl Subject {
             Self::MessagingAccount(id) => id.as_uuid(),
             Self::User(id) => id.as_uuid(),
             Self::Import(id) => id.as_uuid(),
+            Self::SpamCluster(id) => id.as_uuid(),
         }
     }
 
@@ -1649,6 +1656,14 @@ pub enum AuditEvent {
         kept_count: i32,
         bulk_move_ids: Vec<Uuid>,
     },
+    /// The detector made or grew a suspected spam cluster: its totals and reasons only, no
+    /// member.
+    SpamClusterDetected {
+        members: i32,
+        candidates: i32,
+        jobs: i32,
+        reasons: Vec<String>,
+    },
 }
 
 impl AuditEvent {
@@ -1695,6 +1710,7 @@ impl AuditEvent {
             Self::ImportFinished { .. } => AuditAction::ImportFinished,
             Self::ImportConfirmed { .. } => AuditAction::ImportConfirmed,
             Self::SpamClusterReviewed { .. } => AuditAction::SpamClusterReviewed,
+            Self::SpamClusterDetected { .. } => AuditAction::SpamClusterDetected,
             Self::CandidateCreated => AuditAction::CandidateCreated,
             Self::JobCreated => AuditAction::JobCreated,
             Self::JobValidThroughChanged { .. } => AuditAction::JobValidThroughChanged,
@@ -1904,6 +1920,17 @@ impl AuditEvent {
                 "rejected_count": rejected_count,
                 "kept_count": kept_count,
                 "bulk_move_ids": bulk_move_ids,
+            }),
+            Self::SpamClusterDetected {
+                members,
+                candidates,
+                jobs,
+                reasons,
+            } => json!({
+                "members": members,
+                "candidates": candidates,
+                "jobs": jobs,
+                "reasons": reasons,
             }),
             Self::WebhookDeliveryRedelivered {
                 delivery_id,

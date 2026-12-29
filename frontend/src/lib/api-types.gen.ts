@@ -5593,6 +5593,8 @@ export interface components {
             resume_parses: components["schemas"]["ExportResumeParse"][];
             scorecards: components["schemas"]["ScorecardExport"];
             screenings: components["schemas"]["ExportScreening"][];
+            /** @description The candidate's own entries in suspected spam clusters. */
+            spam_clusters: components["schemas"]["ExportSpamEntry"][];
             /** @description `complete`, or `partial` when `omitted` or `offers_status` says that something was left out. */
             status: string;
             talent_pool: components["schemas"]["ExportTalentPool"];
@@ -5931,6 +5933,13 @@ export interface components {
             /** Format: int64 */
             start_ms: number;
         };
+        /**
+         * @description Why an application is in a cluster. The order is the order stored.
+         * @enum {string}
+         */
+        ClusterReason: "near_duplicate_resume" | "network_burst" | "application_burst" | "matches_confirmed_spam";
+        /** @enum {string} */
+        ClusterStatus: "open" | "confirmed_spam" | "dismissed" | "merged";
         /** @description The four lanes of the day. */
         CodeChannelLanes: {
             confirm: components["schemas"]["LaneUsage"];
@@ -7140,6 +7149,15 @@ export interface components {
             /** Format: int32 */
             turn: number;
         };
+        /** @description One of the candidate's applications in a suspected spam cluster. */
+        ExportSpamEntry: {
+            /** Format: date-time */
+            added_at: string;
+            job_title: string;
+            outcome: null | components["schemas"]["MemberOutcome"];
+            reasons: components["schemas"]["ClusterReason"][];
+            status: components["schemas"]["ClusterStatus"];
+        };
         ExportStageTransition: {
             /** @description Null on the initial transition, which has no source stage. */
             from_stage: string | null;
@@ -8336,6 +8354,11 @@ export interface components {
             /** @description By name. */
             members: components["schemas"]["MemberBody"][];
         };
+        /**
+         * @description What the review decided about a member.
+         * @enum {string}
+         */
+        MemberOutcome: "rejected" | "kept";
         /** @description One business unit role in one unit. */
         MembershipBody: {
             /** Format: uuid */
