@@ -1,4 +1,5 @@
 //! Sourced prospects and sequences belong to one business unit.
+pub mod keys;
 pub mod render;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;

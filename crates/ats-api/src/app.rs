@@ -116,6 +116,7 @@ pub struct ApiConfig {
     /// `GOOGLE_INDEXING_ENABLED` and the service account it needs.
     pub google_indexing: GoogleIndexingSettings,
     /// Stable independent screening hash key (ADR 0018 A6). Without it, account-secret writes are disabled.
+    pub outreach_keys: Option<ats_core::outreach::keys::LinkKeys>,
     pub screening_hash_key: Option<HashKey>,
     /// `SCREENING_PAGE_TOKEN_KEY` and the turn settings; `None` while the key is unset.
     pub screening: Option<ScreeningConfig>,
@@ -361,6 +362,7 @@ impl ApiConfig {
                 .collect(),
             webhooks: WebhookSettings::from_lookup(&lookup)?,
             google_indexing: GoogleIndexingSettings::from_lookup(&lookup)?,
+            outreach_keys: ats_core::outreach::keys::LinkKeys::from_lookup(&lookup)?,
             screening_hash_key: HashKey::from_lookup(&lookup)?,
             screening: ScreeningConfig::from_lookup(&lookup)?,
             whatsapp: crate::screening::whatsapp(&lookup)?,
@@ -670,6 +672,7 @@ pub struct AppState {
     /// no BYOK key can be stored (`503 encryption-not-configured`).
     pub secrets: Option<Arc<SecretKeys>>,
     /// Stable independent screening hash key (ADR 0018 A6). Without it, account-secret writes are disabled.
+    pub outreach_keys: Option<ats_core::outreach::keys::LinkKeys>,
     pub screening_hash_key: Option<HashKey>,
     /// What screening sends with; `None` while screening messaging is not configured.
     pub screening: Option<ScreeningConfig>,
@@ -795,6 +798,7 @@ impl AppState {
             indexing: Arc::default(),
             google_indexing: GoogleIndexingSettings::default(),
             secrets: None,
+            outreach_keys: None,
             screening_hash_key: None,
             talent_search: SearchSettings::ephemeral(),
             talent_ai: None,
@@ -1591,6 +1595,7 @@ impl PreparedApi {
         }
         state.webhooks = Arc::new(config.webhooks.clone());
         state.google_indexing = config.google_indexing.clone();
+        state.outreach_keys = config.outreach_keys.clone();
         state.screening_hash_key = config.screening_hash_key.clone();
         state.screening = config.screening.clone();
         state = state.with_account_validators(
