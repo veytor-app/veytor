@@ -159,12 +159,14 @@ pub struct TemplatePatch {
 }
 
 /// A template's validated content.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Content {
     pub title: String,
     pub language: JobLanguage,
     pub instructions: String,
+    #[serde(default)]
     pub time_limit_minutes: Option<u16>,
+    #[serde(default)]
     pub questions: Vec<Question>,
 }
 
@@ -552,9 +554,9 @@ pub fn check(content: &Content, countries: &[CountryCode]) -> ComplianceReport {
     }
 }
 
-/// Refuses content with a `block` finding of the unit's pack (spec §5.1.2).
-fn guard(content: &Content, country: CountryCode) -> Result<(), TemplateError> {
-    let report = check(content, &[country]);
+/// Refuses content with a `block` finding in any applicable pack (spec §5.1.2).
+pub fn guard(content: &Content, countries: &[CountryCode]) -> Result<(), TemplateError> {
+    let report = check(content, countries);
     if !report.blocking {
         return Ok(());
     }
@@ -667,6 +669,15 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
 FOR UPDATE"
 );
 
+const GET_FOR_SHARE: &str = concat!(
+    "SELECT ",
+    columns!(),
+    "
+FROM assessment_templates
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+FOR SHARE"
+);
+
 const LIST: &str = concat!(
     "SELECT ",
     columns!(),
@@ -732,6 +743,23 @@ pub async fn get(
     fetch(tx, GET, unit, id).await
 }
 
+/// Keep the snapshot stable through the invitation insert, including against archive.
+pub async fn for_send(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: crate::ids::AssessmentTemplateId,
+    countries: &[CountryCode; 2],
+) -> Result<Template, TemplateError> {
+    let template = fetch(tx, GET_FOR_SHARE, unit, id)
+        .await?
+        .ok_or(TemplateError::NotFound)?;
+    if template.archived_at.is_some() {
+        return Err(TemplateError::Archived);
+    }
+    guard(&template.content, countries)?;
+    Ok(template)
+}
+
 /// The unit's templates, newest first, archived ones only when asked for.
 pub async fn list(
     tx: &mut TenantTx,
@@ -767,7 +795,7 @@ pub async fn create(
     at: Timestamp,
 ) -> Result<Template, TemplateError> {
     let content = validate(kind, input).map_err(TemplateError::Invalid)?;
-    guard(&content, country)?;
+    guard(&content, &[country])?;
     // The organization is the first value: the row's policy refuses any other.
     record_query(INSERT);
     let row = sqlx::query_as::<_, Row>(INSERT)
@@ -867,7 +895,7 @@ pub async fn update(
     };
     let content = validate(stored.kind, input).map_err(TemplateError::Invalid)?;
     // Also with nothing changed: a template stored before a rule existed cannot be saved.
-    guard(&content, country)?;
+    guard(&content, &[country])?;
     let changed = changed_fields(before, &content);
     if changed.is_empty() {
         return Ok((stored, changed));
