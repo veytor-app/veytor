@@ -1,6 +1,6 @@
 [package]
 name = "ats-diff-oracle"
-version = "1.0.0"
+version = "1.1.0"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
@@ -10,9 +10,9 @@ publish = false
 # Every dependency is already in the tree.
 [dependencies]
 # The page-token derivation, for the candidate's screening link.
-ats-core = { path = "../ats-core", version = "1.0.0" }
+ats-core = { path = "../ats-core", version = "1.1.0" }
 # The loopback stand-in for the WhatsApp provider.
-ats-channel-inspector = { path = "../ats-channel-inspector", version = "1.0.0" }
+ats-channel-inspector = { path = "../ats-channel-inspector", version = "1.1.0" }
 # The loopback stand-in for the email provider.
 axum = { workspace = true }
 # Recognizes RFC 3339 timestamps in responses.
@@ -25,6 +25,6 @@ tokio = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
-ats-core = { path = "../ats-core", version = "1.0.0", features = ["test-support"] }
+ats-core = { path = "../ats-core", version = "1.1.0", features = ["test-support"] }
 proptest = { workspace = true }
 tempfile = "3"

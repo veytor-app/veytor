@@ -20,6 +20,6 @@ Veytor is the **open-source hiring platform that shows its reasoning and respect
 - **Brand & Trademarks:** Governed by `TRADEMARK.md`.
 
 ## Status
-The current version is 1.0.0. External pull requests are paused; `CONTRIBUTING.md` says how to take part through GitHub Discussions.
+The current version is the [latest release on GitHub](https://github.com/veytor-app/veytor/releases/latest). External pull requests are paused; `CONTRIBUTING.md` says how to take part through GitHub Discussions.
 
-To install Veytor, follow [Install Veytor](docs/deployment/install.md). What v1 contains, what to do before an update, and its known limits are in the [v1 release notes](docs/releases/v1.md).
+To install Veytor, follow [Install Veytor](docs/deployment/install.md). What v1 contains, what to do before an update, and its known limits are in the [v1 release notes](docs/releases/v1.md). The [1.1.0 release notes](docs/releases/v1.1.md) build on them: what is new, how to update from 1.0.0, and the new limits.

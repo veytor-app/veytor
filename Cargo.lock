@@ -134,7 +134,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "ats-api"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "ats-calendar-mock",
  "ats-channel-inspector",
@@ -172,7 +172,7 @@ dependencies = [
 
 [[package]]
 name = "ats-calendar-mock"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "ats-core",
  "axum",
@@ -190,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "ats-channel-inspector"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "ats-core",
  "axum",
@@ -207,7 +207,7 @@ dependencies = [
 
 [[package]]
 name = "ats-core"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "argon2",
  "ats-core",
@@ -253,7 +253,7 @@ dependencies = [
 
 [[package]]
 name = "ats-diff-oracle"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "ats-channel-inspector",
  "ats-core",
@@ -270,7 +270,7 @@ dependencies = [
 
 [[package]]
 name = "ats-ee"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "ats-api",
  "ats-core",
@@ -301,7 +301,7 @@ dependencies = [
 
 [[package]]
 name = "ats-load"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "ats-core",
  "base64 0.22.1",
@@ -318,7 +318,7 @@ dependencies = [
 
 [[package]]
 name = "ats-workers"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "ats-core",
  "ats-workers",

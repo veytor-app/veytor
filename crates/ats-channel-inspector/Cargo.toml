@@ -1,6 +1,6 @@
 [package]
 name = "ats-channel-inspector"
-version = "1.0.0"
+version = "1.1.0"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
@@ -18,7 +18,7 @@ path = "src/main.rs"
 required-features = ["bin"]
 
 [dependencies]
-ats-core = { path = "../ats-core", version = "1.0.0" }
+ats-core = { path = "../ats-core", version = "1.1.0" }
 axum = { workspace = true }
 # Already in the tree through ats-core: message IDs, webhook signatures, media digests.
 base64 = "0.22"
@@ -33,4 +33,4 @@ tokio = { workspace = true }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 
 [dev-dependencies]
-ats-core = { path = "../ats-core", version = "1.0.0", features = ["test-support"] }
+ats-core = { path = "../ats-core", version = "1.1.0", features = ["test-support"] }

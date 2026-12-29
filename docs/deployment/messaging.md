@@ -274,6 +274,9 @@ rm session.cookies
 
 ## What to expect in 1.0.0
 
+In 1.1.0 all of these points still hold, except that the next message can no longer take up to
+about a minute more: Veytor still waits at least `SCREENING_TURN_DEBOUNCE_SECONDS`.
+
 - **The next message can be slow.** After an answer, Veytor waits at least
   `SCREENING_TURN_DEBOUNCE_SECONDS` before the next question, or the closing message, and can take
   up to about a minute more. Versions after 1.0.0 do not have this extra minute.
