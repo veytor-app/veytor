@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useTranslation } from "react-i18next";
 
@@ -20,6 +20,8 @@ const endpoint = "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc
 export function IdealDisc({ unit, job, editable }: { unit: string; job: Job; editable: boolean }) {
   const { t } = useTranslation();
   const cache = useQueryClient();
+  // Only explicit invalidation makes this observer stale. A failed read leaves it stale.
+  const current = useQuery({ ...jobQueryOptions(unit, job.id), staleTime: Infinity });
   const stored = job.ideal_disc_vector;
   const [draft, setDraft] = useState<Record<keyof DiscVector, string> | null>(null);
   const weights = draft && { d: Number(draft.d), i: Number(draft.i), s: Number(draft.s), c: Number(draft.c) };
@@ -48,6 +50,8 @@ export function IdealDisc({ unit, job, editable }: { unit: string; job: Job; edi
       if (isWriteOutcomeUnknown(error)) setDraft(null);
     },
   });
+  const unconfirmed = mutation.isError && isWriteOutcomeUnknown(mutation.error);
+  const awaitingRead = unconfirmed && current.isStale;
   const editing = editable && draft;
   const vector = editing ? preview : stored;
   return (
@@ -60,6 +64,7 @@ export function IdealDisc({ unit, job, editable }: { unit: string; job: Job; edi
           <Button
             variant="outline"
             data-testid="ideal-disc-edit"
+            disabled={awaitingRead}
             onClick={() => {
               mutation.reset();
               setDraft({
@@ -140,7 +145,7 @@ export function IdealDisc({ unit, job, editable }: { unit: string; job: Job; edi
       {mutation.isError && (
         <p role="alert" className="text-destructive" data-testid="ideal-disc-error">
           {t(
-            isWriteOutcomeUnknown(mutation.error)
+            unconfirmed
               ? "assessments.profileUnconfirmed"
               : isApiError(mutation.error) && mutation.error.status === 409
                 ? "assessments.closed"
@@ -148,11 +153,22 @@ export function IdealDisc({ unit, job, editable }: { unit: string; job: Job; edi
           )}
         </p>
       )}
-      {vector ? (
-        <DiscRadarChart profiles={[{ label: t(editing ? "assessments.preview" : "assessments.saved"), vector }]} />
-      ) : (
-        !editing && <p>{t("assessments.unset")}</p>
+      {awaitingRead && current.isError && (
+        <Button
+          variant="outline"
+          data-testid="ideal-disc-retry"
+          disabled={current.isFetching}
+          onClick={() => void current.refetch()}
+        >
+          {t("assessments.retry")}
+        </Button>
       )}
+      {!awaitingRead &&
+        (vector ? (
+          <DiscRadarChart profiles={[{ label: t(editing ? "assessments.preview" : "assessments.saved"), vector }]} />
+        ) : (
+          !editing && <p>{t("assessments.unset")}</p>
+        ))}
     </EditorSection>
   );
 }

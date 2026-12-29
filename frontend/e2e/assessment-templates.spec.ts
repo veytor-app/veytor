@@ -90,7 +90,7 @@ test("recruiters manage templates and the job's ideal DISC profile", async ({
     await control("template-new").click();
     await control("template-title").fill("Availability");
     await control("question-0-knockout").check();
-    const blocked = "  Olá 🧩 Are you pregnant?";
+    const blocked = "  \uFEFFOlá 🧩 Are you pregnant?\uFEFF  ";
     await control("question-0-prompt").fill(blocked);
     await control("question-0-option-0").fill("Yes");
     await control("question-0-option-1").fill("No");
@@ -101,7 +101,7 @@ test("recruiters manage templates and the job's ideal DISC profile", async ({
     await control("template-save").click();
     expect(await (await refusal).json()).toMatchObject({
       errors: [
-        { pointer: "/questions/0/prompt", code: "assessment.compliance.generic.knockout.pregnancy", start: 7, end: 23 },
+        { pointer: "/questions/0/prompt", code: "assessment.compliance.generic.knockout.pregnancy", start: 8, end: 24 },
       ],
     });
     await expect(control("template-error")).toBeVisible();
@@ -119,16 +119,27 @@ test("recruiters manage templates and the job's ideal DISC profile", async ({
     await control("question-0-prompt").fill("Are you at least 18 years old?");
     await control("question-0-option-0").fill("Yes");
     await control("question-0-option-1").fill("No");
+    await control("question-0-knockout").check();
+    await control("question-0-option-1-answer").check();
     const warning = page.waitForResponse(
       (response) => response.url() === url && response.request().method() === "POST",
     );
     await control("template-save").click();
-    const { compliance }: components["schemas"]["AssessmentTemplateBody"] = await (await warning).json();
+    const created = await warning;
+    expect(created.status()).toBe(201);
+    const { id, compliance }: components["schemas"]["AssessmentTemplateBody"] = await created.json();
     const finding = compliance.findings.find((item) => item.rule_id === "generic.knockout.age_bound");
     if (!finding?.excerpt) throw new Error("Missing age warning or highlighted text");
     expect(finding.legal_reference).toBeTruthy();
     const feedback = (index: number) => page.locator(`#question-${index}-prompt-feedback`);
     await expect(feedback(0)).toContainText(finding.legal_reference);
+    await control("template-title").fill("");
+    const templateUrl = `${url}/${id}`;
+    app.monitor.expectErrorResponse({ url: templateUrl, status: 422 });
+    await control("template-save").click();
+    await expect(page.locator("#template-title-feedback")).toContainText(app.t("assessments.errors.title_length"));
+    await expect(feedback(0)).toContainText(finding.legal_reference);
+    await expect(feedback(0).locator("mark").filter({ hasText: finding.excerpt })).toHaveCount(1);
     await control("template-title").fill("Eligibility revised");
     await control("template-add-question").click();
     await control("question-0-down").click();
@@ -193,26 +204,67 @@ test("recruiters manage templates and the job's ideal DISC profile", async ({
       },
       { times: 1 },
     );
+    const expectProfile = async (vector: Record<string, number>, points: string) => {
+      await expect(control("ideal-disc-edit")).toBeEnabled();
+      await expect(page.getByTestId(/^disc-polygon-/)).toHaveCount(1);
+      const polygon = control("disc-polygon-0");
+      for (const [axis, value] of Object.entries(vector)) {
+        await expect(control(`disc-value-0-${axis}`)).toHaveText(`${(value / 100).toFixed(2)}%`);
+        await expect(polygon).toHaveAttribute(`data-${axis}`, String(value));
+      }
+      await expect(polygon).toHaveAttribute("points", points);
+    };
     await control("ideal-disc-save").click();
-    await expect(control("ideal-disc-edit")).toBeVisible();
-    await expect(page.getByTestId(/^disc-polygon-/)).toHaveCount(1);
-    const polygon = control("disc-polygon-0");
-    for (const [axis, value] of Object.entries({ d: 1000, i: 2000, s: 3000, c: 4000 })) {
-      await expect(control(`disc-value-0-${axis}`)).toHaveText(`${(value / 100).toFixed(2)}%`);
-      await expect(polygon).toHaveAttribute(`data-${axis}`, String(value));
-    }
-    await expect(polygon).toHaveAttribute("points", "120,110 140,120 120,150 80,120");
-    await control("ideal-disc").screenshot({ path: info.outputPath("ideal-disc.png") });
+    await expectProfile({ d: 1000, i: 2000, s: 3000, c: 4000 }, "120,110 140,120 120,150 80,120");
     await control("ideal-disc-edit").click();
-    await control("ideal-disc-d").fill("3");
+    for (const [axis, weight] of Object.entries({ d: 3, i: 1, s: 1, c: 1 })) {
+      await control(`ideal-disc-${axis}`).fill(String(weight));
+    }
+    const actualSave = page.waitForResponse(
+      (response) => response.url() === profile && response.request().method() === "PUT",
+    );
+    await control("ideal-disc-save").click();
+    const saved = await actualSave;
+    expect(saved.ok()).toBe(true);
+    expect(saved.request().postDataJSON()).toEqual({ d: 3, i: 1, s: 1, c: 1 });
+    expect(await saved.json()).toEqual({ d: 5000, i: 1667, s: 1667, c: 1666 });
+    await expectProfile({ d: 5000, i: 1667, s: 1667, c: 1666 }, "120,70 136.67,120 120,136.67 103.34,120");
+    await control("ideal-disc").screenshot({ path: info.outputPath("ideal-disc.png") });
+
+    await control("ideal-disc-edit").click();
+    await control("ideal-disc-d").fill("1667");
+    await control("ideal-disc-i").fill("5000");
+    const jobUrl = new URL(`v1/business-units/${unit}/jobs/${job.id}`, app.monitor.apiBase).toString();
+    let release: () => void = () => {};
+    const paused = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const read = page.waitForRequest(jobUrl);
+    await page.route(
+      jobUrl,
+      async (route) => {
+        await paused;
+        await route.continue();
+      },
+      { times: 1 },
+    );
     await dropAfterCommit(profile, "PUT");
     await control("ideal-disc-save").click();
-    await expect(control("ideal-disc-error")).toHaveText(app.t("assessments.profileUnconfirmed"));
-    await expect(control("disc-value-0-d")).toHaveText("50.00%");
+    try {
+      await expect(control("ideal-disc-error")).toHaveText(app.t("assessments.profileUnconfirmed"));
+      await read;
+      await expect(control("ideal-disc-edit")).toBeDisabled();
+      await expect(control("disc-radar")).toHaveCount(0);
+    } finally {
+      release();
+    }
+    await expectProfile({ d: 1667, i: 5000, s: 1667, c: 1666 }, "120,103.33 170,120 120,136.67 103.34,120");
     await control("ideal-disc-edit").click();
+    await expect(control("ideal-disc-i")).toHaveValue("5000");
     await dropAfterCommit(profile, "DELETE");
     await control("ideal-disc-clear").click();
     await expect(control("ideal-disc-error")).toHaveText(app.t("assessments.profileUnconfirmed"));
+    await expect(control("ideal-disc-edit")).toBeEnabled();
     await expect(control("disc-radar")).toHaveCount(0);
 
     await signInAs(page, app.monitor.appOrigin, interviewer);

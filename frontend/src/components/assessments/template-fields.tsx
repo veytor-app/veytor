@@ -27,8 +27,10 @@ export function Feedback({ issues, value }: { issues?: Issue[]; value?: string }
   return issues?.map((issue) => {
     const { start, end, legal_reference: reference } = issue;
     // The server checks trimmed text and returns UTF-16 offsets in that text.
-    const checked = value?.trimStart();
-    const offset = value && checked ? value.length - checked.length : 0;
+    // Rust trims Unicode White_Space, which includes NEL but excludes U+FEFF.
+    const leadingTrimmed = value?.replace(/^\p{White_Space}+/u, "");
+    const checked = leadingTrimmed?.replace(/\p{White_Space}+$/u, "");
+    const offset = value && leadingTrimmed ? value.length - leadingTrimmed.length : 0;
     const warning = issue.severity === "warn";
     const key = issue.code?.startsWith("assessment.compliance.") ? "compliance" : issue.code?.split(".")[1];
     return (
@@ -46,7 +48,7 @@ export function Feedback({ issues, value }: { issues?: Issue[]; value?: string }
           end !== undefined &&
           start >= 0 &&
           end > start &&
-          end <= checked.trimEnd().length && (
+          end <= checked.length && (
             <p className="text-foreground break-words whitespace-pre-wrap">
               {value.slice(0, offset + start)}
               <mark className="bg-warning-subtle text-foreground underline">
