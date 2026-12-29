@@ -47,6 +47,11 @@ async function serve(page: Page, { refusal, gone = false }: { refusal?: Problem;
     contentType: "application/problem+json",
     body: JSON.stringify({ type: `urn:talvoro:problem:${type}`, title: type, status }),
   });
+  // The page reads the site for its language before it asks for the form.
+  await page.route(
+    ({ pathname }) => pathname === apiSite,
+    (route) => route.fulfill({ json: { language: "en-US" } }),
+  );
   await page.route(
     ({ pathname }) => pathname === `${apiSite}/talent-pool-form`,
     (route) => route.fulfill(gone ? problem({ status: 404, type: "not-found" }) : { json: current }),
