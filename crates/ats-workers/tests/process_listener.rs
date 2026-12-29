@@ -21,6 +21,8 @@ use underway::{Job, To};
 const WAIT: Duration = Duration::from_secs(60);
 /// Long enough that only a notification can start a task during a test.
 const NO_POLLING: &str = "PT1H";
+/// Well below the polling period of a supervised worker.
+const WOKEN_WAIT: Duration = Duration::from_secs(20);
 const FIRST: &str = "test.first";
 const SECOND: &str = "test.second";
 
@@ -110,13 +112,22 @@ async fn a_task_change_signals_the_subscribers_of_its_queue_alone() {
     let mut to_first = listener.subscribe(FIRST);
     let mut to_second = listener.subscribe(SECOND);
 
-    first.enqueue(&1).await.expect("enqueue");
-    let signal = tokio::time::timeout(WAIT, to_first.next())
-        .await
-        .expect("signal");
-    assert_eq!(signal, Signal::Tasks(1));
-    // Notifications arrive in order, so the next one of the second queue is its own.
-    second.enqueue(&2).await.expect("enqueue");
+    for (job, number) in [(&first, 1), (&second, 2), (&first, 3)] {
+        job.enqueue(&number).await.expect("enqueue");
+    }
+    // Notifications arrive in commit order, so all three are dispatched once the first queue has
+    // heard both of its own.
+    let mut heard = 0;
+    while heard < 2 {
+        match tokio::time::timeout(WAIT, to_first.next())
+            .await
+            .expect("signal")
+        {
+            Signal::Tasks(changes) => heard += changes,
+            other => panic!("unexpected signal: {other:?}"),
+        }
+    }
+    assert_eq!(heard, 2);
     let signal = tokio::time::timeout(WAIT, to_second.next())
         .await
         .expect("signal");
@@ -237,5 +248,11 @@ async fn a_worker_the_supervisor_started_again_is_woken_by_new_tasks() {
 
     workers.noop().enqueue(&Noop {}).await.expect("enqueue");
     common::done_of(&mut done, NOOP_JOB).await;
+    // The restarted worker may have found that task on its first poll. It is up now and its next
+    // poll is a minute away, so only a notification starts this one in time.
+    workers.noop().enqueue(&Noop {}).await.expect("enqueue");
+    tokio::time::timeout(WOKEN_WAIT, common::done_of(&mut done, NOOP_JOB))
+        .await
+        .expect("the restarted worker was woken");
     workers.shutdown().await.expect("shutdown");
 }
