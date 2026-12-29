@@ -15,7 +15,6 @@ import { countriesQueryOptions } from "@/lib/business-units";
 import {
   assignTarget,
   IMPORT_TARGETS,
-  initialDraft,
   type MappingDraft,
   mappingProblems,
   parserMapping,
@@ -30,6 +29,8 @@ import { ValueMapping } from "./value-mapping";
 export type MappingStep = "columns" | "values";
 
 const NONE = "none";
+
+export type MappingFailure = "conflict" | "unknown" | "failed";
 
 /** The codes whose control is on the value step. */
 const VALUE_CODES: readonly MappingProblemCode[] = [
@@ -53,24 +54,41 @@ type Props = {
   step: MappingStep;
   /** `undefined` leaves the mapping for the preview. */
   onStep: (step: MappingStep | undefined) => void;
+  /** The page holds the choices and the failure: a new revision mounts the editor again. */
+  draft: MappingDraft;
+  onDraft: (update: (current: MappingDraft) => MappingDraft) => void;
+  onSaved: () => void;
+  failure: MappingFailure | undefined;
+  onFailure: (failure: MappingFailure | undefined) => void;
 };
 
 /** Map columns, then map values (migration importer spec §9 S3, criteria 3 and 4). */
-export function MappingEditor({ businessUnitId, batch, step, onStep }: Props) {
+export function MappingEditor({
+  businessUnitId,
+  batch,
+  step,
+  onStep,
+  draft,
+  onDraft: setDraft,
+  onSaved,
+  failure,
+  onFailure,
+}: Props) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const [draft, setDraft] = useState<MappingDraft>(() => initialDraft(batch));
   const [codes, setCodes] = useState<MappingProblemCode[]>([]);
-  const [failure, setFailure] = useState<"conflict" | "unknown" | "failed">();
 
   const save = useMutation({
     mutationFn: (mapping: ImportMapping) => putImportMapping(businessUnitId, batch.id, batch.mapping_revision, mapping),
     onMutate: () => {
       setCodes([]);
-      setFailure(undefined);
+      onFailure(undefined);
+      // The choices on screen stay, also when another revision arrives first.
+      setDraft((current) => current);
     },
     onSuccess: (next) => {
       queryClient.setQueryData([...importKey(businessUnitId, batch.id), "batch"], next);
+      onSaved();
       onStep(undefined);
     },
     onError: (error) => {
@@ -82,7 +100,7 @@ export function MappingEditor({ businessUnitId, batch, step, onStep }: Props) {
         return;
       }
       const stale = isApiError(error) && (error.status === 409 || error.status === 410);
-      setFailure(stale ? "conflict" : isWriteOutcomeUnknown(error) ? "unknown" : "failed");
+      onFailure(stale ? "conflict" : isWriteOutcomeUnknown(error) ? "unknown" : "failed");
       void queryClient.invalidateQueries({ queryKey: importKey(businessUnitId, batch.id) });
     },
   });

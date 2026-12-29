@@ -248,6 +248,8 @@ The orphan record owns the upload from before the storage write until intake tra
 
 ### 6.1 Shape
 
+> **Replaced by [Career Builder v2](career-builder-v2.md)** (§5.3): the block limit is now 2 to 12, with four more block types.
+
 ```text
 CareerSiteDocument = {
   version: 1,
@@ -274,6 +276,8 @@ CareerSiteDocument = {
 - **No link targets.** No block has a URL or an action other than scrolling to the open roles board or opening a job page of the board. A site can therefore never send a visitor elsewhere.
 
 ### 6.2 Theme tokens
+
+> **Replaced by [Career Builder v2](career-builder-v2.md)** (§5.3): the theme is no longer limited to these four tokens.
 
 | Token | Values |
 | :--- | :--- |
@@ -493,6 +497,8 @@ S1 adds `career_site.manage`; S3 adds `referrals.create`. Each slice updates the
 
 ### 7.7 Job distribution (CE, S3)
 
+> **Replaced by [Career Builder v2](career-builder-v2.md)** (§8) for the `JobPosting` JSON-LD: new fields, server-rendered pages, and `410` answers.
+
 **`JobPosting` JSON-LD.** `PublicJob` gains `posting_json_ld`, built by `ats_core::jobs::distribution::job_posting(&PublicJob, public_origin)`:
 
 - `@context` `https://schema.org/`, `@type` `JobPosting`, `title`, `description` (the plain-text description turned into `<p>` paragraphs and `<ul><li>` lists by the same rules as the public job page, every character escaped), `datePosted` (`opened_at`), `employmentType` (from a schema.org mapping each Country Pack contract type gains), `hiringOrganization` (`name`: the display name; `logo`: the site's `logo_url` when published), `jobLocation` (`addressLocality`, `addressRegion`, `addressCountry`) or, for remote jobs, `jobLocationType` `TELECOMMUTE` with `applicantLocationRequirements` the country, `baseSalary` when the job has pay (`currency`, `minValue`, `maxValue` in major units as decimal strings from minor units, `unitText` `HOUR`, `MONTH`, or `YEAR`), `identifier` (`name`: display name, `value`: job ID), `directApply` `true`, `url` the public job page.
@@ -699,7 +705,7 @@ Every other acceptance criterion of the epic is in a slice. The Enterprise items
 | A5 | The upload path: multipart parsing and the 11 MiB body limit on one route, writing the object before the transaction, the object key layout, and deleting an object whose transaction rolled back. | ADR 0014 A5 and §5.11 require an organization cap within the shared limit, with a database connection reserved outside public intake. The same permit covers upload ownership and final intake, including a cutoff lock wait. Either limit returns a retryable `503`. The orphan record tracks ownership through the PUT and intake commit. The sweep retains the orphan until permanent deletion succeeds and the adapter rules out late writes. Routine cleanup transfers the object to the standalone deletion outbox (§11.4). | S2 |
 | A6 | The block document's single source of truth: Rust types from which the validator, the gateway's JSON Schema, and the OpenAPI schema are all derived, and how the frontend's types follow. | `utoipa`-derived schemas from the Rust types; a test that the gateway schema and the OpenAPI component agree. | S1 |
 | A7 | Publish serialization: what row a publish locks, and the database invariant for one published revision per unit. | The business unit row locked `FOR UPDATE` by publish and slug changes; the partial unique index as the backstop. | S1 |
-| A8 | XML and JSON-LD serialization: a writer dependency or in-repo escaping, and the conforming parser the round-trip test uses (a dev-dependency). Whether search engines need a server-rendered page beyond the SPA's JSON-LD (ADR 0001). | In-repo escaping for the writer and `quick-xml` (MIT) as a dev-dependency for the test; JSON-LD written by the SPA, which Google reads from rendered pages, with no change to ADR 0001. | S3 |
+| A8 | **Replaced by [Career Builder v2](career-builder-v2.md) §4:** pages under `/careers/*` are server-rendered. XML and JSON-LD serialization: a writer dependency or in-repo escaping, and the conforming parser the round-trip test uses (a dev-dependency). Whether search engines need a server-rendered page beyond the SPA's JSON-LD (ADR 0001). | In-repo escaping for the writer and `quick-xml` (MIT) as a dev-dependency for the test; JSON-LD written by the SPA, which Google reads from rendered pages, with no change to ADR 0001. | S3 |
 | A9 | Public rate limits: the keys and windows of the intake limits on the counters of ADR 0003 §2. | Their own key prefixes, keyed digests of `(organization, contact key, IP)`, of `(organization, contact key)`, and of the IP, never in clear, for an email and a phone alike. The per-IP limit runs before the body is read; the per-(organization, contact key, IP) limit and the per-(organization, contact key) ceiling run inside the intake transaction, count every submission the intake stores, and never answer `429`; a dropped submission increments `job_intake_drops`; 3 confirmation emails per (unit, email) per 24-hour window (a fixed window of ADR 0003 §2; this spec uses no other wording for it), and the organization's daily ceiling of confirmation emails on a UTC-day window (§5.12); a phone's code requests follow ADR 0010 §5 (issuing bucket, `confirm` lane, the number's cap). | S2 |
 | A10 | The public career site's content security policy for images: which hosts `img-src` allows for `logo_url`, or whether the logo is fetched and served by Veytor. | `img-src` allows `'self'` and `https:` on the public site pages only, with `referrerpolicy="no-referrer"`; proxying or uploading the logo is Phase 2 (§12). | S1 |
 | A11 | The confirmation session: how a single-use `application_confirmation` link opens a submission-scoped session with no candidate binding, and how applicant sign-out ends it (§5.9, §7.6). | ADR 0014 A11 uses a dedicated `application_confirmation_sessions` table and a distinct cookie. The 30-minute session is bound to the linked submission, organization, unit, proven email digest, and Message-ID (§5.9). For both the dedicated and ordinary email-link portal sessions, listing validates the live session and current proof binding and reads eligible submissions in one statement on the primary. The statement checks the dedicated session's token hash and linked submission binding, or the ordinary session's candidate and current email binding. Explicit confirmation locks submissions before the stored session, serializes with revocation, and rechecks liveness, proof binding, and expiry after waiting (§7.6). Applicant sign-out resolves each cookie in its own session table, uses that row's tenant binding to revoke the session, and commits both revocations in one transaction before clearing both cookies (§7.6). | S2 |
@@ -757,9 +763,9 @@ Beyond the epic's acceptance criteria; none of these is a slice of this epic.
 - **Enterprise:** custom white-label domains per business unit (TLS certificates and a hosting environment, ATS-001 Q4), and automatic multi-locale sync of a site per Country Pack.
 - Unpublishing a site without publishing another revision; scheduled publishing.
 - The legal guardrail on career site texts.
-- Logo upload (instead of a URL), uploaded fonts, more block types, and images in blocks.
+- Logo upload (instead of a URL), uploaded fonts, more block types (replaced by [Career Builder v2](career-builder-v2.md) §5.3), and images in blocks.
 - HEIC photos, multi-page photo resumes, and resume parsing (ATS-006).
-- Posting to job board APIs behind a `JobBoardPublisher` trait, a sitemap, and per-board feeds.
+- Posting to job board APIs behind a `JobBoardPublisher` trait, a sitemap (now in [Career Builder v2](career-builder-v2.md) §8.3), and per-board feeds.
 - A CAPTCHA or proof-of-work on the form, beyond the honeypot and rate limits.
 - **Cross-replica admission (`talvoro-v0bq`).** Counting upload and erasure permits across API replicas, so that one organization holds at most its cap whatever the number of replicas. In v1 the limits are per process (§5.11, ADR 0014 A5). A decision that brings it back also decides how the API pool may connect to PostgreSQL.
 - **Staff merge of two candidate records**, including the candidates a duplicate hint names. **This is a deviation from the epic text** (Board, §11.1 Q1): the epic's criterion "deduplicating across jobs by normalized tax ID, email, or E.164 phone" is delivered in v1 by attaching on the proven email or phone and by detecting and showing tax ID, profile URL, and phone duplicates to staff; merging the two records is the one part of it that v1 does not deliver.

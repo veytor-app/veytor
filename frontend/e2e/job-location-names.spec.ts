@@ -34,7 +34,9 @@ test("a job's state is shown by name, and as its code to machines", async ({ app
     await page.getByTestId("job-row-title").click();
     await shown("job-details-location-value", names[CODE], "job-details");
 
-    await page.goto(`/careers/${account.organizationSlug}`);
+    const served = await page.goto(`/careers/${account.organizationSlug}`);
+    // The API renders the page, behind the same origin as the app (ADR 0025).
+    expect(await served?.text()).toContain('id="server-page"');
     await shown(`careers-location-${job.id}`, names[CODE], "public-board");
     await page.getByTestId(`careers-job-link-${job.id}`).click();
     await expect(page.getByTestId("careers-job")).toBeVisible();

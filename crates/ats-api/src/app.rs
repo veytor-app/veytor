@@ -1,6 +1,7 @@
 //! Configuration, router, and startup.
 
 use ats_core::geo::{PostalGeocoder, TsvPostalGeocoder};
+use ats_core::public_pages::shell::{ShellError, ShellFile};
 use ats_core::talent::settings::SearchSettings;
 use sqlx::postgres::PgConnectOptions;
 use std::future::Future;
@@ -28,6 +29,8 @@ use ats_core::fast_apply::delivery::ConfirmationMail;
 use ats_core::fast_apply::upload::{Admission, AdmissionSettings, Limits};
 use ats_core::ids::OrganizationId;
 use ats_core::jobs::architect;
+use ats_core::jobs::indexing::google::GoogleIndexingSettings;
+use ats_core::jobs::indexing::{Indexing, IndexingProducer};
 use ats_core::llm_credentials::{CredentialsFallback, PrivateEndpoints, StoredKeyCheckError};
 use ats_core::messaging::ChannelKind;
 use ats_core::messaging::hash_key::{HashKey, HashKeyError};
@@ -110,6 +113,8 @@ pub struct ApiConfig {
     pub calendars: Vec<Arc<ProviderSettings>>,
     /// `WEBHOOK_ALLOW_HTTP`, `WEBHOOK_ALLOWED_CIDRS`, `WEBHOOK_DENIED_CIDRS`.
     pub webhooks: WebhookSettings,
+    /// `GOOGLE_INDEXING_ENABLED` and the service account it needs.
+    pub google_indexing: GoogleIndexingSettings,
     /// Stable independent screening hash key (ADR 0018 A6). Without it, account-secret writes are disabled.
     pub screening_hash_key: Option<HashKey>,
     /// `SCREENING_PAGE_TOKEN_KEY` and the turn settings; `None` while the key is unset.
@@ -129,6 +134,9 @@ pub struct ApiConfig {
     /// `storage` check. Parsed at startup so an unknown backend or a missing value stops the
     /// process before it serves.
     pub storage: Option<StorageSettings>,
+    /// `WEB_APP_SHELL_PATH`: the `index.html` of the built web app, which the careers pages are
+    /// inserted into (ADR 0025 §2).
+    pub web_app_shell_path: Option<PathBuf>,
     /// The upload and erasure admission limits of this replica (ADR 0014 A5). Checked against
     /// the pool size at startup when storage is configured.
     pub admission: AdmissionSettings,
@@ -352,9 +360,11 @@ impl ApiConfig {
                 .map(Arc::new)
                 .collect(),
             webhooks: WebhookSettings::from_lookup(&lookup)?,
+            google_indexing: GoogleIndexingSettings::from_lookup(&lookup)?,
             screening_hash_key: HashKey::from_lookup(&lookup)?,
             screening: ScreeningConfig::from_lookup(&lookup)?,
             whatsapp: crate::screening::whatsapp(&lookup)?,
+            web_app_shell_path: lookup_var(&lookup, "WEB_APP_SHELL_PATH").map(PathBuf::from),
             postal_codes_path: lookup_var(&lookup, "POSTAL_CODES_PATH").map(PathBuf::from),
             talent_repair_batch: {
                 let batch: u32 = parse_var(
@@ -621,12 +631,16 @@ pub struct AppState {
     pub(crate) upload_admission: Arc<Admission>,
     /// The import files read at once (ADR 0024 A4).
     pub(crate) import_parsing: Arc<tokio::sync::Semaphore>,
+    /// The import uploads whose bytes are in memory (ADR 0024 A4).
+    pub(crate) import_uploads: Arc<Admission>,
     pub(crate) inbound_email: Arc<InboundEmailSettings>,
     /// Staff erasures of submissions (ADR 0014 A5).
     pub(crate) erasure_admission: Arc<Admission>,
     pub readiness: ReadinessConfig,
     /// The object store, when storage is configured.
     pub storage: Option<ConfiguredStore>,
+    /// The web app's shell; `None` serves the careers pages without scripts.
+    pub careers_shell: Option<Arc<ShellFile>>,
     /// The build's edition-specific parts.
     pub extensions: Extensions,
     /// Every session expiry and throttling window reads time from here.
@@ -649,6 +663,9 @@ pub struct AppState {
     webhook_queue: Arc<OnceCell<Arc<dyn WebhookQueue>>>,
     /// What webhook endpoints this deployment accepts.
     pub webhooks: Arc<WebhookSettings>,
+    indexing: Arc<OnceCell<Indexing>>,
+    /// Whether and as whom the workers call Google's Indexing API.
+    pub google_indexing: GoogleIndexingSettings,
     /// Encrypts stored third-party secrets (`SECRETS_ENCRYPTION_KEYS`). `None` when unset: then
     /// no BYOK key can be stored (`503 encryption-not-configured`).
     pub secrets: Option<Arc<SecretKeys>>,
@@ -755,11 +772,13 @@ impl AppState {
             import_parsing: Arc::new(tokio::sync::Semaphore::new(
                 crate::routes::imports::PARSE_PERMITS,
             )),
+            import_uploads: Arc::new(Admission::new(crate::routes::imports::UPLOAD_PLACES)),
             inbound_email: Arc::default(),
             erasure_admission: Arc::new(Admission::new(DEFAULT_ADMISSION.erasure)),
             pool,
             readiness: ReadinessConfig::default(),
             storage: None,
+            careers_shell: None,
             extensions: Extensions::community(),
             clock: Arc::new(SystemClock),
             passwords: Arc::new(Argon2Passwords::new()),
@@ -773,6 +792,8 @@ impl AppState {
             stage_entry: Arc::new(OnceCell::new()),
             webhook_queue: Arc::new(OnceCell::new()),
             webhooks: Arc::new(WebhookSettings::default()),
+            indexing: Arc::default(),
+            google_indexing: GoogleIndexingSettings::default(),
             secrets: None,
             screening_hash_key: None,
             talent_search: SearchSettings::ephemeral(),
@@ -901,6 +922,23 @@ impl AppState {
             })
             .await?;
         Ok(queue.as_ref())
+    }
+
+    /// What a change of a job's public state tells Google with. Its first use takes a connection
+    /// of the pool, so a route takes it before its transaction. It enqueues nothing without a
+    /// `PUBLIC_ORIGIN`. It does not depend on `GOOGLE_INDEXING_ENABLED`: the worker reads that.
+    pub(crate) async fn indexing(&self) -> Result<&Indexing, ApiError> {
+        self.indexing
+            .get_or_try_init(|| async { self.build_indexing().await.map_err(ApiError::internal) })
+            .await
+    }
+
+    async fn build_indexing(&self) -> Result<Indexing, DbError> {
+        let Some(origin) = self.auth.public_origin.clone() else {
+            return Ok(Indexing::default());
+        };
+        let queue = IndexingProducer::build(self.pool.clone()).await?;
+        Ok(Indexing::new(origin, Arc::new(queue)))
     }
 
     /// Uses the configured webhook rules instead of the defaults.
@@ -1052,6 +1090,11 @@ impl AppState {
         self.upload_admission.clone()
     }
 
+    /// The admission of import uploads.
+    pub fn import_upload_admission(&self) -> Arc<Admission> {
+        self.import_uploads.clone()
+    }
+
     pub fn with_erasure_limits(mut self, limits: Limits) -> Self {
         self.erasure_admission = Arc::new(Admission::new(limits));
         self
@@ -1128,6 +1171,11 @@ impl AppState {
 
     pub fn with_email(mut self, email: Arc<dyn EmailSender>) -> Self {
         self.email = Some(email);
+        self
+    }
+
+    pub fn with_careers_shell(mut self, shell: Arc<ShellFile>) -> Self {
+        self.careers_shell = Some(shell);
         self
     }
 
@@ -1235,8 +1283,12 @@ async fn log_request(request: Request, next: Next) -> Response {
 /// Startup failures. The API never starts serving after one of these.
 #[derive(Debug, thiserror::Error)]
 pub enum StartupError {
+    #[error("WEB_APP_SHELL_PATH: {0}")]
+    WebAppShell(#[source] ShellError),
     #[error("cannot set up the calendar provider client")]
     CalendarClient,
+    #[error("cannot set up the Google Indexing client")]
+    IndexingClient,
     #[error(transparent)]
     Database(#[from] DbError),
     #[error("cannot listen on the configured address")]
@@ -1446,6 +1498,18 @@ impl PreparedApi {
             .map(EmailSettings::sender)
             .transpose()
             .map_err(StartupError::Email)?;
+        let careers_shell = config
+            .web_app_shell_path
+            .clone()
+            .map(ShellFile::load)
+            .transpose()
+            .map_err(StartupError::WebAppShell)?;
+        if careers_shell.is_none() {
+            tracing::warn!(
+                setting = "WEB_APP_SHELL_PATH",
+                "not set: the careers pages are served without the web app, and its pages under /careers/ are unavailable"
+            );
+        }
         let pool = db::connect(&config.database).await?;
         if let Err(err) = check_database_role(&pool, config.allow_rls_bypass).await {
             pool.close().await;
@@ -1526,6 +1590,7 @@ impl PreparedApi {
             state.calendars.insert(Arc::new(client));
         }
         state.webhooks = Arc::new(config.webhooks.clone());
+        state.google_indexing = config.google_indexing.clone();
         state.screening_hash_key = config.screening_hash_key.clone();
         state.screening = config.screening.clone();
         state = state.with_account_validators(
@@ -1599,6 +1664,7 @@ impl PreparedApi {
             audit_entries_per_minute: config.talent_search.audit_entries_per_minute,
             statement_timeout: config.talent_search.statement_timeout,
         };
+        state.careers_shell = careers_shell.map(Arc::new);
         state.talent_search = config.talent_search.clone();
         state.talent_ai.clone_from(&talent.ai);
         Ok(Self {
@@ -1665,6 +1731,11 @@ impl PreparedApi {
             message_mail: self.state.message_mail_settings(),
             reminder_mail: self.state.reminder_mail_settings(),
             restart: ats_workers::RestartPolicy::default(),
+            google_indexing: self
+                .state
+                .google_indexing
+                .client(self.state.clock.clone())
+                .map_err(|_| StartupError::IndexingClient)?,
             webhooks: Some(WebhookWorkerSettings {
                 keys: self.state.secrets.clone(),
                 settings: self.state.webhooks.clone(),
@@ -1687,6 +1758,8 @@ impl PreparedApi {
         )
             as Arc<dyn WebhookQueue>)));
         // The workers have started, so the job queue exists.
+        self.state.indexing =
+            Arc::new(OnceCell::new_with(Some(self.state.build_indexing().await?)));
         self.state.calendar_sync_queue =
             Arc::new(CalendarSyncProducer::build(self.state.pool.clone()).await?);
         self.state.scheduling_messages =

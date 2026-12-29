@@ -25,6 +25,9 @@ use sqlx::migrate::Migrator;
 use uuid::Uuid;
 
 const COUNTS_MIGRATION: i64 = 20261230000400;
+/// Adds columns to `jobs` that today's `move_stage` reads, so a schema that stops before the
+/// counts migration needs it too.
+const JOB_COLUMNS_MIGRATION: i64 = 20270102000600;
 const REBUILD_MARKER: &str = "<!-- rebuild-stage-counts -->";
 
 fn at() -> Timestamp {
@@ -290,7 +293,10 @@ async fn the_backfill_counts_a_move_committed_while_the_migration_waits() {
         migrations: Cow::Owned(
             MIGRATOR
                 .iter()
-                .filter(|migration| migration.version < COUNTS_MIGRATION)
+                .filter(|migration| {
+                    migration.version < COUNTS_MIGRATION
+                        || migration.version == JOB_COLUMNS_MIGRATION
+                })
                 .cloned()
                 .collect(),
         ),

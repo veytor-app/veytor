@@ -1,0 +1,28 @@
+{
+  "apply": "Candidatar-se",
+  "location": "Localização",
+  "workplace": "Modelo de trabalho",
+  "contract": "Contrato",
+  "salary": "Salário",
+  "department": "Departamento",
+  "open_positions": "Vagas abertas",
+  "career_sites": "Páginas de carreira",
+  "closed_title": "Vaga encerrada",
+  "closed_body": "Esta vaga foi encerrada e não aceita mais candidaturas.",
+  "see_open_jobs": "Ver as vagas abertas",
+  "workplace_types": { "onsite": "Presencial", "hybrid": "Híbrido", "remote": "Remoto" },
+  "periods": { "year": "por ano", "month": "por mês", "week": "por semana", "day": "por dia", "hour": "por hora" },
+  "contract_types": {
+    "apprentice": "Jovem aprendiz",
+    "clt": "CLT",
+    "contractor": "Prestador de serviços",
+    "fixed_term": "Prazo determinado",
+    "freelance": "Autônomo",
+    "full_time": "Tempo integral",
+    "internship": "Estágio",
+    "part_time": "Meio período",
+    "permanent": "Efetivo",
+    "pj": "Pessoa jurídica (PJ)",
+    "temporary": "Temporário"
+  }
+}

@@ -23,6 +23,7 @@ function job(overrides: Partial<Job> = {}): Job {
     knockout_questions: [],
     scorecard_template: { attributes: [] },
     autopilot_mode: "off",
+    valid_through: null,
     openings: [{ id: OPENING_ID, status: "open", target_start_date: null }],
     headcount: { total: 1, open: 1, filled: 0, cancelled: 0 },
     pending_approval: null,
@@ -35,6 +36,15 @@ function job(overrides: Partial<Job> = {}): Job {
 }
 
 describe("job form conversion", () => {
+  it("holds valid_through as a local day, sends its last second, and keeps an untouched instant", () => {
+    const values = jobFormValues(job({ valid_through: "2030-03-15T12:00:00Z" }), "BRL");
+    expect(values.valid_through).toBe("2030-03-15");
+    expect(updateJobBody(values, values)).not.toHaveProperty("valid_through");
+    const changed = updateJobBody({ ...values, valid_through: "2030-04-01" }, values).valid_through;
+    expect(changed).toBe(new Date(2030, 3, 1, 23, 59, 59).toISOString());
+    expect(updateJobBody({ ...values, valid_through: "" }, values).valid_through).toBeNull();
+  });
+
   it("trims the department, clears a previous value, and omits an unchanged value", () => {
     const previous = job({ department: "Design" });
     const values = jobFormValues(previous, "BRL");

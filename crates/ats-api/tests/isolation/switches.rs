@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 121] = [
+pub const SWITCH_STEPS: [(&str, &str); 122] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -304,6 +304,10 @@ pub const SWITCH_STEPS: [(&str, &str); 121] = [
         "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/reopen",
     ),
     (
+        "put",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/valid-through",
+    ),
+    (
         "post",
         "/v1/business-units/{business_unit_id}/jobs/{job_id}/unpublish",
     ),
@@ -488,6 +492,11 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
         "post",
         "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications",
         "Public and multipart: the fast_apply_apply and fast_apply_intake tests cover its tenant rows.",
+    ),
+    (
+        "post",
+        "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}/talent-pool-submissions",
+        "Public and multipart: the talent_pool_intake tests cover its tenant rows.",
     ),
     (
         "post",
@@ -1611,6 +1620,11 @@ async fn switch(
             })),
             200,
         ),
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/valid-through") => (
+            Auth::Staff,
+            Some(json!({ "valid_through": format!("2030-01-{:02}T00:00:00Z", n % 28 + 1) })),
+            200,
+        ),
         ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings") => (
             Auth::Staff,
             Some(json!([{ "id": Caller::id(&caller.opening, "opening") }, {}])),
@@ -2386,6 +2400,12 @@ async fn switch(
             assert_eq!(json["business_unit_id"], caller.unit().as_str(), "{what}");
             stored = Some(("jobs", "id", job));
         }
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/valid-through") => {
+            let job = Caller::id(&caller.job, "job");
+            assert_eq!(json["id"], job.as_str(), "{what}");
+            assert!(json["valid_through"].is_string(), "{what}");
+            stored = Some(("jobs", "id", job));
+        }
         ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings") => {
             let job = Caller::id(&caller.job, "job");
             assert_eq!(json["id"], job.as_str(), "{what}");
@@ -3022,6 +3042,17 @@ async fn switch(
             .await;
             assert_eq!(row["title"], "Switched job", "{what}");
             assert_eq!(row["status"], "draft", "{what}");
+        }
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/valid-through") => {
+            let row = one_row(
+                &app.pool,
+                "jobs",
+                "id",
+                &Caller::id(&caller.job, "job"),
+                &what,
+            )
+            .await;
+            assert!(row["valid_through"].is_string(), "{what}");
         }
         ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings") => {
             let job = Caller::id(&caller.job, "job");

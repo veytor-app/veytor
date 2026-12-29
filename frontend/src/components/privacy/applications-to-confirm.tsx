@@ -22,10 +22,25 @@ import { PORTAL_ME_QUERY_KEY } from "@/lib/portal";
 import { MONO_CLASSES, useFormatDateTime } from "./portal-format";
 import { PortalRow } from "./portal-section";
 
-type Result = { id: string; jobTitle: string } & (
-  | { confirmation: ApplicationConfirmation }
-  | { failure: "jobClosed" | "cap" | "gone" }
+type Failure = "jobClosed" | "cap" | "gone" | "noticeChanged" | "talentPoolClosed" | "talentPoolCap" | "talentPoolGone";
+
+type Result = { id: string; title: string } & (
+  | { confirmation: ApplicationConfirmation; talentPool: boolean }
+  | { failure: Failure }
 );
+
+/** Why a refused submission is over, or `undefined` when it still waits. */
+export function settledFailure(error: unknown, talentPool: boolean): Failure | undefined {
+  // A 404: the submission waited more than 48 hours and is gone.
+  if (isApiError(error) && error.status === 404) return talentPool ? "talentPoolGone" : "gone";
+  // A talent pool request is deleted when its consent notice changed.
+  if (talentPool && isApiError(error) && error.type === "urn:talvoro:problem:notice-changed") return "noticeChanged";
+  // A closed job or an archived unit deleted the submission; a full application never takes it.
+  const failure = confirmationFailure(error);
+  if (failure === "jobClosed") return talentPool ? "talentPoolClosed" : failure;
+  if (failure === "cap") return talentPool ? "talentPoolCap" : failure;
+  return undefined;
+}
 
 /**
  * The unconfirmed submissions of the session's email, the linked one first, each confirmed on its
@@ -81,11 +96,12 @@ export function ApplicationsToConfirm({
           data-testid="to-confirm-result"
         >
           <p className="text-muted-foreground text-sm" {...USER_CONTENT}>
-            {result.jobTitle}
+            {result.title}
           </p>
           {"confirmation" in result ? (
             <ConfirmationOutcome
               confirmation={result.confirmation}
+              talentPool={result.talentPool}
               organizationName={organizationName ?? t("jobs.fastApply.toConfirm.theOrganization")}
             />
           ) : (
@@ -133,19 +149,18 @@ function Submission({
   const { t } = useTranslation();
   const formatDateTime = useFormatDateTime();
   const { id, job, document } = submission;
+  // A submission without a job is a request to join the talent pool.
+  const title = job?.title ?? t("jobs.fastApply.toConfirm.talentPool");
   // A confirmation whose answer was lost stays unknown, whatever a later offline attempt does.
   const [write] = useState(() => onlineWrites(isCandidateWriteOutcomeUnknown));
   const confirm = useMutation({
     gcTime: 0,
     mutationFn: () => write(() => confirmSubmission(id)),
-    onSuccess: (confirmation) => onSettled({ id, jobTitle: job.title, confirmation }),
+    onSuccess: (confirmation) => onSettled({ id, title, confirmation, talentPool: !job }),
     onError: (error) => {
       if (isNotSent(error)) return;
-      // A 404: the submission waited more than 48 hours and is gone.
-      const failure = isApiError(error) && error.status === 404 ? "gone" : confirmationFailure(error);
-      // A closed job deleted the submission; a full application never takes it.
-      const final = failure === "jobClosed" || failure === "cap" || failure === "gone";
-      onSettled(final ? { id, jobTitle: job.title, failure } : undefined);
+      const failure = settledFailure(error, !job);
+      onSettled(failure ? { id, title, failure } : undefined);
     },
   });
 
@@ -161,7 +176,7 @@ function Submission({
           </p>
         ) : null}
         <h3 className="font-display text-base font-semibold tracking-tight break-words" {...USER_CONTENT}>
-          {job.title}
+          {title}
         </h3>
       </div>
       <dl>
@@ -214,7 +229,9 @@ function Submission({
             isNotSent(confirm.error)
               ? "errors.notSent"
               : isCandidateWriteOutcomeUnknown(confirm.error)
-                ? "jobs.fastApply.toConfirm.unconfirmed"
+                ? job
+                  ? "jobs.fastApply.toConfirm.unconfirmed"
+                  : "jobs.fastApply.toConfirm.unconfirmedTalentPool"
                 : "jobs.fastApply.toConfirm.failed",
           )}
         </p>
@@ -225,7 +242,9 @@ function Submission({
         data-testid={`submission-confirm-${id}`}
         onClick={() => confirm.mutate()}
       >
-        {confirm.isPending ? t("jobs.fastApply.toConfirm.confirming") : t("jobs.fastApply.toConfirm.confirm")}
+        {confirm.isPending
+          ? t("jobs.fastApply.toConfirm.confirming")
+          : t(job ? "jobs.fastApply.toConfirm.confirm" : "jobs.fastApply.toConfirm.confirmTalentPool")}
       </Button>
     </li>
   );

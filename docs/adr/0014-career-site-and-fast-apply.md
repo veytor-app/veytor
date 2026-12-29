@@ -88,6 +88,8 @@ Both publish and slug changes lock the tenant's business unit row for update. Re
 
 ### A8. Job distribution uses an XML writer and SPA JSON-LD
 
+**Amended by [ADR 0025](0025-server-html-for-public-careers-pages.md) (2026-12-28):** the API serves the first HTML of the careers pages with the JSON-LD in it. The XML writer and the escaping rules stay.
+
 Write the fixed XML element structure in-repo. Filter characters disallowed by XML 1.0 and escape all text values. Use `quick-xml` as a test-only parser for the round-trip properties, subject to the repository's license and source policy. Build `JobPosting` from the public job projection in Rust. On the static SPA job page render one JSON-LD script with the script-context escaping in spec section 7.7. Supply canonical URLs from the configured public origin. The frontend stays on ADR 0001's static deployment model. Verify the rendered output and removal on navigation, without any claim about a search engine's indexing schedule.
 
 ### A9. Public rate limits use separate fixed-window counters

@@ -1,9 +1,14 @@
 {
-  "version": 1,
+  "version": 2,
   "theme": {
     "theme_mode": "light",
     "brand_primary_color": "#1F6FEB",
-    "font_pair": "veytor"
+    "font_pair": "veytor",
+    "archetype": "editorial_minimal",
+    "surface_style": "bordered",
+    "corner_radius": "medium",
+    "density": "balanced",
+    "hero_variant": "editorial_centered"
   },
   "blocks": [
     {

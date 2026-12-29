@@ -314,6 +314,8 @@ builds under an exclusive lock on `applications`: nothing can read or write it u
 migration transaction commits. Run it in the upgrade window, with the application stopped. The
 time grows with the number of applications.
 
+Before you go back to the previous build, stop the imports that are running.
+
 The analytics migration builds `stage_transitions_analytics_idx` with a plain `CREATE INDEX`,
 which blocks writes to `stage_transitions` (so every stage move) while it builds. For a large
 installation, create it by hand before deploying; the migration then finds it:
@@ -2456,29 +2458,29 @@ short transactions, never while the lock is held (ADR 0007). Three rules follow 
 One API process opens three connection pools with the same `DATABASE_URL`:
 
 - the API's own, of `VEYTOR_DB_MAX_CONNECTIONS` (default 10);
-- the job workers', of 122;
+- the job workers', of 124;
 - one connection that polls for the live pipeline boards.
 
 The workers' pool keeps up to 22 connections while idle: one notification listener that all job
 workers and schedulers of the process share, and one advisory lock for each scheduler of a scheduled
-job (up to 21 schedulers). The other 100 serve the jobs that run: 22 of them are sized for the match
-score and explanation jobs, 4 for the talent profile refresh, and 64 for webhook delivery. A worker
-process makes up to 32 webhook attempts at once, and each holds its task's connection until the
-endpoint answers, for at most 10 seconds, and uses a second one for its own short transactions. The
-workers have their own pool, so they never take a connection that the API's
-requests need, and its size does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
+job (up to 21 schedulers). The other 102 serve the jobs that run: 22 of them are sized for the match
+score and explanation jobs, 4 for the talent profile refresh, 2 for Google Indexing, and 64 for
+webhook delivery. A worker process makes up to 32 webhook attempts at once, and each holds its
+task's connection until the endpoint answers, for at most 10 seconds, and uses a second one for its
+own short transactions. The workers have their own pool, so they never take a connection that the
+API's requests need, and its size does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
 
 With `TALENT_INDEX_EXECUTOR=inprocess`, a process that builds or drops a talent pool index opens one
 more connection outside these pools for as long as that takes.
 
-One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 123 connections: 133 with the
-default. Builds with a listener for each job worker opened up to `VEYTOR_DB_MAX_CONNECTIONS` + 196,
+One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 125 connections: 135 with the
+default. Builds with a listener for each job worker opened up to `VEYTOR_DB_MAX_CONNECTIONS` + 199,
 and builds of `main` before commit bedfa6c3 up to `VEYTOR_DB_MAX_CONNECTIONS` + 97.
 Size the server's `max_connections` for that per API process, counting the old and the new
 processes together during a rolling deploy, plus your other clients (the owner role that
 migrates, backups, monitoring), plus the connections the server reserves
 (`superuser_reserved_connections`, 3 by default, and `reserved_connections`). For example, two
-API processes with the default pool, deployed one at a time, need 3 × 133 = 399 connections, plus
+API processes with the default pool, deployed one at a time, need 3 × 135 = 405 connections, plus
 the other clients, plus 3. Already one process with the default pool needs more than PostgreSQL's
 usual `max_connections` of 100, so raise it before you start the release. A
 process whose pools can open more than the server gives an ordinary role logs one warning when it

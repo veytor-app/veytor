@@ -1,11 +1,12 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 
-import { ArrowDown, ArrowUp } from "lucide-react";
+import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { emptyBlock, isRemovableBlock, optionalBlockTypes } from "@/lib/career-blocks";
 import type { CareerBlock, CareerDocument } from "@/lib/career-site";
 
 const fontPairs = ["veytor", "system_sans", "system_serif"] as const;
@@ -20,6 +21,16 @@ export function DocumentEditor({
   disabled: boolean;
 }) {
   const { t } = useTranslation();
+  // The section just added starts open, so that its empty texts are in view.
+  const [added, setAdded] = useState<CareerBlock["type"] | null>(null);
+  const missing = optionalBlockTypes.filter((type) => !document.blocks.some((block) => block.type === type));
+  function add(type: (typeof optionalBlockTypes)[number]) {
+    setAdded(type);
+    onChange({ ...document, blocks: [...document.blocks, emptyBlock(type)] });
+  }
+  function remove(index: number) {
+    onChange({ ...document, blocks: document.blocks.filter((_, position) => position !== index) });
+  }
   function editTheme(patch: Partial<CareerDocument["theme"]>) {
     onChange({ ...document, theme: { ...document.theme, ...patch } });
   }
@@ -98,9 +109,9 @@ export function DocumentEditor({
       <h3 className="font-display font-semibold">{t("jobs.careerSite.blocks")}</h3>
       {document.blocks.map((block, index) => (
         <div key={block.id ?? block.type} className="rounded-md border p-3" data-testid={`career-edit-${block.type}`}>
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-sm font-medium">{t(`jobs.careerSite.blockTypes.${block.type}`)}</span>
-            <div className="flex">
+            <div className="ms-auto flex">
               <Button
                 type="button"
                 variant="ghost"
@@ -123,10 +134,25 @@ export function DocumentEditor({
               >
                 <ArrowDown size={16} strokeWidth={1.75} aria-hidden="true" />
               </Button>
+              {isRemovableBlock(block.type) && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => remove(index)}
+                  aria-label={t("jobs.careerSite.removeSection", {
+                    section: t(`jobs.careerSite.blockTypes.${block.type}`),
+                  })}
+                  data-testid={`career-remove-${block.type}`}
+                >
+                  <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
+                </Button>
+              )}
             </div>
           </div>
           <details
             className="mt-2"
+            open={added === block.type || undefined}
             // The browser cannot point at a required field inside a closed block, so Save would do nothing.
             onInvalidCapture={(event) => {
               event.currentTarget.open = true;
@@ -137,6 +163,26 @@ export function DocumentEditor({
           </details>
         </div>
       ))}
+      {missing.length > 0 && (
+        <div className="grid gap-2" data-testid="career-add-section">
+          <h4 className="text-sm font-medium">{t("jobs.careerSite.addSection")}</h4>
+          <div className="flex flex-wrap gap-2">
+            {missing.map((type) => (
+              <Button
+                key={type}
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => add(type)}
+                data-testid={`career-add-${type}`}
+              >
+                <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
+                {t(`jobs.careerSite.blockTypes.${type}`)}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
     </fieldset>
   );
 }
@@ -208,6 +254,20 @@ function Fields({ block, onChange }: { block: CareerBlock; onChange: (block: Car
                 )}
               </>
             );
+          case "talent_pool_cta":
+            return (
+              <>
+                {field(t("jobs.careerSite.fields.headline"), block.headline, 120, (headline) =>
+                  onChange({ ...block, headline }),
+                )}
+                {field(t("jobs.careerSite.fields.description"), block.description, 300, (description) =>
+                  onChange({ ...block, description }),
+                )}
+                {field(t("jobs.careerSite.fields.button"), block.button_label, 40, (button_label) =>
+                  onChange({ ...block, button_label }),
+                )}
+              </>
+            );
           case "open_roles_board":
             return (
               <>
@@ -243,8 +303,73 @@ function Fields({ block, onChange }: { block: CareerBlock; onChange: (block: Car
                 )}
               </fieldset>
             ));
+          case "hiring_process":
+            return (
+              <>
+                {field(
+                  t("jobs.careerSite.fields.subtitle"),
+                  block.subtitle,
+                  300,
+                  (subtitle) => onChange({ ...block, subtitle }),
+                  false,
+                  false,
+                )}
+                {block.steps.map((step, index) => {
+                  const edit = (patch: Partial<typeof step>) =>
+                    onChange({
+                      ...block,
+                      steps: block.steps.map((entry, position) =>
+                        position === index ? { ...entry, ...patch } : entry,
+                      ),
+                    });
+                  return (
+                    <fieldset key={step.step_number} className="grid gap-2 border-t pt-2">
+                      {field(t("jobs.careerSite.fields.title"), step.title, 60, (title) => edit({ title }))}
+                      {field(t("jobs.careerSite.fields.description"), step.description, 300, (description) =>
+                        edit({ description }),
+                      )}
+                      {field(
+                        t("jobs.careerSite.fields.duration"),
+                        step.duration_hint,
+                        40,
+                        (duration_hint) => edit({ duration_hint }),
+                        false,
+                        false,
+                      )}
+                    </fieldset>
+                  );
+                })}
+              </>
+            );
+          case "work_model_highlight":
+            return (
+              <>
+                {field(t("jobs.careerSite.fields.summary"), block.model_summary, 300, (model_summary) =>
+                  onChange({ ...block, model_summary }),
+                )}
+                {block.highlights.map((item, index) => {
+                  const edit = (patch: Partial<typeof item>) =>
+                    onChange({
+                      ...block,
+                      highlights: block.highlights.map((entry, position) =>
+                        position === index ? { ...entry, ...patch } : entry,
+                      ),
+                    });
+                  return (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: Fixed-size items have no server IDs and are edited in place.
+                    <fieldset key={index} className="grid gap-2 border-t pt-2">
+                      {field(t("jobs.careerSite.fields.title"), item.title, 60, (title) => edit({ title }))}
+                      {field(t("jobs.careerSite.fields.description"), item.description, 300, (description) =>
+                        edit({ description }),
+                      )}
+                    </fieldset>
+                  );
+                })}
+              </>
+            );
           case "culture_values":
           case "benefits_grid":
+          case "problem_spaces":
             return block.items.map((item, index) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: Fixed-size items have no server IDs and are edited in place.
               <fieldset key={index} className="grid gap-2 border-t pt-2">

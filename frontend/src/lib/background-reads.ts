@@ -1,5 +1,6 @@
 import {
   type FetchQueryOptions,
+  focusManager,
   isCancelledError,
   type Query,
   type QueryClient,
@@ -47,6 +48,20 @@ export function refreshActive(
         });
       }),
   );
+}
+
+/**
+ * Reads an active query again every `interval` while the window has focus; returns the stop. These
+ * are background reads: a `refetchInterval` would send them unmarked, and an open page would never
+ * reach the idle timeout.
+ */
+export function pollActive(client: QueryClient, queryKey: QueryKey, interval: number) {
+  const timer = setInterval(() => {
+    if (focusManager.isFocused() && !client.isFetching({ queryKey, exact: true })) {
+      void refreshActive(client, queryKey).catch(() => undefined);
+    }
+  }, interval);
+  return () => clearInterval(timer);
 }
 
 /**

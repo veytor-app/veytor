@@ -1,0 +1,543 @@
+# Inspiration catalogue texts (pt-BR): key, text. Skeleton texts are placeholders the user edits.
+tech_startup.editorial_minimal.name	Editorial
+tech_startup.editorial_minimal.why_it_converts	Espaço amplo e tipografia clara mantêm a atenção no trabalho.
+tech_startup.editorial_minimal.hero.headline	Construa o produto com a gente
+tech_startup.editorial_minimal.hero.subheadline	Diga em uma ou duas frases o que a empresa faz e por que este trabalho importa.
+tech_startup.editorial_minimal.hero.cta_label	Ver vagas abertas
+tech_startup.ai_native.name	Manifesto
+tech_startup.ai_native.why_it_converts	Uma declaração curta de propósito atrai quem pensa parecido.
+tech_startup.ai_native.hero.headline	Construa o produto com a gente
+tech_startup.ai_native.hero.subheadline	Declare no que vocês acreditam e qual problema querem resolver.
+tech_startup.ai_native.hero.cta_label	Ver vagas abertas
+tech_startup.b2b_transparent.name	Livro aberto
+tech_startup.b2b_transparent.why_it_converts	Informações diretas sobre o trabalho e a seleção respondem dúvidas antes que surjam.
+tech_startup.b2b_transparent.hero.headline	Construa o produto com a gente
+tech_startup.b2b_transparent.hero.subheadline	Explique como vocês trabalham, como contratam e o que esperar ao chegar.
+tech_startup.b2b_transparent.hero.cta_label	Ver vagas abertas
+logistics_supply_chain.mobility_frontline.name	Linha de frente
+logistics_supply_chain.mobility_frontline.why_it_converts	As vagas aparecem cedo, o que ajuda quem se candidata pelo celular.
+logistics_supply_chain.mobility_frontline.hero.headline	Faça a operação andar com a gente
+logistics_supply_chain.mobility_frontline.hero.subheadline	Diga onde há vagas, como é o trabalho e como se candidatar.
+logistics_supply_chain.mobility_frontline.hero.cta_label	Ver vagas abertas
+logistics_supply_chain.marketplace_scale.name	Em escala
+logistics_supply_chain.marketplace_scale.why_it_converts	Uma página densa e fácil de ler ajuda a achar a vaga entre muitas.
+logistics_supply_chain.marketplace_scale.hero.headline	Faça a operação andar com a gente
+logistics_supply_chain.marketplace_scale.hero.subheadline	Descreva quem vocês conectam e o tamanho do desafio, com suas palavras.
+logistics_supply_chain.marketplace_scale.hero.cta_label	Ver vagas abertas
+logistics_supply_chain.modern_enterprise.name	Corporativo
+logistics_supply_chain.modern_enterprise.why_it_converts	Seções organizadas mostram áreas, benefícios e um caminho estável.
+logistics_supply_chain.modern_enterprise.hero.headline	Faça a operação andar com a gente
+logistics_supply_chain.modern_enterprise.hero.subheadline	Descreva a empresa, suas áreas e as carreiras que ela oferece.
+logistics_supply_chain.modern_enterprise.hero.cta_label	Ver vagas abertas
+healthcare.modern_enterprise.name	Corporativo
+healthcare.modern_enterprise.why_it_converts	Seções organizadas mostram áreas, benefícios e um caminho estável.
+healthcare.modern_enterprise.hero.headline	Cuidado que começa pela equipe
+healthcare.modern_enterprise.hero.subheadline	Descreva a empresa, suas áreas e as carreiras que ela oferece.
+healthcare.modern_enterprise.hero.cta_label	Ver vagas abertas
+healthcare.consumer_immersive.name	Imersivo
+healthcare.consumer_immersive.why_it_converts	Uma abertura calorosa e marcante mostra cedo o lado humano.
+healthcare.consumer_immersive.hero.headline	Cuidado que começa pela equipe
+healthcare.consumer_immersive.hero.subheadline	Descreva quem vocês atendem e como a equipe melhora o dia dessas pessoas.
+healthcare.consumer_immersive.hero.cta_label	Ver vagas abertas
+healthcare.b2b_transparent.name	Livro aberto
+healthcare.b2b_transparent.why_it_converts	Informações diretas sobre o trabalho e a seleção respondem dúvidas antes que surjam.
+healthcare.b2b_transparent.hero.headline	Cuidado que começa pela equipe
+healthcare.b2b_transparent.hero.subheadline	Explique como vocês trabalham, como contratam e o que esperar ao chegar.
+healthcare.b2b_transparent.hero.cta_label	Ver vagas abertas
+retail_supermarkets.lifestyle_retail.name	Estilo de vida
+retail_supermarkets.lifestyle_retail.why_it_converts	Um destaque forte da marca leva direto às vagas.
+retail_supermarkets.lifestyle_retail.hero.headline	Seu próximo emprego pode ser perto de casa
+retail_supermarkets.lifestyle_retail.hero.subheadline	Descreva a marca, os espaços e as pessoas por trás deles.
+retail_supermarkets.lifestyle_retail.hero.cta_label	Ver vagas abertas
+retail_supermarkets.marketplace_scale.name	Em escala
+retail_supermarkets.marketplace_scale.why_it_converts	Uma página densa e fácil de ler ajuda a achar a vaga entre muitas.
+retail_supermarkets.marketplace_scale.hero.headline	Seu próximo emprego pode ser perto de casa
+retail_supermarkets.marketplace_scale.hero.subheadline	Descreva quem vocês conectam e o tamanho do desafio, com suas palavras.
+retail_supermarkets.marketplace_scale.hero.cta_label	Ver vagas abertas
+retail_supermarkets.mobility_frontline.name	Linha de frente
+retail_supermarkets.mobility_frontline.why_it_converts	As vagas aparecem cedo, o que ajuda quem se candidata pelo celular.
+retail_supermarkets.mobility_frontline.hero.headline	Seu próximo emprego pode ser perto de casa
+retail_supermarkets.mobility_frontline.hero.subheadline	Diga onde há vagas, como é o trabalho e como se candidatar.
+retail_supermarkets.mobility_frontline.hero.cta_label	Ver vagas abertas
+banking_fintech.fintech_modern.name	Finanças modernas
+banking_fintech.fintech_modern.why_it_converts	Um visual preciso e moderno transmite confiança e agilidade.
+banking_fintech.fintech_modern.hero.headline	Construa confiança no dinheiro
+banking_fintech.fintech_modern.hero.subheadline	Descreva o produto, quem confia nele e o que vem a seguir.
+banking_fintech.fintech_modern.hero.cta_label	Ver vagas abertas
+banking_fintech.editorial_minimal.name	Editorial
+banking_fintech.editorial_minimal.why_it_converts	Espaço amplo e tipografia clara mantêm a atenção no trabalho.
+banking_fintech.editorial_minimal.hero.headline	Construa confiança no dinheiro
+banking_fintech.editorial_minimal.hero.subheadline	Diga em uma ou duas frases o que a empresa faz e por que este trabalho importa.
+banking_fintech.editorial_minimal.hero.cta_label	Ver vagas abertas
+banking_fintech.modern_enterprise.name	Corporativo
+banking_fintech.modern_enterprise.why_it_converts	Seções organizadas mostram áreas, benefícios e um caminho estável.
+banking_fintech.modern_enterprise.hero.headline	Construa confiança no dinheiro
+banking_fintech.modern_enterprise.hero.subheadline	Descreva a empresa, suas áreas e as carreiras que ela oferece.
+banking_fintech.modern_enterprise.hero.cta_label	Ver vagas abertas
+hr_consulting.b2b_transparent.name	Livro aberto
+hr_consulting.b2b_transparent.why_it_converts	Informações diretas sobre o trabalho e a seleção respondem dúvidas antes que surjam.
+hr_consulting.b2b_transparent.hero.headline	Aconselhe com consistência
+hr_consulting.b2b_transparent.hero.subheadline	Explique como vocês trabalham, como contratam e o que esperar ao chegar.
+hr_consulting.b2b_transparent.hero.cta_label	Ver vagas abertas
+hr_consulting.modern_enterprise.name	Corporativo
+hr_consulting.modern_enterprise.why_it_converts	Seções organizadas mostram áreas, benefícios e um caminho estável.
+hr_consulting.modern_enterprise.hero.headline	Aconselhe com consistência
+hr_consulting.modern_enterprise.hero.subheadline	Descreva a empresa, suas áreas e as carreiras que ela oferece.
+hr_consulting.modern_enterprise.hero.cta_label	Ver vagas abertas
+hr_consulting.editorial_minimal.name	Editorial
+hr_consulting.editorial_minimal.why_it_converts	Espaço amplo e tipografia clara mantêm a atenção no trabalho.
+hr_consulting.editorial_minimal.hero.headline	Aconselhe com consistência
+hr_consulting.editorial_minimal.hero.subheadline	Diga em uma ou duas frases o que a empresa faz e por que este trabalho importa.
+hr_consulting.editorial_minimal.hero.cta_label	Ver vagas abertas
+energy_utilities.modern_enterprise.name	Corporativo
+energy_utilities.modern_enterprise.why_it_converts	Seções organizadas mostram áreas, benefícios e um caminho estável.
+energy_utilities.modern_enterprise.hero.headline	Mova o que vem depois
+energy_utilities.modern_enterprise.hero.subheadline	Descreva a empresa, suas áreas e as carreiras que ela oferece.
+energy_utilities.modern_enterprise.hero.cta_label	Ver vagas abertas
+energy_utilities.mobility_frontline.name	Linha de frente
+energy_utilities.mobility_frontline.why_it_converts	As vagas aparecem cedo, o que ajuda quem se candidata pelo celular.
+energy_utilities.mobility_frontline.hero.headline	Mova o que vem depois
+energy_utilities.mobility_frontline.hero.subheadline	Diga onde há vagas, como é o trabalho e como se candidatar.
+energy_utilities.mobility_frontline.hero.cta_label	Ver vagas abertas
+energy_utilities.editorial_minimal.name	Editorial
+energy_utilities.editorial_minimal.why_it_converts	Espaço amplo e tipografia clara mantêm a atenção no trabalho.
+energy_utilities.editorial_minimal.hero.headline	Mova o que vem depois
+energy_utilities.editorial_minimal.hero.subheadline	Diga em uma ou duas frases o que a empresa faz e por que este trabalho importa.
+energy_utilities.editorial_minimal.hero.cta_label	Ver vagas abertas
+education.consumer_immersive.name	Imersivo
+education.consumer_immersive.why_it_converts	Uma abertura calorosa e marcante mostra cedo o lado humano.
+education.consumer_immersive.hero.headline	Ensine, aprenda e cresça
+education.consumer_immersive.hero.subheadline	Descreva quem vocês atendem e como a equipe melhora o dia dessas pessoas.
+education.consumer_immersive.hero.cta_label	Ver vagas abertas
+education.b2b_transparent.name	Livro aberto
+education.b2b_transparent.why_it_converts	Informações diretas sobre o trabalho e a seleção respondem dúvidas antes que surjam.
+education.b2b_transparent.hero.headline	Ensine, aprenda e cresça
+education.b2b_transparent.hero.subheadline	Explique como vocês trabalham, como contratam e o que esperar ao chegar.
+education.b2b_transparent.hero.cta_label	Ver vagas abertas
+education.editorial_minimal.name	Editorial
+education.editorial_minimal.why_it_converts	Espaço amplo e tipografia clara mantêm a atenção no trabalho.
+education.editorial_minimal.hero.headline	Ensine, aprenda e cresça
+education.editorial_minimal.hero.subheadline	Diga em uma ou duas frases o que a empresa faz e por que este trabalho importa.
+education.editorial_minimal.hero.cta_label	Ver vagas abertas
+manufacturing_industry.mobility_frontline.name	Linha de frente
+manufacturing_industry.mobility_frontline.why_it_converts	As vagas aparecem cedo, o que ajuda quem se candidata pelo celular.
+manufacturing_industry.mobility_frontline.hero.headline	Faça coisas que duram
+manufacturing_industry.mobility_frontline.hero.subheadline	Diga onde há vagas, como é o trabalho e como se candidatar.
+manufacturing_industry.mobility_frontline.hero.cta_label	Ver vagas abertas
+manufacturing_industry.modern_enterprise.name	Corporativo
+manufacturing_industry.modern_enterprise.why_it_converts	Seções organizadas mostram áreas, benefícios e um caminho estável.
+manufacturing_industry.modern_enterprise.hero.headline	Faça coisas que duram
+manufacturing_industry.modern_enterprise.hero.subheadline	Descreva a empresa, suas áreas e as carreiras que ela oferece.
+manufacturing_industry.modern_enterprise.hero.cta_label	Ver vagas abertas
+manufacturing_industry.fintech_modern.name	Finanças modernas
+manufacturing_industry.fintech_modern.why_it_converts	Um visual preciso e moderno transmite confiança e agilidade.
+manufacturing_industry.fintech_modern.hero.headline	Faça coisas que duram
+manufacturing_industry.fintech_modern.hero.subheadline	Descreva o produto, quem confia nele e o que vem a seguir.
+manufacturing_industry.fintech_modern.hero.cta_label	Ver vagas abertas
+real_estate_construction.marketplace_scale.name	Em escala
+real_estate_construction.marketplace_scale.why_it_converts	Uma página densa e fácil de ler ajuda a achar a vaga entre muitas.
+real_estate_construction.marketplace_scale.hero.headline	Construa lugares para as pessoas
+real_estate_construction.marketplace_scale.hero.subheadline	Descreva quem vocês conectam e o tamanho do desafio, com suas palavras.
+real_estate_construction.marketplace_scale.hero.cta_label	Ver vagas abertas
+real_estate_construction.fintech_modern.name	Finanças modernas
+real_estate_construction.fintech_modern.why_it_converts	Um visual preciso e moderno transmite confiança e agilidade.
+real_estate_construction.fintech_modern.hero.headline	Construa lugares para as pessoas
+real_estate_construction.fintech_modern.hero.subheadline	Descreva o produto, quem confia nele e o que vem a seguir.
+real_estate_construction.fintech_modern.hero.cta_label	Ver vagas abertas
+real_estate_construction.lifestyle_retail.name	Estilo de vida
+real_estate_construction.lifestyle_retail.why_it_converts	Um destaque forte da marca leva direto às vagas.
+real_estate_construction.lifestyle_retail.hero.headline	Construa lugares para as pessoas
+real_estate_construction.lifestyle_retail.hero.subheadline	Descreva a marca, os espaços e as pessoas por trás deles.
+real_estate_construction.lifestyle_retail.hero.cta_label	Ver vagas abertas
+hospitality_travel.mobility_frontline.name	Linha de frente
+hospitality_travel.mobility_frontline.why_it_converts	As vagas aparecem cedo, o que ajuda quem se candidata pelo celular.
+hospitality_travel.mobility_frontline.hero.headline	Faça cada estadia valer
+hospitality_travel.mobility_frontline.hero.subheadline	Diga onde há vagas, como é o trabalho e como se candidatar.
+hospitality_travel.mobility_frontline.hero.cta_label	Ver vagas abertas
+hospitality_travel.consumer_immersive.name	Imersivo
+hospitality_travel.consumer_immersive.why_it_converts	Uma abertura calorosa e marcante mostra cedo o lado humano.
+hospitality_travel.consumer_immersive.hero.headline	Faça cada estadia valer
+hospitality_travel.consumer_immersive.hero.subheadline	Descreva quem vocês atendem e como a equipe melhora o dia dessas pessoas.
+hospitality_travel.consumer_immersive.hero.cta_label	Ver vagas abertas
+hospitality_travel.lifestyle_retail.name	Estilo de vida
+hospitality_travel.lifestyle_retail.why_it_converts	Um destaque forte da marca leva direto às vagas.
+hospitality_travel.lifestyle_retail.hero.headline	Faça cada estadia valer
+hospitality_travel.lifestyle_retail.hero.subheadline	Descreva a marca, os espaços e as pessoas por trás deles.
+hospitality_travel.lifestyle_retail.hero.cta_label	Ver vagas abertas
+corporate_services.modern_enterprise.name	Corporativo
+corporate_services.modern_enterprise.why_it_converts	Seções organizadas mostram áreas, benefícios e um caminho estável.
+corporate_services.modern_enterprise.hero.headline	Cresça com uma equipe sólida
+corporate_services.modern_enterprise.hero.subheadline	Descreva a empresa, suas áreas e as carreiras que ela oferece.
+corporate_services.modern_enterprise.hero.cta_label	Ver vagas abertas
+corporate_services.b2b_transparent.name	Livro aberto
+corporate_services.b2b_transparent.why_it_converts	Informações diretas sobre o trabalho e a seleção respondem dúvidas antes que surjam.
+corporate_services.b2b_transparent.hero.headline	Cresça com uma equipe sólida
+corporate_services.b2b_transparent.hero.subheadline	Explique como vocês trabalham, como contratam e o que esperar ao chegar.
+corporate_services.b2b_transparent.hero.cta_label	Ver vagas abertas
+corporate_services.editorial_minimal.name	Editorial
+corporate_services.editorial_minimal.why_it_converts	Espaço amplo e tipografia clara mantêm a atenção no trabalho.
+corporate_services.editorial_minimal.hero.headline	Cresça com uma equipe sólida
+corporate_services.editorial_minimal.hero.subheadline	Diga em uma ou duas frases o que a empresa faz e por que este trabalho importa.
+corporate_services.editorial_minimal.hero.cta_label	Ver vagas abertas
+other.modern_enterprise.name	Corporativo
+other.modern_enterprise.why_it_converts	Seções organizadas mostram áreas, benefícios e um caminho estável.
+other.modern_enterprise.hero.headline	Encontre seu lugar aqui
+other.modern_enterprise.hero.subheadline	Descreva a empresa, suas áreas e as carreiras que ela oferece.
+other.modern_enterprise.hero.cta_label	Ver vagas abertas
+other.b2b_transparent.name	Livro aberto
+other.b2b_transparent.why_it_converts	Informações diretas sobre o trabalho e a seleção respondem dúvidas antes que surjam.
+other.b2b_transparent.hero.headline	Encontre seu lugar aqui
+other.b2b_transparent.hero.subheadline	Explique como vocês trabalham, como contratam e o que esperar ao chegar.
+other.b2b_transparent.hero.cta_label	Ver vagas abertas
+other.editorial_minimal.name	Editorial
+other.editorial_minimal.why_it_converts	Espaço amplo e tipografia clara mantêm a atenção no trabalho.
+other.editorial_minimal.hero.headline	Encontre seu lugar aqui
+other.editorial_minimal.hero.subheadline	Diga em uma ou duas frases o que a empresa faz e por que este trabalho importa.
+other.editorial_minimal.hero.cta_label	Ver vagas abertas
+tech_startup.culture.title	O que valorizamos
+tech_startup.culture.1.title	Autonomia
+tech_startup.culture.1.description	Descreva pelo que a pessoa responde já nas primeiras semanas.
+tech_startup.culture.2.title	Como decidimos
+tech_startup.culture.2.description	Explique como as decisões técnicas são tomadas e registradas.
+tech_startup.culture.3.title	Como trabalhamos juntos
+tech_startup.culture.3.description	Descreva a revisão de código, o trabalho em par e o planejamento do time.
+tech_startup.benefits.title	Benefícios
+tech_startup.benefits.1.title	Remuneração transparente
+tech_startup.benefits.1.description	Diga como as faixas salariais e a participação são definidas.
+tech_startup.benefits.2.title	Seu equipamento
+tech_startup.benefits.2.description	Liste os equipamentos e ferramentas que a empresa fornece.
+tech_startup.benefits.3.title	Aprendizado
+tech_startup.benefits.3.description	Descreva o tempo e a verba para aprender.
+tech_startup.problems.title	No que você vai trabalhar
+tech_startup.problems.1.title	Um desafio técnico
+tech_startup.problems.1.description	Descreva um problema difícil que o time resolve agora.
+tech_startup.problems.2.title	A stack
+tech_startup.problems.2.description	Cite as principais linguagens, serviços e infraestrutura.
+tech_startup.work.title	Como trabalhamos
+tech_startup.work.1.title	Onde você trabalha
+tech_startup.work.1.description	Diga quais vagas são remotas, híbridas ou presenciais.
+tech_startup.work.2.title	Horários
+tech_startup.work.2.description	Descreva o horário em comum e os fusos.
+tech_startup.work.model_summary	Resuma como e onde se trabalha aqui.
+logistics_supply_chain.culture.title	O que valorizamos
+logistics_supply_chain.culture.1.title	Segurança em primeiro lugar
+logistics_supply_chain.culture.1.description	Descreva suas rotinas e treinamentos de segurança.
+logistics_supply_chain.culture.2.title	Sua equipe
+logistics_supply_chain.culture.2.description	Conte como os turnos e as equipes são organizados.
+logistics_supply_chain.culture.3.title	Crescimento na função
+logistics_supply_chain.culture.3.description	Mostre como uma função operacional leva à próxima.
+logistics_supply_chain.benefits.title	Benefícios
+logistics_supply_chain.benefits.1.title	Salário e adicionais
+logistics_supply_chain.benefits.1.description	Diga como funcionam o salário, os adicionais e os auxílios.
+logistics_supply_chain.benefits.2.title	Escalas previsíveis
+logistics_supply_chain.benefits.2.description	Explique como as escalas são publicadas e trocadas.
+logistics_supply_chain.benefits.3.title	Saúde e cuidado
+logistics_supply_chain.benefits.3.description	Descreva a cobertura de saúde oferecida.
+logistics_supply_chain.problems.title	No que você vai trabalhar
+logistics_supply_chain.problems.1.title	Nossos polos
+logistics_supply_chain.problems.1.description	Cite as regiões, os polos e as rotas atendidas.
+logistics_supply_chain.problems.2.title	Escala da operação
+logistics_supply_chain.problems.2.description	Descreva o porte da operação com os seus próprios dados.
+logistics_supply_chain.work.title	Como trabalhamos
+logistics_supply_chain.work.1.title	No local e na estrada
+logistics_supply_chain.work.1.description	Diga onde cada tipo de função trabalha.
+logistics_supply_chain.work.2.title	Modelos de turno
+logistics_supply_chain.work.2.description	Descreva os modelos de turno em uso.
+logistics_supply_chain.work.model_summary	Resuma como e onde se trabalha aqui.
+healthcare.culture.title	O que valorizamos
+healthcare.culture.1.title	Propósito
+healthcare.culture.1.description	Descreva de quem vocês cuidam e por que isso importa.
+healthcare.culture.2.title	Equipes que apoiam
+healthcare.culture.2.description	Explique como as equipes clínicas e de apoio trabalham juntas.
+healthcare.culture.3.title	Segurança do paciente
+healthcare.culture.3.description	Descreva os protocolos e treinamentos que vocês seguem.
+healthcare.benefits.title	Benefícios
+healthcare.benefits.1.title	Seu bem-estar
+healthcare.benefits.1.description	Descreva o apoio à saúde mental e ao bem-estar.
+healthcare.benefits.2.title	Escalas claras
+healthcare.benefits.2.description	Informe como funcionam os turnos e os plantões.
+healthcare.benefits.3.title	Educação continuada
+healthcare.benefits.3.description	Liste os cursos e certificações que vocês apoiam.
+healthcare.problems.title	No que você vai trabalhar
+healthcare.problems.1.title	Nossas unidades
+healthcare.problems.1.description	Cite cada unidade e o atendimento que ela presta.
+healthcare.problems.2.title	O que estamos melhorando
+healthcare.problems.2.description	Descreva um desafio de cuidado em que a equipe trabalha.
+healthcare.work.title	Como trabalhamos
+healthcare.work.1.title	Na unidade
+healthcare.work.1.description	Diga quais funções são presenciais e em qual unidade.
+healthcare.work.2.title	Turnos
+healthcare.work.2.description	Descreva os turnos diurnos, noturnos e de revezamento.
+healthcare.work.model_summary	Resuma como e onde se trabalha aqui.
+retail_supermarkets.culture.title	O que valorizamos
+retail_supermarkets.culture.1.title	Atendimento de verdade
+retail_supermarkets.culture.1.description	Descreva como as lojas tratam os clientes.
+retail_supermarkets.culture.2.title	O time da loja
+retail_supermarkets.culture.2.description	Conte como é um dia no time.
+retail_supermarkets.culture.3.title	Suba de função
+retail_supermarkets.culture.3.description	Mostre o caminho do salão de vendas até a liderança.
+retail_supermarkets.benefits.title	Benefícios
+retail_supermarkets.benefits.1.title	Salário e bônus
+retail_supermarkets.benefits.1.description	Diga como funcionam o salário e os bônus.
+retail_supermarkets.benefits.2.title	Alimentação e transporte
+retail_supermarkets.benefits.2.description	Descreva os auxílios de alimentação e transporte.
+retail_supermarkets.benefits.3.title	Folgas
+retail_supermarkets.benefits.3.description	Explique como as folgas e os fins de semana são escalados.
+retail_supermarkets.problems.title	No que você vai trabalhar
+retail_supermarkets.problems.1.title	Nas lojas
+retail_supermarkets.problems.1.description	Descreva as funções das lojas.
+retail_supermarkets.problems.2.title	Na matriz
+retail_supermarkets.problems.2.description	Descreva as funções da matriz e das áreas de apoio.
+retail_supermarkets.work.title	Como trabalhamos
+retail_supermarkets.work.1.title	Perto de você
+retail_supermarkets.work.1.description	Diga quais bairros e cidades estão contratando.
+retail_supermarkets.work.2.title	Período integral ou parcial
+retail_supermarkets.work.2.description	Descreva as jornadas disponíveis.
+retail_supermarkets.work.model_summary	Resuma como e onde se trabalha aqui.
+banking_fintech.culture.title	O que valorizamos
+banking_fintech.culture.1.title	Confiança
+banking_fintech.culture.1.description	Descreva como vocês protegem os clientes e seus dados.
+banking_fintech.culture.2.title	Ritmo digital
+banking_fintech.culture.2.description	Explique como as ideias chegam aos clientes.
+banking_fintech.culture.3.title	Decisões justas
+banking_fintech.culture.3.description	Descreva como o risco e a justiça são avaliados.
+banking_fintech.benefits.title	Benefícios
+banking_fintech.benefits.1.title	Remuneração total
+banking_fintech.benefits.1.description	Explique salário, bônus e incentivos de longo prazo.
+banking_fintech.benefits.2.title	Plano de carreira
+banking_fintech.benefits.2.description	Mostre os níveis e como se avança entre eles.
+banking_fintech.benefits.3.title	Saúde
+banking_fintech.benefits.3.description	Descreva a cobertura de saúde oferecida.
+banking_fintech.problems.title	No que você vai trabalhar
+banking_fintech.problems.1.title	Um desafio de produto
+banking_fintech.problems.1.description	Descreva um problema do cliente que o time resolve.
+banking_fintech.problems.2.title	Um desafio de risco
+banking_fintech.problems.2.description	Descreva um desafio de segurança ou conformidade.
+banking_fintech.work.title	Como trabalhamos
+banking_fintech.work.1.title	Híbrido e remoto
+banking_fintech.work.1.description	Diga quais times se encontram presencialmente e com que frequência.
+banking_fintech.work.2.title	Nossos escritórios
+banking_fintech.work.2.description	Cite os escritórios e as agências.
+banking_fintech.work.model_summary	Resuma como e onde se trabalha aqui.
+hr_consulting.culture.title	O que valorizamos
+hr_consulting.culture.1.title	Especialidade
+hr_consulting.culture.1.description	Descreva os problemas pelos quais seus consultores são reconhecidos.
+hr_consulting.culture.2.title	Parceria com clientes
+hr_consulting.culture.2.description	Explique como vocês trabalham com os clientes.
+hr_consulting.culture.3.title	Conhecimento compartilhado
+hr_consulting.culture.3.description	Descreva como o conhecimento é compartilhado, com mentoria.
+hr_consulting.benefits.title	Benefícios
+hr_consulting.benefits.1.title	Desenvolvimento
+hr_consulting.benefits.1.description	Liste o apoio a treinamentos e certificações.
+hr_consulting.benefits.2.title	Flexibilidade
+hr_consulting.benefits.2.description	Descreva os horários flexíveis e as licenças.
+hr_consulting.benefits.3.title	Reconhecimento
+hr_consulting.benefits.3.description	Explique como o bom trabalho é reconhecido.
+hr_consulting.problems.title	No que você vai trabalhar
+hr_consulting.problems.1.title	Áreas de atuação
+hr_consulting.problems.1.description	Cite as áreas de atuação e o que cada uma faz.
+hr_consulting.problems.2.title	Projeto típico
+hr_consulting.problems.2.description	Descreva um projeto típico sem citar clientes.
+hr_consulting.work.title	Como trabalhamos
+hr_consulting.work.1.title	Trabalho híbrido
+hr_consulting.work.1.description	Diga como se dividem os dias no escritório, no cliente e em casa.
+hr_consulting.work.2.title	Viagens
+hr_consulting.work.2.description	Descreva quanto a função exige de viagens.
+hr_consulting.work.model_summary	Resuma como e onde se trabalha aqui.
+energy_utilities.culture.title	O que valorizamos
+energy_utilities.culture.1.title	Impacto sustentável
+energy_utilities.culture.1.description	Descreva as metas ambientais que vocês perseguem.
+energy_utilities.culture.2.title	Segurança
+energy_utilities.culture.2.description	Descreva a cultura de segurança e o treinamento de campo.
+energy_utilities.culture.3.title	Campo e escritório
+energy_utilities.culture.3.description	Explique como as equipes de campo e de engenharia trabalham juntas.
+energy_utilities.benefits.title	Benefícios
+energy_utilities.benefits.1.title	Salário e adicionais
+energy_utilities.benefits.1.description	Diga como funcionam o salário e os adicionais de risco e viagem.
+energy_utilities.benefits.2.title	Saúde
+energy_utilities.benefits.2.description	Descreva a cobertura de saúde oferecida.
+energy_utilities.benefits.3.title	Qualificações
+energy_utilities.benefits.3.description	Liste as habilitações e os cursos que vocês apoiam.
+energy_utilities.problems.title	No que você vai trabalhar
+energy_utilities.problems.1.title	Desafios de engenharia
+energy_utilities.problems.1.description	Descreva um desafio de engenharia de campo.
+energy_utilities.problems.2.title	Onde operamos
+energy_utilities.problems.2.description	Cite os locais e as regiões atendidas.
+energy_utilities.work.title	Como trabalhamos
+energy_utilities.work.1.title	Funções de campo
+energy_utilities.work.1.description	Diga onde as equipes de campo ficam e como se deslocam.
+energy_utilities.work.2.title	Funções de escritório
+energy_utilities.work.2.description	Diga quais funções podem ser híbridas ou remotas.
+energy_utilities.work.model_summary	Resuma como e onde se trabalha aqui.
+education.culture.title	O que valorizamos
+education.culture.1.title	Missão
+education.culture.1.description	Descreva os estudantes atendidos e o objetivo para eles.
+education.culture.2.title	Um lugar acolhedor
+education.culture.2.description	Descreva como quem chega é recebido.
+education.culture.3.title	Espaço para testar
+education.culture.3.description	Explique como novas ideias de ensino são testadas.
+education.benefits.title	Benefícios
+education.benefits.1.title	Benefícios de estudo
+education.benefits.1.description	Descreva bolsas e cursos para a equipe.
+education.benefits.2.title	Descanso
+education.benefits.2.description	Descreva os recessos e as licenças.
+education.benefits.3.title	Bem-estar
+education.benefits.3.description	Descreva o apoio à saúde e ao bem-estar.
+education.problems.title	No que você vai trabalhar
+education.problems.1.title	O que ensinamos
+education.problems.1.description	Cite os programas, níveis ou disciplinas.
+education.problems.2.title	O que estamos construindo
+education.problems.2.description	Descreva um desafio de aprendizagem em que vocês trabalham.
+education.work.title	Como trabalhamos
+education.work.1.title	No campus e on-line
+education.work.1.description	Diga quais funções atuam no campus ou on-line.
+education.work.2.title	Carga horária
+education.work.2.description	Descreva as horas de aula e de preparação.
+education.work.model_summary	Resuma como e onde se trabalha aqui.
+manufacturing_industry.culture.title	O que valorizamos
+manufacturing_industry.culture.1.title	Excelência técnica
+manufacturing_industry.culture.1.description	Descreva os padrões de qualidade.
+manufacturing_industry.culture.2.title	Segurança
+manufacturing_industry.culture.2.description	Descreva as rotinas de segurança na fábrica.
+manufacturing_industry.culture.3.title	Crescimento interno
+manufacturing_industry.culture.3.description	Mostre como as pessoas mudam de função.
+manufacturing_industry.benefits.title	Benefícios
+manufacturing_industry.benefits.1.title	Salário e turnos
+manufacturing_industry.benefits.1.description	Diga como funcionam o salário e os adicionais de turno.
+manufacturing_industry.benefits.2.title	Na unidade
+manufacturing_industry.benefits.2.description	Descreva a alimentação, o transporte e a estrutura.
+manufacturing_industry.benefits.3.title	Capacitação
+manufacturing_industry.benefits.3.description	Liste programas de aprendizagem e cursos técnicos.
+manufacturing_industry.problems.title	No que você vai trabalhar
+manufacturing_industry.problems.1.title	O que fabricamos
+manufacturing_industry.problems.1.description	Descreva os produtos e onde são usados.
+manufacturing_industry.problems.2.title	O que melhoramos
+manufacturing_industry.problems.2.description	Descreva um desafio de processo que a fábrica resolve.
+manufacturing_industry.work.title	Como trabalhamos
+manufacturing_industry.work.1.title	Nossas fábricas
+manufacturing_industry.work.1.description	Cite as fábricas e onde ficam.
+manufacturing_industry.work.2.title	Turnos
+manufacturing_industry.work.2.description	Descreva os modelos de turno.
+manufacturing_industry.work.model_summary	Resuma como e onde se trabalha aqui.
+real_estate_construction.culture.title	O que valorizamos
+real_estate_construction.culture.1.title	Projetos com sentido
+real_estate_construction.culture.1.description	Descreva os lugares que vocês constroem ou vendem.
+real_estate_construction.culture.2.title	Obras seguras
+real_estate_construction.culture.2.description	Descreva a segurança nas obras.
+real_estate_construction.culture.3.title	Cuidado com o cliente
+real_estate_construction.culture.3.description	Explique como vocês cuidam de compradores e locatários.
+real_estate_construction.benefits.title	Benefícios
+real_estate_construction.benefits.1.title	Comissão e salário
+real_estate_construction.benefits.1.description	Explique com clareza como funcionam a comissão e o salário.
+real_estate_construction.benefits.2.title	Saúde
+real_estate_construction.benefits.2.description	Descreva a cobertura de saúde oferecida.
+real_estate_construction.benefits.3.title	Registros e cursos
+real_estate_construction.benefits.3.description	Liste os registros profissionais e cursos que vocês apoiam.
+real_estate_construction.problems.title	No que você vai trabalhar
+real_estate_construction.problems.1.title	Portfólio de projetos
+real_estate_construction.problems.1.description	Apresente projetos que podem ser divulgados.
+real_estate_construction.problems.2.title	Próximos empreendimentos
+real_estate_construction.problems.2.description	Descreva o tipo de trabalho que vem pela frente.
+real_estate_construction.work.title	Como trabalhamos
+real_estate_construction.work.1.title	Obras e escritórios
+real_estate_construction.work.1.description	Diga onde atuam as equipes de obra, vendas e escritório.
+real_estate_construction.work.2.title	Horários
+real_estate_construction.work.2.description	Descreva o trabalho aos fins de semana e a flexibilidade.
+real_estate_construction.work.model_summary	Resuma como e onde se trabalha aqui.
+hospitality_travel.culture.title	O que valorizamos
+hospitality_travel.culture.1.title	Hospitalidade
+hospitality_travel.culture.1.description	Descreva a experiência que vocês oferecem aos hóspedes.
+hospitality_travel.culture.2.title	Equipes de verdade
+hospitality_travel.culture.2.description	Descreva as equipes por trás do serviço.
+hospitality_travel.culture.3.title	Mobilidade
+hospitality_travel.culture.3.description	Explique como é possível mudar de unidade.
+hospitality_travel.benefits.title	Benefícios
+hospitality_travel.benefits.1.title	Refeições e uniforme
+hospitality_travel.benefits.1.description	Descreva refeições, uniforme e outros apoios.
+hospitality_travel.benefits.2.title	Escalas
+hospitality_travel.benefits.2.description	Explique como funcionam as escalas e as folgas.
+hospitality_travel.benefits.3.title	Vantagens da equipe
+hospitality_travel.benefits.3.description	Liste os descontos e vantagens da equipe.
+hospitality_travel.problems.title	No que você vai trabalhar
+hospitality_travel.problems.1.title	Nossos destinos
+hospitality_travel.problems.1.description	Cite os lugares onde vocês operam.
+hospitality_travel.problems.2.title	O que faz um bom dia
+hospitality_travel.problems.2.description	Descreva o que a equipe se esforça para acertar.
+hospitality_travel.work.title	Como trabalhamos
+hospitality_travel.work.1.title	Por unidade
+hospitality_travel.work.1.description	Diga quais vagas existem em cada unidade.
+hospitality_travel.work.2.title	Temporada e turnos
+hospitality_travel.work.2.description	Descreva o trabalho sazonal e os turnos.
+hospitality_travel.work.model_summary	Resuma como e onde se trabalha aqui.
+corporate_services.culture.title	O que valorizamos
+corporate_services.culture.1.title	Direção
+corporate_services.culture.1.description	Descreva para onde a empresa vai.
+corporate_services.culture.2.title	Trabalho em equipe
+corporate_services.culture.2.description	Descreva como as equipes trabalham juntas.
+corporate_services.culture.3.title	Respeito
+corporate_services.culture.3.description	Explique como as pessoas são tratadas aqui.
+corporate_services.benefits.title	Benefícios
+corporate_services.benefits.1.title	Saúde
+corporate_services.benefits.1.description	Descreva a cobertura de saúde oferecida.
+corporate_services.benefits.2.title	Descanso
+corporate_services.benefits.2.description	Descreva as licenças e os horários flexíveis.
+corporate_services.benefits.3.title	Desenvolvimento
+corporate_services.benefits.3.description	Liste os treinamentos que vocês apoiam.
+corporate_services.problems.title	No que você vai trabalhar
+corporate_services.problems.1.title	Nossas áreas
+corporate_services.problems.1.description	Cite as principais áreas e o que cada uma faz.
+corporate_services.problems.2.title	Prioridades atuais
+corporate_services.problems.2.description	Descreva um desafio em que a empresa trabalha.
+corporate_services.work.title	Como trabalhamos
+corporate_services.work.1.title	Modelo de trabalho
+corporate_services.work.1.description	Diga quais vagas são remotas, híbridas ou presenciais.
+corporate_services.work.2.title	Localidades
+corporate_services.work.2.description	Cite os lugares onde há contratação.
+corporate_services.work.model_summary	Resuma como e onde se trabalha aqui.
+other.culture.title	O que valorizamos
+other.culture.1.title	Direção
+other.culture.1.description	Descreva para onde a empresa vai.
+other.culture.2.title	Trabalho em equipe
+other.culture.2.description	Descreva como as equipes trabalham juntas.
+other.culture.3.title	Respeito
+other.culture.3.description	Explique como as pessoas são tratadas aqui.
+other.benefits.title	Benefícios
+other.benefits.1.title	Saúde
+other.benefits.1.description	Descreva a cobertura de saúde oferecida.
+other.benefits.2.title	Descanso
+other.benefits.2.description	Descreva as licenças e os horários flexíveis.
+other.benefits.3.title	Desenvolvimento
+other.benefits.3.description	Liste os treinamentos que vocês apoiam.
+other.problems.title	No que você vai trabalhar
+other.problems.1.title	Nossas áreas
+other.problems.1.description	Cite as principais áreas e o que cada uma faz.
+other.problems.2.title	Prioridades atuais
+other.problems.2.description	Descreva um desafio em que a empresa trabalha.
+other.work.title	Como trabalhamos
+other.work.1.title	Modelo de trabalho
+other.work.1.description	Diga quais vagas são remotas, híbridas ou presenciais.
+other.work.2.title	Localidades
+other.work.2.description	Cite os lugares onde há contratação.
+other.work.model_summary	Resuma como e onde se trabalha aqui.
+shared.hiring.title	Como contratamos
+shared.hiring.subtitle	Conte o que acontece depois da candidatura.
+shared.hiring.1.title	Candidatura
+shared.hiring.1.description	Diga o que enviar e quando esperar resposta.
+shared.hiring.1.duration_hint	Informe o prazo previsto
+shared.hiring.2.title	Conversa
+shared.hiring.2.description	Descreva com quem a pessoa conversa e sobre o quê.
+shared.hiring.2.duration_hint	Informe o prazo previsto
+shared.hiring.3.title	Decisão
+shared.hiring.3.description	Explique como vocês decidem e dão retorno.
+shared.hiring.3.duration_hint	Informe o prazo previsto
+shared.roles.title	Vagas abertas
+shared.faq.title	Perguntas e respostas
+shared.faq.1.question	Como me candidato?
+shared.faq.1.answer	Escolha uma vaga aberta e envie sua candidatura. Edite esta resposta com as suas etapas.
+shared.faq.2.question	Quando recebo retorno?
+shared.faq.2.answer	Explique quando e como vocês respondem.
+shared.cta.headline	Quer fazer parte?
+shared.cta.button_label	Ver vagas abertas
+shared.talent_pool.headline	Não encontrou uma vaga para você?
+shared.talent_pool.description	Deixe seu currículo para considerarmos você em vagas futuras.
+shared.talent_pool.button_label	Entrar no banco de talentos

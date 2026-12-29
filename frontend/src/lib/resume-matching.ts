@@ -3,13 +3,13 @@
  * A parse is AI-derived from the candidate's data, so it is never fresh: a consent withdrawn in the
  * portal must show on the next visit.
  */
-import { focusManager, mutationOptions, type QueryClient, type QueryKey, queryOptions } from "@tanstack/react-query";
+import { mutationOptions, type QueryClient, type QueryKey, queryOptions } from "@tanstack/react-query";
 
 import { isNotSent, onlineWrites, writeFailureKey } from "@/lib/not-sent";
 
 import { ApiError, apiClient, isApiError, isWriteOutcomeUnknown } from "./api-client";
 import type { components } from "./api-types.gen";
-import { backgroundHeaders, liveReads, refreshActive } from "./background-reads";
+import { backgroundHeaders, liveReads, pollActive, refreshActive } from "./background-reads";
 import { isCandidateWriteOutcomeUnknown } from "./candidates";
 import { candidateDocumentsQueryOptions } from "./fast-apply";
 import { shouldRetryQuery } from "./query-client";
@@ -63,12 +63,7 @@ export function resumeParseQuery(unit: string, candidate: string, parse: string)
  * parse can stay pending without end, and an open page must still reach the idle timeout.
  */
 export function pollPending(client: QueryClient, queryKey: QueryKey) {
-  const timer = setInterval(() => {
-    if (focusManager.isFocused() && !client.isFetching({ queryKey, exact: true })) {
-      void refreshActive(client, queryKey).catch(() => undefined);
-    }
-  }, PENDING_POLL_MS);
-  return () => clearInterval(timer);
+  return pollActive(client, queryKey, PENDING_POLL_MS);
 }
 
 /**

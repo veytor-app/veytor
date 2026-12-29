@@ -438,7 +438,9 @@ pub async fn verify_portal_code(
         Err(ConfirmError::SubmissionCap) => return Err(ApiError::SubmissionCap),
         Err(ConfirmError::JobState(status)) => return Err(ApiError::JobStateConflict { status }),
         Err(ConfirmError::UnitArchived) => return Err(ApiError::JobNotAccepting),
+        // A talent pool submission is confirmed by email only, so no code finds one.
         Err(ConfirmError::NotFound | ConfirmError::Unauthenticated) => return Err(code_invalid()),
+        Err(ConfirmError::NoticeChanged) => return Err(ApiError::NoticeChanged),
         Err(ConfirmError::Db(error)) => return Err(error.into()),
     }
     let verified = verify::finalize(

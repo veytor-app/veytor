@@ -14,7 +14,8 @@ use ats_core::ids::{
 };
 use ats_core::imports::commit::{self, CommitJob, CommitSettings, Confirmation, Requested};
 use ats_core::imports::model::{
-    BatchStatus, DateFormat, KeyName, Mapping, MappingDefaults, RowAction, ValueMappings,
+    BatchStatus, DateFormat, KeyName, Mapping, MappingDefaults, RowAction, RowErrorCode,
+    ValueMappings,
 };
 use ats_core::imports::reader::{Cell, Delimiter, Encoding, Format};
 use ats_core::imports::{
@@ -873,6 +874,49 @@ async fn the_same_file_again_writes_nothing_and_recreates_no_erased_line() {
     assert_eq!(world.records().await, records);
 }
 
+/// A refusal repeats after its holder is erased, without naming the erased candidate.
+#[tokio::test]
+async fn the_same_file_again_repeats_a_refusal_whose_holder_was_erased() {
+    let world = World::new().await;
+    let holder = [["Bia New", "bia@example.test", "+4915112345678", "", "", ""]];
+    let first = world.committing(1, &holder).await;
+    world.run(first).await;
+    let bia = world.candidate("bia@example.test").await;
+    let lines = [
+        [
+            "Dee Other",
+            "dee@example.test",
+            "+4915112345678",
+            "",
+            "",
+            "",
+        ],
+        line("Cal New", "cal@example.test"),
+    ];
+    let second = world.committing(2, &lines).await;
+    world.run(second).await;
+    assert_eq!(
+        world.outcomes(second).await,
+        ["error candidate.phone_match_unconfirmed", "created"]
+    );
+    world.erase(bia).await;
+    let records = world.records().await;
+
+    let again = world.previewed(2, &lines).await;
+
+    let mut tx = testing::tenant_tx(&world.pool, world.org).await;
+    let rows = store::rows(&mut tx, world.unit, again, RowFilter::default(), 0, 10)
+        .await
+        .unwrap();
+    drop(tx);
+    let errors = &rows[0].preview_errors;
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].code, RowErrorCode::PhoneMatchUnconfirmed);
+    assert_eq!(errors[0].candidate_id, None);
+    assert_eq!(rows[1].preview_action, RowAction::Skip);
+    assert_eq!(world.records().await, records);
+}
+
 /// A merge row against the erasure of its target, in both orders. A later row waits, so the batch
 /// is still committing when the erasure that follows the row reaches it.
 #[tokio::test]
@@ -1073,45 +1117,78 @@ const HELD_SECOND: [Line<'static>; 2] = [
     ],
 ];
 
+#[derive(Clone, Copy, PartialEq)]
+enum Interruption {
+    Stop,
+    Revoke,
+    Archive,
+}
+
 /// S2.6 and S2.9 in the middle of a file.
 #[tokio::test]
-async fn a_stop_or_a_revoked_permission_between_rows_keeps_what_was_written() {
-    for revoked in [false, true] {
+async fn a_stop_a_revoked_permission_or_an_archived_unit_between_rows_keeps_what_was_written() {
+    for interruption in [
+        Interruption::Stop,
+        Interruption::Revoke,
+        Interruption::Archive,
+    ] {
         let world = World::new().await;
         let id = world.committing(1, &HELD_SECOND).await;
         let (blocker, pid) = world.hold(world.ada).await;
 
         let interrupt = async {
             testing::until_waiters_on(&world.pool, pid, 1).await;
-            if revoked {
-                testing::system_execute(
-                    &world.pool,
-                    &format!(
-                        "UPDATE users SET org_role = 'member' WHERE id = '{}'",
-                        world.owner.as_uuid()
-                    ),
-                )
-                .await;
-            } else {
-                world.stop(id).await;
+            match interruption {
+                Interruption::Stop => world.stop(id).await,
+                Interruption::Revoke => {
+                    testing::system_execute(
+                        &world.pool,
+                        &format!(
+                            "UPDATE users SET org_role = 'member' WHERE id = '{}'",
+                            world.owner.as_uuid()
+                        ),
+                    )
+                    .await;
+                }
+                Interruption::Archive => {
+                    testing::system_execute(
+                        &world.pool,
+                        &format!(
+                            "UPDATE business_units SET archived_at = now() WHERE id = '{}'",
+                            world.unit.as_uuid()
+                        ),
+                    )
+                    .await;
+                }
             }
             blocker.commit().await.unwrap();
         };
         tokio::join!(world.run(id), interrupt);
 
-        let ended = if revoked {
-            BatchStatus::Failed
-        } else {
+        let ended = if interruption == Interruption::Stop {
             BatchStatus::Cancelled
+        } else {
+            BatchStatus::Failed
         };
         assert_eq!(world.status(id).await, ended);
         assert_eq!(world.outcomes(id).await, ["created", "pending"]);
         assert_eq!(world.count("candidates WHERE phone IS NOT NULL").await, 0);
         assert_eq!(world.count("candidates").await, 2);
         world.assert_purged(id).await;
+        if interruption != Interruption::Stop {
+            assert_eq!(
+                world
+                    .text(&format!(
+                        "SELECT failure_code FROM import_batches WHERE id = '{}'",
+                        id.as_uuid()
+                    ))
+                    .await,
+                "permission_revoked"
+            );
+        }
 
         // Spec §10: the same file again plans only the rows without an outcome.
-        if !revoked {
+        if interruption == Interruption::Stop {
             let again = world.previewed(1, &HELD_SECOND).await;
             let mut tx = testing::tenant_tx(&world.pool, world.org).await;
             let planned: Vec<RowAction> =

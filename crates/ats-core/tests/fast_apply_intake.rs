@@ -124,7 +124,7 @@ impl Fixture {
         NewSubmission {
             id: ApplicationSubmissionId::from_uuid(Uuid::new_v4()),
             business_unit_id: self.unit,
-            job_id: self.job,
+            job_id: Some(self.job),
             orphan_id,
             reference: "ABCD1234".to_owned(),
             contact_key_kind: ContactKeyKind::Email,

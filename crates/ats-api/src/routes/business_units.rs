@@ -7,11 +7,12 @@
 
 use crate::error::Query;
 use ats_core::auth::permissions::{ApiKeyGrant, BusinessUnitRole, OrgPermission};
-use ats_core::business_units::{self, BrandingConfig, BusinessUnitDraft};
+use ats_core::business_units::{self, BrandingConfig, BusinessUnitDraft, IndustryVertical};
 use ats_core::candidates;
 use ats_core::country_packs::DistanceUnit;
 use ats_core::extensions::pii::PiiField;
 use ats_core::ids::BusinessUnitId;
+use ats_core::jobs::indexing::IndexingAction;
 use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, Subject, TraceId};
 use ats_core::repo;
 use ats_core::repo::business_units::{BusinessUnit, WriteError};
@@ -90,6 +91,11 @@ pub struct BusinessUnitBody {
     /// The unit's retention after a candidate's last activity, in days, or `null` for the
     /// Country Pack default. Each candidate's effective bounds and legal hold still apply.
     pub retention_days: Option<u32>,
+    pub industry_vertical: Option<IndustryVertical>,
+    /// What the company does, in its own words, or `null`.
+    pub company_summary: Option<String>,
+    /// The company's website, an `https://` address, or `null`.
+    pub website_url: Option<String>,
     pub archived: bool,
     #[schema(format = "date-time")]
     pub archived_at: Option<String>,
@@ -128,6 +134,16 @@ pub struct CreateBusinessUnit {
     /// Default `{}`.
     #[serde(default)]
     pub branding_config: Option<BrandingConfigBody>,
+    #[serde(default)]
+    pub industry_vertical: Option<IndustryVertical>,
+    /// 1 to 1,000 characters after trimming.
+    #[serde(default)]
+    #[schema(min_length = 1, max_length = 1000)]
+    pub company_summary: Option<String>,
+    /// An `https://` address without a user name.
+    #[serde(default)]
+    #[schema(max_length = 512, format = "uri", pattern = "^https://")]
+    pub website_url: Option<String>,
 }
 
 /// Changes to a business unit. Every member is optional; a missing member keeps its value.
@@ -171,6 +187,18 @@ pub struct UpdateBusinessUnit {
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<u32>, minimum = 1)]
     pub retention_days: Option<Option<u32>>,
+    /// `null` removes the vertical.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<IndustryVertical>)]
+    pub industry_vertical: Option<Option<IndustryVertical>>,
+    /// 1 to 1,000 characters after trimming; `null` removes it.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>, min_length = 1, max_length = 1000)]
+    pub company_summary: Option<Option<String>>,
+    /// An `https://` address without a user name; `null` removes it.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>, max_length = 512, format = "uri", pattern = "^https://")]
+    pub website_url: Option<Option<String>>,
 }
 
 /// Query parameters of the list.
@@ -209,6 +237,9 @@ fn body(unit: BusinessUnit) -> BusinessUnitBody {
         branding_config: unit.branding_config.into(),
         privacy_contact_email: unit.privacy_contact_email,
         retention_days: unit.retention_days,
+        industry_vertical: unit.industry_vertical,
+        company_summary: unit.company_summary,
+        website_url: unit.website_url,
         archived_at: unit.archived_at.map(|at| at.to_string()),
         created_at: unit.created_at.to_string(),
     }
@@ -332,6 +363,9 @@ pub async fn create_business_unit(
         branding_config: request.branding_config.unwrap_or_default().into(),
         privacy_contact_email: None,
         retention_days: None,
+        industry_vertical: request.industry_vertical,
+        company_summary: request.company_summary,
+        website_url: request.website_url,
     })?;
     let mut tx = ctx.tenant_tx().await?;
     let unit =
@@ -427,6 +461,11 @@ pub async fn update_business_unit(
             .privacy_contact_email
             .unwrap_or(current.privacy_contact_email),
         retention_days: request.retention_days.unwrap_or(current.retention_days),
+        industry_vertical: request
+            .industry_vertical
+            .unwrap_or(current.industry_vertical),
+        company_summary: request.company_summary.unwrap_or(current.company_summary),
+        website_url: request.website_url.unwrap_or(current.website_url),
     })?;
     if current.is_external_client
         && !is_external_client
@@ -503,6 +542,7 @@ pub async fn archive_business_unit(
     ctx: AuthContext,
     Path(raw_id): Path<String>,
 ) -> Result<Json<BusinessUnitBody>, ApiError> {
+    let indexing = state.indexing().await?;
     let mut tx = ctx.tenant_tx().await?;
     let unit = managed_unit(&ctx, &mut tx, &raw_id).await?;
     if !unit.is_archived() {
@@ -512,7 +552,11 @@ pub async fn archive_business_unit(
                 detail: LAST_ACTIVE_UNIT,
             });
         }
-        repo::business_units::archive(&mut tx, unit.id, state.clock.now()).await?;
+        if repo::business_units::archive(&mut tx, unit.id, state.clock.now()).await? {
+            indexing
+                .unit_jobs(&mut tx, unit.id, IndexingAction::Deleted)
+                .await?;
+        }
     }
     let unit = repo::business_units::get(&mut tx, unit.id)
         .await?
@@ -540,15 +584,21 @@ pub async fn archive_business_unit(
     ),
 )]
 pub async fn unarchive_business_unit(
+    State(state): State<AppState>,
     ctx: AuthContext,
     Path(raw_id): Path<String>,
 ) -> Result<Json<BusinessUnitBody>, ApiError> {
+    let indexing = state.indexing().await?;
     let mut tx = ctx.tenant_tx().await?;
     let unit = managed_unit(&ctx, &mut tx, &raw_id).await?;
-    if unit.is_archived() {
-        repo::business_units::unarchive(&mut tx, unit.id)
+    if unit.is_archived()
+        && repo::business_units::unarchive(&mut tx, unit.id)
             .await
-            .map_err(write_error)?;
+            .map_err(write_error)?
+    {
+        indexing
+            .unit_jobs(&mut tx, unit.id, IndexingAction::Updated)
+            .await?;
     }
     let unit = repo::business_units::get(&mut tx, unit.id)
         .await?

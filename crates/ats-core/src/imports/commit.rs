@@ -326,12 +326,16 @@ async fn end(
     Ok(())
 }
 
-/// Whether the committing user is still active and holds the three permissions (§7.2).
+/// Whether the committing user is still active and holds the three permissions in a unit that
+/// is not archived (§7.2). An archived unit answers them `404`.
 async fn may_commit(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     user: UserId,
 ) -> Result<bool, DbError> {
+    if repo::business_units::is_archived(tx, unit).await? {
+        return Ok(false);
+    }
     let Some(stored) = repo::users::get(tx, user).await? else {
         return Ok(false);
     };

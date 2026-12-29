@@ -91,6 +91,7 @@ pub enum AuditAction {
     RediscoverySuggestionDismissed,
     BusinessUnitRetentionChanged,
     JobCreated,
+    JobValidThroughChanged,
     PipelineStageCreated,
     PipelineStageUpdated,
     PipelineStageArchived,
@@ -99,6 +100,8 @@ pub enum AuditAction {
     ApplicationSubmissionConfirmed,
     ApplicationSubmissionDropped,
     ApplicationSubmissionsErased,
+    TalentPoolSubmissionConfirmed,
+    TalentPoolSubmissionDropped,
     ApplicationStageMoved,
     AutomationEmailSent,
     ScorecardPanelChanged,
@@ -285,6 +288,7 @@ impl AuditAction {
         Self::RediscoverySuggestionDismissed,
         Self::BusinessUnitRetentionChanged,
         Self::JobCreated,
+        Self::JobValidThroughChanged,
         Self::PipelineStageCreated,
         Self::PipelineStageUpdated,
         Self::PipelineStageArchived,
@@ -293,6 +297,8 @@ impl AuditAction {
         Self::ApplicationSubmissionConfirmed,
         Self::ApplicationSubmissionDropped,
         Self::ApplicationSubmissionsErased,
+        Self::TalentPoolSubmissionConfirmed,
+        Self::TalentPoolSubmissionDropped,
         Self::ApplicationStageMoved,
         Self::AutomationEmailSent,
         Self::ScorecardPanelChanged,
@@ -426,6 +432,7 @@ impl AuditAction {
             Self::RediscoverySuggestionDismissed => "rediscovery_suggestion.dismissed",
             Self::BusinessUnitRetentionChanged => "business_unit.retention_changed",
             Self::JobCreated => "job.created",
+            Self::JobValidThroughChanged => "job.valid_through_changed",
             Self::PipelineStageCreated => "pipeline.stage_created",
             Self::PipelineStageUpdated => "pipeline.stage_updated",
             Self::PipelineStageArchived => "pipeline.stage_archived",
@@ -434,6 +441,8 @@ impl AuditAction {
             Self::ApplicationSubmissionConfirmed => "application.submission_confirmed",
             Self::ApplicationSubmissionDropped => "application.submission_dropped",
             Self::ApplicationSubmissionsErased => "application.submissions_erased",
+            Self::TalentPoolSubmissionConfirmed => "talent_pool.submission_confirmed",
+            Self::TalentPoolSubmissionDropped => "talent_pool.submission_dropped",
             Self::ApplicationStageMoved => "application.stage_moved",
             Self::AutomationEmailSent => "automation.email_sent",
             Self::ScorecardPanelChanged => "scorecard.panel_changed",
@@ -1007,6 +1016,14 @@ pub enum AuditEvent {
     ApplicationSubmissionsErased {
         count: u64,
     },
+    /// A talent pool submission, one without a job, was confirmed.
+    TalentPoolSubmissionConfirmed {
+        confirmed_via: &'static str,
+    },
+    /// An unconfirmed talent pool submission was deleted. The reason is a fixed code.
+    TalentPoolSubmissionDropped {
+        reason: &'static str,
+    },
     /// A consent ticked on the application form, granted at its confirmation.
     ConsentGrantedByConfirmation {
         purpose: Purpose,
@@ -1396,6 +1413,12 @@ pub enum AuditEvent {
         retention_days: Option<u32>,
         candidates: u64,
     },
+    /// The date an open job's posting stays valid changed (career builder spec §5.2): before and
+    /// after, `None` for no date.
+    JobValidThroughChanged {
+        previous: Option<Timestamp>,
+        valid_through: Option<Timestamp>,
+    },
     /// A career site revision was stored (career site spec §7.3). The subject is the unit; no
     /// prompt or site text reaches the trail.
     CareerSiteRevisionCreated {
@@ -1661,6 +1684,7 @@ impl AuditEvent {
             Self::ImportConfirmed { .. } => AuditAction::ImportConfirmed,
             Self::CandidateCreated => AuditAction::CandidateCreated,
             Self::JobCreated => AuditAction::JobCreated,
+            Self::JobValidThroughChanged { .. } => AuditAction::JobValidThroughChanged,
             Self::MessagingAccountCreated { .. } => AuditAction::MessagingAccountCreated,
             Self::MessagingAccountUpdated { .. } => AuditAction::MessagingAccountUpdated,
             Self::MessagingAccountDisabled => AuditAction::MessagingAccountDisabled,
@@ -1680,6 +1704,10 @@ impl AuditEvent {
             }
             Self::ApplicationSubmissionDropped { .. } => AuditAction::ApplicationSubmissionDropped,
             Self::ApplicationSubmissionsErased { .. } => AuditAction::ApplicationSubmissionsErased,
+            Self::TalentPoolSubmissionConfirmed { .. } => {
+                AuditAction::TalentPoolSubmissionConfirmed
+            }
+            Self::TalentPoolSubmissionDropped { .. } => AuditAction::TalentPoolSubmissionDropped,
             Self::ConsentGrantedByConfirmation { .. } => AuditAction::ConsentGranted,
             Self::ApplicationStageMoved { .. } => AuditAction::ApplicationStageMoved,
             Self::AutomationEmailSent { .. } => AuditAction::AutomationEmailSent,
@@ -1994,6 +2022,10 @@ impl AuditEvent {
                 json!({ "job_id": job_id, "reason": reason })
             }
             Self::ApplicationSubmissionsErased { count } => json!({ "count": count }),
+            Self::TalentPoolSubmissionConfirmed { confirmed_via } => {
+                json!({ "confirmed_via": confirmed_via })
+            }
+            Self::TalentPoolSubmissionDropped { reason } => json!({ "reason": reason }),
             Self::ConsentGrantedByConfirmation {
                 purpose,
                 consent_id,
@@ -2535,6 +2567,13 @@ impl AuditEvent {
                 }
                 details
             }
+            Self::JobValidThroughChanged {
+                previous,
+                valid_through,
+            } => json!({
+                "previous": previous.map(|at| at.to_string()),
+                "valid_through": valid_through.map(|at| at.to_string()),
+            }),
             Self::BusinessUnitRetentionChanged {
                 previous_days,
                 retention_days,

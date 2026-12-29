@@ -323,6 +323,13 @@ fn requirement(
             "/v1/business-units/{u}/jobs/{j}/openings",
             Some(json!([{ "target_start_date": "2027-03-01" }, {}])),
         ),
+        // The matrix job is a draft, which only `updateJob` changes.
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/valid-through") => (
+            UnitTransition(UnitPermission::JobsManage),
+            "PUT",
+            "/v1/business-units/{u}/jobs/{j}/valid-through",
+            Some(json!({ "valid_through": "2027-03-01T00:00:00Z" })),
+        ),
         // Job requisitions spec §7.7, on the same draft job.
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect") => (
             Unit(UnitPermission::JobsManage),
@@ -472,6 +479,12 @@ fn requirement(
         ),
         ("get", "/v1/me/offer-approvals") => (Nothing, "GET", "/v1/me/offer-approvals", None),
         // Career site spec §7.3 to §7.5: users with `career_site.manage` only.
+        ("get", "/v1/career-site/inspirations") => (
+            AnyUnit(UnitPermission::CareerSiteManage),
+            "GET",
+            "/v1/career-site/inspirations?vertical=other",
+            None,
+        ),
         ("get", "/v1/business-units/{business_unit_id}/career-site") => (
             Unit(UnitPermission::CareerSiteManage),
             "GET",
@@ -918,6 +931,24 @@ fn requirement(
             Nothing,
             "POST",
             "/v1/public/organizations/nobody/jobs/{j}/applications",
+            None,
+        ),
+        (
+            "get",
+            "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}/talent-pool-form",
+        ) => (
+            Nothing,
+            "GET",
+            "/v1/public/organizations/nobody/career-sites/nothing/talent-pool-form",
+            None,
+        ),
+        (
+            "post",
+            "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}/talent-pool-submissions",
+        ) => (
+            Nothing,
+            "POST",
+            "/v1/public/organizations/nobody/career-sites/nothing/talent-pool-submissions",
             None,
         ),
         ("post", "/v1/public/organizations/{organization_slug}/application-codes") => (

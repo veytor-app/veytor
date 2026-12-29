@@ -405,6 +405,21 @@ decides what an endpoint can reach. An unreadable value stops the process at sta
 Veytor also refuses an endpoint on the host and port of `PUBLIC_ORIGIN`. It cannot know every
 service your network exposes: list the ones the worker can reach in `WEBHOOK_DENIED_CIDRS`.
 
+## Google Indexing API
+
+Veytor can tell Google when a job page appears, changes, or goes away. It is off by default.
+The worker sends the requests, to `oauth2.googleapis.com` and `indexing.googleapis.com`.
+
+| Variable | Default | Meaning |
+| :--- | :--- | :--- |
+| `GOOGLE_INDEXING_ENABLED` | `false` | `true` sends the notifications. Another value stops the process at startup. |
+| `GOOGLE_INDEXING_SERVICE_ACCOUNT_JSON` | empty | The JSON key file of a Google service account that owns the site in Search Console. Required when enabled; a key that cannot be read stops the process at startup. It never appears in logs or errors. |
+
+It needs `PUBLIC_ORIGIN`: without it, no notification is queued. While the setting is off, the
+queued notifications are consumed and nothing is sent, so turning it on later does not send the
+earlier changes. A notification that Google cannot take for now, such as over the daily quota, is
+tried again for about a day; a refused one is logged and dropped.
+
 ## Reverse proxy paths
 
 The web app and the API share one origin (ADR 0003 section 3). In production, the reverse proxy
@@ -417,9 +432,33 @@ serves the app and forwards these paths to the API:
 | `/readyz` | Exactly. |
 | `/openapi.json` | Exactly. |
 | `/mcp` | Exactly. This is the MCP endpoint. |
+| `/careers` | The path and everything under it: the public careers pages. |
+| `/robots.txt` | Exactly. |
+| `/sitemap.xml` | Exactly. |
+| `/llms.txt` | Exactly. |
+| `/llms-full.txt` | Exactly. |
 
 Forward `Origin`, `Authorization`, `Cookie` and `Set-Cookie` unchanged: the API checks the `Origin`
 the browser sent, and the session cookie must not be rewritten.
+
+## Careers pages
+
+The server renders the first HTML of the public careers pages under `/careers/`, so that search
+engines and visitors without JavaScript can read them (ADR 0025). It puts them into the
+`index.html` of the built web app. Forward the [careers paths](#reverse-proxy-paths) to the server.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `WEB_APP_SHELL_PATH` | unset | The absolute path of the built `frontend/dist/client/index.html`. |
+
+- The account that runs the server must be able to read the file. When the file is set but cannot
+  be read, or is not the web app's `index.html`, the server does not start.
+- The file and the server must come from the same release. After a new build of the web app the
+  server loads the file again; when that fails, it keeps the copy it has and logs an error.
+- Unset: the server logs a warning, serves the careers pages without scripts, and answers `503`
+  for the pages that need the web app, such as the application form.
+- Canonical links and structured job data need `PUBLIC_ORIGIN`.
+- Other websites cannot show these pages in a frame.
 
 ## Screening hash key
 
