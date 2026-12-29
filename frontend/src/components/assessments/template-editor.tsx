@@ -29,8 +29,9 @@ type Draft = Pick<Template, "kind" | "title" | "language" | "instructions" | "ti
 function byField(items: Issue[]): Issues {
   const result: Issues = {};
   for (const item of items) {
-    result[item.pointer] ??= [];
-    result[item.pointer].push(item);
+    const group = result[item.pointer] ?? [];
+    group.push(item);
+    result[item.pointer] = group;
   }
   return result;
 }
