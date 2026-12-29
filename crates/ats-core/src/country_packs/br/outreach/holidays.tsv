@@ -1,0 +1,21 @@
+# The national holidays of Brazil, with Carnival Monday and Tuesday and Corpus Christi.
+# Columns: country, rule, observance shift (`-` for none). One tab between columns.
+# Rules: `fixed MM-DD`; `nth <n> <weekday> <month>` (n = -1: the last); `easter <+-days>` (Western);
+# `orthodox_easter <+-days>`; `first_monday_or_friday_first <month>` (the 1st when it is a Friday,
+# else the first Monday); `once YYYY-MM-DD`; a rule may end in `except <year>`.
+# Shifts: `us_observed` (Saturday to Friday, Sunday to Monday); `next_workday` (a weekend holiday
+# also closes the first following day that is neither a weekend day nor a holiday).
+# Sources: see holiday_vectors.tsv.
+BR	fixed 01-01	-
+BR	fixed 04-21	-
+BR	fixed 05-01	-
+BR	fixed 09-07	-
+BR	fixed 10-12	-
+BR	fixed 11-02	-
+BR	fixed 11-15	-
+BR	fixed 11-20	-
+BR	fixed 12-25	-
+BR	easter -48	-
+BR	easter -47	-
+BR	easter -2	-
+BR	easter +60	-
