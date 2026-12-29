@@ -10,7 +10,17 @@ use ats_core::testing::TestDatabase;
 use common::get;
 
 fn config_for(test_db: &TestDatabase, migrate_on_start: bool) -> ApiConfig {
-    let mut config = ApiConfig::from_lookup(|name| match name {
+    let mut config = config_with_key(&test_db.url(), migrate_on_start, None).expect("config");
+    config.database = test_db.settings();
+    config
+}
+
+fn config_with_key(
+    url: &str,
+    migrate_on_start: bool,
+    assessment_key: Option<&str>,
+) -> Result<ApiConfig, ats_core::config::ConfigError> {
+    ApiConfig::from_lookup(|name| match name {
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
@@ -18,13 +28,11 @@ fn config_for(test_db: &TestDatabase, migrate_on_start: bool) -> ApiConfig {
         "TALENT_SEARCH_CURSOR_KEY" => {
             Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
         }
-        "DATABASE_URL" => Some(test_db.url()),
+        "DATABASE_URL" => Some(url.to_owned()),
+        "ASSESSMENT_LINK_KEY" => assessment_key.map(str::to_owned),
         "VEYTOR_MIGRATE_ON_START" => Some(migrate_on_start.to_string()),
         _ => None,
     })
-    .expect("config");
-    config.database = test_db.settings();
-    config
 }
 
 fn api_binary(envs: &[(&str, &str)], args: &[&str]) -> Output {
@@ -54,6 +62,33 @@ fn api_binary(envs: &[(&str, &str)], args: &[&str]) -> Output {
         command.env(key, value);
     }
     command.output().expect("run ats-api")
+}
+
+#[test]
+fn assessment_key_is_optional_but_an_invalid_value_refuses_startup() {
+    use ats_core::assessments::credential::KEY_VARIABLE;
+    use ats_core::config::ConfigError;
+    use ats_core::testing;
+
+    let config = |key: Option<&str>| config_with_key("postgres://localhost/unused", true, key);
+    assert!(config(None).unwrap().assessment_link_key.is_none());
+    assert!(
+        config(Some(testing::TEST_OFFER_LINK_KEY))
+            .unwrap()
+            .assessment_link_key
+            .is_some()
+    );
+    for invalid in [
+        "",
+        " ",
+        "short",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx=",
+    ] {
+        assert!(matches!(
+            config(Some(invalid)),
+            Err(ConfigError::Invalid { name: KEY_VARIABLE })
+        ));
+    }
 }
 
 async fn tamper_first_checksum(test_db: &TestDatabase) -> i64 {
