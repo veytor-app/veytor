@@ -184,10 +184,6 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        AlreadySent: components["schemas"]["ProblemDetails"] & {
-            /** Format: uuid */
-            submission_id: string;
-        };
         /** @description The wire format also serves as the stored answer. Avoid logging free text. */
         Answer: {
             /** Format: uuid */
@@ -493,6 +489,13 @@ export interface components {
             /** Format: int64 */
             time_limit_minutes?: number | null;
         };
+        SendConflict: components["schemas"]["ProblemDetails"] & {
+            /**
+             * Format: uuid
+             * @description Present only for `assessment-already-sent`.
+             */
+            submission_id?: string;
+        };
         SharedAssessment: {
             url: string;
         };
@@ -508,6 +511,10 @@ export interface components {
             notice_sha256: string;
             /** Format: int32 */
             notice_version: number;
+        };
+        StartConflict: components["schemas"]["ProblemDetails"] & {
+            /** @description The current notice for `notice-changed`. */
+            notice?: components["schemas"]["RunnerNotice"];
         };
         /** @enum {string} */
         Status: "invited" | "started" | "submitted" | "timed_out" | "cancelled" | "expired";
@@ -558,7 +565,7 @@ export interface operations {
                     "application/json": components["schemas"]["RunnerState"];
                 };
             };
-            /** @description Authentication required. */
+            /** @description invalid-token. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -567,7 +574,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Rate limited. */
+            /** @description rate-limited. */
             429: {
                 headers: {
                     /** @description Whole seconds before retry. */
@@ -578,7 +585,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Service unavailable. */
+            /** @description service-unavailable. */
             503: {
                 headers: {
                     /** @description Whole seconds before retry. */
@@ -618,7 +625,7 @@ export interface operations {
                     "application/json": components["schemas"]["SavedAnswer"];
                 };
             };
-            /** @description Authentication required. */
+            /** @description invalid-token. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -627,7 +634,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Submission state conflict. */
+            /** @description assessment-not-started, assessment-time-over or assessment-finalized. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -645,7 +652,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Rate limited. */
+            /** @description rate-limited. */
             429: {
                 headers: {
                     /** @description Whole seconds before retry. */
@@ -656,7 +663,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Service unavailable. */
+            /** @description service-unavailable. */
             503: {
                 headers: {
                     /** @description Whole seconds before retry. */
@@ -694,7 +701,7 @@ export interface operations {
                     "application/json": components["schemas"]["RunnerState"];
                 };
             };
-            /** @description Authentication required. */
+            /** @description invalid-token. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -703,13 +710,13 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Submission state conflict. */
+            /** @description notice-changed or assessment-finalized. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/problem+json": components["schemas"]["StartConflict"];
                 };
             };
             /** @description Invalid assessment input. */
@@ -721,7 +728,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Rate limited. */
+            /** @description rate-limited. */
             429: {
                 headers: {
                     /** @description Whole seconds before retry. */
@@ -732,7 +739,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Service unavailable. */
+            /** @description service-unavailable. */
             503: {
                 headers: {
                     /** @description Whole seconds before retry. */
@@ -770,7 +777,7 @@ export interface operations {
                     "application/json": components["schemas"]["RunnerState"];
                 };
             };
-            /** @description Authentication required. */
+            /** @description invalid-token. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -779,7 +786,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Submission state conflict. */
+            /** @description assessment-not-started, assessment-time-over or assessment-finalized. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -797,7 +804,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Rate limited. */
+            /** @description rate-limited. */
             429: {
                 headers: {
                     /** @description Whole seconds before retry. */
@@ -808,7 +815,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Service unavailable. */
+            /** @description service-unavailable. */
             503: {
                 headers: {
                     /** @description Whole seconds before retry. */
@@ -842,7 +849,7 @@ export interface operations {
                     "application/json": components["schemas"]["SubmitStatus"];
                 };
             };
-            /** @description Authentication required. */
+            /** @description invalid-token. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -851,7 +858,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Rate limited. */
+            /** @description rate-limited. */
             429: {
                 headers: {
                     /** @description Whole seconds before retry. */
@@ -862,7 +869,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Service unavailable. */
+            /** @description service-unavailable. */
             503: {
                 headers: {
                     /** @description Whole seconds before retry. */
@@ -995,13 +1002,13 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Submission state conflict. */
+            /** @description assessment-already-sent, application-held or template-archived. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["AlreadySent"];
+                    "application/problem+json": components["schemas"]["SendConflict"];
                 };
             };
             /** @description Candidate anonymized. */
@@ -1022,7 +1029,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Service unavailable. */
+            /** @description service-unavailable. */
             503: {
                 headers: {
                     /** @description Whole seconds before retry. */
@@ -1151,7 +1158,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Submission state conflict. */
+            /** @description assessment-finalized. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1178,7 +1185,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Service unavailable. */
+            /** @description service-unavailable. */
             503: {
                 headers: {
                     /** @description Whole seconds before retry. */
@@ -1252,7 +1259,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Submission state conflict. */
+            /** @description assessment-finalized. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1279,7 +1286,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Service unavailable. */
+            /** @description service-unavailable. */
             503: {
                 headers: {
                     /** @description Whole seconds before retry. */
@@ -1349,7 +1356,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Submission state conflict. */
+            /** @description assessment-finalized. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1376,7 +1383,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Service unavailable. */
+            /** @description service-unavailable. */
             503: {
                 headers: {
                     /** @description Whole seconds before retry. */
@@ -1450,7 +1457,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Submission state conflict. */
+            /** @description assessment-not-final or assessment-finalized. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1477,7 +1484,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Service unavailable. */
+            /** @description service-unavailable. */
             503: {
                 headers: {
                     /** @description Whole seconds before retry. */

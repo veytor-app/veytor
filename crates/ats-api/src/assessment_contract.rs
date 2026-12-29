@@ -1,6 +1,6 @@
 //! Assessment consumer preview. This document is separate from the live API.
 
-use ats_core::assessments::runner::{RunnerState, SubmitStatus};
+use ats_core::assessments::runner::{RunnerNotice, RunnerState, SubmitStatus};
 use ats_core::assessments::scoring::{Answer, Answers};
 use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
@@ -21,11 +21,23 @@ pub struct SendAssessment {
 }
 
 #[derive(Serialize, ToSchema)]
-pub struct AlreadySent<'a> {
+pub struct SendConflict<'a> {
     #[serde(flatten)]
     pub problem: ProblemDetails<'a>,
-    #[schema(value_type = String, format = "uuid")]
-    pub submission_id: Uuid,
+    /// Present only for `assessment-already-sent`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+    pub submission_id: Option<Uuid>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct StartConflict<'a> {
+    #[serde(flatten)]
+    pub problem: ProblemDetails<'a>,
+    /// The current notice for `notice-changed`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub notice: Option<RunnerNotice>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -212,9 +224,9 @@ pub enum StaffItem {
 
     responses(
         (status = 200, description = "Assessment read successful.", body = RunnerState),
-        (status = 401, description = "Authentication required.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 429, description = "Rate limited.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
-        (status = 503, description = "Service unavailable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
+        (status = 401, description = "invalid-token.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 429, description = "rate-limited.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
+        (status = 503, description = "service-unavailable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
     ),
     security(()),
 )]
@@ -227,9 +239,9 @@ fn get_current_assessment() {}
 
     responses(
         (status = 200, description = "Assessment read successful.", body = SubmitStatus),
-        (status = 401, description = "Authentication required.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 429, description = "Rate limited.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
-        (status = 503, description = "Service unavailable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
+        (status = 401, description = "invalid-token.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 429, description = "rate-limited.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
+        (status = 503, description = "service-unavailable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
     ),
     security(()),
 )]
@@ -242,10 +254,10 @@ fn get_assessment_submit_status() {}
     request_body = StartAssessment,
     responses(
         (status = 200, description = "Assessment operation successful.", body = RunnerState),
-        (status = 401, description = "Authentication required.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 429, description = "Rate limited.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
-        (status = 503, description = "Service unavailable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
-        (status = 409, description = "Submission state conflict.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "invalid-token.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 429, description = "rate-limited.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
+        (status = 503, description = "service-unavailable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
+        (status = 409, description = "notice-changed or assessment-finalized.", body = StartConflict, content_type = "application/problem+json"),
         (status = 422, description = "Invalid assessment input.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
     security(()),
@@ -259,10 +271,10 @@ fn start_assessment() {}
     request_body = Answer,
     responses(
         (status = 200, description = "Assessment operation successful.", body = SavedAnswer),
-        (status = 401, description = "Authentication required.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 429, description = "Rate limited.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
-        (status = 503, description = "Service unavailable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
-        (status = 409, description = "Submission state conflict.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "invalid-token.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 429, description = "rate-limited.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
+        (status = 503, description = "service-unavailable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
+        (status = 409, description = "assessment-not-started, assessment-time-over or assessment-finalized.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Invalid assessment input.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
     security(()),
@@ -276,10 +288,10 @@ fn save_assessment_answer() {}
     request_body = SubmitAssessment,
     responses(
         (status = 200, description = "Assessment operation successful.", body = RunnerState),
-        (status = 401, description = "Authentication required.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 429, description = "Rate limited.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
-        (status = 503, description = "Service unavailable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
-        (status = 409, description = "Submission state conflict.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "invalid-token.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 429, description = "rate-limited.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
+        (status = 503, description = "service-unavailable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
+        (status = 409, description = "assessment-not-started, assessment-time-over or assessment-finalized.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Invalid assessment input.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
     security(()),
@@ -313,10 +325,10 @@ fn list_application_assessments() {}
         (status = 401, description = "Authentication required.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Resource not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Submission state conflict.", body = AlreadySent, content_type = "application/problem+json"),
+        (status = 409, description = "assessment-already-sent, application-held or template-archived.", body = SendConflict, content_type = "application/problem+json"),
         (status = 422, description = "Invalid assessment input.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 410, description = "Candidate anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Service unavailable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
+        (status = 503, description = "service-unavailable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
     ),
 
 )]
@@ -349,10 +361,10 @@ fn get_assessment_submission() {}
         (status = 401, description = "Authentication required.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Resource not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Submission state conflict.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "assessment-finalized.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Invalid assessment input.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 410, description = "Candidate anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Service unavailable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
+        (status = 503, description = "service-unavailable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
     ),
 
 )]
@@ -369,10 +381,10 @@ fn resend_assessment() {}
         (status = 401, description = "Authentication required.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Resource not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Submission state conflict.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "assessment-finalized.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Invalid assessment input.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 410, description = "Candidate anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Service unavailable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
+        (status = 503, description = "service-unavailable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
     ),
 
 )]
@@ -389,10 +401,10 @@ fn share_assessment() {}
         (status = 401, description = "Authentication required.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Resource not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Submission state conflict.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "assessment-finalized.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Invalid assessment input.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 410, description = "Candidate anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Service unavailable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
+        (status = 503, description = "service-unavailable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
     ),
 
 )]
@@ -409,10 +421,10 @@ fn cancel_assessment() {}
         (status = 401, description = "Authentication required.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Resource not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Submission state conflict.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "assessment-not-final or assessment-finalized.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Invalid assessment input.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 410, description = "Candidate anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Service unavailable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
+        (status = 503, description = "service-unavailable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
     ),
 
 )]

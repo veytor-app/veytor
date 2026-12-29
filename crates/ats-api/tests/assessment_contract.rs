@@ -136,6 +136,39 @@ fn every_assessment_operation_is_dormant_and_has_a_typed_contract() {
 }
 
 #[test]
+fn conflicts_only_carry_the_extension_for_the_matching_problem() {
+    let preview = serde_json::to_value(assessment_contract::document()).unwrap();
+    let paths = &preview["paths"];
+    let schemas = &preview["components"]["schemas"];
+    for (path, schema, field) in [
+        (
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/assessments",
+            "SendConflict",
+            "submission_id",
+        ),
+        ("/v1/assessments/current/start", "StartConflict", "notice"),
+    ] {
+        let conflict = &paths[path]["post"]["responses"]["409"]["content"]["application/problem+json"]
+            ["schema"];
+        assert_eq!(conflict["$ref"], format!("#/components/schemas/{schema}"));
+        let parts = &schemas[schema]["allOf"];
+        assert_eq!(parts[0]["$ref"], "#/components/schemas/ProblemDetails");
+        assert!(parts[1]["properties"].get(field).is_some());
+        assert!(parts[1].get("required").is_none());
+        assert!(
+            paths[path]["post"]["responses"]["409"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("assessment-")
+        );
+    }
+    assert_eq!(
+        schemas["StartConflict"]["allOf"][1]["properties"]["notice"]["$ref"],
+        "#/components/schemas/RunnerNotice"
+    );
+}
+
+#[test]
 fn the_preview_fixture_matches_the_typed_contract() {
     let fixture = concat!(
         env!("CARGO_MANIFEST_DIR"),

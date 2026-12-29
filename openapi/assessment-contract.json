@@ -1,25 +1,6 @@
 {
   "components": {
     "schemas": {
-      "AlreadySent": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/ProblemDetails"
-          },
-          {
-            "properties": {
-              "submission_id": {
-                "format": "uuid",
-                "type": "string"
-              }
-            },
-            "required": [
-              "submission_id"
-            ],
-            "type": "object"
-          }
-        ]
-      },
       "Answer": {
         "description": "The wire format also serves as the stored answer. Avoid logging free text.",
         "oneOf": [
@@ -1018,6 +999,23 @@
         ],
         "type": "object"
       },
+      "SendConflict": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProblemDetails"
+          },
+          {
+            "properties": {
+              "submission_id": {
+                "description": "Present only for `assessment-already-sent`.",
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        ]
+      },
       "SharedAssessment": {
         "properties": {
           "url": {
@@ -1111,6 +1109,22 @@
           "notice_sha256"
         ],
         "type": "object"
+      },
+      "StartConflict": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProblemDetails"
+          },
+          {
+            "properties": {
+              "notice": {
+                "$ref": "#/components/schemas/RunnerNotice",
+                "description": "The current notice for `notice-changed`."
+              }
+            },
+            "type": "object"
+          }
+        ]
       },
       "Status": {
         "enum": [
@@ -1238,7 +1252,7 @@
                 }
               }
             },
-            "description": "Authentication required."
+            "description": "invalid-token."
           },
           "429": {
             "content": {
@@ -1248,7 +1262,7 @@
                 }
               }
             },
-            "description": "Rate limited.",
+            "description": "rate-limited.",
             "headers": {
               "Retry-After": {
                 "description": "Whole seconds before retry.",
@@ -1266,7 +1280,7 @@
                 }
               }
             },
-            "description": "Service unavailable.",
+            "description": "service-unavailable.",
             "headers": {
               "Retry-After": {
                 "description": "Whole seconds before retry.",
@@ -1337,7 +1351,7 @@
                 }
               }
             },
-            "description": "Authentication required."
+            "description": "invalid-token."
           },
           "409": {
             "content": {
@@ -1347,7 +1361,7 @@
                 }
               }
             },
-            "description": "Submission state conflict."
+            "description": "assessment-not-started, assessment-time-over or assessment-finalized."
           },
           "422": {
             "content": {
@@ -1367,7 +1381,7 @@
                 }
               }
             },
-            "description": "Rate limited.",
+            "description": "rate-limited.",
             "headers": {
               "Retry-After": {
                 "description": "Whole seconds before retry.",
@@ -1385,7 +1399,7 @@
                 }
               }
             },
-            "description": "Service unavailable.",
+            "description": "service-unavailable.",
             "headers": {
               "Retry-After": {
                 "description": "Whole seconds before retry.",
@@ -1448,17 +1462,17 @@
                 }
               }
             },
-            "description": "Authentication required."
+            "description": "invalid-token."
           },
           "409": {
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/StartConflict"
                 }
               }
             },
-            "description": "Submission state conflict."
+            "description": "notice-changed or assessment-finalized."
           },
           "422": {
             "content": {
@@ -1478,7 +1492,7 @@
                 }
               }
             },
-            "description": "Rate limited.",
+            "description": "rate-limited.",
             "headers": {
               "Retry-After": {
                 "description": "Whole seconds before retry.",
@@ -1496,7 +1510,7 @@
                 }
               }
             },
-            "description": "Service unavailable.",
+            "description": "service-unavailable.",
             "headers": {
               "Retry-After": {
                 "description": "Whole seconds before retry.",
@@ -1559,7 +1573,7 @@
                 }
               }
             },
-            "description": "Authentication required."
+            "description": "invalid-token."
           },
           "409": {
             "content": {
@@ -1569,7 +1583,7 @@
                 }
               }
             },
-            "description": "Submission state conflict."
+            "description": "assessment-not-started, assessment-time-over or assessment-finalized."
           },
           "422": {
             "content": {
@@ -1589,7 +1603,7 @@
                 }
               }
             },
-            "description": "Rate limited.",
+            "description": "rate-limited.",
             "headers": {
               "Retry-After": {
                 "description": "Whole seconds before retry.",
@@ -1607,7 +1621,7 @@
                 }
               }
             },
-            "description": "Service unavailable.",
+            "description": "service-unavailable.",
             "headers": {
               "Retry-After": {
                 "description": "Whole seconds before retry.",
@@ -1660,7 +1674,7 @@
                 }
               }
             },
-            "description": "Authentication required."
+            "description": "invalid-token."
           },
           "429": {
             "content": {
@@ -1670,7 +1684,7 @@
                 }
               }
             },
-            "description": "Rate limited.",
+            "description": "rate-limited.",
             "headers": {
               "Retry-After": {
                 "description": "Whole seconds before retry.",
@@ -1688,7 +1702,7 @@
                 }
               }
             },
-            "description": "Service unavailable.",
+            "description": "service-unavailable.",
             "headers": {
               "Retry-After": {
                 "description": "Whole seconds before retry.",
@@ -1875,11 +1889,11 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AlreadySent"
+                  "$ref": "#/components/schemas/SendConflict"
                 }
               }
             },
-            "description": "Submission state conflict."
+            "description": "assessment-already-sent, application-held or template-archived."
           },
           "410": {
             "content": {
@@ -1909,7 +1923,7 @@
                 }
               }
             },
-            "description": "Service unavailable.",
+            "description": "service-unavailable.",
             "headers": {
               "Retry-After": {
                 "description": "Whole seconds before retry.",
@@ -2089,7 +2103,7 @@
                 }
               }
             },
-            "description": "Submission state conflict."
+            "description": "assessment-finalized."
           },
           "410": {
             "content": {
@@ -2119,7 +2133,7 @@
                 }
               }
             },
-            "description": "Service unavailable.",
+            "description": "service-unavailable.",
             "headers": {
               "Retry-After": {
                 "description": "Whole seconds before retry.",
@@ -2228,7 +2242,7 @@
                 }
               }
             },
-            "description": "Submission state conflict."
+            "description": "assessment-finalized."
           },
           "410": {
             "content": {
@@ -2258,7 +2272,7 @@
                 }
               }
             },
-            "description": "Service unavailable.",
+            "description": "service-unavailable.",
             "headers": {
               "Retry-After": {
                 "description": "Whole seconds before retry.",
@@ -2357,7 +2371,7 @@
                 }
               }
             },
-            "description": "Submission state conflict."
+            "description": "assessment-finalized."
           },
           "410": {
             "content": {
@@ -2387,7 +2401,7 @@
                 }
               }
             },
-            "description": "Service unavailable.",
+            "description": "service-unavailable.",
             "headers": {
               "Retry-After": {
                 "description": "Whole seconds before retry.",
@@ -2496,7 +2510,7 @@
                 }
               }
             },
-            "description": "Submission state conflict."
+            "description": "assessment-not-final or assessment-finalized."
           },
           "410": {
             "content": {
@@ -2526,7 +2540,7 @@
                 }
               }
             },
-            "description": "Service unavailable.",
+            "description": "service-unavailable.",
             "headers": {
               "Retry-After": {
                 "description": "Whole seconds before retry.",

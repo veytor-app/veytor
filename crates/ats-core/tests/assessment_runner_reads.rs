@@ -91,6 +91,19 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
             tx.commit().await.unwrap();
         }
     };
+    // A worker need not mark the invitation expired for the database clock to reject it.
+    update(
+        "UPDATE assessment_submissions SET expires_at=clock_timestamp()
+        WHERE organization_id=$1 AND id=$2",
+    )
+    .await;
+    assert!(matches!(current(&token).await, Err(RunnerError::Invalid)));
+    assert!(matches!(status(&token).await, Err(RunnerError::Invalid)));
+    update(
+        "UPDATE assessment_submissions SET expires_at=clock_timestamp()+interval '7 days'
+        WHERE organization_id=$1 AND id=$2",
+    )
+    .await;
     update("UPDATE assessment_submissions SET status='started', started_at=now(), deadline_at=expires_at,
         notice_version=1, notice_sha256=repeat('a',64) WHERE organization_id=$1 AND id=$2").await;
     let started = serde_json::to_value(current(&token).await.unwrap()).unwrap();
