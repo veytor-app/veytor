@@ -87,11 +87,11 @@ function Library({ unit, manage }: { unit: string; manage: boolean }) {
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all" data-testid="templates-all">
+            <SelectItem value="all" data-testid="templates-kind-all">
               {t("assessments.all")}
             </SelectItem>
             {kinds.map((item) => (
-              <SelectItem key={item} value={item} data-testid={`templates-${item}`}>
+              <SelectItem key={item} value={item} data-testid={`templates-kind-${item}`}>
                 {t(`assessments.kinds.${item}`)}
               </SelectItem>
             ))}
