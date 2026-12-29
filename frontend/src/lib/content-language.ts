@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { useTranslation } from "react-i18next";
 
+import { i18n as appI18n, hasChosenLocale } from "@/lib/i18n";
 import { resolveLocale } from "@/lib/preferences";
 
 /**
@@ -28,4 +29,14 @@ export function useContentLanguage(contentLanguage: string | undefined) {
   }, [contentI18n, appLanguage]);
 
   return contentI18n;
+}
+
+function onLocaleChoice(changed: () => void) {
+  appI18n.on("languageChanged", changed);
+  return () => appI18n.off("languageChanged", changed);
+}
+
+/** `hasChosenLocale`, read again on every choice, also one of the language already shown. */
+export function useHasChosenLocale(): boolean {
+  return useSyncExternalStore(onLocaleChoice, hasChosenLocale, hasChosenLocale);
 }

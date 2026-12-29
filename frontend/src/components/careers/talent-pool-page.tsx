@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { isApiError } from "@/lib/api-client";
+import { useHasChosenLocale } from "@/lib/content-language";
 import {
   type ApplicationReceipt,
   type FormLocale,
@@ -13,18 +14,30 @@ import {
   type TalentPoolForm as TalentPoolFormData,
   talentPoolFormQueryOptions,
 } from "@/lib/fast-apply";
+import { publicCareerSite } from "@/lib/jobs/careers";
 import { talentPoolInput } from "@/lib/talent-pool-form";
 
 import { ApplyReceipt } from "./apply-receipt";
+import { CareersFormPage, FormNotFound } from "./careers-form-page";
 import { TalentPoolForm } from "./talent-pool-form";
 
-export function TalentPoolPage({
-  organizationSlug,
-  careerSiteSlug,
-}: {
+type TalentPoolPageProps = {
   organizationSlug: string;
   careerSiteSlug: string;
-}) {
+};
+
+/** The talent pool form, in the career site's language. */
+export function TalentPoolPage(props: TalentPoolPageProps) {
+  const chosen = useHasChosenLocale();
+  const site = useQuery({ ...publicCareerSite(props.organizationSlug, props.careerSiteSlug), enabled: !chosen });
+  return (
+    <CareersFormPage content={site} testId="pool" copy="jobs.poolForm">
+      <TalentPool {...props} />
+    </CareersFormPage>
+  );
+}
+
+function TalentPool({ organizationSlug, careerSiteSlug }: TalentPoolPageProps) {
   const { t, i18n } = useTranslation();
   const locale: FormLocale = i18n.resolvedLanguage === "pt-BR" ? "pt-BR" : "en-US";
   // Changing the language keeps what is typed while the other locale's notices load.
@@ -80,12 +93,7 @@ export function TalentPoolPage({
   }
   if (query.isPending) return <QueryLoading testId="pool-loading" label={t("jobs.poolForm.loading")} />;
   if (gone) {
-    return (
-      <div className="bg-card grid gap-2 shadow-card rounded-xl border p-5" data-testid="pool-not-found">
-        <h1 className="font-display text-2xl font-semibold">{t("jobs.careers.notFoundTitle")}</h1>
-        <p className="text-muted-foreground">{t("jobs.careers.notFoundDescription")}</p>
-      </div>
-    );
+    return <FormNotFound testId="pool" />;
   }
   return (
     <QueryError
