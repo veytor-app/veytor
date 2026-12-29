@@ -289,6 +289,7 @@ async fn every_statement_reads_by_index() {
         Period,
         AsOf,
         Organization,
+        Sla,
     }
     let statements = [
         (dashboards::FUNNEL, Binds::Cohort, true),
@@ -306,6 +307,7 @@ async fn every_statement_reads_by_index() {
         (interviews::LINK_TO_BOOKING, Binds::Period, false),
         (interviews::LINKS_EXPIRED, Binds::Period, false),
         (crate::scorecards::FEEDBACK_LATENCY, Binds::Period, false),
+        (crate::scorecards::FEEDBACK_BY_JOB, Binds::Sla, false),
         (offers::FUNNEL, Binds::Period, false),
         (offers::OUTCOMES, Binds::Period, false),
         (offers::DECLINE_REASONS, Binds::Period, false),
@@ -349,6 +351,7 @@ async fn every_statement_reads_by_index() {
             Binds::Units => query.bind(units.clone()),
             Binds::AsOf => query.bind(units.clone()).bind(as_of),
             Binds::Organization => query.bind(as_of),
+            Binds::Sla => period(query, &units, micros("2026-01-15T00:00:00Z"), as_of).bind(48_i32),
         };
         let row = query
             .fetch_one(read.connection_for_tests())

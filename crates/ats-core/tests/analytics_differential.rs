@@ -1018,3 +1018,60 @@ async fn an_offer_expires_at_expires_at_and_a_resend_revives_it() {
     pool.close().await;
     drop(database);
 }
+
+/// Two offers of one application with one `created_at`: the offer ID is the tie-break of the
+/// order and of the cursor, so a page break between them loses neither.
+#[tokio::test]
+async fn the_offer_funnel_pages_two_offers_of_one_application() {
+    let (database, pool) = database().await;
+    let mut input = one_offer("sent_to_candidate");
+    let opening = Uuid::new_v4();
+    input.openings.push(Opening {
+        id: opening,
+        ..input.openings[0].clone()
+    });
+    input.offers.push(Offer {
+        id: Uuid::new_v4(),
+        opening,
+        status: "declined",
+        answered_at: Some(input.offers[0].created_at),
+        ..input.offers[0].clone()
+    });
+    let scope = seed(&pool, &input).await.unwrap();
+    let mut snapshot = snapshot_at(&pool, &scope, as_of()).await.unwrap();
+    let mut ask = DrilldownRequest {
+        filters: DashboardRequest {
+            dashboard: Dashboard::Offers,
+            units: units(&input),
+            period: Period::resolve(
+                Some(FROM.parse().unwrap()),
+                Some(TO.parse().unwrap()),
+                as_of(),
+            )
+            .unwrap(),
+            job: None,
+            feedback_sla_hours: ats_core::analytics::DEFAULT_FEEDBACK_SLA_HOURS,
+        },
+        widget: "offer_funnel".to_owned(),
+        bar: "created".to_owned(),
+        measure: None,
+        cursor: None,
+        limit: 1,
+    };
+    let mut listed = Vec::new();
+    loop {
+        let page = drilldown(&mut snapshot, &ask).await.unwrap();
+        assert_eq!(page.total, 2);
+        listed.extend(page.items.iter().map(|item| item.offer_id.unwrap()));
+        match page.next_cursor {
+            Some(next) => ask.cursor = decode_cursor(&next),
+            None => break,
+        }
+    }
+    let mut offers: Vec<Uuid> = input.offers.iter().map(|offer| offer.id).collect();
+    offers.sort_unstable();
+    assert_eq!(listed, offers);
+    snapshot.finish().await.unwrap();
+    pool.close().await;
+    drop(database);
+}
