@@ -554,6 +554,7 @@ async fn a_real_provider_server_never_returns_the_fixture() {
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
+        "SPAM_NETWORK_KEY" => Some(testing::TEST_SPAM_NETWORK_KEY.to_owned()),
         "SCHEDULING_LINK_KEY" => Some(ats_core::testing::TEST_SCHEDULING_LINK_KEY.to_owned()),
         "TALENT_SEARCH_CURSOR_KEY" => {
             Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
@@ -596,6 +597,9 @@ async fn org_from_env(env: &'static [(&'static str, &'static str)]) -> Org {
         }
         if name == "IDENTITY_DIGEST_KEY" {
             return Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned());
+        }
+        if name == "SPAM_NETWORK_KEY" {
+            return Some(ats_core::testing::TEST_SPAM_NETWORK_KEY.to_owned());
         }
         if name == "SCHEDULING_LINK_KEY" {
             return Some(ats_core::testing::TEST_SCHEDULING_LINK_KEY.to_owned());
