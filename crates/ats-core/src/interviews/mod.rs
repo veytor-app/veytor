@@ -68,4 +68,5 @@ pub struct Segment {
     pub text: String,
 }
 
+pub mod search;
 pub mod webvtt;
