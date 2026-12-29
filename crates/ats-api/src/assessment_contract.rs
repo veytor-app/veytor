@@ -51,9 +51,25 @@ pub struct AssessmentScore {
     pub percent_hundredths: i32,
 }
 
+/// Staff view of automatic progression, including results withheld after a void.
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgressionOutcome {
+    Advanced,
+    Incomplete,
+    NotPassed,
+    Knockout,
+    StageLeft,
+    TargetUnavailable,
+    JobNotOpen,
+    Held,
+    Erased,
+    Voided,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct AssessmentProgression {
-    pub outcome: String,
+    pub outcome: ProgressionOutcome,
     #[schema(required = true, value_type = Option<String>, format = "uuid")]
     pub transition_id: Option<Uuid>,
 }

@@ -205,7 +205,7 @@
       "AssessmentProgression": {
         "properties": {
           "outcome": {
-            "type": "string"
+            "$ref": "#/components/schemas/ProgressionOutcome"
           },
           "transition_id": {
             "format": "uuid",
@@ -705,6 +705,22 @@
           "detail"
         ],
         "type": "object"
+      },
+      "ProgressionOutcome": {
+        "description": "Staff view of automatic progression, including results withheld after a void.",
+        "enum": [
+          "advanced",
+          "incomplete",
+          "not_passed",
+          "knockout",
+          "stage_left",
+          "target_unavailable",
+          "job_not_open",
+          "held",
+          "erased",
+          "voided"
+        ],
+        "type": "string"
       },
       "ResendAssessment": {
         "additionalProperties": false,
