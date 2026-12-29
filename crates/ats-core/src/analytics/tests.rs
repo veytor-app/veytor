@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::{
     AnalyticsError, AnalyticsSnapshot, Dashboard, DashboardRequest, Period, dashboard, dashboards,
-    drilldown,
+    drilldown, interviews, offers,
 };
 use crate::db::{self, DbError};
 use crate::ids::OrganizationId;
@@ -66,6 +66,7 @@ async fn the_snapshot_refuses_writes_and_bounds_every_statement() {
         units: vec![unit],
         period: Period::resolve(None, None, read.as_of()).unwrap(),
         job: None,
+        feedback_sla_hours: super::DEFAULT_FEEDBACK_SLA_HOURS,
     };
     let error = dashboard(&mut read, &request).await.unwrap_err();
     assert!(
@@ -85,6 +86,10 @@ fn no_statement_reads_the_database_clock() {
         include_str!("dashboards.rs"),
         include_str!("drilldown.rs"),
         include_str!("sql.rs"),
+        include_str!("interviews.rs"),
+        include_str!("offers.rs"),
+        crate::scorecards::FEEDBACK_BY_JOB,
+        crate::scorecards::FEEDBACK_LATENCY,
     ];
     for source in sources {
         let source = source.to_lowercase();
@@ -151,6 +156,47 @@ async fn seed_volume(pool: &sqlx::PgPool, small: Uuid, large: Uuid) {
              timestamptz '2026-02-01Z' + m.step * interval '1 day' \
              FROM generate_series(1, $2) j, generate_series(1, $3) i, \
              (VALUES (0, 'applied'), (1, 'interview'), (2, 'hired')) AS m (step, key)",
+            "INSERT INTO job_openings (id, organization_id, business_unit_id, job_id, status, \
+             created_at) SELECT md5($4 || 'o' || j || '.' || i)::uuid, $1, \
+             md5($4 || 'unit')::uuid, md5($4 || j)::uuid, 'open', '2026-01-01Z' \
+             FROM generate_series(1, $2) j, generate_series(1, $3) i",
+            "INSERT INTO job_offers (id, organization_id, business_unit_id, job_id, \
+             application_id, candidate_id, job_opening_id, status, contract_type, created_by, \
+             created_at, updated_at, erased_at, approved_at, sent_at, expires_at, link_version, \
+             answered_at, answer_proof) \
+             SELECT gen_random_uuid(), $1, md5($4 || 'unit')::uuid, md5($4 || j)::uuid, \
+             md5($4 || 'a' || j || '.' || i)::uuid, md5($4 || 'c' || j || '.' || i)::uuid, \
+             md5($4 || 'o' || j || '.' || i)::uuid, 'declined', 'permanent', '{}', \
+             '2026-02-02Z', '2026-02-02Z', '2026-02-02Z', '2026-02-03Z', '2026-02-04Z', \
+             '2026-02-11Z', 1, \
+             CASE WHEN i % 50 = 0 THEN timestamptz '2026-02-05Z' ELSE '2025-02-05Z' END, \
+             'email_link' \
+             FROM generate_series(1, $2) j, generate_series(1, $3) i",
+            "INSERT INTO users (id, organization_id, email, display_name, org_role, status, \
+             created_at) VALUES (md5($4 || 'user')::uuid, $1, 'plan@example.test', 'Plan', \
+             'member', 'active', '2026-01-01Z')",
+            "INSERT INTO scheduling_links (id, organization_id, business_unit_id, job_id, \
+             application_id, candidate_id, stage_id, interviewer_user_id, duration_minutes, \
+             status, expires_at, invitation_channel, invitation_delivery, created_by, \
+             created_at, updated_at) \
+             SELECT md5($4 || 'l' || j || '.' || i)::uuid, $1, md5($4 || 'unit')::uuid, \
+             md5($4 || j)::uuid, md5($4 || 'a' || j || '.' || i)::uuid, \
+             md5($4 || 'c' || j || '.' || i)::uuid, md5($4 || j || 'applied')::uuid, \
+             md5($4 || 'user')::uuid, 30, 'completed', '2026-02-10Z', 'none', 'no_channel', \
+             '{}', '2026-02-02Z', '2026-02-02Z' \
+             FROM generate_series(1, $2) j, generate_series(1, $3) i",
+            "INSERT INTO scheduled_events (id, organization_id, business_unit_id, job_id, \
+             application_id, link_id, candidate_id, interviewer_user_id, provider, \
+             provider_account_id, starts_at, ends_at, blocked_range, interviewer_time_zone, \
+             status, cancel_reason, cancelled_at, calendar_sync, sync_operation, \
+             reminder_channel, confirmation_delivery, booked_at) \
+             SELECT gen_random_uuid(), $1, md5($4 || 'unit')::uuid, md5($4 || j)::uuid, \
+             md5($4 || 'a' || j || '.' || i)::uuid, md5($4 || 'l' || j || '.' || i)::uuid, \
+             md5($4 || 'c' || j || '.' || i)::uuid, md5($4 || 'user')::uuid, 'google', 'a', \
+             '2026-02-06Z', '2026-02-06T00:30Z', \
+             tstzrange('2026-02-06Z', '2026-02-06T00:30Z'), 'UTC', 'cancelled', 'staff', \
+             '2026-02-05Z', 'pending', 'create', 'none', 'pending', '2026-02-03Z' \
+             FROM generate_series(1, $2) j, generate_series(1, $3) i",
         ] {
             // Each statement uses the parameters it names; the others are typed for it.
             let sql = format!("WITH p AS (SELECT $1::uuid, $2::int, $3::int, $4::text) {sql}");
@@ -172,6 +218,9 @@ async fn seed_volume(pool: &sqlx::PgPool, small: Uuid, large: Uuid) {
         "applications",
         "stage_transitions",
         "business_units",
+        "job_offers",
+        "scheduling_links",
+        "scheduled_events",
     ] {
         sqlx::query(&format!("ANALYZE {table}"))
             .execute(pool)
@@ -195,7 +244,15 @@ fn assert_read_by_index(plan: &Value, sql: &str, reads_transitions: bool) {
         let relation = node["Relation Name"].as_str().unwrap_or_default();
         assert!(
             !(node["Node Type"] == "Seq Scan"
-                && ["stage_transitions", "applications", "candidates"].contains(&relation)),
+                && [
+                    "stage_transitions",
+                    "applications",
+                    "candidates",
+                    "job_offers",
+                    "scheduling_links",
+                    "scheduled_events",
+                ]
+                .contains(&relation)),
             "a sequential scan of {relation}: {sql}\n{plan:#}"
         );
     }
@@ -232,6 +289,7 @@ async fn every_statement_reads_by_index() {
         Period,
         AsOf,
         Organization,
+        Sla,
     }
     let statements = [
         (dashboards::FUNNEL, Binds::Cohort, true),
@@ -243,6 +301,18 @@ async fn every_statement_reads_by_index() {
         (dashboards::HIRES_PER_WEEK, Binds::Cohort, true),
         (dashboards::JOBS, Binds::Cohort, true),
         (dashboards::SOURCES, Binds::Cohort, true),
+        (dashboards::JOB_BOARDS, Binds::Cohort, true),
+        (interviews::EVENTS, Binds::Period, false),
+        (interviews::CANCELLED, Binds::Period, false),
+        (interviews::LINK_TO_BOOKING, Binds::Period, false),
+        (interviews::LINKS_EXPIRED, Binds::Period, false),
+        (crate::scorecards::FEEDBACK_LATENCY, Binds::Period, false),
+        (crate::scorecards::FEEDBACK_BY_JOB, Binds::Sla, false),
+        (offers::FUNNEL, Binds::Period, false),
+        (offers::OUTCOMES, Binds::Period, false),
+        (offers::DECLINE_REASONS, Binds::Period, false),
+        (offers::APPROVAL_TIME, Binds::Period, false),
+        (offers::TIME_TO_ANSWER, Binds::Period, false),
         (dashboards::OPEN_JOBS, Binds::Units, false),
         (dashboards::CONSENTS, Binds::Period, false),
         (dashboards::PRIVACY_REQUESTS, Binds::Period, false),
@@ -281,6 +351,7 @@ async fn every_statement_reads_by_index() {
             Binds::Units => query.bind(units.clone()),
             Binds::AsOf => query.bind(units.clone()).bind(as_of),
             Binds::Organization => query.bind(as_of),
+            Binds::Sla => period(query, &units, micros("2026-01-15T00:00:00Z"), as_of).bind(48_i32),
         };
         let row = query
             .fetch_one(read.connection_for_tests())
@@ -288,6 +359,12 @@ async fn every_statement_reads_by_index() {
             .unwrap_or_else(|error| panic!("{error}: {sql}"));
         let plan: Value = row.get(0);
         assert_read_by_index(&plan, sql, reads_transitions);
+        if sql == offers::OUTCOMES {
+            assert!(
+                plan.to_string().contains("job_offers_analytics_idx"),
+                "{plan:#}"
+            );
+        }
     }
 
     // The drill-down builds its statements from the selection: none, a required threshold with

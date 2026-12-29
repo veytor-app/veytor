@@ -5,6 +5,8 @@
     "jobs_funnel": 1000,
     "sourcing": 1000,
     "talent_privacy": 1000,
+    "interviews": 1000,
+    "offers": 1000,
     "drilldown": 300
   }
 }

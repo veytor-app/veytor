@@ -574,3 +574,178 @@ async fn erasure_serializes_with_panel_changes_and_submissions_in_both_orders() 
         }
     }
 }
+
+/// The feedback metrics of the Interviews & SLA dashboard against `ReferenceNaiveAnalyticsFold`
+/// (analytics spec §10). This file is one of the few that may write the scorecard rows.
+mod feedback_analytics {
+    use ats_core::analytics::reference::{
+        Application, Candidate, FoldInput, Job, Scorecard, Stage, fold, seed, snapshot_at, units,
+    };
+    use ats_core::analytics::{Dashboard, DashboardRequest, Period, dashboard};
+    use ats_core::db;
+    use ats_core::testing::TestDatabase;
+    use jiff::{Timestamp, ToSpan};
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, TestRunner};
+    use sqlx::PgPool;
+    use uuid::Uuid;
+
+    fn instant(text: &str) -> Timestamp {
+        text.parse().unwrap()
+    }
+
+    /// `(job, requested at, latency)`: the latencies sit on and around the SLA boundaries.
+    fn card() -> impl Strategy<Value = (usize, Timestamp, Option<i64>)> {
+        let requested = prop_oneof![
+            1 => Just(instant("2026-03-01T00:00:00Z")),
+            1 => Just(instant("2026-02-28T23:59:59.999999Z")),
+            1 => Just(instant("2026-04-08T12:00:00Z")),
+            4 => (0_i64..80 * 86_400)
+                .prop_map(|s| instant("2026-02-10T00:00:00Z") + s.seconds()),
+        ];
+        let latency = prop_oneof![
+            Just(3_600_i64),
+            Just(3_601),
+            Just(48 * 3_600 - 1),
+            Just(48 * 3_600),
+            Just(48 * 3_600 + 1),
+            0_i64..20 * 86_400,
+        ];
+        (0_usize..3, requested, proptest::option::of(latency))
+    }
+
+    /// One application per card, so no two share a panel seat.
+    fn build(cards: &[(usize, Timestamp, Option<i64>)]) -> FoldInput {
+        let mut input = FoldInput {
+            units: vec![Uuid::new_v4()],
+            ..FoldInput::default()
+        };
+        let mut stages = Vec::new();
+        for title in ["Job B", "Job A", "Job B"] {
+            let (job, stage) = (Uuid::new_v4(), Uuid::new_v4());
+            input.jobs.push(Job {
+                id: job,
+                unit: input.units[0],
+                title: title.to_owned(),
+                status: "open",
+                opened_at: Some(instant("2026-01-01T00:00:00Z")),
+            });
+            input.stages.push(Stage {
+                id: stage,
+                job,
+                category: "active",
+                default_key: Some("applied"),
+                name: None,
+                position: "b".to_owned(),
+                archived: false,
+            });
+            stages.push((job, stage));
+        }
+        for (job, requested_at, latency) in cards {
+            let (job, stage) = stages[*job];
+            let (candidate, application) = (Uuid::new_v4(), Uuid::new_v4());
+            input.candidates.push(Candidate {
+                id: candidate,
+                unit: input.units[0],
+                anonymized_at: None,
+                retention_until: instant("2028-01-01T00:00:00Z"),
+            });
+            input.applications.push(Application {
+                id: application,
+                job,
+                candidate,
+                source: "staff",
+                detail: None,
+                moves: vec![(stage, instant("2026-02-01T00:00:00Z"))],
+            });
+            input.scorecards.push(Scorecard {
+                application,
+                requested_at: *requested_at,
+                submitted_at: latency.map(|s| *requested_at + s.seconds()),
+            });
+        }
+        input
+    }
+
+    async fn write_cards(pool: &PgPool, organization: Uuid, input: &FoldInput) {
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+            .bind(organization.to_string())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        for card in &input.scorecards {
+            sqlx::query(
+                "INSERT INTO scorecard_submissions (id, organization_id, business_unit_id, \
+                 job_id, application_id, stage_id, interviewer_user_id, status, \
+                 template_snapshot, ratings, recommendation, requested_by, requested_at, \
+                 submitted_at) \
+                 SELECT gen_random_uuid(), $1, business_unit_id, job_id, id, current_stage_id, \
+                 (SELECT id FROM users WHERE organization_id = $1 LIMIT 1), \
+                 CASE WHEN $4 IS NULL THEN 'requested' ELSE 'submitted' END, \
+                 CASE WHEN $4 IS NOT NULL THEN '[]'::jsonb END, \
+                 CASE WHEN $4 IS NOT NULL THEN '[]'::jsonb END, \
+                 CASE WHEN $4 IS NOT NULL THEN 'yes' END, \
+                 jsonb_build_object('kind', 'user', 'id', $2::uuid), $3::text::timestamptz, \
+                 $4::text::timestamptz \
+                 FROM applications WHERE organization_id = $1 AND id = $2",
+            )
+            .bind(organization)
+            .bind(card.application)
+            .bind(card.requested_at.to_string())
+            .bind(card.submitted_at.map(|at| at.to_string()))
+            .execute(&mut *tx)
+            .await
+            .map(|done| assert_eq!(done.rows_affected(), 1))
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+    }
+
+    #[test]
+    fn feedback_metrics_match_the_reference_fold() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (database, pool) = runtime.block_on(async {
+            let database = TestDatabase::create().await;
+            let pool = db::connect(&database.settings()).await.unwrap();
+            db::migrate(&pool).await.unwrap();
+            (database, pool)
+        });
+        let as_of = instant("2026-04-10T12:00:00Z");
+        let mut runner = TestRunner::new(Config {
+            cases: 48,
+            ..Config::default()
+        });
+        runner
+            .run(&proptest::collection::vec(card(), 0..12), |cards| {
+                let input = build(&cards);
+                runtime.block_on(async {
+                    let scope = seed(&pool, &input).await.unwrap();
+                    write_cards(&pool, scope.organization_id().as_uuid(), &input).await;
+                    let mut snapshot = snapshot_at(&pool, &scope, as_of).await.unwrap();
+                    let period = Period::resolve(
+                        Some("2026-03-01".parse().unwrap()),
+                        Some("2026-03-31".parse().unwrap()),
+                        as_of,
+                    )
+                    .unwrap();
+                    for hours in [1, 48, 336] {
+                        let request = DashboardRequest {
+                            dashboard: Dashboard::Interviews,
+                            units: units(&input),
+                            period,
+                            job: None,
+                            feedback_sla_hours: hours,
+                        };
+                        let actual = dashboard(&mut snapshot, &request).await.unwrap();
+                        prop_assert_eq!(actual, fold(&input, &request, as_of));
+                    }
+                    snapshot.finish().await.unwrap();
+                    Ok(())
+                })
+            })
+            .unwrap();
+        runtime.block_on(pool.close());
+        drop(database);
+    }
+}
