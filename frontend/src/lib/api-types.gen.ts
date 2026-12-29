@@ -1978,6 +1978,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/spam-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How many open clusters touch a job, for the board's banner.
+         * @description Requires `applications.read`.
+         */
+        get: operations["getJobSpamSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages": {
         parameters: {
             query?: never;
@@ -2616,6 +2636,67 @@ export interface paths {
          *     contact correction hid, and gives no withdrawn consent back.
          */
         post: operations["confirmScreeningRecipient"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/spam-clusters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The unit's clusters in one status, newest `last_member_at` first.
+         * @description Requires a user session with `spam.review`.
+         */
+        get: operations["listSpamClusters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/spam-clusters/{cluster_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A cluster with one page of its members, in the order they joined.
+         * @description Requires a user session with `spam.review`.
+         */
+        get: operations["getSpamCluster"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/spam-clusters/{cluster_id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirms a cluster as spam, rejecting the selected members, or dismisses it. It is all or
+         *     nothing: a refused member refuses the whole review.
+         * @description Requires a user session with `spam.review`, plus `applications.manage` to reject.
+         */
+        post: operations["reviewSpamCluster"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10359,6 +10440,16 @@ export interface components {
         ReviewResumeDocument: {
             decision: components["schemas"]["DocumentReviewDecision"];
         };
+        ReviewSpamCluster: {
+            decision: components["schemas"]["SpamReviewDecision"];
+            /** @description Empty for `dismiss`; 1 to 500 members of the cluster for `confirm_spam`. */
+            reject: components["schemas"]["SpamSelection"][];
+            /**
+             * Format: int32
+             * @description The cluster revision the reviewer saw.
+             */
+            revision: number;
+        };
         /** @description Response deadlines per right, in calendar days. */
         RightsResponseDays: {
             /** Format: int32 */
@@ -11034,6 +11125,122 @@ export interface components {
         SkillWindowBody: {
             end: string | null;
             start: string;
+        };
+        SpamCluster: {
+            /** Format: int32 */
+            candidate_count: number;
+            /** Format: date-time */
+            first_member_at: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            job_count: number;
+            /** @description The first 5 jobs by title; `job_count` counts them all. */
+            jobs: components["schemas"]["SpamClusterJob"][];
+            /** Format: date-time */
+            last_member_at: string;
+            /** Format: int32 */
+            member_count: number;
+            reasons: components["schemas"]["SpamClusterReason"][];
+            /** Format: date-time */
+            reviewed_at: string | null;
+            /** Format: int32 */
+            revision: number;
+            status: components["schemas"]["SpamClusterStatus"];
+        };
+        SpamClusterDetail: {
+            cluster: components["schemas"]["SpamCluster"];
+            members: components["schemas"]["SpamClusterMember"][];
+            next_cursor: string | null;
+        };
+        SpamClusterJob: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+        };
+        SpamClusterList: {
+            items: components["schemas"]["SpamCluster"][];
+            next_cursor: string | null;
+        };
+        SpamClusterMember: {
+            /** Format: uuid */
+            application_id: string;
+            /** Format: date-time */
+            applied_at: string;
+            candidate: components["schemas"]["SpamMemberCandidate"];
+            /** @description Its `id` is the `from_stage_id` of a selection. */
+            current_stage: components["schemas"]["SpamMemberStage"];
+            job: components["schemas"]["SpamClusterJob"];
+            outcome: null | components["schemas"]["SpamMemberOutcome"];
+            reasons: components["schemas"]["SpamClusterReason"][];
+            /**
+             * Format: int64
+             * @description The application's revision: the `expected_revision` of a selection.
+             */
+            revision: number;
+            /**
+             * Format: int32
+             * @description `64 − d` for a near duplicate, `d` the smallest Hamming distance to another member.
+             */
+            similarity: number | null;
+            source: string;
+        };
+        /** @enum {string} */
+        SpamClusterReason: "near_duplicate_resume" | "network_burst" | "application_burst" | "matches_confirmed_spam";
+        /** @description `spam-cluster-changed`, `spam-cluster-reviewed`, `stage-conflict`, or `offer-live`. */
+        SpamClusterReviewConflict: components["schemas"]["ProblemDetails"] & {
+            /** @description For `stage-conflict`, each stale application. */
+            items?: components["schemas"]["StalePipelineApplication"][];
+            /** @description For `offer-live`, each application a live offer holds. */
+            offers?: components["schemas"]["LiveOfferApplication"][];
+            /**
+             * Format: int32
+             * @description The cluster's current revision, for `spam-cluster-changed`.
+             */
+            revision?: number;
+        };
+        SpamClusterReviewResult: {
+            bulk_move_ids: string[];
+            cluster: components["schemas"]["SpamCluster"];
+            /** @description Every other member, loaded on the page or not. */
+            kept: string[];
+            rejected: string[];
+        };
+        /** @enum {string} */
+        SpamClusterStatus: "open" | "confirmed_spam" | "dismissed" | "merged";
+        SpamMemberCandidate: {
+            /** @description `null` when the caller sees the name masked. */
+            display_name: string | null;
+            /** Format: uuid */
+            id: string;
+        };
+        /** @enum {string} */
+        SpamMemberOutcome: "rejected" | "kept";
+        SpamMemberStage: {
+            category: components["schemas"]["PipelineStageCategory"];
+            default_key: null | components["schemas"]["PipelineStageDefaultKey"];
+            /** Format: uuid */
+            id: string;
+            /** @description `null` for a default stage that keeps the name of its `default_key`. */
+            name: string | null;
+        };
+        /** @enum {string} */
+        SpamReviewDecision: "confirm_spam" | "dismiss";
+        SpamSelection: {
+            /** Format: uuid */
+            application_id: string;
+            /** Format: int64 */
+            expected_revision: number;
+            /** Format: uuid */
+            from_stage_id: string;
+        };
+        SpamSummary: {
+            /** Format: int64 */
+            applications_in_open_clusters: number;
+            /** @description Whether the caller holds `spam.review` in the unit. */
+            can_review: boolean;
+            /** Format: int64 */
+            open_clusters: number;
         };
         SsoAuthorization: {
             authorization_url: string;
@@ -21204,6 +21411,65 @@ export interface operations {
             };
         };
     };
+    getJobSpamSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpamSummary"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     listPipelineStages: {
         parameters: {
             query?: {
@@ -24464,6 +24730,262 @@ export interface operations {
                 headers: {
                     /** @description Seconds to wait before retrying. */
                     "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listSpamClusters: {
+        parameters: {
+            query?: {
+                /** @description `open` when absent. */
+                status?: components["schemas"]["SpamClusterStatus"];
+                /** @description Only clusters with a member in this job. */
+                job_id?: string;
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpamClusterList"];
+                };
+            };
+            /** @description Malformed query or cursor. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden, and every API key. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getSpamCluster: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: string;
+                /** @description Members in the page. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                business_unit_id: string;
+                cluster_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpamClusterDetail"];
+                };
+            };
+            /** @description Malformed query or cursor. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden, and every API key. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    reviewSpamCluster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                cluster_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewSpamCluster"];
+            };
+        };
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpamClusterReviewResult"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden, and every API key. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description spam-cluster-changed with the current revision, spam-cluster-reviewed, stage-conflict with each stale member, or offer-live with each held one. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["SpamClusterReviewConflict"];
+                };
+            };
+            /** @description Candidate anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A selection that does not fit the decision, or an application that is not a member. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {
