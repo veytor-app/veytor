@@ -438,6 +438,28 @@ DELETE FROM interviews
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
 RETURNING recording_object_key";
 
+pub(super) async fn remove_children(
+    tx: &mut TenantTx,
+    unit: Uuid,
+    interview: Uuid,
+) -> Result<Vec<Option<String>>, DbError> {
+    let org = tx.organization_id().as_uuid();
+    for sql in [DELETE_TURNS, DELETE_SEGMENTS] {
+        sqlx::query(&tenant_sql(sql))
+            .bind(org)
+            .bind(unit)
+            .bind(interview)
+            .execute(tx.conn())
+            .await?;
+    }
+    Ok(sqlx::query_scalar(&tenant_sql(DELETE_ATTEMPTS))
+        .bind(org)
+        .bind(unit)
+        .bind(interview)
+        .fetch_all(tx.conn())
+        .await?)
+}
+
 /// Deletion must also work after consent is withdrawn. Serialize it against erasure
 /// and attachment in candidate, application, interview order.
 pub async fn delete(
@@ -471,20 +493,7 @@ pub async fn delete(
     .fetch_optional(tx.conn())
     .await?
     .ok_or(Error::NotFound)?;
-    for sql in [DELETE_TURNS, DELETE_SEGMENTS] {
-        sqlx::query(&tenant_sql(sql))
-            .bind(org)
-            .bind(unit)
-            .bind(interview)
-            .execute(tx.conn())
-            .await?;
-    }
-    let mut keys: Vec<Option<String>> = sqlx::query_scalar(&tenant_sql(DELETE_ATTEMPTS))
-        .bind(org)
-        .bind(unit)
-        .bind(interview)
-        .fetch_all(tx.conn())
-        .await?;
+    let mut keys = remove_children(tx, unit, interview).await?;
     keys.push(
         sqlx::query_scalar(&tenant_sql(DELETE_INTERVIEW))
             .bind(org)

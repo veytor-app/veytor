@@ -18,6 +18,7 @@ async fn fixture() -> (
     testing::TestDatabase,
     PgPool,
     OrganizationId,
+    ats_core::ids::CandidateId,
     Access,
     Upload,
     Timestamp,
@@ -76,12 +77,12 @@ async fn fixture() -> (
     .await
     .unwrap();
     tx.commit().await.unwrap();
-    (database, pool, org, access, upload, now)
+    (database, pool, org, candidate, access, upload, now)
 }
 
 #[tokio::test]
 async fn consent_and_role_changes_guard_the_transcript_and_its_search_index() {
-    let (_database, pool, org, access, upload, now) = fixture().await;
+    let (_database, pool, org, recorded_candidate, access, upload, now) = fixture().await;
     let mut tx = testing::tenant_tx(&pool, org).await;
     let candidate = testing::insert_candidate(
         &pool,
@@ -179,11 +180,35 @@ async fn consent_and_role_changes_guard_the_transcript_and_its_search_index() {
         tx.commit().await.unwrap();
     }
     assert_eq!(unchanged.read(&pool).await, before);
+    let provider = ats_core::privacy::registry::PROVIDERS
+        .iter()
+        .find(|provider| provider.tables().contains(&"interviews"))
+        .unwrap();
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let reference = ats_core::privacy::registry::CandidateRef {
+        business_unit_id: access.unit,
+        candidate_id: recorded_candidate,
+        at: now,
+    };
+    provider
+        .erase(&mut tx, &reference, &Default::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        testing::count_rows(&mut tx, "interview_transcript_segments").await,
+        0
+    );
+    assert_eq!(testing::count_rows(&mut tx, "interviews").await, 1);
+    assert!(matches!(
+        transcripts::get(&mut tx, access, id).await,
+        Err(Error::NotFound)
+    ));
+    tx.commit().await.unwrap();
 }
 
 #[tokio::test]
 async fn removal_revokes_the_uploaders_access_but_not_unit_readers() {
-    let (_database, pool, org, access, upload, now) = fixture().await;
+    let (_database, pool, org, _, access, upload, now) = fixture().await;
     let panelist = Access {
         read: false,
         manage: false,
@@ -264,7 +289,7 @@ async fn removal_revokes_the_uploaders_access_but_not_unit_readers() {
 #[test]
 fn postgres_search_matches_the_linear_reference() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let (_database, pool, org, access, upload, now) = runtime.block_on(fixture());
+    let (_database, pool, org, _, access, upload, now) = runtime.block_on(fixture());
     let word = prop::sample::select(vec![
         "resume",
         "RÉSUMÉ",

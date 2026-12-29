@@ -69,6 +69,7 @@ pub struct Segment {
 }
 
 pub mod access;
+pub(crate) mod privacy;
 pub mod search;
 pub mod speakers;
 pub mod transcripts;

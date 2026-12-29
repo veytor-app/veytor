@@ -144,6 +144,7 @@ pub const PROVIDERS: &[&dyn CandidateDataProvider] = &[
     &crate::messaging::candidate_data::PROVIDER,
     &crate::offers::privacy::PROVIDER,
     &crate::scheduling::booking::privacy::PROVIDER,
+    &crate::interviews::privacy::PROVIDER,
     // Before the applications its rows refer to.
     &crate::imports::privacy::PROVIDER,
     // Before the applications its rows refer to.
