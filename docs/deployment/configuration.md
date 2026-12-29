@@ -293,6 +293,9 @@ Before you start a version that requires them, set [`IDENTITY_DIGEST_KEY`](#iden
 [`TALENT_SEARCH_CURSOR_KEY`](#talent-pool). An installation that lacks one of them does not start.
 See also the upgrade notes in [database.md](database.md).
 
+Replace the server and the web app together: the files that your proxy serves must come from the
+same release as the server. See [Updating from 1.0.0](install.md#updating-from-100).
+
 The first daily `resumes.recover` run after the upgrade (04:00 UTC) queues every accepted resume
 that has no parse, photos included. A Fast Apply resume counts once its submission is confirmed,
 and a resume that came under an email address or phone number the candidate no longer has is left
@@ -450,7 +453,7 @@ engines and visitors without JavaScript can read them (ADR 0025). It puts them i
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `WEB_APP_SHELL_PATH` | unset | The absolute path of the built `frontend/dist/client/index.html`. |
+| `WEB_APP_SHELL_PATH` | unset | The absolute path of the built `frontend/dist/client/index.html`, in the directory that your proxy serves. |
 
 - The account that runs the server must be able to read the file. When the file is set but cannot
   be read, or is not the web app's `index.html`, the server does not start.
@@ -567,7 +570,8 @@ people and never used in a score.
 
 ## License key
 
-Only the Enterprise build (`veytor-ee`) reads a license.
+Only the Enterprise build (`veytor-ee`) reads a license. **Version 1.1.0 rejects every license
+key**, so do not set one yet.
 
 | Variable | Value |
 | :--- | :--- |
