@@ -221,6 +221,17 @@ async fn the_reads_show_a_cluster_and_its_member_to_their_unit_only() {
         (1, 1)
     );
 
+    let (other, other_unit) = testing::create_organization(&world.pool, "globex").await;
+    let mut theirs = testing::tenant_tx(&world.pool, other).await;
+    for unit in [world.unit, other_unit] {
+        assert_eq!(
+            spam_clusters::get(&mut theirs, unit, cluster)
+                .await
+                .unwrap(),
+            None
+        );
+    }
+
     let elsewhere = BusinessUnitId::new();
     assert_eq!(
         spam_clusters::get(&mut tx, elsewhere, cluster)

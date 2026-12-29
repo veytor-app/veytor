@@ -18,6 +18,7 @@ pub mod queue_upkeep;
 pub mod resume_jobs;
 pub mod scheduling;
 pub mod screening;
+pub mod spam_jobs;
 pub mod stage_entry;
 mod supervisor;
 pub mod talent_jobs;
@@ -471,10 +472,10 @@ impl WorkerSettings {
 const IMPORT_LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
-pub const JOB_WORKERS: u32 = 54;
+pub const JOB_WORKERS: u32 = 56;
 
 /// The jobs that also have a schedule, and so a running scheduler.
-pub const SCHEDULERS: u32 = 21;
+pub const SCHEDULERS: u32 = 22;
 
 /// The connections the started jobs hold while idle: one notification listener per job's
 /// worker, and an advisory lock and a listener per scheduler.
@@ -503,6 +504,10 @@ const INDEXING_CONCURRENCY: usize = 1;
 /// reads what is public.
 const INDEXING_CONNECTIONS: u32 = 2 * INDEXING_CONCURRENCY as u32;
 
+/// The connections the detections hold while all their tasks run, two for each: the task's own
+/// and its transaction.
+const SPAM_CONNECTIONS: u32 = 2 * spam_jobs::DETECT_CONCURRENCY as u32;
+
 /// The size of the workers' own pool: the idle connections, as many again as the API's default
 /// pool for the tasks that run, and those of the fit jobs and the talent refreshes, so they take
 /// none from the others.
@@ -511,7 +516,8 @@ pub const POOL_CONNECTIONS: u32 = IDLE_CONNECTIONS
     + FIT_CONNECTIONS
     + TALENT_CONNECTIONS
     + webhooks::CONNECTIONS
-    + INDEXING_CONNECTIONS;
+    + INDEXING_CONNECTIONS
+    + SPAM_CONNECTIONS;
 
 // A running resume task holds two connections of the workers' pool. Some of the spare ones stay
 // for the other jobs. The fit jobs, the talent refreshes, the webhook
@@ -826,6 +832,7 @@ impl Workers {
             )
             .await?;
         }
+        spam_jobs::add(&mut supervisor, pool.clone(), settings.clock.clone()).await?;
         import_jobs::add_sweep(&mut supervisor, pool.clone(), settings.clock.clone()).await?;
         if let Some((store, clock)) = upload_sweep {
             import_jobs::add_inspect(&mut supervisor, pool.clone(), store.clone(), clock.clone())

@@ -1,5 +1,5 @@
-//! The reads of `spam_clusters` and `spam_cluster_members`, through the caller's own tenant
-//! transaction. A cluster that erasure left without a member is listed, read, and counted nowhere
+//! The reads of `spam_clusters` and `spam_cluster_members`, and the one rewrite of a cluster's
+//! totals, through the caller's own tenant transaction. A cluster that erasure left without a member is listed, read, and counted nowhere
 //! (ADR 0021 A3).
 
 use jiff::Timestamp;
@@ -399,6 +399,56 @@ pub(crate) async fn record_review(
         .bind(review.kept_count)
         .bind(review.bulk_move_ids)
         .bind(micros(review.at))
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+const RECOUNT: &str = "\
+UPDATE spam_clusters c
+SET member_count = t.members, candidate_count = t.candidates, job_count = t.jobs,
+    reasons = CASE WHEN t.members = 0 THEN c.reasons ELSE t.reasons END,
+    first_member_at = coalesce(t.first_at, c.first_member_at),
+    last_member_at = coalesce(t.last_at, c.last_member_at),
+    revision = c.revision + $4, updated_at = to_timestamp($5::float8 / 1000000)
+FROM (
+    SELECT wanted.id, count(m.application_id)::int AS members,
+        count(DISTINCT m.candidate_id)::int AS candidates,
+        count(DISTINCT m.job_id)::int AS jobs,
+        min(m.added_at) AS first_at, max(m.added_at) AS last_at,
+        ARRAY(SELECT known.reason
+              FROM unnest($6::text[]) WITH ORDINALITY AS known(reason, position)
+              WHERE EXISTS (SELECT 1 FROM spam_cluster_members linked
+                  WHERE linked.organization_id = $1 AND linked.cluster_id = wanted.id
+                      AND known.reason = ANY(linked.reasons))
+              ORDER BY known.position) AS reasons
+    FROM unnest($3::uuid[]) AS wanted(id)
+    LEFT JOIN spam_cluster_members m ON m.organization_id = $1 AND m.cluster_id = wanted.id
+    GROUP BY wanted.id
+) t
+WHERE /*tenant*/c.organization_id = $1 AND c.business_unit_id = $2 AND c.id = t.id";
+
+/// Rewrites the counts, reasons, and times of `clusters` from their members, and with `changed`
+/// increments their `revision`. The caller holds the clusters.
+pub(crate) async fn recount(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    clusters: &[Uuid],
+    changed: bool,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    let organization = tx.organization_id().as_uuid();
+    let reasons: Vec<&str> = crate::spam::model::ClusterReason::ALL
+        .iter()
+        .map(|reason| reason.as_str())
+        .collect();
+    sqlx::query(&tenant_sql(RECOUNT))
+        .bind(organization)
+        .bind(unit.as_uuid())
+        .bind(clusters)
+        .bind(i32::from(changed))
+        .bind(micros(now))
+        .bind(reasons)
         .execute(tx.conn())
         .await?;
     Ok(())
