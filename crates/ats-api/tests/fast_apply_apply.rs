@@ -393,6 +393,7 @@ async fn staff_erase_only_the_unconfirmed_submissions_of_the_email_they_name() {
         assert_eq!(refused.status, 422, "{body}: {}", refused.text);
     }
     assert_eq!(f.count("application_submissions").await, 2);
+    assert_eq!(f.count("intake_network_marks").await, 2);
     assert_eq!(f.count("object_deletions").await, 0);
 
     let erased = f.erase(&admin, erasure_of(" Kate@Example.com ")).await;
@@ -400,6 +401,7 @@ async fn staff_erase_only_the_unconfirmed_submissions_of_the_email_they_name() {
     assert_eq!(erased.status, 200, "{}", erased.text);
     assert_eq!(erased.json(), json!({ "deleted": 1 }));
     assert_eq!(f.count("application_submissions").await, 1);
+    assert_eq!(f.count("intake_network_marks").await, 1);
     assert_eq!(f.count("confirmation_email_outbox").await, 1);
     assert_eq!(f.count("portal_links").await, 1);
     assert_eq!(f.count("object_deletions").await, 1);

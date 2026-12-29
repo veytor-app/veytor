@@ -19,7 +19,9 @@ const EMAIL: &str = "quintessa.canary@example.org";
 const PHONE: &str = "+14155550199";
 const PROFILE: &str = "https://www.linkedin.com/in/quintessa-canary-profile";
 
-const CANARIES: [&str; 6] = [
+const CANARIES: [&str; 8] = [
+    PEER,
+    "198.51.100",
     "Quintessa",
     "Canaryname",
     "quintessa.canary",
@@ -56,6 +58,7 @@ async fn an_application_leaves_no_personal_data_in_logs_jobs_or_problems() {
     let mut problems: Vec<TestResponse> = Vec::new();
 
     assert_eq!(f.apply(&input).await.status, 202);
+    assert_eq!(f.count("intake_network_marks").await, 1);
     let mut phone = input.clone();
     phone.as_object_mut().unwrap().remove("email");
     phone["phone"] = json!(PHONE);
