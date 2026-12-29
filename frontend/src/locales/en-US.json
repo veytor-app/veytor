@@ -2431,6 +2431,10 @@
           "manage": "Manage offers",
           "approve": "Approve offers"
         },
+        "assessments": {
+          "read": "View assessments and results",
+          "manage": "Manage and send assessments"
+        },
         "imports": {
           "manage": "Import candidates"
         },
