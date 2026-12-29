@@ -236,7 +236,7 @@ async fn claim(
         return done(Outcome::Retry);
     };
     let account = match account_id {
-        Some(id) => Some(account(tx, settings, id).await?),
+        Some(id) => Some(account(tx, settings.secret_keys, id).await?),
         None => None,
     };
     let address_hash = facts
@@ -301,9 +301,9 @@ async fn claim(
 }
 
 /// The account with its secrets decrypted.
-async fn account(
+pub(super) async fn account(
     tx: &mut TenantTx,
-    settings: &Settings<'_>,
+    secret_keys: Option<&SecretKeys>,
     id: ChannelAccountId,
 ) -> Result<ChannelAccount, DbError> {
     let stored = repo::messaging_accounts::get(tx, id)
@@ -311,7 +311,7 @@ async fn account(
         .ok_or_else(|| invalid("account"))?;
     let organization = tx.organization_id();
     let open = |column, value: &[u8]| {
-        decrypt_secret(settings.secret_keys, organization, column, value)
+        decrypt_secret(secret_keys, organization, column, value)
             .map_err(|err: SecretError| DbError::Query(Box::new(err)))
     };
     Ok(ChannelAccount {

@@ -127,6 +127,7 @@ pub async fn receive_whatsapp_webhook(
     let queues = state.screening_queues().await?;
     let resumes = state.resume_queue().await?;
     let services = Services {
+        secret_keys: state.secrets.as_deref(),
         resumes: Hooks {
             keys: &state.digest_keys,
             queue: resumes,

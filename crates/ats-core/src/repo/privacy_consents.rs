@@ -167,6 +167,9 @@ pub async fn append(tx: &mut TenantTx, record: &ConsentRecord) -> Result<(), DbE
         .bind(micros(record.occurred_at))
         .execute(tx.conn())
         .await?;
+    if record.purpose == Purpose::InterviewRecording && record.action == ConsentAction::Withdrawn {
+        super::screening_audio::withdraw(tx, record.business_unit_id, record.candidate_id).await?;
+    }
     // The talent pool follows both purposes, so the ledger's one writer tells it (ADR 0012
     // sections 1 and 5).
     if matches!(record.purpose, Purpose::AiScoring | Purpose::TalentPool) {

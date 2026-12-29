@@ -66,6 +66,7 @@ impl World {
     fn services(&self) -> Services<'_> {
         Services {
             hash_key: &self.fixture.hash_key,
+            secret_keys: Some(&self.fixture.secret_keys),
             delivery: &self.queue,
             turns: &self.turns,
             page_key: &self.fixture.page_key,
@@ -354,6 +355,273 @@ async fn a_window_that_closes_before_the_turn_runs_gives_a_resume() {
                 "SELECT count(*) FROM messaging_messages
                  WHERE role = 'question' AND outcome_code = 'window_closed'"
             )
+            .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn human_review_stores_the_voice_note_once_and_advances_without_ai() {
+    use ats_core::storage::{DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore, ObjectKey, ObjectStore};
+    let world = World::in_loop().await;
+    let bytes = ats_core::ai::ogg::opus_fixture(4, &[]);
+    world.channel.serve_media(
+        "voice",
+        ats_core::messaging::AudioMedia {
+            size: bytes.len() as u64,
+            bytes: bytes.clone(),
+            media_type: "audio/ogg".to_owned(),
+        },
+    );
+    world
+        .send(
+            "inbound",
+            Content::Audio(Secret::new("voice".to_owned())),
+            None,
+        )
+        .await;
+    let root = tempfile::tempdir().unwrap();
+    let store = LocalFsObjectStore::new(
+        root.path().to_owned(),
+        Secret::new(vec![1; 32]),
+        DEFAULT_MAX_OBJECT_BYTES,
+        Arc::new(ats_core::ai::SystemClock),
+    );
+    let channels: [Arc<dyn MessagingChannel>; 1] = [Arc::new(world.channel.clone())];
+    let audio = ats_core::messaging::audio::Settings {
+        store: Some(&store),
+        channels: &channels,
+        gateway: None,
+        upload: Default::default(),
+    };
+    let job = world.job(0);
+    let services = world.services();
+    let run = || {
+        ats_core::messaging::turns::handle_audio(&world.fixture.pool, &services, LOCK, job, &audio)
+    };
+    assert!(run().await.unwrap());
+    assert!(!run().await.unwrap());
+    let key = ObjectKey::for_organization(
+        world.fixture.org.as_uuid(),
+        "screening",
+        &format!("{}/{}.ogg", world.session, job.trigger_message_id),
+    )
+    .unwrap();
+    assert_eq!(store.get(&key).await.unwrap().bytes, bytes);
+    assert_eq!(world.fixture.text("SELECT concat_ws(' ', media_upload_state, media_seconds, transcript_status)
+        FROM messaging_messages WHERE content_kind = 'audio' AND media_ref IS NULL AND transcript IS NULL").await,
+        "confirmed 4 skipped_no_consent");
+    assert_eq!(world.state().await, "in_question_loop 1");
+}
+
+#[tokio::test]
+async fn a_competing_turn_reuses_the_attempt_and_withdrawal_removes_the_transcript() {
+    use ats_core::ai::{FakeProvider, SystemClock, TranscribeStep};
+    use ats_core::country_packs::Purpose;
+    use ats_core::privacy::consents::ConsentAction;
+    use ats_core::storage::{DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore};
+    use ats_core::testing::ai_feature::{append_consent, fake_gateway};
+    let world = World::in_loop().await;
+    let fixture = &world.fixture;
+    let candidate = ats_core::ids::CandidateId::from_uuid(
+        fixture
+            .uuid("SELECT candidate_id FROM messaging_sessions")
+            .await,
+    );
+    fixture
+        .run("UPDATE messaging_sessions SET ai_review = 'granted'")
+        .await;
+    let consent = |action| {
+        append_consent(
+            &fixture.pool,
+            fixture.org,
+            fixture.unit,
+            candidate,
+            Purpose::InterviewRecording,
+            action,
+            1,
+            None,
+            Timestamp::now(),
+        )
+    };
+    consent(ConsentAction::Granted).await;
+    let bytes = ats_core::ai::ogg::opus_fixture(3, &[("VEYTOR_FAKE_TRANSCRIPT", "private-canary")]);
+    world.channel.serve_media(
+        "voice",
+        ats_core::messaging::AudioMedia {
+            size: bytes.len() as u64,
+            bytes,
+            media_type: "audio/ogg".to_owned(),
+        },
+    );
+    world
+        .send(
+            "voice",
+            Content::Audio(Secret::new("voice".to_owned())),
+            None,
+        )
+        .await;
+    let root = tempfile::tempdir().unwrap();
+    let store = LocalFsObjectStore::new(
+        root.path().to_owned(),
+        Secret::new(vec![1; 32]),
+        DEFAULT_MAX_OBJECT_BYTES,
+        Arc::new(SystemClock),
+    );
+    let fake = Arc::new(FakeProvider::new());
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    fake.script_transcription(TranscribeStep::Gated {
+        started: started.clone(),
+        release: release.clone(),
+    });
+    let gateway = fake_gateway(fake.clone(), Arc::new(SystemClock))
+        .with_authorization_pool(fixture.pool.clone());
+    let channels: [Arc<dyn MessagingChannel>; 1] = [Arc::new(world.channel.clone())];
+    let audio = ats_core::messaging::audio::Settings {
+        store: Some(&store),
+        channels: &channels,
+        gateway: Some(&gateway),
+        upload: Default::default(),
+    };
+    let services = world.services();
+    let run =
+        |job| ats_core::messaging::turns::handle_audio(&fixture.pool, &services, LOCK, job, &audio);
+    let first = run(world.job(0));
+    let competing = async {
+        started.notified().await;
+        world.reply("more", "another part", None).await;
+        assert!(run(world.job(1)).await.is_err());
+        release.notify_one();
+    };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(15), async {
+        tokio::join!(first, competing)
+    })
+    .await
+    .unwrap();
+    assert!(!result.unwrap());
+    assert!(run(world.job(1)).await.unwrap());
+    assert_eq!(fake.transcribe_requests().len(), 1);
+    assert_eq!(
+        fixture
+            .text("SELECT transcript FROM messaging_messages WHERE content_kind = 'audio'")
+            .await,
+        "private-canary"
+    );
+    assert_eq!(fixture.count("SELECT count(*) FROM ai_audit_payloads WHERE to_jsonb(ai_audit_payloads)::text LIKE '%private-canary%'").await, 0);
+    consent(ConsentAction::Withdrawn).await;
+    assert_eq!(fixture.text("SELECT transcript_status FROM messaging_messages WHERE content_kind = 'audio' AND transcript IS NULL AND media_upload_state = 'confirmed'").await, "withdrawn");
+}
+
+#[tokio::test]
+async fn a_stop_during_an_upload_leaves_a_deletion_and_no_playable_audio() {
+    use ats_core::storage::{
+        BoxFuture, ContentKind, DEFAULT_MAX_OBJECT_BYTES, ErasureReceipt, LocalFsObjectStore,
+        ObjectContent, ObjectKey, ObjectStore, SignedUrl, StorageError, StoredObject,
+    };
+    struct StopAfterPut<'a> {
+        world: &'a World,
+        store: LocalFsObjectStore,
+    }
+    impl ObjectStore for StopAfterPut<'_> {
+        fn put<'a>(
+            &'a self,
+            key: &'a ObjectKey,
+            bytes: &'a [u8],
+            declared: ContentKind,
+        ) -> BoxFuture<'a, Result<StoredObject, StorageError>> {
+            Box::pin(async move {
+                let object = self.store.put(key, bytes, declared).await?;
+                assert_eq!(self.world.fixture.text("SELECT media_upload_state FROM messaging_messages WHERE content_kind = 'audio'").await, "pending");
+                self.world.reply("stop", "STOP", None).await;
+                Ok(object)
+            })
+        }
+        fn get<'a>(
+            &'a self,
+            key: &'a ObjectKey,
+        ) -> BoxFuture<'a, Result<ObjectContent, StorageError>> {
+            self.store.get(key)
+        }
+        fn head<'a>(
+            &'a self,
+            key: &'a ObjectKey,
+        ) -> BoxFuture<'a, Result<StoredObject, StorageError>> {
+            self.store.head(key)
+        }
+        fn signed_download_url<'a>(
+            &'a self,
+            key: &'a ObjectKey,
+            ttl: Duration,
+        ) -> BoxFuture<'a, Result<SignedUrl, StorageError>> {
+            self.store.signed_download_url(key, ttl)
+        }
+        fn delete_permanently<'a>(
+            &'a self,
+            key: &'a ObjectKey,
+        ) -> BoxFuture<'a, Result<ErasureReceipt, StorageError>> {
+            self.store.delete_permanently(key)
+        }
+        fn check_ready(&self) -> BoxFuture<'_, Result<(), StorageError>> {
+            self.store.check_ready()
+        }
+    }
+    let world = World::in_loop().await;
+    let bytes = ats_core::ai::ogg::opus_fixture(4, &[]);
+    world.channel.serve_media(
+        "voice",
+        ats_core::messaging::AudioMedia {
+            size: bytes.len() as u64,
+            bytes,
+            media_type: "audio/ogg".to_owned(),
+        },
+    );
+    world
+        .send(
+            "voice",
+            Content::Audio(Secret::new("voice".to_owned())),
+            None,
+        )
+        .await;
+    let root = tempfile::tempdir().unwrap();
+    let store = StopAfterPut {
+        world: &world,
+        store: LocalFsObjectStore::new(
+            root.path().to_owned(),
+            Secret::new(vec![1; 32]),
+            DEFAULT_MAX_OBJECT_BYTES,
+            Arc::new(ats_core::ai::SystemClock),
+        ),
+    };
+    let channels: [Arc<dyn MessagingChannel>; 1] = [Arc::new(world.channel.clone())];
+    let audio = ats_core::messaging::audio::Settings {
+        store: Some(&store),
+        channels: &channels,
+        gateway: None,
+        upload: Default::default(),
+    };
+    assert!(
+        !ats_core::messaging::turns::handle_audio(
+            &world.fixture.pool,
+            &world.services(),
+            LOCK,
+            world.job(0),
+            &audio
+        )
+        .await
+        .unwrap()
+    );
+    assert_eq!(
+        world
+            .fixture
+            .count("SELECT count(*) FROM messaging_messages WHERE media_object_key IS NOT NULL")
+            .await,
+        0
+    );
+    assert_eq!(
+        world
+            .fixture
+            .count("SELECT count(*) FROM object_deletions WHERE reason = 'upload_reconcile'")
             .await,
         1
     );

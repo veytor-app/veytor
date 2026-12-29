@@ -1143,6 +1143,15 @@ fn requirement(
             "/v1/business-units/{u}/applications/{pa}/screening-sessions",
             None,
         ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/messages/{message_id}/audio",
+        ) => (
+            Screening(UnitPermission::ScreeningRead),
+            "GET",
+            "/v1/business-units/{u}/screening-sessions/00000000-0000-4000-8000-000000000000/messages/00000000-0000-4000-8000-000000000001/audio",
+            None,
+        ),
         ("get", "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}") => (
             Screening(UnitPermission::ScreeningRead),
             "GET",

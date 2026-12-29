@@ -53,6 +53,9 @@ impl World {
     fn settings(&self) -> ScreeningSettings {
         let channel: Arc<dyn MessagingChannel> = Arc::new(self.channel.clone());
         ScreeningSettings {
+            upload: Default::default(),
+            storage: None,
+            gateway: None,
             hash_key: self.fixture.hash_key.clone(),
             page_key: self.fixture.page_key.clone(),
             channels: vec![channel],
@@ -141,6 +144,7 @@ impl World {
         };
         let services = Services {
             hash_key: &self.fixture.hash_key,
+            secret_keys: Some(&self.fixture.secret_keys),
             delivery: queues,
             turns: queues,
             page_key: &self.fixture.page_key,

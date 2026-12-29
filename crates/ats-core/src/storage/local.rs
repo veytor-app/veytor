@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -154,7 +154,18 @@ fn io_error(err: &io::Error) -> StorageError {
 
 /// Reads a stored file and describes it.
 fn read_object(path: &Path, key: ObjectKey) -> Result<ObjectContent, StorageError> {
-    let bytes = fs::read(path).map_err(|err| io_error(&err))?;
+    read_bounded(path, key, u64::MAX)
+}
+
+fn read_bounded(path: &Path, key: ObjectKey, limit: u64) -> Result<ObjectContent, StorageError> {
+    let file = File::open(path).map_err(|err| io_error(&err))?;
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|err| io_error(&err))?;
+    if bytes.len() as u64 > limit {
+        return Err(StorageError::TooLarge { limit });
+    }
     // Only the importer stores text, under its own namespace.
     let text = || {
         key.as_str()
@@ -251,6 +262,18 @@ impl ObjectStore for LocalFsObjectStore {
             let path = self.path_of(key);
             let key = key.clone();
             self.blocking(move || read_object(&path, key)).await
+        })
+    }
+
+    fn get_bounded<'a>(
+        &'a self,
+        key: &'a ObjectKey,
+        limit: u64,
+    ) -> BoxFuture<'a, Result<ObjectContent, StorageError>> {
+        Box::pin(async move {
+            let path = self.path_of(key);
+            let key = key.clone();
+            self.blocking(move || read_bounded(&path, key, limit)).await
         })
     }
 
@@ -387,6 +410,18 @@ mod tests {
             assert_eq!(store.verify_token(&bad), None, "{bad}");
         }
         assert_eq!(store.verify_token(&token), Some(key()));
+    }
+
+    #[test]
+    fn a_bounded_read_rejects_a_larger_file() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("note");
+        fs::write(&path, b"OggS012345").unwrap();
+        assert_eq!(
+            read_bounded(&path, key(), 9),
+            Err(StorageError::TooLarge { limit: 9 })
+        );
+        assert_eq!(read_bounded(&path, key(), 10).unwrap().bytes, b"OggS012345");
     }
 
     #[test]

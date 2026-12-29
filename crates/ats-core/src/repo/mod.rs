@@ -53,6 +53,7 @@ pub mod privacy_notice;
 pub mod privacy_requests;
 pub mod reports;
 pub mod scheduling;
+pub(crate) mod screening_audio;
 pub mod screening_question_sets;
 pub mod sessions;
 pub mod sso;

@@ -128,6 +128,8 @@ pub enum AuditAction {
     ScreeningCancelled,
     /// Staff confirmed the historical recipient of a session was the candidate (spec §6.2).
     ScreeningRecipientConfirmed,
+    /// Staff played a screening answer (spec §7.5).
+    ScreeningAudioAccessed,
     /// A job was submitted for approval (job requisitions spec §7.4).
     JobSubmitted,
     /// A submission was withdrawn before it was decided.
@@ -247,6 +249,7 @@ impl AuditAction {
     pub const ALL: &'static [Self] = &[
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
+        Self::ScreeningAudioAccessed,
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -458,6 +461,7 @@ impl AuditAction {
             Self::MessagingMessageSent => "messaging.message_sent",
             Self::ScreeningCancelled => "screening.cancelled",
             Self::ScreeningRecipientConfirmed => "screening.recipient_confirmed",
+            Self::ScreeningAudioAccessed => "screening.audio_accessed",
             Self::JobSubmitted => "job.submitted",
             Self::JobWithdrawn => "job.withdrawn",
             Self::JobApproved => "job.approved",
@@ -966,6 +970,9 @@ pub enum AuditEvent {
         session_id: Uuid,
         candidate_id: CandidateId,
         confirmed_by: Uuid,
+    },
+    ScreeningAudioAccessed {
+        message_id: Uuid,
     },
     /// A contact correction withdrew a grant made in a session (spec §6.2).
     ScreeningConsentWithdrawn {
@@ -1758,6 +1765,7 @@ impl AuditEvent {
             Self::ScreeningStatusChanged { .. } => AuditAction::ScreeningStatusChanged,
             Self::ScreeningCancelled { .. } => AuditAction::ScreeningCancelled,
             Self::ScreeningRecipientConfirmed { .. } => AuditAction::ScreeningRecipientConfirmed,
+            Self::ScreeningAudioAccessed { .. } => AuditAction::ScreeningAudioAccessed,
             Self::ScreeningConsentWithdrawn { .. } => AuditAction::ConsentWithdrawn,
             Self::MessagingMessageSent { .. } => AuditAction::MessagingMessageSent,
             Self::ConsentWithdrawn { .. } => AuditAction::ConsentWithdrawn,
@@ -1917,6 +1925,7 @@ impl AuditEvent {
                 "end_reason": end_reason,
             }),
             Self::ScreeningCancelled { session_id } => json!({ "session_id": session_id }),
+            Self::ScreeningAudioAccessed { message_id } => json!({ "message_id": message_id }),
             Self::ScreeningRecipientConfirmed {
                 session_id,
                 candidate_id,

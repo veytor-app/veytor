@@ -44,6 +44,7 @@ impl CandidateDataProvider for Screenings {
                     "turn": row.turn,
                     "content_kind": row.content_kind,
                     "body": row.body,
+                    "transcript": row.transcript,
                     "template": row.template.map(|template| template.0),
                     "at": from_micros(row.at_micros).to_string(),
                 }));
@@ -90,7 +91,7 @@ impl CandidateDataProvider for Screenings {
         _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>> {
         Box::pin(async move {
-            let ended = repo::messaging_sessions::erase(
+            let (ended, objects) = repo::messaging_sessions::erase(
                 tx,
                 reference.business_unit_id,
                 reference.candidate_id,
@@ -119,7 +120,7 @@ impl CandidateDataProvider for Screenings {
                 )
                 .await?;
             }
-            Ok(Vec::new())
+            Ok(objects)
         })
     }
 }

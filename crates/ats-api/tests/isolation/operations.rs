@@ -2329,6 +2329,10 @@ fn plans(
             "get" | "post",
             "/v1/business-units/{business_unit_id}/applications/{application_id}/screening-sessions",
         )
+        | (
+            "get",
+            "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/messages/{message_id}/audio",
+        )
         | ("get", "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}")
         | (
             "post",
@@ -2463,7 +2467,8 @@ fn screening_plans(
             "{application_id}",
             &target.pipeline.application_id.to_string(),
         )
-        .replace("{session_id}", &target.screening_session.to_string());
+        .replace("{session_id}", &target.screening_session.to_string())
+        .replace("{message_id}", &target.screening_message.to_string());
     let under = |unit: &str| path.replace("{business_unit_id}", unit);
     let mut plans: Vec<Plan> = foreign_ids(target)
         .into_iter()

@@ -1,0 +1,378 @@
+//! Message-level audio state. The caller holds the candidate and session locks before writes.
+use std::time::Duration;
+
+use jiff::{SignedDuration, Timestamp};
+use sqlx::FromRow;
+use uuid::Uuid;
+
+use super::{micros, tenant_sql};
+use crate::db::DbError;
+use crate::ids::{BusinessUnitId, CandidateId};
+use crate::storage::ObjectKey;
+use crate::tenancy::TenantTx;
+
+#[derive(FromRow, PartialEq, Eq)]
+pub(crate) struct Audio {
+    pub media_ref: Option<Vec<u8>>,
+    pub media_object_key: Option<String>,
+    pub media_upload_state: Option<String>,
+    pub media_seconds: Option<i64>,
+    pub media_bytes: Option<i32>,
+    pub media_sha256: Option<Vec<u8>>,
+    pub transcript_status: Option<String>,
+    pub in_flight: bool,
+}
+
+pub(crate) async fn read(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    session: Uuid,
+    message: Uuid,
+) -> Result<Option<Audio>, DbError> {
+    const READ: &str = "SELECT media_ref, media_object_key, media_upload_state, media_seconds,
+        media_bytes, media_sha256, transcript_status, transcription_deadline IS NOT NULL AS in_flight
+        FROM messaging_messages
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND session_id = $3
+            AND id = $4 AND counted AND content_kind = 'audio'";
+    Ok(sqlx::query_as(&tenant_sql(READ))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(session)
+        .bind(message)
+        .fetch_optional(tx.conn())
+        .await?)
+}
+
+pub(crate) async fn renew(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    session: Uuid,
+    token: Uuid,
+    needed: Duration,
+) -> Result<bool, DbError> {
+    const RENEW: &str = "UPDATE messaging_sessions SET turn_claimed_until =
+        CASE WHEN turn_claimed_until < clock_timestamp() + $5 * interval '1 second'
+         THEN clock_timestamp() + interval '5 minutes' ELSE turn_claimed_until END
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+         AND turn_claim_token = $4 AND turn_claimed_until > clock_timestamp()";
+    Ok(sqlx::query(&tenant_sql(RENEW))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(session)
+        .bind(token)
+        .bind(needed.as_secs_f64())
+        .execute(tx.conn())
+        .await?
+        .rows_affected()
+        == 1)
+}
+
+pub(crate) async fn intent(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    message: Uuid,
+    key: &ObjectKey,
+    start: Duration,
+    seconds: u32,
+    bytes: &[u8],
+) -> Result<Option<i64>, DbError> {
+    const INTENT: &str = "UPDATE messaging_messages SET media_object_key = $4,
+        media_upload_state = 'pending', media_upload_start_by = clock_timestamp() + $5 * interval '1 second',
+        media_seconds = $6, media_bytes = $7, media_sha256 = $8, updated_at = clock_timestamp()
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+        AND media_ref IS NOT NULL AND media_upload_state IS DISTINCT FROM 'confirmed'
+        AND (media_sha256 IS NULL OR media_sha256 = $8)
+        RETURNING (extract(epoch FROM media_upload_start_by) * 1000000)::bigint";
+    let digest = ring::digest::digest(&ring::digest::SHA256, bytes);
+    Ok(sqlx::query_scalar(&tenant_sql(INTENT))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(message)
+        .bind(key.as_str())
+        .bind(start.as_secs_f64())
+        .bind(i64::from(seconds))
+        .bind(bytes.len() as i32)
+        .bind(digest.as_ref())
+        .fetch_optional(tx.conn())
+        .await?)
+}
+
+pub(crate) async fn can_start(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    message: Uuid,
+    deadline: i64,
+) -> Result<bool, DbError> {
+    const START: &str = "SELECT EXISTS(SELECT 1 FROM messaging_messages
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+        AND media_upload_state = 'pending' AND media_upload_start_by > clock_timestamp()
+        AND (extract(epoch FROM media_upload_start_by) * 1000000)::bigint = $4)";
+    Ok(sqlx::query_scalar(&tenant_sql(START))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(message)
+        .bind(deadline)
+        .fetch_one(tx.conn())
+        .await?)
+}
+
+pub(crate) async fn confirm(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    message: Uuid,
+    deadline: i64,
+) -> Result<bool, DbError> {
+    const CONFIRM: &str = "UPDATE messaging_messages SET media_ref = NULL, media_upload_state = 'confirmed',
+        media_upload_start_by = NULL, updated_at = clock_timestamp()
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+        AND media_upload_state = 'pending' AND (extract(epoch FROM media_upload_start_by) * 1000000)::bigint = $4";
+    Ok(sqlx::query(&tenant_sql(CONFIRM))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(message)
+        .bind(deadline)
+        .execute(tx.conn())
+        .await?
+        .rows_affected()
+        == 1)
+}
+
+pub(crate) async fn confirmed_keys(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+) -> Result<Vec<ObjectKey>, DbError> {
+    const KEYS: &str = "SELECT media_object_key FROM messaging_messages
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+        AND media_upload_state = 'confirmed' ORDER BY id";
+    let keys: Vec<String> = sqlx::query_scalar(&tenant_sql(KEYS))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .fetch_all(tx.conn())
+        .await?;
+    keys.into_iter()
+        .map(|key| {
+            ObjectKey::parse_stored(&key)
+                .map_err(|_| DbError::Query("invalid screening audio key".into()))
+        })
+        .collect()
+}
+
+pub(crate) async fn withdraw(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+) -> Result<(), DbError> {
+    const CLEAR: &str =
+        "UPDATE messaging_messages SET transcript = NULL, transcript_status = 'withdrawn',
+        transcription_deadline = NULL, updated_at = clock_timestamp()
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+        AND transcript_status IN ('done', 'pending')";
+    sqlx::query(&tenant_sql(CLEAR))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+pub(crate) async fn finish(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    message: Uuid,
+    status: &'static str,
+    text: Option<&str>,
+) -> Result<(), DbError> {
+    const FINISH: &str = "UPDATE messaging_messages SET transcript_status = $4, transcript = $5,
+        transcription_deadline = NULL, updated_at = clock_timestamp()
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+        AND transcript_status = 'pending'";
+    sqlx::query(&tenant_sql(FINISH))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(message)
+        .bind(status)
+        .bind(text)
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+pub(crate) async fn claim(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    message: Uuid,
+) -> Result<bool, DbError> {
+    const CLAIM: &str = "UPDATE messaging_messages SET transcription_deadline = clock_timestamp() + interval '120 seconds'
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+        AND media_upload_state = 'confirmed' AND transcript_status = 'pending' AND transcription_deadline IS NULL";
+    Ok(sqlx::query(&tenant_sql(CLAIM))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(message)
+        .execute(tx.conn())
+        .await?
+        .rows_affected()
+        == 1)
+}
+
+pub(crate) async fn live(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    message: Uuid,
+    remaining: Duration,
+) -> Result<bool, DbError> {
+    const LIVE: &str = "SELECT EXISTS(SELECT 1 FROM messaging_messages
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+        AND transcription_deadline > clock_timestamp() + $4 * interval '1 second')";
+    Ok(sqlx::query_scalar(&tenant_sql(LIVE))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(message)
+        .bind(remaining.as_secs_f64())
+        .fetch_one(tx.conn())
+        .await?)
+}
+
+pub(crate) async fn due(
+    tx: &mut TenantTx,
+    now: Timestamp,
+    request: Duration,
+    reconcile: Duration,
+    limit: i64,
+) -> Result<Vec<(Uuid, Uuid)>, DbError> {
+    const DUE: &str = "SELECT m.session_id, m.id FROM messaging_messages m
+        JOIN messaging_sessions s ON s.organization_id = m.organization_id AND s.id = m.session_id
+        WHERE /*tenant*/m.organization_id = $1 AND
+        (m.transcription_deadline <= to_timestamp($2::float8 / 1000000)
+        OR (m.media_upload_state = 'pending' AND s.ended_at IS NOT NULL
+            AND m.media_upload_start_by + $3 * interval '1 second' <= to_timestamp($2::float8 / 1000000)
+            AND m.updated_at + $4 * interval '1 second' <= to_timestamp($2::float8 / 1000000)))
+        ORDER BY m.updated_at, m.id LIMIT $5";
+    Ok(sqlx::query_as(&tenant_sql(DUE))
+        .bind(tx.organization_id().as_uuid())
+        .bind(micros(now))
+        .bind(request.as_secs_f64())
+        .bind(reconcile.as_secs_f64())
+        .bind(limit)
+        .fetch_all(tx.conn())
+        .await?)
+}
+
+pub(crate) async fn expire(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    message: Uuid,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    const EXPIRE: &str =
+        "UPDATE messaging_messages SET transcript_status = 'failed', transcription_deadline = NULL
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+        AND transcription_deadline <= to_timestamp($4::float8 / 1000000)";
+    sqlx::query(&tenant_sql(EXPIRE))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(message)
+        .bind(micros(now))
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+pub(crate) async fn remove_pending(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    message: Uuid,
+    now: Timestamp,
+    wait: Option<(Duration, Duration)>,
+) -> Result<Option<ObjectKey>, DbError> {
+    const REMOVE: &str = "WITH pending AS (
+        SELECT id, media_object_key FROM messaging_messages
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+        AND media_upload_state = 'pending' AND ($5::float8 IS NULL OR
+          (media_upload_start_by + $5 * interval '1 second' <= to_timestamp($4::float8 / 1000000)
+          AND updated_at + $6 * interval '1 second' <= to_timestamp($4::float8 / 1000000)))
+        FOR UPDATE)
+        UPDATE messaging_messages m SET media_object_key = NULL, media_upload_state = NULL,
+        media_upload_start_by = NULL, media_sha256 = NULL, media_bytes = NULL, media_seconds = NULL,
+        media_ref = NULL, transcript_status = CASE WHEN transcript_status = 'pending' THEN 'failed' ELSE transcript_status END
+        FROM pending WHERE m.organization_id = $1 AND m.business_unit_id = $2 AND m.id = pending.id
+        RETURNING pending.media_object_key";
+    let key: Option<String> = sqlx::query_scalar(&tenant_sql(REMOVE))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(message)
+        .bind(micros(now))
+        .bind(wait.map(|(request, _)| request.as_secs_f64()))
+        .bind(wait.map(|(_, grace)| grace.as_secs_f64()))
+        .fetch_optional(tx.conn())
+        .await?;
+    key.map(|key| {
+        ObjectKey::parse_stored(&key)
+            .map_err(|_| DbError::Query("invalid screening audio key".into()))
+    })
+    .transpose()
+}
+
+pub(crate) async fn failed_download(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    message: Uuid,
+) -> Result<(), DbError> {
+    const FAILED: &str = "UPDATE messaging_messages SET media_ref = NULL,
+        transcript_status = CASE WHEN transcript_status = 'pending' THEN 'failed' ELSE transcript_status END
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
+    sqlx::query(&tenant_sql(FAILED))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(message)
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+pub(crate) async fn stop(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    session: Uuid,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    const STOP: &str = "UPDATE messaging_messages SET media_ref = NULL, transcript = NULL,
+        transcript_status = 'failed', transcription_deadline = NULL, media_object_key = NULL,
+        media_upload_state = NULL, media_sha256 = NULL, media_seconds = NULL, media_bytes = NULL
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND session_id = $3
+        AND media_upload_state IS DISTINCT FROM 'pending' AND content_kind = 'audio' AND transcript_status IS NOT NULL";
+    const KEYS: &str = "SELECT media_object_key FROM messaging_messages
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND session_id = $3
+        AND media_upload_state = 'confirmed' ORDER BY id FOR UPDATE";
+    let keys: Vec<String> = sqlx::query_scalar(&tenant_sql(KEYS))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(session)
+        .fetch_all(tx.conn())
+        .await?;
+    sqlx::query(&tenant_sql(STOP))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(session)
+        .execute(tx.conn())
+        .await?;
+    for key in keys {
+        let key = ObjectKey::parse_stored(&key)
+            .map_err(|_| DbError::Query("invalid screening audio key".into()))?;
+        super::object_deletions::schedule(
+            tx,
+            &super::object_deletions::NewDeletion {
+                object_key: &key,
+                reason: super::object_deletions::DeletionReason::Disposed,
+                erasure_request_id: None,
+                due: super::object_deletions::Due::AtOnce,
+            },
+            now,
+        )
+        .await?;
+    }
+    Ok(())
+}

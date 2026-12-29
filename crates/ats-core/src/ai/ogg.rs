@@ -64,7 +64,8 @@ pub fn opus_seconds(bytes: &[u8]) -> Option<u32> {
     let pre_skip = u64::from(u16::from_le_bytes(head.get(10..12)?.try_into().ok()?));
     let mut rest = bytes;
     let mut last = 0;
-    while let Some((page, after)) = page(rest) {
+    while !rest.is_empty() {
+        let (page, after) = page(rest)?;
         rest = after;
         // All ones: no packet ends on this page.
         if page.serial == stream && page.granule != u64::MAX {
@@ -178,6 +179,13 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+
+    #[test]
+    fn a_truncated_final_page_cannot_turn_long_audio_into_zero_seconds() {
+        let mut file = opus_fixture(601, &[]);
+        file.pop();
+        assert_eq!(opus_seconds(&file), None);
+    }
 
     proptest! {
         #[test]

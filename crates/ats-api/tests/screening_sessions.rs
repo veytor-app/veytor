@@ -74,6 +74,7 @@ impl World {
         state.screening_hash_key = Some(testing::screening_hash_key());
         let key = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
         state.screening = Some(ScreeningConfig {
+            upload: Default::default(),
             page_key: PageTokenKey::from_lookup(&|_| Some(key.clone()))
                 .unwrap()
                 .unwrap(),
@@ -226,6 +227,15 @@ async fn a_recruiter_starts_reads_and_cancels_a_screening() {
         .await;
     assert_eq!(read.status, 200, "{}", read.text);
 
+    let message = session["timeline"][0]["id"].as_str().unwrap();
+    let audio = world.uri(&format!("screening-sessions/{id}/messages/{message}/audio"));
+    let missing = world.uri(&format!(
+        "screening-sessions/{id}/messages/{}/audio",
+        uuid::Uuid::new_v4()
+    ));
+    let absent = world.get(recruiter, &audio).await;
+    assert_eq!(absent.status, 404);
+    assert_eq!(world.get(recruiter, &missing).await.status, 404);
     let cancel = world.uri(&format!("screening-sessions/{id}/cancel"));
     let cancelled = world.post(recruiter, &cancel, None).await;
     assert_eq!(cancelled.status, 200, "{}", cancelled.text);
@@ -308,6 +318,15 @@ async fn an_api_key_starts_and_cancels_a_screening() {
         .await;
     assert_eq!(started.status, 201, "{}", started.text);
     let id = started.json()["id"].as_str().unwrap().to_owned();
+    let message = session["timeline"][0]["id"].as_str().unwrap();
+    let audio = world.uri(&format!("screening-sessions/{id}/messages/{message}/audio"));
+    let missing = world.uri(&format!(
+        "screening-sessions/{id}/messages/{}/audio",
+        uuid::Uuid::new_v4()
+    ));
+    let absent = world.get(recruiter, &audio).await;
+    assert_eq!(absent.status, 404);
+    assert_eq!(world.get(recruiter, &missing).await.status, 404);
     let cancel = world.uri(&format!("screening-sessions/{id}/cancel"));
     let cancelled = world.with_key(&key, "POST", &cancel, None).await;
     assert_eq!(cancelled.status, 200, "{}", cancelled.text);

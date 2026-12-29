@@ -268,6 +268,20 @@ pub trait ObjectStore: Send + Sync + fmt::Debug {
     ) -> BoxFuture<'a, Result<StoredObject, StorageError>>;
 
     fn get<'a>(&'a self, key: &'a ObjectKey) -> BoxFuture<'a, Result<ObjectContent, StorageError>>;
+    /// A bounded read for callers with a tighter budget than the store's object limit.
+    fn get_bounded<'a>(
+        &'a self,
+        key: &'a ObjectKey,
+        limit: u64,
+    ) -> BoxFuture<'a, Result<ObjectContent, StorageError>> {
+        Box::pin(async move {
+            let content = self.get(key).await?;
+            if content.bytes.len() as u64 > limit {
+                return Err(StorageError::TooLarge { limit });
+            }
+            Ok(content)
+        })
+    }
 
     fn head<'a>(&'a self, key: &'a ObjectKey) -> BoxFuture<'a, Result<StoredObject, StorageError>>;
 
