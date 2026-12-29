@@ -57,7 +57,15 @@ test("recruiters manage templates and the job's ideal DISC profile", async ({ ap
     await control("question-0-option-0").fill("Yes");
     await control("question-0-option-1").fill("No");
     await control("question-0-option-1-answer").check();
+    const url = new URL(`v1/business-units/${unit}/assessment-templates`, app.monitor.apiBase).toString();
+    app.monitor.expectErrorResponse({ url, status: 422 });
+    const refusal = page.waitForResponse((response) => response.url() === url && response.status() === 422);
     await control("template-save").click();
+    expect(await (await refusal).json()).toMatchObject({
+      errors: [
+        { pointer: "/questions/0/prompt", code: "assessment.compliance.generic.knockout.pregnancy", start: 7, end: 23 },
+      ],
+    });
     await expect(control("template-error")).toBeVisible();
     await expect(control("question-0-prompt")).toHaveValue(blocked);
     await expect(page.locator("#question-0-prompt-feedback mark")).toHaveText("Are you pregnant");
