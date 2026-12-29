@@ -94,35 +94,62 @@ test("staff see whose export they complete, and that it left records out", async
   }
 });
 
-test("a candidate is told that their download left records out", async ({ app, page, account }) => {
+test("a candidate is told what their download left out", async ({ app, page, account }) => {
   test.setTimeout(180_000);
   await useOwnClientAddress(page);
   const requestId = randomUUID();
+  const others = [randomUUID(), randomUUID()] as const;
+  const completed = (id: string, completeness: "partial" | "complete" | null) => ({
+    id,
+    kind: "export" as const,
+    status: "completed" as const,
+    received_via: "portal" as const,
+    completeness,
+    created_at: new Date().toISOString(),
+    completed_at: new Date().toISOString(),
+    due_at: new Date().toISOString(),
+    has_response: false,
+  });
   await rewrite<Schema["PortalMe"]>(page, apiUrl(app, "v1/portal/me"), (me) => ({
     ...me,
-    requests: [
-      {
-        id: requestId,
-        kind: "export",
-        status: "completed",
-        received_via: "portal",
-        completeness: "partial",
-        created_at: new Date().toISOString(),
-        completed_at: new Date().toISOString(),
-        due_at: new Date().toISOString(),
-        has_response: false,
-      },
-    ],
+    requests: [completed(requestId, "partial"), completed(others[0], "complete"), completed(others[1], null)],
   }));
   const exportUrl = apiUrl(app, "v1/portal/export");
-  await rewrite<Schema["CandidateExport"]>(page, exportUrl, (file) => ({ ...file, ...partial }));
+  let gap: typeof partial = partial;
+  await rewrite<Schema["CandidateExport"]>(page, exportUrl, (file) => ({ ...file, ...gap }));
   await signInToPortal(app, account);
 
   const uncounted = `${app.t("privacy.incomplete.candidate.uncounted")} ${app.t("privacy.incomplete.candidate.rest")}`;
   await expect(page.getByTestId(`privacy-request-${requestId}`).getByTestId("export-incomplete")).toHaveText(uncounted);
-  expect(await answerTo(page, "GET", exportUrl, () => page.getByTestId("privacy-export-download").click())).toBe(200);
-  await expect(page.getByTestId("privacy-export-done").getByTestId("export-incomplete")).toHaveText(
-    `${app.t("privacy.incomplete.candidate.counted_other", { count: "2" })} ${app.t("privacy.incomplete.candidate.rest")}`,
-  );
+  for (const id of others) {
+    await expect(page.getByTestId(`privacy-request-${id}`)).toBeVisible();
+    await expect(page.getByTestId(`privacy-request-${id}`).getByTestId("export-incomplete")).toHaveCount(0);
+  }
+  const download = async () => {
+    expect(await answerTo(page, "GET", exportUrl, () => page.getByTestId("privacy-export-download").click())).toBe(200);
+  };
+  const done = page.getByTestId("privacy-export-done");
+  const note = done.getByTestId("export-incomplete");
+  const counted = app.t("privacy.incomplete.candidate.counted_other", { count: "2" });
+  const offers = app.t("privacy.incomplete.candidate.offers");
+  const rest = app.t("privacy.incomplete.candidate.rest");
+  await download();
+  await expect(note).toHaveText(`${counted} ${rest}`);
   await page.screenshot({ path: test.info().outputPath("portal-incomplete.png"), animations: "disabled" });
+
+  // Withheld offers get no number.
+  gap = { status: "partial", offers_status: "partial", omitted: [] };
+  await download();
+  await expect(note).toHaveText(`${app.t("privacy.incomplete.candidate.uncounted")} ${offers} ${rest}`);
+  await expect(note).not.toContainText(/\d/);
+
+  // Both: the offers stay outside the count.
+  gap = { ...partial, offers_status: "partial" };
+  await download();
+  await expect(note).toHaveText(`${counted} ${offers} ${rest}`);
+
+  gap = { status: "complete", offers_status: "complete", omitted: [] };
+  await download();
+  await expect(done).toBeVisible();
+  await expect(note).toHaveCount(0);
 });

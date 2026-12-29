@@ -113,7 +113,8 @@ export function PortalRequests({
                   </TableCell>
                   <TableCell>
                     <PortalRequestStatus status={request.status} testId={`privacy-request-status-${request.id}`} />
-                    {request.completeness === "partial" ? (
+                    {/* A file downloaded here says itself what it left out; until then the request does. */}
+                    {(request.id in gaps ? gaps[request.id] : request.completeness === "partial") ? (
                       <span className="mt-1 block max-w-64 min-w-40 text-xs whitespace-normal">
                         <IncompleteExport audience="candidate" gap={gaps[request.id] ?? undefined} />
                       </span>

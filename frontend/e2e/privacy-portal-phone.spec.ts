@@ -324,6 +324,19 @@ test("a phone-only candidate can correct a wrong code and choose their unit", as
   await expect(card.getByTestId(/due|overdue/)).toHaveCount(0);
   await expect(page.getByTestId(`privacy-confirm-${request.id}`)).toHaveCount(0);
   expect(downloads).toEqual([]);
+
+  // A phone session is not told how complete an export was: the API leaves `completeness` out.
+  await page.route(apiUrl(app, `v1/portal/me?locale=${app.locale}`), async (route) => {
+    const answered = await route.fetch();
+    const me: ApiPortalMe = await answered.json();
+    const requests = me.requests.map(({ completeness: _, ...entry }) => ({ ...entry, status: "completed" }));
+    await route.fulfill({ response: answered, json: { ...me, requests } });
+  });
+  await page.reload();
+  await expect(page.getByTestId(`privacy-request-status-${request.id}`)).toHaveText(
+    app.t("candidates.requests.statuses.completed"),
+  );
+  await expect(page.getByTestId("export-incomplete")).toHaveCount(0);
 });
 
 for (const scenario of [
@@ -1086,6 +1099,20 @@ for (const scenario of [
     expect(submissions).toEqual([stale]);
     expect(downloads).toEqual([]);
 
+    // A partial file is the real one with its completeness members replaced.
+    if (kind === "export") {
+      await page.route(
+        url(path),
+        async (route) => {
+          const response = await route.fetch();
+          await route.fulfill({
+            response,
+            json: { ...(await response.json()), status: "partial", offers_status: "partial", omitted: [] },
+          });
+        },
+        { times: 1 },
+      );
+    }
     const confirmed = post(path);
     const download = kind === "export" ? page.waitForEvent("download") : null;
     await submit();
@@ -1095,6 +1122,13 @@ for (const scenario of [
     if (download) {
       const file = await download;
       expect(JSON.parse(await readFile(await file.path(), "utf8")).candidate.email).toBe(email);
+      await expect(page.getByTestId(`privacy-request-${request.id}`).getByTestId("export-incomplete")).toHaveText(
+        [
+          app.t("privacy.incomplete.candidate.uncounted"),
+          app.t("privacy.incomplete.candidate.offers"),
+          app.t("privacy.incomplete.candidate.rest"),
+        ].join(" "),
+      );
     } else {
       await expect(page.getByTestId("privacy-erasure-receipt-id")).toHaveText(request.id);
     }

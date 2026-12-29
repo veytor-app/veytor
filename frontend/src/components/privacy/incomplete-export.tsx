@@ -13,8 +13,7 @@ export function IncompleteExport({ audience, gap }: { audience: "staff" | "candi
       {gap?.records
         ? t(`privacy.incomplete.${audience}.counted`, { count: gap.records })
         : t(`privacy.incomplete.${audience}.uncounted`)}
-      {gap?.records && gap.offers ? ` ${t(`privacy.incomplete.${audience}.offers`)}` : null}{" "}
-      {t(`privacy.incomplete.${audience}.rest`)}
+      {gap?.offers ? ` ${t(`privacy.incomplete.${audience}.offers`)}` : null} {t(`privacy.incomplete.${audience}.rest`)}
     </span>
   );
 }

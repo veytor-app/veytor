@@ -4129,14 +4129,14 @@
         "counted_one": "A exportação está incompleta: {{count}} registro de um contato anterior não está nela.",
         "counted_other": "A exportação está incompleta: {{count}} registros de um contato anterior não estão nela.",
         "uncounted": "A exportação está incompleta.",
-        "offers": "Algumas propostas também não estão nela.",
+        "offers": "Algumas propostas não estão no arquivo.",
         "rest": "Responda o restante manualmente."
       },
       "candidate": {
         "counted_one": "Esta exportação está incompleta: {{count}} registro não está nela.",
         "counted_other": "Esta exportação está incompleta: {{count}} registros não estão nela.",
         "uncounted": "Esta exportação está incompleta.",
-        "offers": "Algumas propostas também não estão nela.",
+        "offers": "Algumas propostas não estão no arquivo.",
         "rest": "A equipe responde o restante manualmente."
       }
     }
