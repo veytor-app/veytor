@@ -215,7 +215,7 @@ pub async fn list_spam_clusters(
         .transpose()?
         .map(|cursor| (cursor.at, SpamClusterId::from_uuid(cursor.id)));
     let status = query.status.map_or(ClusterStatus::Open, Into::into);
-    let mut tx = scope.ctx.tenant_tx().await?;
+    let mut tx = scope.ctx.tenant_read_snapshot().await?;
     let mut rows = clusters::list(
         &mut tx,
         unit,
@@ -283,7 +283,7 @@ pub async fn get_spam_cluster(
         .map(decode_cursor)
         .transpose()?
         .map(|cursor| (cursor.at, ApplicationId::from_uuid(cursor.id)));
-    let mut tx = scope.ctx.tenant_tx().await?;
+    let mut tx = scope.ctx.tenant_read_snapshot().await?;
     let row = clusters::get(&mut tx, unit, id)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -446,7 +446,7 @@ pub async fn get_job_spam_summary(
     let job = Uuid::parse_str(&raw_job)
         .map(JobId::from_uuid)
         .map_err(|_| ApiError::NotFound)?;
-    let mut tx = scope.ctx.tenant_tx().await?;
+    let mut tx = scope.ctx.tenant_read_snapshot().await?;
     repo::jobs::get(&mut tx, unit, job)
         .await?
         .ok_or(ApiError::NotFound)?;
