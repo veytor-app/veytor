@@ -67,3 +67,5 @@ pub struct Segment {
     pub end_ms: u32,
     pub text: String,
 }
+
+pub mod webvtt;
