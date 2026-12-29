@@ -8,6 +8,10 @@ const BUILT: &str = concat!(
     r#"<meta property="og:title" content="Veytor"/>"#,
     r#"<meta property="og:description" content="The hiring platform."/>"#,
     r#"<meta property="og:image" content="/og-image-1200x630.png"/>"#,
+    r#"<meta property="og:image:width" content="1200"/>"#,
+    r#"<meta property="og:image:height" content="630"/>"#,
+    r#"<meta name="twitter:card" content="summary_large_image"/>"#,
+    r#"<meta name="twitter:image" content="/og-image-1200x630.png"/>"#,
     r#"<script>(function(){if(1>0){document.title="<title>"}})();</script></head><body>"#,
     r#"<!--$--><script data-tsr-stream-part="">self.a=1</script>"#,
     r#"<script type="module" async="" src="/assets/index-Ce.js"></script></body></html>"#,
@@ -41,6 +45,13 @@ fn a_render_changes_the_head_values_in_place_and_escapes_them() {
     assert!(page.contains(
         r#"<meta property="og:image" content="https://cdn.example.com/a.png?x=&quot;&lt;"/>"#
     ));
+    // The other image tags describe the same picture, whose size is not known.
+    assert!(page.contains(
+        r#"<meta name="twitter:image" content="https://cdn.example.com/a.png?x=&quot;&lt;"/>"#
+    ));
+    assert!(!page.contains("og:image:width"));
+    assert!(!page.contains("og:image:height"));
+    assert!(!page.contains("og-image-1200x630"));
     for once in [
         r#"<link rel="canonical" href="https://ats.example.com/careers/acme"/>"#,
         r#"<link rel="alternate" hreflang="pt-BR" href="https://ats.example.com/careers/acme"/>"#,
@@ -67,7 +78,14 @@ fn absent_values_keep_the_shells_own_and_add_no_link() {
     let page = Shell::parse(BUILT).unwrap().render(&head, "");
 
     assert!(page.contains(r#"<meta name="description" content="The hiring platform."/>"#));
-    assert!(page.contains(r#"<meta property="og:image" content="/og-image-1200x630.png"/>"#));
+    for kept in [
+        r#"<meta property="og:image" content="/og-image-1200x630.png"/>"#,
+        r#"<meta property="og:image:width" content="1200"/>"#,
+        r#"<meta property="og:image:height" content="630"/>"#,
+        r#"<meta name="twitter:image" content="/og-image-1200x630.png"/>"#,
+    ] {
+        assert!(page.contains(kept), "{kept}");
+    }
     assert!(!page.contains("canonical"));
     assert!(!page.contains("hreflang"));
     assert!(!page.contains("og:url"));
@@ -129,6 +147,31 @@ async fn a_new_build_is_loaded_and_a_broken_one_keeps_the_last_good_copy() {
     assert_eq!(file.current().await.original(), newer);
 
     std::fs::remove_file(&path).unwrap();
+    assert_eq!(file.current().await.original(), newer);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_build_that_becomes_readable_is_loaded() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("index.html");
+    std::fs::write(&path, BUILT).unwrap();
+    let file = ShellFile::load(path.clone()).unwrap();
+    let mode = |mode| std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode));
+
+    let newer = BUILT.replace("index-Ce.js", "index-Newer.js");
+    std::fs::write(&path, &newer).unwrap();
+    mode(0o000).unwrap();
+    assert!(
+        std::fs::read(&path).is_err(),
+        "the test must not run as root"
+    );
+    assert_eq!(file.current().await.original(), BUILT);
+
+    // The time and the size stay the same.
+    mode(0o644).unwrap();
     assert_eq!(file.current().await.original(), newer);
 }
 

@@ -143,13 +143,13 @@ pub fn job_body_html(job: &PublicJob) -> String {
 
 /// The fixed texts of a job body, from `country_packs/generic/job_posting.<language>.json`.
 #[derive(Deserialize)]
-struct Texts {
-    requirements_heading: String,
-    must_have: String,
+pub(crate) struct Texts {
+    pub(crate) requirements_heading: String,
+    pub(crate) must_have: String,
 }
 
 /// Each file is parsed once: a feed request renders thousands of job bodies.
-fn texts(language: JobLanguage) -> &'static Texts {
+pub(crate) fn texts(language: JobLanguage) -> &'static Texts {
     static EN_US: LazyLock<Texts> = LazyLock::new(|| {
         parse_texts(include_str!(
             "../country_packs/generic/job_posting.en-US.json"

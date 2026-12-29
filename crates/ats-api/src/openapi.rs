@@ -195,6 +195,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(career_site::get_career_site_revision))
         .routes(routes!(career_site::generate_career_site_revision))
         .routes(routes!(career_site::publish_career_site_revision))
+        .routes(routes!(career_site::list_career_site_inspirations))
         .routes(routes!(career_site::list_public_career_sites))
         .routes(routes!(career_site::get_public_career_site))
         .routes(routes!(public_jobs::list_public_jobs))
@@ -258,6 +259,12 @@ fn documented_routes() -> OpenApiRouter<AppState> {
             )),
         )
         .routes(routes!(fast_apply::request_application_code))
+        .routes(routes!(fast_apply::get_talent_pool_form))
+        .routes(
+            routes!(fast_apply::submit_to_talent_pool).layer(DefaultBodyLimit::max(
+                fast_apply::MAX_APPLICATION_BODY_BYTES,
+            )),
+        )
         .routes(routes!(job_workflow::submit_job))
         .routes(routes!(job_workflow::withdraw_job))
         .routes(routes!(job_workflow::approve_job))

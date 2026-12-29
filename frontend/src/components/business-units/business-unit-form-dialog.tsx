@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import { isApiError } from "@/lib/api-client";
 import {
   BUSINESS_UNITS_QUERY_KEY,
@@ -23,12 +24,14 @@ import {
   countriesQueryOptions,
   createBusinessUnit,
   DISTANCE_UNITS,
+  MAX_WEBSITE_URL_CHARS,
   serverFieldErrors,
   type UpdateBusinessUnit,
   updateBusinessUnit,
 } from "@/lib/business-units";
 import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
 import { isTranslationKey } from "@/lib/i18n";
+import { INDUSTRY_VERTICALS } from "@/lib/industry-verticals";
 import { isNotSent, onlineWrites } from "@/lib/not-sent";
 import { SESSION_QUERY_KEY } from "@/lib/session";
 
@@ -61,6 +64,9 @@ function useSortedCountries(countries: readonly Country[] | undefined): { countr
     .map((country) => ({ country, name: countryName(country.code) ?? country.code }))
     .toSorted((a, b) => collator.compare(a.name, b.name));
 }
+
+/** Radix selects have no empty value: this one stands for "none" and is stored as `""`. */
+const NONE = "none";
 
 export type BusinessUnitFormDialogProps = {
   /** The unit to edit, or `null` to create one. */
@@ -117,7 +123,14 @@ function BusinessUnitForm({ unit, onDone }: { unit: BusinessUnit | null; onDone:
   const save = async (values: BusinessUnitFormValues) => {
     const taxId = taxIdKind && values.tax_id !== "" ? values.tax_id : null;
     if (!unit) {
-      return createBusinessUnit(queryClient, { ...values, tax_id: taxId });
+      const { industry_vertical, company_summary, website_url, ...required } = values;
+      return createBusinessUnit(queryClient, {
+        ...required,
+        tax_id: taxId,
+        ...(industry_vertical ? { industry_vertical } : {}),
+        ...(company_summary ? { company_summary } : {}),
+        ...(website_url ? { website_url } : {}),
+      });
     }
     // Only what changed, so an untouched tax ID is not sent again.
     const send = (name: keyof UpdateBusinessUnit & keyof BusinessUnitFormValues) =>
@@ -129,6 +142,10 @@ function BusinessUnitForm({ unit, onDone }: { unit: BusinessUnit | null; onDone:
       ...(send("currency_code") ? { currency_code: values.currency_code } : {}),
       ...(send("distance_unit") ? { distance_unit: values.distance_unit } : {}),
       ...(send("is_external_client") ? { is_external_client: values.is_external_client } : {}),
+      // `null` clears a member of the public profile: the API refuses an empty text.
+      ...(send("industry_vertical") ? { industry_vertical: values.industry_vertical || null } : {}),
+      ...(send("company_summary") ? { company_summary: values.company_summary || null } : {}),
+      ...(send("website_url") ? { website_url: values.website_url || null } : {}),
     };
     try {
       return await updateBusinessUnit(queryClient, unit.id, changes);
@@ -340,6 +357,69 @@ function BusinessUnitForm({ unit, onDone }: { unit: BusinessUnit | null; onDone:
             />
           )}
         />
+
+        <FieldShell
+          testId="industry"
+          label={t("settings.businessUnits.form.industry")}
+          error={errorText(errors.industry_vertical?.message)}
+        >
+          {(control) => (
+            <Controller
+              control={form.control}
+              name="industry_vertical"
+              render={({ field }) => (
+                <Select
+                  value={field.value === "" ? NONE : field.value}
+                  onValueChange={(value) => field.onChange(value === NONE ? "" : value)}
+                >
+                  <SelectTrigger {...control} ref={field.ref} className="w-full" data-testid="field-industry">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper" className="max-h-72" data-testid="industry-options">
+                    <SelectItem value={NONE} data-testid="industry-option-none">
+                      {t("settings.businessUnits.form.industryNone")}
+                    </SelectItem>
+                    {INDUSTRY_VERTICALS.map((vertical) => (
+                      <SelectItem key={vertical} value={vertical} data-testid={`industry-option-${vertical}`}>
+                        {t(`settings.businessUnits.verticals.${vertical}`)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            />
+          )}
+        </FieldShell>
+
+        <FieldShell
+          testId="company-summary"
+          label={t("settings.businessUnits.form.companySummary")}
+          hint={t("settings.businessUnits.form.companySummaryHint")}
+          error={errorText(errors.company_summary?.message)}
+        >
+          {(control) => (
+            <Textarea {...control} data-testid="field-company-summary" rows={4} {...form.register("company_summary")} />
+          )}
+        </FieldShell>
+
+        <FieldShell
+          testId="website"
+          label={t("settings.businessUnits.form.website")}
+          hint={t("settings.businessUnits.form.websiteHint")}
+          error={errorText(errors.website_url?.message)}
+        >
+          {(control) => (
+            <Input
+              {...control}
+              data-testid="field-website"
+              type="url"
+              autoComplete="url"
+              spellCheck={false}
+              maxLength={MAX_WEBSITE_URL_CHARS}
+              {...form.register("website_url")}
+            />
+          )}
+        </FieldShell>
 
         {generalError ? (
           <p

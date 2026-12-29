@@ -18,7 +18,13 @@ export type DistanceUnit = components["schemas"]["DistanceUnitName"];
 export type RoleMatrix = components["schemas"]["RoleMatrix"];
 export type UnitMember = components["schemas"]["MemberBody"];
 
+export type IndustryVertical = components["schemas"]["IndustryVertical"];
+
 export const DISTANCE_UNITS: readonly DistanceUnit[] = ["km", "mi"];
+
+/** The API's limits of a unit's public profile (career builder spec §5.1). */
+export const MAX_COMPANY_SUMMARY_CHARS = 1000;
+export const MAX_WEBSITE_URL_CHARS = 512;
 
 /** A request a signed-in user may not make: their role does not grant the permission (spec §4). */
 export const FORBIDDEN_TYPE = "urn:talvoro:problem:forbidden";
@@ -145,6 +151,9 @@ export const BUSINESS_UNIT_FIELDS = [
   "currency_code",
   "distance_unit",
   "is_external_client",
+  "industry_vertical",
+  "company_summary",
+  "website_url",
 ] as const;
 export type BusinessUnitField = (typeof BUSINESS_UNIT_FIELDS)[number];
 

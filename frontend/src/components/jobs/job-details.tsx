@@ -34,8 +34,16 @@ function NotSet() {
  * A job read-only (job requisitions spec §9 S5 AC 2): every value the editor has, for a job that is
  * not a `draft` or a user without `jobs.manage`.
  */
-export function JobDetails({ job, openingActions }: { job: Job; openingActions?: WorkflowActions }) {
-  const { t } = useTranslation();
+export function JobDetails({
+  job,
+  openingActions,
+  showValidThrough = true,
+}: {
+  job: Job;
+  openingActions?: WorkflowActions;
+  showValidThrough?: boolean;
+}) {
+  const { t, i18n } = useTranslation();
   const labels = useJobLabels();
   const profile = useQuery(jobProfileQueryOptions(job.location.country_code));
   const contractType = job.contract_type
@@ -74,6 +82,17 @@ export function JobDetails({ job, openingActions }: { job: Job; openingActions?:
           <Detail testId="job-details-salary" term={t("jobs.editor.sections.salary")}>
             {salary ?? <NotSet />}
           </Detail>
+          {showValidThrough ? (
+            <Detail testId="job-details-valid-through" term={t("jobs.editor.fields.validThrough")}>
+              {job.valid_through ? (
+                <time dateTime={job.valid_through} className="tabular-nums" {...USER_CONTENT}>
+                  {new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium" }).format(new Date(job.valid_through))}
+                </time>
+              ) : (
+                <NotSet />
+              )}
+            </Detail>
+          ) : null}
           <Detail testId="job-details-headcount" term={t("jobs.columns.headcount")}>
             <span className="tabular-nums" {...USER_CONTENT}>
               {job.headcount.total - job.headcount.cancelled}

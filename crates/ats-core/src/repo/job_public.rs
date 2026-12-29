@@ -45,6 +45,7 @@ macro_rules! summary_columns {
        (extract(epoch FROM j.opened_at) * 1000000)::bigint AS opened_at"
     };
 }
+pub(super) use summary_columns;
 
 /// The criteria of the job, in order, with the public members only.
 macro_rules! requirements_column {
@@ -330,7 +331,7 @@ fn read_requirements(row: &PgRow) -> Result<Vec<PublicRequirementRow>, DbError> 
     Ok(requirements.into_iter().map(|item| item.0).collect())
 }
 
-fn read_summary(row: &PgRow) -> Result<PublicSummaryRow, DbError> {
+pub(super) fn read_summary(row: &PgRow) -> Result<PublicSummaryRow, DbError> {
     let text = |column: &'static str| -> Result<String, DbError> { Ok(row.try_get(column)?) };
     let min: Option<i64> = row.try_get("salary_min_cents")?;
     let max: Option<i64> = row.try_get("salary_max_cents")?;
