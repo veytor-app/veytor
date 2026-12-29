@@ -15,7 +15,7 @@ use axum::Json;
 use axum::extract::{Path, Query, Request, State, rejection::QueryRejection};
 use axum::http::StatusCode;
 
-use crate::auth::BusinessUnitScope;
+use crate::auth::{BusinessUnitScope, scope::StaffBusinessUnitScope};
 use crate::error::{ApiError, ProblemDetails};
 use crate::interview_contract::{
     CopilotInterviewUpload, Interview, InterviewAttempts, InterviewList, InterviewSummary,
@@ -167,7 +167,6 @@ mod tests {
 /// What every operation checks first: a person's session, never an API key, with `permission`
 /// in the unit.
 fn reach(scope: &BusinessUnitScope, permission: UnitPermission) -> Result<(), ApiError> {
-    scope.ctx.staff_principal().ok_or(ApiError::Forbidden)?;
     scope.ctx.require_in(scope.business_unit.id, permission)?;
     Ok(())
 }
@@ -195,7 +194,7 @@ fn reach(scope: &BusinessUnitScope, permission: UnitPermission) -> Result<(), Ap
 )]
 pub async fn create_copilot_interview(
     State(state): State<AppState>,
-    scope: BusinessUnitScope,
+    StaffBusinessUnitScope(scope): StaffBusinessUnitScope,
     Path((_, raw)): Path<(String, String)>,
     request: Request,
 ) -> Result<(StatusCode, Json<Interview>), ApiError> {
@@ -294,7 +293,7 @@ fn detail(row: transcripts::Metadata) -> Interview {
 )]
 pub async fn list_recorded_interviews(
     State(state): State<AppState>,
-    scope: BusinessUnitScope,
+    StaffBusinessUnitScope(scope): StaffBusinessUnitScope,
     Path((_, raw)): Path<(String, String)>,
 ) -> Result<Json<InterviewList>, ApiError> {
     let access = access(&scope)?;
@@ -339,7 +338,7 @@ pub async fn list_recorded_interviews(
 )]
 pub async fn get_recorded_interview(
     State(state): State<AppState>,
-    scope: BusinessUnitScope,
+    StaffBusinessUnitScope(scope): StaffBusinessUnitScope,
     Path((_, raw)): Path<(String, String)>,
 ) -> Result<Json<Interview>, ApiError> {
     let access = access(&scope)?;
@@ -368,13 +367,19 @@ pub async fn get_recorded_interview(
     ),
 )]
 pub async fn delete_recorded_interview(
-    scope: BusinessUnitScope,
+    State(state): State<AppState>,
+    StaffBusinessUnitScope(scope): StaffBusinessUnitScope,
     Path((_, raw)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
     reach(&scope, UnitPermission::InterviewsManage)?;
-    path_id(&raw)?;
-    // Nothing is stored under this ID yet.
-    Err(ApiError::NotFound)
+    let access = access(&scope)?;
+    let id = InterviewId::from_uuid(path_id(&raw)?);
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    let result = transcripts::delete(&mut tx, access, id, state.clock.now())
+        .await
+        .map_err(|error| interview_error(error, &state));
+    end_guarded(tx, result, state.lock_timeout).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Set the role of every speaker label.
@@ -398,7 +403,7 @@ pub async fn delete_recorded_interview(
 )]
 pub async fn set_interview_speakers(
     State(state): State<AppState>,
-    scope: BusinessUnitScope,
+    StaffBusinessUnitScope(scope): StaffBusinessUnitScope,
     Path((_, raw)): Path<(String, String)>,
     input: Result<ApiJson<SpeakersInput>, ApiError>,
 ) -> Result<Json<Interview>, ApiError> {
@@ -439,7 +444,7 @@ pub async fn set_interview_speakers(
 )]
 pub async fn get_interview_transcript(
     State(state): State<AppState>,
-    scope: BusinessUnitScope,
+    StaffBusinessUnitScope(scope): StaffBusinessUnitScope,
     Path((_, raw)): Path<(String, String)>,
     query: Result<Query<TranscriptQuery>, QueryRejection>,
 ) -> Result<Json<Transcript>, ApiError> {
@@ -481,7 +486,7 @@ pub struct TranscriptQuery {
     ),
 )]
 pub async fn put_interview_recording(
-    scope: BusinessUnitScope,
+    StaffBusinessUnitScope(scope): StaffBusinessUnitScope,
     Path((_, raw)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
     reach(&scope, UnitPermission::InterviewsFeedbackWrite)?;
@@ -506,7 +511,7 @@ pub async fn put_interview_recording(
     ),
 )]
 pub async fn delete_interview_recording(
-    scope: BusinessUnitScope,
+    StaffBusinessUnitScope(scope): StaffBusinessUnitScope,
     Path((_, raw)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
     reach(&scope, UnitPermission::InterviewsManage)?;
@@ -533,7 +538,7 @@ pub async fn delete_interview_recording(
     ),
 )]
 pub async fn get_interview_recording(
-    scope: BusinessUnitScope,
+    StaffBusinessUnitScope(scope): StaffBusinessUnitScope,
     Path((_, raw)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
     reach(&scope, UnitPermission::InterviewsFeedbackWrite)?;

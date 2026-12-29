@@ -421,6 +421,104 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND interview_id 
   AND search_vector @@ $4::tsquery
 ORDER BY start_ms, segment_id";
 
+const DELETE_TURNS: &str = "
+DELETE FROM interview_turns t USING interview_attempts a
+WHERE /*tenant*/t.organization_id = $1 AND t.business_unit_id = $2
+  AND a.organization_id = t.organization_id AND a.business_unit_id = t.business_unit_id
+  AND a.id = t.attempt_id AND a.interview_id = $3";
+const DELETE_ATTEMPTS: &str = "
+DELETE FROM interview_attempts
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND interview_id = $3
+RETURNING recording_object_key";
+const DELETE_SEGMENTS: &str = "
+DELETE FROM interview_transcript_segments
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND interview_id = $3";
+const DELETE_INTERVIEW: &str = "
+DELETE FROM interviews
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+RETURNING recording_object_key";
+
+/// Deletion must also work after consent is withdrawn. Serialize it against erasure
+/// and attachment in candidate, application, interview order.
+pub async fn delete(
+    tx: &mut TenantTx,
+    access: Access,
+    id: InterviewId,
+    now: Timestamp,
+) -> Result<(), Error> {
+    use crate::repo::object_deletions::{self, DeletionReason, Due, NewDeletion};
+    if !access.manage {
+        return Err(Error::Forbidden);
+    }
+    let row = load(tx, access, id, true).await?.row;
+    let candidate = repo::applications::candidate_of(tx, access.unit, row.application_id)
+        .await?
+        .ok_or(Error::NotFound)?;
+    repo::candidates::get_for_update(tx, access.unit, candidate)
+        .await?
+        .ok_or(Error::NotFound)?;
+    repo::applications::move_rows(tx, access.unit, &[row.application_id], true).await?;
+    let org = tx.organization_id().as_uuid();
+    let unit = access.unit.as_uuid();
+    let interview = id.as_uuid();
+    sqlx::query(&tenant_sql(
+        "SELECT id FROM interviews
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 FOR UPDATE",
+    ))
+    .bind(org)
+    .bind(unit)
+    .bind(interview)
+    .fetch_optional(tx.conn())
+    .await?
+    .ok_or(Error::NotFound)?;
+    for sql in [DELETE_TURNS, DELETE_SEGMENTS] {
+        sqlx::query(&tenant_sql(sql))
+            .bind(org)
+            .bind(unit)
+            .bind(interview)
+            .execute(tx.conn())
+            .await?;
+    }
+    let mut keys: Vec<Option<String>> = sqlx::query_scalar(&tenant_sql(DELETE_ATTEMPTS))
+        .bind(org)
+        .bind(unit)
+        .bind(interview)
+        .fetch_all(tx.conn())
+        .await?;
+    keys.push(
+        sqlx::query_scalar(&tenant_sql(DELETE_INTERVIEW))
+            .bind(org)
+            .bind(unit)
+            .bind(interview)
+            .fetch_one(tx.conn())
+            .await?,
+    );
+    for key in keys.into_iter().flatten() {
+        let key = crate::storage::ObjectKey::parse_stored(&key)
+            .map_err(|error| DbError::Query(Box::new(error)))?;
+        object_deletions::schedule(
+            tx,
+            &NewDeletion {
+                object_key: &key,
+                reason: DeletionReason::Disposed,
+                erasure_request_id: None,
+                due: Due::AtOnce,
+            },
+            now,
+        )
+        .await
+        .map_err(|error| DbError::Query(Box::new(error)))?;
+    }
+    audit(
+        tx,
+        access,
+        candidate,
+        AuditEvent::InterviewDeleted { interview_id: id },
+        now,
+    )
+    .await
+}
+
 /// Read under a single snapshot so the index and the JSON are from the same revision.
 pub async fn read(
     tx: &mut TenantTx,
