@@ -70,7 +70,7 @@ export function AnalyticsPage({ search, changeSearch }: { search: AnalyticsSearc
   return (
     <div data-testid="page-analytics" className="flex flex-col gap-4">
       <PageHeader title={t("nav.analytics")} description={t("analytics.description")} />
-      <nav aria-label={t("analytics.dashboards")} className="flex gap-1 overflow-x-auto border-b">
+      <nav aria-label={t("analytics.dashboards")} className="flex flex-wrap gap-1 border-b">
         {tabs.map((id) => (
           <Link
             key={id}

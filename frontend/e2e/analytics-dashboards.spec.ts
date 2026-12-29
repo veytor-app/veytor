@@ -417,9 +417,11 @@ test("dashboards show the exact numbers of a known history, list the application
     await expect(page.getByTestId("analytics-stale")).toBeHidden();
 
     const inspect = async (name: string) => {
+      await page.evaluate(() => window.scrollTo(0, 0));
       for (const width of WIDTHS) {
         await page.setViewportSize({ width, height: width === 1280 ? 720 : 900 });
         await animationsFinished(page);
+        await expect(page.locator('[data-testid^="analytics-tab-"][aria-current="page"]')).toBeInViewport({ ratio: 1 });
         expect(await findContrastFailures(page), `${name} contrast at ${width} in ${appTheme}`).toEqual([]);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         await page.screenshot({ path: info.outputPath(`analytics-${name}-${width}.png`), fullPage: true });
