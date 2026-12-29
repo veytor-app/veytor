@@ -272,6 +272,16 @@ pub(super) async fn apply(
             Some(stage) => stages.insert(target, stage),
         };
     }
+    // One bulk move per job, so a call names one target stage for each.
+    let mut job_targets = BTreeMap::new();
+    if rows.iter().any(|row| {
+        let to = expected[&row.id].to_stage;
+        job_targets
+            .insert(row.job_id, to)
+            .is_some_and(|other| other != to)
+    }) {
+        return Err(ApplicationError::InvalidItems.into());
+    }
     let mut groups = BTreeMap::new();
     for row in rows {
         let to = expected[&row.id].to_stage.as_uuid();
