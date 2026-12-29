@@ -15,7 +15,7 @@ use ats_core::email::{
     BoxFuture, EmailError, EmailSender, Mailbox, OutboundEmail, RecordingEmailSender, SentEmail,
     SmtpSender,
 };
-use ats_core::ids::{BusinessUnitId, OrganizationId, UserId};
+use ats_core::ids::{BusinessUnitId, OrganizationId, SchedulingLinkId, UserId};
 use ats_core::queue::SchedulingInvitationInput;
 use ats_core::scheduling::booking::delivery::{self, Outcome, Settings};
 use ats_core::scheduling::booking::link::{LinkToken, SchedulingLinkKey};
