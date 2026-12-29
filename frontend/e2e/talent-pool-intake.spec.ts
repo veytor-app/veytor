@@ -63,6 +63,7 @@ test("a visitor joins the talent pool from the site, and the recruiter finds the
       await page.getByTestId("career-talent-pool").click();
       await expect(page).toHaveURL(new URL(`${path}/talent-pool`, app.monitor.appOrigin).toString());
       await expect(page.getByTestId("pool-form")).toBeVisible();
+      await expect(page.getByTestId("pool-form")).toContainText(app.t("jobs.poolForm.consentHint"));
       await page.getByTestId("apply-full_name").fill(name);
       await page.getByTestId("apply-email").fill(email);
       await page.getByTestId("apply-resume").setInputFiles({
