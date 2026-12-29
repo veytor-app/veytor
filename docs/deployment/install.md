@@ -283,13 +283,14 @@ proxy serves, as in [step 4](#4-settings). Do not change the proxy paths yet:
 Replace every instance of 1.0.0 at the same time. A 1.0.0 instance does not read a cookie that a newer instance set, so with both behind one address, a user who signs in during the update can be asked to sign in again.
 
 While every instance is stopped, replace the web app that the proxy serves. The server and the web
-app must come from the same release: with the old files, the careers pages and the application form
-load without their script and style. If the proxy serves a copy, run this from the root of the new
-checkout, with your own path, as a user who can write there:
+app must come from the same release. With the old files, people keep the 1.0.0 web app, or, when
+`WEB_APP_SHELL_PATH` names a different build, get careers pages and an application form without
+script and style. If the proxy serves a copy, run this from the root of the new checkout, with your
+own path, as a user who can write in both `/srv/veytor` and `/srv/veytor/frontend/dist`:
 
 ```bash
-mv /srv/veytor/frontend/dist/client /srv/veytor/client-1.0.0
-cp -r frontend/dist/client /srv/veytor/frontend/dist/client
+mv /srv/veytor/frontend/dist/client /srv/veytor/client-1.0.0 &&
+  cp -r frontend/dist/client /srv/veytor/frontend/dist/client
 ```
 
 The proxy and the server must be able to read the new files. If the proxy serves a checkout
@@ -303,17 +304,28 @@ After every instance runs the new build, forward `/careers`, `/careers/*`, `/rob
 name your organizations. A proxy that forwards `/careers/*` to a server without
 `WEB_APP_SHELL_PATH` makes the application form answer `503`.
 
-Then check that the proxy has the files that the careers pages name. Use your own origin, and the
-slug of an organization with a published career site or an open job:
+Then check the web app in two steps, on every proxy. First, from the root of the new checkout and
+with your own origin, compare what the proxy serves with the new build:
 
 ```bash
 origin=https://ats.example.com
+curl -fsS "$origin/" | cmp - frontend/dist/client/index.html && echo "new web app"
+```
+
+If it does not print `new web app`, the proxy still serves other files: replace the web app as
+above and restart the server.
+
+Second, check that the proxy has the files that the careers pages name. Use the slug of an
+organization with a published career site or an open job:
+
+```bash
 curl -fsS "$origin/careers/acme" | grep -oE '/assets/[^"]+\.(js|css)' | sort -u |
   while read -r file; do curl -sS -o /dev/null -w "%{content_type} $file\n" "$origin$file"; done
 ```
 
-Each line must start with a JavaScript or CSS type. `text/html` means that the proxy still serves
-the old web app, and no line means that the page has no scripts.
+Each line must start with a JavaScript or CSS type. `text/html` means that the page names files of
+another build: the proxy serves old files, or `WEB_APP_SHELL_PATH` names an old `index.html`. No
+line means that the page has no scripts.
 
 If you return to 1.0.0, people who signed in since the update sign in again, and the theme, the
 language, and the active unit go back to their defaults. Returning is more than a change of build:
