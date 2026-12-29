@@ -137,8 +137,8 @@
 | ATS-024 S1 | Career Builder v2 contract: unit vertical, summary and website, `valid_through`, and the version 2 block document | `cargo test -p ats-core -p ats-api` | Active |
 | ATS-024 S2 | Complete `JobPosting` JSON-LD and XML feed fields | `cargo test -p ats-core -p ats-api` | Active |
 | ATS-024 S3 | Inspiration catalogue by vertical and vertical-aware generation | `cargo test -p ats-core -p ats-api` | Active |
-| ATS-024 S4 | Server-rendered career and job pages with real `404` and `410` answers | `frontend/e2e/career-server-pages.spec.ts`; `frontend/e2e/job-approval.spec.ts`; `cargo test -p ats-api` | Active |
-| ATS-024 S5 | Career site archetypes, hero variants, new blocks, and roles board search and filter | `frontend/e2e/career-site-appearance.spec.ts` | Active |
+| ATS-024 S4 | Server-rendered career and job pages with real `404` and `410` answers | `frontend/e2e/career-server-pages.spec.ts`; `frontend/e2e/job-approval.spec.ts`; `cargo test -p ats-core -p ats-api` | Active |
+| ATS-024 S5 | Career site archetypes, hero variants, new blocks, and roles board search and filter | `frontend/e2e/career-site-appearance.spec.ts`; `frontend/e2e/career-site-builder.spec.ts` | Active |
 | ATS-024 S6 | Builder inspiration gallery, live preview, adding and removing blocks, unit fields, and `valid_through` | `frontend/e2e/career-site-builder.spec.ts`; `frontend/e2e/unit-profile-and-posting.spec.ts` | Active |
 | ATS-024 S7 | Sitemaps, `robots.txt`, `llms` files, and the Markdown job mirror | `cargo test -p ats-core -p ats-api` | Active |
 | ATS-024 S8 | Google Indexing API notifications, off by default | `cargo test -p ats-core -p ats-api -p ats-workers` | Active |
