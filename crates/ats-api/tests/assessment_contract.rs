@@ -4,6 +4,54 @@ use ats_api::assessment_contract;
 use serde_json::Value;
 
 #[test]
+fn runner_requests_accept_only_the_documented_shapes() {
+    use assessment_contract::{StartAssessment, SubmitAssessment};
+    use serde_json::json;
+
+    let start = json!({"notice_version":1, "notice_sha256":"a".repeat(64)});
+    assert!(serde_json::from_value::<StartAssessment>(start).is_ok());
+    let submit: SubmitAssessment = serde_json::from_value(json!({})).unwrap();
+    assert!(submit.answers.is_none());
+    let submit: SubmitAssessment = serde_json::from_value(json!({
+        "answers": {"b01":{"revision":2,"most":"b01s1","least":"b01s2"}}
+    }))
+    .unwrap();
+    assert_eq!(submit.answers.unwrap().get("b01").unwrap().revision(), 2);
+    for body in [
+        json!({"server_now":"2026-12-30T00:00:00Z"}),
+        json!({"answers":{"b01":{"revision":1,"most":"b01s1","least":"b01s2","correct":true}}}),
+        json!({"answers":{"b01":{"revision":1,"most":"b01s1"}}}),
+    ] {
+        assert!(serde_json::from_value::<SubmitAssessment>(body).is_err());
+    }
+}
+
+#[tokio::test]
+async fn a_configured_key_does_not_mount_the_preview() {
+    use ats_api::app::{AppState, LayerConfig, router};
+    use ats_core::assessments::credential::AssessmentLinkKey;
+    use ats_core::testing;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use tower::ServiceExt;
+
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .connect_lazy("postgres://localhost/unused")
+        .unwrap();
+    let mut state = AppState::new(pool, testing::digest_keys());
+    state.assessment_link_key =
+        Some(AssessmentLinkKey::parse(testing::TEST_OFFER_LINK_KEY).unwrap());
+    let app = router(state, LayerConfig::default());
+    let request = Request::get("/v1/assessments/current")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.oneshot(request).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[test]
 fn every_assessment_operation_is_dormant_and_has_a_typed_contract() {
     let live = serde_json::to_value(ats_api::openapi::served_document()).unwrap();
     let preview = serde_json::to_value(assessment_contract::document()).unwrap();
