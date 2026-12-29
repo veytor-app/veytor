@@ -304,16 +304,19 @@ After every instance runs the new build, forward `/careers`, `/careers/*`, `/rob
 name your organizations. A proxy that forwards `/careers/*` to a server without
 `WEB_APP_SHELL_PATH` makes the application form answer `503`.
 
-Then check the web app in two steps, on every proxy. First, from the root of the new checkout and
-with your own origin, compare what the proxy serves with the new build:
+Then check the web app in two steps, on every proxy. With a certificate that Caddy signed, add `-k`
+to every `curl` command of both steps: without it they print `curl: (60)` and check nothing.
+
+First, from the root of the new checkout and with your own origin, compare what the proxy serves
+with the new build:
 
 ```bash
 origin=https://ats.example.com
 curl -fsS "$origin/" | cmp - frontend/dist/client/index.html && echo "new web app"
 ```
 
-If it does not print `new web app`, the proxy still serves other files: replace the web app as
-above and restart the server.
+If `curl` shows no error and `new web app` is missing, the proxy still serves other files: replace
+the web app as above and restart the server.
 
 Second, check that the proxy has the files that the careers pages name. Use the slug of an
 organization with a published career site or an open job:
@@ -325,13 +328,25 @@ curl -fsS "$origin/careers/acme" | grep -oE '/assets/[^"]+\.(js|css)' | sort -u 
 
 Each line must start with a JavaScript or CSS type. `text/html` means that the page names files of
 another build: the proxy serves old files, or `WEB_APP_SHELL_PATH` names an old `index.html`. No
-line means that the page has no scripts.
+line and no `curl` error means that the page has no scripts.
 
 If you return to 1.0.0, people who signed in since the update sign in again, and the theme, the
 language, and the active unit go back to their defaults. Returning is more than a change of build:
 restore the backup that you took before the update and run it with the old server and the old web
 app, as [Back to an earlier version](backup.md#back-to-an-earlier-version) describes. Also remove the
 paths above from the proxy, or the public job pages and application forms answer `404`.
+
+To put the old web app back when the proxy serves a copy, move the new one away first, with every
+instance stopped. If the new directory is still there, `mv` puts the old one inside it, and the
+proxy keeps serving the new web app:
+
+```bash
+mv /srv/veytor/frontend/dist/client /srv/veytor/client-1.1.0 &&
+  mv /srv/veytor/client-1.0.0 /srv/veytor/frontend/dist/client
+```
+
+If the proxy serves a checkout directly, change its `root` back to the `frontend/dist/client` of the
+1.0.0 checkout.
 
 ## 7. Check it
 
