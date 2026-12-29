@@ -523,6 +523,11 @@ async fn a_stop_during_an_upload_leaves_a_deletion_and_no_playable_audio() {
         world: &'a World,
         store: LocalFsObjectStore,
     }
+    impl std::fmt::Debug for StopAfterPut<'_> {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("StopAfterPut")
+        }
+    }
     impl ObjectStore for StopAfterPut<'_> {
         fn put<'a>(
             &'a self,

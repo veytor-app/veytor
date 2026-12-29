@@ -1,7 +1,7 @@
 //! Message-level audio state. The caller holds the candidate and session locks before writes.
 use std::time::Duration;
 
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use sqlx::FromRow;
 use uuid::Uuid;
 
