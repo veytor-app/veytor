@@ -220,10 +220,23 @@ mod tests {
         let event = ScheduledEventId::new();
         let destination = key.reminder_destination(event, NUMBER);
         assert_eq!(destination, key.reminder_destination(event, NUMBER));
-        assert_ne!(destination, key.reminder_destination(event, "+5511999980042"));
+        assert_ne!(
+            destination,
+            key.reminder_destination(event, "+5511999980042")
+        );
         assert_ne!(
             destination,
             key.reminder_destination(ScheduledEventId::new(), NUMBER)
         );
+    }
+
+    #[test]
+    fn no_offer_is_compared_with_equality() {
+        for source in [include_str!("link.rs"), include_str!("book.rs")] {
+            let code = source.lines().take_while(|line| *line != "#[cfg(test)]");
+            for line in code.filter(|line| line.contains("offer")) {
+                assert!(!line.contains("==") && !line.contains("!="), "{line}");
+            }
+        }
     }
 }

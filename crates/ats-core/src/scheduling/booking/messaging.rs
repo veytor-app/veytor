@@ -367,7 +367,8 @@ pub async fn prepare(
         .find(|channel| channel.kind() == route.kind)
         .ok_or_else(|| DbError::Query("a route with no adapter".into()))?;
     let account =
-        crate::messaging::delivery::account(tx, Some(&messaging.secret_keys), route.account).await?;
+        crate::messaging::delivery::account(tx, Some(&messaging.secret_keys), route.account)
+            .await?;
     Ok(Prepared {
         channel: Arc::clone(channel),
         account,

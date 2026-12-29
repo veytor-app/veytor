@@ -173,6 +173,7 @@ impl World {
             link_key: SchedulingLinkKey::new(LINK_KEY),
             lock_timeout: LOCK,
             monotonic: Arc::new(Instant::now),
+            messaging: None,
         }
     }
 

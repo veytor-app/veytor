@@ -8,6 +8,7 @@ use ats_core::candidates::ValidCandidate;
 use ats_core::country_packs::CountryPackRegistry;
 use ats_core::email::{EmailError, RecordedEmail, RecordingEmailSender};
 use ats_core::ids::{CandidateId, ScheduledEventId, SchedulingLinkId};
+use ats_core::messaging::SendFailure;
 use ats_core::privacy::audit::Actor;
 use ats_core::privacy::erasure::{Erasure, Requester};
 use ats_core::privacy::registry::CandidateRef;
@@ -23,6 +24,7 @@ use ats_core::testing::scheduling_messages::RecordingSchedulingMessageQueue;
 use jiff::SignedDuration;
 use proptest::prelude::*;
 
+use super::messaging::{NUMBER, chosen};
 use super::*;
 
 /// The start of the interview the tests book, 26 hours after [`NOW`].
@@ -40,10 +42,26 @@ struct Reminders {
 
 impl Reminders {
     async fn booked() -> Self {
+        Self::booked_on(ReminderChannel::Email).await
+    }
+
+    /// Booked with the candidate's reminders on `channel`.
+    async fn booked_on(channel: ReminderChannel) -> Self {
         let world = World::new().await;
         let ana = world.interviewer("ana").await;
         let link = world.link(Who::One(ana.interviewer)).await;
-        let booked = world.book(&link, at(START), &[&ana]).await.unwrap();
+        if channel != ReminderChannel::Email {
+            world.reachable(&link).await;
+        }
+        let booked = world
+            .book_with(
+                &Clock::at(NOW),
+                &world.queue,
+                &link,
+                &chosen(at(START), &ana, &link, channel),
+            )
+            .await
+            .unwrap();
         let clock = Arc::new(Clock::at(NOW));
         let mail = Arc::new(RecordingEmailSender::new());
         let settings = Settings {
@@ -52,7 +70,7 @@ impl Reminders {
             link_key: key(),
             seam: clock.clone(),
             lock_timeout: Duration::from_secs(60),
-            messaging: None,
+            messaging: Some(world.messaging()),
         };
         Self {
             world,
@@ -166,13 +184,13 @@ impl Reminders {
     }
 
     /// Books the open link again, at the reading of the fixture's clock.
-    async fn rebook(&self, start: Timestamp) -> ScheduledEventId {
+    async fn rebook(&self, start: Timestamp, channel: ReminderChannel) -> ScheduledEventId {
         self.world
             .book_with(
                 self.clock.as_ref(),
                 &self.world.queue,
                 &self.link,
-                &request(start, &[&self.ana]),
+                &chosen(start, &self.ana, &self.link, channel),
             )
             .await
             .unwrap()
@@ -272,7 +290,7 @@ impl SchedulingInvitationQueue for NoQueue {
     }
 }
 
-async fn erase(world: &World, candidate: Uuid) {
+pub(super) async fn erase(world: &World, candidate: Uuid) {
     let erasure =
         Erasure::new(world.pool.clone(), testing::digest_keys()).with_test_profiles(|country| {
             let mut profile = CountryPackRegistry::privacy_profile(country);
@@ -593,7 +611,7 @@ async fn a_reschedule_ends_the_old_reminders_and_the_new_booking_has_its_own() {
     }
 
     fixture.reschedule(&messages, fixture.event).await;
-    let next = fixture.rebook(day("14:00")).await;
+    let next = fixture.rebook(day("14:00"), ReminderChannel::Email).await;
 
     assert_eq!(
         rows(&fixture.world, fixture.event).await,
@@ -849,6 +867,10 @@ enum Step {
     Rebook(i64),
     Cancel,
     Erase,
+    /// Staff change the candidate's phone.
+    ChangeNumber,
+    /// The candidate's number is stopped.
+    Stop,
     /// Move the clock forward by this many hours.
     Advance(i64),
 }
@@ -861,6 +883,8 @@ fn step() -> impl Strategy<Value = Step> {
         3 => (13..48_i64).prop_map(Step::Rebook),
         1 => Just(Step::Cancel),
         1 => Just(Step::Erase),
+        1 => Just(Step::ChangeNumber),
+        1 => Just(Step::Stop),
         3 => (1..12_i64).prop_map(Step::Advance),
     ]
 }
@@ -889,22 +913,26 @@ async fn interview(fixture: &Reminders, event: ScheduledEventId, start: Timestam
 }
 
 /// Runs `steps` from one booking and checks what reached the sender after each.
-async fn holds(steps: Vec<Step>) {
-    let fixture = Reminders::booked().await;
+async fn holds(steps: Vec<Step>, channel: ReminderChannel) {
+    let fixture = Reminders::booked_on(channel).await;
     let messages = RecordingSchedulingMessageQueue::create(&fixture.world.pool).await;
     let mut interviews = vec![interview(&fixture, fixture.event, at(START)).await];
     let mut now = at(NOW);
     let mut open = false;
     let mut erased = false;
+    // The page offers the channel no more once the number changed or was stopped.
+    let mut offered = channel;
     let mut reschedules = 0;
     let mut keys = std::collections::HashSet::new();
     for step in steps {
         let before = fixture.sent().len();
+        let messages_before = fixture.world.whatsapp.sends().len();
         let current = interviews.len() - 1;
         match step {
             Step::Deliver { row, fails } => {
                 if fails {
                     fixture.mail.fail_next(EmailError::Unavailable);
+                    fixture.world.whatsapp.fail_next(1, SendFailure::Retryable);
                 }
                 let ids: Vec<Uuid> = interviews
                     .iter()
@@ -942,7 +970,7 @@ async fn holds(steps: Vec<Step>) {
             Step::Rebook(ahead) => {
                 if open && !erased {
                     let start = now + SignedDuration::from_hours(ahead);
-                    let event = fixture.rebook(start).await;
+                    let event = fixture.rebook(start, offered).await;
                     interviews.push(interview(&fixture, event, start).await);
                     open = false;
                 }
@@ -967,6 +995,16 @@ async fn holds(steps: Vec<Step>) {
                 // Erasure cancels the confirmed interview itself.
                 interviews[current].ended = true;
             }
+            Step::ChangeNumber => {
+                if !erased {
+                    fixture.world.phone(&fixture.link, "+5511999980042").await;
+                    offered = ReminderChannel::Email;
+                }
+            }
+            Step::Stop => {
+                fixture.world.stop(NUMBER).await;
+                offered = ReminderChannel::Email;
+            }
             Step::Advance(hours) => {
                 now += SignedDuration::from_hours(hours);
                 fixture.clock.set(now);
@@ -986,6 +1024,21 @@ async fn holds(steps: Vec<Step>) {
             assert!(!of.ended && !erased, "sent after the interview ended");
             assert!(keys.insert(key), "a reminder was sent twice");
         }
+        for _ in &fixture.world.whatsapp.sends()[messages_before..] {
+            // A skipped row of an earlier booking can never send, so it is this one's.
+            let of = &interviews[interviews.len() - 1];
+            assert!(now < of.start, "sent at {now}");
+            assert!(!of.ended && !erased, "sent after the interview ended");
+        }
+        // Each message is one row that ended `sent`, so no reminder went twice.
+        let messages = fixture.sent().len() + fixture.world.whatsapp.sends().len();
+        assert_eq!(
+            fixture
+                .world
+                .value("SELECT count(*) FROM scheduled_event_reminders WHERE status = 'sent'")
+                .await,
+            messages.to_string()
+        );
     }
     // One row of each kind for each booking, so one message at most.
     assert_eq!(
@@ -1006,11 +1059,12 @@ proptest! {
     #[test]
     fn no_reminder_is_sent_twice_after_the_end_or_at_the_start(
         steps in proptest::collection::vec(step(), 1..32),
+        channel in prop_oneof![Just(ReminderChannel::Email), Just(ReminderChannel::Whatsapp)],
     ) {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap()
-            .block_on(holds(steps));
+            .block_on(holds(steps, channel));
     }
 }

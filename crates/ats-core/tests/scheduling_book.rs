@@ -12,6 +12,8 @@ use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::BusinessUnitRole;
 use ats_core::db::{self, DbError};
 use ats_core::ids::{BusinessUnitId, CalendarConnectionId, OrganizationId, UserId};
+use ats_core::messaging::ChannelKind;
+use ats_core::messaging::hash_key::HashKey;
 use ats_core::queue::{CalendarSyncInput, CalendarSyncQueue};
 use ats_core::scheduling::booking::access::{self, SchedulingContext};
 use ats_core::scheduling::booking::book::{
@@ -19,15 +21,25 @@ use ats_core::scheduling::booking::book::{
 };
 use ats_core::scheduling::booking::end::end_confirmed_event;
 use ats_core::scheduling::booking::link::{LinkToken, SchedulingLinkKey};
+use ats_core::scheduling::booking::messaging::Messaging;
 use ats_core::scheduling::booking::{ReminderChannel, ScheduledEventCancelReason};
 use ats_core::scheduling::calendar::ProviderKind;
+use ats_core::secret::Secret;
+use ats_core::secrets::SecretKeys;
 use ats_core::testing::calendar_sync::RecordingCalendarSyncQueue;
+use ats_core::testing::fake_channel::{FakeChannel, RecordedBody};
 use ats_core::testing::pipeline::insert_application;
 use ats_core::testing::scheduling_reminders::RecordingSchedulingReminderQueue;
 use ats_core::testing::{self, TestDatabase};
+use base64::Engine as _;
 use jiff::Timestamp;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
+
+fn secret_keys() -> SecretKeys {
+    let key = base64::engine::general_purpose::STANDARD.encode([9u8; 32]);
+    SecretKeys::parse(&Secret::new(format!("1:{key}"))).unwrap()
+}
 
 /// The reading of the seam's clock, unless a test moves it.
 const NOW: &str = "2094-03-01T08:00:00Z";
@@ -49,6 +61,9 @@ struct World {
     owner: UserId,
     queue: RecordingCalendarSyncQueue,
     reminders: RecordingSchedulingReminderQueue,
+    /// The adapters of the messaging channels. No account exists until a test adds one.
+    whatsapp: FakeChannel,
+    sms: FakeChannel,
 }
 
 #[derive(Clone, Copy)]
@@ -88,6 +103,8 @@ impl World {
             unit,
             owner,
             queue,
+            whatsapp: FakeChannel::new(ChannelKind::Whatsapp),
+            sms: FakeChannel::new(ChannelKind::Sms),
         })
     }
 
@@ -110,6 +127,19 @@ impl World {
             owner,
             queue: self.queue,
             reminders: self.reminders,
+            whatsapp: self.whatsapp.clone(),
+            sms: self.sms.clone(),
+        }
+    }
+
+    fn messaging(&self) -> Messaging {
+        let encoded = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
+        Messaging {
+            channels: vec![Arc::new(self.whatsapp.clone()), Arc::new(self.sms.clone())],
+            hash_key: HashKey::from_lookup(&|_| Some(encoded.clone()))
+                .unwrap()
+                .unwrap(),
+            secret_keys: Arc::new(secret_keys()),
         }
     }
 
@@ -280,7 +310,7 @@ impl World {
     ) -> Result<Booked, BookingError> {
         Booking {
             pool: &self.pool,
-            messaging: None,
+            messaging: Some(&self.messaging()),
             link_key: &key(),
             queue,
             reminders: &self.reminders,
@@ -1413,3 +1443,6 @@ async fn ending_an_event_whose_create_never_ran_leaves_nothing_to_delete() {
 
 #[path = "scheduling_book/reminders.rs"]
 mod reminders;
+
+#[path = "scheduling_book/messaging.rs"]
+mod messaging;

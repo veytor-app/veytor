@@ -17,7 +17,7 @@ Veytor removes the ping-pong:
 - **no interviewer is ever double-booked** by Veytor, even when two candidates click the same slot in the same millisecond: one gets the slot, the other gets a clear "this time was just taken" and fresh slots;
 - the candidate gets **reminders 24 hours and 1 hour before** the interview on the channel they chose: email, or WhatsApp or SMS where the Country Pack and the organization's channels allow it.
 
-**Release 1.1.0 delivers email only** (Board, 2026-12-28). WhatsApp and SMS, described in this spec, arrive with slice S7, after 1.1.0 (§9). Until then the booking page offers `email`, or `none` to a candidate without an email, and staff share the link themselves with such a candidate.
+**Release 1.1.0 delivers email, WhatsApp, and SMS** (Board, 2026-12-29). The messaging channels arrive with slice S7 (§9). No SMS provider adapter exists yet, so a deployment offers WhatsApp only.
 
 ## 2. Scope
 
@@ -473,7 +473,7 @@ No requirement needs the Enterprise Edition. `client_reviewer` (EE) holds neithe
 
 ## 9. Slices and acceptance criteria
 
-Each slice is one ticket and one pull request. Order: **S1 → S2 → S3 → (S4, S5, S6)**, then **S7 after 1.1.0**. Backend engineers take S1 to S4 and S7; the frontend engineer takes S5 and S6 as soon as S3 is merged, in parallel with S4. Neither frontend slice waits for S4 or S7.
+Each slice is one ticket and one pull request. Order: **S1 → S2 → S3 → (S4, S5, S6)**, then **S7**. Backend engineers take S1 to S4 and S7; the frontend engineer takes S5 and S6 as soon as S3 is merged, in parallel with S4. Neither frontend slice waits for S4 or S7.
 
 "Backend" below means the slice adds no page. Every slice that adds or changes an API operation regenerates `openapi/openapi.json` and `frontend/src/lib/api-types.gen.ts`, so it changes `frontend/` and passes the full gate, existing E2E suite included (§10).
 
@@ -485,7 +485,7 @@ Each slice is one ticket and one pull request. Order: **S1 → S2 → S3 → (S4
 | S4 Reminders 24 hours and 1 hour before, by email | S3 | the ADR's A6 |
 | S5 Calendar and availability settings, pools, and scheduling from the drawer (frontend) | S1, S2, S3; ATS-004 S4 (the application drawer) | — |
 | S6 The public booking page (frontend) | S3 | — |
-| S7 Reminders by WhatsApp and SMS, and the invitation, confirmation, and team cancellation by message to a candidate without an email (after 1.1.0) | S4; ATS-008 S1a (the `MessagingChannel` trait, accounts, `FakeChannel`); ATS-008 S1b (`messaging_suppressions`); ATS-002 I3 (phone enrollment, ADR 0010 §5) | the ADR's A6 |
+| S7 Reminders by WhatsApp and SMS, and the invitation, confirmation, and team cancellation by message to a candidate without an email | S4; ATS-008 S1a (the `MessagingChannel` trait, accounts, `FakeChannel`); ATS-008 S1b (`messaging_suppressions`); ATS-002 I3 (phone enrollment, ADR 0010 §5) | the ADR's A6 |
 
 **Security-sensitive.** S1 adds an OAuth flow and stores third-party refresh tokens; S3 adds a public, token-authenticated surface and the concurrency rule; S4 sends messages to candidates; S7 sends messages to candidates' phones. This spec gets its adversarial pass on the spec pull request, and the pull requests of S1, S3, S4, and S7 are reviewed as `high` risk or above.
 
@@ -604,7 +604,7 @@ Depends on: S3.
    - a reschedule frees the old slot and books a new one; a cancel shows the cancelled state and the old link then shows the invalid-link message after a resend;
    - in `en-US` and `pt-BR`, Light and Dark.
 
-### S7. Reminders and messages by WhatsApp and SMS (backend; full gate; after 1.1.0)
+### S7. Reminders and messages by WhatsApp and SMS (backend; full gate)
 
 Depends on: S4, ATS-008 S1a, ATS-008 S1b, ATS-002 I3 (§11.4). Waits for: the ADR's A6. Messages to candidates' phones: its pull request gets the adversarial review.
 
@@ -634,7 +634,7 @@ Gate mode: every slice runs the full gate. A slice without pages still changes `
 | ATS-012 S4 | Reminders 24 hours and 1 hour before the interview, by email to the candidate, when they have an email, and to the interviewer, with no reminder after a cancel or the start | `cargo test -p ats-core -p ats-api -p ats-workers` (reminder proptest, Mailpit) | Full (existing E2E suite) |
 | ATS-012 S5 | Calendar and working hours settings, interviewer pools with eligibility and the availability preview, the Interviews section with "Schedule interview" and "Share link" in the application drawer, and the interviewer's own interviews page | `frontend/e2e/scheduling-settings.spec.ts` | Full (UI) |
 | ATS-012 S6 | Public booking page: time zone choice, slots, booking with the reminder channel, concurrent booking answered `200 OK` and `409 Conflict`, reschedule and cancel, the calendar file, and booking by a candidate without an email | `frontend/e2e/scheduling-booking.spec.ts` | Full (UI) |
-| ATS-012 S7 | Interview reminders by WhatsApp or SMS as the candidate chose, with fallbacks to email; the invitation, confirmation, and team cancellation by WhatsApp or SMS to a candidate without an email (after 1.1.0) | `cargo test -p ats-core -p ats-api -p ats-workers` (`FakeChannel`, fallbacks, delivery rule, pack texts) | Full (existing E2E suite) |
+| ATS-012 S7 | Interview reminders by WhatsApp or SMS as the candidate chose, with fallbacks to email; the invitation, confirmation, and team cancellation by WhatsApp or SMS to a candidate without an email | `cargo test -p ats-core -p ats-api -p ats-workers` (`FakeChannel`, fallbacks, delivery rule, pack texts) | Full (existing E2E suite) |
 
 ## 11. Decisions
 

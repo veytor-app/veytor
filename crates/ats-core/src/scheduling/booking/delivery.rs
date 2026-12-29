@@ -20,8 +20,8 @@ use crate::country_packs::{CountryCode, NoticeLocale};
 use crate::db::DbError;
 use crate::email::{EmailError, EmailSender, IdempotencyKey, Mailbox, OutboundEmail};
 use crate::ids::{BusinessUnitId, CandidateId, JobId, OrganizationId, SchedulingLinkId};
-use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use crate::messaging::{ChannelKind, SendFailure};
+use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use crate::queue::SchedulingInvitationInput;
 use crate::repo::{self, from_micros, tenant_sql};
 use crate::tenancy::{TenantScope, TenantTx};
@@ -174,13 +174,15 @@ async fn send(settings: &Settings, ready: &Ready) -> Result<(), Failure> {
                     _ => Failure::Retry,
                 })
         }
-        Ready::Message(prepared, _) => messaging::send(prepared, SEND_DEADLINE)
-            .await
-            .map_err(|failure| match failure {
-                SendFailure::Retryable => Failure::Retry,
-                SendFailure::Permanent { .. } => Failure::Final,
-                SendFailure::OptedOut => Failure::Stopped,
-            }),
+        Ready::Message(prepared, _) => {
+            messaging::send(prepared, SEND_DEADLINE)
+                .await
+                .map_err(|failure| match failure {
+                    SendFailure::Retryable => Failure::Retry,
+                    SendFailure::Permanent { .. } => Failure::Final,
+                    SendFailure::OptedOut => Failure::Stopped,
+                })
+        }
     }
 }
 
@@ -425,9 +427,7 @@ async fn claim(
         end(tx, id, "recipient_changed").await?;
         return done(Outcome::Nothing);
     };
-    if kind != ChannelKind::Email
-        && !messaging::enrolled(tx, candidate.phone_enrolled_at).await?
-    {
+    if kind != ChannelKind::Email && !messaging::enrolled(tx, candidate.phone_enrolled_at).await? {
         end(tx, id, "no_channel").await?;
         return done(Outcome::Nothing);
     }

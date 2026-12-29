@@ -323,7 +323,12 @@ pub(crate) async fn insert_event(
         .bind(event.candidate_time_zone)
         .bind(event.reminder_channel.as_str())
         .bind(micros(event.booked_at))
-        .bind(event.reminder_destination.as_ref().map(|digest| &digest[..]))
+        .bind(
+            event
+                .reminder_destination
+                .as_ref()
+                .map(|digest| &digest[..]),
+        )
         .execute(tx.conn())
         .await;
     match inserted {

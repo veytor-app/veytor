@@ -10,9 +10,9 @@ use jiff::{SignedDuration, Timestamp};
 use sqlx::{PgConnection, PgPool};
 
 use super::access::SchedulingContext;
+use super::allocation::{self, Contender};
 use super::link::SchedulingLinkKey;
 use super::messaging::{self, Messaging, Unusable};
-use super::allocation::{self, Contender};
 use super::{ReminderChannel, SchedulingLinkStatus, reminders};
 use crate::ai::BoxFuture;
 use crate::country_packs::NoticeLocale;

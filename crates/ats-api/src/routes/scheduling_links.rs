@@ -319,7 +319,7 @@ pub async fn create_scheduling_link(
         state.scheduling_messaging().as_ref(),
     )
     .await
-        .map_err(|error| link_error(error, closed(), state.lock_timeout))?;
+    .map_err(|error| link_error(error, closed(), state.lock_timeout))?;
     let warnings = warnings.into_iter().map(finding_body).collect();
     let body = with_events(&state, &scope, &mut tx, link, warnings).await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
@@ -421,7 +421,7 @@ pub async fn resend_scheduling_link(
         state.scheduling_messaging().as_ref(),
     )
     .await
-        .map_err(|error| link_error(error, closed(), state.lock_timeout))?;
+    .map_err(|error| link_error(error, closed(), state.lock_timeout))?;
     let body = with_events(&state, &scope, &mut tx, link, Vec::new()).await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
     Ok(Json(body))
@@ -506,9 +506,15 @@ pub async fn cancel_scheduling_link(
     let id = link_id(&raw_link)?;
     let writer = writer(&state, &scope.ctx, &request_id);
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
-    let link = links::cancel(&mut tx, unit, id, &writer, state.scheduling_queues(state.scheduling_messaging().as_ref()))
-        .await
-        .map_err(|error| link_error(error, ApiError::SchedulingChangeClosed, state.lock_timeout))?;
+    let link = links::cancel(
+        &mut tx,
+        unit,
+        id,
+        &writer,
+        state.scheduling_queues(state.scheduling_messaging().as_ref()),
+    )
+    .await
+    .map_err(|error| link_error(error, ApiError::SchedulingChangeClosed, state.lock_timeout))?;
     let body = with_events(&state, &scope, &mut tx, link, Vec::new()).await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
     Ok(Json(body))

@@ -89,8 +89,8 @@ async fn current(state: &AppState, context: &SchedulingContext) -> Result<LinkSt
         messaging.as_ref(),
         &state.scheduling_link_key,
     )
-        .await?
-        .ok_or(ApiError::SchedulingLinkInvalid)
+    .await?
+    .ok_or(ApiError::SchedulingLinkInvalid)
 }
 
 #[utoipa::path(
@@ -457,12 +457,16 @@ fn reminder_options(
         consent_text: None,
     };
     std::iter::once(first)
-        .chain(messaging.into_iter().map(|choice| SchedulingReminderOption {
-            channel: channel(choice.channel),
-            destination_hint: Some(choice.destination_hint),
-            reminder_offer: Some(choice.reminder_offer),
-            consent_text: Some(choice.consent_text),
-        }))
+        .chain(
+            messaging
+                .into_iter()
+                .map(|choice| SchedulingReminderOption {
+                    channel: channel(choice.channel),
+                    destination_hint: Some(choice.destination_hint),
+                    reminder_offer: Some(choice.reminder_offer),
+                    consent_text: Some(choice.consent_text),
+                }),
+        )
         .collect()
 }
 

@@ -31,10 +31,10 @@ use super::{
 use crate::country_packs::{CountryCode, NoticeLocale};
 use crate::db::DbError;
 use crate::email::{EmailError, EmailSender, IdempotencyKey, Mailbox, OutboundEmail};
-use crate::messaging::{ChannelKind, SendFailure};
 use crate::ids::{
     BusinessUnitId, CandidateId, JobId, OrganizationId, ScheduledEventId, SchedulingLinkId, UserId,
 };
+use crate::messaging::{ChannelKind, SendFailure};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use crate::queue::{SchedulingReminderInput, SchedulingReminderQueue};
 use crate::repo::{self, from_micros, micros, record_query, tenant_sql};
@@ -460,9 +460,7 @@ async fn way(tx: &mut TenantTx, settings: &Settings, state: &State) -> Result<Wa
     };
     let country = job(tx, state).await?.content.location.country;
     let chosen = messaging::number(state.phone.as_deref(), country).is_some_and(|number| {
-        let digest = settings
-            .link_key
-            .reminder_destination(state.event, &number);
+        let digest = settings.link_key.reminder_destination(state.event, &number);
         state
             .destination
             .as_deref()
@@ -482,9 +480,7 @@ async fn way(tx: &mut TenantTx, settings: &Settings, state: &State) -> Result<Wa
     Ok(
         match messaging::route(tx, configured, country, phone, kind, notice).await? {
             Ok(route) => Way::Message(route),
-            Err(Unusable::Suppressed) => {
-                Way::Email(Some(ReminderOutcome::SuppressedFallbackEmail))
-            }
+            Err(Unusable::Suppressed) => Way::Email(Some(ReminderOutcome::SuppressedFallbackEmail)),
             Err(Unusable::Unavailable | Unusable::NoNumber) => unavailable,
         },
     )
@@ -526,13 +522,15 @@ async fn send(settings: &Settings, ready: Ready) -> Result<(), Failure> {
                     _ => Failure::Retry,
                 })
         }
-        Ready::Message(prepared) => messaging::send(&prepared, SEND_DEADLINE)
-            .await
-            .map_err(|failure| match failure {
-                SendFailure::Retryable => Failure::Retry,
-                SendFailure::Permanent { .. } => Failure::Final,
-                SendFailure::OptedOut => Failure::Stopped,
-            }),
+        Ready::Message(prepared) => {
+            messaging::send(&prepared, SEND_DEADLINE)
+                .await
+                .map_err(|failure| match failure {
+                    SendFailure::Retryable => Failure::Retry,
+                    SendFailure::Permanent { .. } => Failure::Final,
+                    SendFailure::OptedOut => Failure::Stopped,
+                })
+        }
     }
 }
 

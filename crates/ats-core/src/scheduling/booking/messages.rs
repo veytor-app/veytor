@@ -322,9 +322,11 @@ async fn way(
     let country = job(tx, event).await?.content.location.country;
     let messaging = settings.messaging.as_ref();
     let phone = event.phone.as_deref();
-    Ok(messaging::first_route(tx, messaging, country, phone, notice)
-        .await?
-        .map(Way::Message))
+    Ok(
+        messaging::first_route(tx, messaging, country, phone, notice)
+            .await?
+            .map(Way::Message),
+    )
 }
 
 async fn job(tx: &mut TenantTx, event: &Event) -> Result<repo::jobs::Job, DbError> {
@@ -643,10 +645,12 @@ async fn notice(
     else {
         return Ok(Outcome::Done);
     };
-    Ok(match send(settings, Ready::Email(Box::new(message))).await {
-        Err(Failure::Retry) => Outcome::Retry,
-        _ => Outcome::Done,
-    })
+    Ok(
+        match send(settings, Ready::Email(Box::new(message))).await {
+            Err(Failure::Retry) => Outcome::Retry,
+            _ => Outcome::Done,
+        },
+    )
 }
 
 async fn send(settings: &Settings, ready: Ready) -> Result<(), Failure> {
@@ -663,13 +667,15 @@ async fn send(settings: &Settings, ready: Ready) -> Result<(), Failure> {
                     _ => Failure::Retry,
                 })
         }
-        Ready::Message(prepared) => messaging::send(&prepared, SEND_DEADLINE)
-            .await
-            .map_err(|failure| match failure {
-                SendFailure::Retryable => Failure::Retry,
-                SendFailure::Permanent { .. } => Failure::Final,
-                SendFailure::OptedOut => Failure::Stopped,
-            }),
+        Ready::Message(prepared) => {
+            messaging::send(&prepared, SEND_DEADLINE)
+                .await
+                .map_err(|failure| match failure {
+                    SendFailure::Retryable => Failure::Retry,
+                    SendFailure::Permanent { .. } => Failure::Final,
+                    SendFailure::OptedOut => Failure::Stopped,
+                })
+        }
     }
 }
 

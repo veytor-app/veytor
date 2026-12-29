@@ -46,6 +46,7 @@ use ats_core::queue::{
 use ats_core::scheduling::booking::change::Queues;
 use ats_core::scheduling::booking::jobs::{CalendarSyncProducer, MessageProducer};
 use ats_core::scheduling::booking::link::SchedulingLinkKey;
+use ats_core::scheduling::booking::messaging::Messaging;
 use ats_core::scheduling::calendar::adapters::{google, microsoft};
 use ats_core::scheduling::calendar::{CalendarProvider, OAuthClient, ProviderSettings};
 use ats_core::scheduling::connections::CalendarProviders;
@@ -57,7 +58,6 @@ use ats_core::webhooks::settings::WebhookSettings;
 use ats_workers::offers::OfferEmailProducer;
 use ats_workers::resume_jobs::{ResumeQueues, ResumeSettings, SandboxExtractor};
 use ats_workers::scheduling::InvitationProducer;
-use ats_core::scheduling::booking::messaging::Messaging;
 use ats_workers::screening::{ScreeningQueues, ScreeningSettings};
 use ats_workers::stage_entry::{StageEntryJob, StageEntrySettings};
 use ats_workers::webhook_transport::HttpWebhookTransport;

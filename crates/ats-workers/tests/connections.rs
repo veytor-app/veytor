@@ -139,7 +139,6 @@ fn every_job(fixture: &Fixture, files: &std::path::Path) -> WorkerSettings {
         lock_timeout,
         monotonic: Arc::new(std::time::Instant::now),
         clock: clock.clone(),
-        messaging: None,
     });
     settings.webhooks = Some(WebhookWorkerSettings {
         keys: None,

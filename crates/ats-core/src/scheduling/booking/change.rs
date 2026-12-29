@@ -19,8 +19,8 @@ use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::queue::{
     CalendarSyncQueue, SchedulingMessage, SchedulingMessageInput, SchedulingMessageQueue,
 };
-use crate::repo::{self, tenant_sql};
 use crate::repo::booking::EventRow;
+use crate::repo::{self, tenant_sql};
 use crate::scheduling::pools::Writer;
 use crate::tenancy::{TenantScope, TenantTx};
 

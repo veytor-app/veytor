@@ -20,7 +20,6 @@ use std::collections::BTreeMap;
 use super::change::{Queues, can_cancel, end_by_team};
 use super::messaging::{self, Messaging, Notice};
 use crate::country_packs::{CountryCode, FieldKind, NoticeLocale, Severity};
-use crate::messaging::ChannelKind;
 use crate::db::DbError;
 use crate::ids::{
     ApplicationId, BusinessUnitId, CandidateId, InterviewerPoolId, JobId, ScheduledEventId,
@@ -28,6 +27,7 @@ use crate::ids::{
 };
 use crate::jobs::JobLanguage;
 use crate::jobs::guardrail::{Finding, JobGuardrail};
+use crate::messaging::ChannelKind;
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use crate::queue::{SchedulingInvitationInput, SchedulingInvitationQueue};
 use crate::repo::{self, from_micros, micros, tenant_sql};
