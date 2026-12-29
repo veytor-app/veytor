@@ -68,6 +68,7 @@ pub struct Segment {
     pub text: String,
 }
 
+pub mod access;
 pub mod search;
 pub mod speakers;
 pub mod transcripts;

@@ -109,6 +109,13 @@ async fn consent_and_role_changes_guard_the_transcript_and_its_search_index() {
         }))
     ));
     tx.rollback().await.unwrap();
+    let unchanged = testing::TenantDigest::for_tables(vec![
+        "applications".into(),
+        "stage_transitions".into(),
+        "scorecard_submissions".into(),
+        "application_fit_evaluations".into(),
+    ]);
+    let before = unchanged.read(&pool).await;
     let mut tx = testing::tenant_tx(&pool, org).await;
     assert_eq!(testing::count_rows(&mut tx, "interviews").await, 0);
     let id = transcripts::create(&mut tx, access, &upload, &|| now)
@@ -171,6 +178,87 @@ async fn consent_and_role_changes_guard_the_transcript_and_its_search_index() {
         );
         tx.commit().await.unwrap();
     }
+    assert_eq!(unchanged.read(&pool).await, before);
+}
+
+#[tokio::test]
+async fn removal_revokes_the_uploaders_access_but_not_unit_readers() {
+    let (_database, pool, org, access, upload, now) = fixture().await;
+    let panelist = Access {
+        read: false,
+        manage: false,
+        ..access
+    };
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    assert!(matches!(
+        transcripts::create(&mut tx, panelist, &upload, &|| now).await,
+        Err(Error::Forbidden)
+    ));
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "INSERT INTO scorecard_submissions
+          (id, organization_id, business_unit_id, job_id, application_id, stage_id,
+           interviewer_user_id, status, requested_by, requested_at)
+         SELECT gen_random_uuid(), organization_id, business_unit_id, job_id, id,
+           '{}', '{}', 'requested', jsonb_build_object('kind', 'user', 'id', '{}'::text), now()
+         FROM applications WHERE organization_id = '{}' AND id = '{}'",
+            upload.stage, access.user, access.user, org, upload.application
+        ),
+    )
+    .await;
+    let id = transcripts::create(&mut tx, panelist, &upload, &|| now)
+        .await
+        .unwrap();
+    let roles = [
+        ("Alex", SpeakerRole::Candidate),
+        ("Lee", SpeakerRole::Interviewer),
+    ];
+    transcripts::set_roles(&mut tx, panelist, id, &roles, &|| now)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    testing::execute_plain(&mut tx, &format!(
+        "DELETE FROM scorecard_submissions WHERE organization_id = '{}' AND application_id = '{}'",
+        org, upload.application
+    )).await;
+    tx.commit().await.unwrap();
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    assert!(matches!(
+        transcripts::read(&mut tx, panelist, id, None).await,
+        Err(Error::Forbidden)
+    ));
+    assert!(matches!(
+        transcripts::set_roles(&mut tx, panelist, id, &roles, &|| now).await,
+        Err(Error::Forbidden)
+    ));
+    let reader = Access {
+        read: true,
+        ..panelist
+    };
+    assert_eq!(
+        transcripts::read(&mut tx, reader, id, None)
+            .await
+            .unwrap()
+            .0
+            .len(),
+        2
+    );
+    let stranger = Access {
+        user: ats_core::ids::UserId::new(),
+        ..panelist
+    };
+    assert!(matches!(
+        transcripts::get(&mut tx, stranger, id).await,
+        Err(Error::NotFound)
+    ));
+    let (foreign, unit) = testing::create_organization(&pool, "foreign-interviews").await;
+    let mut other = testing::tenant_tx(&pool, foreign).await;
+    assert!(matches!(
+        transcripts::get(&mut other, Access { unit, ..access }, id).await,
+        Err(Error::NotFound)
+    ));
 }
 
 #[test]

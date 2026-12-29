@@ -10,9 +10,7 @@ use super::{
 };
 use crate::country_packs::Purpose;
 use crate::db::DbError;
-use crate::ids::{
-    ApplicationId, BusinessUnitId, CandidateId, InterviewId, JobId, PipelineStageId, UserId,
-};
+use crate::ids::{ApplicationId, CandidateId, InterviewId, JobId, PipelineStageId, UserId};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use crate::privacy::guard::{ConsentError, require_active_consent_at};
 use crate::repo::{self, tenant_sql};
@@ -42,59 +40,14 @@ impl From<sqlx::Error> for Error {
     }
 }
 
-/// Permissions of an authenticated staff member in this unit. A panelist needs a
-/// current row for the exact application and stage, checked inside the transaction.
-#[derive(Clone, Copy)]
-pub struct Access {
-    pub unit: BusinessUnitId,
-    pub user: UserId,
-    pub read: bool,
-    pub manage: bool,
-}
+pub use super::access::Access;
+use super::access::{Visibility, authorize, own_panel, visible_for};
 
 pub struct Upload {
     pub application: ApplicationId,
     pub stage: PipelineStageId,
     pub interviewer: UserId,
     pub cues: Vec<Cue>,
-}
-
-const PANEL: &str = "
-SELECT EXISTS (
-    SELECT 1 FROM scorecard_submissions
-    WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
-      AND application_id = $3 AND stage_id = $4 AND interviewer_user_id = $5
-)";
-
-async fn authorize(
-    tx: &mut TenantTx,
-    access: Access,
-    application: Uuid,
-    stage: Uuid,
-    interviewer: Option<Uuid>,
-    write: bool,
-) -> Result<(), Error> {
-    if access.manage || (!write && access.read) {
-        return Ok(());
-    }
-    let own = interviewer == Some(access.user.as_uuid());
-    if own
-        && sqlx::query_scalar::<_, bool>(&tenant_sql(PANEL))
-            .bind(tx.organization_id().as_uuid())
-            .bind(access.unit.as_uuid())
-            .bind(application)
-            .bind(stage)
-            .bind(access.user.as_uuid())
-            .fetch_one(tx.conn())
-            .await?
-    {
-        return Ok(());
-    }
-    Err(if write || own {
-        Error::Forbidden
-    } else {
-        Error::NotFound
-    })
 }
 
 async fn guard_write(
@@ -217,21 +170,26 @@ struct InterviewRow {
     application_id: Uuid,
     stage_id: Uuid,
     interviewer_user_id: Option<Uuid>,
-    transcript_segments_json: Option<Json<Vec<Segment>>>,
 }
 
 const INTERVIEW: &str = "
-SELECT application_id, stage_id, interviewer_user_id, transcript_segments_json
+SELECT application_id, stage_id, interviewer_user_id
 FROM interviews
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
   AND status <> 'purged'";
+
+struct AuthorizedInterview {
+    row: InterviewRow,
+    id: InterviewId,
+    access: Access,
+}
 
 async fn load(
     tx: &mut TenantTx,
     access: Access,
     id: InterviewId,
     write: bool,
-) -> Result<InterviewRow, Error> {
+) -> Result<AuthorizedInterview, Error> {
     let row: InterviewRow = sqlx::query_as(&tenant_sql(INTERVIEW))
         .bind(tx.organization_id().as_uuid())
         .bind(access.unit.as_uuid())
@@ -248,7 +206,7 @@ async fn load(
         write,
     )
     .await?;
-    Ok(row)
+    Ok(AuthorizedInterview { row, id, access })
 }
 
 #[derive(Serialize)]
@@ -310,11 +268,6 @@ FROM interviews i
 LEFT JOIN users u ON u.organization_id = i.organization_id AND u.id = i.interviewer_user_id
 WHERE /*tenant*/i.organization_id = $1 AND i.business_unit_id = $2 AND i.status <> 'purged'
   AND ($3::uuid IS NULL OR i.id = $3) AND ($4::uuid IS NULL OR i.application_id = $4)
-  AND ($3::uuid IS NOT NULL OR $5 OR (i.interviewer_user_id = $6 AND EXISTS (
-      SELECT 1 FROM scorecard_submissions s WHERE s.organization_id = i.organization_id
-        AND s.business_unit_id = i.business_unit_id AND s.application_id = i.application_id
-        AND s.stage_id = i.stage_id AND s.interviewer_user_id = $6
-  )))
 ORDER BY i.created_at DESC, i.id DESC";
 
 async fn metadata(
@@ -328,27 +281,16 @@ async fn metadata(
         .bind(access.unit.as_uuid())
         .bind(id.map(InterviewId::as_uuid))
         .bind(application.map(ApplicationId::as_uuid))
-        .bind(access.read || access.manage)
-        .bind(access.user.as_uuid())
         .fetch_all(tx.conn())
         .await?)
 }
 
 pub async fn get(tx: &mut TenantTx, access: Access, id: InterviewId) -> Result<Metadata, Error> {
-    let row = metadata(tx, access, Some(id), None)
+    let authorized = load(tx, access, id, false).await?;
+    metadata(tx, authorized.access, Some(authorized.id), None)
         .await?
         .pop()
-        .ok_or(Error::NotFound)?;
-    authorize(
-        tx,
-        access,
-        row.application_id,
-        row.stage_id,
-        row.interviewer_user_id,
-        false,
-    )
-    .await?;
-    Ok(row)
+        .ok_or(Error::NotFound)
 }
 
 pub async fn list(
@@ -362,7 +304,15 @@ pub async fn list(
     {
         return Err(Error::NotFound);
     }
-    metadata(tx, access, None, Some(application)).await
+    let panel = own_panel(tx, access, application.as_uuid()).await?;
+    let mut rows = metadata(tx, access, None, Some(application)).await?;
+    rows.retain(|row| {
+        let status = panel
+            .iter()
+            .find_map(|(stage, status)| (stage.as_uuid() == row.stage_id).then_some(*status));
+        visible_for(access, row.interviewer_user_id, status) != Visibility::None
+    });
+    Ok(rows)
 }
 
 const LOCK_CUES: &str = "
@@ -405,7 +355,7 @@ pub async fn set_roles(
     roles: &[(&str, SpeakerRole)],
     clock: &(dyn Fn() -> Timestamp + Sync),
 ) -> Result<(), Error> {
-    let row = load(tx, access, id, true).await?;
+    let row = load(tx, access, id, true).await?.row;
     let (candidate, _) = guard_write(tx, access, row.application_id, clock).await?;
     authorize(
         tx,
@@ -478,8 +428,30 @@ pub async fn read(
     id: InterviewId,
     query: Option<&str>,
 ) -> Result<(Vec<Segment>, Vec<u32>), Error> {
-    let row = load(tx, access, id, false).await?;
-    let segments = row.transcript_segments_json.ok_or(Error::State)?.0;
+    let authorized = load(tx, access, id, false).await?;
+    read_content(tx, authorized, query).await
+}
+
+const TRANSCRIPT: &str = "
+SELECT transcript_segments_json FROM interviews
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+  AND status <> 'purged'";
+
+async fn read_content(
+    tx: &mut TenantTx,
+    authorized: AuthorizedInterview,
+    query: Option<&str>,
+) -> Result<(Vec<Segment>, Vec<u32>), Error> {
+    let AuthorizedInterview { access, id, .. } = authorized;
+    let segments = sqlx::query_scalar::<_, Option<Json<Vec<Segment>>>>(&tenant_sql(TRANSCRIPT))
+        .bind(tx.organization_id().as_uuid())
+        .bind(access.unit.as_uuid())
+        .bind(id.as_uuid())
+        .fetch_optional(tx.conn())
+        .await?
+        .ok_or(Error::NotFound)?
+        .ok_or(Error::State)?
+        .0;
     let Some(query) = query else {
         return Ok((segments, Vec::new()));
     };
