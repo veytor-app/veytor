@@ -150,7 +150,11 @@ export function TemplateEditor({
         setUnconfirmed(true);
         setConfirm(false);
       }
-      if (isApiError(error) && error.errors) setIssues(byField(error.errors));
+      if (isApiError(error) && error.errors) {
+        const warnings = retainFindings(draft, draft, issues);
+        const rejected = byField(error.errors);
+        setIssues({ ...warnings, ...rejected });
+      }
     },
   });
   const update = (patch: Partial<Draft>) => {
