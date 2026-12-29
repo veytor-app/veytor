@@ -1123,6 +1123,42 @@ async fn the_letter_shows_the_public_name_of_the_unit() {
 }
 
 #[tokio::test]
+async fn a_member_with_a_live_offer_refuses_the_whole_spam_review() {
+    let world = World::new().await;
+    let offered = world.apply().await;
+    let offer = world.pending(&offered, 0, &[world.manager.id]).await;
+    let other = world.apply().await;
+    let mut reject = Vec::new();
+    let mut members = Vec::new();
+    for applied in [&offered, &other] {
+        let current = world.application(applied).await;
+        members.push(uuid::Uuid::parse_str(&applied.application).unwrap());
+        reject.push(json!({
+            "application_id": applied.application,
+            "from_stage_id": current["stage_id"],
+            "expected_revision": current["revision"],
+        }));
+    }
+    let cluster = common::insert_spam_cluster(&world.app.pool, world.org, &members).await;
+
+    let response = world
+        .call(
+            &world.owner.token,
+            "POST",
+            &format!(
+                "/v1/business-units/{}/spam-clusters/{cluster}/review",
+                world.unit
+            ),
+            Some(json!({"decision": "confirm_spam", "revision": 1, "reject": reject})),
+        )
+        .await;
+    let body = assert_problem(&response, 409, "offer-live");
+    assert_eq!(body["offers"].as_array().unwrap().len(), 1, "{body}");
+    assert_eq!(body["offers"][0]["offer_id"], offer["id"]);
+    assert_eq!(world.application(&other).await["revision"], 0);
+}
+
+#[tokio::test]
 async fn a_live_offer_and_the_rejected_stage_exclude_each_other() {
     let world = World::new().await;
     let applied = world.apply().await;
