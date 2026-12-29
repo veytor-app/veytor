@@ -4,5 +4,6 @@
 pub mod detect;
 pub mod model;
 pub mod network;
+pub(crate) mod privacy;
 pub mod rules;
 pub mod synthetic_detector;

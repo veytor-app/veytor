@@ -58,6 +58,14 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
     let value = |input: serde_json::Result<Value>| input.expect("serialize a queue input");
     let mut inputs = BTreeMap::from([
         (
+            ats_core::spam::detect::DETECT_QUEUE,
+            value(serde_json::to_value(ats_core::spam::detect::DetectInput {
+                organization_id: org,
+                business_unit_id: id,
+                application_id: id,
+            })),
+        ),
+        (
             ats_core::imports::commit::COMMIT_QUEUE,
             value(serde_json::to_value(CommitJob {
                 organization_id: org,
@@ -342,6 +350,7 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
         ats_workers::scheduling::SWEEP_JOB,
         "fit.reconcile_rescore_runs",
         "fit.reconcile_embedding_digests",
+        ats_core::spam::network::SWEEP_QUEUE,
     ] {
         inputs.insert(queue, empty());
     }
