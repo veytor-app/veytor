@@ -1010,6 +1010,30 @@ fn scheduling_plans(
 }
 
 /// The ID of the batch seeded in a unit, derived from the unit's so that a plan can name it.
+fn assessment_template_id(tenant: &Tenant) -> uuid::Uuid {
+    uuid::Uuid::from_u128(tenant.id.as_uuid().as_u128() ^ 5)
+}
+
+/// A real template in the first unit, so a lookup by ID alone would find a foreign row.
+async fn seed_assessment_template(pool: &sqlx::PgPool, tenant: &Tenant) {
+    let mut tx = ats_core::testing::tenant_tx(pool, tenant.id).await;
+    ats_core::testing::try_execute(
+        &mut tx,
+        "INSERT INTO assessment_templates
+            (id, organization_id, business_unit_id, kind, title, language, instructions,
+             instrument, questions, created_by, created_at, updated_at)
+         VALUES ($1, talvoro_current_organization(), $2, 'disc', 'Profile', 'en-US', '',
+                 'talvoro-disc-v1', '[]', jsonb_build_object('kind', 'user', 'id',
+                 (SELECT id FROM users WHERE organization_id = talvoro_current_organization() LIMIT 1)),
+                 now(), now())",
+        assessment_template_id(tenant),
+        tenant.units[0].id.as_uuid(),
+    )
+    .await
+    .expect("seed an assessment template");
+    tx.commit().await.expect("commit");
+}
+
 fn import_batch_id(unit: ats_core::ids::BusinessUnitId) -> ImportBatchId {
     ImportBatchId::from_uuid(uuid::Uuid::from_u128(
         unit.as_uuid().as_u128() ^ 0x0001_0000,
@@ -1635,6 +1659,67 @@ fn plans(
         // Jobs (job requisitions spec §7.1, ATS-003 S1 AC 10): every foreign ID, a foreign job
         // and opening among them, as the unit; and under a unit the caller can read, every
         // foreign ID as the job.
+        ("get", "/v1/business-units/{business_unit_id}/assessment-templates") => {
+            per_foreign("GET", "/assessment-templates", None)
+        }
+        ("post", "/v1/business-units/{business_unit_id}/assessment-templates") => per_foreign(
+            "POST",
+            "/assessment-templates",
+            Some(json!({"kind": "disc", "title": "Profile"})),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/assessment-instruments/talvoro-disc-v1") => {
+            per_foreign("GET", "/assessment-instruments/talvoro-disc-v1", None)
+        }
+        (
+            "get" | "patch",
+            "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}",
+        )
+        | (
+            "post",
+            "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}/archive",
+        ) => {
+            let (verb, suffix, body) = match method {
+                "get" => ("GET", "", None),
+                "patch" => ("PATCH", "", Some(json!({"title": "Changed"}))),
+                _ => ("POST", "/archive", None),
+            };
+            let template = assessment_template_id(target);
+            let mut plans = per_foreign(
+                verb,
+                &format!("/assessment-templates/{template}{suffix}"),
+                body.clone(),
+            );
+            if let Some(unit) = readable_unit(own, caller) {
+                for id in [template, target.id.as_uuid(), target.units[0].id.as_uuid()] {
+                    plans.push(Plan::foreign(
+                        verb,
+                        format!("/v1/business-units/{unit}/assessment-templates/{id}{suffix}"),
+                        body.clone(),
+                    ));
+                }
+                if unit != own.units[0].id {
+                    plans.push(Plan::foreign(
+                        verb,
+                        format!(
+                            "/v1/business-units/{unit}/assessment-templates/{}{suffix}",
+                            assessment_template_id(own)
+                        ),
+                        body,
+                    ));
+                }
+            }
+            plans
+        }
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile") => {
+            per_job(
+                "PUT",
+                "/ideal-disc-profile",
+                Some(json!({"d": 3, "i": 1, "s": 1, "c": 1})),
+            )
+        }
+        ("delete", "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile") => {
+            per_job("DELETE", "/ideal-disc-profile", None)
+        }
         ("get", "/v1/business-units/{business_unit_id}/jobs") => {
             let mut plans = per_foreign_job_unit("GET", "/jobs", None);
             plans.push(Plan::foreign(
@@ -2906,6 +2991,7 @@ async fn run_case(
         .await;
         store_webhooks(&app.pool, tenant).await;
         seed_imports(&app.pool, tenant).await;
+        seed_assessment_template(&app.pool, tenant).await;
     }
     let mut entries = Vec::new();
     for tenant in &tenants {
@@ -2928,6 +3014,7 @@ async fn run_case(
                 .ids()
                 .into_iter()
                 .chain(webhooks.map(|id| id.to_string()))
+                .chain([assessment_template_id(tenant).to_string()])
                 .chain(
                     tenant
                         .units
@@ -3007,6 +3094,23 @@ async fn run_case(
                                 != Some(&BusinessUnitRole::ClientReviewer)
                             && !Permissions::for_user(caller.role, &caller.memberships)
                                 .has_in(unit, UnitPermission::CandidatesPiiRead)
+                    });
+            // Within a readable unit, template permissions precede the template lookup.
+            let unmanaged = unmanaged
+                || path.contains("/assessment-templates/{template_id}")
+                    && readable_unit(own, caller).is_some_and(|unit| {
+                        use ats_core::auth::permissions::{
+                            BusinessUnitRole, Permissions, UnitPermission,
+                        };
+                        let permission = match method {
+                            "get" => UnitPermission::AssessmentsRead,
+                            _ => UnitPermission::AssessmentsManage,
+                        };
+                        plan.uri.starts_with(&format!("/v1/business-units/{unit}/"))
+                            && caller.memberships.get(&unit)
+                                != Some(&BusinessUnitRole::ClientReviewer)
+                            && !Permissions::for_user(caller.role, &caller.memberships)
+                                .has_in(unit, permission)
                     });
             if plan.foreign && unmanaged {
                 assert_eq!(response.status, 403, "{what}");
@@ -3842,6 +3946,7 @@ fn check(seed: u64, cases: u32) {
         "ai_audit_payloads",
         "ai_scoring_audit_logs",
         "api_keys",
+        "assessment_templates",
         "audit_logs",
         "candidates",
         "invitations",

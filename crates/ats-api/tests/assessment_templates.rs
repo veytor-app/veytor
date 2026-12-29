@@ -115,6 +115,79 @@ fn errors(response: &TestResponse) -> Vec<(String, String, Option<u64>, Option<u
 }
 
 #[tokio::test]
+async fn the_schema_rejects_invalid_templates_and_ideal_profiles() {
+    let org = Org::new("at-schema").await;
+    let template = org
+        .created(json!({"kind": "disc", "title": "Profile"}))
+        .await;
+    let template_id: uuid::Uuid = template["id"].as_str().unwrap().parse().unwrap();
+    let job_id: uuid::Uuid = org.job().await.parse().unwrap();
+
+    // Each failed statement aborts its transaction. Start each probe from the valid row.
+    for (assignment, code) in [
+        ("kind = 'other'", "23000"),
+        (
+            "kind = 'technical', instrument = NULL, questions = '[{}]'",
+            "23000",
+        ),
+        ("title = ''", "23514"),
+        ("language = 'de-DE'", "23514"),
+        ("instructions = repeat('a', 5001)", "23514"),
+        ("time_limit_minutes = 0", "23514"),
+        ("time_limit_minutes = 241", "23514"),
+        ("instrument = NULL", "23514"),
+        ("instrument = 'other'", "23514"),
+        ("questions = '[{}]'", "23514"),
+        ("questions = '{}'", "23514"),
+    ] {
+        let mut tx = org.app.pool.begin().await.unwrap();
+        sqlx::query("SET LOCAL talvoro.system_access = 'on'")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let error = sqlx::query(&format!(
+            "UPDATE assessment_templates SET {assignment} WHERE id = $1"
+        ))
+        .bind(template_id)
+        .execute(&mut *tx)
+        .await
+        .expect_err(assignment);
+        assert_eq!(
+            error.as_database_error().unwrap().code().as_deref(),
+            Some(code),
+            "{assignment}"
+        );
+        tx.rollback().await.unwrap();
+    }
+
+    for vector in [
+        json!({"d": 9999, "i": 0, "s": 0, "c": 0}),
+        json!({"d": -1, "i": 1, "s": 5000, "c": 5000}),
+        json!({"d": 10000, "i": 0, "s": 0}),
+        json!({"d": 10000, "i": 0, "s": 0, "c": 0, "extra": 0}),
+        json!({"d": "10000", "i": 0, "s": 0, "c": 0}),
+    ] {
+        let mut tx = org.app.pool.begin().await.unwrap();
+        sqlx::query("SET LOCAL talvoro.system_access = 'on'")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let error = sqlx::query("UPDATE jobs SET ideal_disc_vector = $1 WHERE id = $2")
+            .bind(&vector)
+            .bind(job_id)
+            .execute(&mut *tx)
+            .await
+            .expect_err("an invalid ideal profile");
+        assert_eq!(
+            error.as_database_error().unwrap().constraint(),
+            Some("jobs_ideal_disc_vector_check"),
+            "{vector}"
+        );
+        tx.rollback().await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn a_template_is_created_read_edited_listed_and_archived() {
     let org = Org::new("at-life").await;
     let first = org
