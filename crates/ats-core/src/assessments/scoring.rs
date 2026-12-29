@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::templates::Question;
+use super::disc::{self, DiscVector, INSTRUMENT_V1};
+use super::templates::{Question, QuestionType, TemplateKind};
 use crate::ids::{AssessmentOptionId, AssessmentQuestionId};
 
 /// The wire format also serves as the stored answer. Avoid logging free text.
@@ -28,6 +29,101 @@ pub enum Answer {
         most: String,
         least: String,
     },
+}
+
+impl Answer {
+    pub fn revision(&self) -> u64 {
+        match self {
+            Self::SingleChoice { revision, .. }
+            | Self::MultipleChoice { revision, .. }
+            | Self::FreeText { revision, .. }
+            | Self::Disc { revision, .. } => *revision,
+        }
+    }
+
+    fn fits(&self, question: &Question) -> bool {
+        let contains = |id| question.options.iter().any(|choice| choice.id == id);
+        match (question.kind, self) {
+            (QuestionType::SingleChoice, Self::SingleChoice { option_id, .. }) => {
+                contains(*option_id)
+            }
+            (QuestionType::MultipleChoice, Self::MultipleChoice { option_ids, .. }) => {
+                (1..=10).contains(&option_ids.len())
+                    && option_ids
+                        .iter()
+                        .enumerate()
+                        .all(|(index, id)| contains(*id) && !option_ids[..index].contains(id))
+            }
+            (QuestionType::FreeText, Self::FreeText { text, .. }) => {
+                !text.contains('\0') && text.chars().count() <= 5000
+            }
+            _ => false,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("invalid assessment answer")]
+pub struct InvalidAnswer;
+
+/// The stored JSON object uses question UUIDs or the instrument's opaque block IDs.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Answers(BTreeMap<String, Answer>);
+
+impl Answers {
+    pub fn get(&self, item: &str) -> Option<&Answer> {
+        self.0.get(item)
+    }
+
+    /// Validate even stale writes. The first answer at a given revision wins.
+    pub fn save(
+        &mut self,
+        kind: TemplateKind,
+        questions: &[Question],
+        item: &str,
+        answer: Answer,
+    ) -> Result<u64, InvalidAnswer> {
+        let revision = answer.revision();
+        if revision == 0 {
+            return Err(InvalidAnswer);
+        }
+        if kind == TemplateKind::Disc {
+            let Answer::Disc { most, least, .. } = &answer else {
+                return Err(InvalidAnswer);
+            };
+            INSTRUMENT_V1
+                .answer(item, most, least)
+                .map_err(|_| InvalidAnswer)?;
+        } else {
+            let question = questions
+                .iter()
+                .find(|q| q.id.to_string() == item)
+                .ok_or(InvalidAnswer)?;
+            if !answer.fits(question) {
+                return Err(InvalidAnswer);
+            }
+        }
+        if let Some(previous) = self.get(item).filter(|old| old.revision() >= revision) {
+            return Ok(previous.revision());
+        }
+        self.0.insert(item.to_owned(), answer);
+        Ok(revision)
+    }
+
+    pub fn disc_vector(&self) -> Option<DiscVector> {
+        let picks = INSTRUMENT_V1
+            .blocks
+            .iter()
+            .map(|block| {
+                let Answer::Disc { most, least, .. } = self.get(block.id)? else {
+                    return None;
+                };
+                INSTRUMENT_V1.answer(block.id, most, least).ok()
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(disc::calculate(&picks.try_into().ok()?))
+    }
 }
 
 pub struct Score {
