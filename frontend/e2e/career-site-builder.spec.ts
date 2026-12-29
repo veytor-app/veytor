@@ -421,6 +421,13 @@ test("publishing warns about template texts that were not changed", async ({ app
     await expect(warning).not.toContainText(section("open_roles_board"));
     await expect(confirm).toBeEnabled();
     await page.screenshot({ path: testInfo.outputPath("publish-template-texts.png") });
+    for (const width of [1440, 1024, 768, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(confirm).toBeInViewport();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.screenshot({ path: testInfo.outputPath(`publish-template-texts-${width}.png`) });
+    }
+    await page.setViewportSize({ width: 1280, height: 720 });
     await page.getByRole("button", { name: app.t("jobs.careerSite.cancel") }).click();
 
     const site = `business-units/${unitId}/career-site`;

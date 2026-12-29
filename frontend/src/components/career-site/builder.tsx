@@ -528,7 +528,7 @@ function Builder({
             {templateTexts.status === "checked" && templateTexts.sections.length > 0 && (
               <p
                 role="status"
-                className="bg-warning-subtle rounded-md border p-3 text-sm"
+                className="bg-warning-subtle my-3 rounded-md border p-3 text-sm"
                 data-testid="career-template-texts"
               >
                 {t("jobs.careerSite.templateTexts.unchanged", {
@@ -541,7 +541,7 @@ function Builder({
             {templateTexts.status === "failed" && (
               <p
                 role="status"
-                className="bg-warning-subtle rounded-md border p-3 text-sm"
+                className="bg-warning-subtle my-3 rounded-md border p-3 text-sm"
                 data-testid="career-template-texts-unchecked"
               >
                 {t("jobs.careerSite.templateTexts.unchecked")}
