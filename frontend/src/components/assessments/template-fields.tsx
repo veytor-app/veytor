@@ -166,7 +166,7 @@ export function QuestionFields({
         </SelectTrigger>
         <SelectContent>
           {(["single_choice", "multiple_choice", "free_text"] as const).map((item) => (
-            <SelectItem key={item} value={item} data-testid={`${prefix}-${item}`}>
+            <SelectItem key={item} value={item} data-testid={`${prefix}-type-${item}`}>
               {t(`assessments.types.${item}`)}
             </SelectItem>
           ))}
