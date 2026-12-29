@@ -223,6 +223,8 @@ The migration adds a foreign key to `organizations(id)` on `organization_id` in 
 | `scheduling.read` | unit | owner, admin, recruiter, hiring_manager (interview scheduling spec §7.1) |
 | `scheduling.manage` | unit | owner, admin, recruiter, hiring_manager (interview scheduling spec §7.1) |
 | `imports.manage` | unit | owner, admin, recruiter (users only, never a key; migration importer spec §7.2) |
+| `assessments.read` | unit | owner, admin, recruiter, hiring_manager (assessments spec §7.1) |
+| `assessments.manage` | unit | owner, admin, recruiter (assessments spec §7.1) |
 
 - The `jobs.*`, `candidates.*`, and `interviews.*` rows are reserved here so later epics enforce them without changing roles. A later epic may narrow a grant to "assigned only" (for example interviewers on their own interviews), and may add permissions through a change to this spec.
 - The matrix is code in `ats-core`, exposed read-only by `GET /v1/roles`, and covered by a snapshot test so any change is visible in review.

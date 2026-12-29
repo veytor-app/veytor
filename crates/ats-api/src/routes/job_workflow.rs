@@ -39,7 +39,7 @@ use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
 use crate::routes::fit;
 use crate::routes::jobs::{
-    ApprovalDecisionName, CreatedByBody, JobBody, SalaryPeriodName, body, created_by_body, job_id,
+    ApprovalDecisionName, CreatedByBody, JobBody, SalaryPeriodName, body, created_by_body, job_id, reveal_ideal_profiles,
     require_manage,
 };
 use crate::routes::masking::PersonMasker;
@@ -313,7 +313,13 @@ pub(crate) async fn respond(
         repo::job_workflow::pending_of(&mut tx, scope.business_unit.id, &[done.job.id]).await?;
     let job_id = done.job.id;
     let status: JobStatus = done.job.status;
-    let response = body(done.job, &done.openings, pending.first());
+    let mut response = body(done.job, &done.openings, pending.first());
+    reveal_ideal_profiles(
+        &mut tx,
+        scope.ctx.permissions(),
+        std::slice::from_mut(&mut response),
+    )
+    .await?;
     tx.commit().await?;
     tracing::info!(
         job_id = %job_id,

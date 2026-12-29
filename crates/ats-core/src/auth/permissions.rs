@@ -102,6 +102,12 @@ pub enum UnitPermission {
     /// Upload, map, preview, commit and stop imports (migration importer spec §7.2). Users
     /// only, never an API key or an MCP key.
     ImportsManage,
+    /// Reads the unit's assessment templates, answer keys included, submissions, and results
+    /// (assessments spec §7.1). Never `interviewer` or `client_reviewer`.
+    AssessmentsRead,
+    /// Creates, edits, and archives assessment templates; sends, resends, and cancels
+    /// assessments.
+    AssessmentsManage,
 }
 
 impl OrgPermission {
@@ -165,7 +171,7 @@ impl OrgPermission {
 }
 
 impl UnitPermission {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 24] = [
         Self::BusinessUnitRead,
         Self::JobsRead,
         Self::JobsManage,
@@ -188,6 +194,8 @@ impl UnitPermission {
         Self::SchedulingRead,
         Self::SchedulingManage,
         Self::ImportsManage,
+        Self::AssessmentsRead,
+        Self::AssessmentsManage,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -214,6 +222,8 @@ impl UnitPermission {
             Self::SchedulingRead => "scheduling.read",
             Self::SchedulingManage => "scheduling.manage",
             Self::ImportsManage => "imports.manage",
+            Self::AssessmentsRead => "assessments.read",
+            Self::AssessmentsManage => "assessments.manage",
         }
     }
 
@@ -376,7 +386,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 38] = [
+pub const MATRIX: [MatrixRow; 40] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -463,6 +473,11 @@ pub const MATRIX: [MatrixRow; 38] = [
         &[Recruiter, HiringManager],
     ),
     unit(UnitPermission::ImportsManage, &[Recruiter]),
+    unit(
+        UnitPermission::AssessmentsRead,
+        &[Recruiter, HiringManager],
+    ),
+    unit(UnitPermission::AssessmentsManage, &[Recruiter]),
 ];
 
 fn row(permission: Permission) -> &'static MatrixRow {

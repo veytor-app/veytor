@@ -29,7 +29,8 @@ use utoipa_axum::router::UtoipaMethodRouterExt;
 use crate::error::{PROBLEM_JSON, ProblemDetails};
 use crate::health;
 use crate::routes::{
-    ai_audit_logs, analytics, api_keys, application_submissions, audit_logs, auth, booking_page,
+    ai_audit_logs, analytics, api_keys, application_submissions, assessments, audit_logs, auth,
+    booking_page,
     business_units, calendar_connection, candidate_exports, candidates, career_site, code_channel,
     compliance_exports, countries, erasure, fast_apply, files, fit, gate_proposals, imports,
     inbound_email, invitations, job_workflow, jobs, license, llm_credentials, match_settings,
@@ -77,6 +78,7 @@ use crate::routes::{
         (name = "portal", description = "The candidate privacy portal: sign-in by magic link, the candidate's overview, and consent with receipts."),
         (name = "privacy", description = "The compliance audit trail, the hash-chained AI audit log, and the privacy registers."),
         (name = "messaging", description = "The organization's messaging channel accounts (WhatsApp, SMS) and their write-only provider secrets."),
+        (name = "assessments", description = "Assessment templates and a job's ideal DISC profile."),
         (name = "screening", description = "Asynchronous screening: a job's screening questions."),
         (name = "llm-credentials", description = "The organization's own LLM provider configuration and key (bring your own key)."),
     ),
@@ -181,6 +183,20 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(scorecards::get_scorecards))
         .routes(routes!(scorecards::submit_scorecard))
         .routes(routes!(scorecards::list_scorecard_requests))
+        .routes(routes!(
+            assessments::list_assessment_templates,
+            assessments::create_assessment_template
+        ))
+        .routes(routes!(
+            assessments::get_assessment_template,
+            assessments::update_assessment_template
+        ))
+        .routes(routes!(assessments::archive_assessment_template))
+        .routes(routes!(assessments::get_disc_instrument))
+        .routes(routes!(
+            assessments::put_ideal_disc_profile,
+            assessments::delete_ideal_disc_profile
+        ))
         .routes(routes!(jobs::replace_job_openings))
         .routes(routes!(jobs::set_job_valid_through))
         .routes(routes!(jobs::architect_job))

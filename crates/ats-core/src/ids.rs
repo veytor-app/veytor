@@ -155,6 +155,9 @@ typed_ids! {
     CareerSiteRevisionId;
     /// The scorecard template for one job stage.
     ScorecardTemplateId;
+    AssessmentTemplateId;
+    AssessmentQuestionId;
+    AssessmentOptionId;
     /// One requested or submitted scorecard of an application stage.
     ScorecardSubmissionId;
 }
