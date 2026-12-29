@@ -168,12 +168,12 @@ export function seedHistory(organization: string, interviewer: string, { offers,
       `INSERT INTO scheduled_events (id, ${scope}, application_id, link_id, candidate_id, interviewer_user_id,`,
       "provider, provider_account_id, starts_at, ends_at, blocked_range, interviewer_time_zone, status,",
       "cancel_reason, cancelled_at, calendar_sync, sync_operation, reminder_channel, confirmation_delivery,",
-      "booked_at, created_at, updated_at)",
+      "booked_at)",
       `SELECT md5(${link}::text)::uuid, ${scope}, id, ${link}, candidate_id, :'interviewer'::uuid,`,
       `'google', 'seed', ${start}, ${start} + interval '1 hour',`,
       `tstzrange(${start}, ${start} + interval '1 hour'), 'UTC', '${cancelled ? "cancelled" : "confirmed"}',`,
       `${cancelled ? "'staff', now()" : "NULL, NULL"}, 'synced', 'create', 'none', 'skipped',`,
-      `${booked}, ${booked}, now() FROM applications WHERE id = ${application};`,
+      `${booked} FROM applications WHERE id = ${application};`,
     );
   });
   feedback.forEach((request, index) => {
