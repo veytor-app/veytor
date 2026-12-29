@@ -187,6 +187,10 @@ every organization. A call can make up to six requests with waits between them, 
 task is stopped after 15 minutes. With a value above about `100`, one call with all its retries can
 outlast that limit.
 
+`LLM_TRANSCRIPTION_MODEL` (default `whisper-1`) is the model that turns a voice answer into text.
+It serves every organization whose provider is `openai-compatible`, also one that stores its own
+credentials. The other providers cannot transcribe.
+
 With these variables, a change of provider account behind the same provider, endpoint, and model
 label is not detected. An organization that needs it detected stores its own configuration.
 
