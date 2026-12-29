@@ -218,7 +218,7 @@ async fn two_target_stages_for_one_job_are_refused_before_any_write() {
         application: second,
         from_stage: first.from_stage,
         expected_revision: 0,
-        to_stage: PipelineStageId::from_uuid(world.jobs[0].applied_stage_id),
+        to_stage: PipelineStageId::from_uuid(world.jobs[1].interview_stage_id),
     };
     let ids = [first.application, second];
     let mut tx = testing::tenant_tx(&world.pool, world.org).await;
