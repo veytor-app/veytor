@@ -10,9 +10,6 @@ use ats_core::testing::{self, TestDatabase};
 use jiff::Timestamp;
 use sqlx::PgConnection;
 
-/// The other applications and audit rows of the organization.
-const OTHERS: i64 = 100;
-
 /// The most rows one write of one candidate may read of a table.
 const FEW: i64 = 20;
 
@@ -30,6 +27,17 @@ async fn read_rows(tx: &mut PgConnection, table: &str) -> i64 {
 
 #[tokio::test]
 async fn the_triggers_of_a_row_write_find_their_rows_by_index() {
+    a_row_write_reads_few_rows(100).await;
+}
+
+/// The planner's choice of an index for the state rows depends on how many there are.
+#[tokio::test]
+async fn the_triggers_of_a_row_write_find_their_rows_by_index_among_more_rows() {
+    a_row_write_reads_few_rows(500).await;
+}
+
+/// Writes one candidate's rows beside `others` applications and audit rows of the organization.
+async fn a_row_write_reads_few_rows(others: i64) {
     let database = TestDatabase::create().await;
     let pool = db::connect(&database.settings()).await.unwrap();
     db::migrate(&pool).await.unwrap();
@@ -48,7 +56,7 @@ async fn the_triggers_of_a_row_write_find_their_rows_by_index() {
     let org = organization.as_uuid();
     let ada = candidate.as_uuid();
     // Other candidates with an application each, and audit rows of another action.
-    for n in 0..OTHERS {
+    for n in 0..others {
         let email = format!("{n}@x.test");
         testing::insert_candidate(&pool, organization, unit, owner, "Other", &email, at).await;
     }
@@ -66,7 +74,7 @@ async fn the_triggers_of_a_row_write_find_their_rows_by_index() {
              SELECT gen_random_uuid(), '{org}', '{}', '{{\"kind\": \"system\"}}', 'candidate.updated',
                     '{{\"kind\": \"candidate\", \"id\": \"{ada}\"}}', '{{}}',
                     now()
-             FROM generate_series(1, {OTHERS})",
+             FROM generate_series(1, {others})",
             unit.as_uuid()
         ),
     ] {
@@ -74,7 +82,9 @@ async fn the_triggers_of_a_row_write_find_their_rows_by_index() {
     }
 
     // Without statistics the planner cannot tell two indexes apart. A database in use has them.
-    for table in ["candidates", "applications", "audit_logs"] {
+    // The tables a write fills have none yet: an import fills an organization before anything
+    // analyzes it.
+    for table in ["candidates", "audit_logs"] {
         testing::system_execute(&pool, &format!("ANALYZE {table}")).await;
     }
 
@@ -114,7 +124,7 @@ async fn the_triggers_of_a_row_write_find_their_rows_by_index() {
         ),
     ];
     for (write, sql) in writes {
-        let tables = ["applications", "audit_logs"];
+        let tables = ["applications", "application_ranking_states", "audit_logs"];
         let mut before = Vec::new();
         for table in tables {
             before.push(read_rows(&mut tx, table).await);
