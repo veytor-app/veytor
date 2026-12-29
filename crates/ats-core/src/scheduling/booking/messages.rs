@@ -470,13 +470,13 @@ async fn confirmation(
     };
     // The audit row of a send is written first, so it holds even when the fenced write does not.
     if sent.is_ok() {
-        record_send(true, async || {
+        record_send(true, || async {
             audit(pool, settings, input, &event, way.channel()).await
         })
         .await?;
     }
     stopped(pool, settings, input, &event, &way, &sent).await?;
-    record_send(sent.is_ok(), async || {
+    record_send(sent.is_ok(), || async {
         let mut tx = begin(pool, settings, input).await?;
         if lock(&mut tx, id)
             .await?
@@ -572,7 +572,7 @@ async fn change(
     stopped(pool, settings, input, &event, &way, &sent).await?;
     let by_message = matches!(way, Way::Message(_));
     if sent.is_ok() {
-        let audited = record_send(true, async || {
+        let audited = record_send(true, || async {
             audit(pool, settings, input, &event, way.channel()).await
         })
         .await;
@@ -581,7 +581,7 @@ async fn change(
             audited?;
             return Ok(Outcome::Done);
         }
-        let told = record_send(true, async || {
+        let told = record_send(true, || async {
             notified(pool, settings, input, &event, true).await
         })
         .await;

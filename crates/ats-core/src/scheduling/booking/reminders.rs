@@ -659,7 +659,7 @@ pub async fn deliver_after_claim(
     };
     // The audit row of a send is written first, so it holds even when the fenced write does not.
     if sent.is_ok() {
-        record_send(true, async || {
+        record_send(true, || async {
             audit(pool, settings, input, &state, &chosen).await
         })
         .await?;
@@ -673,7 +673,7 @@ pub async fn deliver_after_claim(
         messaging::suppress(&mut tx, configured, state.unit, route, now).await?;
         tx.commit().await?;
     }
-    record_send(sent.is_ok(), async || {
+    record_send(sent.is_ok(), || async {
         let mut tx = begin(pool, settings, input).await?;
         if let Some(current) = lock(&mut tx, settings, id)
             .await?

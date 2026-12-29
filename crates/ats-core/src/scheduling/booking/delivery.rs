@@ -263,7 +263,7 @@ pub async fn deliver_after_claim(
 
     // The audit row of a send is written first, so it holds even when the fenced write does not.
     if sent.is_ok() {
-        record_send(true, async || {
+        record_send(true, || async {
             let mut tx = TenantTx::begin_guarded(pool, &scope, settings.lock_timeout).await?;
             let entry = NewAuditEntry {
                 business_unit_id: Some(claimed.unit),
@@ -282,7 +282,7 @@ pub async fn deliver_after_claim(
         })
         .await?;
     }
-    record_send(sent.is_ok(), async || {
+    record_send(sent.is_ok(), || async {
         let mut tx = TenantTx::begin_guarded(pool, &scope, settings.lock_timeout).await?;
         let organization_id = tx.organization_id();
         sqlx::query(&tenant_sql(RECORD))

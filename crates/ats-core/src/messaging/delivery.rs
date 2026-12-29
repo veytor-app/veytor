@@ -47,14 +47,20 @@ const RECORD_RETRY_PAUSES: [Duration; 3] = [
 
 /// Writes the record of a send. When `retry` is set, a write that fails is
 /// tried again after each of [`RECORD_RETRY_PAUSES`].
-pub(crate) async fn record_send<T, E>(
+pub(crate) async fn record_send<T, E, Fut>(
     retry: bool,
-    mut write: impl AsyncFnMut() -> Result<T, E>,
-) -> Result<T, E> {
-    let mut pauses = RECORD_RETRY_PAUSES.iter().filter(|_| retry);
+    mut write: impl FnMut() -> Fut,
+) -> Result<T, E>
+where
+    Fut: Future<Output = Result<T, E>> + Send,
+{
+    let mut pauses =
+        RECORD_RETRY_PAUSES
+            .into_iter()
+            .take(if retry { RECORD_RETRY_PAUSES.len() } else { 0 });
     loop {
         match (write().await, pauses.next()) {
-            (Err(_), Some(pause)) => tokio::time::sleep(*pause).await,
+            (Err(_), Some(pause)) => tokio::time::sleep(pause).await,
             (written, _) => return written,
         }
     }
@@ -138,7 +144,7 @@ pub async fn deliver(
         .unwrap_or(Err(SendFailure::Retryable));
 
     // A retryable failure sends again anyway, so only the other results are worth another try.
-    record_send(!matches!(result, Err(SendFailure::Retryable)), async || {
+    record_send(!matches!(result, Err(SendFailure::Retryable)), || async {
         let mut tx = TenantTx::begin_guarded(pool, &scope, settings.lock_timeout).await?;
         let outcome = record(
             &mut tx,

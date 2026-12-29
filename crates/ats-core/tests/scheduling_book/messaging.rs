@@ -989,6 +989,16 @@ async fn an_accepted_cancellation_is_never_sent_twice_when_its_record_fails() {
 
         assert_eq!(outcome, messages::Outcome::Done);
         assert_eq!(booked.world.whatsapp.sends().len(), 1);
+        assert_eq!(
+            booked
+                .world
+                .value("SELECT candidate_notified FROM scheduled_events")
+                .await,
+            "true"
+        );
+        if only_first {
+            assert!(booked.audit().await.contains("cancelled_by_team"));
+        }
     }
 }
 
@@ -1222,6 +1232,8 @@ async fn no_log_line_of_a_booking_or_a_delivery_holds_the_number_or_the_link() {
     booked.world.whatsapp.fail_next(1, SendFailure::Retryable);
     booked.remind().await;
     booked.remind().await;
+    let reminders = sent(&booked.world);
+    let audit = booked.audit().await;
     let invited = Invited::new().await;
     invited.resend().await;
     invited.deliver().await;
@@ -1231,7 +1243,12 @@ async fn no_log_line_of_a_booking_or_a_delivery_holds_the_number_or_the_link() {
 
     let logged = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
     assert!(!logged.is_empty());
-    for secret in [NUMBER, &NUMBER[1..], token, "provider-token"] {
+    let private = [NUMBER, &NUMBER[1..], token, "provider-token"];
+    for secret in private
+        .into_iter()
+        .chain(reminders[0].1.iter().map(String::as_str))
+    {
+        assert!(!audit.contains(secret), "{secret:?} in the audit log");
         // The fixtures write the number into rows themselves, which sqlx logs.
         let line = logged
             .lines()
