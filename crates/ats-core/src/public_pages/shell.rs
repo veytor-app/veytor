@@ -3,6 +3,7 @@
 //! The file is read once into the places a page changes, so a render never searches it again:
 //! a stored value cannot move or create a place.
 
+use std::io::ErrorKind;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
@@ -32,6 +33,7 @@ pub struct Head {
     pub language: &'static str,
     pub title: String,
     pub description: Option<String>,
+    /// The social image. Its size is not known, so the shell's size tags are left out with it.
     pub image: Option<String>,
     /// The absolute address of the page.
     pub canonical: Option<String>,
@@ -54,6 +56,9 @@ enum Place {
     OgTitle,
     OgDescription,
     OgImage,
+    TwitterImage,
+    /// The whole `og:image:width` or `og:image:height` element.
+    OgImageSize,
     HeadEnd,
     BodyStart,
 }
@@ -119,7 +124,14 @@ impl Shell {
                     page.push_str(&attribute(head.description.as_deref()));
                 }
                 Place::OgTitle => page.push_str(&html_attribute(&head.title)),
-                Place::OgImage => page.push_str(&attribute(head.image.as_deref())),
+                Place::OgImage | Place::TwitterImage => {
+                    page.push_str(&attribute(head.image.as_deref()));
+                }
+                Place::OgImageSize => {
+                    if head.image.is_none() {
+                        page.push_str(original);
+                    }
+                }
                 Place::HeadEnd => {
                     if let Some(address) = &head.canonical {
                         let address = html_attribute(address);
@@ -160,6 +172,8 @@ impl Version {
 struct Loaded {
     /// The version last read, also when it was not a shell, so it is read and logged once.
     seen: Option<Version>,
+    /// The version that could not be read. It is tried again, and logged once.
+    unreadable: Option<Option<Version>>,
     shell: Arc<Shell>,
 }
 
@@ -186,6 +200,7 @@ impl ShellFile {
             path,
             loaded: RwLock::new(Loaded {
                 seen: Some(version),
+                unreadable: None,
                 shell: Arc::new(shell),
             }),
         })
@@ -203,13 +218,21 @@ impl ShellFile {
                 return loaded.shell.clone();
             }
         }
-        let read = match tokio::fs::read_to_string(&self.path).await {
+        let read = tokio::fs::read_to_string(&self.path).await;
+        // Text that is not UTF-8 was read: it fails like a file that is not a shell. Any other
+        // error can end without a change of time or size, as after a `chmod`.
+        let unreadable = matches!(&read, Err(err) if err.kind() != ErrorKind::InvalidData);
+        let read = match read {
             Ok(html) => Shell::parse(&html),
             Err(err) => Err(err.into()),
         };
         let mut loaded = self.loaded.write().unwrap_or_else(|e| e.into_inner());
-        let first = loaded.seen != version;
-        loaded.seen = version;
+        let first = if unreadable {
+            loaded.unreadable.replace(version) != Some(version)
+        } else {
+            loaded.unreadable = None;
+            std::mem::replace(&mut loaded.seen, version) != version
+        };
         match read {
             Ok(shell) => loaded.shell = Arc::new(shell),
             Err(err) if first => tracing::error!(
