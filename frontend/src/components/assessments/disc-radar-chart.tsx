@@ -12,7 +12,7 @@ const tones = ["stroke-primary fill-primary/10", "stroke-ember fill-ember/10"];
 
 function vertex(index: number, share: number) {
   const [x, y] = directions[index] ?? [0, 0];
-  return [120 + (x * share) / 100, 120 + (y * share) / 100];
+  return [(12000 + x * share) / 100, (12000 + y * share) / 100];
 }
 
 export function DiscRadarChart({ profiles }: { profiles: readonly { label: string; vector: DiscVector }[] }) {
