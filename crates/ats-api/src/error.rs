@@ -241,6 +241,8 @@ pub enum ApiError {
     },
     #[error("scheduling change closed")]
     SchedulingChangeClosed,
+    #[error("interview state conflict")]
+    InterviewStateConflict,
     /// No calendar of the link's interviewers answered.
     #[error("calendar unavailable")]
     CalendarUnavailable,
@@ -570,6 +572,7 @@ impl ApiError {
             Self::TemplateArchived => &TEMPLATE_ARCHIVED,
             Self::CalendarNotConnected { .. } => &CALENDAR_NOT_CONNECTED,
             Self::SchedulingChangeClosed => &SCHEDULING_CHANGE_CLOSED,
+            Self::InterviewStateConflict => &INTERVIEW_STATE_CONFLICT,
             Self::CalendarUnavailable => &CALENDAR_UNAVAILABLE,
             Self::SlotUnavailable => &SLOT_UNAVAILABLE,
             Self::LinkAlreadyBooked => &LINK_ALREADY_BOOKED,
@@ -897,6 +900,8 @@ kinds! {
         "No interviewer of this link can be booked. Each one needs a connected calendar and working hours.";
     SCHEDULING_CHANGE_CLOSED: "scheduling-change-closed", CONFLICT, "Scheduling Change Closed",
         "The link or its interview can no longer change.";
+    INTERVIEW_STATE_CONFLICT: "interview-state-conflict", CONFLICT, "Interview State Conflict",
+        "This operation is unavailable in the current interview state.";
     CALENDAR_UNAVAILABLE: "calendar-unavailable", SERVICE_UNAVAILABLE, "Calendar Unavailable",
         "The interviewers' calendars did not answer. Try again in a moment.";
     SLOT_UNAVAILABLE: "slot-unavailable", CONFLICT, "Slot Unavailable",

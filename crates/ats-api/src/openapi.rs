@@ -197,7 +197,10 @@ fn documented_routes() -> OpenApiRouter<AppState> {
             assessments::put_ideal_disc_profile,
             assessments::delete_ideal_disc_profile
         ))
-        .routes(routes!(interviews::create_copilot_interview))
+        .routes(
+            routes!(interviews::create_copilot_interview)
+                .layer(DefaultBodyLimit::max(interviews::MAX_UPLOAD_BODY_BYTES)),
+        )
         .routes(routes!(interviews::list_recorded_interviews))
         .routes(routes!(
             interviews::get_recorded_interview,

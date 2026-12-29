@@ -50,7 +50,6 @@ async fn fixture() -> (
         application: ApplicationId::from_uuid(fixture.application_id),
         stage: PipelineStageId::from_uuid(fixture.interview_stage_id),
         interviewer: owner,
-        locale: NoticeLocale::EnUs,
         cues: webvtt::parse(b"WEBVTT\n\n00:00.000 --> 00:01.000\nAlex: First point\n\n00:01.000 --> 00:02.000\nLee: Second point\n").unwrap(),
     };
     let mut tx = testing::tenant_tx(&pool, org).await;
@@ -101,7 +100,6 @@ async fn consent_and_role_changes_guard_the_transcript_and_its_search_index() {
         application: ApplicationId::from_uuid(other.application_id),
         stage: PipelineStageId::from_uuid(other.interview_stage_id),
         interviewer: access.user,
-        locale: NoticeLocale::EnUs,
         cues: upload.cues.clone(),
     };
     assert!(matches!(
@@ -116,6 +114,27 @@ async fn consent_and_role_changes_guard_the_transcript_and_its_search_index() {
     let id = transcripts::create(&mut tx, access, &upload, &|| now)
         .await
         .unwrap();
+    let pending = transcripts::get(&mut tx, access, id).await.unwrap();
+    assert_eq!(
+        pending.status.0,
+        ats_core::interviews::InterviewStatus::AwaitingSpeakers
+    );
+    assert_eq!(pending.speaker_labels.0[0].label, "Alex");
+    assert_eq!(pending.speaker_labels.0[1].label, "Lee");
+    assert!(
+        pending
+            .speaker_labels
+            .0
+            .iter()
+            .all(|label| label.role.is_none())
+    );
+    assert_eq!(
+        transcripts::list(&mut tx, access, upload.application)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
     tx.commit().await.unwrap();
     for (first, second) in [
         (SpeakerRole::Candidate, SpeakerRole::Interviewer),
@@ -136,6 +155,9 @@ async fn consent_and_role_changes_guard_the_transcript_and_its_search_index() {
         let (segments, matches) = transcripts::read(&mut tx, access, id, Some("POINT first"))
             .await
             .unwrap();
+        let current = transcripts::get(&mut tx, access, id).await.unwrap();
+        assert_eq!(current.speaker_labels.0[0].role, Some(first));
+        assert_eq!(current.speaker_labels.0[1].role, Some(second));
         assert_eq!(segments[0].speaker, Speaker::from(first));
         assert_eq!(segments[1].speaker, Speaker::from(second));
         assert_eq!(

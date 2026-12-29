@@ -1,16 +1,168 @@
 //! Recorded interviews: transcripts, speaker roles, recordings and keyword search
 //! (interviews spec §7.2 and §7.3; ADR 0026).
 
+use crate::app::AppState;
+use crate::error::{ApiJson, FieldError};
+use crate::routes::team::{database_error, end_guarded};
 use ats_core::auth::permissions::UnitPermission;
-use axum::extract::Path;
+use ats_core::ids::{ApplicationId, InterviewId, PipelineStageId, UserId};
+use ats_core::interviews::{
+    transcripts::{self, Access},
+    webvtt,
+};
+use ats_core::privacy::guard::ConsentError;
+use axum::Json;
+use axum::extract::{Path, Query, Request, State, rejection::QueryRejection};
 use axum::http::StatusCode;
 
 use crate::auth::BusinessUnitScope;
 use crate::error::{ApiError, ProblemDetails};
 use crate::interview_contract::{
-    CopilotInterviewUpload, Interview, InterviewList, RecordingBytes, SpeakersInput, Transcript,
+    CopilotInterviewUpload, Interview, InterviewAttempts, InterviewList, InterviewSummary,
+    Interviewer, Recording, RecordingBytes, SpeakerLabel, SpeakersInput, Transcript,
 };
 use crate::routes::team::path_id;
+
+pub(crate) const MAX_UPLOAD_BODY_BYTES: usize = webvtt::MAX_BYTES + 64 * 1024;
+
+fn access(scope: &BusinessUnitScope) -> Result<Access, ApiError> {
+    reach(scope, UnitPermission::InterviewsFeedbackWrite)?;
+    let unit = scope.business_unit.id;
+    Ok(Access {
+        unit,
+        user: scope.ctx.user_id().ok_or(ApiError::Forbidden)?,
+        read: scope
+            .ctx
+            .require_in(unit, UnitPermission::InterviewsRead)
+            .is_ok(),
+        manage: scope
+            .ctx
+            .require_in(unit, UnitPermission::InterviewsManage)
+            .is_ok(),
+    })
+}
+
+fn invalid(pointer: &str, code: impl ToString) -> ApiError {
+    ApiError::Validation(vec![FieldError::with_code(
+        pointer,
+        code.to_string(),
+        "Check the submitted value.",
+    )])
+}
+
+fn interview_error(error: transcripts::Error, state: &AppState) -> ApiError {
+    match error {
+        transcripts::Error::NotFound | transcripts::Error::Consent(ConsentError::NotFound) => {
+            ApiError::NotFound
+        }
+        transcripts::Error::Forbidden => ApiError::Forbidden,
+        transcripts::Error::State => ApiError::InterviewStateConflict,
+        transcripts::Error::Speakers(error) => invalid("/roles", error),
+        transcripts::Error::Search(error) => invalid("/q", error),
+        transcripts::Error::Consent(ConsentError::CandidateAnonymized) => {
+            ApiError::CandidateAnonymized
+        }
+        transcripts::Error::Consent(ConsentError::NoActiveConsent { purpose }) => {
+            ApiError::ConsentRequired { purpose }
+        }
+        transcripts::Error::Consent(ConsentError::Database(error))
+        | transcripts::Error::Database(error) => database_error(error, state.lock_timeout),
+        transcripts::Error::Consent(error) => ApiError::internal(error),
+    }
+}
+
+struct Parts {
+    stage: PipelineStageId,
+    interviewer: UserId,
+    cues: Vec<webvtt::Cue>,
+}
+
+async fn parse_upload(mut multipart: axum::extract::Multipart) -> Result<Parts, ApiError> {
+    let failed = |error: axum::extract::multipart::MultipartError| {
+        if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            ApiError::PayloadTooLarge
+        } else {
+            ApiError::MalformedRequest
+        }
+    };
+    let parts = || invalid("", "multipart.parts");
+    let mut stage = None;
+    let mut interviewer = None;
+    let mut cues = None;
+    while let Some(field) = multipart.next_field().await.map_err(failed)? {
+        match field.name() {
+            Some("stage_id") if stage.is_none() => {
+                let id = field
+                    .text()
+                    .await
+                    .map_err(failed)?
+                    .parse()
+                    .map_err(|_| invalid("/stage_id", "invalid_uuid"))?;
+                stage = Some(PipelineStageId::from_uuid(id));
+            }
+            Some("interviewer_user_id") if interviewer.is_none() => {
+                let id = field
+                    .text()
+                    .await
+                    .map_err(failed)?
+                    .parse()
+                    .map_err(|_| invalid("/interviewer_user_id", "invalid_uuid"))?;
+                interviewer = Some(UserId::from_uuid(id));
+            }
+            Some("transcript") if cues.is_none() => {
+                if field.content_type() != Some("text/vtt") {
+                    return Err(ApiError::UnsupportedMediaType);
+                }
+                let bytes = field.bytes().await.map_err(failed)?;
+                cues = Some(webvtt::parse(&bytes).map_err(|error| invalid("/transcript", error))?);
+            }
+            _ => return Err(parts()),
+        }
+    }
+    Ok(Parts {
+        stage: stage.ok_or_else(parts)?,
+        interviewer: interviewer.ok_or_else(parts)?,
+        cues: cues.ok_or_else(parts)?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::extract::{FromRequest, Multipart, Request};
+
+    #[tokio::test]
+    async fn multipart_transcripts_validate_parts_and_preserve_the_speaker_label() {
+        let stage = uuid::Uuid::new_v4();
+        let interviewer = uuid::Uuid::new_v4();
+        let fields = format!(
+            "--b\r\nContent-Disposition: form-data; name=\"stage_id\"\r\n\r\n{stage}\r\n\
+             --b\r\nContent-Disposition: form-data; name=\"interviewer_user_id\"\r\n\r\n{interviewer}\r\n"
+        );
+        let file = "--b\r\nContent-Disposition: form-data; name=\"transcript\"; filename=\"meeting.vtt\"\r\n\
+                    Content-Type: text/vtt\r\n\r\nWEBVTT\n\n00:00.000 --> 00:01.000\nAlex: Hello\r\n";
+        for (body, valid) in [
+            (format!("{fields}{file}--b--\r\n"), true),
+            (format!("{fields}{file}{file}--b--\r\n"), false),
+            (format!("{fields}--b--\r\n"), false),
+        ] {
+            let request = Request::builder()
+                .header("content-type", "multipart/form-data; boundary=b")
+                .body(axum::body::Body::from(body))
+                .unwrap();
+            let multipart = Multipart::from_request(request, &()).await.unwrap();
+            let result = parse_upload(multipart).await;
+            if valid {
+                let parts = result.unwrap();
+                assert_eq!(parts.stage.as_uuid(), stage);
+                assert_eq!(parts.interviewer.as_uuid(), interviewer);
+                assert_eq!(parts.cues[0].label.as_deref(), Some("Alex"));
+            } else {
+                assert!(matches!(result, Err(ApiError::Validation(_))));
+            }
+        }
+    }
+}
 
 /// What every operation checks first: a person's session, never an API key, with `permission`
 /// in the unit.
@@ -42,13 +194,88 @@ fn reach(scope: &BusinessUnitScope, permission: UnitPermission) -> Result<(), Ap
     ),
 )]
 pub async fn create_copilot_interview(
+    State(state): State<AppState>,
     scope: BusinessUnitScope,
     Path((_, raw)): Path<(String, String)>,
-) -> Result<StatusCode, ApiError> {
-    reach(&scope, UnitPermission::InterviewsFeedbackWrite)?;
-    path_id(&raw)?;
-    // Nothing is stored under this ID yet.
-    Err(ApiError::NotFound)
+    request: Request,
+) -> Result<(StatusCode, Json<Interview>), ApiError> {
+    use axum::extract::FromRequest;
+    let access = access(&scope)?;
+    let application = ApplicationId::from_uuid(path_id(&raw)?);
+    let multipart = axum::extract::Multipart::from_request(request, &state)
+        .await
+        .map_err(|_| ApiError::UnsupportedMediaType)?;
+    let parts = tokio::time::timeout(std::time::Duration::from_secs(30), parse_upload(multipart))
+        .await
+        .map_err(|_| ApiError::service_unavailable("The transcript upload took too long."))??;
+    let upload = transcripts::Upload {
+        application,
+        stage: parts.stage,
+        interviewer: parts.interviewer,
+        cues: parts.cues,
+    };
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    let result = async {
+        let id = transcripts::create(&mut tx, access, &upload, &|| state.clock.now()).await?;
+        transcripts::get(&mut tx, access, id).await
+    }
+    .await
+    .map_err(|error| interview_error(error, &state));
+    let row = end_guarded(tx, result, state.lock_timeout).await?;
+    Ok((StatusCode::CREATED, Json(detail(row))))
+}
+
+fn interviewer(row: &transcripts::Metadata) -> Option<Interviewer> {
+    row.interviewer_user_id
+        .zip(row.interviewer_name.as_ref())
+        .map(|(id, name)| Interviewer {
+            id,
+            name: name.clone(),
+        })
+}
+
+fn detail(row: transcripts::Metadata) -> Interview {
+    let interviewer = interviewer(&row);
+    let attempts = (row.kind.0 == ats_core::interviews::InterviewKind::AiAutonomousVoice)
+        .then_some(InterviewAttempts {
+            practice_used: row.practice_attempts_used as u16,
+            official_used: row.official_attempts_used as u16,
+            max_practice: row.max_practice_attempts as u16,
+            max_official: row.max_official_attempts as u16,
+        });
+    Interview {
+        id: row.id,
+        application_id: row.application_id,
+        stage_id: row.stage_id,
+        kind: row.kind.0,
+        status: row.status.0,
+        locale: row.locale,
+        interviewer,
+        speaker_labels: row
+            .speaker_labels
+            .0
+            .into_iter()
+            .map(|label| SpeakerLabel {
+                label: label.label,
+                role: label.role,
+            })
+            .collect(),
+        duration_ms: row.duration_ms.map(|ms| ms as u32),
+        has_transcript: row.has_transcript,
+        recording: row
+            .recording_content_kind
+            .zip(row.recording_size_bytes)
+            .map(|(content_type, size)| Recording {
+                content_type,
+                size_bytes: size as u64,
+            }),
+        attempts,
+        expires_at: row.expires_at,
+        opted_out_at: row.opted_out_at,
+        created_at: row.created_at,
+        completed_at: row.completed_at,
+        synthesis: None,
+    }
 }
 
 /// The recorded interviews of an application, newest first.
@@ -66,13 +293,34 @@ pub async fn create_copilot_interview(
     ),
 )]
 pub async fn list_recorded_interviews(
+    State(state): State<AppState>,
     scope: BusinessUnitScope,
     Path((_, raw)): Path<(String, String)>,
-) -> Result<StatusCode, ApiError> {
-    reach(&scope, UnitPermission::InterviewsFeedbackWrite)?;
-    path_id(&raw)?;
-    // Nothing is stored under this ID yet.
-    Err(ApiError::NotFound)
+) -> Result<Json<InterviewList>, ApiError> {
+    let access = access(&scope)?;
+    let application = ApplicationId::from_uuid(path_id(&raw)?);
+    let mut tx = scope.ctx.tenant_read_snapshot().await?;
+    let rows = transcripts::list(&mut tx, access, application)
+        .await
+        .map_err(|error| interview_error(error, &state))?;
+    tx.commit().await?;
+    let items = rows
+        .into_iter()
+        .map(|row| InterviewSummary {
+            id: row.id,
+            application_id: row.application_id,
+            stage_id: row.stage_id,
+            kind: row.kind.0,
+            status: row.status.0,
+            interviewer: interviewer(&row),
+            duration_ms: row.duration_ms.map(|ms| ms as u32),
+            has_transcript: row.has_transcript,
+            has_recording: row.recording_size_bytes.is_some(),
+            created_at: row.created_at,
+            completed_at: row.completed_at,
+        })
+        .collect();
+    Ok(Json(InterviewList { items }))
 }
 
 /// One recorded interview.
@@ -90,13 +338,18 @@ pub async fn list_recorded_interviews(
     ),
 )]
 pub async fn get_recorded_interview(
+    State(state): State<AppState>,
     scope: BusinessUnitScope,
     Path((_, raw)): Path<(String, String)>,
-) -> Result<StatusCode, ApiError> {
-    reach(&scope, UnitPermission::InterviewsFeedbackWrite)?;
-    path_id(&raw)?;
-    // Nothing is stored under this ID yet.
-    Err(ApiError::NotFound)
+) -> Result<Json<Interview>, ApiError> {
+    let access = access(&scope)?;
+    let id = InterviewId::from_uuid(path_id(&raw)?);
+    let mut tx = scope.ctx.tenant_read_snapshot().await?;
+    let row = transcripts::get(&mut tx, access, id)
+        .await
+        .map_err(|error| interview_error(error, &state))?;
+    tx.commit().await?;
+    Ok(Json(detail(row)))
 }
 
 /// Delete an interview with its transcript and recording.
@@ -144,13 +397,28 @@ pub async fn delete_recorded_interview(
     ),
 )]
 pub async fn set_interview_speakers(
+    State(state): State<AppState>,
     scope: BusinessUnitScope,
     Path((_, raw)): Path<(String, String)>,
-) -> Result<StatusCode, ApiError> {
-    reach(&scope, UnitPermission::InterviewsFeedbackWrite)?;
-    path_id(&raw)?;
-    // Nothing is stored under this ID yet.
-    Err(ApiError::NotFound)
+    input: Result<ApiJson<SpeakersInput>, ApiError>,
+) -> Result<Json<Interview>, ApiError> {
+    let access = access(&scope)?;
+    let ApiJson(input) = input?;
+    let id = InterviewId::from_uuid(path_id(&raw)?);
+    let roles: Vec<_> = input
+        .roles
+        .iter()
+        .map(|role| (role.label.as_str(), role.role))
+        .collect();
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    let result = async {
+        transcripts::set_roles(&mut tx, access, id, &roles, &|| state.clock.now()).await?;
+        transcripts::get(&mut tx, access, id).await
+    }
+    .await
+    .map_err(|error| interview_error(error, &state));
+    let row = end_guarded(tx, result, state.lock_timeout).await?;
+    Ok(Json(detail(row)))
 }
 
 /// The transcript, and the segments that match a keyword search.
@@ -170,13 +438,25 @@ pub async fn set_interview_speakers(
     ),
 )]
 pub async fn get_interview_transcript(
+    State(state): State<AppState>,
     scope: BusinessUnitScope,
     Path((_, raw)): Path<(String, String)>,
-) -> Result<StatusCode, ApiError> {
-    reach(&scope, UnitPermission::InterviewsFeedbackWrite)?;
-    path_id(&raw)?;
-    // Nothing is stored under this ID yet.
-    Err(ApiError::NotFound)
+    query: Result<Query<TranscriptQuery>, QueryRejection>,
+) -> Result<Json<Transcript>, ApiError> {
+    let access = access(&scope)?;
+    let id = InterviewId::from_uuid(path_id(&raw)?);
+    let Query(query) = query.map_err(|_| ApiError::MalformedRequest)?;
+    let mut tx = scope.ctx.tenant_read_snapshot().await?;
+    let (segments, matches) = transcripts::read(&mut tx, access, id, query.q.as_deref())
+        .await
+        .map_err(|error| interview_error(error, &state))?;
+    tx.commit().await?;
+    Ok(Json(Transcript { segments, matches }))
+}
+
+#[derive(serde::Deserialize)]
+pub struct TranscriptQuery {
+    q: Option<String>,
 }
 
 /// Attach the recording: an MP4 or WebM file, sent as the body.

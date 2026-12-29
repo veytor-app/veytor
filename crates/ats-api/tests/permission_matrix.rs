@@ -1710,7 +1710,7 @@ fn requirement(
             Unit(UnitPermission::InterviewsFeedbackWrite),
             "PUT",
             "/v1/business-units/{u}/recorded-interviews/00000000-0000-4000-8000-000000000000/speakers",
-            None,
+            Some(json!({"roles": [{"label": "Alex", "role": "candidate"}]})),
         ),
         (
             "get",
@@ -2476,7 +2476,15 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                                 | "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/share"
                                 | "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/cancel",
                             ) => 404,
-                            // No recorded interview or upload is present for these requests.
+                            // The matrix sends no multipart body, and the application has no interviews.
+                            (
+                                "POST",
+                                "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/copilot",
+                            ) => 415,
+                            (
+                                "GET",
+                                "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews",
+                            ) => 200,
                             (_, path) if path.contains("/recorded-interviews") => 404,
                             // Nor a booked interview.
                             (
