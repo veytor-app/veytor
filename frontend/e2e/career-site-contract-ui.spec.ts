@@ -642,7 +642,6 @@ scenario("replaces the jobs list when a refetch finds no jobs", async ({ page, a
 
 scenario("shows the load error when the first read fails", async ({ page, appLocale, appTheme }) => {
   await prepare(page, appLocale, appTheme);
-  // biome-ignore lint/correctness/useHookAtTopLevel: This is a Playwright HTTP fixture, not a React hook.
   await useCareerSiteFixture(page, { published: true });
   const attempts = await failReads(page, sitePath, 503);
   await page.goto(publicPath);
