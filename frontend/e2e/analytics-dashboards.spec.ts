@@ -486,8 +486,14 @@ test("dashboards show the exact numbers of a known history, list the application
       "analytics-value-sources-job_board-applications": "2",
       "analytics-value-job_boards-indeed-applications": "1",
       "analytics-value-job_boards-indeed-reached_interview": "1",
+      "analytics-value-job_boards-indeed-hires": "0",
+      "analytics-value-job_boards-indeed-conversion_rate": percent("0.00"),
+      "analytics-value-job_boards-indeed-share_of_hires": percent("0.00"),
       "analytics-value-job_boards-(unknown)-applications": "1",
       "analytics-value-job_boards-(unknown)-reached_interview": "1",
+      "analytics-value-job_boards-(unknown)-hires": "0",
+      "analytics-value-job_boards-(unknown)-conversion_rate": percent("0.00"),
+      "analytics-value-job_boards-(unknown)-share_of_hires": percent("0.00"),
       "analytics-value-sources-referral-applications": "2",
       "analytics-value-sources-referral-hires": "1",
       "analytics-value-sources-referral-conversion_rate": percent("50.00"),
@@ -587,8 +593,12 @@ test("dashboards show the exact numbers of a known history, list the application
       [`analytics-value-feedback_by_job-${first.id}-within_sla_rate`]: percent("66.67"),
       [`analytics-value-feedback_by_job-${first.id}-overdue`]: "1",
       [`analytics-value-feedback_by_job-${second.id}-requested`]: "1",
+      [`analytics-value-feedback_by_job-${second.id}-submitted`]: "0",
       [`analytics-value-feedback_by_job-${second.id}-overdue`]: "1",
     });
+    const secondJobRate = page.getByTestId(`analytics-value-feedback_by_job-${second.id}-within_sla_rate`);
+    await expect(secondJobRate).toContainText("—");
+    await expect(secondJobRate.getByTestId("analytics-no-value")).toHaveAttribute("title", app.t("analytics.noValue"));
     await durations({ link_to_booking: ["4.00", "4.00", "3"], feedback_latency: ["20.00", "43.33", "3"] });
     await expectLocalizedStrings(page, appLocale);
     await inspect("interviews");
