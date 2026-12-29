@@ -5,8 +5,9 @@ Only the Enterprise build (`veytor-ee`) reads a license. The Community build
 license keys apply to the Enterprise build only.
 
 **Version 1.1.0 rejects every license key**, because it carries no vendor key to check them with.
-An Enterprise build then runs with the Community features. A later version will accept licenses;
-the rest of this page describes that version.
+An Enterprise build then runs with the Community features. See the
+[known limits](../releases/v1.1.md#enterprise-licenses). A later version will accept licenses; the
+rest of this page describes that version.
 
 ## Setting the key
 
