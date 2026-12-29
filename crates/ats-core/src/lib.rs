@@ -2,6 +2,7 @@
 
 pub mod ai;
 pub mod analytics;
+pub mod assessments;
 pub mod auth;
 pub mod business_units;
 pub mod calibration;
