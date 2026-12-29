@@ -5,6 +5,10 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+/// The opaque bytes of a recording, sent as an octet stream.
+#[derive(ToSchema)]
+pub struct RecordingBytes(#[schema(value_type = String, format = Binary)] pub Vec<u8>);
+
 /// The multipart body of a transcript upload.
 #[derive(ToSchema)]
 pub struct CopilotInterviewUpload {
@@ -14,7 +18,7 @@ pub struct CopilotInterviewUpload {
     #[schema(format = "uuid")]
     pub interviewer_user_id: String,
     /// A WebVTT file, at most 5 MiB.
-    #[schema(format = Binary, content_media_type = "text/vtt")]
+    #[schema(value_type = String, format = Binary, content_media_type = "text/vtt")]
     pub transcript: Vec<u8>,
 }
 
