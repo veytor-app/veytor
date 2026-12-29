@@ -71,8 +71,15 @@ export async function createOpenJob(
   return { id, title, question };
 }
 
-/** Publishes a generated career site for the unit and returns its public path. */
-export async function publishSite(app: AppDriver, unit: string): Promise<string> {
+/**
+ * Publishes a generated career site for the unit and returns its public path. With `edit`, what is
+ * published is a saved revision of the edited document.
+ */
+export async function publishSite(
+  app: AppDriver,
+  unit: string,
+  edit?: (document: Schema["CareerSiteDocument"]) => Schema["CareerSiteDocument"],
+): Promise<string> {
   const headers = { Origin: app.monitor.appOrigin };
   const site = api(app, `v1/business-units/${unit}/career-site`);
   const data: Schema["GenerateCareerSiteRevision"] = {
@@ -81,7 +88,17 @@ export async function publishSite(app: AppDriver, unit: string): Promise<string>
   };
   const generated = await app.page.request.post(`${site}/revisions/generate`, { headers, data });
   expect(generated.status(), "generate the site").toBe(201);
-  const revision: Schema["CareerSiteRevision"] = await generated.json();
+  let revision: Schema["CareerSiteRevision"] = await generated.json();
+  if (edit) {
+    const changes: Schema["SaveCareerSiteRevision"] = {
+      document: edit(revision.document),
+      language: revision.language,
+      parent_revision_id: revision.id,
+    };
+    const saved = await app.page.request.post(`${site}/revisions`, { headers, data: changes });
+    expect(saved.status(), "save the edited site").toBe(201);
+    revision = await saved.json();
+  }
   const slug = `product-${randomUUID().slice(0, 8)}`;
   expect((await app.page.request.patch(site, { headers, data: { career_site_slug: slug } })).status()).toBe(200);
   const published = await app.page.request.post(`${site}/revisions/${revision.id}/publish`, {
