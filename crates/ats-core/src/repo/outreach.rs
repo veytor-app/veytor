@@ -314,10 +314,13 @@ pub async fn export(
 ) -> Result<serde_json::Value, DbError> {
     let profile = profile(tx, unit, id).await?;
     let prospects = sqlx::query_scalar::<_, serde_json::Value>(&tenant_sql(
-        "SELECT jsonb_build_object('job_id', job_id, 'status', status, 'created_at', created_at)
-         FROM job_prospects
-         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
-         ORDER BY created_at, id",
+        "SELECT jsonb_build_object('job_id', p.job_id, 'job_title', j.title,
+                                   'status', p.status, 'created_at', p.created_at)
+         FROM job_prospects p
+         JOIN jobs j ON (j.organization_id, j.business_unit_id, j.id) =
+                        (p.organization_id, p.business_unit_id, p.job_id)
+         WHERE /*tenant*/p.organization_id = $1 AND p.business_unit_id = $2 AND p.candidate_id = $3
+         ORDER BY p.created_at, p.id",
     ))
     .bind(tx.organization_id().as_uuid())
     .bind(unit.as_uuid())

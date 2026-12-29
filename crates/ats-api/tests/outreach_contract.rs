@@ -111,6 +111,22 @@ async fn outreach_import_preserves_the_person_and_notice_on_a_repeat() {
         got.json()["privacy_notice_due_at"],
         candidate["privacy_notice"]["due_at"]
     );
+
+    let export = format!(
+        "{root}/candidates/{}/export",
+        first["candidate_id"].as_str().unwrap()
+    );
+    let response = call(&app.router, "POST", &export, &opened.owner, None).await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    let document = response.json();
+    let outreach = &document["outreach"];
+    assert_eq!(outreach["sourcing_profile"]["skills"], json!(["Rust"]));
+    assert_eq!(
+        outreach["privacy_notice_due_at"],
+        candidate["privacy_notice"]["due_at"]
+    );
+    assert_eq!(outreach["prospects"][0]["job_title"], "Platform Engineer");
+    assert_eq!(outreach["prospects"][0]["status"], "sourced");
 }
 
 #[tokio::test]
