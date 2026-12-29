@@ -115,8 +115,9 @@ pub struct ApiConfig {
     pub webhooks: WebhookSettings,
     /// `GOOGLE_INDEXING_ENABLED` and the service account it needs.
     pub google_indexing: GoogleIndexingSettings,
-    /// Stable independent screening hash key (ADR 0018 A6). Without it, account-secret writes are disabled.
+    /// Current outreach link key and up to three retained keys (ADR 0017 B7).
     pub outreach_keys: Option<ats_core::outreach::keys::LinkKeys>,
+    /// Stable independent screening hash key (ADR 0018 A6). Without it, account-secret writes are disabled.
     pub screening_hash_key: Option<HashKey>,
     /// `SCREENING_PAGE_TOKEN_KEY` and the turn settings; `None` while the key is unset.
     pub screening: Option<ScreeningConfig>,
@@ -671,8 +672,9 @@ pub struct AppState {
     /// Encrypts stored third-party secrets (`SECRETS_ENCRYPTION_KEYS`). `None` when unset: then
     /// no BYOK key can be stored (`503 encryption-not-configured`).
     pub secrets: Option<Arc<SecretKeys>>,
-    /// Stable independent screening hash key (ADR 0018 A6). Without it, account-secret writes are disabled.
+    /// The outreach link keys validated at startup, if configured.
     pub outreach_keys: Option<ats_core::outreach::keys::LinkKeys>,
+    /// Stable independent screening hash key (ADR 0018 A6). Without it, account-secret writes are disabled.
     pub screening_hash_key: Option<HashKey>,
     /// What screening sends with; `None` while screening messaging is not configured.
     pub screening: Option<ScreeningConfig>,
