@@ -21,7 +21,7 @@ const EMAIL = "send_candidate_email";
 const USERS = "notify_users";
 const placeholderNames = ["candidate_name", "job_title", "company_name"] as const;
 
-function blank(type: Automation["type"]): Automation {
+function blank(type: typeof EMAIL | typeof USERS): Automation {
   return type === EMAIL ? { type, subject: "", body: "" } : { type, user_ids: [] };
 }
 
@@ -55,9 +55,10 @@ export function AutomationEditor({
   const recipients = members.data?.filter(
     ({ access }) => access === "organization" || access === "recruiter" || access === "hiring_manager",
   );
-  const valid = drafts.every(({ value }) =>
-    value.type === EMAIL ? Boolean(value.subject.trim() && value.body.trim()) : value.user_ids.length > 0,
-  );
+  const valid = drafts.every(({ value }) => {
+    if (value.type === EMAIL) return Boolean(value.subject.trim() && value.body.trim());
+    return value.type === USERS && value.user_ids.length > 0;
+  });
   function change(key: string, value: Automation) {
     setDrafts((previous) => previous.map((draft) => (draft.key === key ? { key, value } : draft)));
   }
@@ -161,7 +162,7 @@ export function AutomationEditor({
                     </ul>
                   </div>
                 </>
-              ) : (
+              ) : value.type === USERS ? (
                 <>
                   <fieldset className="grid gap-2">
                     <legend className="pb-2 text-sm font-medium">{t("pipeline.settings.recipients")}</legend>
@@ -230,7 +231,7 @@ export function AutomationEditor({
                     onChange={(event) => change(key, { ...value, message: event.target.value })}
                   />
                 </>
-              )}
+              ) : null}
             </fieldset>
           ))}
           {error && (

@@ -1870,6 +1870,7 @@
     "runs": {
       "title": "Automações",
       "type": {
+        "send_assessment": "Enviar avaliação",
         "send_candidate_email": "E-mail para a pessoa candidata",
         "notify_users": "Notificação para a equipe"
       },
@@ -1881,6 +1882,10 @@
         "failed": "Com falha"
       },
       "outcome": {
+        "already_sent": "Esta avaliação já foi enviada.",
+        "template_archived": "O modelo de avaliação foi arquivado.",
+        "compliance_blocked": "A avaliação não passou na verificação de conformidade.",
+        "result_voided": "O resultado que acionou esta automação foi invalidado.",
         "stage_left": "A candidatura saiu da etapa antes da execução.",
         "candidate_erased": "Os dados da pessoa candidata foram apagados.",
         "no_email": "A pessoa candidata não tem e-mail.",

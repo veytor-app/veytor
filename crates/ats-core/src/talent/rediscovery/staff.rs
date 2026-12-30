@@ -426,6 +426,9 @@ async fn plan(
                 (*id, "send_candidate_email", PlanOutcome::Runs)
             }
             Automation::NotifyUsers { id, .. } => (*id, "notify_users", PlanOutcome::Runs),
+            Automation::SendAssessment { .. } => {
+                return Err(DbError::Query("assessment dispatch is disabled".into()).into());
+            }
         };
         let stored =
             serde_json::to_string(automation).map_err(|error| DbError::Query(Box::new(error)))?;
