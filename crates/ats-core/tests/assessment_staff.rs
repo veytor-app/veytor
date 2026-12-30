@@ -784,61 +784,113 @@ async fn send_and_resend_report_the_exact_guardrail_field_in_both_languages() {
             .await
             .unwrap();
         tx.commit().await.unwrap();
-        // Model content saved before a rule was added. Apply each vector to
-        // the library and the independent issuance snapshot.
-        for (phrase, rule) in [
-            ("How old are you?", "generic.knockout.age"),
-            ("Quantos anos você tem?", "generic.knockout.age"),
-            ("Do you have a disability?", "us.knockout.disability"),
-            ("Você tem alguma deficiência?", "us.knockout.disability"),
-        ] {
-            for pointer in [
-                "/title",
-                "/instructions",
-                "/questions/0/prompt",
-                "/questions/0/options/1/label",
-            ] {
-                let mut content = template.content.clone();
-                match pointer {
-                    "/title" => content.title = phrase.into(),
-                    "/instructions" => content.instructions = phrase.into(),
-                    "/questions/0/prompt" => content.questions[0].prompt = phrase.into(),
-                    _ => content.questions[0].options[1].label = phrase.into(),
-                }
-                let mut tx = fixture.transaction().await;
-                let country = if rule.starts_with("us.") { "US" } else { "BR" };
-                testing::execute_plain(&mut tx,&format!("UPDATE jobs SET location_country_code='{country}' WHERE organization_id='{}' AND id='{}'",fixture.org,fixture.job)).await;
-                testing::execute_plain(&mut tx,&format!("UPDATE assessment_templates SET title='{}', instructions='{}', questions='{}' WHERE organization_id='{}' AND id='{}'",content.title,content.instructions,serde_json::to_string(&content.questions).unwrap(),fixture.org,template.id)).await;
-                testing::execute_plain(&mut tx,&format!("UPDATE assessment_submissions SET template_snapshot='{}' WHERE organization_id='{}' AND id='{id}'",serde_json::to_string(&content).unwrap(),fixture.org)).await;
-                tx.commit().await.unwrap();
-                let before = fixture.effects().await;
-                let mut tx = fixture.transaction().await;
+        use ats_core::country_packs::{CountryPackRegistry, job_rules};
+        let baseline = CountryPackRegistry::baseline_job_rules();
+        let generic = CountryPackRegistry::packs()
+            .iter()
+            .find(|p| p.id() == baseline.pack)
+            .unwrap();
+        let us = CountryPackRegistry::for_country(CountryCode::parse("US").unwrap());
+        // Simulate a new phrase for an existing rule after saving and issuing.
+        let mut files = *generic.job_rule_files();
+        let mut phrases = files.phrases.to_vec();
+        let english = phrases
+            .iter_mut()
+            .find(|(lang, _)| *lang == JobLanguage::EnUs)
+            .unwrap();
+        english.1.text = Box::leak(
+            format!("{}\ngeneric.knockout.age\tSkills\n", english.1.text).into_boxed_str(),
+        );
+        files.phrases = Box::leak(phrases.into_boxed_slice());
+        let updated = job_rules::parse(generic.id(), &files, None);
+        let before = fixture.effects().await;
+        let mut tx = fixture.transaction().await;
+        ats_core::jobs::guardrail::with_additional_text_rules(updated, async {
+            let send = fixture
+                .staff()
+                .send(&mut tx, fixture.application, settings())
+                .await
+                .map(|_| ());
+            let resend = fixture.staff().resend(&mut tx, id, None).await.map(|_| ());
+            for result in [send, resend] {
+                let Err(StaffError::Template(TemplateError::Blocked(findings))) = result else {
+                    panic!("updated rules must block send and resend")
+                };
                 assert!(
-                    templates::get(&mut tx, fixture.unit, template.id)
-                        .await
-                        .unwrap()
-                        .is_some()
+                    findings
+                        .iter()
+                        .any(|f| f.pointer == "/title" && f.rule_id == "generic.knockout.age")
                 );
-                for result in [
-                    fixture
-                        .staff()
-                        .send(&mut tx, fixture.application, settings())
-                        .await
-                        .map(|_| ()),
-                    fixture.staff().resend(&mut tx, id, None).await.map(|_| ()),
+            }
+        })
+        .await;
+        tx.commit().await.unwrap();
+        assert_eq!(fixture.effects().await, before);
+        // Use each pack's committed vectors, independent of the template label.
+        for (pack, rule) in [
+            (*generic, "generic.knockout.age"),
+            (us, "us.knockout.disability"),
+        ] {
+            for &vector_language in JobLanguage::ALL {
+                let phrase = job_rules::vectors(
+                    pack.job_rule_files(),
+                    vector_language,
+                    pack.job_rules(),
+                    baseline,
+                )
+                .into_iter()
+                .find(|v| v.expected == Some(rule))
+                .unwrap()
+                .text;
+                for pointer in [
+                    "/title",
+                    "/instructions",
+                    "/questions/0/prompt",
+                    "/questions/0/options/1/label",
                 ] {
-                    let Err(StaffError::Template(TemplateError::Blocked(findings))) = result else {
-                        panic!("missing guardrail at {pointer} for {rule}")
-                    };
+                    let mut content = template.content.clone();
+                    match pointer {
+                        "/title" => content.title = phrase.clone(),
+                        "/instructions" => content.instructions = phrase.clone(),
+                        "/questions/0/prompt" => content.questions[0].prompt = phrase.clone(),
+                        _ => content.questions[0].options[1].label = phrase.clone(),
+                    }
+                    let mut tx = fixture.transaction().await;
+                    let country = if rule.starts_with("us.") { "US" } else { "BR" };
+                    testing::execute_plain(&mut tx,&format!("UPDATE jobs SET location_country_code='{country}' WHERE organization_id='{}' AND id='{}'",fixture.org,fixture.job)).await;
+                    testing::execute_plain(&mut tx,&format!("UPDATE assessment_templates SET title='{}', instructions='{}', questions='{}' WHERE organization_id='{}' AND id='{}'",content.title,content.instructions,serde_json::to_string(&content.questions).unwrap(),fixture.org,template.id)).await;
+                    testing::execute_plain(&mut tx,&format!("UPDATE assessment_submissions SET template_snapshot='{}' WHERE organization_id='{}' AND id='{id}'",serde_json::to_string(&content).unwrap(),fixture.org)).await;
+                    tx.commit().await.unwrap();
+                    let before = fixture.effects().await;
+                    let mut tx = fixture.transaction().await;
                     assert!(
-                        findings
-                            .iter()
-                            .any(|f| f.pointer == pointer && f.rule_id == rule),
-                        "{findings:?}"
+                        templates::get(&mut tx, fixture.unit, template.id)
+                            .await
+                            .unwrap()
+                            .is_some()
                     );
+                    for result in [
+                        fixture
+                            .staff()
+                            .send(&mut tx, fixture.application, settings())
+                            .await
+                            .map(|_| ()),
+                        fixture.staff().resend(&mut tx, id, None).await.map(|_| ()),
+                    ] {
+                        let Err(StaffError::Template(TemplateError::Blocked(findings))) = result
+                        else {
+                            panic!("missing guardrail at {pointer} for {rule}")
+                        };
+                        assert!(
+                            findings
+                                .iter()
+                                .any(|f| f.pointer == pointer && f.rule_id == rule),
+                            "{findings:?}"
+                        );
+                    }
+                    tx.commit().await.unwrap();
+                    assert_eq!(fixture.effects().await, before);
                 }
-                tx.commit().await.unwrap();
-                assert_eq!(fixture.effects().await, before);
             }
         }
         let mut tx = fixture.transaction().await;
