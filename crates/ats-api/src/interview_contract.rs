@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-/// The opaque bytes of a recording, sent as an octet stream.
+/// The bytes of a recording in MP4 or WebM format.
 #[derive(ToSchema)]
 #[schema(value_type = String, format = Binary)]
 pub struct RecordingBytes(pub Vec<u8>);

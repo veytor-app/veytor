@@ -217,6 +217,9 @@ pub enum AuditAction {
     SchedulingBooked,
     InterviewCreated,
     InterviewSpeakersSet,
+    InterviewRecordingAdded,
+    InterviewRecordingDeleted,
+    InterviewPurged,
     InterviewDeleted,
     SchedulingRescheduled,
     SchedulingLinkCreated,
@@ -368,6 +371,9 @@ impl AuditAction {
         Self::SchedulingBooked,
         Self::InterviewCreated,
         Self::InterviewSpeakersSet,
+        Self::InterviewRecordingAdded,
+        Self::InterviewRecordingDeleted,
+        Self::InterviewPurged,
         Self::InterviewDeleted,
         Self::SchedulingRescheduled,
         Self::SchedulingLinkCreated,
@@ -517,6 +523,9 @@ impl AuditAction {
             Self::SchedulingBooked => "scheduling.booked",
             Self::InterviewCreated => "interview.created",
             Self::InterviewSpeakersSet => "interview.speakers_set",
+            Self::InterviewRecordingAdded => "interview.recording_added",
+            Self::InterviewRecordingDeleted => "interview.recording_deleted",
+            Self::InterviewPurged => "interview.purged",
             Self::InterviewDeleted => "interview.deleted",
             Self::SchedulingRescheduled => "scheduling.rescheduled",
             Self::SchedulingLinkCreated => "scheduling.link_created",
@@ -1570,6 +1579,15 @@ pub enum AuditEvent {
     InterviewSpeakersSet {
         interview_id: crate::ids::InterviewId,
     },
+    InterviewRecordingAdded {
+        interview_id: crate::ids::InterviewId,
+    },
+    InterviewRecordingDeleted {
+        interview_id: crate::ids::InterviewId,
+    },
+    InterviewPurged {
+        interview_id: crate::ids::InterviewId,
+    },
     InterviewDeleted {
         interview_id: crate::ids::InterviewId,
     },
@@ -1674,6 +1692,9 @@ impl AuditEvent {
             Self::SchedulingBooked { .. } => AuditAction::SchedulingBooked,
             Self::InterviewCreated { .. } => AuditAction::InterviewCreated,
             Self::InterviewSpeakersSet { .. } => AuditAction::InterviewSpeakersSet,
+            Self::InterviewRecordingAdded { .. } => AuditAction::InterviewRecordingAdded,
+            Self::InterviewRecordingDeleted { .. } => AuditAction::InterviewRecordingDeleted,
+            Self::InterviewPurged { .. } => AuditAction::InterviewPurged,
             Self::InterviewDeleted { .. } => AuditAction::InterviewDeleted,
             Self::SchedulingRescheduled { .. } => AuditAction::SchedulingRescheduled,
             Self::SchedulingLinkCreated { .. } => AuditAction::SchedulingLinkCreated,
@@ -2201,6 +2222,9 @@ impl AuditEvent {
             }
             Self::InterviewCreated { interview_id }
             | Self::InterviewSpeakersSet { interview_id }
+            | Self::InterviewRecordingAdded { interview_id }
+            | Self::InterviewRecordingDeleted { interview_id }
+            | Self::InterviewPurged { interview_id }
             | Self::InterviewDeleted { interview_id } => {
                 json!({ "interview_id": interview_id })
             }

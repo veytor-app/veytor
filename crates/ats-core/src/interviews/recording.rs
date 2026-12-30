@@ -4,20 +4,24 @@
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
+use crate::country_packs::Purpose;
 use crate::db::DbError;
-use crate::ids::InterviewId;
+use crate::ids::{CandidateId, ConsentId, InterviewId};
+use crate::privacy::audit::AuditEvent;
+use crate::privacy::guard::{ConsentError, active_grants};
 use crate::repo::{
     self,
     object_deletions::{self, DeletionReason, Due, NewDeletion},
     tenant_sql,
 };
-use crate::storage::ObjectKey;
+use crate::storage::{ObjectKey, StoredObject};
 use crate::tenancy::TenantTx;
 
 use super::transcripts::{self, Access, Error};
 
 pub struct Pending {
     id: InterviewId,
+    grant: ConsentId,
     key: ObjectKey,
 }
 
@@ -33,14 +37,30 @@ pub struct Recording {
     pub sha256: [u8; 32],
 }
 
+impl Recording {
+    pub fn from_stored(file: &StoredObject, media_type: &'static str) -> Result<Self, Error> {
+        let mut sha256 = [0; 32];
+        hex::decode_to_slice(&file.sha256, &mut sha256)
+            .map_err(|error| DbError::Query(Box::new(error)))?;
+        let size_bytes =
+            i64::try_from(file.size_bytes).map_err(|error| DbError::Query(Box::new(error)))?;
+        Ok(Self {
+            media_type,
+            size_bytes,
+            sha256,
+        })
+    }
+}
+
 async fn lock(
     tx: &mut TenantTx,
     access: Access,
     id: InterviewId,
     clock: &(dyn Fn() -> Timestamp + Sync),
-) -> Result<bool, Error> {
+) -> Result<(CandidateId, ConsentId, bool), Error> {
     let row = transcripts::load(tx, access, id, true).await?.row;
-    transcripts::guard_write(tx, access, row.application_id, clock).await?;
+    let (candidate, _, grant) =
+        transcripts::guard_write(tx, access, row.application_id, clock).await?;
     // Recheck authorization after the application lock serializes panel changes.
     transcripts::load(tx, access, id, true).await?;
     let attached: bool = sqlx::query_scalar(&tenant_sql(
@@ -55,7 +75,7 @@ async fn lock(
     .fetch_optional(tx.conn())
     .await?
     .ok_or(Error::NotFound)?;
-    Ok(attached)
+    Ok((candidate, grant, attached))
 }
 
 pub async fn reserve(
@@ -64,7 +84,8 @@ pub async fn reserve(
     id: InterviewId,
     clock: &(dyn Fn() -> Timestamp + Sync),
 ) -> Result<Pending, Error> {
-    if lock(tx, access, id, clock).await? {
+    let (_, grant, attached) = lock(tx, access, id, clock).await?;
+    if attached {
         return Err(Error::State);
     }
     let org = tx.organization_id().as_uuid();
@@ -104,7 +125,7 @@ pub async fn reserve(
         .await
         .map_err(|error| DbError::Query(Box::new(error)))?;
     }
-    Ok(Pending { id, key })
+    Ok(Pending { id, grant, key })
 }
 
 pub async fn attach(
@@ -114,12 +135,20 @@ pub async fn attach(
     file: &Recording,
     clock: &(dyn Fn() -> Timestamp + Sync),
 ) -> Result<(), Error> {
-    if lock(tx, access, pending.id, clock).await? {
+    let (candidate, grant, attached) = lock(tx, access, pending.id, clock).await?;
+    if grant != pending.grant {
+        return Err(ConsentError::NoActiveConsent {
+            purpose: Purpose::InterviewRecording,
+        }
+        .into());
+    }
+    if attached {
         return Err(Error::State);
     }
     let org = tx.organization_id().as_uuid();
     let key = pending.key.as_str();
-    let now = repo::micros(clock());
+    let at = clock();
+    let now = repo::micros(at);
     // Use the same key lock as the outbox worker, before touching either deadline.
     sqlx::query(
         "SELECT pg_advisory_xact_lock(hashtextextended(
@@ -170,7 +199,16 @@ pub async fn attach(
     .bind(key)
     .execute(tx.conn())
     .await?;
-    Ok(())
+    transcripts::audit(
+        tx,
+        access,
+        candidate,
+        AuditEvent::InterviewRecordingAdded {
+            interview_id: pending.id,
+        },
+        at,
+    )
+    .await
 }
 
 pub async fn delete(
@@ -228,5 +266,79 @@ pub async fn delete(
     )
     .await
     .map_err(|error| DbError::Query(Box::new(error)))?;
+    transcripts::audit(
+        tx,
+        access,
+        candidate,
+        AuditEvent::InterviewRecordingDeleted { interview_id: id },
+        now,
+    )
+    .await
+}
+
+/// A checked recording, with its storage key kept out of all response types.
+pub struct Playback {
+    pub key: ObjectKey,
+    pub media_type: String,
+    pub size: u64,
+}
+
+pub(super) fn playback(
+    org: uuid::Uuid,
+    key: String,
+    media_type: String,
+    size: i64,
+) -> Result<Playback, Error> {
+    let key = ObjectKey::parse_stored(&key).map_err(|_| Error::NotFound)?;
+    if !key.belongs_to(org) || size <= 0 {
+        return Err(Error::NotFound);
+    }
+    Ok(Playback {
+        key,
+        media_type,
+        size: size as u64,
+    })
+}
+
+pub async fn for_staff(
+    tx: &mut TenantTx,
+    access: Access,
+    id: InterviewId,
+    clock: &(dyn Fn() -> Timestamp + Sync),
+) -> Result<Playback, Error> {
+    let row = transcripts::load(tx, access, id, false).await?.row;
+    let candidate = repo::applications::candidate_of(tx, access.unit, row.application_id)
+        .await?
+        .ok_or(Error::NotFound)?;
+    require_playback_consent(tx, access.unit, candidate, clock()).await?;
+    let org = tx.organization_id().as_uuid();
+    let (key, media, size) = sqlx::query_as(&tenant_sql(
+        "SELECT recording_object_key, recording_content_kind, recording_size_bytes FROM interviews
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+           AND candidate_id = $4 AND status <> 'purged' AND recording_object_key IS NOT NULL",
+    ))
+    .bind(org)
+    .bind(access.unit.as_uuid())
+    .bind(id.as_uuid())
+    .bind(candidate.as_uuid())
+    .fetch_optional(tx.conn())
+    .await?
+    .ok_or(Error::NotFound)?;
+    playback(org, key, media, size)
+}
+
+pub(super) async fn require_playback_consent(
+    tx: &mut TenantTx,
+    unit: crate::ids::BusinessUnitId,
+    candidate: CandidateId,
+    now: Timestamp,
+) -> Result<(), Error> {
+    let row = repo::candidates::get(tx, unit, candidate)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let grants = active_grants(tx, unit, &[candidate], &[Purpose::InterviewRecording], now).await?;
+    if row.is_anonymized() || grants[&candidate][0].is_none() {
+        return Err(Error::NotFound);
+    }
     Ok(())
 }

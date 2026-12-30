@@ -442,6 +442,16 @@ fn storage_settings_are_part_of_the_typed_configuration() {
     };
     let config = ApiConfig::from_lookup(base).expect("no storage backend is fine");
     assert_eq!(config.storage, None);
+    assert_eq!(config.interview_recording_max_bytes, 500 * 1024 * 1024);
+    for raw in ["0", "-1", "invalid", "9223372036854775808"] {
+        assert!(
+            ApiConfig::from_lookup(|name| match name {
+                "INTERVIEW_RECORDING_MAX_BYTES" => Some(raw.to_owned()),
+                other => base(other),
+            })
+            .is_err()
+        );
+    }
     let config = ApiConfig::from_lookup(|name| match name {
         "STORAGE_BACKEND" => Some("local".to_owned()),
         "STORAGE_LOCAL_ROOT" => Some("/var/lib/veytor/files".to_owned()),

@@ -1197,7 +1197,7 @@ async fn unknown_and_known_addresses_reach_the_limit_after_the_same_requests() {
 }
 
 /// The operations that need no credential (as in `auth_coverage.rs`).
-const PUBLIC: [(&str, &str); 39] = [
+const PUBLIC: [(&str, &str); 40] = [
     // Authenticated by the token of the screening link (screening spec §7.13).
     ("get", "/v1/screening/current"),
     // Authenticated by the token of the offer link (offers spec §7.6).
@@ -1216,6 +1216,7 @@ const PUBLIC: [(&str, &str); 39] = [
     ("get", "/readyz"),
     ("get", "/openapi.json"),
     ("get", "/v1/files/{token}"),
+    ("get", "/v1/export-files/interview-recording/{token}"),
     ("post", "/v1/auth/sessions"),
     ("delete", "/v1/auth/sessions/current"),
     ("post", "/v1/auth/password-reset"),

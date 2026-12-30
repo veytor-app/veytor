@@ -91,6 +91,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(health::readyz))
         .routes(routes!(openapi_json))
         .routes(routes!(files::download_file))
+        .routes(routes!(interviews::download_export_interview_recording))
         .routes(routes!(talent_pool::search_talent_pool))
         .routes(routes!(talent_pool::lookup_talent_by_key))
         .routes(routes!(talent_pool::search_talent_pool_in_plain_words))

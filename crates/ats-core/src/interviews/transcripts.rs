@@ -55,11 +55,11 @@ pub(super) async fn guard_write(
     access: Access,
     application: Uuid,
     clock: &(dyn Fn() -> Timestamp + Sync),
-) -> Result<(CandidateId, JobId), Error> {
+) -> Result<(CandidateId, JobId, crate::ids::ConsentId), Error> {
     let candidate = repo::applications::candidate_of(tx, access.unit, application)
         .await?
         .ok_or(Error::NotFound)?;
-    require_active_consent_at(
+    let proof = require_active_consent_at(
         tx,
         access.unit,
         candidate,
@@ -74,10 +74,10 @@ pub(super) async fn guard_write(
     if row.candidate_id != candidate.as_uuid() {
         return Err(Error::NotFound);
     }
-    Ok((candidate, JobId::from_uuid(row.job_id)))
+    Ok((candidate, JobId::from_uuid(row.job_id), proof.consent_id()))
 }
 
-async fn audit(
+pub(super) async fn audit(
     tx: &mut TenantTx,
     access: Access,
     candidate: CandidateId,
@@ -109,7 +109,7 @@ pub async fn create(
     let stage = upload.stage.as_uuid();
     let interviewer = upload.interviewer.as_uuid();
     authorize(tx, access, application, stage, Some(interviewer), true).await?;
-    let (candidate, job) = guard_write(tx, access, application, clock).await?;
+    let (candidate, job, _) = guard_write(tx, access, application, clock).await?;
     authorize(tx, access, application, stage, Some(interviewer), true).await?;
     if repo::pipeline::get_stage(tx, access.unit, job, stage)
         .await?
@@ -376,7 +376,7 @@ pub async fn set_roles(
     clock: &(dyn Fn() -> Timestamp + Sync),
 ) -> Result<(), Error> {
     let row = load(tx, access, id, true).await?.row;
-    let (candidate, _) = guard_write(tx, access, row.application_id, clock).await?;
+    let (candidate, _, _) = guard_write(tx, access, row.application_id, clock).await?;
     authorize(
         tx,
         access,

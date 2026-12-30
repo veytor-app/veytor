@@ -126,6 +126,8 @@ pub enum ApiError {
     MalformedRequest,
     #[error("unsupported media type")]
     UnsupportedMediaType,
+    #[error("range not satisfiable")]
+    RangeNotSatisfiable,
     #[error("payload too large")]
     PayloadTooLarge,
     #[error("validation failed")]
@@ -447,6 +449,8 @@ pub enum ApiError {
     /// rounded up, at least one.
     #[error("lock timeout")]
     LockTimeout { retry_after: Duration },
+    #[error("recording playback capacity reached")]
+    PlaybackBusy { retry_after: Duration },
     /// The server has no volume for compliance export packs. A `service-unavailable` with its
     /// own detail, as a retry cannot succeed until an operator configures it.
     #[error("compliance export storage not configured")]
@@ -507,6 +511,7 @@ impl ApiError {
             Self::MethodNotAllowed => &METHOD_NOT_ALLOWED,
             Self::MalformedRequest => &MALFORMED_REQUEST,
             Self::UnsupportedMediaType => &UNSUPPORTED_MEDIA_TYPE,
+            Self::RangeNotSatisfiable => &RANGE_NOT_SATISFIABLE,
             Self::PayloadTooLarge => &PAYLOAD_TOO_LARGE,
             Self::Validation(_) | Self::SchedulingLinkExists { .. } => &VALIDATION_FAILED,
             Self::AnalyticsPeriodInvalid => &ANALYTICS_PERIOD_INVALID,
@@ -596,6 +601,7 @@ impl ApiError {
             Self::WebhookUrlRejected { .. } => &WEBHOOK_URL_REJECTED,
             Self::WebhookLimit | Self::WebhookEndpointDisabled => &CONFLICT,
             Self::ServiceUnavailable(_)
+            | Self::PlaybackBusy { .. }
             | Self::LockTimeout { .. }
             | Self::ComplianceExportNotConfigured => &SERVICE_UNAVAILABLE,
             Self::PortalLinkConsumed(_) => &PORTAL_LINK_CONSUMED,
@@ -672,6 +678,7 @@ impl ApiError {
             Self::RateLimited { retry_after }
             | Self::BudgetExhausted { retry_after }
             | Self::TooManyStreams { retry_after }
+            | Self::PlaybackBusy { retry_after }
             | Self::LockTimeout { retry_after } => Some(*retry_after),
             Self::CalendarUnavailable => Some(CALENDAR_RETRY_AFTER),
             _ => None,
@@ -856,6 +863,7 @@ kinds! {
         "The resource does not support this HTTP method.";
     MALFORMED_REQUEST: "malformed-request", BAD_REQUEST, "Malformed Request",
         "The request body is not well-formed JSON.";
+    RANGE_NOT_SATISFIABLE: "range-not-satisfiable", RANGE_NOT_SATISFIABLE, "Range Not Satisfiable", "Request one satisfiable byte range.";
     UNSUPPORTED_MEDIA_TYPE: "unsupported-media-type", UNSUPPORTED_MEDIA_TYPE, "Unsupported Media Type",
         "The request content type is not supported.";
     PAYLOAD_TOO_LARGE: "payload-too-large", PAYLOAD_TOO_LARGE, "Payload Too Large",

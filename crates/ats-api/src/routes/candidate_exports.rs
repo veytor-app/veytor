@@ -112,6 +112,8 @@ pub struct ExportRecordedInterview {
 
 #[derive(ToSchema)]
 pub struct ExportInterviewRecording {
+    /// Only in a portal export. Available for an hour after completion.
+    pub url: Option<String>,
     pub content_type: String,
     pub size_bytes: u64,
     #[schema(required = true)]
