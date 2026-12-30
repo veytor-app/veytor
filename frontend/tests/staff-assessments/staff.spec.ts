@@ -102,7 +102,7 @@ function deferred<T>() {
 }
 
 // A deferred response lets the browser clock advance independently of the network.
-test("delivery expires from dispatch and an older read cannot restore it", async ({ page }) => {
+async function controlReads(page: Page) {
   await page.clock.install();
   await page.clock.pauseAt(new Date(Date.now() + 60_000));
   const reads: ReturnType<typeof deferred<string>>[] = [];
@@ -118,9 +118,31 @@ test("delivery expires from dispatch and an older read cannot restore it", async
     await route.fulfill({ json: { items: [{ ...submission, invitation_email }] } });
   });
   await open(page);
+  await expect.poll(() => reads.length).toBe(1);
+  return { reads, resolve };
+}
+
+test("a pending initial read is superseded at 20 seconds", async ({ page }) => {
+  const { reads, resolve } = await controlReads(page);
+  await page.clock.fastForward(19_999);
+  expect(reads).toHaveLength(1);
+  await page.clock.fastForward(1);
+  await expect.poll(() => reads.length).toBe(2);
+  await page.clock.fastForward(5_000);
+  const late = page.waitForResponse("**/list");
+  resolve(0, "sent");
+  await (await late).finished();
+  await page.clock.runFor(1);
+  await expect(page.getByTestId("assessments-loading")).toBeVisible();
+  await expect(page.getByTestId("delivery-one")).toHaveCount(0);
+  resolve(1, "shared");
+  await expect(page.getByTestId("delivery-one")).toHaveText(labels().delivery.shared);
+});
+
+test("delivery expires from dispatch and an older read cannot restore it", async ({ page }) => {
+  const { reads, resolve } = await controlReads(page);
   const label = page.getByTestId("delivery-one");
   const unavailable = labels().unavailable;
-  await expect.poll(() => reads.length).toBe(1);
   resolve(0, "sent");
   await expect(label).toHaveText(labels().delivery.sent);
   await page.clock.fastForward(19_999);
@@ -139,7 +161,7 @@ test("delivery expires from dispatch and an older read cannot restore it", async
   await expect.poll(() => reads.length).toBe(3);
   await page.clock.fastForward(10_000);
   await expect(label).toHaveText(unavailable);
-  await page.clock.fastForward(20_000);
+  await page.clock.fastForward(10_000);
   await expect.poll(() => reads.length).toBe(4);
   resolve(2, "sent");
   await expect(label).toHaveText(unavailable);
