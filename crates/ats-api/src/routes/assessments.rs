@@ -31,7 +31,7 @@ use crate::routes::jobs::{
     ComplianceBody, CreatedByBody, JobLanguageName, created_by_body, finding_body, job_id,
 };
 use crate::routes::patch::present;
-use crate::routes::team::{database_error, end_guarded, path_id};
+use crate::routes::team::{database_error, end_guarded_write, path_id};
 
 const DEFAULT_LIMIT: i64 = 50;
 const MAX_LIMIT: i64 = 100;
@@ -261,6 +261,37 @@ fn unit_country(scope: &BusinessUnitScope) -> Result<CountryCode, ApiError> {
         .ok_or_else(|| ApiError::internal("a business unit holds an unknown country code"))
 }
 
+async fn locked_country(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    state: &AppState,
+) -> Result<CountryCode, ApiError> {
+    let code = repo::business_units::country_code_for_share(tx, unit)
+        .await
+        .map_err(|error| database_error(error, state.lock_timeout))?
+        .ok_or(ApiError::NotFound)?;
+    CountryCode::parse(&code)
+        .ok_or_else(|| ApiError::internal("a business unit holds an unknown country code"))
+}
+
+fn template_request<T>(request: Result<ApiJson<T>, ApiError>) -> Result<T, ApiError> {
+    request.map(|ApiJson(input)| input).map_err(|error| {
+        let ApiError::Validation(mut errors) = error else {
+            return error;
+        };
+        for field in &mut errors {
+            let code = match field.pointer.split('/').collect::<Vec<_>>().as_slice() {
+                ["", "questions", _, "type"] => "assessment.question_type",
+                ["", "questions", _, "knockout", ..] => "assessment.knockout_options",
+                ["", "questions", ..] => "assessment.invalid_question",
+                _ => continue,
+            };
+            field.code = Some(code.to_owned());
+        }
+        ApiError::Validation(errors)
+    })
+}
+
 fn body(template: Template, country: CountryCode) -> AssessmentTemplateBody {
     let report = templates::check(&template.content, &[country]);
     let compliance = ComplianceBody {
@@ -480,20 +511,20 @@ pub async fn list_assessment_templates(
         (status = 403, description = "Requires assessments.manage.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "No such unit in the caller's organization.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields, or a text the legal guardrail blocks.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "A required lock was unavailable; retry.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "A lock timeout rolled back the write and provides Retry-After. For `outcome-unknown` the commit may have succeeded. Check the current state before retrying.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn create_assessment_template(
     State(state): State<AppState>,
     request_id: Option<Extension<RequestId>>,
     scope: BusinessUnitScope,
-    ApiJson(input): ApiJson<CreateAssessmentTemplate>,
+    request: Result<ApiJson<CreateAssessmentTemplate>, ApiError>,
 ) -> Result<(StatusCode, Json<AssessmentTemplateBody>), ApiError> {
     let unit = scope.business_unit.id;
     scope
         .ctx
         .require_in(unit, UnitPermission::AssessmentsManage)?;
-    let country = unit_country(&scope)?;
+    let input = template_request(request)?;
     let content = TemplateInput {
         title: input.title,
         language: input
@@ -506,6 +537,7 @@ pub async fn create_assessment_template(
     };
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let outcome = async {
+        let country = locked_country(&mut tx, unit, &state).await?;
         let template = templates::create(
             &mut tx,
             unit,
@@ -527,10 +559,10 @@ pub async fn create_assessment_template(
             &state,
         )
         .await?;
-        Ok::<_, ApiError>(template)
+        Ok::<_, ApiError>((template, country))
     }
     .await;
-    let template = end_guarded(tx, outcome, state.lock_timeout).await?;
+    let (template, country) = end_guarded_write(tx, outcome, state.lock_timeout).await?;
     Ok((StatusCode::CREATED, Json(body(template, country))))
 }
 
@@ -586,7 +618,7 @@ pub async fn get_assessment_template(
         (status = 404, description = "No such template in the unit.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Template Archived.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields, or a text the legal guardrail blocks.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "A required lock was unavailable; retry.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "A lock timeout rolled back the write and provides Retry-After. For `outcome-unknown` the commit may have succeeded. Check the current state before retrying.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn update_assessment_template(
@@ -594,14 +626,14 @@ pub async fn update_assessment_template(
     request_id: Option<Extension<RequestId>>,
     scope: BusinessUnitScope,
     Path((_, raw_id)): Path<(String, String)>,
-    ApiJson(input): ApiJson<UpdateAssessmentTemplate>,
+    request: Result<ApiJson<UpdateAssessmentTemplate>, ApiError>,
 ) -> Result<Json<AssessmentTemplateBody>, ApiError> {
     let unit = scope.business_unit.id;
     scope
         .ctx
         .require_in(unit, UnitPermission::AssessmentsManage)?;
     let id = template_id(&raw_id)?;
-    let country = unit_country(&scope)?;
+    let input = template_request(request)?;
     let patch = TemplatePatch {
         title: input.title,
         language: input.language.map(Into::into),
@@ -613,6 +645,7 @@ pub async fn update_assessment_template(
     };
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let outcome = async {
+        let country = locked_country(&mut tx, unit, &state).await?;
         let (template, fields) =
             templates::update(&mut tx, unit, country, id, patch, state.clock.now())
                 .await
@@ -629,10 +662,10 @@ pub async fn update_assessment_template(
             )
             .await?;
         }
-        Ok::<_, ApiError>(template)
+        Ok::<_, ApiError>((template, country))
     }
     .await;
-    let template = end_guarded(tx, outcome, state.lock_timeout).await?;
+    let (template, country) = end_guarded_write(tx, outcome, state.lock_timeout).await?;
     Ok(Json(body(template, country)))
 }
 
@@ -651,7 +684,7 @@ pub async fn update_assessment_template(
         (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Requires assessments.manage.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "No such template in the unit.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "A required lock was unavailable; retry.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "A lock timeout rolled back the write and provides Retry-After. For `outcome-unknown` the commit may have succeeded. Check the current state before retrying.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn archive_assessment_template(
@@ -686,7 +719,7 @@ pub async fn archive_assessment_template(
         Ok::<_, ApiError>(template)
     }
     .await;
-    let template = end_guarded(tx, outcome, state.lock_timeout).await?;
+    let template = end_guarded_write(tx, outcome, state.lock_timeout).await?;
     Ok(Json(body(template, country)))
 }
 
@@ -812,7 +845,7 @@ async fn change_profile(
         Ok::<_, ApiError>(profile)
     }
     .await;
-    end_guarded(tx, outcome, state.lock_timeout).await
+    end_guarded_write(tx, outcome, state.lock_timeout).await
 }
 
 /// Set a job's ideal DISC profile.
@@ -834,7 +867,7 @@ async fn change_profile(
         (status = 404, description = "No such job in the unit.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Job State Conflict: the job is `closed` or `filled`.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "A weight is outside 0 to 10,000, or all are zero.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "A required lock was unavailable; retry.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "A lock timeout rolled back the write and provides Retry-After. For `outcome-unknown` the commit may have succeeded. Check the current state before retrying.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn put_ideal_disc_profile(
@@ -867,7 +900,7 @@ pub async fn put_ideal_disc_profile(
         (status = 403, description = "Requires jobs.manage.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "No such job in the unit.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Job State Conflict: the job is `closed` or `filled`.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "A required lock was unavailable; retry.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "A lock timeout rolled back the write and provides Retry-After. For `outcome-unknown` the commit may have succeeded. Check the current state before retrying.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn delete_ideal_disc_profile(

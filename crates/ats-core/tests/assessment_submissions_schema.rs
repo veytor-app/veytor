@@ -1,7 +1,7 @@
 //! Storage contract for the assessment invitation and its result (§5.2).
 
 use ats_core::db;
-use ats_core::ids::UserId;
+use ats_core::ids::{OrganizationId, UserId};
 use ats_core::testing::{self, TestDatabase, pipeline::insert_application};
 use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
@@ -16,13 +16,29 @@ async fn rejected(connection: &mut PgConnection, sql: &str, code: &str) {
     savepoint.rollback().await.unwrap();
 }
 
+async fn insert_run(connection: &mut PgConnection, org: OrganizationId, transition: Uuid) -> Uuid {
+    sqlx::query_scalar(
+        "INSERT INTO stage_automation_runs
+            (organization_id, business_unit_id, application_id, transition_id, automation_id, automation_json)
+         SELECT organization_id, business_unit_id, application_id, id, gen_random_uuid(),
+                jsonb_build_object('type', 'send_candidate_email')
+         FROM stage_transitions WHERE organization_id = $1 AND id = $2
+         RETURNING id",
+    )
+    .bind(org.as_uuid())
+    .bind(transition)
+    .fetch_one(connection)
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
 async fn submission_belongs_to_one_application_and_frees_its_slot_only_on_expiry_or_cancellation() {
     let database = TestDatabase::create().await;
     let pool = db::connect(&database.settings()).await.unwrap();
     db::migrate(&pool).await.unwrap();
     let (org, unit) = testing::create_organization(&pool, "assessment-tenant").await;
-    let (other, _) = testing::create_organization(&pool, "other-tenant").await;
+    let (other, other_unit) = testing::create_organization(&pool, "other-tenant").await;
     let actor = UserId::new();
     let at = "2026-01-01T00:00:00Z".parse().unwrap();
     let candidate = testing::insert_candidate(
@@ -37,6 +53,25 @@ async fn submission_belongs_to_one_application_and_frees_its_slot_only_on_expiry
     .await;
     let application = insert_application(&pool, org, unit, candidate, actor, at).await;
     let second = insert_application(&pool, org, unit, candidate, actor, at).await;
+    let foreign_candidate = testing::insert_candidate(
+        &pool,
+        other,
+        other_unit,
+        actor,
+        "Other Candidate",
+        "other@example.test",
+        at,
+    )
+    .await;
+    let foreign = insert_application(&pool, other, other_unit, foreign_candidate, actor, at).await;
+    let mut foreign_tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(other.to_string())
+        .execute(&mut *foreign_tx)
+        .await
+        .unwrap();
+    let foreign_run = insert_run(&mut foreign_tx, other, foreign.transition_id).await;
+    foreign_tx.commit().await.unwrap();
     let mut tx = pool.begin().await.unwrap();
     sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
         .bind(org.as_uuid().to_string())
@@ -102,6 +137,54 @@ async fn submission_belongs_to_one_application_and_frees_its_slot_only_on_expiry
         Some("23505")
     );
     duplicate.rollback().await.unwrap();
+    let later_transition = sqlx::query_scalar(
+        "INSERT INTO stage_transitions
+            (id, organization_id, business_unit_id, job_id, application_id, from_stage_id, to_stage_id,
+             moved_by, moved_at)
+         SELECT gen_random_uuid(), organization_id, business_unit_id, job_id, application_id,
+                to_stage_id, $3, moved_by, now()
+         FROM stage_transitions WHERE organization_id = $1 AND id = $2 RETURNING id",
+    )
+    .bind(org.as_uuid())
+    .bind(application.transition_id)
+    .bind(application.interview_stage_id)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    let later_run = insert_run(&mut tx, org, later_transition).await;
+    let valid_run = insert_run(&mut tx, org, application.transition_id).await;
+    for run in [foreign_run, later_run] {
+        rejected(
+            &mut tx,
+            &format!(
+                "UPDATE assessment_submissions SET automation_run_id = '{run}'
+             WHERE organization_id = '{}' AND status = 'invited'",
+                org.as_uuid()
+            ),
+            "23503",
+        )
+        .await;
+    }
+    let assigned = sqlx::query(
+        "UPDATE assessment_submissions SET automation_run_id = $2
+         WHERE organization_id = $1 AND status = 'invited'",
+    )
+    .bind(org.as_uuid())
+    .bind(valid_run)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(assigned.rows_affected(), 1);
+    rejected(
+        &mut tx,
+        &format!(
+            "UPDATE assessment_submissions SET automation_run_id = '{valid_run}'
+         WHERE organization_id = '{}' AND status = 'expired'",
+            org.as_uuid()
+        ),
+        "23505",
+    )
+    .await;
     let wrong_transition = format!(
         "UPDATE assessment_submissions SET invited_transition_id = '{}'
         WHERE organization_id = '{}' AND status = 'invited'",

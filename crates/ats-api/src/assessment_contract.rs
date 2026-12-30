@@ -3,6 +3,11 @@
 use ats_core::assessments::runner::{RunnerNotice, RunnerState, SubmitStatus};
 use ats_core::assessments::scoring::{Answer, Answers};
 use serde::{Deserialize, Serialize};
+use utoipa::openapi::{
+    RefOr,
+    header::Header,
+    schema::{ObjectBuilder, Type},
+};
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
@@ -87,6 +92,15 @@ pub struct AssessmentProgression {
 }
 
 #[derive(Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AssessmentCancellation {
+    Staff,
+    CandidateErased,
+    RecipientChanged,
+    StaffVoided,
+}
+
+#[derive(Serialize, ToSchema)]
 pub struct AssessmentSubmission {
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
@@ -96,7 +110,7 @@ pub struct AssessmentSubmission {
     pub template: AssessmentTemplate,
     pub status: String,
     #[schema(required = true)]
-    pub cancel_reason: Option<String>,
+    pub cancel_reason: Option<AssessmentCancellation>,
     pub invited_by: serde_json::Value,
     #[schema(format = "date-time")]
     pub invited_at: String,
@@ -450,11 +464,32 @@ struct AssessmentContract;
 
 pub fn document() -> utoipa::openapi::OpenApi {
     let mut preview = AssessmentContract::openapi();
-    for path in preview.paths.paths.values_mut() {
+    for (route, path) in &mut preview.paths.paths {
         for operation in [&mut path.get, &mut path.post, &mut path.put]
             .into_iter()
             .flatten()
         {
+            for (status, response) in &mut operation.responses.responses {
+                let policy = match (operation.operation_id.as_deref(), status.as_str()) {
+                    _ if route.starts_with("/v1/assessments/") => "private, no-store",
+                    (Some("shareAssessment"), "200") => "no-store",
+                    (Some("sendAssessment" | "resendAssessment" | "shareAssessment"), "503") => {
+                        "private, no-store"
+                    }
+                    _ => continue,
+                };
+                if let RefOr::T(response) = response {
+                    response.headers.insert(
+                        "Cache-Control".into(),
+                        Header::new(
+                            ObjectBuilder::new()
+                                .schema_type(Type::String)
+                                .enum_values(Some([policy]))
+                                .build(),
+                        ),
+                    );
+                }
+            }
             operation.extensions = Some(
                 [("x-contract-only", serde_json::Value::Bool(true))]
                     .into_iter()

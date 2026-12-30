@@ -66,6 +66,42 @@ impl Org {
         response.json()
     }
 
+    async fn key(&self, name: &str, grant: Value) -> String {
+        let response = call(
+            &self.app.router,
+            "POST",
+            "/v1/api-keys",
+            &self.owner,
+            Some(json!({"name": name, "grant": grant})),
+        )
+        .await;
+        assert_eq!(response.status, 201, "{}", response.text);
+        response.json()["key"].as_str().unwrap().to_owned()
+    }
+
+    async fn create_by_key(&self, key: &str, unit: BusinessUnitId) -> TestResponse {
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri(format!("/v1/business-units/{unit}/assessment-templates"))
+            .header("authorization", format!("Bearer {key}"))
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(
+                questionnaire("By key", "Why?").to_string(),
+            ))
+            .unwrap();
+        common::send(&self.app.router, common::from_peer(request, common::PEER)).await
+    }
+
+    async fn set_country(&self, country: &str) {
+        let mut tx = testing::tenant_tx(&self.app.pool, self.id).await;
+        testing::execute_plain(
+            &mut tx,
+            &format!("UPDATE business_units SET country_code = '{country}'"),
+        )
+        .await;
+        tx.commit().await.unwrap();
+    }
+
     async fn job(&self) -> String {
         let response = self
             .call(&self.owner, "POST", "/jobs", Some(json!({"title": "Cook"})))
@@ -346,6 +382,300 @@ async fn a_blocked_text_stores_nothing_and_a_warn_is_saved() {
 }
 
 #[tokio::test]
+async fn send_checks_both_packs_on_stored_text_and_returns_only_blocks() {
+    use ats_core::assessments::templates::{TemplateError, for_send};
+    use ats_core::country_packs::{CountryCode, Severity};
+
+    let org = Org::new("at-send-packs").await;
+    org.set_country("CA").await;
+    let stored = org
+        .created(questionnaire(
+            "Good appearance required.",
+            "Are you at least 18 years old?",
+        ))
+        .await;
+    let id = serde_json::from_value(stored["id"].clone()).unwrap();
+    let ca = CountryCode::parse("CA").unwrap();
+    let br = CountryCode::parse("BR").unwrap();
+    let mut tx = testing::tenant_tx(&org.app.pool, org.id).await;
+    assert!(for_send(&mut tx, org.unit, id, &[ca, ca]).await.is_ok());
+    for countries in [[ca, br], [br, ca]] {
+        let Err(TemplateError::Blocked(findings)) =
+            for_send(&mut tx, org.unit, id, &countries).await
+        else {
+            panic!("the Brazilian pack must block the stored title");
+        };
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].pointer, "/title");
+        assert!(findings[0].severity == Severity::Block);
+    }
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn both_writes_use_the_country_committed_while_they_wait_for_the_unit() {
+    let org = Org::new("at-country").await;
+    let stored = org.created(questionnaire("Screening", "Why?")).await;
+    let path = format!("/assessment-templates/{}", stored["id"].as_str().unwrap());
+    for method in ["POST", "PATCH"] {
+        org.set_country("CA").await;
+        let mut change = testing::tenant_tx(&org.app.pool, org.id).await;
+        testing::execute_plain(&mut change, "UPDATE business_units SET country_code = 'US'").await;
+        let pid = testing::backend_pid(&mut change).await;
+        let save = org.call(
+            &org.owner,
+            method,
+            if method == "POST" {
+                "/assessment-templates"
+            } else {
+                &path
+            },
+            Some(if method == "POST" {
+                questionnaire("Screening", "Do you have a disability?")
+            } else {
+                json!({"questions": [question("Do you have a disability?")]})
+            }),
+        );
+        tokio::pin!(save);
+        tokio::select! {
+            response = &mut save => panic!("{method} answered before the country change committed: {}", response.status),
+            () = testing::until_someone_waits_on(&org.app.pool, pid) => {}
+        }
+        change.commit().await.unwrap();
+        let refused = errors(&save.await);
+        assert_eq!(refused[0].1, "assessment.compliance.us.knockout.disability");
+        assert_eq!(
+            testing::snapshot(&org.app.pool, "assessment_templates")
+                .await
+                .len(),
+            1
+        );
+        assert_eq!(
+            org.call(&org.owner, "GET", &path, None).await.json(),
+            stored
+        );
+    }
+}
+
+#[tokio::test]
+async fn malformed_questions_have_field_codes_on_create_and_patch() {
+    let org = Org::new("at-shape").await;
+    let stored = org.created(questionnaire("Screening", "Why?")).await;
+    let path = format!("/assessment-templates/{}", stored["id"].as_str().unwrap());
+    for (field, value, code) in [
+        ("type", json!("essay"), "assessment.question_type"),
+        ("knockout", json!({}), "assessment.knockout_options"),
+        ("points", json!("two"), "assessment.invalid_question"),
+    ] {
+        let mut item = question("Why?");
+        item[field] = value;
+        let questions = json!([item]);
+        let create = org
+            .create(json!({"kind":"questionnaire","title":"New","questions":questions}))
+            .await;
+        let patch = org
+            .call(
+                &org.owner,
+                "PATCH",
+                &path,
+                Some(json!({"questions":questions})),
+            )
+            .await;
+        for response in [create, patch] {
+            assert_eq!(
+                errors(&response),
+                [(format!("/questions/0/{field}"), code.to_owned(), None, None)]
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn both_writes_report_exact_submitted_ranges_for_every_pack_label_and_role() {
+    let org = Org::new("at-ranges").await;
+    let stored = org.created(questionnaire("Screening", "Why?")).await;
+    let path = format!("/assessment-templates/{}", stored["id"].as_str().unwrap());
+    let before = testing::snapshot(&org.app.pool, "assessment_templates").await;
+    let audit = org.audit_rows().await;
+    for country in ["CA", "US", "DE", "BR"] {
+        org.set_country(country).await;
+        for language in ["en-US", "pt-BR"] {
+            for (phrase, length) in [("Are you pregnant?", 16), ("Você está grávida?", 17)] {
+                let text = format!("  📝 {phrase} ");
+                let mut scored = question(&text);
+                scored["options"][1]["label"] = json!(text);
+                let mut knockout = scored.clone();
+                let option = uuid::Uuid::new_v4();
+                knockout["options"][0] = json!({"id": option, "label": "PUT"});
+                knockout["points"] = json!(0);
+                knockout["knockout"] = json!({"disqualifying_option_ids": [option]});
+                let mut unscored = scored.clone();
+                unscored["options"][0]["correct"] = json!(false);
+                unscored["points"] = json!(0);
+                let expected = [
+                    "/title",
+                    "/instructions",
+                    "/questions/0/prompt",
+                    "/questions/0/options/1/label",
+                ]
+                .map(|pointer| {
+                    (
+                        pointer.to_owned(),
+                        PREGNANCY.to_owned(),
+                        Some(5),
+                        Some(5 + length),
+                    )
+                });
+                for item in [scored, knockout, unscored] {
+                    let mut body = json!({"title": text, "instructions": text, "language": language,
+                        "questions": [item, question("Why?")]});
+                    let patch = org
+                        .call(&org.owner, "PATCH", &path, Some(body.clone()))
+                        .await;
+                    body["kind"] = json!("questionnaire");
+                    let create = org.create(body).await;
+                    assert_eq!(errors(&create), expected, "{country} {language} {phrase}");
+                    assert_eq!(errors(&patch), expected, "{country} {language} {phrase}");
+                }
+            }
+        }
+    }
+    assert_eq!(
+        testing::snapshot(&org.app.pool, "assessment_templates").await,
+        before
+    );
+    assert_eq!(org.audit_rows().await, audit);
+}
+
+#[tokio::test]
+async fn a_lost_template_commit_is_unknown_and_stored_only_once() {
+    let org = Org::new("at-commit").await;
+    let fault = common::team::CommitFault::targeted(
+        &org.app,
+        "INSERT INTO assessment_templates",
+        false,
+        None,
+    )
+    .await;
+    fault.arm();
+    let response = call(
+        &fault.router,
+        "POST",
+        &format!("/v1/business-units/{}/assessment-templates", org.unit),
+        &org.owner,
+        Some(questionnaire("Screening", "Why?")),
+    )
+    .await;
+    assert!(fault.spent());
+    common::team::assert_problem(&response, 503, "outcome-unknown");
+    assert!(!response.headers.contains_key("retry-after"));
+    assert_eq!(
+        testing::snapshot(&org.app.pool, "assessment_templates")
+            .await
+            .len(),
+        1
+    );
+    assert_eq!(
+        org.audit_rows()
+            .await
+            .iter()
+            .filter(|row| row["action"] == "assessment.template_created")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn foreign_ownership_and_knockout_references_cannot_change_either_tenant() {
+    let org = Org::new("at-local").await;
+    let (foreign, unit) = testing::create_organization(&org.app.pool, "at-foreign").await;
+    let owner = testing::insert_user(
+        &org.app.pool,
+        foreign,
+        "owner@example.com",
+        OrgRole::Owner,
+        None,
+    )
+    .await;
+    let token = common::session_for(&org.app.pool, foreign, owner).await;
+    let other = call(
+        &org.app.router,
+        "POST",
+        &format!("/v1/business-units/{unit}/assessment-templates"),
+        &token,
+        Some(questionnaire("Foreign", "Why?")),
+    )
+    .await;
+    assert_eq!(other.status, 201, "{}", other.text);
+    let option = other.json()["questions"][0]["options"][0]["id"].clone();
+    let local = org.created(questionnaire("Local", "Why?")).await;
+    let path = format!("/assessment-templates/{}", local["id"].as_str().unwrap());
+    let other_job = call(
+        &org.app.router,
+        "POST",
+        &format!("/v1/business-units/{unit}/jobs"),
+        &token,
+        Some(json!({"title": "Foreign job"})),
+    )
+    .await;
+    assert_eq!(other_job.status, 201, "{}", other_job.text);
+    let local_job = org.job().await;
+    let jobs = testing::snapshot(&org.app.pool, "jobs").await;
+    let before = testing::snapshot(&org.app.pool, "assessment_templates").await;
+    let audit = org.audit_rows().await;
+    for (field, value) in [
+        ("business_unit_id", json!(unit)),
+        ("organization_id", json!(foreign)),
+        ("id", other.json()["id"].clone()),
+    ] {
+        let mut body = json!({"title":"Changed"});
+        body[field] = value;
+        let patch = org
+            .call(&org.owner, "PATCH", &path, Some(body.clone()))
+            .await;
+        body["kind"] = json!("disc");
+        let create = org.create(body).await;
+        for response in [create, patch] {
+            assert_eq!(response.status, 422, "{}", response.text);
+        }
+    }
+    let mut body = json!({"questions":[{"type":"single_choice", "prompt":"Why?", "options":[{"label":"Yes"},{"label":"No"}],
+        "knockout":{"disqualifying_option_ids":[option]}}]});
+    let patch = org
+        .call(&org.owner, "PATCH", &path, Some(body.clone()))
+        .await;
+    body["kind"] = json!("questionnaire");
+    body["title"] = json!("New");
+    let create = org.create(body).await;
+    for response in [create, patch] {
+        assert_eq!(
+            errors(&response),
+            [(
+                "/questions/0/knockout/disqualifying_option_ids".to_owned(),
+                "assessment.knockout_options".to_owned(),
+                None,
+                None
+            )]
+        );
+    }
+    let refused = org
+        .call(
+            &org.owner,
+            "PUT",
+            &format!("/jobs/{local_job}/ideal-disc-profile"),
+            Some(json!({"d": 3, "i": 1, "s": 1, "c": 1, "job_id": other_job.json()["id"]})),
+        )
+        .await;
+    assert_eq!(refused.status, 422, "{}", refused.text);
+    assert_eq!(testing::snapshot(&org.app.pool, "jobs").await, jobs);
+    assert_eq!(
+        testing::snapshot(&org.app.pool, "assessment_templates").await,
+        before
+    );
+    assert_eq!(org.audit_rows().await, audit);
+}
+
+#[tokio::test]
 async fn a_template_stored_before_a_rule_reports_it_and_saves_only_once_fixed() {
     let org = Org::new("at-old").await;
     let stored = org.created(questionnaire("Screening", "Why?")).await;
@@ -425,34 +755,26 @@ async fn only_assessment_roles_reach_templates_and_the_unit_key_stays_in_its_uni
         403
     );
 
-    let created = call(
-        &org.app.router,
-        "POST",
-        "/v1/api-keys",
-        &org.owner,
-        Some(json!({"name": "ats", "grant": {"role": "recruiter", "business_unit_id": org.unit}})),
-    )
-    .await;
-    assert_eq!(created.status, 201, "{}", created.text);
-    let key = created.json()["key"].as_str().unwrap().to_owned();
+    let key = org
+        .key(
+            "ats",
+            json!({"role": "recruiter", "business_unit_id": org.unit}),
+        )
+        .await;
     let other = testing::create_business_unit(&org.app.pool, org.id, "Other").await;
-    let with_key = |unit: BusinessUnitId| {
-        let request = axum::http::Request::builder()
-            .method("POST")
-            .uri(format!("/v1/business-units/{unit}/assessment-templates"))
-            .header("authorization", format!("Bearer {key}"))
-            .header("content-type", "application/json")
-            .body(axum::body::Body::from(
-                questionnaire("By key", "Why?").to_string(),
-            ))
-            .unwrap();
-        common::send(&org.app.router, common::from_peer(request, common::PEER))
-    };
+    let with_key = |unit| org.create_by_key(&key, unit);
     let own = with_key(org.unit).await;
     assert_eq!(own.status, 201, "{}", own.text);
     assert_eq!(own.json()["created_by"]["kind"], "api_key");
     let foreign = with_key(other).await;
     assert_eq!(foreign.status, 404, "{}", foreign.text);
+
+    let admin = org.key("Admin", json!({"role": "admin"})).await;
+    for unit in [org.unit, other] {
+        let created = org.create_by_key(&admin, unit).await;
+        assert_eq!(created.status, 201, "{}", created.text);
+        assert_eq!(created.json()["created_by"]["kind"], "api_key");
+    }
 }
 
 #[tokio::test]

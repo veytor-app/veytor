@@ -45,6 +45,15 @@ fn progression_contract_preserves_the_send_target_and_all_staff_outcomes() {
     let preview = serde_json::to_value(assessment_contract::document()).unwrap();
     let schemas = &preview["components"]["schemas"];
     assert_eq!(
+        schemas["AssessmentCancellation"]["enum"],
+        json!([
+            "staff",
+            "candidate_erased",
+            "recipient_changed",
+            "staff_voided"
+        ])
+    );
+    assert_eq!(
         schemas["AssessmentProgression"]["properties"]["outcome"]["$ref"],
         "#/components/schemas/ProgressionOutcome"
     );
@@ -101,6 +110,25 @@ fn every_assessment_operation_is_dormant_and_has_a_typed_contract() {
         for (method, operation) in item.as_object().unwrap() {
             assert!(operation["operationId"].is_string(), "{method} {path}");
             assert_eq!(operation["x-contract-only"], true);
+            let responses = operation["responses"].as_object().unwrap();
+            for (status, response) in responses {
+                let policy = match (operation["operationId"].as_str().unwrap(), status.as_str()) {
+                    _ if path.starts_with("/v1/assessments/") => "private, no-store",
+                    ("shareAssessment", "200") => "no-store",
+                    ("sendAssessment" | "resendAssessment" | "shareAssessment", "503") => {
+                        "private, no-store"
+                    }
+                    _ => continue,
+                };
+                assert_eq!(
+                    response["headers"]["Cache-Control"]["schema"]["enum"],
+                    serde_json::json!([policy]),
+                    "{method} {path} {status}"
+                );
+                if status == "503" || status == "429" {
+                    assert!(response["headers"]["Retry-After"].is_object());
+                }
+            }
             if path.starts_with("/v1/assessments/") {
                 for status in ["401", "429", "503"] {
                     let response = &operation["responses"][status];
@@ -108,9 +136,6 @@ fn every_assessment_operation_is_dormant_and_has_a_typed_contract() {
                         response["content"]["application/problem+json"]["schema"]["$ref"],
                         "#/components/schemas/ProblemDetails"
                     );
-                    if status != "401" {
-                        assert!(response["headers"]["Retry-After"].is_object());
-                    }
                 }
             }
         }
@@ -132,6 +157,29 @@ fn every_assessment_operation_is_dormant_and_has_a_typed_contract() {
         "time_limit_minutes",
     ] {
         assert!(send.get(name).is_some(), "{name}");
+    }
+}
+
+#[test]
+fn save_and_start_conflict_expose_only_public_fields() {
+    let preview = include_str!("../src/assessment_contract.rs");
+    for (name, public_fields) in [
+        (
+            "SavedAnswer",
+            &["saved_at", "deadline_at", "server_now", "revision"][..],
+        ),
+        ("StartConflict", &["problem", "notice"][..]),
+    ] {
+        let declaration = preview.split_once(&format!("pub struct {name}")).unwrap().1;
+        let fields: Vec<_> = declaration
+            .split_once("\n}")
+            .unwrap()
+            .0
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("pub "))
+            .map(|field| field.split_once(':').unwrap().0)
+            .collect();
+        assert_eq!(fields, public_fields, "{name}");
     }
 }
 

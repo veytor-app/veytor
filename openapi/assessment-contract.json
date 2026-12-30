@@ -95,6 +95,15 @@
         },
         "type": "object"
       },
+      "AssessmentCancellation": {
+        "enum": [
+          "staff",
+          "candidate_erased",
+          "recipient_changed",
+          "staff_voided"
+        ],
+        "type": "string"
+      },
       "AssessmentCandidate": {
         "properties": {
           "full_name": {
@@ -291,9 +300,13 @@
             "type": "string"
           },
           "cancel_reason": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AssessmentCancellation"
+              }
             ]
           },
           "candidate": {
@@ -1242,7 +1255,17 @@
                 }
               }
             },
-            "description": "Assessment read successful."
+            "description": "Assessment read successful.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "401": {
             "content": {
@@ -1252,7 +1275,17 @@
                 }
               }
             },
-            "description": "invalid-token."
+            "description": "invalid-token.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "429": {
             "content": {
@@ -1264,6 +1297,14 @@
             },
             "description": "rate-limited.",
             "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
               "Retry-After": {
                 "description": "Whole seconds before retry.",
                 "schema": {
@@ -1282,6 +1323,14 @@
             },
             "description": "service-unavailable.",
             "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
               "Retry-After": {
                 "description": "Whole seconds before retry.",
                 "schema": {
@@ -1341,7 +1390,17 @@
                 }
               }
             },
-            "description": "Assessment operation successful."
+            "description": "Assessment operation successful.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "401": {
             "content": {
@@ -1351,7 +1410,17 @@
                 }
               }
             },
-            "description": "invalid-token."
+            "description": "invalid-token.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "409": {
             "content": {
@@ -1361,7 +1430,17 @@
                 }
               }
             },
-            "description": "assessment-not-started, assessment-time-over or assessment-finalized."
+            "description": "assessment-not-started, assessment-time-over or assessment-finalized.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "422": {
             "content": {
@@ -1371,7 +1450,17 @@
                 }
               }
             },
-            "description": "Invalid assessment input."
+            "description": "Invalid assessment input.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "429": {
             "content": {
@@ -1383,6 +1472,14 @@
             },
             "description": "rate-limited.",
             "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
               "Retry-After": {
                 "description": "Whole seconds before retry.",
                 "schema": {
@@ -1401,6 +1498,14 @@
             },
             "description": "service-unavailable.",
             "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
               "Retry-After": {
                 "description": "Whole seconds before retry.",
                 "schema": {
@@ -1452,7 +1557,17 @@
                 }
               }
             },
-            "description": "Assessment operation successful."
+            "description": "Assessment operation successful.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "401": {
             "content": {
@@ -1462,7 +1577,17 @@
                 }
               }
             },
-            "description": "invalid-token."
+            "description": "invalid-token.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "409": {
             "content": {
@@ -1472,7 +1597,17 @@
                 }
               }
             },
-            "description": "notice-changed or assessment-finalized."
+            "description": "notice-changed or assessment-finalized.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "422": {
             "content": {
@@ -1482,7 +1617,17 @@
                 }
               }
             },
-            "description": "Invalid assessment input."
+            "description": "Invalid assessment input.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "429": {
             "content": {
@@ -1494,6 +1639,14 @@
             },
             "description": "rate-limited.",
             "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
               "Retry-After": {
                 "description": "Whole seconds before retry.",
                 "schema": {
@@ -1512,6 +1665,14 @@
             },
             "description": "service-unavailable.",
             "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
               "Retry-After": {
                 "description": "Whole seconds before retry.",
                 "schema": {
@@ -1563,7 +1724,17 @@
                 }
               }
             },
-            "description": "Assessment operation successful."
+            "description": "Assessment operation successful.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "401": {
             "content": {
@@ -1573,7 +1744,17 @@
                 }
               }
             },
-            "description": "invalid-token."
+            "description": "invalid-token.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "409": {
             "content": {
@@ -1583,7 +1764,17 @@
                 }
               }
             },
-            "description": "assessment-not-started, assessment-time-over or assessment-finalized."
+            "description": "assessment-not-started, assessment-time-over or assessment-finalized.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "422": {
             "content": {
@@ -1593,7 +1784,17 @@
                 }
               }
             },
-            "description": "Invalid assessment input."
+            "description": "Invalid assessment input.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "429": {
             "content": {
@@ -1605,6 +1806,14 @@
             },
             "description": "rate-limited.",
             "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
               "Retry-After": {
                 "description": "Whole seconds before retry.",
                 "schema": {
@@ -1623,6 +1832,14 @@
             },
             "description": "service-unavailable.",
             "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
               "Retry-After": {
                 "description": "Whole seconds before retry.",
                 "schema": {
@@ -1664,7 +1881,17 @@
                 }
               }
             },
-            "description": "Assessment read successful."
+            "description": "Assessment read successful.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "401": {
             "content": {
@@ -1674,7 +1901,17 @@
                 }
               }
             },
-            "description": "invalid-token."
+            "description": "invalid-token.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "429": {
             "content": {
@@ -1686,6 +1923,14 @@
             },
             "description": "rate-limited.",
             "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
               "Retry-After": {
                 "description": "Whole seconds before retry.",
                 "schema": {
@@ -1704,6 +1949,14 @@
             },
             "description": "service-unavailable.",
             "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
               "Retry-After": {
                 "description": "Whole seconds before retry.",
                 "schema": {
@@ -1925,6 +2178,14 @@
             },
             "description": "service-unavailable.",
             "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
               "Retry-After": {
                 "description": "Whole seconds before retry.",
                 "schema": {
@@ -2274,6 +2535,14 @@
             },
             "description": "service-unavailable.",
             "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
               "Retry-After": {
                 "description": "Whole seconds before retry.",
                 "schema": {
@@ -2321,7 +2590,17 @@
                 }
               }
             },
-            "description": "Assessment operation successful."
+            "description": "Assessment operation successful.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -2403,6 +2682,14 @@
             },
             "description": "service-unavailable.",
             "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
               "Retry-After": {
                 "description": "Whole seconds before retry.",
                 "schema": {

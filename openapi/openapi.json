@@ -26049,7 +26049,7 @@
                 }
               }
             },
-            "description": "A required lock was unavailable; retry."
+            "description": "A lock timeout rolled back the write and provides Retry-After. For `outcome-unknown` the commit may have succeeded. Check the current state before retrying."
           }
         },
         "summary": "Create an assessment template.",
@@ -26251,7 +26251,7 @@
                 }
               }
             },
-            "description": "A required lock was unavailable; retry."
+            "description": "A lock timeout rolled back the write and provides Retry-After. For `outcome-unknown` the commit may have succeeded. Check the current state before retrying."
           }
         },
         "summary": "Edit an assessment template.",
@@ -26343,7 +26343,7 @@
                 }
               }
             },
-            "description": "A required lock was unavailable; retry."
+            "description": "A lock timeout rolled back the write and provides Retry-After. For `outcome-unknown` the commit may have succeeded. Check the current state before retrying."
           }
         },
         "summary": "Archive an assessment template.",
@@ -33334,7 +33334,7 @@
                 }
               }
             },
-            "description": "A required lock was unavailable; retry."
+            "description": "A lock timeout rolled back the write and provides Retry-After. For `outcome-unknown` the commit may have succeeded. Check the current state before retrying."
           }
         },
         "summary": "Remove a job's ideal DISC profile.",
@@ -33454,7 +33454,7 @@
                 }
               }
             },
-            "description": "A required lock was unavailable; retry."
+            "description": "A lock timeout rolled back the write and provides Retry-After. For `outcome-unknown` the commit may have succeeded. Check the current state before retrying."
           }
         },
         "summary": "Set a job's ideal DISC profile.",

@@ -127,6 +127,8 @@ struct Plan {
     body: Option<Value>,
     /// The path or the body carries an ID of another organization: `404`, nothing changes.
     foreign: bool,
+    /// A local write whose body must fail validation before changing a row.
+    invalid_body: bool,
 }
 
 impl Plan {
@@ -136,6 +138,14 @@ impl Plan {
             uri: uri.into(),
             body,
             foreign: false,
+            invalid_body: false,
+        }
+    }
+
+    fn invalid_body(method: &'static str, uri: impl Into<String>, body: Value) -> Self {
+        Self {
+            invalid_body: true,
+            ..Self::own(method, uri, Some(body))
         }
     }
 
@@ -145,6 +155,7 @@ impl Plan {
             uri: uri.into(),
             body,
             foreign: true,
+            invalid_body: false,
         }
     }
 }
@@ -1009,9 +1020,34 @@ fn scheduling_plans(
     Some(plans)
 }
 
-/// The ID of the batch seeded in a unit, derived from the unit's so that a plan can name it.
+/// Deterministic fixture IDs for the template and its first option.
 fn assessment_template_id(tenant: &Tenant) -> uuid::Uuid {
     uuid::Uuid::from_u128(tenant.id.as_uuid().as_u128() ^ 5)
+}
+
+fn assessment_option_id(tenant: &Tenant) -> uuid::Uuid {
+    uuid::Uuid::from_u128(tenant.id.as_uuid().as_u128() ^ 6)
+}
+
+fn rejected_template_bodies(method: &'static str, uri: &str, target: &Tenant) -> Vec<Plan> {
+    let mut bodies = vec![
+        json!({"title": "Changed", "business_unit_id": target.units[0].id}),
+        json!({"title": "Changed", "organization_id": target.id}),
+        json!({"title": "Changed", "questions": [{
+            "type": "single_choice", "prompt": "Why?",
+            "options": [{"label": "Yes"}, {"label": "No"}],
+            "knockout": {"disqualifying_option_ids": [assessment_option_id(target)]}
+        }]}),
+    ];
+    if method == "POST" {
+        bodies[0]["kind"] = json!("disc");
+        bodies[1]["kind"] = json!("disc");
+        bodies[2]["kind"] = json!("questionnaire");
+    }
+    bodies
+        .into_iter()
+        .map(|body| Plan::invalid_body(method, uri, body))
+        .collect()
 }
 
 /// A real template in the first unit, so a lookup by ID alone would find a foreign row.
@@ -1019,13 +1055,18 @@ async fn seed_assessment_template(pool: &sqlx::PgPool, tenant: &Tenant) {
     let mut tx = ats_core::testing::tenant_tx(pool, tenant.id).await;
     ats_core::testing::try_execute(
         &mut tx,
-        "INSERT INTO assessment_templates
+        &format!("INSERT INTO assessment_templates
             (id, organization_id, business_unit_id, kind, title, language, instructions,
              instrument, questions, created_by, created_at, updated_at)
-         VALUES ($1, talvoro_current_organization(), $2, 'disc', 'Profile', 'en-US', '',
-                 'talvoro-disc-v1', '[]', jsonb_build_object('kind', 'user', 'id',
+         VALUES ($1, talvoro_current_organization(), $2, 'questionnaire', 'Profile', 'en-US', '',
+                 NULL, jsonb_build_array(jsonb_build_object(
+                     'id', gen_random_uuid(), 'type', 'single_choice', 'prompt', 'Why?', 'points', 1,
+                     'options', jsonb_build_array(
+                         jsonb_build_object('id', '{}'::uuid, 'label', 'Yes', 'correct', true),
+                         jsonb_build_object('id', gen_random_uuid(), 'label', 'No')))),
+                 jsonb_build_object('kind', 'user', 'id',
                  (SELECT id FROM users WHERE organization_id = talvoro_current_organization() LIMIT 1)),
-                 now(), now())",
+                 now(), now())", assessment_option_id(tenant)),
         assessment_template_id(tenant),
         tenant.units[0].id.as_uuid(),
     )
@@ -1034,6 +1075,7 @@ async fn seed_assessment_template(pool: &sqlx::PgPool, tenant: &Tenant) {
     tx.commit().await.expect("commit");
 }
 
+/// The ID of the batch seeded in a unit, derived from the unit's so that a plan can name it.
 fn import_batch_id(unit: ats_core::ids::BusinessUnitId) -> ImportBatchId {
     ImportBatchId::from_uuid(uuid::Uuid::from_u128(
         unit.as_uuid().as_u128() ^ 0x0001_0000,
@@ -1662,11 +1704,21 @@ fn plans(
         ("get", "/v1/business-units/{business_unit_id}/assessment-templates") => {
             per_foreign("GET", "/assessment-templates", None)
         }
-        ("post", "/v1/business-units/{business_unit_id}/assessment-templates") => per_foreign(
-            "POST",
-            "/assessment-templates",
-            Some(json!({"kind": "disc", "title": "Profile"})),
-        ),
+        ("post", "/v1/business-units/{business_unit_id}/assessment-templates") => {
+            let mut plans = per_foreign(
+                "POST",
+                "/assessment-templates",
+                Some(json!({"kind": "disc", "title": "Profile"})),
+            );
+            if caller.role != ats_core::auth::OrgRole::Member {
+                let uri = format!(
+                    "/v1/business-units/{}/assessment-templates",
+                    own.units[0].id
+                );
+                plans.extend(rejected_template_bodies("POST", &uri, target));
+            }
+            plans
+        }
         ("get", "/v1/business-units/{business_unit_id}/assessment-instruments/talvoro-disc-v1") => {
             per_foreign("GET", "/assessment-instruments/talvoro-disc-v1", None)
         }
@@ -1708,14 +1760,31 @@ fn plans(
                     ));
                 }
             }
+            if method == "patch" && caller.role != ats_core::auth::OrgRole::Member {
+                let uri = format!(
+                    "/v1/business-units/{}/assessment-templates/{}",
+                    own.units[0].id,
+                    assessment_template_id(own)
+                );
+                plans.extend(rejected_template_bodies("PATCH", &uri, target));
+            }
             plans
         }
         ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile") => {
-            per_job(
-                "PUT",
-                "/ideal-disc-profile",
-                Some(json!({"d": 3, "i": 1, "s": 1, "c": 1})),
-            )
+            let mut weights = json!({"d": 3, "i": 1, "s": 1, "c": 1});
+            let mut plans = per_job("PUT", "/ideal-disc-profile", Some(weights.clone()));
+            if caller.role != ats_core::auth::OrgRole::Member {
+                weights["job_id"] = json!(target.open_job.id);
+                plans.push(Plan::invalid_body(
+                    "PUT",
+                    format!(
+                        "/v1/business-units/{}/jobs/{}/ideal-disc-profile",
+                        own.open_job.unit, own.open_job.id
+                    ),
+                    weights,
+                ));
+            }
+            plans
         }
         ("delete", "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile") => {
             per_job("DELETE", "/ideal-disc-profile", None)
@@ -3112,7 +3181,10 @@ async fn run_case(
                             && !Permissions::for_user(caller.role, &caller.memberships)
                                 .has_in(unit, permission)
                     });
-            if plan.foreign && unmanaged {
+            if plan.invalid_body {
+                assert_eq!(response.status, 422, "{what}");
+                assert_eq!(after, before, "a row changed: {what}");
+            } else if plan.foreign && unmanaged {
                 assert_eq!(response.status, 403, "{what}");
                 assert_eq!(
                     response.json()["type"],

@@ -294,7 +294,7 @@ fn the_template_rules_name_their_field() {
 fn a_pregnancy_question_blocks_in_every_role_pack_and_language() {
     for country in countries() {
         for (language, text) in LANGUAGES {
-            let end = text.encode_utf16().count();
+            let end = text.trim_end_matches('?').encode_utf16().count();
             let in_option = {
                 let mut question = scored(NEUTRAL);
                 question.options[1].label = text.to_owned();
@@ -314,7 +314,7 @@ fn a_pregnancy_question_blocks_in_every_role_pack_and_language() {
                     let at = found(&report, PREGNANCY);
                     assert_eq!(at.len(), 1, "{country:?} {language:?} {label:?}");
                     assert_eq!(at[0].0, pointer);
-                    assert!(at[0].1 < at[0].2 && at[0].2 <= end);
+                    assert_eq!(at[0], (pointer.to_owned(), 0, end));
                     assert!(report.blocking);
                 }
             }
