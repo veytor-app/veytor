@@ -858,6 +858,10 @@ async fn synthesis_worker_discards_stale_results_and_never_revives_withdrawn_con
     )
     .await
     .unwrap();
+    let upload = Upload {
+        cues: webvtt::parse(b"WEBVTT\n\n00:00.000 --> 00:01.000\nAlex: First point PrivateCanary923\n\n00:01.000 --> 00:02.000\nLee: Second point\n").unwrap(),
+        ..upload
+    };
     let id = transcripts::create(&mut tx, access, &upload, &|| now)
         .await
         .unwrap();
@@ -886,7 +890,7 @@ async fn synthesis_worker_discards_stale_results_and_never_revives_withdrawn_con
         synthesis_id,
     };
     let answer = serde_json::json!({"attributes":[{"attribute_id":attribute,"suggested_rating":"yes","evidence":[
-        {"statement":"Valid","polarity":"supporting","citations":[{"segment_id":1,"quote":"First  point"}]},
+        {"statement":"StatementCanary923","polarity":"supporting","citations":[{"segment_id":1,"quote":"First  point PrivateCanary923"}]},
         {"statement":"Wrong speaker","polarity":"supporting","citations":[{"segment_id":2,"quote":"Second point"}]},
         {"statement":"Missing","polarity":"supporting","citations":[{"segment_id":3,"quote":"First point"}]},
         {"statement":"Invented","polarity":"supporting","citations":[{"segment_id":1,"quote":"Invented"}]}
@@ -902,8 +906,22 @@ async fn synthesis_worker_discards_stale_results_and_never_revives_withdrawn_con
     assert_eq!(draft.dropped_items, 3);
     assert_eq!(
         draft.items.unwrap()[0].evidence[0].citations[0].quote,
-        "First point"
+        "First point PrivateCanary923"
     );
+    let page =
+        ats_core::privacy::ai_audit::for_candidate(&mut tx, access.unit, candidate, None, 10)
+            .await
+            .unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].feature, synthesis::PURPOSE);
+    for sql in [
+        "SELECT jsonb_agg(to_jsonb(a))::text FROM ai_scoring_audit_logs a",
+        "SELECT jsonb_agg(to_jsonb(a))::text FROM audit_logs a",
+        "SELECT jsonb_agg(input)::text FROM underway.task WHERE task_queue_name = 'interviews.synthesize'",
+    ] {
+        let data = testing::system_scalar(&pool, sql).await.unwrap();
+        assert!(!data.contains("Canary923"));
+    }
     let mut forbidden = answer.clone();
     forbidden["attributes"][0]["tone"] = serde_json::json!("calm");
     assert!(synthesis::validate(&[attribute], &[], &forbidden).is_err());
