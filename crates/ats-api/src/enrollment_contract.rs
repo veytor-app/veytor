@@ -67,19 +67,7 @@ pub struct EnrollmentCheck {
     pub first_send_at: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct EnrollmentSequence {
-    #[schema(value_type = String, format = "uuid")]
-    pub id: OutreachSequenceId,
-    pub name: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct EnrollmentSender {
-    #[schema(value_type = String, format = "uuid")]
-    pub user_id: UserId,
-    pub display_name: String,
-}
+pub use ats_core::outreach::{EnrollmentSender, EnrollmentSequence};
 
 /// Staff response for an enrollment end reason. Unit readers see the generic reason for hidden stops.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]

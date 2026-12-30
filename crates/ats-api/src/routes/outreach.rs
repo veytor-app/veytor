@@ -254,7 +254,7 @@ use crate::{
     request_id::RequestId,
 };
 use ats_core::{
-    auth::permissions::UnitPermission,
+    auth::permissions::{BusinessUnitFilter, UnitPermission},
     candidates::{
         Activity, CandidateDraft,
         write::{self, Change, Controller, NewCandidate},
@@ -1653,8 +1653,9 @@ pub async fn preview_sequence(
 }
 
 use crate::enrollment_contract::{
-    EnrollRequest, EnrollmentCheck, EnrollmentConflict, EnrollmentMissingFacts, OutreachEnrollment,
-    OutreachEnrollmentList,
+    EnrollRequest, EnrollmentCheck, EnrollmentConflict, EnrollmentEndReasonResponse,
+    EnrollmentMissingFacts, MessageOutcomeCodeResponse, OutreachEnrollment, OutreachEnrollmentList,
+    OutreachTimelineEntry,
 };
 
 #[derive(Deserialize)]
@@ -1809,7 +1810,7 @@ pub async fn cancel_enrollment(
         now,
     )
     .await?;
-    let mut row = outreach::enrollments(
+    let row = outreach::enrollments(
         &mut tx,
         unit,
         EnrollmentRead::One(id),
@@ -1819,8 +1820,7 @@ pub async fn cancel_enrollment(
     .pop()
     .ok_or(ApiError::NotFound)?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
-    mask_timeline(&state, &scope, &mut row);
-    Ok(Json(row))
+    Ok(Json(enrollment_response(&state, &scope, row)))
 }
 
 /// Read an enrollment and its timeline. Requires outreach.read.
@@ -1845,7 +1845,7 @@ pub async fn get_enrollment(
         .require_in(scope.business_unit.id, UnitPermission::OutreachRead)?;
     let id = ats_core::ids::OutreachEnrollmentId::from_uuid(parse_id(&raw)?);
     let mut tx = scope.ctx.tenant_read_snapshot().await?;
-    let mut row = outreach::enrollments(
+    let row = outreach::enrollments(
         &mut tx,
         scope.business_unit.id,
         EnrollmentRead::One(id),
@@ -1855,8 +1855,7 @@ pub async fn get_enrollment(
     .pop()
     .ok_or(ApiError::NotFound)?;
     tx.commit().await?;
-    mask_timeline(&state, &scope, &mut row);
-    Ok(Json(row))
+    Ok(Json(enrollment_response(&state, &scope, row)))
 }
 
 /// List the candidate's enrollments, newest first. Requires outreach.read.
@@ -1885,7 +1884,7 @@ pub async fn list_enrollments(
     repo::candidates::get(&mut tx, unit, candidate)
         .await?
         .ok_or(ApiError::NotFound)?;
-    let mut items = outreach::enrollments(
+    let items = outreach::enrollments(
         &mut tx,
         unit,
         EnrollmentRead::History(candidate),
@@ -1893,18 +1892,74 @@ pub async fn list_enrollments(
     )
     .await?;
     tx.commit().await?;
-    for row in &mut items {
-        mask_timeline(&state, &scope, row);
-    }
-    Ok(Json(OutreachEnrollmentList { items }))
+    Ok(Json(OutreachEnrollmentList {
+        items: items
+            .into_iter()
+            .map(|row| enrollment_response(&state, &scope, row))
+            .collect(),
+    }))
 }
 
-fn mask_timeline(state: &AppState, scope: &BusinessUnitScope, row: &mut OutreachEnrollment) {
-    if !sees_facts(&masker(state, scope)) {
-        for message in &mut row.timeline {
-            message.subject = None;
-            message.body = None;
-            message.facts_used = None;
-        }
+fn enrollment_response(
+    state: &AppState,
+    scope: &BusinessUnitScope,
+    row: ats_core::outreach::OutreachEnrollment,
+) -> OutreachEnrollment {
+    use ats_core::outreach::{EndReason, MessageStatus, OutcomeCode};
+
+    let scoped = !matches!(scope.ctx.visible_business_units(), BusinessUnitFilter::All);
+    let visible = sees_facts(&masker(state, scope));
+    let end_reason = if scoped && row.end_reason == Some(EndReason::OptedOutElsewhere) {
+        Some(EnrollmentEndReasonResponse::RecipientUnavailable)
+    } else {
+        row.end_reason.map(Into::into)
+    };
+    let timeline = row
+        .timeline
+        .into_iter()
+        .map(|message| {
+            let hidden = scoped && message.outcome_code == Some(OutcomeCode::OptedOutElsewhere);
+            OutreachTimelineEntry {
+                id: message.id,
+                direction: message.direction,
+                sender_differs: message.sender_differs,
+                step_index: message.step_index,
+                channel: message.channel,
+                status: if hidden {
+                    MessageStatus::Cancelled
+                } else {
+                    message.status
+                },
+                outcome_code: if hidden {
+                    Some(MessageOutcomeCodeResponse::RecipientUnavailable)
+                } else {
+                    message.outcome_code.map(Into::into)
+                },
+                earliest_at: message.earliest_at,
+                send_at: message.send_at,
+                sent_at: message.sent_at,
+                received_at: message.received_at,
+                subject: message.subject.filter(|_| visible),
+                body: message.body.filter(|_| visible),
+                facts_used: message.facts_used.filter(|_| visible),
+            }
+        })
+        .collect();
+    OutreachEnrollment {
+        id: row.id,
+        prospect_id: row.prospect_id,
+        candidate_id: row.candidate_id,
+        job_id: row.job_id,
+        sequence: row.sequence,
+        status: row.status,
+        end_reason,
+        reply_channel: row.reply_channel,
+        replied_at: row.replied_at,
+        recipient_timezone: row.recipient_timezone,
+        recipient_country: row.recipient_country,
+        sender: row.sender,
+        enrolled_at: row.enrolled_at,
+        ended_at: row.ended_at,
+        timeline,
     }
 }

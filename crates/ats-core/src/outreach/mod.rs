@@ -294,8 +294,3 @@ pub struct OutreachTimelineEntry {
     #[schema(required = true)]
     pub facts_used: Option<Vec<FactUse>>,
 }
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct OutreachEnrollmentList {
-    pub items: Vec<OutreachEnrollment>,
-}
