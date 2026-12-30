@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ClipboardList } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -134,8 +134,19 @@ export function StaffAssessments({ read, readDetail, manage }: StaffAssessmentsP
   const { t } = useTranslation();
   const { items, error, fresh, reload } = useSubmissions(read);
   const [action, setAction] = useState<Action>();
+  const [destination, setDestination] = useState<string>();
+  const section = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!destination || action || !items?.some((item) => item.id === destination)) return;
+    const row = document.getElementById(`assessment-${destination}`);
+    if (row && section.current?.contains(row)) {
+      row.focus();
+      setDestination(undefined);
+    }
+  }, [action, destination, items]);
   return (
-    <section className="grid min-w-0 gap-3" aria-label={t("assessments.staff.title")}>
+    <section ref={section} className="grid min-w-0 gap-3" aria-label={t("assessments.staff.title")}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-display font-semibold">{t("assessments.staff.title")}</h2>
         {manage && (
@@ -166,7 +177,13 @@ export function StaffAssessments({ read, readDetail, manage }: StaffAssessmentsP
         ))
       )}
       {action && manage && (
-        <AssessmentDialog action={action} manage={manage} close={() => setAction(undefined)} reload={reload} />
+        <AssessmentDialog
+          action={action}
+          manage={manage}
+          close={() => setAction((current) => (current === action ? undefined : current))}
+          focusExisting={setDestination}
+          reload={reload}
+        />
       )}
     </section>
   );

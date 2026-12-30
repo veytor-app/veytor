@@ -57,7 +57,7 @@ function Choice({
         </SelectTrigger>
         <SelectContent>
           {options.map((option) => (
-            <SelectItem key={option.id} value={option.id}>
+            <SelectItem key={option.id} value={option.id} data-testid={`${id}-${option.id}`}>
               {option.label}
             </SelectItem>
           ))}
@@ -179,12 +179,14 @@ export function AssessmentDialog({
   action,
   manage,
   close,
+  focusExisting,
   reload,
 }: {
   action: Action;
   manage: Manage;
   close: () => void;
-  reload: () => void;
+  focusExisting: (id: string) => void;
+  reload: (voided?: Submission) => void;
 }) {
   const { t } = useTranslation();
   const destination = useRef<string>(undefined);
@@ -201,6 +203,7 @@ export function AssessmentDialog({
     if (pending) return;
     setPending(true);
     setProblem(undefined);
+    let voided: Submission | undefined;
     try {
       switch (action.kind) {
         case "send":
@@ -213,7 +216,7 @@ export function AssessmentDialog({
           await manage.cancel(action.item.id);
           break;
         case "void":
-          if (reason) await manage.voidResult(action.item.id, { reason });
+          if (reason) voided = await manage.voidResult(action.item.id, { reason });
           break;
         case "share":
           setUrl((await manage.share(action.item.id)).url);
@@ -228,7 +231,7 @@ export function AssessmentDialog({
         submission_id: error?.submission_id,
       });
     } finally {
-      reload();
+      reload(voided);
       setPending(false);
     }
   }
@@ -245,11 +248,8 @@ export function AssessmentDialog({
         className="min-w-0 grid-cols-1 gap-4 p-5"
         onCloseAutoFocus={(event) => {
           if (!destination.current) return;
-          const target = document.getElementById(`assessment-${destination.current}`);
-          if (target) {
-            event.preventDefault();
-            target.focus();
-          }
+          event.preventDefault();
+          focusExisting(destination.current);
         }}
         data-testid="assessment-dialog"
       >
