@@ -179,6 +179,7 @@ async fn a_draft_is_created_with_the_units_defaults_and_one_opening() {
     assert_eq!(job["scorecard_template"], json!({ "attributes": [] }));
     assert_eq!(job["autopilot_mode"], "off");
     assert_eq!(job["pending_approval"], Value::Null);
+    assert_eq!(job.get("ideal_disc_vector"), Some(&Value::Null));
     assert_eq!(job["created_by"]["kind"], "user");
     assert_eq!(job["opened_at"], Value::Null);
     let openings = job["openings"].as_array().unwrap();

@@ -2,6 +2,7 @@
 
 mod admission;
 pub mod app;
+pub mod assessment_contract;
 pub mod auth;
 pub mod background;
 pub mod booking_page_contract;

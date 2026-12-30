@@ -112,6 +112,8 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "application_ranking_states",
             "application_submissions",
             "applications",
+            "assessment_submissions",
+            "assessment_templates",
             "audit_logs",
             "business_unit_memberships",
             "business_units",

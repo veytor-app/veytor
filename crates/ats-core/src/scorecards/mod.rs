@@ -7,6 +7,9 @@
 //! ```
 
 mod statuses;
+#[cfg(all(test, feature = "test-support"))]
+pub(crate) use statuses::{FEEDBACK_BY_JOB, FEEDBACK_LATENCY};
+pub(crate) use statuses::{FeedbackScope, feedback_by_job, feedback_latency};
 pub mod templates;
 mod visibility;
 

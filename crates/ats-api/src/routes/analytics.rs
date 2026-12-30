@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use ats_core::analytics::{
-    self, AnalyticsError, AnalyticsSnapshot, Dashboard, DashboardRequest, DrilldownItem,
-    DrilldownRequest, Measure, Period, Widget,
+    self, AnalyticsError, AnalyticsSnapshot, DEFAULT_FEEDBACK_SLA_HOURS, Dashboard,
+    DashboardRequest, DrilldownItem, DrilldownRequest, Measure, Period, Widget,
 };
 use ats_core::auth::permissions::{AuthError, OrgPermission, UnitPermission};
 use ats_core::db::DbError;
@@ -77,6 +77,10 @@ pub struct DrilldownStage {
 pub struct DrilldownApplication {
     #[schema(value_type = String, format = "uuid")]
     pub application_id: Uuid,
+    /// The offer the row counts, in the offer funnel only: an application can have more than one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, format = "uuid")]
+    pub offer_id: Option<Uuid>,
     #[schema(value_type = String, format = "uuid")]
     pub business_unit_id: Uuid,
     pub job: DrilldownJob,
@@ -85,7 +89,8 @@ pub struct DrilldownApplication {
     pub source: String,
     #[schema(format = "date-time")]
     pub created_at: String,
-    /// The time the bar counts: the hire for hires, the creation otherwise.
+    /// The time the bar counts: the hire for hires, the offer's step for the offer funnel,
+    /// the creation otherwise.
     #[schema(format = "date-time")]
     pub event_at: String,
 }
@@ -158,6 +163,29 @@ struct Filters {
     period: Period,
     requested: Vec<BusinessUnitId>,
     job: Option<JobId>,
+    feedback_sla_hours: u16,
+}
+
+/// `feedback_sla_hours`: `interviews` only, 1 to 336, default 48.
+fn feedback_sla_hours(dashboard: Dashboard, parameters: &Parameters) -> Result<u16, ApiError> {
+    let Some(text) = parameters.one("feedback_sla_hours")? else {
+        return Ok(DEFAULT_FEEDBACK_SLA_HOURS);
+    };
+    if dashboard != Dashboard::Interviews
+        || text.is_empty()
+        || !text.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return Err(ApiError::MalformedRequest);
+    }
+    text.parse::<u16>()
+        .ok()
+        .filter(|hours| (1..=336).contains(hours))
+        .ok_or_else(|| {
+            ApiError::Validation(vec![FieldError::new(
+                "/feedback_sla_hours",
+                "Choose from one to 336 hours.",
+            )])
+        })
 }
 
 fn filters(
@@ -181,6 +209,7 @@ fn filters(
     .map_err(|_| ApiError::AnalyticsPeriodInvalid)?;
     Ok(Filters {
         dashboard,
+        feedback_sla_hours: feedback_sla_hours(dashboard, parameters)?,
         period,
         requested: parameters.units()?,
         job,
@@ -281,11 +310,12 @@ fn analytics_error(
     operation_id = "getAnalyticsDashboard",
     description = "The widgets of a recruiting dashboard, computed from live data. Requires analytics.read in every included business unit; talent_privacy requires privacy.read and covers the whole organization.",
     params(
-        ("dashboard" = String, Path, description = "executive, jobs_funnel, sourcing, or talent_privacy"),
+        ("dashboard" = String, Path, description = "executive, jobs_funnel, sourcing, talent_privacy, interviews, or offers"),
         ("from" = Option<String>, Query, format = "date", description = "First day of the period (UTC). Default: 89 days before `to`."),
         ("to" = Option<String>, Query, format = "date", description = "Last day of the period (UTC). Default: today."),
         ("business_unit_id" = Option<Vec<String>>, Query, description = "Repeatable. Default: every unit where the caller holds analytics.read. Ignored by talent_privacy."),
         ("job_id" = Option<String>, Query, format = "uuid", description = "jobs_funnel only: show this job's funnel."),
+        ("feedback_sla_hours" = Option<u16>, Query, minimum = 1, maximum = 336, description = "interviews only: the hours within which feedback is on time, 1 to 336, default 48."),
     ),
     responses(
         (status = 200, description = "The dashboard.", body = AnalyticsDashboard),
@@ -293,7 +323,7 @@ fn analytics_error(
         (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Unknown dashboard, or a unit or job outside the caller's scope.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "analytics-period-invalid.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "analytics-period-invalid, or feedback_sla_hours outside 1 to 336.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "The data could not be read in time; retry.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -315,6 +345,7 @@ pub async fn get_analytics_dashboard(
         units,
         period: filters.period,
         job: filters.job,
+        feedback_sla_hours: filters.feedback_sla_hours,
     };
     let widgets = analytics::dashboard(&mut snapshot, &request)
         .await
@@ -373,6 +404,7 @@ fn drilldown_item(
         });
     DrilldownApplication {
         application_id: item.application_id,
+        offer_id: item.offer_id,
         business_unit_id: item.business_unit_id,
         job: DrilldownJob {
             id: item.job_id,
@@ -400,9 +432,9 @@ fn drilldown_item(
     operation_id = "getAnalyticsDrilldown",
     description = "The applications behind a funnel bar or a breakdown cell, with the dashboard's own filters. Requires analytics.read and applications.read in every included business unit.",
     params(
-        ("dashboard" = String, Query, description = "executive, jobs_funnel, or sourcing"),
-        ("widget" = String, Query, description = "The widget's key."),
-        ("bar" = String, Query, description = "The bar's or row's key."),
+        ("dashboard" = String, Query, description = "executive, jobs_funnel, sourcing, or offers"),
+        ("widget" = String, Query, description = "The widget's key: a funnel (funnel, offer_funnel) or a drillable breakdown (jobs, sources, hires_by_source, job_boards)."),
+        ("bar" = String, Query, description = "The bar's or row's key; offer_funnel: created, approved, sent, or accepted."),
         ("measure" = Option<String>, Query, description = "A funnel: reached (default), moved_on, or did_not_move_on. A breakdown: applications, reached_interview, or hires."),
         ("from" = Option<String>, Query, format = "date"),
         ("to" = Option<String>, Query, format = "date"),
@@ -458,6 +490,7 @@ pub async fn get_analytics_drilldown(
             units,
             period: filters.period,
             job: filters.job,
+            feedback_sla_hours: filters.feedback_sla_hours,
         },
         widget,
         bar,

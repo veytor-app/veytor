@@ -499,38 +499,51 @@ fn validate_questions(
     questions
 }
 
-/// Every text of a template with its pointer, in document order.
-fn texts(content: &Content) -> Vec<(String, &str)> {
-    let mut texts = vec![
-        ("/title".to_owned(), content.title.as_str()),
-        ("/instructions".to_owned(), content.instructions.as_str()),
-    ];
-    for (i, question) in content.questions.iter().enumerate() {
-        texts.push((format!("/questions/{i}/prompt"), question.prompt.as_str()));
-        for (j, option) in question.options.iter().enumerate() {
-            texts.push((
-                format!("/questions/{i}/options/{j}/label"),
-                option.label.as_str(),
-            ));
-        }
-    }
-    texts
-}
-
 /// The legal guardrail over a template (spec §5.1.2) with the packs of `countries`, each with
 /// the baseline. Every text is checked as a knockout question is, in both languages whatever the
 /// template's label: `block` rules of both apply, `warn` rules of the label only. Findings are
 /// merged, one per rule, pointer, and range.
 pub fn check(content: &Content, countries: &[CountryCode]) -> ComplianceReport {
+    check_fields(
+        &content.title,
+        &content.instructions,
+        content.questions.iter().map(|q| {
+            (
+                q.prompt.as_str(),
+                q.options.iter().map(|o| o.label.as_str()),
+            )
+        }),
+        content.language,
+        countries,
+    )
+}
+
+fn check_fields<'a>(
+    title: &'a str,
+    instructions: &'a str,
+    questions: impl Iterator<Item = (&'a str, impl Iterator<Item = &'a str>)>,
+    label: JobLanguage,
+    countries: &[CountryCode],
+) -> ComplianceReport {
+    let mut texts = vec![
+        ("/title".to_owned(), title),
+        ("/instructions".to_owned(), instructions),
+    ];
+    for (i, (prompt, options)) in questions.enumerate() {
+        texts.push((format!("/questions/{i}/prompt"), prompt));
+        for (j, option) in options.enumerate() {
+            texts.push((format!("/questions/{i}/options/{j}/label"), option));
+        }
+    }
     let mut findings = Vec::new();
-    for (pointer, text) in texts(content) {
+    for (pointer, text) in texts {
         let mut found = BTreeMap::new();
         for &country in countries {
             for &language in JobLanguage::ALL {
                 for finding in
                     JobGuardrail::check_text(text, country, FieldKind::KnockoutQuestion, language)
                 {
-                    if finding.severity != Severity::Block && language != content.language {
+                    if finding.severity != Severity::Block && language != label {
                         continue;
                     }
                     let span = finding
@@ -554,11 +567,28 @@ pub fn check(content: &Content, countries: &[CountryCode]) -> ComplianceReport {
     }
 }
 
-/// Refuses content with a `block` finding in any applicable pack (spec §5.1.2).
-pub fn guard(content: &Content, countries: &[CountryCode]) -> Result<(), TemplateError> {
-    let report = check(content, countries);
+/// Refuses content with a `block` finding of the unit's pack (spec §5.1.2).
+fn validate_for_save(
+    kind: TemplateKind,
+    input: TemplateInput,
+    country: CountryCode,
+) -> Result<Content, TemplateError> {
+    // Validate and trim for storage, but locate refusals in the editor's original UTF-16 text.
+    let content = validate(kind, input.clone()).map_err(TemplateError::Invalid)?;
+    let report = check_fields(
+        &input.title,
+        &input.instructions,
+        input.questions.iter().map(|q| {
+            (
+                q.prompt.as_str(),
+                q.options.iter().map(|o| o.label.as_str()),
+            )
+        }),
+        input.language,
+        &[country],
+    );
     if !report.blocking {
-        return Ok(());
+        return Ok(content);
     }
     Err(TemplateError::Blocked(
         report
@@ -756,8 +786,26 @@ pub async fn for_send(
     if template.archived_at.is_some() {
         return Err(TemplateError::Archived);
     }
-    guard(&template.content, countries)?;
+    check_snapshot(&template.content, countries)?;
     Ok(template)
+}
+
+/// Resend uses the immutable issuance snapshot, even after a library edit.
+pub(crate) fn check_snapshot(
+    content: &Content,
+    countries: &[CountryCode; 2],
+) -> Result<(), TemplateError> {
+    let report = check(content, countries);
+    if report.blocking {
+        return Err(TemplateError::Blocked(
+            report
+                .findings
+                .into_iter()
+                .filter(|f| f.severity == Severity::Block)
+                .collect(),
+        ));
+    }
+    Ok(())
 }
 
 /// The unit's templates, newest first, archived ones only when asked for.
@@ -794,8 +842,7 @@ pub async fn create(
     created_by: CreatedBy,
     at: Timestamp,
 ) -> Result<Template, TemplateError> {
-    let content = validate(kind, input).map_err(TemplateError::Invalid)?;
-    guard(&content, &[country])?;
+    let content = validate_for_save(kind, input, country)?;
     // The organization is the first value: the row's policy refuses any other.
     record_query(INSERT);
     let row = sqlx::query_as::<_, Row>(INSERT)
@@ -893,9 +940,8 @@ pub async fn update(
             .unwrap_or(before.time_limit_minutes.map(i64::from)),
         questions: patch.questions.unwrap_or_else(|| inputs(&before.questions)),
     };
-    let content = validate(stored.kind, input).map_err(TemplateError::Invalid)?;
     // Also with nothing changed: a template stored before a rule existed cannot be saved.
-    guard(&content, &[country])?;
+    let content = validate_for_save(stored.kind, input, country)?;
     let changed = changed_fields(before, &content);
     if changed.is_empty() {
         return Ok((stored, changed));

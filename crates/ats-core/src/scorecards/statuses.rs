@@ -3,6 +3,7 @@
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 
 use serde::Serialize;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::{
@@ -86,6 +87,113 @@ impl PanelRow {
             submitted_at: self.submitted_at.map(|at| from_micros(at).to_string()),
         })
     }
+}
+
+/// The parameters of the feedback metrics of the analytics dashboard (spec §7.6): the scope,
+/// and the period and `as_of` in microseconds since the epoch.
+pub(crate) struct FeedbackScope {
+    pub organization: Uuid,
+    pub units: Vec<Uuid>,
+    pub from: i64,
+    pub end: i64,
+    pub as_of: i64,
+}
+
+/// The requests, submissions, and overdue feedback of one job, or of all of them.
+#[derive(sqlx::FromRow)]
+pub(crate) struct FeedbackRow {
+    /// `None` in the row of the totals, which is first.
+    pub job_id: Option<Uuid>,
+    pub title: Option<String>,
+    pub requested: i64,
+    pub submitted: i64,
+    pub within_sla_rate: Option<String>,
+    pub within_sla: i64,
+    pub overdue: i64,
+}
+
+/// The hours from request to submission of the period's submissions.
+#[derive(sqlx::FromRow)]
+pub(crate) struct FeedbackLatency {
+    pub n: i64,
+    pub median: Option<String>,
+    pub mean: Option<String>,
+}
+
+pub(crate) const FEEDBACK_BY_JOB: &str = r#"
+WITH counted AS (
+    SELECT job_id,
+           count(*) FILTER (WHERE requested_at >= to_timestamp($3::float8 / 1000000)
+               AND requested_at < to_timestamp($4::float8 / 1000000)
+               AND requested_at <= to_timestamp($5::float8 / 1000000)) AS requested,
+           count(*) FILTER (WHERE status = 'submitted'
+               AND submitted_at >= to_timestamp($3::float8 / 1000000)
+               AND submitted_at < to_timestamp($4::float8 / 1000000)
+               AND submitted_at <= to_timestamp($5::float8 / 1000000)) AS submitted,
+           count(*) FILTER (WHERE status = 'submitted'
+               AND submitted_at >= to_timestamp($3::float8 / 1000000)
+               AND submitted_at < to_timestamp($4::float8 / 1000000)
+               AND submitted_at <= to_timestamp($5::float8 / 1000000)
+               AND floor(extract(epoch FROM submitted_at) - extract(epoch FROM requested_at))
+                   <= $6::int * 3600) AS within_sla,
+           count(*) FILTER (WHERE status = 'requested'
+               AND requested_at + $6::int * interval '1 hour'
+                   < to_timestamp($5::float8 / 1000000)) AS overdue
+    FROM scorecard_submissions
+    WHERE /*tenant*/organization_id = $1 AND business_unit_id = ANY($2)
+    GROUP BY GROUPING SETS ((job_id), ())
+)
+SELECT c.job_id, j.title, c.requested, c.submitted,
+       veytor_round2(c.within_sla * 100, c.submitted) AS within_sla_rate, c.within_sla, c.overdue
+FROM counted c
+LEFT JOIN jobs j ON j.organization_id = $1 AND j.business_unit_id = ANY($2) AND j.id = c.job_id
+WHERE c.job_id IS NULL OR c.requested + c.submitted + c.overdue > 0
+ORDER BY c.job_id IS NOT NULL, c.requested DESC, j.title COLLATE "C", c.job_id
+LIMIT 501"#;
+
+pub(crate) const FEEDBACK_LATENCY: &str = r#"
+SELECT n, veytor_round2(sorted[(n + 1) / 2] + sorted[n / 2 + 1], 2 * 3600) AS median,
+       veytor_round2(total, n * 3600) AS mean
+FROM (
+    SELECT array_agg(seconds ORDER BY seconds) AS sorted, count(*) AS n, sum(seconds) AS total
+    FROM (
+        SELECT floor(extract(epoch FROM submitted_at) - extract(epoch FROM requested_at)) AS seconds
+        FROM scorecard_submissions
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = ANY($2) AND status = 'submitted'
+          AND submitted_at >= to_timestamp($3::float8 / 1000000)
+          AND submitted_at < to_timestamp($4::float8 / 1000000)
+          AND submitted_at <= to_timestamp($5::float8 / 1000000)
+    ) latencies
+) d"#;
+
+pub(crate) async fn feedback_by_job(
+    conn: &mut PgConnection,
+    scope: &FeedbackScope,
+    sla_hours: u16,
+) -> Result<Vec<FeedbackRow>, sqlx::Error> {
+    sqlx::query_as(&tenant_sql(FEEDBACK_BY_JOB))
+        .bind(scope.organization)
+        .bind(&scope.units)
+        .bind(scope.from)
+        .bind(scope.end)
+        .bind(scope.as_of)
+        .bind(i32::from(sla_hours))
+        .fetch_all(conn)
+        .await
+}
+
+pub(crate) async fn feedback_latency(
+    conn: &mut PgConnection,
+    scope: &FeedbackScope,
+) -> Result<FeedbackLatency, sqlx::Error> {
+    sqlx::query_as(&tenant_sql(FEEDBACK_LATENCY))
+        .bind(scope.organization)
+        .bind(&scope.units)
+        .bind(scope.from)
+        .bind(scope.end)
+        .bind(scope.as_of)
+        .fetch_one(conn)
+        .await
 }
 
 const PANEL: &str = "

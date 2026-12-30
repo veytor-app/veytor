@@ -71,8 +71,18 @@ fn disc_blocks_expose_only_opaque_ids_in_instrument_order() {
 }
 
 #[test]
-fn runner_items_have_no_scoring_fields() {
-    let source = include_str!("../src/assessments/runner_items.rs");
+fn runner_responses_have_no_scoring_fields() {
+    let core = include_str!("../src/assessments/runner.rs");
+    let mut source = include_str!("../src/assessments/runner_items.rs").to_owned();
+    for (file, name) in [
+        (core, "RunnerState"),
+        (core, "RunnerAssessment"),
+        (core, "RunnerNotice"),
+        (core, "SubmitStatus"),
+    ] {
+        let declaration = file.split_once(&format!("pub struct {name}")).unwrap().1;
+        source.push_str(declaration.split_once("\n}").unwrap().0);
+    }
     for name in [
         "correct",
         "points",
@@ -81,6 +91,16 @@ fn runner_items_have_no_scoring_fields() {
         "passing_score",
         "advance_to_stage_id",
         "dimension",
+        "earned_points",
+        "total_points",
+        "knockout_flagged",
+        "passed",
+        "score",
+        "progression",
+        "disc_d",
+        "disc_i",
+        "disc_s",
+        "disc_c",
     ] {
         assert!(
             !source.lines().any(|line| line
