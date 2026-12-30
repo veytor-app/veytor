@@ -455,7 +455,7 @@ pub async fn schedule(
     let live: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM underway.task WHERE task_queue_name=$1
          AND input->'step_input'->>'organization_id'=$2 AND input->'step_input'->>'candidate_id'=$3
-         AND state='pending' AND created_at+delay <= to_timestamp($4::float8/1000000))",
+         AND state='pending' AND created_at+delay <= greatest(clock_timestamp(),to_timestamp($4::float8/1000000)))",
     )
     .bind(QUEUE)
     .bind(input.organization_id.to_string())
@@ -738,9 +738,10 @@ impl Backstop {
 impl Backstop {
     pub async fn sweep(&self) -> Result<(), DbError> {
         let mut system = crate::tenancy::SystemTx::begin_read_committed(&self.pool).await?;
+        let now = self.clock.now();
         let orgs=sqlx::query_scalar::<_,Uuid>("SELECT DISTINCT organization_id FROM candidate_sourcing_profiles
-            WHERE privacy_notice_given_at IS NULL AND privacy_notice_due_at <= clock_timestamp()+interval '7 days'")
-            .fetch_all(system.conn()).await?;
+            WHERE privacy_notice_given_at IS NULL AND privacy_notice_due_at <= to_timestamp($1::float8/1000000)+interval '7 days'")
+            .bind(now.as_microsecond()).fetch_all(system.conn()).await?;
         system.commit().await?;
         for org in orgs {
             let scope =
@@ -752,11 +753,11 @@ impl Backstop {
                 "SELECT p.candidate_id FROM candidate_sourcing_profiles p
                  JOIN candidates c ON c.organization_id=p.organization_id AND c.id=p.candidate_id
                  WHERE /*tenant*/p.organization_id=$1 AND p.privacy_notice_given_at IS NULL
-                 AND p.privacy_notice_due_at <= clock_timestamp()+interval '7 days'
+                 AND p.privacy_notice_due_at <= to_timestamp($2::float8/1000000)+interval '7 days'
                  AND c.privacy_notice_status='pending' AND c.privacy_notice_outcome IS DISTINCT FROM 'phone'
                  AND (p.privacy_notice_backstop->>'send_id' IS NULL OR p.privacy_notice_backstop->>'undelivered_at' IS NOT NULL OR p.privacy_notice_claimed_at<clock_timestamp()-interval '1 hour')
                  ORDER BY p.candidate_id FOR UPDATE OF c SKIP LOCKED"))
-                .bind(org).fetch_all(tx.conn()).await?;
+                .bind(org).bind(now.as_microsecond()).fetch_all(tx.conn()).await?;
             for candidate in candidates {
                 let stale=sqlx::query_scalar::<_,Uuid>(&tenant_sql(
                     "UPDATE candidate_sourcing_profiles SET privacy_notice_claimed_at=NULL
