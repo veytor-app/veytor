@@ -142,6 +142,13 @@ impl Plan {
         }
     }
 
+    fn invalid_body(method: &'static str, uri: impl Into<String>, body: Value) -> Self {
+        Self {
+            invalid_body: true,
+            ..Self::own(method, uri, Some(body))
+        }
+    }
+
     fn foreign(method: &'static str, uri: impl Into<String>, body: Option<Value>) -> Self {
         Self {
             method,
@@ -1033,16 +1040,13 @@ fn rejected_template_bodies(method: &'static str, uri: &str, target: &Tenant) ->
         }]}),
     ];
     if method == "POST" {
-        for body in &mut bodies {
-            body["kind"] = json!("questionnaire");
-        }
+        bodies[0]["kind"] = json!("disc");
+        bodies[1]["kind"] = json!("disc");
+        bodies[2]["kind"] = json!("questionnaire");
     }
     bodies
         .into_iter()
-        .map(|body| Plan {
-            invalid_body: true,
-            ..Plan::own(method, uri, Some(body))
-        })
+        .map(|body| Plan::invalid_body(method, uri, body))
         .collect()
 }
 
@@ -1767,11 +1771,20 @@ fn plans(
             plans
         }
         ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile") => {
-            per_job(
-                "PUT",
-                "/ideal-disc-profile",
-                Some(json!({"d": 3, "i": 1, "s": 1, "c": 1})),
-            )
+            let mut weights = json!({"d": 3, "i": 1, "s": 1, "c": 1});
+            let mut plans = per_job("PUT", "/ideal-disc-profile", Some(weights.clone()));
+            if caller.role != ats_core::auth::OrgRole::Member {
+                weights["job_id"] = json!(target.open_job.id);
+                plans.push(Plan::invalid_body(
+                    "PUT",
+                    format!(
+                        "/v1/business-units/{}/jobs/{}/ideal-disc-profile",
+                        own.open_job.unit, own.open_job.id
+                    ),
+                    weights,
+                ));
+            }
+            plans
         }
         ("delete", "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile") => {
             per_job("DELETE", "/ideal-disc-profile", None)

@@ -610,6 +610,17 @@ async fn foreign_ownership_and_knockout_references_cannot_change_either_tenant()
     let option = other.json()["questions"][0]["options"][0]["id"].clone();
     let local = org.created(questionnaire("Local", "Why?")).await;
     let path = format!("/assessment-templates/{}", local["id"].as_str().unwrap());
+    let other_job = call(
+        &org.app.router,
+        "POST",
+        &format!("/v1/business-units/{unit}/jobs"),
+        &token,
+        Some(json!({"title": "Foreign job"})),
+    )
+    .await;
+    assert_eq!(other_job.status, 201, "{}", other_job.text);
+    let local_job = org.job().await;
+    let jobs = testing::snapshot(&org.app.pool, "jobs").await;
     let before = testing::snapshot(&org.app.pool, "assessment_templates").await;
     let audit = org.audit_rows().await;
     for (field, value) in [
@@ -647,6 +658,16 @@ async fn foreign_ownership_and_knockout_references_cannot_change_either_tenant()
             )]
         );
     }
+    let refused = org
+        .call(
+            &org.owner,
+            "PUT",
+            &format!("/jobs/{local_job}/ideal-disc-profile"),
+            Some(json!({"d": 3, "i": 1, "s": 1, "c": 1, "job_id": other_job.json()["id"]})),
+        )
+        .await;
+    assert_eq!(refused.status, 422, "{}", refused.text);
+    assert_eq!(testing::snapshot(&org.app.pool, "jobs").await, jobs);
     assert_eq!(
         testing::snapshot(&org.app.pool, "assessment_templates").await,
         before
