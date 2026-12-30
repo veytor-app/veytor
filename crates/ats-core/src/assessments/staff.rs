@@ -55,7 +55,7 @@ pub enum VoidReason {
 }
 
 impl VoidReason {
-    fn as_str(self) -> &'static str {
+    fn as_str(&self) -> &'static str {
         match self {
             Self::WrongRecipient => "wrong_recipient",
             Self::SentInError => "sent_in_error",
