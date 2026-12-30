@@ -1413,6 +1413,87 @@ async fn outreach_enrollment_projects_a_candidate_stop_before_dispatch() {
 }
 
 #[tokio::test]
+async fn outreach_enrollment_address_lock_timeout_rolls_back_correction_and_erasure() {
+    use ats_core::{messaging::ChannelKind, testing};
+    let mut app = AuthApp::new().await;
+    app.configure_scheduling(|mut state| {
+        state.screening_hash_key = Some(testing::screening_hash_key());
+        state.with_lock_timeout(std::time::Duration::from_millis(150))
+    });
+    let (opened, _, _, enrollment) = seed_enrollment(&app).await;
+    let root = format!("/v1/business-units/{}", opened.unit);
+    let path = format!("{root}/outreach-enrollments/{enrollment}");
+    let current = call(&app.router, "GET", &path, &opened.owner, None)
+        .await
+        .json();
+    let candidate = format!(
+        "{root}/candidates/{}",
+        current["candidate_id"].as_str().unwrap()
+    );
+    let phone = "+14155550123";
+    let added = call(
+        &app.router,
+        "PATCH",
+        &candidate,
+        &opened.owner,
+        Some(json!({"phone":phone})),
+    )
+    .await;
+    assert_eq!(added.status, 200, "{}", added.text);
+    let tables = [
+        "candidates",
+        "outreach_enrollments",
+        "outreach_messages",
+        "audit_logs",
+    ];
+    let mut before = Vec::new();
+    for table in tables {
+        before.push(testing::snapshot(&app.pool, table).await);
+    }
+    for (channel, address) in [
+        (ChannelKind::Email, "ada@example.com"),
+        (ChannelKind::Whatsapp, phone),
+        (ChannelKind::Sms, phone),
+    ] {
+        let digest =
+            testing::screening_hash_key().address_digest(opened.organization, channel, address);
+        let key = i64::from_be_bytes(digest[..8].try_into().unwrap());
+        let mut held = testing::tenant_tx(&app.pool, opened.organization).await;
+        testing::execute_plain(
+            &mut held,
+            &format!("SELECT pg_advisory_xact_lock({key}::bigint)"),
+        )
+        .await;
+        let corrected = call(
+            &app.router,
+            "PATCH",
+            &candidate,
+            &opened.owner,
+            Some(json!({"email":"new@example.com"})),
+        )
+        .await;
+        assert_eq!(corrected.status, 503, "{}", corrected.text);
+        let erased = call(
+            &app.router,
+            "POST",
+            &format!("{candidate}/erasure"),
+            &opened.owner,
+            Some(json!({"confirm":true})),
+        )
+        .await;
+        assert_eq!(erased.status, 503, "{}", erased.text);
+        held.rollback().await.unwrap();
+        for (table, expected) in tables.into_iter().zip(&before) {
+            assert_eq!(
+                &testing::snapshot(&app.pool, table).await,
+                expected,
+                "{table}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn outreach_enrollment_projects_a_stop_on_a_new_phone_without_claiming_a_step() {
     use ats_core::testing;
     let app = AuthApp::new().await;
@@ -1439,9 +1520,8 @@ async fn outreach_enrollment_projects_a_stop_on_a_new_phone_without_claiming_a_s
     let mut tx = testing::tenant_tx(&app.pool, opened.organization).await;
     testing::execute_plain(&mut tx, &format!(
         "INSERT INTO outreach_opt_outs (organization_id, business_unit_id, address_kind, address_hash, source, created_at)
-         VALUES ('{org}', '{unit}', 'phone', decode('{hash}', 'hex'), 'provider', '2026-12-01 00:00:00+00'),
-                ('{org}', NULL, 'phone', decode('{hash}', 'hex'), 'link', '2026-12-02 00:00:00+00')",
-        org = opened.organization, unit = opened.unit,
+         VALUES ('{org}', NULL, 'phone', decode('{hash}', 'hex'), 'link', '2026-12-02 00:00:00+00')",
+        org = opened.organization,
     )).await;
     tx.commit().await.unwrap();
     let read = call(&app.router, "GET", &path, &opened.owner, None).await;
@@ -1449,6 +1529,33 @@ async fn outreach_enrollment_projects_a_stop_on_a_new_phone_without_claiming_a_s
     assert_eq!(row["status"], "unsubscribed");
     assert_eq!(row["ended_at"], "2026-12-02T00:00:00+00:00");
     assert_eq!(row["timeline"][1]["outcome_code"], "unsubscribed");
+    let tables = ["outreach_enrollments", "outreach_messages", "audit_logs"];
+    let mut before = Vec::new();
+    for table in tables {
+        before.push(testing::snapshot(&app.pool, table).await);
+    }
+    let cancel = call(
+        &app.router,
+        "POST",
+        &format!("{path}/cancel"),
+        &opened.owner,
+        None,
+    )
+    .await;
+    assert_eq!(cancel.status, 409, "{}", cancel.text);
+    assert_eq!(
+        call(&app.router, "GET", &path, &opened.owner, None)
+            .await
+            .json(),
+        row
+    );
+    for (table, expected) in tables.into_iter().zip(before) {
+        assert_eq!(
+            testing::snapshot(&app.pool, table).await,
+            expected,
+            "{table}"
+        );
+    }
     let prospects = call(
         &app.router,
         "GET",
