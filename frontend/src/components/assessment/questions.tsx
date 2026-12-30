@@ -193,7 +193,7 @@ function DiscFields({ item, answer, edit }: FieldProps & { item: Extract<Item, {
   const [first, setFirst] = useState<Partial<Record<"most" | "least", string>>>({});
   const pair = answer && "most" in answer ? answer : first;
   return (
-    <div className="grid grid-cols-[1fr_auto_auto] items-center gap-3">
+    <div className="grid grid-cols-[2fr_1fr_1fr] items-center gap-3 sm:grid-cols-[1fr_auto_auto]">
       <span />
       <span className="text-center">{t("assessments.runner.most")}</span>
       <span className="text-center">{t("assessments.runner.least")}</span>
@@ -206,7 +206,10 @@ function DiscFields({ item, answer, edit }: FieldProps & { item: Extract<Item, {
             {(["most", "least"] as const).map((side) => {
               const other = side === "most" ? "least" : "most";
               return (
-                <Label key={side} className="has-checked:border-primary justify-center rounded-md border p-4">
+                <Label
+                  key={side}
+                  className="has-checked:border-primary cursor-pointer justify-center rounded-md border p-4"
+                >
                   <input
                     className="accent-primary"
                     type="radio"

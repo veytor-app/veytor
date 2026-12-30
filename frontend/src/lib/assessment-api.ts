@@ -6,8 +6,8 @@ type Schema = components["schemas"];
 export type RunnerState = Schema["RunnerState"];
 export type Item = Schema["RunnerItem"];
 export type Answer = Schema["Answer"];
-export type AnswerValue = Omit<Answer, "revision"> &
-  ({ text: string } | { option_id: string } | { option_ids: string[] } | { most: string; least: string });
+type WithoutRevision<T> = T extends Answer ? Omit<T, "revision"> : never;
+export type AnswerValue = WithoutRevision<Answer>;
 export type Status = Schema["SubmitStatus"];
 
 const id = z.string().min(1);
@@ -106,11 +106,12 @@ export function assessmentApi(token: string) {
       headers: { Authorization: `Assessment ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
     });
     if (response.status === 401) throw new Refusal(401, 0);
+    const retry = response.headers.get("Retry-After");
+    const delay = retry && /^\d+$/.test(retry) ? Number(retry) * 1000 : 0;
+    if (response.status === 429 || response.status === 503) throw new Refusal(response.status, delay);
     const data: unknown = await response.json();
     if (response.status === 200) return schema.parse(data);
     const error = problem.parse(data);
-    const retry = response.headers.get("Retry-After");
-    const delay = retry && /^\d+$/.test(retry) ? Number(retry) * 1000 : 0;
     throw new Refusal(response.status, delay, error.type.endsWith(":notice-changed") ? error.notice : undefined);
   }
   return {
