@@ -179,6 +179,11 @@ async fn outreach_sms_limit_and_missing_fields_in_preview() {
     let step = &preview["steps"][0];
     assert_eq!(step["subject"], "Hello Ada");
     assert!(step["body"].is_null());
+    assert_eq!(
+        step["subject_spans"],
+        json!([{"start":6,"end":9,"fact":"full_name"}])
+    );
+    assert_eq!(step["body_spans"], json!([]));
     assert_eq!(step["missing_facts"], json!(["skill"]));
     assert_eq!(step["footer_included"], false);
     let sms = preview["steps"][1]["body"].as_str().unwrap();
@@ -842,5 +847,291 @@ async fn outreach_sequences_reject_unknown_placeholders_and_preview_without_deli
             audit.iter().all(|row| !row.contains(text)),
             "audit exposed template text"
         );
+    }
+}
+
+#[tokio::test]
+async fn outreach_inbound_requires_a_signature_without_an_origin() {
+    use ats_api::app::{AppState, LayerConfig, router};
+    use ats_core::outreach::inbound_email::GenericJson;
+    use axum::{
+        body::Body,
+        http::{Request, StatusCode},
+    };
+    let app = AuthApp::new().await;
+    let body = r#"{"type":"bounce","original_message_id":"unknown","recipient":"ada@example.org","permanent":true}"#;
+    let valid = "sha256=4ef328e4ae442a46213831fbe8a4cec6828039d545904a9d21462a03f9e5583d";
+    let empty = "sha256=554c35d87f4de2fad890043dc755b2361dee818b22241d7198074737ae5dbbbf";
+    for secret in [None, Some(""), Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")] {
+        let mut state = AppState::new(app.pool.clone(), ats_core::testing::digest_keys());
+        state.outreach_inbound = GenericJson::from_lookup(&|_| secret.map(str::to_owned)).unwrap();
+        let router = router(state, LayerConfig::default());
+        let mut error = None;
+        let changed = format!("{}0", &valid[..valid.len() - 1]);
+        for (signature, payload) in [
+            (None, body),
+            (Some(empty), body),
+            (Some("sha256=bad"), "{"),
+            (Some(&changed), body),
+            (Some(&valid[..valid.len() - 1]), body),
+            (Some(&valid[7..]), body),
+            (Some(valid), "{}"),
+            (Some(valid), body),
+        ] {
+            let mut request = Request::post("/v1/webhooks/email/inbound/generic_json");
+            if let Some(signature) = signature {
+                request = request.header("X-Veytor-Signature", signature)
+            }
+            let result = common::send(&router, request.body(Body::from(payload)).unwrap()).await;
+            if secret.is_some_and(|s| !s.is_empty()) && signature == Some(valid) && payload == body
+            {
+                assert_eq!(result.status, StatusCode::OK);
+                assert!(result.text.is_empty());
+            } else {
+                assert_eq!(result.status, StatusCode::UNAUTHORIZED);
+                if let Some(prior) = &error {
+                    assert_eq!(prior, &result.text)
+                }
+                error = Some(result.text);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn outreach_contact_changes_preserve_the_first_schedule_and_reopen_only_the_covered_address()
+{
+    use ats_core::{
+        email::RecordingEmailSender,
+        outreach::keys::LinkKeys,
+        privacy::notice::Dispatcher,
+        repo::outreach::notice::{Backstop, Input, QUEUE},
+        testing,
+    };
+    use std::sync::Arc;
+    let app = AuthApp::new().await;
+    let opened = open_job(&app, "notice-edits").await;
+    let root = format!("/v1/business-units/{}", opened.unit);
+    let uri = format!("{root}/crm/import-profile");
+    let mut import = json!({"job_id":opened.job,"full_name":"Ada","phone":"+14155550123"});
+    let first = call(
+        &app.router,
+        "POST",
+        &uri,
+        &opened.owner,
+        Some(import.clone()),
+    )
+    .await;
+    assert_eq!(first.status, 201, "{}", first.text);
+    let first = first.json();
+    let candidate = first["candidate_id"].as_str().unwrap();
+    let path = format!("{root}/candidates/{candidate}");
+    let input = Input {
+        organization_id: opened.organization.as_uuid(),
+        candidate_id: candidate.parse().unwrap(),
+    };
+    let tasks = || async {
+        sqlx::query_scalar::<_,i64>("SELECT (extract(epoch FROM created_at+delay)*1000000)::bigint
+            FROM underway.task WHERE task_queue_name=$1 AND input->'step_input'=$2 ORDER BY created_at")
+            .bind(QUEUE).bind(serde_json::to_value(input).unwrap()).fetch_all(&app.pool).await.unwrap()
+    };
+    let original = tasks().await;
+    assert_eq!(original.len(), 1);
+    import["email"] = json!("ada@example.org");
+    let repeat = call(&app.router, "POST", &uri, &opened.owner, Some(import)).await;
+    assert_eq!(repeat.status, 200, "{}", repeat.text);
+    assert_eq!(repeat.json()["candidate_id"], candidate);
+    assert_eq!(
+        repeat.json()["prospect"]["candidate"]["privacy_notice"]["due_at"],
+        first["prospect"]["candidate"]["privacy_notice"]["due_at"]
+    );
+    assert_eq!(tasks().await, original);
+    let sender = Arc::new(RecordingEmailSender::new());
+    let worker = Backstop {
+        pool: app.pool.clone(),
+        clock: app.clock.clone(),
+        email: Some(Dispatcher {
+            pool: app.pool.clone(),
+            clock: app.clock.clone(),
+            sender: sender.clone(),
+            keys: testing::digest_keys(),
+            public_origin: common::ORIGIN.into(),
+            trusted_origins: vec![],
+            recovery_origin: None,
+        }),
+        links: LinkKeys::from_lookup(&|name| match name {
+            "OUTREACH_LINK_KEY_ID" => Some("k1".into()),
+            "OUTREACH_LINK_KEY" => Some("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=".into()),
+            _ => None,
+        })
+        .unwrap(),
+        hash: Some(testing::screening_hash_key()),
+        domain: Some("example.org".into()),
+        phone: None,
+    };
+    worker.deliver(input).await.unwrap();
+    let profile = format!("{path}/sourcing-profile");
+    let read = || async {
+        call(&app.router, "GET", &profile, &opened.owner, None)
+            .await
+            .json()
+    };
+    let given = read().await;
+    assert_eq!(given["privacy_notice_via"], "notice_email");
+    assert_eq!(given["privacy_notice_address_kind"], "email");
+    for patch in [
+        json!({"phone":"+14155550199"}),
+        json!({"email":" ADA@EXAMPLE.ORG "}),
+    ] {
+        let edited = call(&app.router, "PATCH", &path, &opened.owner, Some(patch)).await;
+        assert_eq!(edited.status, 200, "{}", edited.text);
+        assert_eq!(
+            read().await["privacy_notice_address_hash"],
+            given["privacy_notice_address_hash"]
+        );
+    }
+    let edited = call(
+        &app.router,
+        "PATCH",
+        &path,
+        &opened.owner,
+        Some(json!({"email":"new@example.org"})),
+    )
+    .await;
+    assert_eq!(edited.status, 200, "{}", edited.text);
+    assert!(read().await["privacy_notice_given_at"].is_null());
+    worker.deliver(input).await.unwrap();
+    assert_ne!(
+        read().await["privacy_notice_address_hash"],
+        given["privacy_notice_address_hash"]
+    );
+    let sent = sender.sent();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].email.to()[0].address(), "ada@example.org");
+    assert_eq!(sent[1].email.to()[0].address(), "new@example.org");
+}
+
+#[tokio::test]
+async fn outreach_preview_tracks_the_saved_revision_and_utf16_substitutions() {
+    let app = AuthApp::new().await;
+    let opened = open_job(&app, "preview-revisions").await;
+    let root = format!("/v1/business-units/{}", opened.unit);
+    let request = json!({
+        "name":"Preview","locale":"en-US","steps":[
+            {"channel":"email","wait_days":0,"subject":"Hi {first_name}","body":"Hello"},
+            {"channel":"whatsapp","wait_days":1,"whatsapp_template":{
+                "name":"welcome","language":"en","parameters":["{first_name}","{skill}","{current_company|Us}","{first_name}"]
+            }}
+        ]
+    });
+    let created = call(
+        &app.router,
+        "POST",
+        &format!("{root}/jobs/{}/outreach-sequences", opened.job),
+        &opened.owner,
+        Some(request.clone()),
+    )
+    .await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    let created = created.json();
+    let path = format!(
+        "{root}/outreach-sequences/{}",
+        created["id"].as_str().unwrap()
+    );
+    let prospect = call(
+        &app.router,
+        "POST",
+        &format!("{root}/crm/import-profile"),
+        &opened.owner,
+        Some(json!({"job_id":opened.job,"full_name":"Ada","email":"ada@example.org"})),
+    )
+    .await;
+    assert_eq!(prospect.status, 201, "{}", prospect.text);
+    let preview = || async {
+        let result = call(
+            &app.router,
+            "POST",
+            &format!("{path}/preview"),
+            &opened.owner,
+            Some(json!({"prospect_id":prospect.json()["prospect"]["id"]})),
+        )
+        .await;
+        assert_eq!(result.status, 200, "{}", result.text);
+        result.json()
+    };
+    let initial = preview().await;
+    assert_eq!(initial["sequence_updated_at"], created["updated_at"]);
+    let mut steps = request["steps"].clone();
+    steps[0]["subject"] = json!("🚀{first_name}{first_name}--{first_name}");
+    steps[0]["body"] = json!("--{current_title|🚀}--{first_name}--");
+    let edited = call(
+        &app.router,
+        "PATCH",
+        &path,
+        &opened.owner,
+        Some(json!({"steps":steps})),
+    )
+    .await;
+    assert_eq!(edited.status, 200, "{}", edited.text);
+    let edited = edited.json();
+    let current = preview().await;
+    assert_eq!(current["sequence_updated_at"], edited["updated_at"]);
+    let time = |row: &Value| {
+        row["updated_at"]
+            .as_str()
+            .unwrap()
+            .parse::<jiff::Timestamp>()
+            .unwrap()
+    };
+    assert_eq!(
+        time(&edited).as_microsecond(),
+        time(&created).as_microsecond() + 1
+    );
+    let email = &current["steps"][0];
+    assert_eq!(email["subject"], "🚀AdaAda--Ada");
+    assert_eq!(
+        email["subject_spans"],
+        json!([
+            {"start":2,"end":5,"fact":"full_name"},{"start":5,"end":8,"fact":"full_name"},
+            {"start":10,"end":13,"fact":"full_name"}
+        ])
+    );
+    assert_eq!(
+        email["body_spans"],
+        json!([
+            {"start":2,"end":4,"fact":"fallback"},{"start":6,"end":9,"fact":"full_name"}
+        ])
+    );
+    let whatsapp = &current["steps"][1];
+    assert_eq!(
+        whatsapp["whatsapp_placeholders"],
+        json!(["first_name", "skill", "current_company", "first_name"])
+    );
+    assert_eq!(
+        whatsapp["whatsapp_parameters"],
+        json!(["Ada", null, "Us", "Ada"])
+    );
+    assert_eq!(whatsapp["subject_spans"], json!([]));
+    assert_eq!(whatsapp["body_spans"], json!([]));
+    let mut previous = edited;
+    app.clock.set("2026-11-29T10:00:00Z".parse().unwrap());
+    for action in ["activate", "archive"] {
+        let changed = call(
+            &app.router,
+            "POST",
+            &format!("{path}/{action}"),
+            &opened.owner,
+            None,
+        )
+        .await;
+        assert_eq!(changed.status, 200, "{}", changed.text);
+        let changed = changed.json();
+        assert_eq!(
+            time(&changed).as_microsecond(),
+            time(&previous).as_microsecond() + 1
+        );
+        let read = call(&app.router, "GET", &path, &opened.owner, None).await;
+        assert_eq!(read.json()["updated_at"], changed["updated_at"]);
+        previous = changed;
     }
 }

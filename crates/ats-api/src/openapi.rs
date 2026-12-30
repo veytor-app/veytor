@@ -423,6 +423,11 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(messaging_accounts::update_messaging_account))
         .routes(routes!(messaging_accounts::disable_messaging_account))
+        .routes(
+            routes!(crate::routes::outreach_inbound::receive).layer(DefaultBodyLimit::max(
+                ats_core::outreach::inbound_email::MAX_BYTES,
+            )),
+        )
         .routes(routes!(screening_webhooks::verify_whatsapp_webhook))
         .routes(
             routes!(screening_webhooks::receive_whatsapp_webhook).layer(DefaultBodyLimit::max(

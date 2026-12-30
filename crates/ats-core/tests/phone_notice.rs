@@ -75,6 +75,7 @@ impl World {
 
     fn lane_with(&self, channel: Arc<dyn CodeChannel>) -> NoticeLane {
         NoticeLane {
+            outreach_hash: None,
             channel,
             clock: self.clock.clone(),
             origin: ORIGIN.to_owned(),
@@ -639,4 +640,70 @@ async fn an_erasure_deletes_the_rows_and_a_notice_for_an_erased_candidate_is_nev
     let report = sweep_organization(&w.pool, &w.lane(), w.org).await.unwrap();
     assert_eq!(report.sent, 0);
     assert!(w.channel.sent().is_empty());
+}
+
+#[tokio::test]
+async fn imported_notice_uses_the_phone_lane_when_email_cannot_be_routed() {
+    use ats_core::repo::outreach::{self, Facts, ProfileWrite, notice as backstop};
+    let w = world().await;
+    let id = w.create(Some("ana@example.com"), Some(PHONE)).await;
+    let due = ats_core::outreach::notice_deadline(w.now());
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    repo::privacy_notice::put(
+        &mut tx,
+        w.unit,
+        id,
+        &notice::NoticeState {
+            status: Some(NoticeStatus::Pending),
+            due_at: Some(due),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    outreach::save_profile(
+        &mut tx,
+        w.unit,
+        id,
+        ProfileWrite {
+            facts: &Facts::default(),
+            basis: None,
+            due_at: Some(due),
+            by: CreatedBy::User(w.user),
+            at: w.now(),
+        },
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let mut lane = w.lane();
+    lane.outreach_hash = Some(testing::screening_hash_key());
+    let worker = backstop::Backstop {
+        pool: w.pool.clone(),
+        clock: w.clock.clone(),
+        email: None,
+        links: None,
+        hash: lane.outreach_hash.clone(),
+        domain: None,
+        phone: Some(lane),
+    };
+    let input = backstop::Input {
+        organization_id: w.org.as_uuid(),
+        candidate_id: id.as_uuid(),
+    };
+    worker.deliver(input).await.unwrap();
+    worker.deliver(input).await.unwrap();
+    assert_eq!(w.channel.sent().len(), 1);
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    let marker = outreach::profile(&mut tx, w.unit, id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(marker.via.as_deref(), Some("notice_phone"));
+    assert_eq!(marker.address_kind.as_deref(), Some("phone"));
+    assert_eq!(
+        backstop::gate(&mut tx, id, &w.keys).await.unwrap(),
+        backstop::Gate::Given
+    );
+    tx.commit().await.unwrap();
 }

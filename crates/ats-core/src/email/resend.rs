@@ -108,12 +108,30 @@ impl ResendSender {
                     // An unusable base URL: a configuration problem, not an outage.
                     EmailError::NotConfigured
                 } else if err.is_connect() {
-                    EmailError::Rejected { permanent: false }
+                    EmailError::Rejected {
+                        permanent: false,
+                        cause: crate::email::RejectionCause::Other,
+                    }
                 } else {
                     EmailError::Unavailable
                 }
             })?;
-        map_status(response.status().as_u16())
+        let status = response.status().as_u16();
+        if matches!(status, 400 | 422)
+            && response.content_length().is_some_and(|len| len <= 8192)
+            && response
+                .bytes()
+                .await
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                .is_some_and(|body| body["name"] == "invalid_recipient")
+        {
+            return Err(EmailError::Rejected {
+                permanent: true,
+                cause: crate::email::RejectionCause::Recipient,
+            });
+        }
+        map_status(status)
     }
 }
 
@@ -139,8 +157,14 @@ fn map_status(status: u16) -> Result<(), EmailError> {
         200..=299 => Ok(()),
         401 | 403 => Err(EmailError::NotConfigured),
         408 => Err(EmailError::Unavailable),
-        409 | 429 => Err(EmailError::Rejected { permanent: false }),
-        400..=499 => Err(EmailError::Rejected { permanent: true }),
+        409 | 429 => Err(EmailError::Rejected {
+            permanent: false,
+            cause: crate::email::RejectionCause::Other,
+        }),
+        400..=499 => Err(EmailError::Rejected {
+            permanent: true,
+            cause: crate::email::RejectionCause::Other,
+        }),
         _ => Err(EmailError::Unavailable),
     }
 }
@@ -209,16 +233,25 @@ mod tests {
         assert_eq!(map_status(408), Err(EmailError::Unavailable));
         assert_eq!(
             map_status(429),
-            Err(EmailError::Rejected { permanent: false })
+            Err(EmailError::Rejected {
+                permanent: false,
+                cause: crate::email::RejectionCause::Other
+            })
         );
         assert_eq!(
             map_status(409),
-            Err(EmailError::Rejected { permanent: false })
+            Err(EmailError::Rejected {
+                permanent: false,
+                cause: crate::email::RejectionCause::Other
+            })
         );
         for permanent in [400, 404, 405, 422, 451] {
             assert_eq!(
                 map_status(permanent),
-                Err(EmailError::Rejected { permanent: true }),
+                Err(EmailError::Rejected {
+                    permanent: true,
+                    cause: crate::email::RejectionCause::Other
+                }),
                 "{permanent}"
             );
         }

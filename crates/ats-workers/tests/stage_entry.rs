@@ -154,6 +154,7 @@ async fn deliver_transition(maximum: bool) {
         WorkerSettings {
             clock: clock.clone(),
             stage_entry: Some(StageEntrySettings {
+                keys: ats_core::testing::digest_keys(),
                 sender: Some(sender.clone()),
                 clock: clock.clone(),
                 public_origin: Some("https://ats.example.test".into()),
@@ -290,6 +291,7 @@ async fn a_batch_enqueue_creates_one_job_per_transition_with_the_execution_budge
     let job = StageEntryJob::build(
         pool.clone(),
         StageEntrySettings {
+            keys: ats_core::testing::digest_keys(),
             sender: None,
             clock: Arc::new(ManualClock::new("2026-01-01T00:00:00Z".parse().unwrap())),
             public_origin: None,

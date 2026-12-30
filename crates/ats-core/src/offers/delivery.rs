@@ -174,9 +174,12 @@ pub async fn deliver(
         .unwrap_or(Err(EmailError::Unavailable));
     let (status, outcome) = match &sent {
         Ok(_) => ("sent", Outcome::Sent),
-        Err(EmailError::Rejected { permanent: true } | EmailError::InvalidAddress) => {
-            ("failed", Outcome::Failed)
-        }
+        Err(
+            EmailError::Rejected {
+                permanent: true, ..
+            }
+            | EmailError::InvalidAddress,
+        ) => ("failed", Outcome::Failed),
         Err(_) if claimed.attempts >= MAX_ATTEMPTS => ("failed", Outcome::Failed),
         Err(_) => ("pending", Outcome::Retry),
     };

@@ -14,6 +14,7 @@ mod import_commit_job;
 pub mod import_jobs;
 pub mod jobs;
 pub mod offers;
+pub mod outreach;
 pub mod queue_upkeep;
 pub mod resume_jobs;
 pub mod scheduling;
@@ -397,6 +398,9 @@ pub struct WorkerSettings {
     pub notice_dispatcher: Option<Dispatcher>,
     /// The code channel and public origin for the phone privacy notice (ADR 0010 section 7).
     pub phone_notices: Option<ats_core::identity::notice::NoticeLane>,
+    pub outreach_keys: Option<ats_core::outreach::keys::LinkKeys>,
+    pub outreach_hash: Option<ats_core::messaging::hash_key::HashKey>,
+    pub outreach_domain: Option<String>,
     pub stage_entry: Option<stage_entry::StageEntrySettings>,
     /// `None` while screening messaging is not configured.
     pub screening: Option<screening::ScreeningSettings>,
@@ -448,6 +452,9 @@ impl WorkerSettings {
             deletions_due: DueClock::Database,
             notice_dispatcher: None,
             phone_notices: None,
+            outreach_keys: None,
+            outreach_hash: None,
+            outreach_domain: None,
             stage_entry: None,
             screening: None,
             confirmation_mail: None,
@@ -471,10 +478,10 @@ impl WorkerSettings {
 const IMPORT_LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
-pub const JOB_WORKERS: u32 = 54;
+pub const JOB_WORKERS: u32 = 56;
 
 /// The jobs that also have a schedule, and so a running scheduler.
-pub const SCHEDULERS: u32 = 21;
+pub const SCHEDULERS: u32 = 22;
 
 /// The connections the started jobs hold while idle: one notification listener per job's
 /// worker, and an advisory lock and a listener per scheduler.
@@ -511,7 +518,8 @@ pub const POOL_CONNECTIONS: u32 = IDLE_CONNECTIONS
     + FIT_CONNECTIONS
     + TALENT_CONNECTIONS
     + webhooks::CONNECTIONS
-    + INDEXING_CONNECTIONS;
+    + INDEXING_CONNECTIONS
+    + 2;
 
 // A running resume task holds two connections of the workers' pool. Some of the spare ones stay
 // for the other jobs. The fit jobs, the talent refreshes, the webhook
@@ -700,6 +708,19 @@ impl Workers {
             Some(dispatcher) => Some(privacy_jobs::deliver_notice_job(dispatcher).await?),
             None => None,
         };
+        outreach::start(
+            &mut supervisor,
+            ats_core::repo::outreach::notice::Backstop {
+                pool: pool.clone(),
+                clock: settings.clock.clone(),
+                email: dispatcher.clone(),
+                links: settings.outreach_keys,
+                hash: settings.outreach_hash,
+                domain: settings.outreach_domain,
+                phone: settings.phone_notices.clone(),
+            },
+        )
+        .await?;
         let commit_settings = CommitSettings {
             keys: settings.digest_keys.clone(),
             clock: settings.clock.clone(),

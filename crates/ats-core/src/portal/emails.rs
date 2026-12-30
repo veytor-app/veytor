@@ -114,7 +114,13 @@ pub(crate) fn build_for_attempt(
         vec![Mailbox::new(email.to)?],
         subject,
         fill(template.body, email),
-        IdempotencyKey::new(&format!("{}.{}", email.kind.tag(), attempt_id))?,
+        IdempotencyKey::new(&if email.kind == PortalEmailKind::PrivacyNotice
+            && email.message_id.starts_with("n.")
+        {
+            attempt_id.to_string()
+        } else {
+            format!("{}.{}", email.kind.tag(), attempt_id)
+        })?,
     )?
     .with_message_id(email.message_id)
     .map(|built| {

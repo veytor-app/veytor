@@ -509,7 +509,12 @@ pub async fn deliver_after_claim(
         .unwrap_or(Err(EmailError::Unavailable));
     let (status, failure, outcome) = match &sent {
         Ok(_) => (ReminderStatus::Sent, None, Outcome::Done),
-        Err(EmailError::Rejected { permanent: true } | EmailError::InvalidAddress) => (
+        Err(
+            EmailError::Rejected {
+                permanent: true, ..
+            }
+            | EmailError::InvalidAddress,
+        ) => (
             ReminderStatus::Failed,
             Some(ReminderOutcome::SendFailed),
             Outcome::Done,

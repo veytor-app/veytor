@@ -1293,7 +1293,16 @@ pub async fn problem_details(request: Request, next: Next) -> Response {
         );
     }
     let headers = std::mem::take(response.headers_mut());
-    render(&error, Some(&instance), trace_id.as_deref(), headers)
+    // The signed email relay requires a byte-identical refusal. The request ID
+    // remains available in the response header and in the request log.
+    let trace = if matches!(&*error, ApiError::WebhookSignatureInvalid)
+        && instance.starts_with("/v1/webhooks/email/inbound/")
+    {
+        None
+    } else {
+        trace_id.as_deref()
+    };
+    render(&error, Some(&instance), trace, headers)
 }
 
 /// Maps an error status produced outside our handlers (routing, extractors, layers).

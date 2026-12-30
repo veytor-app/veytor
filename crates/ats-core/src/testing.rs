@@ -387,6 +387,26 @@ pub async fn explain_candidate_read(
         .to_string()
 }
 
+/// A deterministic relay for tests that need to deliver a specific event without an HTTP adapter.
+pub struct FakeInboundEmail {
+    pub events: Vec<crate::outreach::inbound_email::InboundEmailEvent>,
+}
+
+impl crate::outreach::inbound_email::InboundEmailSource for FakeInboundEmail {
+    fn verify(&self, signature: Option<&[u8]>, body: &[u8]) -> bool {
+        use subtle::ConstantTimeEq;
+        signature.is_some_and(|value| bool::from(value.ct_eq(b"fixture")))
+            && body.len() <= crate::outreach::inbound_email::MAX_BYTES
+    }
+
+    fn parse(
+        &self,
+        _: &[u8],
+    ) -> Result<Vec<crate::outreach::inbound_email::InboundEmailEvent>, serde_json::Error> {
+        Ok(self.events.clone())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use sqlx::postgres::PgConnectOptions;
