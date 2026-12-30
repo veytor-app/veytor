@@ -567,7 +567,8 @@ impl Erasure {
             reference.business_unit_id,
             reference.candidate_id,
             self.screening_hash_key.as_ref(),
-            [(candidate.email.as_deref(), candidate.phone.as_deref())],
+            &[(candidate.email.as_deref(), candidate.phone.as_deref())],
+            repo::outreach::LifecycleRows::History,
         )
         .await?;
         let current = CurrentKeys::of(

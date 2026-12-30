@@ -230,7 +230,7 @@ pub async fn update(
         Activity::At(at) => Some(dates(change.controller, fields, at)?),
         Activity::Keep => None,
     };
-    // The candidate is locked; the number locks of the old and the new phone come last, in
+    // The candidate is locked; the number locks of the old and the new phone come first, in
     // ascending key order (ADR 0010 section 5).
     repo::number_locks::lock(
         tx,
@@ -249,10 +249,11 @@ pub async fn update(
             unit,
             id,
             writer.screening_hash_key,
-            [
+            &[
                 (stored.email.as_deref(), stored.phone.as_deref()),
                 (fields.email.as_deref(), fields.phone.as_deref()),
             ],
+            repo::outreach::LifecycleRows::Active,
         )
         .await?;
     }

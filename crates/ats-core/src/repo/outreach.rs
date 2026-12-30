@@ -822,41 +822,56 @@ pub async fn lock_addresses(
     lock_address_set(tx, key, [(email, phone)]).await
 }
 
-/// The caller holds the candidate and any proof-number locks. Include historical
-/// destinations because erasure also scrubs the snapshots of ended enrollments.
-pub async fn lock_lifecycle<'a>(
+pub enum LifecycleRows {
+    Active,
+    History,
+}
+
+/// The caller holds the candidate and any proof-number locks. Erasure includes
+/// historical destinations because it also scrubs the snapshots of ended enrollments.
+pub async fn lock_lifecycle(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     candidate: CandidateId,
     key: Option<&crate::messaging::hash_key::HashKey>,
-    current: impl IntoIterator<Item = (Option<&'a str>, Option<&'a str>)>,
+    current: &[(Option<&str>, Option<&str>)],
+    rows: LifecycleRows,
 ) -> Result<(), DbError> {
     let org = tx.organization_id().as_uuid();
-    if let Some(key) = key {
-        let snapshots = sqlx::query_as::<_, (Option<String>, Option<String>)>(&tenant_sql(
-            "SELECT DISTINCT email_address, phone_address FROM outreach_enrollments
-             WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
-        ))
-        .bind(org)
-        .bind(unit.as_uuid())
-        .bind(candidate.as_uuid())
-        .fetch_all(tx.conn())
-        .await?;
-        let addresses = snapshots
-            .iter()
-            .map(|(email, phone)| (email.as_deref(), phone.as_deref()));
-        lock_address_set(tx, key, current.into_iter().chain(addresses)).await?;
+    let history = matches!(rows, LifecycleRows::History);
+    let snapshots = sqlx::query_as::<_, (Option<String>, Option<String>)>(&tenant_sql(
+        "SELECT DISTINCT email_address, phone_address FROM outreach_enrollments
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+         AND ($4 OR status = 'active')",
+    ))
+    .bind(org)
+    .bind(unit.as_uuid())
+    .bind(candidate.as_uuid())
+    .bind(history)
+    .fetch_all(tx.conn())
+    .await?;
+    if snapshots.is_empty() {
+        return Ok(());
     }
+    let key =
+        key.ok_or_else(|| DbError::Query("outreach requires the screening hash key".into()))?;
+    let addresses = snapshots
+        .iter()
+        .map(|(email, phone)| (email.as_deref(), phone.as_deref()));
+    lock_address_set(tx, key, current.iter().copied().chain(addresses)).await?;
     for query in [
         "SELECT id FROM outreach_enrollments WHERE /*tenant*/organization_id = $1
-         AND business_unit_id = $2 AND candidate_id = $3 ORDER BY id FOR UPDATE",
+         AND business_unit_id = $2 AND candidate_id = $3 AND ($4 OR status = 'active')
+         ORDER BY id FOR UPDATE",
         "SELECT id FROM outreach_messages WHERE /*tenant*/organization_id = $1
-         AND business_unit_id = $2 AND candidate_id = $3 ORDER BY id FOR UPDATE",
+         AND business_unit_id = $2 AND candidate_id = $3 AND ($4 OR status = 'scheduled')
+         ORDER BY id FOR UPDATE",
     ] {
         sqlx::query(&tenant_sql(query))
             .bind(org)
             .bind(unit.as_uuid())
             .bind(candidate.as_uuid())
+            .bind(history)
             .execute(tx.conn())
             .await?;
     }

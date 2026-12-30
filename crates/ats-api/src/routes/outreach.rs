@@ -1758,12 +1758,16 @@ pub async fn cancel_enrollment(
         .await?
         .ok_or(ApiError::NotFound)?;
     let locked = lock_candidate(&mut tx, unit, candidate).await?;
+    let key = state.screening_hash_key.as_ref().ok_or_else(|| {
+        ApiError::service_unavailable("Outreach address checks require a screening hash key")
+    })?;
     outreach::lock_lifecycle(
         &mut tx,
         unit,
         candidate,
-        state.screening_hash_key.as_ref(),
-        [(locked.email.as_deref(), locked.phone.as_deref())],
+        Some(key),
+        &[(locked.email.as_deref(), locked.phone.as_deref())],
+        outreach::LifecycleRows::Active,
     )
     .await?;
     let current = outreach::enrollments(

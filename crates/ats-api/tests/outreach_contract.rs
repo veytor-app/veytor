@@ -1496,7 +1496,7 @@ async fn outreach_enrollment_address_lock_timeout_rolls_back_correction_and_eras
 #[tokio::test]
 async fn outreach_enrollment_projects_a_stop_on_a_new_phone_without_claiming_a_step() {
     use ats_core::testing;
-    let app = AuthApp::new().await;
+    let mut app = AuthApp::new().await;
     let (opened, _, _, enrollment) = seed_enrollment(&app).await;
     let root = format!("/v1/business-units/{}", opened.unit);
     let path = format!("{root}/outreach-enrollments/{enrollment}");
@@ -1556,6 +1556,23 @@ async fn outreach_enrollment_projects_a_stop_on_a_new_phone_without_claiming_a_s
             "{table}"
         );
     }
+    app.configure_scheduling(|state| state);
+    let unavailable = call(
+        &app.router,
+        "POST",
+        &format!("{path}/cancel"),
+        &opened.owner,
+        None,
+    )
+    .await;
+    assert_eq!(unavailable.status, 503, "{}", unavailable.text);
+    app.configure_screening();
+    assert_eq!(
+        call(&app.router, "GET", &path, &opened.owner, None)
+            .await
+            .json(),
+        row
+    );
     let prospects = call(
         &app.router,
         "GET",
