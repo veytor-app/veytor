@@ -487,7 +487,11 @@ test("dashboards show the exact numbers of a known history, list the application
         await expect(page.locator('[data-testid^="analytics-tab-"][aria-current="page"]')).toBeInViewport({ ratio: 1 });
         expect(await findContrastFailures(page), `${name} contrast at ${width} in ${appTheme}`).toEqual([]);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-        await page.screenshot({ path: info.outputPath(`analytics-${name}-${width}.png`), fullPage: true });
+        await page.screenshot({
+          path: info.outputPath(`analytics-${name}-${width}.png`),
+          fullPage: true,
+          animations: name === "offers" && width === 1280 ? "disabled" : "allow",
+        });
       }
       await page.setViewportSize({ width: 1280, height: 900 });
     };
