@@ -501,10 +501,17 @@ async fn recovery_requeues_the_original_issuance_only_after_its_job_is_lost() {
         delivery.recover(fixture.org, &fixture.queue).await.unwrap(),
         0
     );
-    let tasks = testing::snapshot(&fixture.pool, "underway.task").await;
-    assert_eq!(tasks.len(), 1);
-    assert!(tasks[0].contains(&id.to_string()));
-    assert!(tasks[0].contains("\"link_version\": 1"));
+    let task = testing::system_scalar(&fixture.pool, "SELECT input::text FROM underway.task")
+        .await
+        .unwrap();
+    let task: serde_json::Value = serde_json::from_str(&task).unwrap();
+    assert_eq!(task["step_input"]["submission_id"], id.to_string());
+    assert_eq!(task["step_input"]["link_version"], 1);
+    assert_eq!(task["step_input"]["signing_generation"], 1);
+    assert_eq!(
+        task["step_input"]["organization_id"],
+        fixture.org.to_string()
+    );
 }
 
 #[tokio::test]
@@ -612,8 +619,17 @@ async fn erasure_scrubs_a_claimed_attempt_and_leaves_another_candidates_delivery
     assert!(!row["results_erased_at"].is_null());
 }
 
-#[tokio::test]
-async fn foreign_staff_operations_cannot_reach_a_submission_even_without_rls() {
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(24))]
+    #[test]
+    fn foreign_staff_operations_cannot_reach_a_submission_even_without_rls(
+        identities in proptest::collection::vec((proptest::prelude::any::<u128>(), proptest::prelude::any::<u128>()), 1..=6)
+    ) {
+        tokio::runtime::Runtime::new().unwrap().block_on(check_foreign_staff(identities));
+    }
+}
+
+async fn check_foreign_staff(identities: Vec<(u128, u128)>) {
     use ats_core::assessments::staff;
     let fixture = Fixture::new().await;
     let mut tx = fixture.transaction().await;
@@ -621,7 +637,15 @@ async fn foreign_staff_operations_cannot_reach_a_submission_even_without_rls() {
     tx.commit().await.unwrap();
     let before = testing::snapshot(&fixture.pool, "assessment_submissions").await;
     let (org, unit) = testing::create_organization(&fixture.pool, "foreign-assessments").await;
-    for (org, unit) in [(org, fixture.unit), (fixture.org, unit)] {
+    let mut scopes = vec![(org, fixture.unit), (fixture.org, unit)];
+    for (org, unit) in identities {
+        let org = OrganizationId::from_uuid(Uuid::from_u128(org));
+        let unit = BusinessUnitId::from_uuid(Uuid::from_u128(unit));
+        if org != fixture.org && unit != fixture.unit {
+            scopes.extend([(org, fixture.unit), (fixture.org, unit)]);
+        }
+    }
+    for (org, unit) in scopes {
         let mut tx = testing::tenant_tx_without_row_level_security(&fixture.pool, org).await;
         let foreign = Staff {
             unit,
@@ -798,7 +822,9 @@ async fn invitation_delivers_a_localized_fragment_link_through_mailpit() {
     let message = mailpit
         .find_by_message_id(&message_id, Duration::from_secs(10))
         .await;
-    assert_eq!(message.subject, "Convite para avaliação");
+    let template = include_str!("../src/country_packs/generic/assessments/invitation.pt-BR.txt");
+    assert_eq!(message.subject, template.lines().next().unwrap());
+    assert_ne!(message.subject, "Assessment invitation");
     assert_eq!(message.to[0].address, "first@example.test");
     let token = key.issue(id.as_uuid(), 1);
     assert!(message.text.contains(&format!(
@@ -807,6 +833,27 @@ async fn invitation_delivers_a_localized_fragment_link_through_mailpit() {
     assert!(message.header("X-Veytor-Idempotency-Key").is_empty());
     assert!(message.header("X-Talvoro-Idempotency-Key").is_empty());
     assert!(message.header("Idempotency-Key").is_empty());
+    let queued = testing::system_scalar(&fixture.pool, "SELECT input::text FROM underway.task")
+        .await
+        .unwrap();
+    assert!(!queued.contains(&token) && !queued.contains("/assessments/open#token="));
+    for table in ["assessment_submissions", "audit_logs"] {
+        let entries = testing::snapshot(&fixture.pool, table).await;
+        assert!(entries.iter().all(|entry| !entry.contains(&token) && !entry.contains("/assessments/open#token=")));
+        if table == "audit_logs" {
+            assert!(
+                entries
+                    .iter()
+                    .any(|entry| entry.contains("assessment.invitation_email_sent"))
+            );
+            assert!(
+                entries
+                    .iter()
+                    .all(|entry| !entry.contains("first@example.test")
+                        && !entry.contains(&message_id))
+            );
+        }
+    }
     ats_core::assessments::runner::current(
         &fixture.pool,
         &key,
