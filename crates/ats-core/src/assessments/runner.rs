@@ -150,6 +150,26 @@ enum Access {
     Background,
 }
 
+// A scoped test clock lets concurrent requests sample different instants without
+// changing the database clock for other tests or exposing a runtime setting.
+#[cfg(feature = "test-support")]
+tokio::task_local! {
+    static TEST_TIME: Timestamp;
+}
+
+#[cfg(feature = "test-support")]
+pub async fn at_test_time<T>(at: Timestamp, operation: impl std::future::Future<Output = T>) -> T {
+    TEST_TIME.scope(at, operation).await
+}
+
+async fn database_now(tx: &mut TenantTx) -> Result<Timestamp, DbError> {
+    #[cfg(feature = "test-support")]
+    if let Ok(at) = TEST_TIME.try_with(|at| *at) {
+        return Ok(at);
+    }
+    repo::messaging_sessions::database_now(tx).await
+}
+
 async fn begin(
     pool: &PgPool,
     scope: &TenantScope,
@@ -190,7 +210,7 @@ async fn admit(
         sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended('assessments.order:' || $1::text, 0))")
             .bind(submission).execute(tx.conn()).await?;
     }
-    let received = repo::messaging_sessions::database_now(tx).await?;
+    let received = database_now(tx).await?;
     if access == Access::Submit {
         sqlx::query(
             "SELECT pg_advisory_xact_lock(hashtextextended('assessments.order:' || $1::text, 0))",
@@ -300,7 +320,7 @@ impl AssessmentContext {
             .fetch_optional(tx.conn())
             .await?
             .ok_or(RunnerError::Invalid)?;
-        let now = repo::messaging_sessions::database_now(&mut tx).await?;
+        let now = database_now(&mut tx).await?;
         let status = Status::from_db(&binding.status).ok_or(RunnerError::Invalid)?;
         if version.is_some_and(|version| {
             version != binding.link_version
@@ -899,7 +919,7 @@ pub async fn finalize_due(
         return Ok(Due::Done);
     };
     let cutoff = Deadline::stored(from_micros(deadline)).cutoff();
-    let now = repo::messaging_sessions::database_now(&mut tx).await?;
+    let now = database_now(&mut tx).await?;
     tx.commit().await?;
     if now <= cutoff {
         return Ok(defer(cutoff));
@@ -918,12 +938,7 @@ pub async fn finalize_due(
         Ok(context) => context,
         Err(RunnerError::Invalid) => return Ok(Due::Done),
         Err(RunnerError::Busy | RunnerError::Database(DbError::LockTimeout)) => {
-            let now = sqlx::query_scalar(
-                "SELECT (extract(epoch FROM clock_timestamp())*1000000)::bigint",
-            )
-            .fetch_one(pool)
-            .await?;
-            return Ok(defer(cutoff.max(from_micros(now))));
+            return retry_after(pool, job, lock_timeout, cutoff).await;
         }
         Err(error) => return Err(worker_error(error)),
     };
@@ -943,17 +958,25 @@ pub async fn finalize_due(
     if let Err(error) = context.finish(None).await {
         context.tx.rollback().await?;
         if matches!(error, RunnerError::Database(DbError::LockTimeout)) {
-            let now = sqlx::query_scalar(
-                "SELECT (extract(epoch FROM clock_timestamp())*1000000)::bigint",
-            )
-            .fetch_one(pool)
-            .await?;
-            return Ok(defer(cutoff.max(from_micros(now))));
+            return retry_after(pool, job, lock_timeout, cutoff).await;
         }
         return Err(worker_error(error));
     }
     context.tx.commit().await?;
     Ok(Due::Done)
+}
+
+async fn retry_after(
+    pool: &PgPool,
+    job: AssessmentFinalization,
+    timeout: Duration,
+    cutoff: Timestamp,
+) -> Result<Due, DbError> {
+    let scope = TenantScope::new(OrganizationId::from_uuid(job.organization_id));
+    let mut tx = begin(pool, &scope, timeout).await.map_err(worker_error)?;
+    let now = database_now(&mut tx).await?;
+    tx.commit().await?;
+    Ok(defer(cutoff.max(now)))
 }
 
 fn defer(at: Timestamp) -> Due {
