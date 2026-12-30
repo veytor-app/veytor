@@ -2828,6 +2828,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "offers_status": "complete",
 <   "omitted": [],
 <   "outreach": {
+<     "enrollments": [],
 <     "lawful_basis": null,
 <     "privacy_notice_due_at": null,
 <     "privacy_notice_given_at": null,
@@ -2911,6 +2912,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "offers_status": "complete",
 <   "omitted": [],
 <   "outreach": {
+<     "enrollments": [],
 <     "lawful_basis": null,
 <     "privacy_notice_due_at": null,
 <     "privacy_notice_given_at": null,
