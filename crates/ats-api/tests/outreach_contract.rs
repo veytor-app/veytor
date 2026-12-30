@@ -179,6 +179,11 @@ async fn outreach_sms_limit_and_missing_fields_in_preview() {
     let step = &preview["steps"][0];
     assert_eq!(step["subject"], "Hello Ada");
     assert!(step["body"].is_null());
+    assert_eq!(
+        step["subject_spans"],
+        json!([{"start":6,"end":9,"fact":"full_name"}])
+    );
+    assert_eq!(step["body_spans"], json!([]));
     assert_eq!(step["missing_facts"], json!(["skill"]));
     assert_eq!(step["footer_included"], false);
     let sms = preview["steps"][1]["body"].as_str().unwrap();
@@ -1004,4 +1009,129 @@ async fn outreach_contact_changes_preserve_the_first_schedule_and_reopen_only_th
     assert_eq!(sent.len(), 2);
     assert_eq!(sent[0].email.to()[0].address(), "ada@example.org");
     assert_eq!(sent[1].email.to()[0].address(), "new@example.org");
+}
+
+#[tokio::test]
+async fn outreach_preview_tracks_the_saved_revision_and_utf16_substitutions() {
+    let app = AuthApp::new().await;
+    let opened = open_job(&app, "preview-revisions").await;
+    let root = format!("/v1/business-units/{}", opened.unit);
+    let request = json!({
+        "name":"Preview","locale":"en-US","steps":[
+            {"channel":"email","wait_days":0,"subject":"Hi {first_name}","body":"Hello"},
+            {"channel":"whatsapp","wait_days":1,"whatsapp_template":{
+                "name":"welcome","language":"en","parameters":["{first_name}","{skill}","{current_company|Us}","{first_name}"]
+            }}
+        ]
+    });
+    let created = call(
+        &app.router,
+        "POST",
+        &format!("{root}/jobs/{}/outreach-sequences", opened.job),
+        &opened.owner,
+        Some(request.clone()),
+    )
+    .await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    let created = created.json();
+    let path = format!(
+        "{root}/outreach-sequences/{}",
+        created["id"].as_str().unwrap()
+    );
+    let prospect = call(
+        &app.router,
+        "POST",
+        &format!("{root}/crm/import-profile"),
+        &opened.owner,
+        Some(json!({"job_id":opened.job,"full_name":"Ada","email":"ada@example.org"})),
+    )
+    .await;
+    assert_eq!(prospect.status, 201, "{}", prospect.text);
+    let preview = || async {
+        let result = call(
+            &app.router,
+            "POST",
+            &format!("{path}/preview"),
+            &opened.owner,
+            Some(json!({"prospect_id":prospect.json()["prospect"]["id"]})),
+        )
+        .await;
+        assert_eq!(result.status, 200, "{}", result.text);
+        result.json()
+    };
+    let initial = preview().await;
+    assert_eq!(initial["sequence_updated_at"], created["updated_at"]);
+    let mut steps = request["steps"].clone();
+    steps[0]["subject"] = json!("🚀{first_name}{first_name}--{first_name}");
+    steps[0]["body"] = json!("--{current_title|🚀}--{first_name}--");
+    let edited = call(
+        &app.router,
+        "PATCH",
+        &path,
+        &opened.owner,
+        Some(json!({"steps":steps})),
+    )
+    .await;
+    assert_eq!(edited.status, 200, "{}", edited.text);
+    let edited = edited.json();
+    let current = preview().await;
+    assert_eq!(current["sequence_updated_at"], edited["updated_at"]);
+    let time = |row: &Value| {
+        row["updated_at"]
+            .as_str()
+            .unwrap()
+            .parse::<jiff::Timestamp>()
+            .unwrap()
+    };
+    assert_eq!(
+        time(&edited).as_microsecond(),
+        time(&created).as_microsecond() + 1
+    );
+    let email = &current["steps"][0];
+    assert_eq!(email["subject"], "🚀AdaAda--Ada");
+    assert_eq!(
+        email["subject_spans"],
+        json!([
+            {"start":2,"end":5,"fact":"full_name"},{"start":5,"end":8,"fact":"full_name"},
+            {"start":10,"end":13,"fact":"full_name"}
+        ])
+    );
+    assert_eq!(
+        email["body_spans"],
+        json!([
+            {"start":2,"end":4,"fact":"fallback"},{"start":6,"end":9,"fact":"full_name"}
+        ])
+    );
+    let whatsapp = &current["steps"][1];
+    assert_eq!(
+        whatsapp["whatsapp_placeholders"],
+        json!(["first_name", "skill", "current_company", "first_name"])
+    );
+    assert_eq!(
+        whatsapp["whatsapp_parameters"],
+        json!(["Ada", null, "Us", "Ada"])
+    );
+    assert_eq!(whatsapp["subject_spans"], json!([]));
+    assert_eq!(whatsapp["body_spans"], json!([]));
+    let mut previous = edited;
+    app.clock.set("2026-11-29T10:00:00Z".parse().unwrap());
+    for action in ["activate", "archive"] {
+        let changed = call(
+            &app.router,
+            "POST",
+            &format!("{path}/{action}"),
+            &opened.owner,
+            None,
+        )
+        .await;
+        assert_eq!(changed.status, 200, "{}", changed.text);
+        let changed = changed.json();
+        assert_eq!(
+            time(&changed).as_microsecond(),
+            time(&previous).as_microsecond() + 1
+        );
+        let read = call(&app.router, "GET", &path, &opened.owner, None).await;
+        assert_eq!(read.json()["updated_at"], changed["updated_at"]);
+        previous = changed;
+    }
 }
