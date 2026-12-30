@@ -69,6 +69,79 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 describe("public runner", () => {
+  it("does not replay a committed submit even when the response was unreadable", async () => {
+    network
+      .mockResolvedValueOnce(new Response("broken"))
+      .mockResolvedValueOnce(json({ ...status, status: "submitted" }));
+    runner.submit();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(runner.view.phase).toBe("submitted");
+    expect(network).toHaveBeenCalledTimes(3);
+  });
+  it("keeps the original payload for recovery after display expiry", async () => {
+    network
+      .mockResolvedValueOnce(retry(15))
+      .mockResolvedValueOnce(json(status))
+      .mockResolvedValueOnce(json({ ...state, status: "submitted", items: null, answers: null }));
+    await vi.advanceTimersByTimeAsync(19000);
+    runner.submit();
+    await vi.advanceTimersByTimeAsync(11000);
+    expect(runner.view.state).toBeUndefined();
+    runner.edit("one", { text: "Late" });
+    runner.submit();
+    expect(network).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(network.mock.calls[3]?.[1]?.body).toBe(network.mock.calls[1]?.[1]?.body);
+    expect(runner.view.phase).toBe("submitted");
+  });
+  it("discards an expired payload even when a later sample would allow replay", async () => {
+    network
+      .mockResolvedValueOnce(retry(31))
+      .mockResolvedValueOnce(json(status))
+      .mockResolvedValueOnce(json({ ...status, status: "timed_out" }));
+    runner.submit();
+    await vi.advanceTimersByTimeAsync(32000);
+    expect(network.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+    expect(runner.view.phase).toBe("timed_out");
+  });
+  it("aborts stalled submit bodies and uses status to settle the result", async () => {
+    const late = deferred();
+    network
+      .mockResolvedValueOnce(
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              void late.promise.then(() => controller.close());
+            },
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(json({ ...status, status: "submitted" }));
+    runner.submit();
+    await vi.advanceTimersByTimeAsync(11000);
+    expect(network.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+    expect(runner.view.phase).toBe("submitted");
+    late.resolve(json(state));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(runner.view.phase).toBe("submitted");
+  });
+  it("clears pending recovery on revocation", async () => {
+    network.mockResolvedValueOnce(retry(1)).mockResolvedValueOnce(new Response(null, { status: 401 }));
+    runner.submit();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(runner.view.phase).toBe("invalid");
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(network).toHaveBeenCalledTimes(3);
+  });
+  it("ignores a successful response from a closed visible interval", async () => {
+    const late = deferred();
+    network.mockReturnValueOnce(late.promise);
+    await vi.advanceTimersByTimeAsync(20000);
+    runner.close();
+    late.resolve(json(state));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(runner.view.state).toBeUndefined();
+  });
   it("uses only the link header and a fresh network read", () => {
     expect(network).toHaveBeenCalledWith(
       "/v1/assessments/current",
