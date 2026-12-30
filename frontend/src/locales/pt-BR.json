@@ -1777,6 +1777,7 @@
       "notReady": "Esta vaga ainda não tem um funil ativo.",
       "exists": "Esta pessoa já tem uma candidatura para esta vaga.",
       "anonymized": "Uma pessoa anonimizada não pode ser adicionada a uma vaga.",
+      "assessmentDisabled": "As avaliações por etapa estão indisponíveis. Remova a avaliação para salvar as outras automações.",
       "placeholder": "Use apenas as variáveis disponíveis no editor.",
       "recipient": "Uma ou mais pessoas destinatárias não têm mais acesso aos dados da candidatura.",
       "validation": "Verifique os valores e tente novamente.",

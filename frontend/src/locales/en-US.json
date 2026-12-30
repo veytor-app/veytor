@@ -1777,6 +1777,7 @@
       "notReady": "This job does not have an active pipeline yet.",
       "exists": "This candidate already has an application for this job.",
       "anonymized": "An anonymized candidate cannot be added to a job.",
+      "assessmentDisabled": "Stage assessments are unavailable. Remove the assessment to save the other automations.",
       "placeholder": "Use only the placeholders listed in the editor.",
       "recipient": "One or more recipients no longer have access to this application's candidate data.",
       "validation": "Check the values and try again.",

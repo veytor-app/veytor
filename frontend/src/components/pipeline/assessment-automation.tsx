@@ -2,17 +2,9 @@ import { useTranslation } from "react-i18next";
 
 import type { Manage } from "@/components/assessments/contract";
 import { Choice, ExpiryField, ProgressionFields } from "@/components/assessments/fields";
+import type { components } from "@/lib/api-types.gen";
 
-// Section 7.9 draft until the generated stage unions include send_assessment.
-export type AssessmentAutomation = {
-  type: "send_assessment";
-  id?: string;
-  template_id: string;
-  passing_score?: number;
-  advance_to_stage_id?: string;
-  expires_in_days?: number;
-};
-export type SavedAssessmentAutomation = AssessmentAutomation & { id: string };
+type AssessmentAutomation = Extract<components["schemas"]["StageEntryAutomationInput"], { type: "send_assessment" }>;
 type Options = Pick<Manage, "templates" | "stages" | "currentStageId">;
 
 export function validAssessmentAutomation(value: AssessmentAutomation, options: Options) {

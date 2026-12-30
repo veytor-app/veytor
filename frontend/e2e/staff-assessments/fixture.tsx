@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { createRoot } from "react-dom/client";
@@ -7,6 +9,8 @@ import { staffRequests } from "@/components/assessments/staff-api";
 import { StaffAssessments, type StaffAssessmentsProps } from "@/components/assessments/staff-assessments";
 import { ApplicationHistory } from "@/components/pipeline/application-assessments";
 import { AutomationEditor } from "@/components/pipeline/automation-editor";
+import { pipelineError } from "@/components/pipeline/labels";
+import { ApiError, type ProblemDetails } from "@/lib/api-client";
 import { createI18n } from "@/lib/i18n";
 
 import "@/styles/app.css";
@@ -65,47 +69,61 @@ const history = ["first", "second"].map((id) => ({
 }));
 const name = (id: string) => id;
 const settings = props.manage;
+function EditorFixture() {
+  const [error, setError] = useState<string>();
+  if (!settings) return null;
+  return (
+    <QueryClientProvider client={new QueryClient()}>
+      <AutomationEditor
+        unit="unit"
+        busy={false}
+        error={error}
+        reload={undefined}
+        reloadFailed={false}
+        stage={{
+          id: "current",
+          category: "active",
+          archived_at: null,
+          default_key: null,
+          name: "Current",
+          created_at: "",
+          updated_at: "",
+          position: "1",
+          has_scorecard_template: false,
+          job_id: "job",
+          entry_automations: params.has("edit")
+            ? [
+                {
+                  id: "saved",
+                  type: "send_assessment",
+                  template_id: "test",
+                  expires_in_days: 14,
+                  passing_score: 70,
+                  advance_to_stage_id: "next",
+                },
+              ]
+            : [],
+        }}
+        assessment={settings}
+        close={() => undefined}
+        save={(values) => {
+          setError(undefined);
+          void write("automation", values).catch((problem: ProblemDetails) =>
+            setError(pipelineError(i18n.t, new ApiError(problem))),
+          );
+        }}
+      />
+    </QueryClientProvider>
+  );
+}
+
 createRoot(document.body).render(
   <I18nextProvider i18n={i18n}>
     <main className="mx-auto max-w-xl p-4">
       {params.has("masked") ? (
         <ApplicationHistory history={history} name={name} />
       ) : params.has("editor") && settings ? (
-        <QueryClientProvider client={new QueryClient()}>
-          <AutomationEditor
-            unit="unit"
-            busy={false}
-            error={undefined}
-            reload={undefined}
-            reloadFailed={false}
-            stage={{
-              id: "current",
-              category: "active",
-              archived_at: null,
-              default_key: null,
-              name: "Current",
-              created_at: "",
-              updated_at: "",
-              position: "1",
-              has_scorecard_template: false,
-              job_id: "job",
-              entry_automations: params.has("edit")
-                ? [
-                    {
-                      id: "saved",
-                      type: "send_assessment",
-                      template_id: "test",
-                      passing_score: 70,
-                      advance_to_stage_id: "next",
-                    },
-                  ]
-                : [],
-            }}
-            assessment={settings}
-            close={() => undefined}
-            save={(values) => void write("automation", values)}
-          />
-        </QueryClientProvider>
+        <EditorFixture />
       ) : (
         <StaffAssessments
           {...props}
