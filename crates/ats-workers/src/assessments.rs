@@ -188,6 +188,24 @@ pub(crate) struct Observation {
     oldest_seconds: i64,
 }
 
+impl Observation {
+    // A delayed read cannot extend health, even if its database sample is newer.
+    fn refresh(
+        self,
+        now: Instant,
+        last: &mut Option<jiff::Timestamp>,
+        expires: &mut Instant,
+    ) -> bool {
+        let until = self.sent + Duration::from_secs(120);
+        if until <= now || last.is_some_and(|at| self.observed_at <= at) {
+            return false;
+        }
+        *last = Some(self.observed_at);
+        *expires = until;
+        true
+    }
+}
+
 /// The watchdog runs independently of the database and the job supervisor.
 pub(crate) async fn watchdog(mut observations: watch::Receiver<Option<Observation>>) {
     let mut last = None;
@@ -200,12 +218,9 @@ pub(crate) async fn watchdog(mut observations: watch::Receiver<Option<Observatio
                     tracing::error!("assessment monitor freshness unknown");
                     continue;
                 };
-                let until = reading.sent + Duration::from_secs(120);
-                if until <= Instant::now() || last.is_some_and(|at| reading.observed_at <= at) {
+                if !reading.refresh(Instant::now(), &mut last, &mut expires) {
                     continue;
                 }
-                last = Some(reading.observed_at);
-                expires = until;
                 if reading.count > 0 {
                     tracing::error!(count = reading.count, oldest_seconds = reading.oldest_seconds, observed_at = %reading.observed_at, "assessment finalization overdue");
                 } else {
@@ -217,5 +232,39 @@ pub(crate) async fn watchdog(mut observations: watch::Receiver<Option<Observatio
                 expires = Instant::now() + Duration::from_secs(120);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delayed_or_older_samples_cannot_refresh_monitor_health() {
+        let sent = Instant::now();
+        let observed_at = jiff::Timestamp::now();
+        let reading = Observation {
+            sent,
+            observed_at,
+            count: 0,
+            oldest_seconds: 0,
+        };
+        let mut last = None;
+        let mut expires = sent;
+        assert!(reading.refresh(sent, &mut last, &mut expires));
+        let deadline = expires;
+        let older = Observation {
+            sent: sent + Duration::from_secs(1),
+            observed_at: observed_at - jiff::SignedDuration::from_secs(1),
+            ..reading
+        };
+        assert!(!older.refresh(older.sent, &mut last, &mut expires));
+        let delayed = Observation {
+            observed_at: observed_at + jiff::SignedDuration::from_secs(1),
+            ..reading
+        };
+        assert!(!delayed.refresh(deadline, &mut last, &mut expires));
+        assert_eq!(expires, deadline);
+        assert_eq!(last, Some(observed_at));
     }
 }
