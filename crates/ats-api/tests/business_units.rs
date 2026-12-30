@@ -601,7 +601,7 @@ async fn the_role_matrix_is_published_read_only() {
         ])
     );
     let permissions = roles["permissions"].as_array().unwrap();
-    assert_eq!(permissions.len(), 38);
+    assert_eq!(permissions.len(), 40);
     assert_eq!(
         permissions[0],
         json!({
@@ -620,14 +620,26 @@ async fn the_role_matrix_is_published_read_only() {
         pii["business_unit_roles"],
         json!(["recruiter", "hiring_manager"])
     );
-    for (id, roles) in [
+    for (id, roles, grants) in [
         (
             "applications.read",
             json!(["recruiter", "hiring_manager", "client_reviewer"]),
+            json!(["admin", "recruiter", "hiring_manager"]),
         ),
         (
             "applications.manage",
             json!(["recruiter", "hiring_manager"]),
+            json!(["admin", "recruiter", "hiring_manager"]),
+        ),
+        (
+            "assessments.read",
+            json!(["recruiter", "hiring_manager"]),
+            json!(["admin", "recruiter", "hiring_manager"]),
+        ),
+        (
+            "assessments.manage",
+            json!(["recruiter"]),
+            json!(["admin", "recruiter"]),
         ),
     ] {
         let permission = permissions
@@ -641,7 +653,7 @@ async fn the_role_matrix_is_published_read_only() {
                 "scope": "business_unit",
                 "organization_roles": ["owner", "admin"],
                 "business_unit_roles": roles,
-                "api_key_grants": ["admin", "recruiter", "hiring_manager"],
+                "api_key_grants": grants,
             })
         );
     }
