@@ -14,7 +14,8 @@ const GRACE = 30_000;
 const SUBMIT_LIMIT = 10_000;
 const STATUS_LIMIT = 5_000;
 const now = () => performance.now();
-const cutoff = (sample: Status, started: number) =>
+type ClockSample = Pick<Status, "deadline_at" | "server_now">;
+const cutoff = (sample: ClockSample, started: number) =>
   started + Date.parse(sample.deadline_at ?? "") - Date.parse(sample.server_now) + GRACE;
 type Phase = "storage" | "loading" | "invalid" | "invited" | "started" | "pending" | "submitted" | "timed_out";
 type Save = "saving" | "saved" | "failed";
@@ -150,7 +151,7 @@ export class Runner {
   private reading() {
     return this.active() && this.view.phase !== "pending";
   }
-  private sample(value: Pick<Status, "deadline_at" | "server_now">, sent: number) {
+  private sample(value: ClockSample, sent: number) {
     if (!value.deadline_at || (this.attemptDeadline && this.attemptDeadline !== value.deadline_at)) {
       throw new Error("Inconsistent attempt deadline");
     }
