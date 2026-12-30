@@ -136,7 +136,11 @@ fn outreach_footer_uses_the_recipient_country_and_translates_known_sources() {
     );
     assert_eq!(recipient_pack(Some(country("US")), country("BR")).id, "us");
     for pack in PACKS {
-        for (language, event) in [("en-US", "event"), ("pt-BR", "evento")] {
+        for (language, labels) in [("en-US", pack.sources[0]), ("pt-BR", pack.sources[1])] {
+            let event = labels
+                .lines()
+                .find_map(|line| line.strip_prefix("event\t"))
+                .unwrap();
             let locale = NoticeLocale::parse(language).unwrap();
             assert_eq!(pack.source(locale, Some("event")), event);
             assert_eq!(pack.source(locale, Some("github")), "GitHub");

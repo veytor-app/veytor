@@ -95,7 +95,10 @@ pub fn max_length(text: &str) -> Option<usize> {
 
 /// Include the longest locale, the two display names, the privacy mailbox and the public link.
 pub fn sms_footer_bound(origin: &str) -> usize {
-    let notice = origin.chars().count() + "/outreach/notice#token=".len() + 66;
+    let origin_length = origin.chars().count();
+    let notice = origin_length + "/outreach/notice#token=".len() + 66;
+    let portal = crate::portal::portal_path(&"a".repeat(crate::auth::validate::MAX_SLUG_CHARS));
+    let contact = 254.max(origin_length + portal.len());
     crate::country_packs::outreach::PACKS
         .iter()
         .flat_map(|p| p.sms)
@@ -109,7 +112,7 @@ pub fn sms_footer_bound(origin: &str) -> usize {
                                 "organization_name}" => 120,
                                 "job_title}" => 200,
                                 "source_label}" => 40,
-                                "privacy_contact}" => 254,
+                                "privacy_contact}" => contact,
                                 "notice_link}" => notice,
                                 _ => unreachable!("unknown SMS footer placeholder"),
                             };
@@ -178,35 +181,78 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    fn fact(limit: usize) -> impl Strategy<Value = String> {
+        prop_oneof![
+            Just(String::new()),
+            Just("  ".to_owned()),
+            Just("{skill} and {full_name}".to_owned()),
+            Just("x".repeat(limit)),
+            proptest::string::string_regex(&format!(".{{1,{limit}}}")).unwrap(),
+        ]
+    }
+
     proptest! {
         #[test]
         fn outreach_facts_are_literal_and_never_reparsed(
-            name in prop_oneof![Just(String::new()), Just("{skill}".to_owned()), ".{1,200}"],
-            skill in prop_oneof![Just(String::new()), Just("{full_name}".to_owned()), ".{1,60}"],
-            parts in prop::collection::vec(("[a-z ]{0,12}", 0..4u8), 1..12),
+            name in fact(200),
+            title in fact(120),
+            company in fact(120),
+            headline in fact(200),
+            skill in fact(60),
+            job in fact(200),
+            unit in fact(120),
+            sender in fact(200),
+            parts in prop::collection::vec((
+                "[^{}]{0,12}", 0..9usize, prop::option::of("[a-zA-Z0-9 ]{0,59}[a-z]"),
+            ), 1..20),
         ) {
-            let facts = Facts { full_name: &name, skill: &skill, ..Default::default() };
+            let facts = Facts {
+                full_name: &name, current_title: &title, current_company: &company,
+                headline: &headline, skill: &skill, job_title: &job,
+                organization_name: &unit, sender_name: &sender,
+            };
+            let slots = [
+                ("first_name", "full_name", name.split_whitespace().next().unwrap_or_default()),
+                ("full_name", "full_name", name.as_str()),
+                ("current_title", "current_title", title.as_str()),
+                ("current_company", "current_company", company.as_str()),
+                ("headline", "headline", headline.as_str()),
+                ("skill", "skills", skill.as_str()),
+                ("job_title", "job_title", job.as_str()),
+                ("organization_name", "organization_name", unit.as_str()),
+                ("sender_name", "sender_name", sender.as_str()),
+            ];
             let mut template = String::new();
             let mut expected = String::new();
+            let mut used = Vec::new();
             let mut missing = Vec::new();
-            for (literal, slot) in parts {
+            for (literal, slot, fallback) in parts {
                 template.push_str(&literal);
                 expected.push_str(&literal);
-                let (key, value) = match slot {
-                    0 => ("full_name", name.as_str()),
-                    1 => ("skill", skill.as_str()),
-                    2 => ("first_name", name.split_whitespace().next().unwrap_or_default()),
-                    _ => ("headline", ""),
-                };
-                template.push_str(&format!("{{{key}}}"));
-                if value.trim().is_empty() {
-                    missing.push(key);
-                } else {
-                    expected.push_str(value);
+                let (key, source, value) = slots[slot];
+                template.push('{');
+                template.push_str(key);
+                if let Some(text) = &fallback {
+                    template.push('|');
+                    template.push_str(text);
                 }
+                template.push('}');
+                let (fact, replacement) = if !value.trim().is_empty() {
+                    (source, value)
+                } else if let Some(text) = &fallback {
+                    ("fallback", text.as_str())
+                } else {
+                    missing.push(key);
+                    continue;
+                };
+                expected.push_str(replacement);
+                used.push((key, fact));
             }
             let rendered = render(&template, &facts).unwrap();
-            prop_assert_eq!(rendered.missing_facts, missing.clone());
+            let actual: Vec<_> = rendered.facts_used.iter()
+                .map(|item| (item.placeholder.as_str(), item.fact.as_str())).collect();
+            prop_assert_eq!(actual, used);
+            prop_assert_eq!(&rendered.missing_facts, &missing);
             prop_assert_eq!(rendered.text, missing.is_empty().then_some(expected));
         }
     }
@@ -237,5 +283,13 @@ mod tests {
         let origin = "https://ats.example.com";
         assert_eq!(sms_footer_bound(origin), 806);
         assert_eq!(sms_footer_bound("https://ats.example.com:8443"), 811);
+        let long = format!(
+            "https://{}.{}.{}.{}.com",
+            "a".repeat(60),
+            "b".repeat(60),
+            "c".repeat(60),
+            "d".repeat(39)
+        );
+        assert_eq!(sms_footer_bound(&long), 1069);
     }
 }
