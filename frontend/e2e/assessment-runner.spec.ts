@@ -479,3 +479,180 @@ for (const outcome of ["submitted", "invalid", "timed_out"]) {
     expect(bodies).toEqual(['{"answers":{"one":{"option_id":"a","revision":1}}}']);
   });
 }
+
+const submitOnly = '{"answers":{"one":{"option_id":"a","revision":1}}}';
+
+async function prepareSubmit(page: Page) {
+  await page.getByTestId("assessment-option-0").click();
+  await page.getByTestId("assessment-next").click();
+  await page.getByTestId("assessment-submit").click();
+  await expect(page.getByTestId("assessment-confirm")).toBeVisible();
+}
+
+async function expectHidden(page: Page) {
+  await expect(page.getByTestId("assessment-pending")).toBeVisible();
+  await expect(page.getByTestId("assessment-question")).toHaveCount(0);
+  await expect(page.getByTestId("assessment-option-0")).toHaveCount(0);
+  await expect(page.getByTestId("assessment-submit")).toHaveCount(0);
+  await expect(page.getByTestId("assessment-confirm")).toHaveCount(0);
+}
+
+for (const outcome of ["before commit", "after commit", "revoked"]) {
+  test(`recovers a lost submit response ${outcome} with stale started state`, async ({ page, appLocale }) => {
+    const state = fixture(appLocale);
+    const bodies: string[] = [];
+    const commits: string[] = [];
+    const stale = gate();
+    let reads = 0;
+    let checks = 0;
+    let saves = 0;
+    await page.addInitScript(() => {
+      const request = window.fetch;
+      window.fetch = (url, init) =>
+        request(url, String(url).endsWith("/assessments/current") ? { ...init, signal: null } : init);
+    });
+    await open(page, appLocale, async (route, path) => {
+      if (!path) {
+        if (++reads > 1) await stale.wait;
+        return reply(route, state);
+      }
+      if (path === "/answers/one") {
+        saves++;
+        return refusal(route, 503, 60);
+      }
+      if (path === "/submit") {
+        const body = route.request().postData() ?? "";
+        bodies.push(body);
+        if (outcome !== "before commit" || bodies.length > 1) commits.push(body);
+        if (bodies.length === 1) return route.abort("connectionreset");
+        return reply(route, { ...state, status: "submitted", answers: null, items: null });
+      }
+      expect(path).toBe("/submit-status");
+      checks++;
+      if (outcome === "revoked") return route.fulfill({ status: 401 });
+      return reply(route, { status: commits.length ? "submitted" : "started", deadline_at: deadline, server_now: now });
+    });
+    await prepareSubmit(page);
+    await page.evaluate(async (started) => {
+      const cache = await caches.open("stale-assessment");
+      await cache.put("/v1/assessments/current", Response.json(started));
+      await cache.put(
+        "/v1/assessments/current/submit-status",
+        Response.json({
+          status: "started",
+          deadline_at: started.deadline_at,
+          server_now: started.server_now,
+        }),
+      );
+    }, state);
+    await page.clock.fastForward(20000);
+    await expect.poll(() => reads).toBe(2);
+    await page.getByTestId("assessment-confirm").click();
+    await expectHidden(page);
+    const terminal = outcome === "revoked" ? "invalid" : "submitted";
+    await expect(page.getByTestId(`assessment-${terminal}`)).toBeVisible();
+    const delivered = page.waitForResponse((response) => response.url().endsWith(root));
+    stale.release();
+    await delivered;
+    await page.clock.fastForward(30000);
+    await expect(page.getByTestId(`assessment-${terminal}`)).toBeVisible();
+    await expect(page.getByTestId("assessment-question")).toHaveCount(0);
+    expect(checks).toBe(1);
+    expect(saves).toBe(1);
+    expect(commits).toEqual([submitOnly]);
+    expect(bodies).toEqual(outcome === "before commit" ? [submitOnly, submitOnly] : [submitOnly]);
+    if (outcome === "revoked") {
+      expect(await page.evaluate(() => sessionStorage.getItem("veytor.assessment.token"))).toBeNull();
+    }
+  });
+}
+
+for (const stage of ["receipt", "dispatch"]) {
+  for (const bound of ["age", "cutoff"]) {
+    test(`expired display blocks replay at the ${bound} limit on ${stage}`, async ({ page, appLocale }) => {
+      const state = fixture(appLocale);
+      const held = gate();
+      const recheck = gate();
+      const bodies: string[] = [];
+      let checks = 0;
+      let saves = 0;
+      let reads = 0;
+      // Allow an expired request to deliver its late response even after the runner aborts it.
+      await page.addInitScript(() => {
+        const fetchRequest = window.fetch;
+        window.fetch = (url, init) =>
+          fetchRequest(url, String(url).endsWith("/submit-status") ? { ...init, signal: null } : init);
+      });
+      await open(page, appLocale, async (route, path) => {
+        if (!path) {
+          if (++reads > 1) await recheck.wait;
+          return reply(route, state);
+        }
+        if (path === "/answers/one") {
+          saves++;
+          return refusal(route, 503, 60);
+        }
+        if (path === "/submit") {
+          bodies.push(route.request().postData() ?? "");
+          return refusal(route, 503, 10);
+        }
+        expect(path).toBe("/submit-status");
+        if (++checks > 1) return reply(route, { status: "timed_out", deadline_at: deadline, server_now: now });
+        await held.wait;
+        return reply(route, {
+          status: "started",
+          deadline_at: deadline,
+          server_now: bound === "age" ? now : "2026-01-01T00:02:27Z",
+        });
+      });
+      await prepareSubmit(page);
+      await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 500));
+      await page.clock.fastForward(24000);
+      await expect.poll(() => reads).toBe(2);
+      // Synchronize with the runner's timers before advancing the paused clock.
+      await page.evaluate(() => {
+        const schedule = window.setTimeout;
+        let submitTimers = 0;
+        window.setTimeout = (callback, delay, ...args) => {
+          // The submit timeout is armed first, then the retry after the refusal.
+          if ((delay === 10000 && ++submitTimers === 2) || delay === 0 || delay === 1000) {
+            document.documentElement.setAttribute(`data-timer-${delay}`, "armed");
+          }
+          return schedule(callback, delay, ...args);
+        };
+      });
+      await page.keyboard.press("Enter");
+      await expectHidden(page);
+      await expect.poll(() => bodies).toEqual([submitOnly]);
+      await expect(page.locator("html")).toHaveAttribute("data-timer-10000", "armed");
+      await page.clock.fastForward(6000);
+      await expectHidden(page);
+      expect(checks).toBe(0);
+      await page.clock.fastForward(4000);
+      await expect.poll(() => checks).toBe(1);
+      await page.evaluate(() => {
+        document.documentElement.removeAttribute("data-timer-0");
+        document.documentElement.removeAttribute("data-timer-1000");
+      });
+      const limit = bound === "age" ? 5000 : 3000;
+      if (stage === "receipt") await page.clock.fastForward(limit);
+      const received = page.waitForResponse((response) => response.url().endsWith("/submit-status"));
+      held.release();
+      await received;
+      if (stage === "dispatch") {
+        await expect(page.locator("html")).toHaveAttribute("data-timer-0", "armed");
+        await page.clock.fastForward(limit);
+      }
+      await expect(page.locator("html")).toHaveAttribute("data-timer-1000", "armed");
+      await expectHidden(page);
+      expect(bodies).toEqual([submitOnly]);
+      expect(saves).toBe(1);
+      await page.clock.fastForward(1000);
+      await expect(page.getByTestId("assessment-timed_out")).toBeVisible();
+      recheck.release();
+      expect(checks).toBe(2);
+      expect(bodies).toEqual([submitOnly]);
+      expect(saves).toBe(1);
+    });
+  }
+}

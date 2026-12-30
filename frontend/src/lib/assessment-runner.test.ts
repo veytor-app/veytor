@@ -69,6 +69,76 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 describe("public runner", () => {
+  it.each([true, false])("keeps the longer wait when the state refusal arrives first: %s", async (readFirst) => {
+    const read = deferred();
+    const submit = deferred();
+    network
+      .mockReturnValueOnce(read.promise)
+      .mockReturnValueOnce(submit.promise)
+      .mockResolvedValueOnce(json({ ...status, status: "submitted" }));
+    await vi.advanceTimersByTimeAsync(21000);
+    runner.submit();
+    if (readFirst) {
+      read.resolve(retry(2));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(network.mock.calls[2]?.[1]?.signal?.aborted).toBe(false);
+      submit.resolve(retry(15));
+    } else {
+      submit.resolve(retry(15));
+      await vi.advanceTimersByTimeAsync(1000);
+      read.resolve(retry(2));
+    }
+    await vi.advanceTimersByTimeAsync(readFirst ? 14999 : 13999);
+    expect(network).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(runner.view.phase).toBe("submitted");
+  });
+  it.each(["submitted", "invalid", "started"])(
+    "keeps a newer status read alive through a late refusal: %s",
+    async (outcome) => {
+      const late = deferred();
+      const fresh = deferred();
+      network
+        .mockReturnValueOnce(late.promise)
+        .mockReturnValueOnce(fresh.promise)
+        .mockResolvedValueOnce(json({ ...status, status: "timed_out" }));
+      runner.submit();
+      await vi.advanceTimersByTimeAsync(11000);
+      late.resolve(retry(9));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(network.mock.calls[2]?.[1]?.signal?.aborted).toBe(false);
+      fresh.resolve(outcome === "invalid" ? new Response(null, { status: 401 }) : json({ ...status, status: outcome }));
+      await vi.advanceTimersByTimeAsync(8999);
+      expect(network).toHaveBeenCalledTimes(3);
+      expect(runner.view.phase).toBe(outcome === "started" ? "pending" : outcome);
+      if (outcome === "started") {
+        await vi.advanceTimersByTimeAsync(1);
+        expect(runner.view.phase).toBe("timed_out");
+      }
+    },
+  );
+  it("requires fresh status when a wait starts after replay is queued and ends during suspension", async () => {
+    const read = deferred();
+    network
+      .mockReturnValueOnce(read.promise)
+      .mockResolvedValueOnce(retry(1))
+      .mockResolvedValueOnce(json(status))
+      .mockResolvedValueOnce(json({ ...status, status: "submitted" }));
+    await vi.advanceTimersByTimeAsync(20000);
+    runner.submit();
+    await vi.advanceTimersByTimeAsync(1000);
+    read.resolve(retry(2));
+    const time = vi.spyOn(performance, "now").mockReturnValue(21000);
+    await Promise.resolve();
+    await Promise.resolve();
+    time.mockReturnValue(24000);
+    await vi.advanceTimersByTimeAsync(1);
+    time.mockReturnValue(25000);
+    await vi.advanceTimersByTimeAsync(1000);
+    time.mockRestore();
+    expect(network.mock.calls[4]?.[0]).toBe("/v1/assessments/current/submit-status");
+    expect(runner.view.phase).toBe("submitted");
+  });
   it.each(["status", "submit"])("honors a late %s Retry-After after the timeout callback", async (operation) => {
     const late = deferred();
     if (operation === "status") network.mockResolvedValueOnce(retry(1));
@@ -219,8 +289,9 @@ describe("public runner", () => {
     await vi.advanceTimersByTimeAsync(1000);
     const time = vi.spyOn(performance, "now").mockReturnValue(bound === "age" ? 6000 : 4000);
     await vi.advanceTimersByTimeAsync(1);
-    time.mockRestore();
+    time.mockReturnValue(bound === "age" ? 7000 : 5000);
     await vi.advanceTimersByTimeAsync(1000);
+    time.mockRestore();
     expect(network.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
     expect(runner.view.phase).toBe("timed_out");
   });
@@ -236,14 +307,60 @@ describe("public runner", () => {
     late.resolve(retry(9));
     await vi.advanceTimersByTimeAsync(8999);
     expect(network).toHaveBeenCalledTimes(3);
-    time.mockRestore();
+    time.mockReturnValue(15000);
     await vi.advanceTimersByTimeAsync(1);
+    time.mockRestore();
     expect(runner.view.phase).toBe("submitted");
   });
 
+  const invited = { ...state, status: "invited", started_at: null, deadline_at: null, items: null, answers: null };
+  const notice = { version: 2, sha256: "updated", text: "Updated" };
+  const changed = () =>
+    Response.json(
+      {
+        status: 409,
+        type: "urn:talvoro:problem:notice-changed",
+        title: "Changed",
+        detail: "Changed",
+        notice,
+      },
+      { status: 409 },
+    );
+  it("replaces an outstanding recheck when the notice conflict arrives first", async () => {
+    runner.close();
+    const start = deferred();
+    const stale = deferred();
+    const fresh = deferred();
+    network
+      .mockReset()
+      .mockResolvedValueOnce(json(invited))
+      .mockReturnValueOnce(start.promise)
+      .mockReturnValueOnce(stale.promise)
+      .mockReturnValueOnce(fresh.promise);
+    runner = new Runner(
+      "link",
+      () => true,
+      () => {},
+      () => {},
+    );
+    runner.open();
+    await vi.advanceTimersByTimeAsync(19000);
+    runner.start();
+    await vi.advanceTimersByTimeAsync(2000);
+    start.resolve(changed());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(network.mock.calls[3]?.[1]?.method).toBe("GET");
+    stale.resolve(json(invited));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(runner.view.state?.notice).toEqual(notice);
+    fresh.resolve(json({ ...invited, notice }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(runner.view.noticeChanged).toBe(true);
+    runner.start();
+    expect(network.mock.calls[4]?.[1]?.body).toBe('{"notice_version":2,"notice_sha256":"updated"}');
+  });
   it.each(["started", "notice-changed"])("reconciles a late start result: %s", async (outcome) => {
     runner.close();
-    const invited = { ...state, status: "invited", started_at: null, deadline_at: null, items: null, answers: null };
     const late = deferred();
     network
       .mockReset()
@@ -264,21 +381,7 @@ describe("public runner", () => {
     expect(runner.view.starting).toBe(true);
     runner.start();
     expect(network).toHaveBeenCalledTimes(3);
-    const notice = { version: 2, sha256: "updated", text: "Updated" };
-    late.resolve(
-      outcome === "started"
-        ? json(state)
-        : Response.json(
-            {
-              status: 409,
-              type: "urn:talvoro:problem:notice-changed",
-              title: "Changed",
-              detail: "Changed",
-              notice,
-            },
-            { status: 409 },
-          ),
-    );
+    late.resolve(outcome === "started" ? json(state) : changed());
     await vi.advanceTimersByTimeAsync(0);
     if (outcome === "started") {
       expect(runner.view.phase).toBe("started");

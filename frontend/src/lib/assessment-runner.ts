@@ -198,7 +198,7 @@ export class Runner {
       this.expiryTimer = setTimeout(() => this.expire(), this.authorizedUntil - now());
       this.scheduleRead(sent + RECHECK);
       if (state.status === "invited") {
-        this.show({ phase: "invited", state, starting: this.starting });
+        this.show({ phase: "invited", state, starting: this.starting, noticeChanged: this.view.noticeChanged });
         return;
       }
       if (state.status !== "started") return;
@@ -228,10 +228,7 @@ export class Runner {
       if (start) this.starting = false;
       if (error instanceof Refusal && error.delay) {
         this.readAfter = Math.max(this.readAfter, now() + error.delay);
-        if (this.view.phase === "pending") {
-          this.recover(this.readAfter - now());
-          return;
-        }
+        if (this.view.phase === "pending") return;
       }
       if (this.authorizedUntil && !this.authorized()) return;
       if (this.view.phase === "pending") return;
@@ -241,6 +238,8 @@ export class Runner {
       }
       if (start && error instanceof Refusal && error.notice && this.view.phase === "invited" && this.view.state) {
         this.applied = ++this.readNumber;
+        // The conflict retires older checks without renewing the display interval.
+        this.scheduleRead(this.authorizedUntil - DISPLAY + RECHECK);
         this.show({
           ...this.view,
           starting: false,
@@ -389,7 +388,8 @@ export class Runner {
     this.operation?.abort();
     clearTimeout(this.responseTimer);
     clearTimeout(this.recoveryTimer);
-    this.recoveryTimer = setTimeout(() => void this.dispatch(true), Math.max(delay, this.readAfter - now()));
+    this.readAfter = Math.max(this.readAfter, now() + delay);
+    this.recoveryTimer = setTimeout(() => void this.dispatch(true), this.readAfter - now());
   }
   private async dispatch(check = false) {
     if (!this.active() || this.view.phase !== "pending") return;
@@ -422,7 +422,7 @@ export class Runner {
       }
       this.sample(result, sent);
       if (this.terminal(result.status)) return;
-      if (!check || result.status !== "started" || !this.pending) {
+      if (!check || result.status !== "started" || !this.pending || sent < this.readAfter) {
         this.recover(1000);
         return;
       }
@@ -433,18 +433,16 @@ export class Runner {
       this.recoveryTimer = setTimeout(() => {
         if (!valid()) return;
         this.armPayloadExpiry();
-        if (!this.pending || now() - sent >= STATUS_LIMIT || now() >= cutoff(result, sent)) this.recover(1000);
-        else void this.dispatch();
+        if (!this.pending || sent < this.readAfter || now() - sent >= STATUS_LIMIT || now() >= cutoff(result, sent)) {
+          this.recover(1000);
+        } else void this.dispatch();
       }, 0);
     } catch (error) {
-      if (!valid()) {
-        // A delayed refusal can still impose a wait on this interval's next recovery request.
-        if (this.active() && this.view.phase === "pending" && error instanceof Refusal && error.delay) {
-          this.readAfter = Math.max(this.readAfter, now() + error.delay);
-          this.recover(this.readAfter - now());
-        }
-        return;
+      // A late refusal constrains future dispatches without interrupting the current operation.
+      if (this.active() && this.view.phase === "pending" && error instanceof Refusal && error.delay) {
+        this.readAfter = Math.max(this.readAfter, now() + error.delay);
       }
+      if (!valid()) return;
       this.armPayloadExpiry();
       if (now() - sent >= limit) {
         this.recover(Math.max(1000, retryDelay(error)));
