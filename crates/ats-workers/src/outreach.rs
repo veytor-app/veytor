@@ -41,7 +41,9 @@ pub(crate) async fn start(
         .await?;
     sweep
         .schedule(
-            &"0 0 * * * *".parse().map_err(|_| WorkerError::Schedule)?,
+            &"0 0 * * * *[UTC]"
+                .parse()
+                .map_err(|_| WorkerError::Schedule)?,
             &(),
         )
         .await?;
