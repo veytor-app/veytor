@@ -57,12 +57,13 @@ pub async fn receive(
                 permanent: true,
             } = event
             {
-                ats_core::repo::outreach::notice::bounce(
+                ats_core::repo::outreach::notice::bounce_at(
                     &state.pool,
                     keys,
                     hash,
                     &original_message_id,
                     &recipient,
+                    state.clock.now(),
                 )
                 .await
                 .map_err(ApiError::service_unavailable)?;

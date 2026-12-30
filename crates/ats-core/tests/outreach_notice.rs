@@ -481,6 +481,91 @@ async fn imported_notice_recovers_lost_tasks_and_distinguishes_recipient_rejecti
         assert_eq!(sender.sent().len(), 1);
     }
 
+    use ats_core::ai::clock::Clock;
+    for (slug, early) in [
+        ("bounce-before-result", true),
+        ("bounce-after-result", false),
+    ] {
+        let created = Timestamp::now();
+        clock.set(created);
+        let (org, candidate) = import_at(&pool, slug, created).await;
+        let input = notice::Input {
+            organization_id: org.as_uuid(),
+            candidate_id: candidate.as_uuid(),
+        };
+        let mut tx = testing::tenant_tx(&pool, org).await;
+        notice::expedite(&mut tx, candidate).await.unwrap();
+        tx.commit().await.unwrap();
+        clock.advance(std::time::Duration::from_secs(1));
+        let bounce = async || {
+            let id = sender.sent().last().unwrap().message_id.clone();
+            notice::bounce_at(
+                &pool,
+                worker.links.as_ref().unwrap(),
+                worker.hash.as_ref().unwrap(),
+                &id,
+                "ada@example.org",
+                clock.now(),
+            )
+            .await
+            .unwrap();
+        };
+        worker
+            .deliver_with_hook(input, async |point| {
+                if early && point == notice::DeliveryBoundary::ProviderResult {
+                    bounce().await;
+                }
+            })
+            .await
+            .unwrap();
+        if !early {
+            bounce().await;
+        }
+        let window = ats_core::outreach::notice_deadline(created)
+            .checked_sub(jiff::SignedDuration::from_hours(168))
+            .unwrap();
+        let scheduled = || async {
+            testing::system_scalar(&pool, &format!("SELECT (extract(epoch FROM privacy_notice_scheduled_at)*1000000)::bigint::text
+                FROM candidate_sourcing_profiles WHERE organization_id='{org}' AND candidate_id='{candidate}'"))
+                .await.unwrap().parse::<i64>().unwrap()
+        };
+        assert_eq!(scheduled().await, window.as_microsecond());
+        let payload = serde_json::to_value(input).unwrap();
+        sqlx::query(
+            "DELETE FROM underway.task WHERE task_queue_name=$1 AND input->'step_input'=$2",
+        )
+        .bind(notice::QUEUE)
+        .bind(&payload)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let queued = || async {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM underway.task WHERE task_queue_name=$1 AND input->'step_input'=$2")
+                .bind(notice::QUEUE).bind(&payload).fetch_one(&pool).await.unwrap()
+        };
+        clock.set(
+            window
+                .checked_sub(jiff::SignedDuration::from_secs(1))
+                .unwrap(),
+        );
+        worker.sweep().await.unwrap();
+        assert_eq!(queued().await, 0);
+        worker.deliver(input).await.unwrap();
+        assert_eq!(scheduled().await, window.as_microsecond());
+        clock.set(window);
+        worker.sweep().await.unwrap();
+        assert_eq!(queued().await, 1);
+        worker.deliver(input).await.unwrap();
+        let mut tx = testing::tenant_tx(&pool, org).await;
+        assert_eq!(
+            notice::gate(&mut tx, candidate, &testing::digest_keys())
+                .await
+                .unwrap(),
+            notice::Gate::NotGiven
+        );
+        tx.commit().await.unwrap();
+    }
+    let sent_before_deadline_checks = sender.sent().len();
     let created = Timestamp::now();
     let due = ats_core::outreach::notice_deadline(created);
     for (slug, retry) in [("expired", false), ("late-retry", true)] {
@@ -502,7 +587,7 @@ async fn imported_notice_recovers_lost_tasks_and_distinguishes_recipient_rejecti
         }
         clock.set(due);
         worker.deliver(input).await.unwrap();
-        assert_eq!(sender.sent().len(), 1);
+        assert_eq!(sender.sent().len(), sent_before_deadline_checks);
         let mut tx = testing::tenant_tx(&pool, org).await;
         assert_eq!(
             notice::gate(&mut tx, candidate, &testing::digest_keys())
@@ -527,7 +612,7 @@ async fn imported_notice_recovers_lost_tasks_and_distinguishes_recipient_rejecti
         })
         .await
         .unwrap();
-    assert_eq!(sender.sent().len(), 1);
+    assert_eq!(sender.sent().len(), sent_before_deadline_checks);
     let mut tx = testing::tenant_tx(&pool, org).await;
     assert_eq!(
         notice::gate(&mut tx, candidate, &testing::digest_keys())
@@ -633,6 +718,12 @@ async fn committed_claim_and_result_barriers_fence_corrections_erasure_and_super
             organization_id: org.as_uuid(),
             candidate_id: candidate.as_uuid(),
         };
+        let mailpit = testing::mailpit::Mailpit::from_env();
+        let smtp = ats_core::email::SmtpSender::new(
+            &mailpit.smtp_settings(),
+            ats_core::email::Mailbox::new("notices@example.org").unwrap(),
+        )
+        .unwrap();
         let sender = Arc::new(RecordingEmailSender::new());
         let clock = Arc::new(ManualClock::new(now));
         let mut worker = notice::Backstop {
@@ -645,7 +736,10 @@ async fn committed_claim_and_result_barriers_fence_corrections_erasure_and_super
             email: Some(Dispatcher {
                 pool: pool.clone(),
                 clock: clock.clone(),
-                sender: sender.clone(),
+                sender: Arc::new(NoticeMail {
+                    smtp,
+                    recording: sender.clone(),
+                }),
                 keys: testing::digest_keys(),
                 public_origin: "https://ats.example.org".into(),
                 trusted_origins: vec![],
@@ -718,6 +812,11 @@ async fn committed_claim_and_result_barriers_fence_corrections_erasure_and_super
                 "new@example.org"
             }
         );
+        let received = mailpit
+            .find_by_message_id(&last.message_id, std::time::Duration::from_secs(10))
+            .await;
+        assert_eq!(received.to[0].address, last.email.to()[0].address());
+        assert!(received.header("List-Unsubscribe").is_empty());
         let (_, key) = ats_core::outreach::inbound_email::verify_notice_id(
             worker.links.as_ref().unwrap(),
             &last.message_id,
@@ -731,6 +830,40 @@ async fn committed_claim_and_result_barriers_fence_corrections_erasure_and_super
                 .unwrap(),
             notice::Gate::Given
         );
+        let unit = ats_core::ids::BusinessUnitId::from_uuid(
+            testing::system_scalar(&pool, &format!("SELECT business_unit_id::text FROM candidates WHERE organization_id='{org}' AND id='{candidate}'"))
+                .await.unwrap().parse().unwrap());
+        let profile = outreach::profile(&mut tx, unit, candidate)
+            .await
+            .unwrap()
+            .unwrap();
+        let digest = testing::screening_hash_key().address_digest(
+            org,
+            ats_core::messaging::ChannelKind::Email,
+            &received.to[0].address,
+        );
+        assert_eq!(profile.address_hash, Some(hex::encode(digest)));
         tx.commit().await.unwrap();
+    }
+}
+
+struct NoticeMail {
+    smtp: ats_core::email::SmtpSender,
+    recording: std::sync::Arc<ats_core::email::RecordingEmailSender>,
+}
+
+impl ats_core::email::EmailSender for NoticeMail {
+    fn send(
+        &self,
+        email: ats_core::email::OutboundEmail,
+    ) -> ats_core::email::BoxFuture<
+        '_,
+        Result<ats_core::email::SentEmail, ats_core::email::EmailError>,
+    > {
+        Box::pin(async move {
+            let sent = self.smtp.send(email.clone()).await?;
+            self.recording.send(email).await?;
+            Ok(sent)
+        })
     }
 }
