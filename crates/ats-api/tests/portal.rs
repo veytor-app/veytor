@@ -143,7 +143,12 @@ async fn a_link_arrives_by_its_message_id_and_opens_one_session_once() {
     assert_eq!(me["profile"]["response_days"]["export"], 15);
     for purpose in ["ai_scoring", "interview_recording", "talent_pool"] {
         assert_eq!(me["consents"][purpose]["status"], "none", "{purpose}");
-        assert_eq!(me["notices"][purpose]["version"], 1, "{purpose}");
+        let expected = if purpose == "interview_recording" {
+            2
+        } else {
+            1
+        };
+        assert_eq!(me["notices"][purpose]["version"], expected, "{purpose}");
     }
     assert!(
         me["notices"]["privacy"]["text"]
