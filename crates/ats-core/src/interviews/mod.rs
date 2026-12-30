@@ -70,6 +70,7 @@ pub struct Segment {
 
 pub mod access;
 pub mod privacy;
+pub mod recording;
 pub mod search;
 pub mod speakers;
 pub mod transcripts;

@@ -50,7 +50,7 @@ pub struct Upload {
     pub cues: Vec<Cue>,
 }
 
-async fn guard_write(
+pub(super) async fn guard_write(
     tx: &mut TenantTx,
     access: Access,
     application: Uuid,
@@ -68,9 +68,8 @@ async fn guard_write(
     )
     .await?;
     // Panel changes lock the same application after the candidate.
-    let row = repo::applications::move_rows(tx, access.unit, &[application], true)
+    let row = repo::applications::lock_for_interview(tx, access.unit, application)
         .await?
-        .pop()
         .ok_or(Error::NotFound)?;
     if row.candidate_id != candidate.as_uuid() {
         return Err(Error::NotFound);
@@ -166,8 +165,8 @@ pub async fn create(
 }
 
 #[derive(sqlx::FromRow)]
-struct InterviewRow {
-    application_id: Uuid,
+pub(super) struct InterviewRow {
+    pub(super) application_id: Uuid,
     stage_id: Uuid,
     interviewer_user_id: Option<Uuid>,
 }
@@ -178,13 +177,13 @@ FROM interviews
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
   AND status <> 'purged'";
 
-struct AuthorizedInterview {
-    row: InterviewRow,
+pub(super) struct AuthorizedInterview {
+    pub(super) row: InterviewRow,
     id: InterviewId,
     access: Access,
 }
 
-async fn load(
+pub(super) async fn load(
     tx: &mut TenantTx,
     access: Access,
     id: InterviewId,
@@ -500,7 +499,9 @@ pub async fn delete(
     repo::candidates::get_for_update(tx, access.unit, candidate)
         .await?
         .ok_or(Error::NotFound)?;
-    repo::applications::move_rows(tx, access.unit, &[row.application_id], true).await?;
+    repo::applications::lock_for_interview(tx, access.unit, row.application_id)
+        .await?
+        .ok_or(Error::NotFound)?;
     let org = tx.organization_id().as_uuid();
     let unit = access.unit.as_uuid();
     let interview = id.as_uuid();

@@ -157,6 +157,25 @@ CREATE TABLE interview_turns (
         REFERENCES interview_attempts (organization_id, business_unit_id, id)
 );
 
+-- The key is the identity of an upload, even if its interview or attempt is
+-- deleted during streaming. The cleanup outbox outlives the parent rows.
+CREATE TABLE interview_pending_uploads (
+    organization_id uuid NOT NULL,
+    business_unit_id uuid NOT NULL,
+    object_key text NOT NULL CHECK (char_length(object_key) BETWEEN 1 AND 512),
+    interview_id uuid NOT NULL,
+    attempt_id uuid,
+    created_at timestamptz NOT NULL,
+    PRIMARY KEY (organization_id, object_key),
+    FOREIGN KEY (organization_id, business_unit_id)
+        REFERENCES business_units (organization_id, id)
+);
+ALTER TABLE interview_pending_uploads ENABLE ROW LEVEL SECURITY;
+ALTER TABLE interview_pending_uploads FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON interview_pending_uploads
+    USING (organization_id = (SELECT talvoro_current_organization()) OR (SELECT talvoro_system_access()))
+    WITH CHECK (organization_id = (SELECT talvoro_current_organization()) OR (SELECT talvoro_system_access()));
+
 ALTER TABLE interviews ENABLE ROW LEVEL SECURITY;
 ALTER TABLE interviews FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON interviews

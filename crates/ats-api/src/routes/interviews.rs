@@ -527,13 +527,19 @@ pub async fn put_interview_recording(
     ),
 )]
 pub async fn delete_interview_recording(
+    State(state): State<AppState>,
     StaffBusinessUnitScope(scope): StaffBusinessUnitScope,
     Path((_, raw)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
     reach(&scope, UnitPermission::InterviewsManage)?;
-    path_id(&raw)?;
-    // Nothing is stored under this ID yet.
-    Err(ApiError::NotFound)
+    let access = access(&scope)?;
+    let id = InterviewId::from_uuid(path_id(&raw)?);
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    let result = ats_core::interviews::recording::delete(&mut tx, access, id, state.clock.now())
+        .await
+        .map_err(|error| interview_error(error, &state));
+    end_guarded(tx, result, state.lock_timeout).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Play the recording. A single `Range` is answered with at most 8 MiB.

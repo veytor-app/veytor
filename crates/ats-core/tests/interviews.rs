@@ -80,6 +80,174 @@ async fn fixture() -> (
     (database, pool, org, candidate, access, upload, now)
 }
 
+// ADR 0026 A3 and §6.8. The only application access needed for writes
+// is a row lock. Keep this check over the modules, including future slices.
+fn forbidden_decision(source: &str) -> bool {
+    let words = source
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|word| !word.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect::<Vec<_>>();
+    words.iter().any(|word| {
+        matches!(
+            word.as_str(),
+            "move_stage"
+                | "move_stage_audited"
+                | "move_stage_with"
+                | "move_rows"
+                | "move_to"
+                | "append_transition"
+                | "append_transitions"
+                | "stage_automation_runs"
+                | "application_fit_evaluations"
+        )
+    }) || words.windows(2).any(|pair| {
+        matches!(pair[0].as_str(), "update" | "into" | "from" | "truncate")
+            && pair[1] == "scorecard_submissions"
+            && (pair[0] != "from" || words.iter().any(|word| word == "delete"))
+    })
+}
+
+#[test]
+fn interview_modules_cannot_decide_an_application() {
+    for fixture in [
+        "move_stage()",
+        "move_stage_audited()",
+        "move_stage_with()",
+        "move_rows()",
+        "move_to()",
+        "append_transition()",
+        "append_transitions()",
+        "SELECT * FROM stage_automation_runs",
+        "INSERT INTO scorecard_submissions",
+        "UPDATE scorecard_submissions",
+        "DELETE FROM scorecard_submissions",
+        "SELECT * FROM application_fit_evaluations",
+    ] {
+        assert!(forbidden_decision(fixture), "{fixture}");
+    }
+    assert!(!forbidden_decision("SELECT id FROM scorecard_submissions"));
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/interviews");
+    let mut paths = vec![root];
+    while let Some(path) = paths.pop() {
+        if path.is_dir() {
+            paths.extend(
+                std::fs::read_dir(path)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path()),
+            );
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            assert!(
+                !forbidden_decision(&std::fs::read_to_string(&path).unwrap()),
+                "{}",
+                path.display()
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn interview_tables_require_tenant_isolation_and_preserve_parent_rows() {
+    let (_database, pool, ..) = fixture().await;
+    let tables = [
+        "interviews",
+        "interview_transcript_segments",
+        "interview_attempts",
+        "interview_turns",
+        "interview_pending_uploads",
+    ];
+    let protected: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_class c JOIN pg_policy p ON p.polrelid = c.oid
+          WHERE c.relname::text = ANY($1) AND c.relrowsecurity AND c.relforcerowsecurity
+          AND p.polname = 'tenant_isolation' AND p.polqual IS NOT NULL AND p.polwithcheck IS NOT NULL"
+    ).bind(&tables[..]).fetch_one(&pool).await.unwrap();
+    assert_eq!(protected, tables.len() as i64);
+    let bad_foreign_keys: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid
+          WHERE c.relname::text = ANY($1) AND k.contype = 'f'
+          AND (k.confdeltype = 'c' OR cardinality(k.conkey) < 2)",
+    )
+    .bind(&tables[..])
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(bad_foreign_keys, 0);
+    let index: String = sqlx::query_scalar(
+        "SELECT indexdef FROM pg_indexes WHERE indexname = 'interview_attempts_one_in_progress_idx'"
+    ).fetch_one(&pool).await.unwrap();
+    assert!(index.contains("UNIQUE") && index.contains("in_progress"));
+}
+
+#[tokio::test]
+async fn pending_uploads_keep_two_exact_cleanup_deadlines_and_attach_only_once() {
+    use ats_core::interviews::recording::{self, Recording};
+    let (_database, pool, org, candidate, access, upload, now) = fixture().await;
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let id = transcripts::create(&mut tx, access, &upload, &|| now)
+        .await
+        .unwrap();
+    let first = recording::reserve(&mut tx, access, id, &|| now)
+        .await
+        .unwrap();
+    let second = recording::reserve(&mut tx, access, id, &|| now)
+        .await
+        .unwrap();
+    assert_ne!(first.key(), second.key());
+    tx.commit().await.unwrap();
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let file = Recording {
+        media_type: "video/mp4",
+        size_bytes: 64,
+        sha256: [1; 32],
+    };
+    recording::attach(&mut tx, access, &first, &file, &|| now)
+        .await
+        .unwrap();
+    assert!(matches!(
+        recording::attach(&mut tx, access, &second, &file, &|| now).await,
+        Err(Error::State)
+    ));
+    tx.commit().await.unwrap();
+    let pending = testing::system_scalar(&pool, "SELECT object_key FROM interview_pending_uploads")
+        .await
+        .unwrap();
+    assert_eq!(pending, second.key().as_str());
+    let deadlines = testing::system_scalar(&pool, "SELECT string_agg(extract(epoch FROM due_at-created_at)::bigint::text, ',' ORDER BY due_at) FROM object_deletions").await.unwrap();
+    assert_eq!(deadlines, "86400,90000");
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    assert!(matches!(
+        recording::reserve(&mut tx, access, id, &|| now).await,
+        Err(Error::State)
+    ));
+    recording::delete(&mut tx, access, id, now).await.unwrap();
+    let replacement = recording::reserve(&mut tx, access, id, &|| now)
+        .await
+        .unwrap();
+    assert_ne!(replacement.key(), first.key());
+    let mut withdrawn = repo::privacy_consents::latest(
+        &mut tx,
+        access.unit,
+        candidate,
+        Purpose::InterviewRecording,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    withdrawn.id = ConsentId::new();
+    withdrawn.action = ConsentAction::Withdrawn;
+    withdrawn.occurred_at = now.checked_add(jiff::SignedDuration::from_secs(1)).unwrap();
+    repo::privacy_consents::append(&mut tx, &withdrawn)
+        .await
+        .unwrap();
+    assert!(matches!(
+        recording::attach(&mut tx, access, &replacement, &file, &|| withdrawn
+            .occurred_at)
+        .await,
+        Err(Error::Consent(ConsentError::NoActiveConsent { .. }))
+    ));
+    tx.commit().await.unwrap();
+}
+
 #[tokio::test]
 async fn withdrawal_queues_an_id_only_purge_that_preserves_later_interviews() {
     use ats_core::interviews::privacy::{PurgeConsent, purge_consent};
