@@ -16,4 +16,5 @@ ALTER TABLE stage_automation_runs
         ELSE outcome_code IS NULL END);
 
 ALTER TABLE candidate_sourcing_profiles
+    ADD COLUMN privacy_notice_claimed_at timestamptz,
     ADD COLUMN privacy_notice_failures integer NOT NULL DEFAULT 0 CHECK (privacy_notice_failures BETWEEN 0 AND 6);

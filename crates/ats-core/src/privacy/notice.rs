@@ -725,6 +725,7 @@ pub async fn record(
         ..current
     };
     repo::privacy_notice::put(tx, unit, candidate, &recorded).await?;
+    repo::outreach::notice::record_other(tx, unit, candidate, given_on, None).await?;
     audit(
         tx,
         unit,

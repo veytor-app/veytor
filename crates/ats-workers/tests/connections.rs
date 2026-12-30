@@ -62,6 +62,7 @@ fn every_job(fixture: &Fixture, files: &std::path::Path) -> WorkerSettings {
         recovery_origin: Default::default(),
     });
     settings.phone_notices = Some(NoticeLane {
+        outreach_hash: None,
         channel: Arc::new(RecordingCodeChannel::new()),
         clock: clock.clone(),
         origin: ORIGIN.to_owned(),

@@ -75,6 +75,7 @@ impl World {
 
     fn lane_with(&self, channel: Arc<dyn CodeChannel>) -> NoticeLane {
         NoticeLane {
+            outreach_hash: None,
             channel,
             clock: self.clock.clone(),
             origin: ORIGIN.to_owned(),

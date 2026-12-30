@@ -1074,6 +1074,7 @@ impl AppState {
     /// organization has a messaging account is the channel's own answer, per organization.
     pub fn phone_notice_lane(&self) -> Option<ats_core::identity::notice::NoticeLane> {
         Some(ats_core::identity::notice::NoticeLane {
+            outreach_hash: self.screening_hash_key.clone(),
             channel: std::sync::Arc::clone(&self.extensions.code_channel),
             clock: self.clock.clone(),
             origin: self.auth.public_origin.clone()?,

@@ -128,6 +128,12 @@ pub async fn claim(
     let Some(row) = locked(tx, candidate, false).await? else {
         return Ok(None);
     };
+    if row
+        .privacy_notice
+        .is_none_or(|p| p.status != NoticeStatus::Pending)
+    {
+        return Ok(None);
+    }
     let Some(email) = row.email else {
         return Ok(None);
     };
@@ -140,7 +146,7 @@ pub async fn claim(
     };
     let digest = hex::encode(send.hash);
     let changed = sqlx::query(&tenant_sql(
-        "UPDATE candidate_sourcing_profiles SET privacy_notice_backstop = $3
+        "UPDATE candidate_sourcing_profiles SET privacy_notice_backstop = $3, privacy_notice_claimed_at = clock_timestamp()
          WHERE /*tenant*/organization_id = $1 AND candidate_id = $2
            AND privacy_notice_due_at IS NOT NULL AND privacy_notice_given_at IS NULL
            AND privacy_notice_backstop->>'send_id' IS NULL
@@ -164,6 +170,12 @@ async fn current(
         return Ok(None);
     };
     let org = tx.organization_id();
+    if row
+        .privacy_notice
+        .is_none_or(|p| p.status != NoticeStatus::Pending)
+    {
+        return Ok(None);
+    }
     if row
         .email
         .as_ref()
@@ -207,7 +219,7 @@ pub async fn accept(
     }
     sqlx::query(&tenant_sql(
         "UPDATE candidate_sourcing_profiles SET privacy_notice_given_at = to_timestamp($3::float8 / 1000000),
-         privacy_notice_via = 'notice_email', privacy_notice_version = $4, privacy_notice_address_kind = 'email',
+         privacy_notice_via = 'notice_email', privacy_notice_claimed_at=NULL, privacy_notice_version = $4, privacy_notice_address_kind = 'email',
          privacy_notice_address_hash = $5 WHERE /*tenant*/organization_id = $1 AND candidate_id = $2"))
         .bind(org.as_uuid()).bind(send.candidate.as_uuid()).bind(now.as_microsecond()).bind(version)
         .bind(send.hash.as_slice()).execute(tx.conn()).await?;
@@ -274,7 +286,7 @@ pub async fn revoke(tx: &mut TenantTx, keys: &LinkKeys, key: &str) -> Result<(),
         let changed = sqlx::query(&tenant_sql(
             "UPDATE candidate_sourcing_profiles SET privacy_notice_given_at = NULL, privacy_notice_via = NULL,
              privacy_notice_address_kind = NULL, privacy_notice_address_hash = NULL, privacy_notice_version = NULL,
-             privacy_notice_backstop = privacy_notice_backstop - 'send_id'
+             privacy_notice_backstop = privacy_notice_backstop - 'send_id', privacy_notice_claimed_at=NULL
              WHERE /*tenant*/organization_id = $1 AND candidate_id = $2 AND privacy_notice_backstop->>'link_key_id' = $3
              AND (privacy_notice_via = 'notice_email' OR privacy_notice_given_at IS NULL)"))
             .bind(org).bind(id).bind(key).execute(tx.conn()).await?;
@@ -391,7 +403,7 @@ async fn reject_recipient(tx: &mut TenantTx, send: &Send) -> Result<bool, DbErro
     };
     let changed=sqlx::query(&tenant_sql(
         "UPDATE candidate_sourcing_profiles
-         SET privacy_notice_backstop=jsonb_set(privacy_notice_backstop,'{undelivered_at}', to_jsonb(clock_timestamp())),
+         SET privacy_notice_claimed_at=NULL, privacy_notice_backstop=jsonb_set(privacy_notice_backstop,'{undelivered_at}', to_jsonb(clock_timestamp())),
              privacy_notice_given_at=NULL, privacy_notice_via=NULL, privacy_notice_version=NULL,
              privacy_notice_address_kind=NULL, privacy_notice_address_hash=NULL
          WHERE /*tenant*/organization_id=$1 AND candidate_id=$2
@@ -440,12 +452,17 @@ pub async fn schedule(
         organization_id: tx.organization_id().as_uuid(),
         candidate_id: candidate.as_uuid(),
     };
-    let live:bool=sqlx::query_scalar(
+    let live: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM underway.task WHERE task_queue_name=$1
          AND input->'step_input'->>'organization_id'=$2 AND input->'step_input'->>'candidate_id'=$3
-         AND state IN ('pending','in_progress') AND created_at+delay <= to_timestamp($4::float8/1000000))")
-        .bind(QUEUE).bind(input.organization_id.to_string()).bind(input.candidate_id.to_string())
-        .bind(at.as_microsecond()).fetch_one(tx.conn()).await?;
+         AND state='pending' AND created_at+delay <= to_timestamp($4::float8/1000000))",
+    )
+    .bind(QUEUE)
+    .bind(input.organization_id.to_string())
+    .bind(input.candidate_id.to_string())
+    .bind(at.as_microsecond())
+    .fetch_one(tx.conn())
+    .await?;
     if !live {
         let delay = at
             .duration_since(Timestamp::now())
@@ -535,7 +552,7 @@ impl Backstop {
             return self.fallback(tx, candidate).await;
         };
         if !key_lock(&mut tx, &links.current.id, false).await? {
-            return self.fallback(tx, candidate).await;
+            return Ok(());
         }
         let Some(row) = locked(&mut tx, candidate, false).await? else {
             return Ok(());
@@ -602,35 +619,11 @@ impl Backstop {
             .ok_or(sqlx::Error::RowNotFound)?;
         let now = self.clock.now();
         if matches!(result, Err(crate::email::EmailError::Unavailable)) {
-            repo::privacy_notice::put(
-                &mut tx,
-                unit,
-                candidate,
-                &NoticeState {
-                    status: Some(NoticeStatus::Ambiguous),
-                    outcome: Some(NoticeOutcome::Email),
-                    due_at: state.due_at,
-                    ..Default::default()
-                },
-            )
-            .await?;
-            crate::privacy::notice::audit(
-                &mut tx,
-                unit,
-                candidate,
-                &AuditContext {
-                    actor: Actor::System,
-                    trace_id: None,
-                },
-                AuditEvent::PrivacyNoticeAmbiguous { channel: "email" },
-                now,
-            )
-            .await?;
-            wake_stage(&mut tx, candidate).await?;
+            ambiguous(&mut tx, unit, candidate, now).await?;
             return tx.commit().await;
         }
         let retries:i32=sqlx::query_scalar(&tenant_sql(
-            "UPDATE candidate_sourcing_profiles SET privacy_notice_backstop=privacy_notice_backstop-'send_id',
+            "UPDATE candidate_sourcing_profiles SET privacy_notice_backstop=privacy_notice_backstop-'send_id',privacy_notice_claimed_at=NULL,
              privacy_notice_failures=privacy_notice_failures+1
              WHERE /*tenant*/organization_id=$1 AND candidate_id=$2 RETURNING privacy_notice_failures"))
             .bind(org.as_uuid()).bind(candidate.as_uuid()).fetch_one(tx.conn()).await?;
@@ -670,7 +663,9 @@ impl Backstop {
             };
             return self.finish_unavailable(tx, row, outcome).await;
         }
-        let Some(lane) = &self.phone else {
+        let Some(lane) = self.phone.as_ref().filter(|lane| {
+            lane.outreach_hash.is_some() && lane.channel.is_configured(tx.organization_id())
+        }) else {
             return self
                 .finish_unavailable(tx, row, NoticeOutcome::ChannelUnavailable)
                 .await;
@@ -759,11 +754,27 @@ impl Backstop {
                  WHERE /*tenant*/p.organization_id=$1 AND p.privacy_notice_given_at IS NULL
                  AND p.privacy_notice_due_at <= clock_timestamp()+interval '7 days'
                  AND c.privacy_notice_status='pending' AND c.privacy_notice_outcome IS DISTINCT FROM 'phone'
-                 AND (p.privacy_notice_backstop->>'send_id' IS NULL OR p.privacy_notice_backstop->>'undelivered_at' IS NOT NULL)
+                 AND (p.privacy_notice_backstop->>'send_id' IS NULL OR p.privacy_notice_backstop->>'undelivered_at' IS NOT NULL OR p.privacy_notice_claimed_at<clock_timestamp()-interval '1 hour')
                  ORDER BY p.candidate_id FOR UPDATE OF c SKIP LOCKED"))
                 .bind(org).fetch_all(tx.conn()).await?;
             for candidate in candidates {
-                schedule(&mut tx, CandidateId::from_uuid(candidate), self.clock.now()).await?;
+                let stale=sqlx::query_scalar::<_,Uuid>(&tenant_sql(
+                    "UPDATE candidate_sourcing_profiles SET privacy_notice_claimed_at=NULL
+                     WHERE /*tenant*/organization_id=$1 AND candidate_id=$2 AND privacy_notice_claimed_at<clock_timestamp()-interval '1 hour'
+                     RETURNING business_unit_id"))
+                    .bind(org).bind(candidate).fetch_optional(tx.conn()).await?;
+                let candidate = CandidateId::from_uuid(candidate);
+                if let Some(unit) = stale {
+                    ambiguous(
+                        &mut tx,
+                        BusinessUnitId::from_uuid(unit),
+                        candidate,
+                        self.clock.now(),
+                    )
+                    .await?;
+                } else {
+                    schedule(&mut tx, candidate, self.clock.now()).await?;
+                }
             }
             tx.commit().await?;
         }
@@ -837,7 +848,7 @@ pub(crate) async fn contact_changed(
     sqlx::query(&tenant_sql(
         "UPDATE candidate_sourcing_profiles SET privacy_notice_given_at=NULL,privacy_notice_via=NULL,
             privacy_notice_version=NULL,privacy_notice_address_kind=NULL,privacy_notice_address_hash=NULL,
-            privacy_notice_backstop=CASE WHEN $3 THEN NULL ELSE privacy_notice_backstop END,privacy_notice_failures=0
+            privacy_notice_backstop=CASE WHEN $3 THEN NULL ELSE privacy_notice_backstop END,privacy_notice_claimed_at=NULL,privacy_notice_failures=0
          WHERE /*tenant*/organization_id=$1 AND candidate_id=$2"))
         .bind(tx.organization_id().as_uuid()).bind(candidate.as_uuid()).bind(email_changed).execute(tx.conn()).await?;
     repo::privacy_notice::put(
@@ -865,4 +876,109 @@ pub(crate) async fn contact_changed(
     }
     schedule(tx, candidate, now).await?;
     Ok(true)
+}
+
+/// A staff record and a phone receipt use the same notice version as the current
+/// pack. The consent record and the sourcing marker commit together.
+pub(crate) async fn record_other(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    at: Timestamp,
+    phone: Option<&HashKey>,
+) -> Result<(), DbError> {
+    if !super::profile(tx, unit, candidate)
+        .await?
+        .is_some_and(|p| p.due_at.is_some() && p.given_at.is_none())
+    {
+        return Ok(());
+    }
+    let row = repo::candidates::get(tx, unit, candidate)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
+    let controller = repo::business_units::get(tx, unit)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
+    let country = crate::country_packs::CountryCode::parse(&controller.country_code)
+        .ok_or(sqlx::Error::RowNotFound)?;
+    let pack = crate::candidates::effective_profile(country, row.country);
+    let version = i32::try_from(
+        pack.notices
+            .get(crate::country_packs::NoticeKind::Privacy, row.locale)
+            .version(),
+    )
+    .map_err(|_| DbError::Query("invalid notice version".into()))?;
+    let digest = phone.map(|hash| {
+        hash.address_digest(
+            tx.organization_id(),
+            ChannelKind::Sms,
+            row.phone.as_deref().unwrap_or_default(),
+        )
+    });
+    sqlx::query(&tenant_sql(
+        "UPDATE candidate_sourcing_profiles SET privacy_notice_given_at=to_timestamp($3::float8/1000000),
+         privacy_notice_via=$4,privacy_notice_version=$5,privacy_notice_address_kind=$6,privacy_notice_address_hash=$7
+         WHERE /*tenant*/organization_id=$1 AND candidate_id=$2 AND privacy_notice_due_at IS NOT NULL AND privacy_notice_given_at IS NULL"))
+        .bind(tx.organization_id().as_uuid()).bind(candidate.as_uuid()).bind(at.as_microsecond())
+        .bind(if phone.is_some(){"notice_phone"}else{"recorded"}).bind(version)
+        .bind(phone.map(|_|"phone")).bind(digest.as_ref().map(|d|d.as_slice()))
+        .execute(tx.conn()).await?;
+    wake_stage(tx, candidate).await
+}
+
+pub async fn revoke_all(pool: &sqlx::PgPool, keys: &LinkKeys, key: &str) -> Result<(), DbError> {
+    if key == keys.current.id || !keys.previous.iter().any(|k| k.id == key) {
+        return Err(DbError::Query(
+            "revocation requires a retained previous key".into(),
+        ));
+    }
+    let mut system = crate::tenancy::SystemTx::begin_read_committed(pool).await?;
+    let orgs = sqlx::query_scalar::<_, Uuid>("SELECT id FROM organizations ORDER BY id")
+        .fetch_all(system.conn())
+        .await?;
+    system.commit().await?;
+    for org in orgs {
+        let scope = crate::tenancy::TenantScope::new(crate::ids::OrganizationId::from_uuid(org));
+        let mut tx =
+            TenantTx::begin_guarded(pool, &scope, std::time::Duration::from_secs(5)).await?;
+        revoke(&mut tx, keys, key).await?;
+        tx.commit().await?;
+    }
+    Ok(())
+}
+
+async fn ambiguous(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    let state = repo::privacy_notice::get(tx, unit, candidate)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
+    repo::privacy_notice::put(
+        tx,
+        unit,
+        candidate,
+        &NoticeState {
+            status: Some(NoticeStatus::Ambiguous),
+            outcome: Some(NoticeOutcome::Email),
+            due_at: state.due_at,
+            ..Default::default()
+        },
+    )
+    .await?;
+    crate::privacy::notice::audit(
+        tx,
+        unit,
+        candidate,
+        &AuditContext {
+            actor: Actor::System,
+            trace_id: None,
+        },
+        AuditEvent::PrivacyNoticeAmbiguous { channel: "email" },
+        now,
+    )
+    .await?;
+    wake_stage(tx, candidate).await
 }
