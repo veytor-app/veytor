@@ -241,6 +241,11 @@ impl CandidateDataProvider for Assessments {
                 .fetch_all(tx.conn())
                 .await
                 .map_err(DbError::from)?;
+            // The live portal has a strict document schema. Until activation, an
+            // installation without issued assessments keeps its existing envelope.
+            if rows.is_empty() {
+                return Ok(ExportSection::new());
+            }
             let entries = rows
                 .into_iter()
                 .map(ExportAssessment::from)
