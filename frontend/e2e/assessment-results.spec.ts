@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
 import { expect, test } from "./support/app-test";
-import { emailedAssessmentLink, messageCount } from "./support/mailpit";
+import { emailedAssessmentLink } from "./support/mailpit";
 import { openJob } from "./support/pipeline-job";
 import { OwnerApi, uniqueEmail } from "./support/team-api";
 import { randomInt, randomUUID } from "node:crypto";
@@ -165,9 +165,8 @@ test("stage invitations, progression, DISC results and a phone-only share", asyn
     await expect(move).toContainText(app.t("assessments.staff.assessmentMove"));
     await move.click();
     await expect(drawer.getByTestId(/^assessment-[0-9a-f-]{36}$/)).toBeFocused();
-    const count = await messageCount(firstEmail);
     await send(disc);
-    await run((await emailedAssessmentLink(firstEmail, count + 1)).href, "disc");
+    await run((await emailedAssessmentLink(firstEmail, 2)).href, "disc");
     await page.reload();
     await open(first);
     await expect(drawer.getByTestId(/^disc-polygon-/)).toHaveCount(2);

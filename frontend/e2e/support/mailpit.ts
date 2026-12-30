@@ -91,8 +91,31 @@ export async function emailedLink(recipient: string, kind: EmailedLinkKind, coun
   return emailedLinkTo(recipient, `/auth/${kind}`, kind, count);
 }
 
-export async function emailedAssessmentLink(recipient: string, count: number): Promise<URL> {
-  return emailedLinkTo(recipient, "/assessments/open", "assessment", count);
+/** Count distinct invitations in delivery order. Privacy notices and retries can arrive between them. */
+export async function emailedAssessmentLink(recipient: string, ordinal: number): Promise<URL> {
+  const pattern = /https?:\/\/[^\s"<>]+\/assessments\/open#token=[A-Za-z0-9_-]+/g;
+  let found: string | undefined;
+  await expect
+    .poll(
+      async () => {
+        const links = new Set<string>();
+        const messages = await messagesTo(recipient);
+        for (const summary of messages.reverse()) {
+          const message = await getJson<MailpitMessage>(`message/${summary.ID}`);
+          for (const match of message.Text.matchAll(pattern)) {
+            links.add(match[0]);
+            if (links.size === ordinal) {
+              found = match[0];
+              return true;
+            }
+          }
+        }
+        return false;
+      },
+      { message: `${ordinal} distinct assessment link(s) to the test recipient`, timeout: 30_000 },
+    )
+    .toBe(true);
+  return checkedLink(found);
 }
 
 /** The offer link (`/offer/open#token=…`) of the `count`-th email to `recipient`. */
@@ -142,7 +165,12 @@ async function emailedLinkTo(recipient: string, path: string, name: string, coun
       { message: `the newest of ${count} email(s) to the test recipient has a ${name} link`, timeout: 30_000 },
     )
     .toBe(true);
-  const link = new URL(found as string);
+  return checkedLink(found);
+}
+
+function checkedLink(found: string | undefined): URL {
+  if (!found) throw new Error("Missing emailed link");
+  const link = new URL(found);
   // The token travels only in the fragment, never in the path or the query string (spec §4).
   expect(link.search, "query string of the emailed link").toBe("");
   return link;
