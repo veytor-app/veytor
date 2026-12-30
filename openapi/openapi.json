@@ -7512,6 +7512,13 @@
             "format": "int64",
             "minimum": 0,
             "type": "integer"
+          },
+          "url": {
+            "description": "Only in a portal export. Available for an hour after completion.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -16697,7 +16704,7 @@
         "type": "object"
       },
       "RecordingBytes": {
-        "description": "The opaque bytes of a recording, sent as an octet stream.",
+        "description": "The bytes of a recording in MP4 or WebM format.",
         "format": "binary",
         "type": "string"
       },
@@ -39590,7 +39597,17 @@
         ],
         "requestBody": {
           "content": {
-            "application/octet-stream": {
+            "audio/webm": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordingBytes"
+              }
+            },
+            "video/mp4": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordingBytes"
+              }
+            },
+            "video/webm": {
               "schema": {
                 "$ref": "#/components/schemas/RecordingBytes"
               }
@@ -42138,6 +42155,100 @@
         "summary": "Report the edition of the install without requiring credentials: `enterprise` when the build\nis Enterprise and at least one license is valid. It names no organization and no license.",
         "tags": [
           "meta"
+        ]
+      }
+    },
+    "/v1/export-files/interview-recording/{token}": {
+      "get": {
+        "operationId": "downloadExportInterviewRecording",
+        "parameters": [
+          {
+            "description": "The recording link from the portal export.",
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "One byte range.",
+            "in": "header",
+            "name": "Range",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordingBytes"
+                }
+              }
+            },
+            "description": "The whole recording."
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordingBytes"
+                }
+              }
+            },
+            "description": "Up to 8 MiB of the recording."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The link is invalid, expired or no longer available."
+          },
+          "416": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Range Not Satisfiable."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Playback unavailable. Retry the request."
+          }
+        },
+        "summary": "Play a candidate's recording from a completed portal export.",
+        "tags": [
+          "files"
         ]
       }
     },

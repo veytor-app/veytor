@@ -2999,6 +2999,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/export-files/interview-recording/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Play a candidate's recording from a completed portal export. */
+        get: operations["downloadExportInterviewRecording"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/files/{token}": {
         parameters: {
             query?: never;
@@ -7341,6 +7358,8 @@ export interface components {
             sha256: string;
             /** Format: int64 */
             size_bytes: number;
+            /** @description Only in a portal export. Available for an hour after completion. */
+            url?: string | null;
         };
         ExportMetadata: {
             /** Format: int32 */
@@ -10257,7 +10276,7 @@ export interface components {
         };
         /**
          * Format: binary
-         * @description The opaque bytes of a recording, sent as an octet stream.
+         * @description The bytes of a recording in MP4 or WebM format.
          */
         RecordingBytes: string;
         /** @description An add can return a changed plan, a duplicate application, or another conflict. */
@@ -24253,7 +24272,9 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/octet-stream": components["schemas"]["RecordingBytes"];
+                "audio/webm": components["schemas"]["RecordingBytes"];
+                "video/mp4": components["schemas"]["RecordingBytes"];
+                "video/webm": components["schemas"]["RecordingBytes"];
             };
         };
         responses: {
@@ -26215,6 +26236,77 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    downloadExportInterviewRecording: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description One byte range. */
+                Range?: string | null;
+            };
+            path: {
+                /** @description The recording link from the portal export. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The whole recording. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": components["schemas"]["RecordingBytes"];
+                };
+            };
+            /** @description Up to 8 MiB of the recording. */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": components["schemas"]["RecordingBytes"];
+                };
+            };
+            /** @description The link is invalid, expired or no longer available. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Range Not Satisfiable. */
+            416: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Playback unavailable. Retry the request. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
